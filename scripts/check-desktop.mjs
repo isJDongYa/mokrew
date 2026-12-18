@@ -1753,6 +1753,12 @@ try {
         fieldRevisions: ['./check-docx-field-revisions-desktop.mjs','fixtures','checkFieldRevisions'],
       } : {}),
       sourceAttributes: ['./check-docx-source-attributes-desktop.mjs', 'wordSourceAttributeFixtures', 'checkDocxSourceAttributes'],
+      ...(process.env.MOKREW_DOCX_SCENARIO==='ownerRoundtrip' ? {
+        ownerRoundtrip: ['./check-docx-owner-roundtrip-desktop.mjs', 'ownershipFiles', 'checkOwnerRoundtrip'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='interopReview' ? {
+        interopReview: ['./check-docx-interop-desktop.mjs', 'interopFixtures', 'checkInteropReview'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='session417' ? {
         session417: ['./check-docx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),

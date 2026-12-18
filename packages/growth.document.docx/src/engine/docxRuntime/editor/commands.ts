@@ -3,6 +3,7 @@
 import { selectedChartRelationship } from '../wordChartDrawing.js';
 import { bindDerivedPlan, fieldEditPlan } from './derivedPlan.js';
 import { fieldSourceStamp } from '../fieldCache.js';
+import { checkDocxPageInstance } from '../ast/layout.js';
 import { checkWordGridEdit } from '../ast/tableGrid.js';
 import { equivalentWordMathLinear } from '../wordMathLinear.js';
 import { wordRevisionsInScope } from '@mokrew/document/docx/revision-selection';
@@ -60,6 +61,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return reparseWordChange(ast,command,section?.meta.nodeId ?? ast.meta.nodeId,'replace');
   }
   if (command.kind === 'word.editPageStory') {
+    checkDocxPageInstance(ast,command);
     const section = ast.word.sections.find(section => section.id === command.sectionId);
     if (command.action !== 'oddEven' && !section) throw new Error(`DOCX section does not exist: ${command.sectionId}`);
     if (section && ['header','footer'].includes(command.story) && command.type && command.action !== 'link') {

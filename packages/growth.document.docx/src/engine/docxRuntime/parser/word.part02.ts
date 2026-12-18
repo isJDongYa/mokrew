@@ -945,6 +945,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
         inheritedTableProperties,
         columnWidths,
         look,
+        lookSource: directTableProperties.look ? 'table' : inheritedTableProperties.look ? 'style' : 'absent',
         ...optional('styleId', styleId),
         rows: rows.map((row, rowIndex) => {
             const stableRowIndex = context.rowIndex++;
@@ -990,7 +991,8 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                     const mergeValue = merge
                         ? wordAttribute(merge, 'val') === 'restart' ? 'restart' : 'continue'
                         : undefined;
-                    const cellConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, gridColumnIndex, columnCount, tableSurface, colSpan);
+                    const regions = [];
+                    const cellConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, gridColumnIndex, columnCount, tableSurface, colSpan, regions);
                     const conditionalCell = cellConditions.reduce((current, condition) => mergeTableCellSurface(current, condition.cell), resolvedStyle.cell);
                     const margins = { ...conditionalCell?.margins, ...tableSurface.cellMargins, ...rowExceptionProperties.cellMargins };
                     const styledCell = Object.keys(margins).length ? mergeTableCellSurface(conditionalCell, { margins }) : conditionalCell;
@@ -1016,6 +1018,14 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                         ...optional('borderDeclarations', directWordChild(cellProperties, 'tcBorders') && wordInfrastructureAst(directWordChild(cellProperties, 'tcBorders'))),
                         directCellProperties,
                         inheritedCellProperties: styledCell,
+                        styleTrace: {
+                            regions,
+                            lookSource: rowExceptionProperties.look ? 'row' : directTableProperties.look ? 'table'
+                                : inheritedTableProperties.look ? 'style' : 'absent',
+                            shadingSource: directCellProperties.shading ? 'direct'
+                                : regions.findLast(region=>resolvedStyle.conditions.get(region)?.cell.shading)
+                                ?? (wholeTable?.cell.shading ? 'wholeTable' : style?.cell.shading ? 'style' : 'absent'),
+                        },
                         gridColumnIndex,
                         blocks: parseWordBlocks(cell.children.filter((node) => node !== cellProperties), relationships, context, styledText, sourcePartPath, cellLocation),
                         ...(colSpan !== undefined && colSpan > 1 ? { colSpan } : {}),
@@ -1063,7 +1073,7 @@ function parseTableSurface(properties) {
         ...optional('borders', parseTableBorders(directWordChild(properties, 'tblBorders'))),
         ...optional('rowBandSize', bandSize(properties, 'tblStyleRowBandSize')),
         ...optional('columnBandSize', bandSize(properties, 'tblStyleColBandSize')),
-        ...optional('look', parseTableLook(directWordChild(properties, 'tblLook'))),
+        ...tableLookDeclaration(directWordChild(properties, 'tblLook')),
         ...optional('borderDeclarations', directWordChild(properties, 'tblBorders') && wordInfrastructureAst(directWordChild(properties, 'tblBorders'))),
         ...optional('cellMargins', parseCellMargins(directWordChild(properties, 'tblCellMar'))),
     };
@@ -1103,8 +1113,10 @@ function parseTableCellSurface(properties) {
     };
 }
 
-function parseTableLook(element) {
-    if (!element) return undefined;
+function tableLookDeclaration(element) {
+    if (!element) return {};
+    const switches = {};
+    const raw = wordAttribute(element, 'val');
     const value = wordHex(wordAttribute(element, 'val'), 2);
     // Only Transitional admits the legacy short hex mask. 0000 is a valid
     // mask with neither noHBand nor noVBand set. A named switch wins per bit.
@@ -1112,18 +1124,31 @@ function parseTableLook(element) {
         ? Number.parseInt(value, 16) : undefined;
     const flag = (name, mask) => {
         const attribute = wordBoolean(wordAttribute(element, name), element.name.namespaceUri);
-        return attribute ?? (bits === undefined ? undefined : (bits & mask) !== 0);
+        const fromMask = bits === undefined ? undefined : (bits & mask) !== 0;
+        const supplied = wordAttribute(element, name);
+        switches[name] = {
+            ...optional('authored', supplied), ...optional('mask', fromMask), ...optional('named', attribute),
+            source: attribute !== undefined ? 'named' : fromMask !== undefined ? 'mask' : 'default',
+            conflict: attribute !== undefined && fromMask !== undefined && attribute !== fromMask,
+        };
+        return attribute ?? fromMask;
     };
     const firstRow = flag('firstRow', 0x20), lastRow = flag('lastRow', 0x40);
     const firstColumn = flag('firstColumn', 0x80), lastColumn = flag('lastColumn', 0x100);
     const noHBand = flag('noHBand', 0x200), noVBand = flag('noVBand', 0x400);
-    if ([firstRow, lastRow, firstColumn, lastColumn, noHBand, noVBand].every(option => option === undefined))
-        return undefined;
+    const valid = [firstRow, lastRow, firstColumn, lastColumn, noHBand, noVBand].some(option => option !== undefined);
     return {
-        firstRow: firstRow ?? false, lastRow: lastRow ?? false,
-        firstColumn: firstColumn ?? false, lastColumn: lastColumn ?? false,
-        horizontalBanding: !noHBand, verticalBanding: !noVBand,
+        lookDeclaration: { ...optional('value',raw), valid, switches },
+        ...(valid ? {look:{
+            firstRow: firstRow ?? false, lastRow: lastRow ?? false,
+            firstColumn: firstColumn ?? false, lastColumn: lastColumn ?? false,
+            horizontalBanding: !noHBand, verticalBanding: !noVBand,
+        }} : {}),
     };
+}
+
+function parseTableLook(element) {
+    return tableLookDeclaration(element).look;
 }
 
 function bandSize(properties, field) {
@@ -1146,8 +1171,7 @@ function tableConditionalRegion(element) {
     return { ...optional('mask', mask), flags };
 }
 
-function tableConditionalStyles(style, look, rowIndex, rowCount, cellIndex, cellCount, surface = style.table, span = 1) {
-    const types = [];
+function tableConditionalStyles(style, look, rowIndex, rowCount, cellIndex, cellCount, surface = style.table, span = 1, types = []) {
     const bandRowIndex = rowIndex - (look.firstRow ? 1 : 0);
     if (look.horizontalBanding && bandRowIndex >= 0)
         types.push(Math.floor(bandRowIndex / (surface.rowBandSize ?? 1)) % 2 === 0 ? 'band1Horz' : 'band2Horz');

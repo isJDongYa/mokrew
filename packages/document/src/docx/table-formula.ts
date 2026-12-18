@@ -188,8 +188,9 @@ function bounds(location:Location,from:string,to?:string) {
 
 const precedence = new Map([['=',1],['<>',1],['<',1],['>',1],['<=',1],['>=',1],
   ['+',2],['-',2],['*',3],['/',3],['^',4]]);
-type FormulaDetails = {target:string;range:string;numeric:number;blank:number;text:number;result?:string};
-type Evaluation = { syntax?:WordFormulaSyntax; unsupportedFormat?:boolean; details?:FormulaDetails; error?:FormulaError; paragraphs:Set<string>; bookmarks:Set<string> };
+export type FormulaCell={address:string;kind:'blank'|'number'|'text'|'error'};
+export type FormulaDetails = {target:string;range:string;numeric:number;blank:number;text:number;result?:string};
+type Evaluation = { cells?:FormulaCell[]; syntax?:WordFormulaSyntax; unsupportedFormat?:boolean; details?:FormulaDetails; error?:FormulaError; paragraphs:Set<string>; bookmarks:Set<string> };
 export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,instruction:string,context:Context={}):Evaluation {
   const answer:Evaluation={paragraphs:new Set(),bookmarks:new Set()};
   if (!/^\s*=/u.test(instruction) || instruction.length>8192) return answer;
@@ -223,34 +224,37 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
     if (remaining<0) fail('#NUM!');
     // Covered addresses identify the master. Within one range the same
     // merged cell is counted once, even if the range misses its upper left.
-    const cells=new Set<Cell>();
+    const cells=new Map<Cell,Anchor>();
     for(let r=r1;r<=r2;++r) {
       let next=c1;
       for(const anchor of location.grid.rows[r]??[]) {
         if (next>c2) break;
         if (anchor.right<next) continue;
         if (anchor.column>next) fail('#REF!'); // omitted grid columns have no value
-        cells.add(anchor.cell);
+        cells.set(anchor.cell,anchor);
         next=anchor.right+1;
       }
       if (next<=c2) fail('#REF!');
     }
-    for (const cell of cells) for(const block of cell.blocks??[])
+    for (const cell of cells.keys()) for(const block of cell.blocks??[])
       if (typeof block.id==='string') answer.paragraphs.add(block.id);
     if (cells.size) ranges.push(address(r1,c1)+(to||cells.size!==1||/^(ABOVE|BELOW|LEFT|RIGHT)$/u.test(from)?':'+address(r2,c2):''));
     return ()=>{
       if (cells.has(location!.cell)) fail('#CIRC!');
       const values:number[]=[];
-      for (const cell of cells) {
+      for (const [cell,anchor] of cells) {
+        const record=(kind:FormulaCell['kind'])=>{
+          if(context.syntax)(answer.cells??=[]).push({address:address(anchor.row,anchor.column),kind});
+        };
         const content=(cell.blocks??[]).map(block=>{
           const current=String(block.text??'');
           return typeof block.id==='string' && context.paragraph ? context.paragraph(block.id,current) : current;
         }).join(' ').trim();
-        if (!content) { scope.blank++; continue; }
-        if (/^#(?:DIV\/0!|VALUE!|REF!|NUM!|NAME\?|CIRC!)$/u.test(content)) fail(content as FormulaError);
+        if (!content) { record('blank'); scope.blank++; continue; }
+        if (/^#(?:DIV\/0!|VALUE!|REF!|NUM!|NAME\?|CIRC!)$/u.test(content)) {record('error'); fail(content as FormulaError)}
         const value=numeric(content);
-        if (value===undefined) scope.text++;
-        else { scope.numeric++; values.push(value); }
+        if (value===undefined) { record('text'); scope.text++ }
+        else { record('number'); scope.numeric++; values.push(value); }
       }
       return values;
     };

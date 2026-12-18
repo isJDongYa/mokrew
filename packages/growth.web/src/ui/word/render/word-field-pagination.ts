@@ -1,20 +1,8 @@
-import { wordResultSwitch } from '@mokrew/document/docx/table-formula';
-import { wordRunningHeading, wordPageAt, type WordPageFragment } from '@mokrew/document/docx/pagination';
+import { wordPageFieldText, wordRunningHeading, wordPageAt, type WordPageFragment } from '@mokrew/document/docx/pagination';
 import { wordFragmentStart, wordFragmentEnd } from './word-paragraph-flow.js';
 import { records, stringValue, type Fields } from '../../office-ribbon.js';
 
-// Page placeholders repeat across the printed sheets. Apply the field's
-// general format to each live value, independently of the last cached run.
-export function wordPageFieldText(instruction:string,value:string):string {
-  if(!instruction.includes('\\*'))return value;
-  const tokens=instruction.match(/"[^"]*"|\\\*|[^\s"\\]+|\\./gu)??[];
-  for(let i=1;i<tokens.length;i++){
-    if(tokens[i]!=='\\*')continue;
-    const format=tokens[++i]?.replace(/^"|"$/gu,'');
-    if(format)value=wordResultSwitch(value,format)??value;
-  }
-  return value;
-}
+export { wordPageFieldText } from '@mokrew/document/docx/pagination';
 
 function pageSections(pages: readonly HTMLElement[], sections: readonly Fields[]) {
   const counts = new Map<string, number>();

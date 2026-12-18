@@ -1,3 +1,4 @@
+import { wordPageFieldText } from '@mokrew/document/docx/pagination';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { storySource } from './wordStories.js';
 import { findParagraphLocation } from './documentTree.js';
@@ -37,11 +38,30 @@ function pageMetrics(input:LayoutBox) {
 type Page = { blank?:boolean; sectionPage?: number; sectionPages?:number; metrics?: LayoutBox; label: string; sectionId?:string; storyType?:string; width?:number; height?:number; spans: Span[] };
 const clusters=new Intl.Segmenter(undefined,{granularity:'grapheme'});
 type Glyph = {start:number;end:number;family:string;declared:string;source:string;baseline:number;ascent:number;descent:number;advance:number};
-type Layout = { glyphs?:Glyph[]; key: string; complete:boolean; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
-const layouts = new WeakMap<DocxReadAst, Layout>();
-// Undo can restore the very same immutable root at a newer revision. Keep
-// ordering even across an empty page list so a late callback cannot revive it.
-const latest = new WeakMap<DocxReadAst, {key:string; serial:number; revision?:number}>();
+type Layout = { viewId?:string; profile:string; purpose:'display'|'print'; paperOverride:boolean; missingFonts:boolean; glyphs?:Glyph[]; key: string; complete:boolean; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
+type Publication = {key:string;serial:number;revision?:number;layout?:Layout;closed?:boolean;primary?:boolean};
+type Views = { byId:Map<string,Publication>; active:string; revision?:number };
+const layouts = new WeakMap<DocxReadAst, Views>();
+
+function publication(ast:DocxReadAst,viewId?:string) {
+  const views=layouts.get(ast);
+  return views?.byId.get(viewId??views.active);
+}
+
+// A restored immutable root can reappear at a later revision. It has no
+// current device measurements until the view republishes for that revision.
+export function retireDocxLayouts(ast:DocxReadAst) {
+  layouts.delete(ast);
+}
+export function closedDocxView(ast:DocxReadAst,viewId:string) {
+  return publication(ast,viewId)?.closed===true;
+}
+export function latestDocxLayout(ast:DocxReadAst,viewId?:string,purpose?:'print'|'display') {
+  const selected=publication(ast,viewId)?.layout;
+  if (purpose==='print' && selected?.purpose==='display' && selected.viewId)
+    return publication(ast,selected.viewId+'/print')?.layout;
+  return selected;
+}
 
 // Layout has no document text. Its only authority is the order and offsets of
 // rendered fragments. Dereference every fragment against the pinned AST on read.
@@ -52,18 +72,35 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   const environment = input.environment;
   const serial = Number(input.serial);
   const revision = typeof input.revision === 'number' && Number.isSafeInteger(input.revision) ? input.revision : undefined;
-  const current = latest.get(ast);
-  if (!key || !Number.isSafeInteger(serial) || serial < 0) return;
-  if (current) {
-    if (current.revision !== undefined && (revision === undefined || revision < current.revision)) return;
-    if ((current.key === key || current.revision === revision) && current.serial >= serial) return;
-  }
-  if (!Array.isArray(pages) || typeof environment !== 'string' || environment.length > 256) return;
-  if (!pages.length) {
-    latest.set(ast, { key, serial, revision });
-    layouts.delete(ast);
-    return;
-  }
+  const viewId=input.viewId??'';
+  if (typeof viewId!=='string'||viewId.length>512 || !viewId.trim() && input.viewId!==undefined)
+    throw new Error('Word 视图标识无效');
+  if (!key || !Number.isSafeInteger(serial) || serial < 0) return false;
+  let views=layouts.get(ast);
+  if (views?.revision!==undefined && (revision===undefined || revision<views.revision)) return false;
+  if (!views || revision!==views.revision) views={byId:new Map(),active:'',revision};
+  const current = views.byId.get(viewId);
+  if (current?.closed || current && (current.key===key || current.revision===revision) && current.serial>=serial)
+    return false;
+  if (!Array.isArray(pages) || typeof environment !== 'string' || environment.length > 256) return false;
+  const foreground=!viewId||input.primary===true;
+  const owner=views.byId.get(views.active);
+  if (!viewId && owner && owner.serial>=serial) return false;
+  if (!current && views.byId.size>=256) throw new Error('Word 同一修订的布局任务过多');
+  const publish=(layout?:Layout)=>{
+    const closed=input.close===true;
+    views.byId.set(viewId,{key,serial,revision,layout,closed,primary:foreground});
+    if (closed && views.active===viewId) {
+      // A late close signal must not hide another view's live selection.
+      views.active=[...views.byId].filter(([,v])=>v.primary && !v.closed && v.layout)
+        .sort(([,a],[,b])=>b.serial-a.serial)[0]?.[0]??'';
+    } else if (!closed && foreground && (!owner || serial>owner.serial)) views.active=viewId;
+    layouts.set(ast,views);
+    return true;
+  };
+  if (!pages.length || input.close===true) return publish();
+  const profile=input.profile==='desktop'?'desktop':'standard';
+  const purpose=input.purpose==='print'?'print':'display';
   const bounded = (n: number) => Number.isSafeInteger(n) && n >= 0;
   const valid = (p: Point) => p && typeof p.paragraphId === 'string' && bounded(p.offset);
   if (selection && !(valid(selection.start) && valid(selection.end))) throw new Error('Word 选区位置无效');
@@ -86,7 +123,6 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
     counts.set(page.sectionId,page.sectionPage);
   }
   if (complete) for (const page of normalized) if (page.sectionId)page.sectionPages=counts.get(page.sectionId);
-  const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, normalized, complete])));
   const point = ({paragraphId,offset}:Point) => Object.freeze({paragraphId,offset});
   const range = selection && Object.freeze({start:point(selection.start),end:point(selection.end),backward:!!selection.backward});
   // Optional device observations never provide document content. Restrict
@@ -109,26 +145,29 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
       expected=end;
     }
   }
-  latest.set(ast, { key, serial, revision });
-  layouts.set(ast, { key, complete, ...(glyphs.length?{glyphs}:{}), pages: normalized, environment, fingerprint, serial,
+  const missingFonts=input.missingFonts===true||glyphs.some(g=>g.source==='missing'||g.source==='fallback');
+  const paperOverride=purpose==='print' && input.paperOverride===true;
+  const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, profile, purpose, normalized, complete, missingFonts, paperOverride])));
+  return publish({key,complete,viewId:viewId||undefined,profile,purpose,paperOverride,
+    missingFonts, ...(glyphs.length?{glyphs}:{}), pages: normalized, environment, fingerprint, serial,
     ...(range ? { selection:range } : {}) });
 }
 
 // Selection reports can change the serial without changing any page number.
 // Only a changed page projection or an invalidation retires a contents plan.
-export function docxPaginationVersion(ast: DocxReadAst) {
-  const mark = latest.get(ast);
+export function docxPaginationVersion(ast: DocxReadAst,viewId?:string) {
+  const mark = publication(ast,viewId);
   if (!mark) return undefined;
-  return JSON.stringify([mark.key, mark.revision, layouts.get(ast)?.fingerprint ?? mark.serial]);
+  return JSON.stringify([mark.key, mark.revision, mark.layout?.fingerprint ?? mark.serial]);
 }
 
-export function matchingDocxLayout(ast:DocxReadAst,key:string) {
-  const layout=layouts.get(ast);
+export function matchingDocxLayout(ast:DocxReadAst,key:string,viewId?:string) {
+  const layout=latestDocxLayout(ast,viewId);
   return layout?.key === key ? layout : undefined;
 }
 
-export function currentDocxLayout(ast: DocxReadAst, key?: string) {
-  const layout = layouts.get(ast);
+export function currentDocxLayout(ast: DocxReadAst, key?: string,viewId?:string) {
+  const layout=latestDocxLayout(ast,viewId);
   if (!layout || layout.key !== key) throw Object.assign(new Error('当前 Word 版本没有可用的纸面布局，请等待重新分页'),
     {code:'docx-layout-unavailable',retryable:true});
   return layout;
@@ -136,7 +175,7 @@ export function currentDocxLayout(ast: DocxReadAst, key?: string) {
 
 // Page variants are selected by the paginator. Only the logical address comes
 // from the layout. Resolve all content and relationships from this snapshot.
-function pageStories(ast:DocxReadAst,page:Page) {
+function pageStories(ast:DocxReadAst,page:Page,layout?:Layout,physical?:number) {
   const section = ast.word.sections.find(candidate=>candidate.id===page.sectionId);
   if (!section || !page.storyType) return {};
   const stories = [];
@@ -144,14 +183,41 @@ function pageStories(ast:DocxReadAst,page:Page) {
     const value = (kind === 'header' ? section.headers : section.footers)?.find(item=>item.type===page.storyType);
     if (!value) continue;
     const sourceSectionId=storySource(ast.word.sections,section.id,kind,page.storyType);
-    stories.push({kind,sourceSectionId,storyId:'word:story:'+kind+':'+value.partPath,partPath:value.partPath,
-      inherited:value.inherited===true,slot:page.storyType});
+    const storyId='word:story:'+kind+':'+value.partPath;
+    const references=layout && ast.word.sections.flatMap(owner=>
+      ((kind==='header'?owner.headers:owner.footers)??[]).filter(item=>item.partPath===value.partPath)
+        .map(item=>({sectionId:owner.id,slot:item.type,inherited:item.inherited===true})));
+    const shared=references && references.length>1;
+    const scope=layout && shared ? sha256Hex(Buffer.from(JSON.stringify([layout.key,layout.viewId,
+      layout.fingerprint,physical,storyId,page.storyType,sourceSectionId,references]))) : undefined;
+    stories.push({kind,sourceSectionId,storyId,partPath:value.partPath,
+      inherited:value.inherited===true,slot:page.storyType,
+      ...(layout&&references?{references,shared,scope,
+        pageInstance:{physical,viewId:layout.viewId,layoutId:layout.fingerprint,storyId}}:{})});
   }
   return {storyType:page.storyType,stories};
 }
 
+// An edit addressed to a displayed instance is bound to the current layout.
+// Callers using a logical source address can continue to edit without a view.
+export function checkDocxPageInstance(ast:DocxReadAst,command:Record<string,unknown>) {
+  if (command.pageInstance===undefined) return;
+  const instance=command.pageInstance as {physical:number;viewId?:string;layoutId:string;storyId:string};
+  if(!instance || !Number.isSafeInteger(instance.physical) || instance.physical<1 ||
+      (instance.viewId!==undefined && typeof instance.viewId!=='string') || command.action!=='editRange')
+    throw new Error('Word 页眉页脚显示实例无效');
+  const layout=latestDocxLayout(ast,instance.viewId);
+  const page=layout?.pages[instance.physical-1];
+  const story=page && layout && pageStories(ast,page,layout,instance.physical).stories?.find(s=>s.kind===command.story);
+  if (!story || !page || !layout || layout.fingerprint!==instance.layoutId ||
+      story.storyId!==instance.storyId || story.slot!==command.type || command.sectionId!==page.sectionId)
+    throw Object.assign(new Error('Word 页眉页脚显示实例已过期，请重新读取页码'),{code:'docx-story-instance-stale'});
+  if(story.shared && command.confirmedScope!==story.scope)
+    throw Object.assign(new Error('请先确认共享页眉页脚的影响范围'),{code:'docx-shared-story-confirmation'});
+}
+
 export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' | 'selection',
-  page: number, offset: number, limit: number) {
+  page: number, offset: number, limit: number, bodyOnly=false) {
   const selection = layout.selection;
   const selected = scope === 'selection';
   if (selected && !selection) throw new Error('当前纸面没有可读取的选区');
@@ -207,11 +273,73 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
   if (selected && nextOffset === undefined && !finished) throw new Error('Word 选区锚点已失效');
   return { offset, items, nextOffset, paginationComplete:layout.complete, laidOutPages:layout.pages.length,
     ...(layout.complete?{pageCount:layout.pages.length}:{}), environment: layout.environment,
+    ...(layout.viewId?{viewId:layout.viewId}:{}), ...(layout.missingFonts?{precision:'font-substitution'}:{}),
     layoutId: layout.fingerprint, layoutSerial:layout.serial, offsetUnit: 'utf-16', interval: 'half-open',
     ...(selected&&layout.glyphs ? {glyphs:layout.glyphs,metricUnit:'css-px'} : {}),
     ...(selected ? { backward: !!selection?.backward, start:selection?.start, end:selection?.end } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
       sectionPage:pages[0]!.sectionPage, sectionPages:pages[0]!.sectionPages, blank:pages[0]!.blank===true,
-      ...pageStories(ast,pages[0]!),
+      ...(bodyOnly?{}:pageStories(ast,pages[0]!,layout,page)),
       ...(pages[0]!.metrics ? {metrics:pageMetrics(pages[0]!.metrics)} : {}),
       ...(pages[0]!.width ? {paper:{width:pages[0]!.width,height:pages[0]!.height,unit:'css-px'}} : {}) }) };
+}
+
+// A header field has a single cache in the AST and as many display values
+// as there are page instances. Resolve its active source for this sheet only.
+export function readDocxPageFields(ast:DocxReadAst,layout:Layout,physical:number,id:string|undefined,offset:number,limit:number) {
+  const page=layout.pages[physical-1];
+  if (!page) {
+    if (!layout.complete) throw Object.assign(new Error('Word 文稿仍在分页'),{
+      code:'docx-pagination-pending',laidOutPages:layout.pages.length,retryable:true});
+    throw Object.assign(new RangeError('Word 物理页码超出范围'),{code:'docx-page-out-of-range'});
+  }
+  const section=ast.word.sections.findIndex(item=>item.id===page.sectionId);
+  const uses=new Map((pageStories(ast,page).stories??[]).map(story=>[story.partPath,story]));
+  const spans=new Map<string,Span[]>();
+  for(const span of page.spans) {
+    const group=spans.get(span.paragraphId)??[];
+    group.push(span);
+    spans.set(span.paragraphId,group);
+  }
+  const properties=ast.container.properties as {extended?:{Pages?:number}}|undefined;
+  const stable=layout.complete;
+  const items=[];
+  let total=0;
+  for(const field of ast.word.fields??[]) {
+    if (id!==undefined && id!==field.id) continue;
+    if (typeof field.instruction!=='string'||typeof field.sourcePartPath!=='string'||typeof field.paragraphId!=='string') continue;
+    const kind=/^\s*(PAGE|NUMPAGES|SECTION|SECTIONPAGES)\b/iu.exec(field.instruction)?.[1]?.toUpperCase();
+    if (!kind) continue;
+    const use=uses.get(field.sourcePartPath);
+    if (!use) {
+      if(field.sourcePartPath!==ast.container.documentPart)continue;
+      const fragments=spans.get(field.paragraphId);
+      if(!fragments)continue;
+      const p=findParagraphLocation(ast.word.blocks,field.paragraphId)?.paragraph;
+      let cursor=0,found=false;
+      for(const run of p?.runs??[]) {
+        if (run.fieldId===field.id && fragments.some(f=>cursor>=f.start &&
+          (f.end===undefined||cursor<f.end || cursor===f.end&&cursor===p.text.length))) {
+          found=true;
+          break;
+        }
+        cursor+=run.text.length;
+      }
+      if(!found)continue;
+    }
+    if (total++<offset||items.length>=limit) continue;
+    const raw=kind==='PAGE'?page.label:kind==='NUMPAGES'?layout.pages.length:
+      section<0?undefined:kind==='SECTION'?section+1:page.sectionPages;
+    const candidate=stable && raw!==undefined ? wordPageFieldText(field.instruction,String(raw)):undefined;
+    items.push({id:field.id,sourcePartPath:field.sourcePartPath,paragraphId:field.paragraphId,
+      instruction:field.rawInstruction??field.instruction,cached:field.result,locked:field.locked===true,
+      ...(candidate!==undefined?{candidate}:{}),
+      reason:field.locked?'field-locked':!stable?'pending-pagination':layout.missingFonts?'font-substitution':
+        candidate===undefined?'source-unavailable':use?'shared-instance':'calculated',
+      ...(use?{storyId:use.storyId,slot:use.slot,sourceSectionId:use.sourceSectionId}:{})});
+  }
+  return {physical,label:page.label,sectionId:page.sectionId,laidOutPages:layout.pages.length,
+    ...(layout.complete?{pageCount:layout.pages.length}:{}),storedPageCount:properties?.extended?.Pages,
+    layoutId:layout.fingerprint,viewId:layout.viewId,environment:layout.environment,stable,
+    ...(layout.missingFonts?{precision:'font-substitution'}:{}),
+    offset,items,total,...(offset+items.length<total?{nextOffset:offset+items.length}:{})};
 }

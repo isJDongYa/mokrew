@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { localDocxDriver } from './check-docx-visual-desktop.mjs';
+import { probe } from './check-docx-page-geometry-desktop.mjs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 const base = 'docx-41-package-ledger.docx';
@@ -84,7 +87,7 @@ export async function checkDocxPackage(context) {
     await click('.form-popover button[type=submit]');
     await waitForForm();
   };
-  const encryptedOpen = async (name, password, wrong, alreadyMaximized = false) => {
+  const encryptedOpen = async (name, password, wrong, alreadyMaximized = false, refused) => {
     if (!alreadyMaximized) await hit('open encrypted Word file ' + name, '.file-row[aria-label=' + JSON.stringify(name) + ']');
     await until(() => evaluate('Boolean(' + ui(unlock) + ')'), 'request the Word password');
     const submit = async value => {
@@ -94,8 +97,10 @@ export async function checkDocxPackage(context) {
     if (wrong) {
       await submit('wrong password');
       await visibleText('密码不正确', unlock + ' [role=status]');
+      if (process.env.MOKREW_DOCX_UNLOCK_CASE==='pair') assert.equal(host.runtime.tree.startById('mokrew.document.docx').live.size,0);
       assert.equal(await evaluate('Boolean(' + ui('.tab[data-active=true] button[aria-label=' + JSON.stringify(name) + ']') + ')'), false);
     }
+    if (wrong) refused?.();
     await submit(password);
     await until(() => evaluate('!' + ui(unlock) + ' && Boolean(' + ui('.tab[data-active=true] button[aria-label=' + JSON.stringify(name) + ']') + ' && ' + ui(paper) + ')'), 'open Word with the supplied password');
     if (!alreadyMaximized) await toggleMax(true);
@@ -110,6 +115,98 @@ export async function checkDocxPackage(context) {
     await until(() => evaluate('!' + ui(title)), 'close ' + name);
     await host.runtime.dispatch('document.discard', { id });
   };
+
+  if (process.env.MOKREW_DOCX_UNLOCK_CASE==='pair') {
+    const summarize=bytes=>createHash('sha256').update(bytes).digest('hex');
+    const provider=host.runtime.tree.startById('mokrew.document.docx');
+    const {inspectDocxContainer}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+    const scans=()=>{
+      const files=new Map();
+      for(const entry of readdirSync(dirname(project),{recursive:true,withFileTypes:true})) {
+        if(!entry.isFile() || entry.parentPath.startsWith(project))continue;
+        const absolute=join(entry.parentPath,entry.name);
+        let bytes;
+        try {bytes=readFileSync(absolute)}catch (error){if(error.code==='ENOENT')continue;throw error}
+        const patterns=[initialPassword,'wrong password','Package Custody Register',mutation];
+        files.set(absolute,{digest:summarize(bytes),zip:bytes.subarray(0,4).toString('hex')==='504b0304',
+          clear:patterns.some(value=>['utf8','utf16le'].some(encoding=>bytes.includes(Buffer.from(value,encoding))))});
+      }
+      return files;
+    };
+    const evidence=[],driver=localDocxDriver(context);
+    for(const name of [standard,agile]){
+      const path=join(project,name),original=readFileSync(path),test=probe(context,name);
+      const record=(step,fields={})=>{
+        evidence.push({name,step,digest:summarize(readFileSync(path)),sessions:provider.live.size,...fields});
+        test.report('open-protection',evidence);
+      };
+      const prior=scans();
+      const rejected=step=>{
+        assert.equal(provider.live.size,0);
+        assert.equal(summarize(readFileSync(path)),summarize(original));
+        const changed=[...scans()].filter(([file,value])=>prior.get(file)?.digest!==value.digest);
+        const matches=changed.filter(([,item])=>item.clear||item.zip);
+        record(step,{container:inspectDocxContainer(original),scanned:changed.length,clearOrPackage:matches.length});
+        assert.equal(matches.length,0);
+      };
+      await hit('Open a protected fixture','.file-row[aria-label='+JSON.stringify(name)+']');
+      await until(()=>evaluate('Boolean('+ui(unlock)+')'),'unlock dialog');
+      await click(unlock+' button[aria-label="关闭"]');
+      await until(()=>evaluate('!'+ui(unlock)),'cancel protected open');
+      assert.equal(provider.live.size,0);
+      assert.equal(summarize(readFileSync(path)),summarize(original));
+      rejected('cancelled');
+      await encryptedOpen(name,initialPassword,true,false,()=>rejected('refused'));
+      await edit();
+      const protectedState=async step=>{
+        const id=await activeDocument(),native=provider.get(id).native;
+        const {revision,dirty,cursor}=await host.runtime.dispatch('document.status',{id});
+        assert.equal(native.encrypted(),true);
+        assert.throws(()=>native.serialize(),/encrypted/u);
+        record(step,{revision,dirty,cursor,encrypted:native.encrypted(),plaintextExportDenied:true});
+      };
+      await protectedState('wrong-refused-then-open');
+      await append(mutation);
+      const value=async()=>(await test.read({scope:'search',query:mutation})).items;
+      await until(async()=>(await value()).length===1,'unsaved marker');
+      const hitRow=(await value())[0];
+      assert.equal(summarize(readFileSync(path)),summarize(original));
+      await protectedState('manual');
+      const editSuffix=()=>test.edit({kind:'word.editTextSelection',paragraphId:hitRow.paragraphId,
+        startOffset:hitRow.endOffset,endOffset:hitRow.endOffset,text:'X'});
+      await editSuffix();
+      const suffix=async()=>(await test.read({scope:'search',query:mutation+'X'})).items;
+      await until(async()=>(await suffix()).length===1,'agent suffix');
+      await protectedState('agent');
+      await until(()=>evaluate('document.querySelector(' + JSON.stringify('.document-body') + ').innerText.includes(' +JSON.stringify(mutation+'X')+')'),'paint suffix');
+      await driver.history('撤销');
+      await until(async()=>(await suffix()).length===0,'undo suffix');
+      await protectedState('undo');
+      await driver.history('重做');
+      await until(async()=>(await suffix()).length===1,'redo suffix');
+      await protectedState('redo');
+      await saveDocument();
+      const saved=readFileSync(path);
+      assert.equal(saved.subarray(0,8).toString('hex'),'d0cf11e0a1b11ae1');
+      assert.equal(saved.includes(Buffer.from(mutation)),false);
+      record('saved',{container:inspectDocxContainer(saved)});
+      savingCopy(name);
+      await close(name);
+      await encryptedOpen(name,initialPassword,true);
+      assert.equal((await suffix()).length,1);
+      await protectedState('cold');
+      await shot('encrypted-reopened-'+(name===standard?'first':'second'));
+      await edit();
+      await editSuffix();
+      await until(async()=>(await test.read({scope:'search',query:mutation+'XX'})).items.length===1,'continue');
+      await protectedState('continued');
+      await driver.history('撤销');
+      await until(async()=>(await suffix()).length===1,'restore');
+      await close(name);
+    }
+    passed('DOCX-07-DQ-06');
+    return;
+  }
 
   await openOffice(signed, paper);
   await visibleText('Package Custody Register');

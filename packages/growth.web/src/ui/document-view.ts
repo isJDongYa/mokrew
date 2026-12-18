@@ -868,6 +868,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordPrefix:{revision:number;pages:number;resume:(reason:'idle'|'jump'|'print',target?:number)=>void}|undefined;
   type ResumePapers={prefix:HTMLElement[];cursor:NonNullable<WordPageTransfer['resume']>;target?:number};
   let resumeCause:'idle'|'jump'|'print'|undefined;
+  const paperViewId=crypto.randomUUID();
   let paperPositionsTimer = 0;
   let paperPositionGeneration = 0;
   // Never send DOM text to the document engine. Only publish fragment addresses
@@ -878,27 +879,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   // Invalidate published addresses before changing a derived environment.
   // An older in-flight measurement is ordered before this empty report.
-  function clearPaperPositions() {
+  function clearPaperPositions(close=false) {
     ++paperPositionGeneration;
     window.clearTimeout(paperPositionsTimer);
     if (document?.format !== 'docx') return;
-    void get({view:'word-paper-positions',revision:document.revision,serial:nextPaperSerial(),
+    void get({view:'word-paper-positions',revision:document.revision,serial:nextPaperSerial(),viewId:paperViewId,primary:true,close,
       environment:'pending',pages:[]}).catch(()=>{ /* A closed view needs no refresh. */ });
   }
-  function schedulePaperPositions() {
-    if (disposed || document?.format !== 'docx') return;
-    const revision = document.revision;
-    const generation = ++paperPositionGeneration;
-    const pending = wordPrefix;
-    const serial = nextPaperSerial();
-    window.clearTimeout(paperPositionsTimer);
-    paperPositionsTimer = window.setTimeout(() => {
-      if (disposed || measuredDuringFontLoad || generation !== paperPositionGeneration || document?.revision !== revision
-        || paperInput.composing || !documentRoot.isConnected || wordMailMerge?.previewing) return;
-      // A virtualized page may have parked its children in a DocumentFragment.
-      // Off-screen content has the same AST addresses without forcing a mount.
-      const roots = wordWindow?.roots() ?? wordPapers;
-      const pages = wordPapers.map((page, i) => ({
+  // Print and screen share addresses. Print-only selections and merged
+  // records do not refer to the active root and never publish their spans.
+  function wordPaperAddresses(papers:readonly HTMLElement[],roots:readonly ParentNode[]) {
+    return papers.map((page, i) => ({
         label: page.dataset.pageLabel || String(i + 1),
         sectionId: page.dataset.wordSection,
         storyType: page.dataset.wordStoryType,
@@ -913,10 +904,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),
         })),
       }));
+  }
+  function wordPaperEnvironment() {
+    return [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, window.devicePixelRatio,
+      wordLayoutProfile.id, wordLayoutProfile.version, wordFontMetricsId(wordTypography)].join('/');
+  }
+  function schedulePaperPositions() {
+    if (disposed || document?.format !== 'docx') return;
+    const revision = document.revision;
+    const generation = ++paperPositionGeneration;
+    const pending = wordPrefix;
+    const serial = nextPaperSerial();
+    window.clearTimeout(paperPositionsTimer);
+    paperPositionsTimer = window.setTimeout(() => {
+      if (disposed || measuredDuringFontLoad || generation !== paperPositionGeneration || document?.revision !== revision
+        || paperInput.composing || !documentRoot.isConnected || wordMailMerge?.previewing) return;
+      // A virtualized page may have parked its children in a DocumentFragment.
+      // Off-screen content has the same AST addresses without forcing a mount.
+      const roots = wordWindow?.roots() ?? wordPapers;
+      const pages = wordPaperAddresses(wordPapers,roots);
       const explicit=wordPaperSelection(documentRoot);
       const selection=explicit ?? (!wordEditable() ? visibleWordTextRange() : undefined);
       void get({ view: 'word-paper-positions', revision, serial, complete:!pending,
-        environment: [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, window.devicePixelRatio, wordLayoutProfile.id, wordLayoutProfile.version, wordFontMetricsId(wordTypography)].join('/'),
+        viewId:paperViewId, primary:true, profile:wordLayoutProfile.id, missingFonts:!!missingWordFonts(wordTypography).length,
+        environment:wordPaperEnvironment(),
         pages, selection, glyphs:selectedWordFonts(documentRoot,explicit,wordTypography) }).catch(error => {
           if (!disposed && generation === paperPositionGeneration && document?.revision === revision
             && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
@@ -12308,6 +12319,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal) =>
       finishWordPrint(item, signal, () => app.api<View>('document.status', scope, signal),
         revision => app.api<{content:T}>('document.preview', {...scope, view, revision, base64, plan}, signal));
+    const printViewId=paperViewId+'/print';
+    const clearPrintLayout=()=>{
+      if (disposed || merged || document?.revision!==item.revision) return;
+      void get({view:'word-paper-positions',viewId:printViewId,revision:item.revision,serial:nextPaperSerial(),
+        environment:'pending',purpose:'print',pages:[]}).catch(()=>{});
+    };
     const dialog = openWordPrintPreview(app, {
       directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
       fieldsAvailable:!merged && !hasRevisions && list(word.fields).some(f=>!f.locked),
@@ -12330,15 +12347,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       read: async (markup, signal, output) => {
         const mode = markup ? 'markup' : 'final';
         const same=merged || mode===currentMode || !hasRevisions;
+        clearPrintLayout();
+        const serial=nextPaperSerial();
+        const publish=(sheets:HTMLElement[], roots:readonly ParentNode[], root:HTMLElement)=>{
+          if (!same || merged || signal.aborted || document?.revision!==item.revision || output.selection ||
+              output.updateFields || output.includeHidden || measuredDuringFontLoad) return;
+          const pages=wordPaperAddresses(sheets,roots);
+          const range=wordPaperSelection(documentRoot);
+          const glyphs=selectedWordFonts(root,range,wordTypography);
+          void get({view:'word-paper-positions',viewId:printViewId,revision:item.revision,serial,complete:true,
+            environment:wordPaperEnvironment(),purpose:'print',profile:wordLayoutProfile.id, paperOverride:!!output.paper,
+            pages,selection:range,glyphs,missingFonts:!!missingWordFonts(wordTypography).length}).catch(()=>{});
+        };
         if (same && !output.paper && !output.includeHidden && !output.selection && !output.updateFields &&
           !(wordEditable()&&documentRoot.querySelector('[data-word-hidden-run]'))) {
+          publish(pages,stream?.roots()??pages,documentRoot);
           if (stream) return { ...stream.printSource(signal), comments: list(word.comments) };
           await Promise.allSettled(pictures.values());
           signal.throwIfAborted();
           return { pages, comments: list(word.comments) };
         }
         stream?.preserveFonts(signal);
-        const projection = output.updateFields ? await get({view:'word-field-layout',command:{kind:'word.refreshFields',
+        const projection = output.updateFields ? await get({view:'word-field-layout',viewId:paperViewId+'/print',command:{kind:'word.refreshFields',
           pagination:wordFieldPagination(pages,list(word.sections))}},signal) : same?undefined:
           await get({view:'workbench',reviewMode:mode}, signal);
         if (projection && projection.document.revision !== item.revision || document?.revision!==item.revision) {
@@ -12357,6 +12387,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           await Promise.allSettled(pictures.values());
           signal.throwIfAborted();
           wordReadingOrder(projectedPages, id + '-print', local);
+          publish(projectedPages,projectedPages,measuring);
           return { pages: projectedPages, comments: list(projectedWord.comments) };
         } finally { measuring.remove() }
       },
@@ -12372,6 +12403,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       window.addEventListener(type, supersede, { capture:true, signal });
     }
     dialog.addEventListener('close', () => {
+      if (printPreview===dialog) clearPrintLayout();
       const restore = !signal.aborted && printPreview === dialog;
       returnToPaper.abort();
       if (printPreview === dialog) printPreview = undefined;
@@ -13471,7 +13503,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     let failure: WordPaginationReport | undefined;
     const result = await settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
-        const reply = await get({ view: 'word-field-layout', command: candidate });
+        const reply = await get({ view: 'word-field-layout', viewId:paperViewId,command: candidate });
         if (disposed || reply.document.revision !== revision || document?.revision !== revision || !wordEditable()) {
           throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
         }
@@ -15100,7 +15132,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const sectionName = sectionIndex >= 0 ? local(['第 ' + (sectionIndex + 1) + ' 节', 'Section ' + (sectionIndex + 1)]) : '';
     const linked = sectionIndex > 0 && (!story || story.inherited === true);
     const inherited = linked ? local(['与上一节相同', 'Same as previous']) : '';
-    const label = element('span', 'word-story-editor-label', [name, sectionName, variant, inherited].filter(Boolean).join(' · '));
+    const linkedSections = story?.partPath && sections.flatMap((owner,i) =>
+      list(owner[target.story === 'header' ? 'headers' : 'footers']).some(s=>s.partPath===story.partPath) ? [i+1] : []);
+    const sharing = Array.isArray(linkedSections) && linkedSections.length>1
+      ? local(['将同步修改第 '+linkedSections.join('、')+' 节', 'Edits apply to sections '+linkedSections.join(', ')]) : '';
+    const label = element('span', 'word-story-editor-label', [name, sectionName, variant, inherited, sharing].filter(Boolean).join(' · '));
     label.contentEditable = 'false';
     const close = button(local(['关闭页眉页脚编辑', 'Close header and footer editing']), closeWordPageStory, 'x');
     close.contentEditable = 'false';
@@ -22698,8 +22734,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
       }
       if(app.worksheetBeforeSave.get(id)===flushWorkbookZoom)app.worksheetBeforeSave.delete(id);
+      clearPaperPositions(true);
       disposed = true;
-      window.clearTimeout(paperPositionsTimer);
       slideFormattingPopup?.dismiss();
       slideChartDataPopup?.dismiss();
       slideChartToolPopup?.dismiss();

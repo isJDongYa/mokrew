@@ -125,7 +125,11 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     // IDs in the main story here would rewrite an otherwise untouched part.
     if (command.kind === 'word.editNoteRange' || (command.kind === 'word.updateNote' && command.moveTo === undefined))
         return updateWordNote(entries, partPath, context, command);
-    ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
+    // A drawing replacement or geometry edit keeps every paragraph and
+    // table address. Do not seed IDs in otherwise untouched body content.
+    const preserveStructure=command.kind === 'word.replaceImage' || command.kind === 'word.setImageProperties';
+    if (!preserveStructure)
+        ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     const trackChanges = wordTrackChangesEnabled(entries, partPath, partChanges);
     if (isWordShapeGroupCommand(command)) {
         if (trackChanges) throw new Error('请先关闭修订再组合图形');
@@ -702,7 +706,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         deleteWordComment(entries, partPath, context, [...context.removedComments.keys()]);
     }
     pruneGeneratedWordListDefinitions(context);
-    ensureStableContextStructuralIdentifiers(context);
+    if (!preserveStructure) ensureStableContextStructuralIdentifiers(context);
 }
 
 function materializeWordAltChunk(entries, documentPartPath, context, source) {

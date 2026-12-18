@@ -181,15 +181,17 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
       ...(reason ? {reason} : {}),
       inputs: page(node.inputs,offset,limit), consumers: page(node.consumers,offset,limit),
       ...(node.problem ? { problem: node.problem } : {}) };
+    const table=node.tableFormula && {...node.tableFormula.summary,blankHandling:'skip',
+      cells:page(node.tableFormula.cells,offset,limit)};
     const choices = field.interactive?.options && page(field.interactive.options,offset,limit);
     const entries = field.legacyForm?.options && page(field.legacyForm.options,offset,limit);
-    return { field: { ...summarizeField(field), locked:field.locked===true,
+    return { ...(table?{tableFormula:table}:{}), field: { ...summarizeField(field), locked:field.locked===true,
       ...(field.interactive ? { interactive: { ...compact(field.interactive,['kind','prompt','bookmark','defaultValue','once','literal','style','tip']),
         ...(choices ? { options: { ...choices,items:choices.items.map(entry=>compact(entry,['id','name','category'])) } } : {}) } } : {}),
       ...(field.legacyForm ? { legacyForm: { ...compact(field.legacyForm,['type','name','enabled','calcOnExit','entryMacro','exitMacro','inputType','maxLength','format','checked','defaultValue','defaultIndex','selectedIndex']),
         ...(entries ? { options:{ ...entries,items:entries.items.map(item=>excerpt(item)) } } : {}) } } : {}),
       hasCachedResult:typeof field.result==='string' && (field.representation!=='complex' || !!field.boundaries?.some(item=>item.kind==='separate')) }, dependencies, ...nested,
-      nextOffset: nested.nextOffset ?? segments.nextOffset ?? dependencies.inputs.nextOffset ?? dependencies.consumers.nextOffset ?? choices?.nextOffset ?? entries?.nextOffset,
+      nextOffset: nested.nextOffset ?? segments.nextOffset ?? dependencies.inputs.nextOffset ?? dependencies.consumers.nextOffset ?? table?.cells.nextOffset ?? choices?.nextOffset ?? entries?.nextOffset,
       syntax: {
       ...segments,
       ...(node.expression ? {expression:structuredClone(node.expression)} : {}),

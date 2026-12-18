@@ -11,6 +11,17 @@ export type DocxXmlPart = Readonly<{
 
 const locationsByTree = new WeakMap<XmlTree, WeakMap<object, SourceSpan>>();
 const originalBytesByTree = new WeakMap<XmlTree, Uint8Array>();
+// Pin only the immutable import, never an intermediate edit or an archive
+// handle. Its element extents can be used by the incremental XML compiler.
+const sources = new WeakMap<XmlTree, DocxXmlPart>();
+function inheritSource(part:DocxXmlPart,tree:XmlTree) {
+  const source=sources.get(part.tree)??part;
+  if(originalBytesByTree.has(source.tree))sources.set(tree,source);
+}
+export function docxXmlPartSource(part:DocxXmlPart) {
+  const source=sources.get(part.tree);
+  if (source?.path===part.path) return source;
+}
 
 export type DocxArchiveReader = Pick<ReadonlyMap<string, Uint8Array>, 'get' | 'has' | 'keys' | 'size'> & {
   peekXmlTree?: (path: string) => XmlTree | undefined;
@@ -72,12 +83,14 @@ export function editDocxSubtree(part: DocxXmlPart, path: readonly number[], edit
     return remember(node, Object.freeze({ ...node, children }));
   }
   const tree = descend(part.tree, 0);
+  inheritSource(part,tree);
   if (locations) locationsByTree.set(tree, locations);
   return changedDocxXmlPart(part.path, tree);
 }
 
 export function createDocxXmlPartDraft(part: DocxXmlPart) {
   const tree = structuredClone(part.tree);
+  inheritSource(part,tree);
   const original = locationsByTree.get(part.tree);
   if (original) {
     const copied = new WeakMap<object, SourceSpan>();
