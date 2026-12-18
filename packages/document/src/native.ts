@@ -210,6 +210,7 @@ export class NativeFormat implements DocumentEngine {
   }
   // Only one ordinary save may be in flight per binding. Other compilations
   // cannot acquire or replace its receipt, even if they produce equal bytes.
+  private readonly publishing = new WeakMap<LiveDocument,object>();
   private readonly publications = new WeakMap<LiveDocument, { saveId: string; digest: string; receipt?: unknown }>();
   async serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const live = this.get(id);
@@ -220,11 +221,18 @@ export class NativeFormat implements DocumentEngine {
         throw Object.assign(new Error('副本确认无效，请重新检查'),{code:'DOCUMENT_STALE_REVIEW'});
       return session.compile(options.copy,this.driver.compatibility,options.signal);
     }
-    if (options?.saveId && live.native) this.driver.compatibility?.checkSave?.(live.native);
+    const attempt=options?.saveId ? {} : undefined;
+    if (attempt) {
+      if (live.native) this.driver.compatibility?.checkSave?.(live.native);
+      this.publishing.set(live,attempt);
+      this.publications.delete(live);
+    }
     const output = await this.compile(id, unchanged, options);
     options?.signal?.throwIfAborted();
-    if (this.get(id) !== live) throw new Error('文档已重新打开，请重新编译');
+    if (this.live.get(id) !== live) throw new Error('文档会话已关闭或已重新打开，请重新编译');
     if (options?.saveId) {
+      if (this.publishing.get(live)!==attempt)
+        throw Object.assign(new Error('当前文档已变更，请重新保存'),{code:'DOCUMENT_STALE_SAVE'});
       const digest = createHash('sha256').update(output).digest('hex');
       this.publications.set(live, { saveId: options.saveId, digest, receipt: this.receipts.get(output)?.revision });
     }
@@ -268,7 +276,9 @@ export class NativeFormat implements DocumentEngine {
     // The bridge may clone the bytes. Validate them before consuming the pending
     // publication so that a mismatched callback cannot block a subsequent valid one.
     const supplied = legacy instanceof Uint8Array ? legacy : undefined;
-    if (publication?.saveId !== saveId ||
+    // A binding that has negotiated tagged saves cannot later be marked
+    // clean by an untagged preview, even during compilation or after a retry.
+    if ((this.publishing.has(live) && !publication) || publication?.saveId !== saveId ||
         (publication && supplied && createHash('sha256').update(supplied).digest('hex') !== publication.digest)) {
       throw Object.assign(new Error('保存回执已过期或不属于此文档'), { code: 'DOCUMENT_STALE_SAVE' });
     }

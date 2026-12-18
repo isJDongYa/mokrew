@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, statSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -90,6 +90,7 @@ test('a save acknowledgement belongs to a live document and survives a copied ou
   assert.deepEqual(accepted,[]);
   engine.saved('a',bytes.slice(),'one');
   assert.throws(() => engine.saved('a',bytes,'one'), {code:'DOCUMENT_STALE_SAVE'});
+  assert.throws(() => engine.saved('a',copy), {code:'DOCUMENT_STALE_SAVE'});
   await engine.serialize('a',false,{saveId:'two'});
   engine.close('a');
   await open('a');
@@ -151,6 +152,17 @@ for (const format of ['docx','xlsx','pptx','pdf']) test(format+' isolated engine
     assert.doesNotMatch(JSON.stringify(disk.content),/arch07-first-q91/);
   }
   assert.deepEqual(app.tree.instances().filter(i=>i.id.startsWith('mokrew.document.')).map(i=>i.id),['mokrew.document.'+format]);
+  if (format!=='pdf' && process.getuid?.()!==0 && process.platform!=='win32') {
+    // Refuse publication in the real directory. The same revision must be
+    // retryable, without a ghost save, a cleared draft or a history jump.
+    const mode=statSync(project).mode & 0o777;
+    chmodSync(project,0o555);
+    try {
+      await assert.rejects(call('save',{revision:first.revision}), /EACCES|EPERM|权限|禁止|写入/u);
+      assert.equal(digest(),original);
+      assert.deepEqual(await call('status'),first);
+    } finally { chmodSync(project,mode) }
+  }
   const saved = await call('save',{revision:first.revision});
   assert.equal(saved.dirty,false);
   assert.ok(saved.historyNode && saved.historyNode === first.historyNode);
