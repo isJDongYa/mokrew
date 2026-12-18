@@ -69,6 +69,9 @@ export async function ownerDesktop(ctx){
     await inspect('live',true);
     await shot('owner-'+test+'-live');
     for(const [action,delta,step] of [['撤销',0,'undo'],['重做',1,'redo']]){
+      const revision=String((await status()).revision);
+      await until(()=>ctx.evaluate(ctx.ui(surface)+'.dataset.documentRevision==='+JSON.stringify(revision)),'render current revision before '+action);
+      await ctx.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
       await hit(action,'.office-quick-actions button[aria-label="'+action+'"]:not(:disabled)');
       await until(async()=>(await status()).cursor===initial.cursor+delta,step);
       await inspect(step,!!delta);

@@ -100,7 +100,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
   const visualExtents:Props[]=[];
   const models = new Map((slide.models3d as readonly PptxModel3d[] | undefined)?.map(model=>[model.drawingId, model]));
   const resources = new Map<string, string>();
-  const page = { fitSteps: options.fitSteps === true, frame:pageFrame, typefaces: pageFonts(source, resources), ...size, sx: width / size.width, sy: height / size.height, theme: slide.theme ?? {}, remaining: 100_000 };
+  const page = { fitJoint: options.fitJoint === true, measuredFace: options.measuredFace === true, fitSteps: options.fitSteps === true, frame:pageFrame, typefaces: pageFonts(source, resources), ...size, sx: width / size.width, sy: height / size.height, theme: slide.theme ?? {}, remaining: 100_000 };
   const charts: ChartFrame[] = [];
   const diagramFonts = new Set<string>();
   const boxes: TextBox[] = [], surfaces: Surface[] = [], tables: Props[] = [];

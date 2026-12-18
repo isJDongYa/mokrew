@@ -1197,6 +1197,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let slidePathTarget: { slideId: unknown; shapeId: string; selection?: SlidePathFocus } | undefined;
   let slidePathControls: AbortController | undefined;
   let slideTextRange: SlideTextRange | undefined;
+  let slideFitTarget:Fields|undefined;
   let reviewSlideFit: { slideId:string; shapeId:string; revision:number } | undefined;
   const reviewingFit=(slideId:unknown,shapeId:unknown)=>!!reviewSlideFit && reviewSlideFit.revision===document?.revision
     && reviewSlideFit.slideId===slideId && reviewSlideFit.shapeId===shapeId;
@@ -1510,6 +1511,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const read=(cancellation?:AbortSignal)=>app.api<{ document: View; content: Fields }>('document.preview', {
       ...scope,
       ...(wordReview.mode === 'markup' ? {} : { reviewMode: wordReview.projection }),
+      ...(document?.format === 'pptx' && slideFitTarget && ['workbench','presentation-frame-text','presentation-frame-resize'].includes(String(fields.view)) ? { target:slideFitTarget } : {}),
       ...(document?.format === 'pdf' && hidePdfReview && !fields.print && (!fields.view || fields.view === 'workbench') ? {hideReview:true} : {}),
       ...(document?.format !== 'pdf' ? {} : document.mode === 'read'
         ? { layerVisibility: { ...pdfLayerVisibility } } : { baseLayerConfig: true, textHitGeometry: true }),
@@ -4014,8 +4016,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (item.format==='pptx') await flushSlideEdits();
           else await commitInput(true);
           await pendingMutation;
-          if (!disposed && document?.id===item.id && request && !sheetView?.hasDraft())
-            openOfficeReview(app,scope,document,request.signal);
+          if (!disposed && document?.id===item.id && request && !sheetView?.hasDraft()) {
+            let selected:string|undefined;
+            if(item.format==='pptx' && !slideMasterSelection && shapeIds.length===1) {
+              const page=currentSlide();
+              const matches=slideTargets(list(page.elements)).filter(({shape})=>shape.id===shapeIds[0]);
+              if(page.id && matches.length===1) selected=text(obj(matches[0]!.shape.meta).nodeId) ||
+                'pptx:shape:'+page.id+':'+shapeIds[0];
+            }
+            openOfficeReview(app,scope,document,request.signal,selected);
+          }
         }),
       }]),
       ...(item.format==='docx' && window.mokrew?.wordPrintPdf ? [{fileCommand: 'pdf' as const, label:local(['导出 PDF','Export PDF']),
@@ -12189,9 +12199,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       const presentation = obj(snapshot.presentation);
       const version = text(snapshot.snapshot);
+      const target=slideFitTarget && {...slideFitTarget,purpose:'print'};
       const dialog = openSlidePrintPreview(app, {
         renderPrintImage: async (slideId, signal) => {
-          const { content } = await get({ view: 'presentation-print-page', snapshot: version, slideId }, signal);
+          const { content } = await get({ view: 'presentation-print-page', snapshot: version, slideId, target }, signal);
           signal.throwIfAborted();
           if (content.snapshot !== version || content.slideId !== slideId || !content.base64) {
             throw new Error(local(['请重新打开打印预览', 'Reopen print preview']));
@@ -19801,16 +19812,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           let command=textCommand(edited,slideId,shapeId);
           if (!command) return;
+          const priorTarget=slideFitTarget;
           if(reviewingFit(slideId,shapeId) && document && request) {
             const revision=document.revision,signal=request.signal;
             const plan=await get({view:'presentation-text-fit',command,revision},signal);
-            const choice=await confirmSlideTextFit(app,plan.content,signal);
+            const selection=await confirmSlideTextFit(app,plan.content,signal,async target=>
+              (await get({view:'presentation-text-fit',command,revision,target},signal)).content);
+            const {choice}=selection;
             if(choice==='cancel')throw new Error(local(['保留了本次文字草稿。','The text draft was retained.']));
-            if(plan.document.revision!==revision || document?.revision!==revision)throw new Error(local(['文本框已变化，请重新核对。','Review the updated text frame.']));
-            if(choice==='adjust')command=obj(plan.content.combined);
+            if(plan.document.revision!==revision || selection.plan.revision!==plan.content.revision || document?.revision!==revision)throw new Error(local(['文本框已变化，请重新核对。','Review the updated text frame.']));
+            slideFitTarget=choice==='adjust'?selection.target:undefined;
+            if(choice==='adjust') command=slideFitTarget?{...command,fitTarget:slideFitTarget}:obj(selection.plan.combined);
             reviewSlideFit=undefined;
           }
-          await applyCommand({slideTextSource,command});
+          try {
+            await applyCommand({slideTextSource,command});
+          } catch(error) {
+            slideFitTarget=priorTarget;
+            throw error;
+          }
         };
         const select = ({ start, end }: { start: number; end: number }, showToolbar = true) => selectSlideTextRange(surface,
           { slideId, shapeId, start, end }, () => node.querySelector<HTMLElement>('[data-slide-inline-editor], .document-inline-input'), showToolbar);

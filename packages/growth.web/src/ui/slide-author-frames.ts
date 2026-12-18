@@ -1,5 +1,5 @@
 type Line = { start:number; end:number; paragraph:number; x:number; y:number; width:number };
-export type SlideFrame = {scale:number;clipped:boolean;exhausted:boolean;lines:Line[]};
+export type SlideFrame = {scale:number;displayScale?:number;clipped:boolean;exhausted:boolean;lines:Line[]};
 
 // Keep a single logical run for editing and lookup. Visual line fragments are
 // not paragraph breaks and add no characters to the selection or clipboard.
@@ -56,7 +56,7 @@ export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:Slid
     if (current.length && !box.contains(current[0]!.part)) clear();
     if (!current.length && !build()) return false;
     box.dataset.slideTextOwner='engine';
-    box.style.setProperty('--slide-text-scale',String(frame.scale));
+    box.style.setProperty('--slide-text-scale',String(frame.displayScale??frame.scale));
     // Measure only the device's baseline and advance. The engine has already
     // chosen the line ends and font size, including in small thumbnails.
     const probes=current.map(({part,line})=>{

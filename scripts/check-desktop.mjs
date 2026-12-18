@@ -2279,8 +2279,13 @@ try {
       lifecycle: ['./check-pptx-lifecycle-desktop.mjs', 'pptxLifecycleFixtures', 'checkPptxLifecycleDesktop'],
       slideRoster: ['./check-pptx-slide-roster-desktop.mjs', 'pptxSlideRosterFixtures', 'checkPptxSlideRosterDesktop'],
       astRender: ['./check-pptx-ast-render-desktop.mjs', 'pptxAstRenderFixtures', 'checkPptxAstRenderDesktop'],
+      reviewPresentation:['./check-pptx-review-desktop.mjs','reviewSamples','checkReviewPresentation'],
+      interopFit:['./check-pptx-interop-desktop.mjs','interopFixtures','checkInteropFit'],
       ...(process.env.MOKREW_PPTX_SCENARIO==='textFitRevisions' ? {
         textFitRevisions: ['./check-pptx-fit-desktop.mjs','fitFixtures','checkFitRevisions'],
+      } : {}),
+      ...(process.env.MOKREW_PPTX_SCENARIO==='concurrentFit' ? {
+        concurrentFit: ['./check-pptx-concurrent-fit-desktop.mjs','interopFixtures','checkConcurrentFit'],
       } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='dragRevision' ? {
         dragRevision: ['./check-pptx-drag-revision-desktop.mjs','dragSamples','checkDragRevision'],
@@ -2597,6 +2602,8 @@ try {
         copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', name), join(project, basename(name)));
       }
       pptxScenarios.push(module[checkExport]);
+      if (scenario==='reviewPresentation') module.prepareReview(project);
+      if (scenario==='interopFit' || scenario==='concurrentFit') module.prepareInterop(project);
       if (scenario==='ownerRevisions') module.prepareOwnerCopies(project);
       if (scenario==='masterInheritance') module.preparePair(project);
       if (scenario==='workbookInputs'||scenario==='chartAlone') module.prepareDependent(project);
@@ -3625,8 +3632,9 @@ try {
   const selectChat = id => evaluate(`document.querySelector(${JSON.stringify('[data-session="' + id + '"] .tree-label')}).click()`);
   const rail = view => evaluate(`document.querySelector(${JSON.stringify('#activity [data-rail-view="' + view + '"]')}).click()`);
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
+    let peerCount=0;
     const openPeer=()=>{
-      const peerProfile=join(directory,'peer');
+      const peerProfile=join(directory,++peerCount===1?'peer':'peer-'+peerCount);
       const parameters=args.map(arg=>arg==='--user-data-dir='+profile?'--user-data-dir='+peerProfile:arg);
       assert.ok(parameters.includes('--headless'));
       const instance=spawn(program,parameters,{env:environment,stdio:'ignore'});

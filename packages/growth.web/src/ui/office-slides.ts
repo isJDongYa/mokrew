@@ -686,7 +686,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     rightToLeftColumns: values.order === 'rtl' })! : undefined, 'position');
   const textDirection = tools.select(['文字方向', 'Text direction'], stringValue(textBoxProperties.vertical) || 'horizontal', textDirections,
     hasTextBody ? vertical => runCommand(changeTextBox({ vertical })) : undefined);
-  const fitAfterEdit=hasTextBody && textBoxProperties.overflow==='shape-autofit' && canvas.fitAfterEdit
+  const fitAfterEdit=hasTextBody && (textBoxProperties.overflow==='shape-autofit' || textBoxProperties.overflow==='text-autofit') && canvas.fitAfterEdit
     ? tools.action(['编辑后核对框尺寸','Review frame size after editing'],'scaling',canvas.fitAfterEdit.toggle,
       {pressed:canvas.fitAfterEdit.selected}) : undefined;
   const textAutofit = tools.select(['文字自适应', 'Text autofit'], stringValue(textBoxProperties.overflow) || 'none', slideTextAutofits,

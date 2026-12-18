@@ -295,7 +295,7 @@ function setTextBoxProperties(body, change, profile) {
     if (typeof change.rightToLeftColumns !== 'boolean') throw new TypeError('PPTX column direction must be a boolean');
     attributes.push(['rtlCol', change.rightToLeftColumns ? '1' : '0']);
   }
-  if ('overflow' in change && !Object.hasOwn(autofitModes, change.overflow)) throw new TypeError('Unsupported PPTX text autofit');
+  if ('overflow' in change && change.overflow!==null && !Object.hasOwn(autofitModes, change.overflow)) throw new TypeError('Unsupported PPTX text autofit');
   let layout = firstOoxmlElement(body, profile.drawingml, 'bodyPr');
   if (!layout) {
     layout = ooxmlElement(ooxmlName('a', 'bodyPr', profile.drawingml));
@@ -318,8 +318,13 @@ function setTextBoxProperties(body, change, profile) {
     if (!(name in change)) continue;
     if (fitName !== 'normAutofit') throw new TypeError('PPTX ' + name + ' applies to text autofit only');
     const percent = change[name];
+    if (percent === null) { fitAttrs.push([attribute,undefined]); continue }
     if (!Number.isFinite(percent) || percent < min || percent > max) throw new RangeError('PPTX ' + name + ' is out of range');
     fitAttrs.push([attribute, String(Math.round(percent * 1000))]);
+  }
+  if (change.overflow===null && fit) {
+    layout.children.splice(layout.children.indexOf(fit),1);
+    changed=true;
   }
   let next = fit;
   if (fitName && fitName !== fit?.name.localName) {

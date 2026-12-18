@@ -28,7 +28,7 @@ test('PPTX-P092–PPTX-P096 match placeholders and retain independent inheritanc
       direct: { partPath: slidePart(1), shapeId: '2', type: 'title', index: 0 },
       layout: { partPath: slidePath, shapeId: '2', type: 'title', index: 0 },
       master: { partPath: masterPath, shapeId: '2', type: 'title', index: 0 },
-      transform: 'layout',
+      transform: 'layout', autofit: 'master',
     });
     assert.equal(firstTitle.bounds.x, 760_000);
     assert.equal(first.directElements.find(shape => shape.id === '2').transformExplicit, false);

@@ -1,3 +1,5 @@
+import { measuredRegularFace } from './fitPolicy.js';
+import { solveJointFit, jointAdvance, jointGrowthHeight, jointLineHeight } from './jointFit.js';
 import { solvePptxTextFit } from '@mokrew/document/drawing/pptx-text-fit';
 import { visualPositions, shapedClusters } from './shapedText.js';
 import type { DrawingFrame } from '@mokrew/document/drawing/drawing-frame';
@@ -30,7 +32,7 @@ export const EMU = 12700;
 export type Props = Readonly<Record<string, any>>;
 export type Point = { x: number; y: number };
 export type Frame = { x: number; y: number; width: number; height: number };
-export type LayoutPage = { fitSteps?: boolean; frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
+export type LayoutPage = { measuredFace?:boolean; fitJoint?:boolean; fitSteps?: boolean; frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
 type Piece = { pictureBullet?:string; math?: ReturnType<typeof layoutMath>; mathId?: string; text: string; start: number; end: number; font: string; size: number; color: string; width: number;
   shift: number; tracking: number; kerning: 'none' | 'normal' | 'auto'; index: number; gap?: number;
   ascent: number; descent: number; rtl: boolean; underline: boolean; strike: boolean };
@@ -184,10 +186,20 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   const toPage = localToPage(page.frame,origin,angle,EMU,{x:-w/2+left,y:-h/2+top});
   // A line is measured in points. Allow one twip in this profile,
   // avoiding spurious wraps from fractional advances at an exact boundary.
-  const stepped = page.fitSteps === true && p.overflow === 'text-autofit';
-  const allowance = stepped ? .05 : 0;
+  const eligible = !page.measuredFace || !cell && !turned && !p.textWarp &&
+    body.paragraphs?.every((para:Props)=>!para.bullet && !para.lineSpacing && !para.rightToLeft &&
+      para.runs?.every((run:Props)=>{
+        const style=effectivePptxRun(para,run,page.theme.fonts).values;
+        return !run.math && !run.fieldId && /^[0-9]+$/u.test(run.text) &&
+          style.fontFamily==='Courier New' && style.fontSize===24 && !style.bold && !style.italic &&
+          !style.spacing && !style.baseline;
+      })) && !page.typefaces.resolve('Courier New','regular') && page.typefaces.has('Courier New') &&
+    page.typefaces.system('Courier New','regular')?.digest===measuredRegularFace;
+  const stepped = eligible && page.fitSteps === true && p.overflow === 'text-autofit';
+  const joint = eligible && page.fitJoint === true;
+  const allowance = stepped || joint ? .05 : 0;
   const baseLimitations = [...limitations];
-  function flow(scale: number) {
+  function flow(scale: number, reduction = p.lineSpaceReduction ?? 0) {
     const limitations = new Set(baseLimitations);
     const lines: Line[] = [];
     const fonts: Props[] = [], cache = new Map<string, { font: string; index: number }>();
@@ -206,7 +218,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       const originalSize = style.fontSize ?? 18;
       const base = Math.min(4096, Math.max(0.1, originalSize * scale));
       const shift = base * (style.baseline ?? 0) / 100;
-      const size = shift ? base * 0.65 : base;
+      const size = joint ? Math.round(base) : shift ? base * 0.65 : base;
       const tracking = style.spacing ?? 0;
       const kerning = style.kerning === undefined ? 'auto' : base >= style.kerning ? 'normal' : 'none';
       const variant = style.bold ? style.italic ? 'boldItalic' : 'bold' : style.italic ? 'italic' : 'regular';
@@ -252,7 +264,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
         const font = flags + size + 'px "' + (useEmbedded?.alias ?? family).replace(/["\\]/gu, '') + '"';
         choice = { font, index: fonts.length };
         fonts.push({ requested, family, role, script, token, fallback: !!reason, size, originalSize, variant, shift, tracking, kerning,
-          source: useEmbedded ? 'embedded' : 'system', reason, coverage: covered ? 'cmap' : 'unverified',
+          source: useEmbedded ? 'embedded' : 'system', ...(joint && {unroundedSize:base}), reason, coverage: covered ? 'cmap' : 'unverified',
           encoding: useEmbedded?.encoding, digest: useEmbedded?.digest ?? local?.digest, face:local?.face,
           actualWeight:local?.weight, actualItalic:local?.italic, resourceId: embedded?.resourceId, access: embedded?.access });
         cache.set(code, choice);
@@ -268,7 +280,12 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
         limitations.add('metrics-unavailable');
         ascent = size; descent = 0;
       }
-      return { text, start, end: start + text.length, index: choice.index, font: choice.font, size, shift, tracking, kerning, width: m.width || 0, ascent, descent,
+      if (joint) {
+        const height=jointLineHeight(size,reduction);
+        ascent=height*ascent/(ascent+descent);
+        descent=height-ascent;
+      }
+      return { text, start, end: start + text.length, index: choice.index, font: choice.font, size, shift, tracking, kerning, width: joint ? jointAdvance(m.width) : m.width || 0, ascent, descent,
         rtl, color: style.color ?? style.textPaint?.color ?? '#000000', underline: !!style.underline && style.underline !== 'none', strike: !!style.strike && style.strike !== 'none' };
     }
     for (const [paragraph, para] of (body.paragraphs ?? []).entries()) {
@@ -303,7 +320,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           descent = Math.max(descent, part.descent - part.shift);
         }
         const natural = ascent + descent;
-        const lineHeight = Math.max(0, spacing(para.lineSpacing, natural, natural) - natural * (p.lineSpaceReduction ?? 0) / 100);
+        const lineHeight = Math.max(0, spacing(para.lineSpacing, natural, natural) - natural * (joint ? 0 : reduction) / 100);
         let space = width - startX - endMargin - used;
         if (space > 0 && (para.alignment === 'distributed' || wrapped && para.alignment === 'justify')) {
           const gaps = pieces.slice(0, -1).filter(piece => para.alignment === 'distributed' || /^ +$/u.test(piece.text) || eastAsian.test(piece.text));
@@ -348,7 +365,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           continue;
         }
         const splitFallback = fonts[part.index]?.reason === 'missing-glyph' && word.length > 1;
-        if (splitFallback || word.length > 128 || wrap && para.latinLineBreak && /^[a-zA-Z0-9]/u.test(word)
+        if (joint || splitFallback || word.length > 128 || wrap && para.latinLineBreak && /^[a-zA-Z0-9]/u.test(word)
             || wrap && part.width > width - margin - endMargin && !/^[\t\r\n\v]/u.test(word)) {
           for (const { segment, index } of graphemes.segment(word)) tokens.push(measure(style, segment, offset + index));
         } else tokens.push(part);
@@ -392,6 +409,17 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       offset++;
     }
 
+    if(joint && reduction && lines.length) {
+      const last=lines.at(-1)!;
+      const size=last.pieces[0]?.size;
+      if(size) {
+        const end=jointLineHeight(size,reduction,true);
+        const extra=end-last.height;
+        last.height=end;
+        for(const piece of last.pieces)piece.descent+=extra;
+        cursor+=extra;
+      }
+    }
     // Keep logical order independent of the physical direction of the columns.
     const extents = Array<number>(columns).fill(0);
     let column = 0, origin = 0;
@@ -405,24 +433,33 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       extents[column] = Math.max(extents[column]!, line.y + line.height);
     }
     extents[column] = Math.max(extents[column]!, cursor - origin);
-    return { limitations, fonts, lines, extents, scale, maxWidth, usedHeight: Math.max(...extents) };
+    return { limitations, fonts, lines, extents, scale, reduction, maxWidth, usedHeight: Math.max(...extents) };
   }
 
-  const attempts:{scale:number; lineCount:number; maxWidth:number; usedHeight:number; lineEnds:number[]}[] = [];
-  const measureStep = (ratio:number) => {
-    const trial=flow(ratio);
-    attempts.push({scale:ratio, lineCount:trial.lines.length, maxWidth:trial.maxWidth, usedHeight:trial.usedHeight,
-      lineEnds:trial.lines.slice(0,256).map(line=>line.pieces.at(-1)?.end ?? 0)});
+  const attempts:Props[] = [];
+  // Horizontal overflow is intentional for the measured unwrapped mode.
+  // Keep its true extent in the report even when only height constrains fit.
+  const horizontalFit = !joint || p.wrap!=='none' || p.horizontalOverflow==='clip';
+  const fits = (t:ReturnType<typeof flow>)=> (!horizontalFit || t.maxWidth <= width + allowance + 1e-6) &&
+    t.usedHeight <= height + allowance + 1e-6;
+  const measureStep = (ratio:number, reduction?:number) => {
+    const trial=flow(ratio,reduction);
+    const sample=trial.lines.slice(0,256);
+    attempts.push({scale:ratio, reduction:trial.reduction, lineCount:trial.lines.length, maxWidth:trial.maxWidth,
+      usedHeight:trial.usedHeight, lineEnds:sample.map(line=>line.pieces.at(-1)?.end ?? 0),
+      baselines:sample.map(line=>line.y+line.ascent), columns:sample.map(line=>line.column),
+      fits:fits(trial), excessWidth:Math.max(0,trial.maxWidth-width),excessHeight:Math.max(0,trial.usedHeight-height)});
     return trial;
   };
-  const fit = p.overflow === 'text-autofit' ? solvePptxTextFit(initialScale, stepped ? measureStep : flow,
-    candidate => candidate.maxWidth <= width + allowance + 1e-6 && candidate.usedHeight <= height + allowance + 1e-6,
-    columns > 1 || !!turned, stepped) : undefined;
+  const fit = p.overflow !== 'text-autofit' ? undefined : joint ? solveJointFit(measureStep,fits) :
+    solvePptxTextFit(initialScale, measureStep, fits, columns > 1 || !!turned, !!stepped);
   const result = fit?.layout ?? flow(initialScale);
   for (const item of result.limitations) limitations.add(item);
   const { lines, fonts, scale, maxWidth, usedHeight } = result;
   const anchor = cell?.anchor ?? p.anchor ?? 'top';
-  const grownHeight = p.overflow === 'shape-autofit' && !cell && columns === 1 ? Math.max(height, usedHeight) : height;
+  const requiredHeight = joint && p.overflow==='shape-autofit' && fonts.length && columns===1
+    ? Math.max(usedHeight,jointGrowthHeight(fonts[0]!.size,lines.length)) : usedHeight;
+  const grownHeight = p.overflow === 'shape-autofit' && !cell && columns === 1 ? Math.max(height, requiredHeight) : height;
   if (p.overflow === 'shape-autofit' && columns > 1) limitations.add('multicolumn-autogrow');
   const visualHeight = allHeight + grownHeight - height;
   const clipX = p.horizontalOverflow === 'clip' || !width;
@@ -545,8 +582,8 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           toPage({x:leftEdge,y:topEdge,width:rightEdge-leftEdge,height:bottomEdge-topEdge});
         glyphs.push({ start: piece.start + index, end: piece.start + end, polygon, visible, clipped,
           ...(atom?{glyphIds:atom.glyphIds,family:atom.family}:{}) });
-        if (stepped && (box.x < -allowance || box.y < -allowance || box.x+box.width > allWidth+allowance ||
-            box.y+box.height > visualHeight+allowance)) outside.push(glyphs.at(-1)!);
+        if (box.x < -allowance || box.y < -allowance || box.x+box.width > allWidth+allowance ||
+            box.y+box.height > visualHeight+allowance) outside.push(glyphs.at(-1)!);
         last = right;
       }
       if (!line.rtl) x += piece.width + (piece.gap ?? 0);
@@ -557,12 +594,16 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   });
   return { lines: boxes, lineCount: lines.length, lastBaseline: boxes.at(-1)?.baseline, glyphs, scale,
     fonts, fontRanges: fontRanges.slice(0, 1024), fontRangesTruncated: fontRanges.length > 1024, columns, anchor,
-    fit: p.overflow ?? 'none', initialScale, fitProbes: fit?.probes, fitExhausted: fit?.exhausted, lineSpaceReduction: p.lineSpaceReduction ?? 0,
-    expansion: { axis: turned ? 'x' : 'y', amount: Math.ceil((grownHeight - height) * EMU) },
+    fit: p.overflow ?? 'none', initialScale, fitProbes: fit?.probes, fitExhausted: fit?.exhausted, lineSpaceReduction: result.reduction,
+    fitMethod: joint && fit ? 'joint-reflow' : stepped ? 'measured-steps' : fit ? 'measure-and-reflow' : p.overflow ?? 'none',
+    localFrame:{units:'pt',width:w,height:h,insets:{top,right,bottom,left},columnWidth:width,columnHeight:height,gutter},
+    authoredFit:{fontScale:p.fontScale, lineSpaceReduction:p.lineSpaceReduction},
+    usedHeight,displaySizes:fonts.map(f=>Math.round(f.size)),
+    expansion: { axis: turned ? 'x' : 'y', amount: Math.max(0, Math.ceil((grownHeight - height) * EMU - 1e-7)) },
     limitations: [...limitations], measured: !limitations.has('metrics-unavailable') && !limitations.has('unresolved-font'),
-    ...(stepped ? { uncontainedRanges: ranges(outside), fitAttempts: attempts } : {}),
+    uncontainedRanges: ranges(outside), fitAttempts: attempts,
     clippedRanges: ranges(glyphs.filter(g => g.clipped)), overflow: { x: maxWidth <= width + allowance ? 0 : Math.ceil((maxWidth - width) * EMU),
-      y: usedHeight <= grownHeight + allowance ? 0 : Math.ceil((usedHeight - grownHeight) * EMU) }, requiredHeight: Math.ceil((usedHeight + top + bottom) * EMU),
+      y: usedHeight <= grownHeight + allowance ? 0 : Math.ceil((usedHeight - grownHeight) * EMU) }, requiredHeight: Math.ceil((requiredHeight + top + bottom) * EMU - 1e-7),
     requiredWidth: Math.ceil((maxWidth + left + right) * EMU),
     rotated: !!turned || !!p.rotation };
 }

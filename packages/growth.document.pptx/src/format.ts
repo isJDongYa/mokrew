@@ -1,8 +1,8 @@
 import { PptxDrawingClipboard } from './engine/pptxRuntime/drawingClipboard.js';
 import { PptxSlideClipboard } from './engine/pptxRuntime/slideClipboard.js';
-import { localSlideRules, overrides, steppedFit, type SlideRules } from './engine/pptxRuntime/render/fitPolicy.js';
+import { fitRules, localSlideRules, overrides, slideTargets, type SlideRules } from './engine/pptxRuntime/render/fitPolicy.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
-import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
+import type { DocumentDevice, NativeSession, ReviewContext, ReviewResult } from '@mokrew/document/native';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { pptxDirectoryErrorCode, officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
@@ -10,6 +10,8 @@ import { inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encry
 import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
 
 type PresentationSession = NativeSession & {
+  compatibility(request:ReviewContext,canvas:boolean):ReviewResult;
+  checkSave():void;
   inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): unknown;
   validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
 };
@@ -21,14 +23,27 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
   const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
   return new NativeFormat('pptx', {
     device,
+    compatibility:{
+      version:'pptx-compatibility/1',
+      targets:slideTargets,
+      checkSave:native=>(native as PresentationSession).checkSave(),
+      async review(native,request) {
+        const session=native as PresentationSession;
+        if (!device) return session.compatibility(request,true);
+        if (!await device.available()) return session.compatibility(request,false);
+        const result=await device.run(async()=>session.compatibility(request,true),request.signal);
+        const plan=result.copy;
+        if(!plan) return result;
+        return {...result,copy:{...plan,compile:signal=>device.run(async()=>plan.compile(signal),signal)}};
+      },
+    },
     policy: target => {
       const override = overrides(target, rules);
       return [
         {rule:'typeface',behavior:'theme-and-script',basis:'document'},
         {rule:'master-text',behavior:'explicit-run-before-layout-and-master',basis:'document'},
         ...(override?.masterGraphics ? [{ rule:'master-graphics', behavior:override.masterGraphics, basis:'local' as const }] : []),
-        override?.fit ? {rule:'normal-autofit',behavior:override.fit,basis:'local'} : steppedFit(target) ? {rule:'normal-autofit',behavior:'measured-steps',basis:'observed',
-          evidence:'PPTX-07-FIT-03/04/06'} : {rule:'normal-autofit',behavior:'measure-and-reflow',basis:'standard'},
+        ...fitRules(target,rules),
         {rule:'shape-autofit',behavior:'report-required-extent',basis:'standard'},
       ];
     },
@@ -89,7 +104,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
         return ocr.recognize(png, request.languages ?? [], [0, 0, 1, 1], signal).then(lines => ({ lines }));
       }
       if (typeof request.view === 'string' && ['shape-clipboard','slide-clipboard','svg-paint','presentation-dependencies','presentation-dependency-bundle','presentation-handoff'].includes(request.view)) return native?.preview?.(request);
-      return native?.preview?.({ resourceUrlBuilder: resourceUrl, authorFrames: true });
+      return native?.preview?.({ resourceUrlBuilder: resourceUrl, authorFrames: true, target:request.target });
     },
   });
 }

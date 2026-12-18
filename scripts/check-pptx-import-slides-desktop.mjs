@@ -312,7 +312,7 @@ export async function checkPptxImportSlidesDesktop(context) {
   await mouseClick('.document-reading-controls:not([hidden]) button[aria-label="从当前页放映"]');
   const liveMedia = show + ' [data-presentation-shape=' + JSON.stringify(video.id) + ']';
   const animation = show + ' [data-presentation-shape=' + JSON.stringify(effect.targetShapeId) + ']';
-  await mouseClick(liveMedia + ' .office-slide-play');
+  await hit('wait for the imported playable frame',liveMedia + ' .office-slide-play');
   await until(() => evaluate(`${ui(liveMedia + ' video')}?.videoWidth > 0 && ${ui(animation)}?.getAnimations().length > 0`),
     'play the moved video and trigger its saved native bookmark on stage');
   await shot('pptx-109-imported-video-animation-on-stage');
