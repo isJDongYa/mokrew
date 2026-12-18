@@ -36,6 +36,7 @@ export type CompatibilityReport = Readonly<{
   viewId?: string;
   object?: string;
   rulesVersion: string;
+  targets?: readonly Readonly<DocumentTarget>[];
   results: readonly (ReviewFindings & {
     target?: Readonly<DocumentTarget>; decisions: readonly TargetDecision[]; key: string;
   })[];
