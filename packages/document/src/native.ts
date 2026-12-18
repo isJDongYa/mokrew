@@ -1,6 +1,6 @@
 import { CompatibilitySession, documentTarget, type CompatibilityAdapter } from './compatibility.js';
 import type { TargetDecision } from '@mokrew/contracts/document-engine';
-import { compatibilityProtocol } from '@mokrew/contracts/document-engine';
+import { compatibilityProtocol, scopedReadProtocol, type DocumentReadAccess } from '@mokrew/contracts/document-engine';
 export type { TargetDecision } from '@mokrew/contracts/document-engine';
 export { documentTarget, resolveDecisions, type CompatibilityAdapter, type ReviewContext, type ReviewResult } from './compatibility.js';
 import { createHash } from 'node:crypto';
@@ -38,6 +38,8 @@ export type NativeSession = {
 interface LiveDocument { source: OpenDocument; native?: NativeSession; deferredRedo?: number }
 export type FormatDriver = {
   compatibility?: CompatibilityAdapter;
+  /** Opt in only after both the AST projection and diagnostic views enforce access. */
+  scopedReads?: true;
   device?: DocumentDevice;
   policy?(target: Readonly<DocumentTarget>): readonly TargetDecision[];
   open(source: OpenDocument, signal?: AbortSignal): Promise<NativeSession | undefined>;
@@ -175,6 +177,26 @@ export class NativeFormat implements DocumentEngine {
   }
   async project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
+    if (request.view === 'document-scoped-read') {
+      const grant=request.access as DocumentReadAccess | undefined;
+      const query=request.query as DocumentFields | undefined;
+      if (!this.driver.scopedReads || request.protocol!==scopedReadProtocol || !grant ||
+          typeof grant.id!=='string' || !grant.id.trim() || !Array.isArray(grant.scopes) ||
+          !grant.scopes.length || grant.scopes.some(s=>typeof s!=='string' || !s.trim()) ||
+          typeof request.nonce!=='string' || !request.nonce || !query ||
+          !(query.view==='document-compatibility' || query.view===(this.format==='docx'?'word':this.format)+'-agent-ast') ||
+          query.destination!==undefined)
+        throw Object.assign(new Error('当前引擎无法按授权范围读取文档'),{code:'DOCUMENT_SCOPE_DENIED'});
+      const access=Object.freeze({id:grant.id,scopes:Object.freeze([...grant.scopes])});
+      const live=this.get(id);
+      const content=await this.projectValue(id,{...query,access},signal);
+      signal?.throwIfAborted();
+      if (this.get(id)!==live) throw new Error('读取期间文档已重新打开');
+      return {protocol:scopedReadProtocol,nonce:request.nonce,content};
+    }
+    return this.projectValue(id,request,signal);
+  }
+  private async projectValue(id:string, request:DocumentFields, signal?:AbortSignal): Promise<unknown> {
     const value = this.get(id);
     const verify = value.native?.projectionGuard?.(request);
     if (request.view === 'document-compatibility') {

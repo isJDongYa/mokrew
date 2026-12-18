@@ -11,6 +11,8 @@ export interface ToolContext {
   callIndex?: number;
   binding?: string;
   authorization?: ToolAuthorization;
+  /** An optional, read-only capability imposed by the invoking host. */
+  documentAccess?: import('./document-compatibility.js').DocumentReadAccess;
   /** Publish the eventual terminal outcome without rewriting the model's observation. */
   onTerminalCompletion?: (outcome: Promise<ToolResult>) => void;
   signal: AbortSignal;
