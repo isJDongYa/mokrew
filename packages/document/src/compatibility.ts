@@ -27,7 +27,8 @@ export type CompatibilityAdapter = {
   checkSave?(native: NativeSession): void;
 };
 function fail(message: string, code='DOCUMENT_INVALID_REVIEW'): never {
-  throw Object.assign(new Error(message), {code});
+  const error=code==='DOCUMENT_INVALID_REVIEW' ? new TypeError(message) : new Error(message);
+  throw Object.assign(error, {code});
 }
 function field(value: unknown, name: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 512) fail('文档目标参数无效 ' + name);
