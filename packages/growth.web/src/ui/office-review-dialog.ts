@@ -8,7 +8,7 @@ type Source = { name: string; path?: string; revision: number };
 
 // Keep recipient choices local to the dialog. Neither a check nor choosing a
 // recipient changes the active document's layout, defaults or save action.
-export function openOfficeReview(app: Workbench, scope: Fields, source: Source, parent: AbortSignal) {
+export function openOfficeReview(app: Workbench, scope: Fields, source: Source, parent: AbortSignal, object?: string) {
   if (parent.aborted || document.querySelector('.office-review[open]')) return;
   const l = (label: Caption) => officeLabel(app,label);
   const title=l(['兼容性检查','Compatibility check']);
@@ -76,6 +76,7 @@ export function openOfficeReview(app: Workbench, scope: Fields, source: Source, 
     results.replaceChildren();
     status.textContent=(destination ? l(['副本预览','Copy preview']) : l(['普通保存','Regular save']))+
       ' · '+l(['修订 ','Revision '])+report.origin.revision+' · '+report.rulesVersion;
+    if (object) results.append(element('p','',l(['关注对象','Selected object'])+' · '+object));
     if (destination) results.append(element('p','',destination));
     for (const row of report.results) {
       const section=element('section');
@@ -137,7 +138,7 @@ export function openOfficeReview(app: Workbench, scope: Fields, source: Source, 
     try {
       const {content}=await app.api<{content:CompatibilityReport}>('document.preview',{
         ...scope,revision:source.revision,view:'document-compatibility',destination,
-        review:{stage:destination?'copy':'save',targets,viewId},
+        review:{stage:destination?'copy':'save',targets,viewId,object},
       },task);
       if (!task.aborted) present(content,destination);
     } catch(failure) { if (!task.aborted) error(failure) }
