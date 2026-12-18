@@ -101,6 +101,27 @@ export async function checkSessionDesktop(ctx, options) {
   record('agent-commit',{input,receipt});
   await options.afterAgent?.(target);
   const live=await inspect('agent-live',changed);
+  if (format!=='pdf' && process.env.MOKREW_CHECK_REVIEW==='1') {
+    // Compare the native and tool entry points on a dirty root. These generic
+    // targets exercise isolation only; recipient compatibility needs real files.
+    const base={platform:'macos',version:'unmeasured',language:'zh-CN',fonts:'device',purpose:'display'};
+    const review={stage:'save',targets:[{...base,product:'fixture-a'},{...base,product:'fixture-b'}]};
+    const before=await status();
+    const panel=await host.runtime.dispatch('document.preview',{id,...scope,view:'document-compatibility',review,revision:before.revision});
+    const active=await invoke('document_read',{id,review});
+    const saved=await invoke('document_read',{path,review});
+    assert.deepEqual(JSON.parse(JSON.stringify(panel.content)),JSON.parse(JSON.stringify(active.content)));
+    assert.equal(active.content.origin.revision,before.revision);
+    assert.equal(active.content.origin.source,'active');
+    assert.equal(saved.content.origin.source,'saved');
+    assert.notEqual(active.content.origin.binding,saved.content.origin.binding);
+    assert.equal(active.content.results.length,2);
+    assert.notEqual(active.content.results[0].key,active.content.results[1].key);
+    assert.equal((await status()).revision,before.revision);
+    assert.equal((await status()).historyNode,before.historyNode);
+    assert.equal(digest(),original);
+    record('review',{panel:panel.content,active:active.content,saved:saved.content});
+  }
   assert.equal((await status()).cursor,start.cursor+1);
   if (options.compare) options.compare(edited,live);
   assert.equal(digest(),original);
