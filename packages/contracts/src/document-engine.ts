@@ -1,3 +1,5 @@
+import type { CopyConfirmation } from './document-compatibility.js';
+export * from './document-compatibility.js';
 import { trait } from '@mokrew/trait';
 import type { PdfAccessPermission } from './pdf-protection.js';
 export { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode, pdfAccessPermissions } from './pdf-protection.js';
@@ -35,7 +37,12 @@ export interface OpenDocument {
 }
 export interface DocumentAsset { bytes: Uint8Array; mimeType: string }
 /** saveId identifies one ordinary save in this binding. Export/print never receive it. */
-export interface DocumentCompileOptions { password?: string; saveId?: string }
+export interface DocumentCompileOptions {
+  password?: string;
+  saveId?: string;
+  copy?: CopyConfirmation;
+  signal?: AbortSignal;
+}
 export interface DocumentTarget {
   product: string;
   version: string;
