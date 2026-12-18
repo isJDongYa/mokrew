@@ -3260,7 +3260,11 @@ export class Documents {
           try {
             const result=args.review!==undefined
               ? await reviewDocument(engine,id,origin,args.review,context.signal,undefined,access)
-              : await projectDocument(engine,id,{...query,snapshotKey:JSON.stringify([origin,access])},context.signal,access);
+              : await projectDocument(engine,id,{...query,snapshotKey:JSON.stringify([origin,access]),
+                  // Resolve page positions against the actual active layout.
+                  // Read handles and output caches still include the grant.
+                  ...(format==='docx' && origin.source==='active' && {layoutKey:JSON.stringify([id,origin.revision])}),
+                },context.signal,access);
             authorize();
             return result;
           } catch {
