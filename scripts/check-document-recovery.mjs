@@ -176,5 +176,9 @@ if (!phase) {
   assert.equal(owner.store.read().documents.filter(entry=>entry.id===id).length,1);
   assert.deepEqual((await inspect(marker,true)).control,live.control);
   write(phase,{file:file(),live,state});
+  if (phase==='repeat' && format==='docx' && process.env.MOKREW_RECOVERY_WORD==='1') {
+    const {checkRecoveredWord}=await import('./check-document-recovery-word.mjs');
+    await checkRecoveredWord({app,project,workspace,call,status,file,sha,write,out});
+  }
   await app.close();
 }

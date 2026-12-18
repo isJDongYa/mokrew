@@ -18,6 +18,8 @@ export async function checkSessionDesktop(ctx, options) {
     if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'session.json'),JSON.stringify(evidence,null,2)+'\n');
     console.log('Session',step,data.value??'');
   }
+  const recovery=process.env.MOKREW_RECOVERY_PLAY;
+  if (recovery==='reopen') copyFileSync(join(savedChecklistSamples,'published.pptx'),path);
   await resize(1620,970);
   await openOffice(name,surface);
   let id=await activeDocument();
@@ -49,6 +51,11 @@ export async function checkSessionDesktop(ctx, options) {
     }
     return detail;
   };
+  const playback=async prior=>{
+    const {checkShow}=await import('./check-document-slideshow-recovery.mjs');
+    return checkShow(ctx,options,{id,workspace,scope,host,path,status,prior,owner:host.runtime.tree.startById('mokrew.documents')});
+  };
+  if (recovery==='reopen') return playback();
   await show(initial);
   await hit('start editing the open sample','button.document-mode[aria-label="编辑"]');
   await until(async()=> (await status()).mode==='edit','enter edit mode');
@@ -80,6 +87,11 @@ export async function checkSessionDesktop(ctx, options) {
     return output;
   };
   await observe('ui',()=>manual(prior));
+  if (recovery==='publish') return playback(prior);
+  if (process.env.MOKREW_CHECK_PUBLICATION==='1') {
+    const {checkPublication}=await import('./check-document-publication-desktop.mjs');
+    return checkPublication(ctx,options,{id,scope,workspace,format,owner,provider,invoke,status,path,record,digest,original,prior});
+  }
   await until(async()=> (await status()).dirty,'manual change has reached the live AST');
   const edited=await inspect('ui-live',changed);
   assert.equal((await status()).cursor,start.cursor+1);

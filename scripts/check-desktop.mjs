@@ -1651,6 +1651,7 @@ try {
         fieldRevisions: ['./check-docx-field-revisions-desktop.mjs','fixtures','checkFieldRevisions'],
       } : {}),
       sourceAttributes: ['./check-docx-source-attributes-desktop.mjs', 'wordSourceAttributeFixtures', 'checkDocxSourceAttributes'],
+      legacyReception:['./check-document-legacy-review-desktop.mjs','docxLegacyFixtures','checkLegacyReception'],
       ...(process.env.MOKREW_DOCX_SCENARIO==='session417' ? {
         session417: ['./check-docx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
@@ -1831,6 +1832,7 @@ try {
       paginationParity: ['./check-xlsx-pagination-parity-desktop.mjs', 'xlsxPaginationParityFixtures', 'checkXlsxPaginationParity'],
       pageBoundaries: ['./check-xlsx-page-boundaries-desktop.mjs', 'xlsxPageBoundaryFixtures', 'checkXlsxPageBoundaries'],
       nativeWriteback: ['./check-xlsx-native-writeback-desktop.mjs', 'xlsxNativeWritebackFixtures', 'checkXlsxNativeWriteback'],
+      legacyReception:['./check-document-legacy-review-desktop.mjs','xlsxLegacyFixtures','checkLegacyReception'],
       ...(process.env.MOKREW_XLSX_SCENARIO==='session417' ? {
         session417: ['./check-xlsx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
@@ -2309,6 +2311,7 @@ try {
       ...(process.env.MOKREW_PPTX_SCENARIO==='markerStages' ? {
         markerStages: ['./check-pptx-marker-desktop.mjs','markerFixtures','checkMarker'],
       } : {}),
+      legacyReception:['./check-document-legacy-review-desktop.mjs','pptxLegacyFixtures','checkLegacyReception'],
       ...(process.env.MOKREW_PPTX_SCENARIO==='session417' ? {
         session417: ['./check-pptx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
