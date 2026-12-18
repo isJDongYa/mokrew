@@ -7,7 +7,7 @@ import { checkWordGridEdit } from '../ast/tableGrid.js';
 import { equivalentWordMathLinear } from '../wordMathLinear.js';
 import { wordRevisionsInScope } from '@mokrew/document/docx/revision-selection';
 import { isWordTextBoxCommand } from './native/wordTextBoxEditing.js';
-import { isWordShapeGroupCommand } from './native/wordShapeGrouping.js';
+import { isWordShapeGroupCommand, bindGroupOrigins, groupOrigins } from './native/wordShapeGrouping.js';
 import { wordThemeRequest } from './native/wordThemeEditing.js';
 import { wordWatermarkRequest } from './native/wordWatermarkEditing.js';
 import { normalizeWordDocumentGrid } from './native/wordDocumentGrid.js';
@@ -33,7 +33,7 @@ import { readWordInteractiveField, validatedWordFieldAnswer, wordFieldAutoTextOp
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
 import { greetingWithFallback } from '../wordMailMergeRules.js';
 import { defaultWordMergeMappings, readWordMergeInput, wordMailMergeMappings } from '../wordMailMergeSource.js';
-import { evaluateWordFieldResults, evaluateWordReferenceField, validFormText } from '../wordFieldEvaluation.js';
+import { evaluateLegacyFormExit, evaluateWordFieldResults, evaluateWordReferenceField, validFormText } from '../wordFieldEvaluation.js';
 
 import { prepareWordLinkedFieldCache, readWordReferenceTarget, wordReferencedHeadingRows } from './wordLinkedEdits.js';
 import { readWordDatabaseInstruction, refreshWordDatabaseValues } from '../wordDatabaseFields.js';
@@ -142,7 +142,9 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   }
   if (isWordShapeGroupCommand(command)) {
     if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) throw new Error('当前文档不能组合浮动图形');
-    return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
+    const change=reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
+    if(command.kind!=='word.groupShapes')return change;
+    return Object.freeze({...change,writeCommand:{...command,[groupOrigins]:bindGroupOrigins(ast.word,command)}});
   }
   if (isWordStyleEdit(command)) {
     const kind = command.kind === 'word.createStyle' ? 'insert' : command.kind === 'word.deleteStyle' ? 'remove' : 'replace';
@@ -251,8 +253,19 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.deleteDrawing') {
     return reparseWordChange(ast, command, 'docx:drawing:' + command.drawingId, 'remove');
   }
+  if (command.kind === 'word.removeContentControl') {
+    const control = ast.word.contentControls.find(item => item.contentControlId === command.contentControlId);
+    if (!control?.id || ast.word.contentControls.filter(item=>item.id===control.id).length!==1)
+      throw new Error('Choose one unambiguous control to remove');
+    if (control.parentContentControlId || ['control','both'].includes(control.lock) || ast.word.trackChanges ||
+        ast.word.settings?.documentProtection?.enforcement || ['repeating-section','repeating-section-item'].includes(control.type))
+      throw new Error('此控件的结构已锁定，或文档处于保护和修订状态。');
+    const bindingParts=[...new Set(control.webExtension?.bindings?.map(link=>link.partPath)??[])];
+    return Object.freeze({ ...reparseWordChange(ast,command,'docx:'+control.contentControlId,'remove'),
+      writeCommand:{kind:command.kind,contentControlId:control.contentControlId,bindingParts} });
+  }
   if (command.kind === 'word.insertContentControl') {
-    if (command.controlType === 'repeating-section') {
+    if (['repeating-section','group'].includes(command.controlType)) {
       if (ast.word.settings?.documentProtection?.enforcement || ast.word.trackChanges)
         throw new Error('Stop protection and tracking before grouping DOCX controls');
       for (const id of [command.firstControlId, command.lastControlId]) {
@@ -273,13 +286,28 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (!control) throw new Error(`DOCX content control was not found: ${command.contentControlId}`);
     if (command.newPlaceholder !== undefined && (ast.word.settings?.documentProtection?.enforcement || ast.word.trackChanges))
       throw new Error('Stop protection and tracking before editing a content control placeholder');
-    const changingLock = command.kind === 'word.updateContentControlOptions' && command.contentLocked !== undefined;
-    if (changingLock) {
-      if (typeof command.contentLocked !== 'boolean' || command.options !== undefined || command.selectedValue !== undefined)
+    const changingProperties = command.kind === 'word.updateContentControlOptions'
+      && ['contentLocked','controlLocked','title','tag'].some(key=>command[key]!==undefined);
+    if (changingProperties) {
+      if (['contentLocked','controlLocked'].some(key=>command[key]!==undefined && typeof command[key]!=='boolean')
+          || ['title','tag'].some(key=>command[key]!==undefined && (typeof command[key]!=='string'||command[key].length>255||/[\x00-\x1F]/u.test(command[key])))
+          || command.options !== undefined || command.selectedValue !== undefined)
         throw new Error('Change the DOCX control lock separately from its contents');
-      if (control.parentContentControlId || ast.word.settings?.documentProtection?.enforcement || ast.word.trackChanges)
+      if (!control.id || ast.word.contentControls.some(item=>item!==control && item.id===control.id) || control.parentContentControlId || ast.word.settings?.documentProtection?.enforcement || ast.word.trackChanges)
         throw new Error('Choose an unprotected top-level DOCX control to change its lock');
-    } else if (control.lock === 'content' || control.lock === 'both') throw new Error('DOCX content control content is locked');
+    } else if (control.lock === 'content' || control.lock === 'both') {
+      if (command.kind !== 'word.updateContentControl' || control.type!=='rich-text'
+          || control.formattingAllowed!==true || command.range?.formatOnly!==true)
+        throw new Error('DOCX content control content is locked');
+    }
+    let ancestor=control;
+    const seen=new Set();
+    while (ancestor.parentContentControlId) {
+      if (seen.has(ancestor)) throw new Error('Ambiguous control hierarchy');
+      seen.add(ancestor);
+      ancestor=ast.word.contentControls.find(item=>item.contentControlId===ancestor.parentContentControlId);
+      if (!ancestor || ['content','both'].includes(ancestor.lock)) throw new Error('DOCX parent control content is locked');
+    }
     return reparseWordChange(ast, command, `docx:${control.contentControlId}`, 'replace');
   }
   if (command.kind === 'word.applyComparisonEdits') {
@@ -343,7 +371,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.setLastRenderedPageBreaks') return setLastRenderedPageBreaks(ast, command);
   if (command.kind === 'word.renameBookmark') {
     const target=ast.word.bookmarks.find(item=>item.id===command.bookmarkId);
-    if (!target || typeof command.name!=='string' || ast.word.bookmarks.some(item=>item!==target &&
+    if (!target?.endParagraphId || target.shadowedBy!==undefined || typeof command.name!=='string' || ast.word.bookmarks.some(item=>item!==target &&
         item.name.toLocaleLowerCase()===command.name.trim().toLocaleLowerCase())) throw new Error('书签不存在或新名称重复。');
     return reparseWordChange(ast, command, 'docx:bookmark:'+target.id, 'replace');
   }
@@ -723,19 +751,16 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
       const directive=/^(?:PRINT|PRIVATE|ADVANCE)(?:\s|$)/iu.test(instruction.trim());
       const reason=field.locked?'field-locked':problems.get(id)??(updated?'field-updated':skipped.has(id)
         ?directive?'field-directive-preserved':'field-unsupported-or-unresolved':'field-unchanged');
+      const chinese=/^zh(?:-|$)/iu.test(command.locale ?? ast.word.defaultLanguage ?? '');
       const message=reason==='field-formula-division-by-zero'
-        ? (/^zh(?:-|$)/iu.test(command.locale ?? ast.word.defaultLanguage ?? '') ? '公式的除数不能为零' : 'Cannot divide by zero')
-        : undefined;
+        ? (chinese ? '公式的除数不能为零' : 'Cannot divide by zero')
+        : reason==='field-unsupported-or-unresolved' && field.documentProperty?.available===false
+          ? (chinese?'找不到文档属性，已保留原域结果。':'Document property not found. Kept the saved field result.')
+          : undefined;
       return Object.freeze({id,paragraphId,ordinal,sourcePartPath,reason,updated,...(message ? {message} : {})});
     }) : unresolved.map(id => Object.freeze({ id, reason: problems.get(id) ?? 'field-value-unavailable' })));
     if (!writes.length) return Object.freeze({ ...noChange(ast), diagnostics, skipWrite: true });
-    const edits = nativeWordFieldEdits(writes);
-    for (const edit of edits) {
-      if (!/^AUTOTEXT\s/iu.test(edit.instruction)) continue;
-      const name = parseWordFieldInstruction(edit.instruction)?.args[0]?.toLowerCase();
-      const entry = ast.word.glossary?.find(item=>item.name.toLowerCase() === name);
-      edit.glossaryRuns = glossaryFieldRuns(entry, edit.changes.result);
-    }
+    const edits = refreshedFieldEdits(ast,writes);
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), diagnostics,
       writeCommand: fieldEditPlan(ast, edits),
     });
@@ -776,6 +801,12 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
           if (index < 0 || index !== form.options.lastIndexOf(value)) throw new Error('Choose a unique DOCX dropdown value');
           edits[0].formState = { type:'ddList', key:'result', value:String(index) };
         } else if (!validFormText(form, value)) throw new Error('Invalid DOCX text form type or length');
+        if (form.calcOnExit && field.result !== value) {
+          const {writes} = evaluateLegacyFormExit(ast,{
+            filePath:fieldContext.filePath,sourceByteLength:fieldContext.sourceByteLength,
+          },field.id,value);
+          edits.push(...refreshedFieldEdits(ast,writes));
+        }
       }
     }
     if (!remove && field.hiddenByParent && (command.instruction !== undefined && command.instruction !== instruction
@@ -1106,6 +1137,17 @@ function editWordInteractiveField(ast, command) {
   });
 }
 
+function refreshedFieldEdits(ast,writes) {
+    const edits = nativeWordFieldEdits(writes);
+    for (const edit of edits) {
+      if (!/^AUTOTEXT\s/iu.test(edit.instruction)) continue;
+      const name = parseWordFieldInstruction(edit.instruction)?.args[0]?.toLowerCase();
+      const entry = ast.word.glossary?.find(item=>item.name.toLowerCase() === name);
+      edit.glossaryRuns = glossaryFieldRuns(entry, edit.changes.result);
+    }
+    return edits;
+}
+
 function nativeWordFieldEdits(writes) {
   return writes.map(({ paragraphId, ordinal, instruction, result, dirty }) => ({
     paragraphId, ordinal, instruction, changes: { result, dirty },
@@ -1177,7 +1219,7 @@ function settingsChange(ast, { field, before, after, inverse }) {
 
 const SECTION_LAYOUT_FIELDS = Object.freeze([
   'orientation', 'pageWidth', 'pageHeight', 'margins', 'gutter',
-  'headerDistance', 'footerDistance', 'columns', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'verticalAlignment', 'grid',
+  'headerDistance', 'footerDistance', 'columns', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'pageChapterStyle', 'pageChapterSeparator', 'verticalAlignment', 'grid',
 ]);
 
 function setSectionLayout(ast, command) {
@@ -1224,7 +1266,10 @@ function setSectionLayout(ast, command) {
   if (command.pageNumberStart === null) delete pageLayout.pageNumberStart;
   else if (command.pageNumberStart !== undefined) pageLayout.pageNumberStart = command.pageNumberStart;
   for (const [key, accepted] of [
-    ['pageNumberFormat', ['decimal','decimalZero','upperRoman','lowerRoman','upperLetter','lowerLetter','numberInDash','none']],
+    ['pageNumberFormat', ['decimal','decimalZero','decimalFullWidth','decimalEnclosedCircle','upperRoman','lowerRoman','upperLetter','lowerLetter',
+      'numberInDash','chineseCounting','chineseCountingThousand','chineseLegalSimplified','none']],
+    ['pageChapterStyle', [1,2,3,4,5,6,7,8,9]],
+    ['pageChapterSeparator', ['hyphen','period','colon','enDash','emDash']],
     ['verticalAlignment', ['top','center','bottom','both']],
   ]) {
     if (command[key] === undefined) continue;
@@ -1241,7 +1286,7 @@ function setSectionLayout(ast, command) {
     else if (field === 'margins') inverse.margins = Object.fromEntries(
       Object.keys(command.margins).map((side) => [side, before.margins[side]]),
     );
-    else if (['pageNumberStart','pageNumberFormat','verticalAlignment','grid'].includes(field)) inverse[field] = before[field] ?? null;
+    else if (['pageNumberStart','pageNumberFormat','pageChapterStyle','pageChapterSeparator','verticalAlignment','grid'].includes(field)) inverse[field] = before[field] ?? null;
     else inverse[field] = structuredClone(before[field]);
   }
   return Object.freeze({

@@ -2,7 +2,7 @@ import { balanceDocxColumns, docxOrphanLines, docxConstraintOrigins, docxFloatFe
 import { docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/document/docx/reflow';
 import { continueNote, continueParagraph, continueTable, noteCursor, tableCursor, type WordPageState, type WordPageTransfer } from './word-continuation.js';
 import { wordFragmentStart } from './word-paragraph-flow.js';
-import { pageNumberText } from '../../word-page-number.js';
+import { pageNumberText, wordChapterNumbers } from '@mokrew/document/docx/pagination';
 import { startWordReflow, type WordReflowCache, type WordReflowPass } from './word-reflow.js';
 import { recordWordBreak, recordWordPageUsage, wordDeviceScale } from './word-page-metrics.js';
 import { paintWordDropCaps } from './word-typography-layout.js';
@@ -17,7 +17,7 @@ import { floatingWordPlacements, paintFloatingWordObjects } from './word-floatin
 import type { WordFloatingFrame, WordFloatingPlacement } from './word-floating-layout.js';
 import { planWordWrappedParagraph } from './word-wrapped-paragraph.js';
 import { wordFloatingTableOrigin } from './word-floating-table.js';
-import { paintWordReferencePageFields } from './word-field-pagination.js';
+import { paintWordReferencePageFields, wordPageFieldText } from './word-field-pagination.js';
 import { wordFootnoteCounter, wordFootnotesRestartByPage } from './word-footnote-numbering.js';
 
 type Fields = Record<string, unknown>;
@@ -1204,7 +1204,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       }
     }
     const continuous = layout.sectionStart === 'continuous' || object(sections[sectionIndex+1]?.pageLayout).sectionStart === 'continuous';
-    if (continuous && widths.size>1 && !vertical && !initials.size && !floating.length && !page.reserved) {
+    // Equal columns share a measurement key but still need distinct cuts.
+    if (continuous && columns.length>1 && !vertical && !initials.size && !floating.length && !page.reserved) {
       // Do not detach a split fragment, an explicit break or a keep chain.
       // The ordinary placement pass remains authoritative for these cases.
       const nodes=containers.flatMap(container=>[...container.children]);
@@ -1231,11 +1232,27 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     if(reason!==paused)throw reason;
   }
   let nextPageNumber = resume?.numbering.nextLabel??1;
+  let chapter = resume?.numbering.chapter;
+  let chapterOwner: Fields|undefined;
+  let chapters:ReturnType<typeof wordChapterNumbers>;
+  const labelFor=(section:Fields,node:HTMLElement,layout:Fields)=>{
+    const number=pageNumberText(nextPageNumber++,layout.pageNumberFormat);
+    if (section!==chapterOwner) {
+      chapters=wordChapterNumbers(blocks,section,hiddenBlocks);
+      chapterOwner=section;
+    }
+    if (!chapters) { chapter=undefined; return number }
+    const id=String(section.id??'');
+    const ids=Array.from(node.querySelectorAll<HTMLElement>('p[data-paragraph]'),p=>p.dataset.paragraph!);
+    const {current,next}=chapters(ids,chapter?.section===id?chapter.prefix:'');
+    chapter={section:id,prefix:next};
+    return number?current+number:'';
+  };
   for (const [index, page] of pages.entries()) {
     const { node, section } = page;
     recordWordPageUsage(node,page.used,page.reserved);
     const layout = object(section.pageLayout);
-    if (page.blank) { node.dataset.pageLabel = pageNumberText(nextPageNumber++,layout.pageNumberFormat); continue }
+    if (page.blank) { node.dataset.pageLabel = labelFor(section,node,layout); continue }
     // Resolve alignment only after pagination. The paper edge, margin rulers,
     // page borders and story anchors stay fixed while body content moves.
     const free=Math.max(0,page.height-page.margin.top-page.margin.bottom-page.used-page.reserved);
@@ -1267,11 +1284,16 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     if (page.stories.header) node.prepend(page.stories.header);
     if (page.stories.footer) node.append(page.stories.footer);
     if (page.first || index>0 && pages[index - 1]?.section !== section) nextPageNumber = points(layout.pageNumberStart, nextPageNumber);
-    const number = pageNumberText(nextPageNumber++, layout.pageNumberFormat);
+    const number = labelFor(section,node,layout);
     node.dataset.pageLabel = number;
-    if(checkpointState?.completed===completed+index+1)checkpointState.numbering.nextLabel=nextPageNumber;
-    for (const marker of node.querySelectorAll<HTMLElement>('[data-word-page-field="PAGE"]')) marker.textContent = number;
-    for (const marker of node.querySelectorAll<HTMLElement>('[data-word-page-field="NUMPAGES"]')) marker.textContent = String(completed+pages.length);
+    if (checkpointState?.completed===completed+index+1) {
+      checkpointState.numbering.nextLabel=nextPageNumber;
+      if (chapter) checkpointState.numbering.chapter=chapter;
+    }
+    for (const marker of node.querySelectorAll<HTMLElement>('[data-word-page-field="PAGE"]'))
+      marker.textContent = wordPageFieldText(marker.dataset.wordFieldInstruction??'',number);
+    for (const marker of node.querySelectorAll<HTMLElement>('[data-word-page-field="NUMPAGES"]'))
+      marker.textContent = wordPageFieldText(marker.dataset.wordFieldInstruction??'',String(completed+pages.length));
     paintWordParagraphBorders(node);
     paintWordTabBars(node);
   }

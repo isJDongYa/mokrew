@@ -390,11 +390,11 @@ async function addImage(t){
   await t.caret(1,3);await t.tabTo('insert');await t.press('图片');await t.d.observe(t.d.picker);
   await t.step('test picture in paragraph',()=>t.d.pick(picture),objectState);await t.d.observe(pictureView);
 }
-export async function viewWeb(context){
+export async function viewWeb(context,native){
   const t=await start(context,longBook[0],'t272'),{d}=t;
   await addImage(t);const original=await sheets(context,t,'paper');
   const before=await d.status(),owner=t.word.blocks[1].id,sections=geometry(await d.word());
-  await t.view('网页布局');await d.observe(flow('web'));
+  if(native)await native('Web 版式',{页面:true});else await t.view('网页布局');await d.observe(flow('web'));
   const measure=async label=>{
     const o=await context.evaluate('('+function(selector){
       const root=document.querySelector(selector),image=root.querySelector('[data-word-picture]'),paragraph=image.closest('p');
@@ -407,10 +407,10 @@ export async function viewWeb(context){
   };
   const wide=await measure('wide');await context.resize(720,894);await t.idle();const narrow=await measure('narrow');
   assert.ok(wide.width>narrow.width&&wide.heightText<narrow.heightText,q({wide,narrow}));
-  await context.resize(1790,1020);await t.idle();await t.view('页面视图');await d.observe(page+'[data-word-section]');
+  await context.resize(1790,1020);await t.idle();if(native)await native('页面',{'Web 版式':true});else await t.view('页面视图');await d.observe(page+'[data-word-section]');
   assert.equal((await sheets(context,t,'return')).pages.length,original.pages.length);
   assert.deepEqual(geometry(await d.word()),sections);assert.equal((await d.status()).cursor,before.cursor);
-  await t.cold('web',objectState);context.passed('UI-T272');
+  await t.cold('web',objectState);context.passed(native?'UI-N044':'UI-T272');
 }
 
 const rulerX='.word-ruler-x:not([hidden])';
@@ -469,8 +469,8 @@ export async function viewZoom(context){
   }
   const fill=async n=>evaluate('(()=>{const e='+query(entry)+';e.value="'+n+'";e.dispatchEvent(new Event("input",{bubbles:true}));return [e.min,e.max,e.checkValidity()]})()');
   const limits=[];
-  for(const n of [9,10,400,401]){
-    const state=await fill(n);assert.deepEqual(state,['10','400',n>=10&&n<=400]);limits.push([n,state]);
+  for(const n of [9,10,400,401,500,501]){
+    const state=await fill(n);assert.deepEqual(state,['10','500',n>=10&&n<=500]);limits.push([n,state]);
   }
   await t.shot('limits');await t.click(dialog+' '+button('取消'));
   const after=await viewport();assert.deepEqual(after,before);t.log('cancel',{before,after,options,limits});
@@ -769,7 +769,7 @@ export async function viewTone(context){
       assert.equal(active.authored,initial.authored);assert.equal(active.ink,initial.ink);
       await t.shot(mode);
     }
-    await t.view('打印预览');await t.d.observe(printPaper);
+    await t.click('button.word-preview-button:enabled');await t.d.observe(printPaper);
     const check='.word-print-preview[open] [data-word-print-option=background]';
     if(!await context.evaluate(query(check)+'.checked'))await t.click(check);
     await t.d.observe(printPaper);const printed=await read('print',printPaper);
@@ -827,4 +827,218 @@ export async function checkLocalWindowSplit(context){
     await t.noChange();
   }
   context.passed('DOCX-local-window-split');
+}
+
+export const chapter=['docx-51-heading-contents.docx'];
+function chapterContents(w) {
+  const fields=w.contentsTables??[];
+  return fields.map(table=>table.paragraphIds.map(id=>w.blocks.find(b=>b.id===id)).filter(p=>p?.text).map(p=>[p.text,p.styleId]));
+}
+function chapterState(w){
+  return {levels:w.blocks.filter(b=>typeof b.outlineLevel==='number'&&b.outlineLevel<9).map(p=>[p.text,p.outlineLevel]),
+    body:model(w),rows:chapterContents(w),pages:geometry(w)};
+}
+async function chapterRefresh(context,t,from){
+  const outline=from==='outline';
+  await t.tabTo(outline?'word-outline':'reference');
+  await t.press('更新目录');await t.d.observe('.form-popover select');
+  const choices=await context.evaluate('Array.from(document.querySelectorAll(".form-popover select"),n=>[n.ariaLabel,n.value])');
+  const current=await t.d.word();t.log('update '+from,{choices,rows:chapterContents(current)});
+  assert.equal(choices.length,2);
+  assert.ok(choices.some(([,value])=>value===current.contentsTables[0].id));
+  const key='.form-popover select[aria-label="更新范围"]';
+  if(await context.evaluate(query(key)+'.value')!=='all')await context.valueOf(key,'all');
+  await t.shot('controls-'+from);
+  await t.step('refresh '+from,()=>t.click('.form-popover button[type=submit]'),chapterState);
+  return chapterContents(await t.d.word());
+}
+async function checkChapterPages(context,t){
+  const now=await t.d.word();
+  const titles=now.blocks.filter(b=>b.outlineLevel<2);
+  const pages=await context.evaluate('('+function(selector,ids){
+    return ids.map(id=>Array.from(document.querySelectorAll(selector)).find(n=>n.querySelector('[data-paragraph="'+id+'"]'))?.dataset.pageLabel);
+  }+')('+q(page)+','+q(titles.map(b=>b.id))+')');
+  assert.ok(pages.every(Boolean));
+  const rows=chapterContents(now);
+  t.log('printed labels',{pages,rows,titles:titles.map(b=>[b.text,b.outlineLevel])});
+  assert.deepEqual(rows[0].map(([v])=>v),titles.map((b,i)=>b.text+'\t'+pages[i]));
+  for(const [i,b] of titles.entries())assert.equal(rows[0][i][1],'TOC'+String(b.outlineLevel+1));
+  return rows;
+}
+export async function chapterOrder(context){
+  const t=await start(context,chapter[0],'chapter-order'),{word,d}=t;
+  const before=chapterState(word),expected=[...before.body.slice(0,8),...before.body.slice(13),...before.body.slice(8,13)];
+  assert.equal(word.blocks[8].text,'Check the tide board');
+  assert.equal(word.blocks[13].text,'Issue access permit');
+  await t.caret(8);await t.outline();
+  const move=async(down,step)=>{
+    const i=down?8:14;
+    await t.caret(i);await t.tabTo('word-outline');
+    await d.observe(action(down?'上移章节':'下移章节')+':disabled');
+    await selectChapter(context,t,i,i+4);
+    const name=down?'下移章节':'上移章节';
+    await t.step(step,()=>t.press(name),chapterState);
+    const now=await d.word();t.log(step+' contents',{rows:chapterContents(now)});
+    assert.deepEqual(model(now),down?expected:before.body);
+    assert.deepEqual(geometry(now),before.pages);
+    assert.deepEqual(chapterContents(now),before.rows);
+    const top=await context.evaluate('Array.from(document.querySelectorAll('+q('.word-outline-select[data-level="1"]')+'),n=>n.closest("summary").querySelector("p").textContent)');
+    assert.deepEqual(top,(down?[13,8]:[8,13]).map(k=>word.blocks[k].text));await t.shot(step);
+  };
+  await move(true,'down');await move(false,'up');await move(true,'last-move');
+  await t.caret(14);
+  const fromOutline=await chapterRefresh(context,t,'outline');
+  await t.tabTo('word-outline');await t.press('关闭大纲');await d.observe(page+'[data-word-section]');
+  await checkChapterPages(context,t);
+  const n=(await d.status()).cursor;
+  await d.history('撤销');await t.wait(n-1);
+  assert.deepEqual(chapterContents(await d.word()),before.rows);
+  await t.caret(3);
+  const fromReference=await chapterRefresh(context,t,'reference');
+  assert.deepEqual(fromReference,fromOutline);
+  assert.deepEqual(await checkChapterPages(context,t),fromOutline);
+  await t.cold('reordered',chapterState);
+  context.passed('UI-T298');
+}
+
+export async function chapterSection(c){
+  const t=await start(c,mixed[0],'chapter-section'),{d,word}=t;
+  const sections=geometry(word);
+  assert.deepEqual(sections.map(row=>row.slice(0,2)),[[0,12],[12,15],[15,25]]);
+  await t.caret(12);await t.outline();
+  for(const i of [2,12,15]){
+    await t.caret(i);await t.tabTo('word-outline');
+    for(const command of ['上移章节','下移章节'])await d.observe(action(command)+':disabled');
+    await t.shot('boundary-'+i);
+  }
+  await t.caret(6);await t.tabTo('word-outline');
+  await t.step('new chapter',()=>t.press('提升到首级'),chapterState);
+  const promoted=await d.word();assert.equal(promoted.blocks[6].outlineLevel,0);
+  const initial=model(promoted);
+  const displaced=[...initial.slice(0,2),...initial.slice(6,12),...initial.slice(2,6),...initial.slice(12)];
+  const check=async(tag,expected)=>{
+    const now=await d.word(),pages=geometry(now),rows=model(now);
+    t.log(tag,{pages,order:now.blocks.map(b=>[b.id,b.text?.slice(0,14)])});
+    assert.deepEqual(rows,expected);
+    assert.deepEqual(pages,sections);
+    assert.deepEqual(rows.slice(12),initial.slice(12));
+    await t.shot(tag);
+  };
+  await t.caret(6);await t.tabTo('word-outline');
+  await d.observe(action('下移章节')+':disabled');
+  await t.step('up',()=>t.press('上移章节'),chapterState);await check('moved-up',displaced);
+  await t.caret(2);await t.tabTo('word-outline');
+  await d.observe(action('上移章节')+':disabled');
+  await t.step('down',()=>t.press('下移章节'),chapterState);await check('moved-down',initial);
+  await t.caret(6);await t.tabTo('word-outline');
+  await t.step('up again',()=>t.press('上移章节'),chapterState);await check('final-order',displaced);
+  await t.press('关闭大纲');await t.cold('section',chapterState);
+  await check('reopened-section',displaced);
+  c.passed('UI-T295');
+}
+
+export async function chapterHeading(c){
+  const t=await start(c,chapter[0],'chapter-heading'),{d,word}=t;
+  const target=word.blocks[15],before=word.blocks[13],child=word.blocks[17];
+  const old=chapterContents(word);assert.equal(old[0].length,2);
+  assert.equal(target.text,'Notify shift supervisor');assert.equal(child.outlineLevel,2);
+  await t.caret(15);await t.view('导航窗格');await t.click('[data-word-nav-tab=outline]');await t.outline();
+  const describe=async step=>{
+    await t.caret(15);await t.tabTo('word-outline');
+    const state=await c.evaluate('('+function(first,sub){
+      const owner=id=>document.querySelector('p[data-paragraph="'+id+'"]').closest('.word-outline-group')?.dataset.wordOutlineHeading;
+      const level=id=>document.querySelector('[data-word-heading="'+id+'"]')?.getAttribute('aria-level');
+      const parent=id=>document.querySelector('p[data-paragraph="'+id+'"]').closest('.word-outline-group')?.parentElement.closest('.word-outline-group')?.dataset.wordOutlineHeading;
+      return {owner:owner(first),parent:parent(first),level:level(first),childOf:parent(sub),childLevel:level(sub)};
+    }+')('+q(target.id)+','+q(child.id)+')');
+    const now=await d.word();t.log(step+' hierarchy',{state,levels:chapterState(now).levels});
+    assert.deepEqual(chapterContents(now),old);
+    assert.equal(now.blocks[16].text,word.blocks[16].text);assert.equal(now.blocks[17].text,child.text);
+    await t.shot(step);return state;
+  };
+  const initial=await describe('before');
+  assert.deepEqual(initial,{owner:target.id,parent:before.id,level:'2',childOf:target.id,childLevel:'3'});
+  await t.step('raise',()=>t.press('提升大纲级别'),chapterState);
+  const raised=await describe('promoted');assert.equal(raised.level,'1');assert.equal(raised.parent,undefined);assert.equal(raised.childOf,target.id);
+  for(const cmd of ['提升到首级','提升大纲级别'])await d.observe(action(cmd)+':disabled');
+  await t.step('lower',()=>t.press('降低大纲级别'),chapterState);
+  assert.deepEqual(await describe('demoted'),initial);
+  await t.step('body',()=>t.press('转为正文'),chapterState);
+  const body=await describe('as-text');
+  assert.equal(body.level,undefined);assert.equal(body.owner,before.id);assert.equal(body.childOf,before.id);assert.equal(body.childLevel,'3');
+  for(const cmd of ['转为正文','降低大纲级别'])await d.observe(action(cmd)+':disabled');
+  const updated=await chapterRefresh(c,t,'outline');
+  await t.tabTo('word-outline');await t.press('关闭大纲');await d.observe(page+'[data-word-section]');
+  assert.deepEqual(await checkChapterPages(c,t),updated);assert.equal(updated[0].length,3);
+  assert.ok(!updated[0].some(([v])=>v.startsWith(target.text)));
+  await t.cold('level',chapterState);c.passed('UI-T294');
+}
+
+export async function chapterJump(c){
+  const name=chapter[0],t=await start(c,name,'chapter-jump'),{d}=t;
+  const from=await t.caret(15);await t.outline();await t.press('转到目录');
+  await d.observe(action('返回大纲编辑处'));
+  const to=await d.cursor();
+  assert.ok(t.word.contentsTables[0].paragraphIds.includes(to.id)&&to.visible);
+  assert.equal(to.page,1);await t.shot('toc');await t.press('返回大纲编辑处');
+  await d.observe(tab('word-outline')+'[aria-selected=true]');
+  const restore=await d.cursor();assert.equal(restore.id,from.id);assert.equal(restore.offset,from.offset);
+  await t.press('关闭大纲');await d.observe(page+'[data-word-section]');
+  const closed=await d.cursor();t.log('destinations',{from,to,restore,closed});
+  assert.deepEqual(closed,from);await t.shot('closed');await t.noChange();
+  await c.toggleMax(false);
+  const plain=await start(c,book[0],'chapter-empty');
+  const saved=await plain.caret(3);await plain.outline();await plain.press('转到目录');
+  const prompt='请先在引用页插入目录';
+  await c.until(()=>c.evaluate('document.body.innerText.includes('+q(prompt)+')'),'missing contents hint');
+  plain.log('no contents',{saved,prompt});await plain.shot('help');
+  await plain.noChange();c.passed('UI-T299');
+}
+
+export async function chapterDisplay(c){
+  const t=await start(c,longBook[0],'chapter-display'),{d,word}=t;
+  const i=41,heading=word.blocks[i],first=word.blocks[i+1];
+  const inspect=async tag=>{
+    const state=await c.evaluate('('+function(title,line,viewport){
+      const h=document.querySelector(title),p=document.querySelector(line);
+      const box=document.querySelector(viewport),rect=box.getBoundingClientRect(),top=h.getBoundingClientRect().top-rect.top;
+      const group=h.closest('.word-outline-group'),style=getComputedStyle(h.querySelector('span')??h);
+      const ps=getComputedStyle(p.querySelector('span')??p);
+      return {top,scroll:box.scrollTop,anchor:top>=0&&top<rect.height,open:group?.open,visible:!!p.getClientRects().length,
+        text:p.textContent,height:p.offsetHeight,width:p.offsetWidth,scrollWidth:p.scrollWidth,color:style.color,
+        weight:style.fontWeight,fontSize:ps.fontSize};
+    }+')('+q(paragraph(heading.id))+','+q(paragraph(first.id))+','+q(body)+')');
+    t.log(tag,{state});return state;
+  };
+  await t.caret(i);
+  const original=await inspect('original');
+  await t.outline();await t.caret(i);await t.tabTo('word-outline');
+  const levels=select('显示级别'),choices=await c.evaluate('Array.from('+query(levels)+'.options,n=>[n.textContent,n.value])');
+  t.log('choices',{choices});assert.deepEqual(choices.map(x=>x[1]),Array.from({length:10},(_,i)=>String(i+1)));
+  await t.press('折叠章节');
+  const folded=await inspect('folded');
+  assert.ok(!folded.open&&!folded.visible&&folded.anchor);
+  await t.shot('folded');
+  await c.valueOf(levels,'1');await t.idle();
+  const seen=await c.evaluate('Array.from(document.querySelectorAll(".word-flow p[data-paragraph]")).filter(n=>n.getClientRects().length).map(n=>n.dataset.paragraph)');
+  assert.deepEqual(seen,word.blocks.filter(b=>b.outlineLevel===0).map(b=>b.id));
+  assert.ok((await inspect('level1')).anchor);await t.shot('first-level');
+  await c.valueOf(levels,'10');await t.idle();
+  const all=await inspect('all');
+  assert.ok(!all.open&&!all.visible&&all.anchor,JSON.stringify(all));
+  assert.ok(Math.abs(all.top-folded.top)<2);
+  await t.shot('all');await t.press('展开章节');assert.ok((await inspect('expanded')).visible);
+  await c.resize(755,910);await t.idle();await t.caret(i);await t.tabTo('word-outline');
+  const before=await inspect('narrow');
+  const lines='只显示首行',style='显示格式';
+  for(const [tag,cmd,clip,plain]of [['clip',lines,true,false],['plain-clip',style,true,true],['plain',lines,false,true],['restored',style,false,false]]){
+    await t.press(cmd);const state=await inspect(tag);await t.shot(tag);
+    assert.equal(state.text,before.text);assert.equal(state.color!==before.color,plain);
+    if(clip)assert.ok(state.scrollWidth>state.width&&state.height<before.height);
+    else assert.ok(state.height>25);
+  }
+  await c.resize(1790,1020);await t.idle();await t.press('关闭大纲');await d.observe(page+'[data-word-section]');
+  await t.caret(i);const restored=await inspect('paper');
+  for(const k of ['text','height','width','color','weight','fontSize'])assert.equal(restored[k],original[k],k);
+  await t.shot('paper');await t.noChange();c.passed('UI-T296','UI-T297');
 }

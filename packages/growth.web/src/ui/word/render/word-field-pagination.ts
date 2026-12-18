@@ -1,6 +1,20 @@
+import { wordResultSwitch } from '@mokrew/document/docx/table-formula';
 import { wordRunningHeading, wordPageAt, type WordPageFragment } from '@mokrew/document/docx/pagination';
 import { wordFragmentStart, wordFragmentEnd } from './word-paragraph-flow.js';
 import { records, stringValue, type Fields } from '../../office-ribbon.js';
+
+// Page placeholders repeat across the printed sheets. Apply the field's
+// general format to each live value, independently of the last cached run.
+export function wordPageFieldText(instruction:string,value:string):string {
+  if(!instruction.includes('\\*'))return value;
+  const tokens=instruction.match(/"[^"]*"|\\\*|[^\s"\\]+|\\./gu)??[];
+  for(let i=1;i<tokens.length;i++){
+    if(tokens[i]!=='\\*')continue;
+    const format=tokens[++i]?.replace(/^"|"$/gu,'');
+    if(format)value=wordResultSwitch(value,format)??value;
+  }
+  return value;
+}
 
 function pageSections(pages: readonly HTMLElement[], sections: readonly Fields[]) {
   const counts = new Map<string, number>();
@@ -66,7 +80,7 @@ export function paintWordReferencePageFields(pages: readonly HTMLElement[], word
   if (!markers.length) return;
   const sections = pageSections(pages, records(word.sections));
   let pagination: ReturnType<typeof paragraphPositions> | undefined;
-  const anchors = new Map(records(word.bookmarks).map(anchor => [stringValue(anchor.name).toLowerCase(), anchor]));
+  const anchors = new Map(records(word.bookmarks).filter(item=>item.shadowedBy===undefined).map(anchor => [stringValue(anchor.name).toLowerCase(), anchor]));
   for (const marker of markers) {
     const command = marker.dataset.wordPageField;
     if (command === 'PAGEREF') {
@@ -77,14 +91,14 @@ export function paintWordReferencePageFields(pages: readonly HTMLElement[], word
       if (!anchor) continue;
       pagination ??= paragraphPositions(pages, sections);
       const position = wordPageAt(pagination, stringValue(anchor.startParagraphId), Number(anchor.startOffset ?? 0));
-      if (position) marker.textContent = position.label;
+      if (position) marker.textContent = wordPageFieldText(instruction,position.label);
     } else {
       // A shared header or footer has one AST field but a distinct rendering
       // per physical page. The nearest section also covers continuous breaks.
       const id = marker.closest<HTMLElement>('[data-word-section]')?.dataset.wordSection;
       if (id === undefined) continue;
       const value = (command === 'SECTION' ? sections.sectionIndices : sections.counts).get(id);
-      if (value !== undefined) marker.textContent = String(value);
+      if (value !== undefined) marker.textContent = wordPageFieldText(marker.dataset.wordFieldInstruction??'',String(value));
     }
   }
 }

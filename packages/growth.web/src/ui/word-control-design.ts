@@ -9,6 +9,10 @@ export function isWordFillControl(control: Fields) {
   return wordFillControlTypes.has(stringValue(control.type)) && !['content', 'both'].includes(stringValue(control.lock));
 }
 
+export function isFormatOnlyControl(control:Fields) {
+  return control.type==='rich-text' && control.formattingAllowed===true && ['content','both'].includes(stringValue(control.lock));
+}
+
 export function wordControlValue(control?:Fields):string {
   if (!control || control.showingPlaceholder) return '';
   if (control.type==='checkbox') return String(control.checked===true);
@@ -117,6 +121,61 @@ function wordDateCalendar({tools}:OfficeView, selected:string, commit:(date:stri
   });
   draw();
   return grid;
+}
+
+export type WordControlSelection = {
+  active:boolean;
+  toggle:()=>void;
+  selectedControl:()=>string|undefined;
+  selectedControls:()=>string[];
+  selectedGroup:()=>string|undefined;
+};
+
+export function renderWordControlProperties(view:OfficeView,word:Fields,selection:WordControlSelection) {
+  const {tools}=view;
+  const controls=records(word.contentControls);
+  const find=(id?:string)=>controls.find(item=>item.contentControlId===id);
+  const enabled=!word.trackChanges && !object(object(word.settings).documentProtection).enforcement;
+  const current=find(selection.selectedControl());
+  const allowed=(item?:Fields)=>Boolean(enabled && item?.id && !item.parentContentControlId &&
+    controls.filter(other=>other.id===item.id).length===1);
+  const title=stringValue(current?.title),tag=stringValue(current?.tag);
+  const fixed=current?.lock==='control' || current?.lock==='both';
+  const sealed=current?.lock==='content' || current?.lock==='both';
+  const options=[['false',['允许','Allow']],['true',['禁止','Prevent']]] as const;
+  const properties=tools.form(['控件属性','Content control properties'],'sliders-horizontal',[
+    {id:'title',label:['标题','Title'],value:title},
+    {id:'tag',label:['标记','Tag'],value:tag},
+    {id:'control',label:['删除控件','Remove control'],value:String(fixed),options},
+    {id:'content',label:['编辑内容','Edit contents'],value:String(sealed),options},
+  ],allowed(current)?values=>({
+    kind:'word.updateContentControlOptions',contentControlId:current?.contentControlId,
+    ...(values.title!==title?{title:values.title}:{}),
+    ...(values.tag!==tag?{tag:values.tag}:{}),
+    contentLocked:values.content==='true',controlLocked:values.control==='true',
+  }):undefined,'position',form=>{
+    for(const field of form.querySelectorAll('input'))field.maxLength=255;
+    return undefined;
+  });
+  const remove=(item?:Fields)=>allowed(item)&&!['control','both'].includes(stringValue(item?.lock))
+    && !['repeating-section','repeating-section-item'].includes(stringValue(item?.type))
+    ? {kind:'word.removeContentControl',contentControlId:item?.contentControlId} : undefined;
+  const ungroup=find(selection.selectedGroup()??stringValue(current?.parentContentControlId));
+  const group=tools.menu(['控件组合','Group controls'],'group',()=>{
+    const targets=selection.selectedControls();
+    const canGroup=enabled && targets.length>=2 && targets.every(id=>{
+      const item=find(id);
+      return item && allowed(item) && item.sourcePartPath===word.documentPart && !item.lock && !item.dataBinding && isWordFillControl(item);
+    });
+    return [
+      tools.item(['组合','Group'],canGroup?{kind:'word.insertContentControl',controlType:'group',title:tools.label(['控件组','Control group']),
+        value:'',firstControlId:targets[0],lastControlId:targets.at(-1)}:undefined,'group'),
+      tools.item(['取消组合','Ungroup'],ungroup?.type==='group'?remove(ungroup):undefined,'ungroup')
+    ];
+  });
+  const unwrap=tools.command(['移除内容控件','Remove content control'],'unlink',
+    current?.type==='group'?undefined:remove(current));
+  return tools.group(['控件属性与组合','Control properties and grouping'],properties,group,unwrap);
 }
 
 export function renderWordControlDesigner(view: OfficeView, word: Fields, active: boolean, toggle: () => void, selectedControl: () => string | undefined) {
@@ -261,4 +320,47 @@ export function openWordProtectedControl(view: OfficeView, anchor: HTMLElement, 
     ...(type === 'rich-text' || control.multiline ? { type: 'textarea' } : {}),
   }], values => tools.dispatch({ kind: 'word.updateContentControl', contentControlId: control.contentControlId,
     ...(type === 'checkbox' ? { checked: values.value === 'true' } : { value: values.value }) }));
+}
+
+type WordControlButtons = Record<'plain'|'rich'|'date'|'combo'|'dropdown'|'check'|'picture'|'buildingBlock'|'repeat',HTMLButtonElement>;
+
+export function renderWordControlIcons({tools}:OfficeView, controls:WordControlButtons) {
+  const {plain,rich,date,combo,dropdown,check,picture,buildingBlock,repeat}=controls;
+  const modern=tools.rows([rich,plain,picture,buildingBlock,check],[combo,dropdown,date,repeat]);
+  modern.dataset.wordControlSet='content';
+  for (const button of Object.values(controls)) {
+    button.classList.add('office-compact');
+    button.querySelector('.office-action-label')?.remove();
+    const name=button.getAttribute('aria-label')!;
+    const description=button.getAttribute('aria-description');
+    button.dataset.hint=description ? name+' · '+description : name;
+  }
+  // Legacy embedded controls are document data. Never start an external
+  // control host or invoke document callbacks from the insertion palette.
+  const legacy=(zh:string,en:string,glyph:string)=>{
+    const button=tools.action(['旧式'+zh,'Legacy '+en],glyph,()=>{}, {disabled:true,compact:true});
+    const reason=tools.label(['不新建旧式控件或运行其事件。可使用内容控件。','Legacy control creation and events are unavailable. Use a content control.']);
+    button.dataset.hint=button.getAttribute('aria-label')+' · '+reason;
+    button.setAttribute('aria-description',reason);
+    return button;
+  };
+  const embedded=tools.rows([
+    legacy('命令按钮','command button','square-mouse-pointer'),legacy('复选框','check box','square-check'),
+    legacy('列表框','list box','list'),legacy('组合框','combo box','list-collapse'),legacy('选项按钮','option button','circle-dot'),
+  ],[
+    legacy('文本框','text box','text-cursor-input'),legacy('标签','label','tag'),legacy('切换按钮','toggle button','toggle-left'),
+    legacy('滚动条','scroll bar','move-vertical'),legacy('数值调节按钮','spin button','chevrons-up-down'),
+  ]);
+  embedded.dataset.wordControlSet='legacy';
+  // Disabled commands do not receive hover events. Give the hint its own
+  // non-interactive anchor while leaving the actual button unavailable.
+  for (const panel of [modern,embedded]) {
+    for (const button of panel.querySelectorAll<HTMLButtonElement>('button:disabled')) {
+      const anchor=element('span','word-control-limit');
+      anchor.dataset.hint=button.dataset.hint;
+      button.replaceWith(anchor);
+      anchor.append(button);
+    }
+  }
+  return [tools.group(['内容控件','Content controls'],modern),tools.group(['旧式控件','Legacy controls'],embedded)];
 }

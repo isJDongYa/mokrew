@@ -5,6 +5,7 @@ import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { diagramSources, diagramDefinition } from '../wordDiagramOptions.js';
 import { chartDrawingLink, chartDrawingMembers } from '../wordChartDrawing.js';
 import { chartDrawingOptions, themeDrawingOptions } from '../wordDrawingOptions.js';
+import { categoryAlternative } from '../wordChartPointExtensions.js';
 import { officeChartExtensions } from '../wordChartExtensions.js';
 import { chartExCanDraw } from './wordChartEx.js';
 import { filteredChartSeries, filteredChartCaptions, chartFilterReferences } from '../wordChartFilters.js';
@@ -565,13 +566,14 @@ function referenceData(element, kind) {
     if (!element)
         return { values: [] };
     const formula = textValue(firstDescendant(element, 'f')) || undefined;
-    const cache = firstDescendant(element, 'numCache')
+    const layered=kind==='category'?categoryAlternative(element):undefined;
+    const cache = layered?.data ?? firstDescendant(element, 'numCache')
         ?? firstDescendant(element, 'strCache')
         ?? firstDescendant(element, 'numLit')
         ?? firstDescendant(element, 'strLit')
         ?? firstDescendant(element, 'multiLvlStrCache');
     const numberFormat = textValue(firstChild(cache, 'formatCode')) || undefined;
-    const pointGroups = cache?.name.localName === 'multiLvlStrCache'
+    const pointGroups = layered || cache?.name.localName === 'multiLvlStrCache'
         ? childElements(cache, 'lvl')
         : cache ? [cache] : [];
     const pointMaps = pointGroups.map((group) => new Map(childElements(group, 'pt').map((point, index) => [
@@ -597,7 +599,7 @@ function referenceData(element, kind) {
     const sparse = (numeric || kind === 'category') && (count !== values.length || positions.some((v,i) => v !== i));
     return {
         ...(formula ? { formula } : {}),
-        ...(cache?.name.localName==='multiLvlStrCache' ? { levels:pointMaps.map(points=>
+        ...(layered || cache?.name.localName==='multiLvlStrCache' ? { levels:pointMaps.map(points=>
             [...points].sort(([a],[b])=>a-b).map(([index,value])=>({index,value}))) } : {}),
         ...(sparse ? { indexes:positions, count } : {}),
         values,

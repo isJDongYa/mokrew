@@ -979,6 +979,8 @@
 .office-rows { display: grid; grid-template-rows: repeat(2, var(--office-item)); gap: var(--office-rows-gap); align-items: center }
 .office-rows:has(> .office-row:only-child) { grid-template-rows: var(--office-item) }
 .office-row { display: flex; align-items: center; gap: 2px }
+.word-control-limit { display: inline-flex }
+.word-control-limit > button:disabled { pointer-events: none }
 .office-action.icon-button, .office-color {
   display: inline-flex; flex: none; align-items: center; gap: 4px; border: 0;
   min-block-size: var(--office-item); inline-size: auto; min-inline-size: var(--office-item);
@@ -2733,6 +2735,11 @@
 }
 .word-text-box-story { display: block; max-inline-size: 100%; max-block-size: 100% }
 .word-text-box-paragraph { display: block; white-space: pre-wrap; overflow-wrap: anywhere }
+.word-text-box-paragraph[data-word-box-marker]::before {
+  content: attr(data-word-box-marker) "\00a0";
+  font: var(--word-box-marker-size) serif;
+  user-select: none;
+}
 .word-text-box > .document-inline-input { flex: 1; min-block-size: 0 !important; inline-size: 100% }
 .word-picture[data-word-picture][data-selected] .word-picture-surface,
 .word-picture[data-word-picture]:focus-visible .word-picture-surface { outline: 1px solid var(--word-object-stroke) }
@@ -3854,6 +3861,7 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
 .word-embedded-object { display: inline-block; max-inline-size: 100%; vertical-align: baseline }
 .word-embedded-object img { display: block; max-inline-size: 100%; object-fit: contain }
 .word-ink { display: inline-block; max-inline-size: 100%; vertical-align: baseline; }
+.word-ink[data-word-graphic]:is([data-selected],:focus-visible) { outline: 1px solid var(--word-object-stroke); outline-offset: 2px; }
 .word-ink > svg { display: block; inline-size: 100%; block-size: 100%; }
 .word-ink-pad { width: min(480px, calc(100vw - 30px)); max-block-size: calc(100dvh - 36px); padding: 12px;
   color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--popup-shadow); }
@@ -9955,3 +9963,79 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .pdf-region-text [role=status] { margin: 8px 14px }
 .pdf-region-text textarea { margin: 0 14px 10px; resize: none; min-block-size: 0; padding: 10px; line-height: 1.55; color: var(--text); background: var(--raised); border: 1px solid var(--line) }
 .pdf-region-text footer { justify-content: space-between }
+
+[data-word-hidden~="page"] .word-page-status,
+[data-word-hidden~="count"] .word-count-status,
+[data-word-hidden~="zoom"] .word-status-zoom,
+[data-word-hidden~="slider"] .word-status-track { display:none }
+.word-status-zoom, .word-status-track { display:inline-flex; align-items:center }
+.word-status-zoom input[data-zoom] { cursor:pointer; font-variant-numeric:tabular-nums }
+.word-status-zoom button:last-child { width:16px; padding:1px }
+.word-status-zoom button:last-child .icon { height:12px; width:12px }
+.word-zoom-rail { display:flex; position:relative; align-items:center; --word-thumb:12px }
+.word-zoom-rail .word-zoom-slider { margin:0; opacity:0; touch-action:none; cursor:pointer }
+.word-zoom-rail::before {
+  content:""; position:absolute; pointer-events:none; inset-inline:calc(var(--word-thumb)/2);
+  block-size:3px; border-radius:3px; background:linear-gradient(to right,
+    var(--focus) calc(100% * var(--word-zoom-fraction)),var(--line) calc(100% * var(--word-zoom-fraction)));
+}
+.word-zoom-thumb {
+  position:absolute; pointer-events:none; inset-inline-start:calc((100% - var(--word-thumb)) * var(--word-zoom-fraction));
+  width:var(--word-thumb); height:var(--word-thumb); border-radius:50%;
+  background:var(--raised); border:3px solid var(--focus);
+}
+.word-zoom-slider:focus-visible + .word-zoom-thumb { outline:2px solid var(--focus); outline-offset:2px }
+.word-zoom-menu { min-width:150px; padding:8px }
+.word-zoom-menu strong { margin:5px 8px; font-size:12px; color:var(--muted) }
+.word-zoom-presets { display:grid; margin-block:5px }
+.word-zoom-presets button { display:flex; align-items:center; gap:8px; min-height:27px }
+.word-zoom-presets button::before {
+  content:""; border:1px solid var(--muted); width:12px; height:12px; border-radius:50%; box-sizing:border-box;
+}
+.word-zoom-presets [aria-checked=true]::before { border:4px solid var(--focus) }
+.word-zoom-menu .field { margin:5px; gap:4px }
+.word-zoom-menu input { max-width:108px; box-sizing:border-box }
+.word-zoom-menu input[aria-invalid=true] { outline:1px solid var(--danger) }
+.editor-status > [data-word-status][role=button] { cursor:pointer }
+.editor-status > [data-word-status][role=button]:hover { color:var(--text); background:var(--hover) }
+.editor-status > .word-status-item { white-space:nowrap; font-variant-numeric:tabular-nums }
+.editor-status > [data-word-status=replace][aria-pressed=true] { color:var(--focus) }
+.document-pane[data-office-format="docx"] .document-body[data-word-paper-editor] ::highlight(word-spelling-ignored) {
+  text-decoration:underline dotted var(--word-review-ink);
+}
+.editor-status [data-word-status=spell]:not([hidden]) { display:inline-flex; align-items:center; padding-inline:3px }
+.editor-status [data-word-status=spell] button { padding-inline:3px; font-size:inherit; color:inherit }
+.editor-status [data-word-status=spell] button.icon-button { width:16px }
+.editor-status [data-word-status=spell] .icon { width:12px; height:12px }
+.word-spelling-settings > label { display:flex; gap:6px; align-items:center; margin-bottom:8px }
+.word-status-layout { display:inline-flex; margin-inline:4px; border-inline:1px solid var(--line); padding-inline:3px }
+.word-status-tools [data-word-view] { height:22px; width:23px; padding:3px }
+.word-status-tools [data-word-view][aria-pressed=true] { color:var(--focus); background:var(--accent-fill) }
+[data-word-hidden~="tone"] [data-word-view="tone"],
+[data-word-hidden~="views"] .word-status-layout,
+[data-word-hidden~="full"] [data-word-view="full"] { display:none }
+.editor-status .word-backup-status { display:inline-flex; gap:4px; align-items:center; font:inherit; padding:2px 5px; white-space:nowrap }
+.editor-status .word-backup-status[hidden] { display:none }
+.editor-status .word-backup-status::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--success,#29994f) }
+.document-pane[data-word-full-screen="paper"] .document-toolbar:has(.word-status-tools) { display:none }
+
+/* Per-document view preferences stay outside the printed paper and the AST. */
+.document-pane[data-office-format="docx"][data-word-hide-status]:not([data-word-writing]) > .document-toolbar,
+.document-pane[data-office-format="docx"][data-word-hide-panels] > .office-workspace > :is(.office-side,.word-local-review,.word-style-pane,.word-properties-grip),
+.document-pane[data-office-format="docx"][data-word-hide-panels] .office-center > .word-local-review {display:none !important}
+@media screen {
+  .document-pane[data-office-format="docx"][data-word-screen-grid] .document-body .office-page[data-document-page] {
+    background-image:repeating-linear-gradient(to bottom,transparent 0 calc(var(--word-grid-pitch,24px) - 1px),color-mix(in srgb,var(--focus) 27%,transparent) calc(var(--word-grid-pitch,24px) - 1px) var(--word-grid-pitch,24px)),none;
+    background-origin:content-box,border-box;
+    background-clip:content-box,border-box;
+  }
+}
+.word-zoom-preview {display:flex; align-items:center; gap:12px; min-height:82px}
+.word-zoom-preview > div {
+  display:flex; flex:1; align-items:center; height:80px; overflow:hidden;
+  padding:0 10px; color:#202124; background:white; border:1px solid var(--line); border-radius:4px;
+}
+.word-zoom-preview span {white-space:nowrap; line-height:1}
+.word-zoom-preview output {max-width:44%; font-variant-numeric:tabular-nums}
+.word-color-sample { position: fixed; z-index: 2050; inset: auto auto 16px 16px; inline-size: max-content; block-size: fit-content; padding: 6px 9px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px #0002; pointer-events: none }
+.word-color-sample::before { content: ''; display: inline-block; inline-size: 14px; block-size: 14px; margin-inline-end: 6px; border: 1px solid var(--line); vertical-align: text-bottom; background-color: var(--word-picked, transparent) }

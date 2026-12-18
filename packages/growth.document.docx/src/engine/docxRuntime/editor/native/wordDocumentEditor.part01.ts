@@ -1,4 +1,7 @@
 // @ts-nocheck
+import { bindingChecksumNamespace } from '../../wordBindingChecksum.js';
+import { controlFormattingPermission } from '../../parser/wordOfficeFeatures.js';
+import { removeControlLinks } from '../../wordControlLinks.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { wordControlBinding } from '../../wordControlBinding.js';
 import {writeLocalWordDiagram} from './wordDocumentEditor.part08.js';
@@ -568,6 +571,9 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.updateContentControl') {
         updateWordContentControl(entries, pkg, context, command);
     }
+    else if (command.kind === 'word.removeContentControl') {
+        unwrapWordControl(entries,context,command);
+    }
     else if (command.kind === 'word.updateContentControlOptions') {
         updateWordContentControlOptions(entries, pkg, context, command);
     }
@@ -789,10 +795,11 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     }
     const existing = findOoxmlElements(context.root, context.wordNamespace, 'sdtPr');
     const id = nextNumericId(new Set(existing.map(node => getOoxmlAttribute(directWordChild(node, 'id'), context.wordNamespace, 'val'))), 1);
+    if (command.controlType === 'group') return wrapWordControls(entries,context,command,id);
     if (command.controlType === 'repeating-section') {
         const used = new Set(existing.map(node=>getOoxmlAttribute(directWordChild(node,'id'),context.wordNamespace,'val')));
         used.add(id);
-        return wrapWordRepeatingSection(entries, context, command, id, nextNumericId(used,1));
+        return wrapWordControls(entries, context, command, id, nextNumericId(used,1));
     }
     let kind;
     let content;
@@ -877,22 +884,34 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
 
 // Wrap complete body paragraphs (including their labels) without recreating
 // any of the user's runs or control IDs. Only simple form rows may repeat.
-function wrapWordRepeatingSection(entries, context, command, id, itemId) {
+function wrapWordControls(entries, context, command, id, itemId) {
+    const grouping = command.controlType==='group';
     const root = context.body;
+    const selected = [];
     const locate = controlId => {
         const target = openWordContentControl(entries, context, controlId);
         if (target.root !== context.root) throw new Error('Select DOCX controls in the main body');
         const parent = findParent(root, target.sdt);
+        selected.push({parent,sdt:target.sdt});
         return root.children.indexOf(parent === root ? target.sdt : parent);
     };
     const start = locate(command.firstControlId), end = locate(command.lastControlId);
     if (start < 0 || end < start) throw new Error('按正文顺序选择起始和结束控件。');
-    const blocks = root.children.slice(start,end+1);
+    if (grouping && selected[0].sdt===selected[1].sdt)
+        throw new Error('请选择至少两个内容控件。');
+    const shared = grouping && selected[0].parent===selected[1].parent && isWord(selected[0].parent,'p');
+    const container=shared ? selected[0].parent : root;
+    const left=shared ? container.children.indexOf(selected[0].sdt) : start;
+    const right=shared ? container.children.indexOf(selected[1].sdt) : end;
+    if(left<0||right<left)throw new Error('按正文顺序选择起始和结束控件。');
+    const blocks = container.children.slice(left,right+1);
+    const members=[];
     const check = node => {
         if (node.kind !== 'element') return;
         if (isWord(node,'sdt')) {
             const props = directWordChild(node,'sdtPr');
-            if (!['plain-text','date','checkbox','dropdown','combo-box'].includes(wordContentControlType(props)))
+            members.push(node);
+            if (!['plain-text','date','checkbox','dropdown','combo-box',...(grouping?['rich-text']:[])].includes(wordContentControlType(props)))
                 throw new Error('仅可将普通文本、日期、复选框和列表控件放入重复分区。');
         }
         if (['tbl','sectPr','drawing','object','pict','ins','del','moveFrom','moveTo','bookmarkStart','bookmarkEnd',
@@ -903,8 +922,20 @@ function wrapWordRepeatingSection(entries, context, command, id, itemId) {
     };
     for (const block of blocks) {
         if (block.kind !== 'element') continue;
-        if (!isWord(block,'p') && !isWord(block,'sdt')) throw new Error('Select only DOCX form paragraphs');
+        if (!(shared && isWord(block,'r')) && !isWord(block,'p') && !isWord(block,'sdt')) throw new Error('Select only DOCX form paragraphs');
         check(block);
+    }
+    if (grouping) {
+        if (members[0]!==selected[0].sdt || members.at(-1)!==selected[1].sdt)
+            throw new Error('选区边界有其他控件，请先选中完整范围。');
+        const properties=wordElement(context,'sdtPr',[],[
+            ...(command.title ? [wordValElement(context,'alias',command.title)] : []),
+            wordValElement(context,'id',id), wordElement(context,'group'),
+        ]);
+        container.children.splice(left,blocks.length,wordElement(context,'sdt',[],[
+            properties,wordElement(context,'sdtContent',[],blocks),
+        ]));
+        return;
     }
     const ns = OOXML_NAMESPACE.word2012;
     ensureIgnorableNamespace(context.root,'w15',ns);
@@ -918,19 +949,56 @@ function wrapWordRepeatingSection(entries, context, command, id, itemId) {
     root.children.splice(start,blocks.length,wrap('repeatingSection',id,[item],command.title));
 }
 
+function unwrapWordControl(entries,context,command) {
+    const target=openWordContentControl(entries,context,command.contentControlId);
+    const {sdt,root}=target, parent=findParent(root,sdt);
+    const controls=directWordChildrenInEngine(sdt,'sdtContent');
+    const properties=directWordChild(sdt,'sdtPr');
+    const owner=getOoxmlAttribute(directWordChild(properties,'id'),undefined,'val');
+    const lock=getOoxmlAttribute(directWordChild(properties,'lock'),undefined,'val');
+    if (!parent || controls.length!==1 || !owner || ['sdtLocked','sdtContentLocked'].includes(lock))
+        throw new Error('Cannot remove this content control');
+    // Move actual child nodes, including nested controls and their local
+    // namespace declarations. Unwrapping does not flatten the displayed text.
+    const index=parent.children.indexOf(sdt);
+    const children=controls[0].children;
+    for (const node of children) if (node.kind==='element') {
+        for (const wrapper of [controls[0],sdt]) for (const attribute of wrapper.attributes) {
+            if ((attribute.name.prefix==='xmlns'||attribute.name.localName==='xmlns')
+                && !node.attributes.some(a=>a.name.prefix===attribute.name.prefix && a.name.localName===attribute.name.localName))
+                node.attributes.push(cloneOoxmlNode(attribute));
+        }
+    }
+    parent.children.splice(index,1,...children);
+    for(const path of command.bindingParts) {
+        const tree=context.partChanges.read(path);
+        removeControlLinks(tree,owner);
+        context.partChanges.write(path,tree);
+    }
+    target.write();
+}
+
 function updateWordContentControlOptions(entries, pkg, context, command) {
     const target = openWordContentControl(entries, context, command.contentControlId);
     const properties = directWordChild(target.sdt, 'sdtPr');
-    if (command.contentLocked !== undefined) {
-        // The two independent restrictions share a single ST_Lock attribute.
-        const lock = directWordChild(properties,'lock');
-        const fixed = ['sdtLocked','sdtContentLocked'].includes(getOoxmlAttribute(lock,undefined,'val'));
-        if (!fixed && !command.contentLocked) {
-            if (lock) removeNode(properties,lock);
-        } else {
-            const value = command.contentLocked ? fixed ? 'sdtContentLocked' : 'contentLocked' : 'sdtLocked';
-            const index = properties.children.indexOf(directWordChild(properties,'id'));
-            setOoxmlAttribute(lock ?? ensureWordChild(context,properties,'lock',Math.max(0,index)),wordName(context,'val'),value);
+    if (['contentLocked','controlLocked','title','tag'].some(key=>command[key]!==undefined)) {
+        const set=(name,value)=>{
+            const nodes=directWordChildrenInEngine(properties,name);
+            if(nodes.length>1)throw new Error('Ambiguous content control property: '+name);
+            const index=properties.children.indexOf(directWordChild(properties,'id'));
+            const item=nodes[0]??ensureWordChild(context,properties,name,Math.max(0,index));
+            setOoxmlAttribute(item,wordName(context,'val'),value);
+        };
+        if(command.title!==undefined)set('alias',command.title);
+        if(command.tag!==undefined)set('tag',command.tag);
+        if(command.contentLocked!==undefined || command.controlLocked!==undefined){
+            const lock=directWordChild(properties,'lock');
+            const current=getOoxmlAttribute(lock,undefined,'val');
+            const fixed=command.controlLocked??['sdtLocked','sdtContentLocked'].includes(current);
+            const sealed=command.contentLocked??['contentLocked','sdtContentLocked'].includes(current);
+            if (!fixed && !sealed && (!lock||lock.attributes.length===1)) {
+                if (lock) removeNode(properties,lock);
+            } else set('lock',sealed ? fixed?'sdtContentLocked':'contentLocked' : fixed?'sdtLocked':'unlocked');
         }
         target.write();
         return;
@@ -976,6 +1044,10 @@ function setWordContentControlBinding(entries, pkg, context, command) {
         const position = properties.children.findIndex(node => node.kind === 'element' && afterBinding.has(node.name.localName));
         properties.children.splice(position < 0 ? properties.children.length : position, 0, binding);
     }
+    if (getOoxmlAttribute(binding,context.wordNamespace,'storeItemID')?.toUpperCase()!==resolved.store.storeItemId.toUpperCase()) {
+        const old=binding.attributes.find(a=>a.name.namespaceUri===bindingChecksumNamespace && a.name.localName==='storeItemChecksum');
+        if(old)setOoxmlAttribute(binding,old.name,undefined);
+    }
     setOoxmlAttribute(binding, wordName(context, 'storeItemID'), resolved.store.storeItemId);
     setOoxmlAttribute(binding, wordName(context, 'xpath'), xpath.trim());
     setOoxmlAttribute(binding, wordName(context, 'prefixMappings'), prefixMappings || undefined);
@@ -990,7 +1062,12 @@ function validateControlPrompt(value) {
 
 function updateWordContentControl(entries, pkg, mainContext, command) {
     const target = openWordContentControl(entries, mainContext, command.contentControlId);
-    assertWordContentControlEditable(target.sdt);
+    const formatOnly=command.range?.formatOnly===true;
+    if(formatOnly && (command.newPlaceholder!==undefined || command.value!==undefined || command.checked!==undefined
+        || command.range.text!==undefined && command.range.text!=='' || command.range.runs!==undefined))
+        throw new TypeError('Formatting cannot replace the text or placeholder of a content control');
+    if(!formatOnly || controlFormattingPermission(directWordChild(target.sdt,'sdtPr'))!==true)
+        assertWordContentControlEditable(target.sdt);
     if (command.newPlaceholder !== undefined) {
         if (command.range !== undefined || command.value !== undefined || command.checked !== undefined)
             throw new TypeError('Change a placeholder separately from the filled value');

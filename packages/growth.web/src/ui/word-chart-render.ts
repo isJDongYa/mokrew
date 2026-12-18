@@ -56,7 +56,8 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
       errors: records(item.errorBars),
       dataLabels: object(item.dataLabels),
       coordinates: dataPoints(item.xValues ?? item.categories ?? item.categoryValues),
-      missing: new Set(preserveGaps ? raw.flatMap((value,index) => value == null || value === '' ? [index] : []) : []),
+      bubbleSizes:dataPoints(item.bubbleSizes),
+      missing: new Set(preserveGaps || ['bubble','scatter'].includes(stringValue(item.mode)) ? raw.flatMap((value,index) => value == null || value === '' ? [index] : []) : []),
       values: raw.map(value => {
         const amount = typeof value === 'string' ? Number(value) : numeric(value);
         return Number.isFinite(amount) ? amount : 0;
@@ -126,9 +127,9 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     paintChartEquationLabels(context, width, titles);
     canvas.setAttribute('aria-description', [canvas.getAttribute('aria-description'), ...titles].filter(Boolean).join(' · '));
   };
-  if (plots[0]?.direction === 'bar' || kind.includes('scatter')) {
+  if (plots[0]?.direction === 'bar' || kind.includes('scatter') || kind==='bubble') {
     if (plots[0]?.direction === 'bar') horizontalBars(context, width, height, series, !!legend, palette);
-    else equations(scatterPlot(context, width, height, series, !!legend, palette));
+    else equations(scatterPlot(context, width, height, series, !!legend, palette,regions));
     if (legend) plainLegend(context, width, height, series, palette);
     return canvas;
   }
@@ -295,24 +296,30 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
   series[0]?.labels.forEach((title, index) => context.fillText(title, left - 7, top + band * (index + .5) + 4, left - 14));
 }
 
-function scatterPlot(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], legend: boolean, palette: string[]): string[] {
+function scatterPlot(context: CanvasRenderingContext2D, width: number, height: number,
+    series: Array<ChartSeries & {bubbleSizes:unknown[];missing:Set<number>}>, legend: boolean,
+    palette: string[], regions?:OfficeChartRegion[]) {
   const left = 58, top = 45, bottom = height - (legend ? 65 : 47), right = width - 23;
-  const points = series.map(item => item.values.flatMap((value, index) => {
+  const points = series.map(item => item.values.flatMap((value,index) => {
     const input = item.coordinates[index];
-    if (typeof input !== 'number' && (typeof input !== 'string' || !input.trim())) return [];
+    if (item.missing.has(index)||typeof input !== 'number' && (typeof input !== 'string' || !input.trim())) return [];
+    const size=item.mode==='bubble'?Number(item.bubbleSizes[index]):1;
     const x = Number(input);
-    return Number.isFinite(x) ? [{ x, y: value }] : [];
+    return Number.isFinite(x)&&Number.isFinite(size)&&size>0 ? [{ x,y:value,index,size }] : [];
   }));
   const coordinates = points.flat();
   if (!coordinates.length) return [];
-  const bounds = (key: 'x' | 'y') => {
-    const values = coordinates.map(item => item[key]);
-    const min = Math.min(...values);
-    return { min, span: Math.max(...values) - min || 1 };
+  const bubble=series.some(item=>item.mode==='bubble'),padding=bubble?19:0;
+  const bounds = (key:'x'|'y'|'size') => {
+    let min=Infinity,max=-Infinity;
+    for(const p of coordinates){min=Math.min(min,p[key]);max=Math.max(max,p[key])}
+    return {min:min===max?min-.5:min,max,span:max-min||1};
   };
-  const x = bounds('x'), y = bounds('y');
-  const projectX = (value: number) => left + (value - x.min) / x.span * (right - left);
-  const projectY = (value: number) => bottom - (value - y.min) / y.span * (bottom - top);
+  const x=bounds('x'),y=bounds('y'),maximum=bounds('size').max;
+  const projectX=(value:number)=>left+padding+(value-x.min)/x.span*(right-left-padding*2);
+  const projectY=(value:number)=>bottom-padding-(value-y.min)/y.span*(bottom-top-padding*2);
+  const plotting={x:left,y:top,width:right-left,height:bottom-top};
+  regions?.push({id:'plot',kind:'plot',...plotting});
   context.font = '12px sans-serif';
   for (let tick = 0; tick < 5; tick++) {
     const xValue = x.min + x.span * tick / 4, yValue = y.min + y.span * tick / 4;
@@ -325,11 +332,19 @@ function scatterPlot(context: CanvasRenderingContext2D, width: number, height: n
     context.fillText(String(Number(yValue.toPrecision(3))), left - 5, projectY(yValue) + 4);
   }
   for (const [index, item] of points.entries()) {
-    context.fillStyle = palette[index % palette.length]!;
+    const row=series[index]!,name='series:'+index;
+    regions?.push({id:name,parent:'plot',kind:'series',name:row.label,...plotting});
+    context.fillStyle=palette[index % palette.length]!;
     for (const point of item) {
+      const cx=projectX(point.x),cy=projectY(point.y);
+      const radius=bubble?Math.max(1.5,18*Math.sqrt(point.size/maximum)):4.5;
       context.beginPath();
-      context.arc(projectX(point.x), projectY(point.y), 4.5, 0, Math.PI * 2);
-      context.fill();
+      context.arc(cx,cy,radius,0,Math.PI*2);
+      if(bubble){context.save();context.globalAlpha=.72;context.fill();context.restore();context.strokeStyle=context.fillStyle;context.stroke()}
+      else context.fill();
+      regions?.push({id:'point:'+index+':'+point.index,kind:'point',parent:name,name:point.x+', '+point.y,
+        x:cx-radius,y:cy-radius,width:radius*2,height:radius*2,
+        sector:{centerX:cx,centerY:cy,radius,start:0,end:Math.PI*2}});
     }
   }
   return series.flatMap(item => {

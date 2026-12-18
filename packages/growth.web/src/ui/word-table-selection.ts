@@ -1,6 +1,6 @@
 import { records, stringValue, type Fields } from './office-ribbon.js';
 
-export type WordCellRange = { startCellId: string; endCellId: string; gridColumn?: number };
+export type WordCellRange = { startCellId: string; endCellId: string; gridColumn?: number; gridRowId?: string };
 export type WordTableMetrics = { rows: { rowId: string; height: number }[]; columns: number[]; autoHeights?: Record<string,number> };
 
 // Resize against the same text area used to lay out the table. An inline
@@ -166,6 +166,16 @@ export function paintWordCellRange(root: HTMLElement, range?: WordCellRange): vo
   }
   const row = (cell: HTMLTableCellElement) => rows.get(cell.closest<HTMLElement>('[data-word-row]')?.dataset.wordRow ?? '') ?? 0;
   const column = (cell: HTMLTableCellElement) => Number(cell.dataset.wordColumn) || 0;
+  // An explicit row selection includes the cells that start in that row.
+  // A vertical merge belongs to its first row and does not add the other
+  // cells from the continuation rows to the selection.
+  if (range.gridRowId !== undefined) {
+    for (const cell of tableCells) {
+      if (cell.closest<HTMLElement>('[data-word-row]')?.dataset.wordRow === range.gridRowId)
+        cell.dataset.wordCellSelected = '';
+    }
+    return;
+  }
   // The explicit column command highlights a spanning cell once. Only a
   // rectangular drag should expand the other rows to match that cell's span.
   if (range.gridColumn !== undefined) {

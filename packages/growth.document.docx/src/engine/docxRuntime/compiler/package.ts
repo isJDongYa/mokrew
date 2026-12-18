@@ -9,7 +9,8 @@ import { writeOoxmlArchive, writeOoxmlArchiveFromParts, type OoxmlCompressedPart
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { isDeepStrictEqual } from 'node:util';
 import { DocxPartStore } from '../opc/partStore.js';
-import { originalDocxXmlPartBytes, type DocxXmlPart } from '../ast/xmlPart.js';
+import { refreshStoreChecksums } from '../wordBindingChecksum.js';
+import { createDocxXmlPartDraft, originalDocxXmlPartBytes, type DocxXmlPart } from '../ast/xmlPart.js';
 import { findMissingDocxTargets, type MissingDocxTarget } from '../opc/missingTargets.js';
 import { docxXmlPartBytes, serializeDocxXmlTree } from '../opc/xmlPartBytes.js';
 
@@ -57,6 +58,19 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   }
   const index = new Set(ast.container.parts.map(({ path }) => path));
   const entries = packageEntries(ast.xmlParts, resources, mode, false, ast.embeddedWorkbooks);
+  if(mode==='full'){
+    const source=ast.word as {contentControls?:Parameters<typeof refreshStoreChecksums>[0]}|undefined;
+    const part=(path:string)=>ast.xmlParts.find(item=>item.path===path)!;
+    // Full compilation can normalize declaration quotes and line endings,
+    // even when the bound data did not change in the editor.
+    refreshStoreChecksums(source?.contentControls,path=>{
+      const bytes=entries.get(path),before=resources.get(path);
+      return bytes && (!before||!Buffer.from(before).equals(bytes))?bytes:undefined;
+    },{
+      readPart:path=>createDocxXmlPartDraft(part(path)).tree,
+      write:(path,tree)=>entries.set(path,serializeDocxXmlTree({...part(path),tree})),
+    });
+  }
   for (const path of entries.keys()) if (!index.has(path)) entries.delete(path);
   for (const path of index) {
     if (!entries.has(path)) throw new Error(`DOCX resource for compilation is missing: ${path}`);

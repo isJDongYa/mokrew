@@ -39,7 +39,8 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       selected.add(parent);
       paint(parent);
     }
-    if (!additive) resetChildren();
+    const scope=(id:string)=>id.slice(0,id.lastIndexOf('/')+1);
+    if (!additive||[...children].some(n=>scope(n.dataset.wordGroupChild!)!==scope(member))) resetChildren();
     if (children.has(node)) children.delete(node);
     else children.add(node);
     node.toggleAttribute('data-word-child-selected',children.has(node));
@@ -358,8 +359,9 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     const tools = view.tools;
     const nested=[...children].filter(n=>root.contains(n));
     if (nested.length && active.length===1) {
+      const paths=nested.map(n=>n.dataset.wordGroupChild!.split('/'));
       const op=(operation:string,minimum=2)=>nested.length<minimum?undefined:{
-        kind:'word.transformGroupMembers',drawingId:ids[0],drawingIds:nested.map(n=>n.dataset.wordGroupChild),operation,
+        kind:'word.transformGroupMembers',drawingId:ids[0],parentIds:paths[0]!.slice(0,-1),drawingIds:paths.map(path=>path.at(-1)),operation,
       };
       const names=nested.map(node=>node.dataset.wordGroupLabel).join('、');
       return {...tools.tab('word-shapes',['图形格式','Shape format'],

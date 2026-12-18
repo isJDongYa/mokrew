@@ -115,6 +115,45 @@ function examples(node:HTMLElement,levels:Levels) {
   const first = levels[0]!;
   preview(node,[0,1,2].map(n=>({...first,start:first.start+n})),3,true);
 }
+// The document menu has one entry for both galleries. Its draft is local,
+// while the actual edit is the same range command as the ribbon.
+export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:Fields, selected:Fields[],
+  numbered:boolean, canContinue:boolean) {
+  const title:Caption=['项目符号和编号','Bullets and numbering'];
+  const choices=opt(['bullet','项目符号','Bullets'],['decimal','编号','Numbers'],['multi','多级编号','Multilevel list']);
+  if(canContinue)choices.push(...opt(['continue','继续编号','Continue numbering']));
+  if(numbered)choices.push(...opt(['restart','重新编号','Restart numbering']));
+  if(selected.some(p=>p.listType))choices.push(...opt(['none','无列表','None']));
+  const hasStart=(draft:Values)=>['decimal','multi','restart'].includes(draft.list!);
+  const initial=selected.every(p=>p.listType==='bullet')?'bullet':'decimal';
+  openWordSettings(tools,owner,title,[{name:title,fields:[
+    {key:'list',title:['类型','Type'],options:choices,value:initial},
+    {...unit('start',['起始编号','Start numbering at'],1,0,2147483647),step:1,visible:hasStart},
+  ]}],d=>{
+    const base={kind:'word.editList',...range};
+    const start=Number(d.start);
+    if(hasStart(d)&&(!Number.isSafeInteger(start)||start<0||start>2147483647||!d.start?.trim()))
+      throw new Error(tools.label(['请输入 0 到 2147483647 之间的整数','Enter an integer from 0 to 2147483647']));
+    if(d.list==='restart')return {...base,action:'restart',start};
+    if(d.list==='continue')return {...base,action:'continue'};
+    if(d.list==='none')return {...base,action:'set',listType:'none'};
+    const levels=preset(d.list!);
+    if(hasStart(d))levels[0]!.start=start;
+    return {...base,action:'set',listType:d.list==='bullet'?'bullet':'number',scope:'selected',levels};
+  },(node,d)=>{
+    if(d.list==='continue'||d.list==='none'||d.list==='restart'){
+      const caption=choices.find(([key])=>key===d.list)![1];
+      node.replaceChildren(element('strong','',tools.label(caption)+(d.list==='restart'?' '+d.start:'')));
+      for(const p of selected.slice(0,3))node.append(element('p','',stringValue(p.text).slice(0,32)));
+    }else{
+      const levels=preset(d.list!);
+      if(hasStart(d))levels[0]!.start=Number(d.start);
+      if(d.list==='multi')preview(node,levels,3);
+      else examples(node,levels);
+    }
+  });
+}
+
 export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOption[],enabled:boolean,kind:'multi'|'bullet'|'number'='multi',
   selected:Fields[] = [], instances:Fields[] = []) {
   const command=(levels:ReturnType<typeof preset>,scope:string)=>({kind:'word.editList',action:'set',...range,levels,scope,

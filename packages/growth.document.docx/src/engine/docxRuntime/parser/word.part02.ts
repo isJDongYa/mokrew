@@ -1,5 +1,7 @@
 // @ts-nocheck
+import { extendedSymbol } from '../wordExtendedSymbol.js';
 import { activeDrawingBlips, shapeVisibility } from '../wordHiddenAppearance.js';
+import { retainedDrawingCommands } from './wordDrawingCommands.js';
 import { decorativeDrawing, pictureResolution, drawingExtension } from './wordOfficeFeatures.js';
 import { wordVmlImage } from './wordVmlImage.js';
 import { diagramReference } from '../wordDiagramOptions.js';
@@ -52,8 +54,9 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
             const relationshipId = relationshipAttribute(node, 'id');
             const anchor = wordAttribute(node, 'anchor');
             const linkTip = wordAttribute(node, 'tooltip');
+            const linkHistory = wordAttribute(node, 'history') === undefined ? undefined : onOffAttribute(node,'history');
             const href = relationshipId ? state.relationships.get(relationshipId)?.target : anchor ? `#${anchor}` : undefined;
-            mergeInline(runs, images, parseInlineNodes(node.children, { ...state, ...(href ? { href, linkTip } : {}) }, context, sourcePartPath, location));
+            mergeInline(runs, images, parseInlineNodes(node.children, { ...state, ...(href ? { href, linkTip, linkHistory } : {}) }, context, sourcePartPath, location));
             continue;
         }
         const revisionType = revisionKind(node);
@@ -81,7 +84,7 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
             runs.push({
                 text,
                 ...state.paragraphRun,
-                ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+                ...linkMetadata(state),
                 ...(state.revision ? { revision: state.revision } : {}),
                 math: {
                     id: `word:math:${context.mathIndex++}`,
@@ -170,7 +173,7 @@ function parseRun(run, state, context, sourcePartPath) {
             text,
             ...format,
             ...(supplemental?{symbol:{codePoint:text.codePointAt(0),character:text,fontFamily:direct.asciiFont}}:{}),
-            ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+            ...linkMetadata(state),
             ...(state.revision ? { revision: state.revision } : {}),
         });
     };
@@ -191,7 +194,7 @@ function parseRun(run, state, context, sourcePartPath) {
             if (binding) {
                 pushText();
                 runs.push({ text: elementText(child), ...format, ...fieldRunMetadata(binding.field, binding.continuation),
-                    ...(state.href && !binding.field.href ? { href: state.href } : {}),
+                    ...(!binding.field.href ? linkMetadata(state) : {}),
                     ...(state.revision ? { revision: state.revision } : {}) });
             } else textParts.push(elementText(child));
         }
@@ -207,7 +210,7 @@ function parseRun(run, state, context, sourcePartPath) {
                 images.push(image);
                 if (image.inParagraph) runs.push({
                     text: '', image,
-                    ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+                    ...linkMetadata(state),
                     ...(state.revision ? { revision: state.revision } : {}),
                 });
             }
@@ -218,7 +221,7 @@ function parseRun(run, state, context, sourcePartPath) {
             if (binding) {
                 pushText();
                 runs.push({ text: '\t', ...format, ...fieldRunMetadata(binding.field, binding.continuation),
-                    ...(state.href && !binding.field.href ? { href: state.href } : {}),
+                    ...(!binding.field.href ? linkMetadata(state) : {}),
                     ...(state.revision ? { revision: state.revision } : {}) });
             } else textParts.push('\t');
         }
@@ -229,7 +232,7 @@ function parseRun(run, state, context, sourcePartPath) {
                 text: '\t',
                 ...format,
                 ...(positionalTab ? { positionalTab } : {}),
-                ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+                ...linkMetadata(state),
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }
@@ -253,7 +256,7 @@ function parseRun(run, state, context, sourcePartPath) {
                 break: { kind, source, ...(clear ? { clear } : {}) },
                 ...(kind !== 'line' ? { hardBreakOrdinal: state.hardBreaks?.get(child) } : {}),
                 ...(binding ? fieldRunMetadata(binding.field, binding.continuation) : {}),
-                ...(state.href && !binding?.field.href ? { href: state.href } : {}),
+                ...(!binding?.field.href ? linkMetadata(state) : {}),
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }
@@ -272,7 +275,7 @@ function parseRun(run, state, context, sourcePartPath) {
                 text: '\uFFFC',
                 ...format,
                 dynamicBlock: { kind: wordDynamicBlockKind(child) },
-                ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+                ...linkMetadata(state),
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }
@@ -283,19 +286,19 @@ function parseRun(run, state, context, sourcePartPath) {
                 text: optionalHyphen ? '\u00AD' : '\u2011',
                 ...format,
                 hyphen: { kind: optionalHyphen ? 'optional' : 'non-breaking' },
-                ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+                ...linkMetadata(state),
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }
-        else if (isWord(child, 'sym')) {
+        else if (isWord(child, 'sym') || child.name.namespaceUri === OOXML_NAMESPACE.word2015Symex && child.name.localName==='symEx') {
             pushText();
-            const symbol = wordSymbol(child);
+            const symbol = isWord(child,'sym') ? wordSymbol(child) : extendedSymbol(child);
             if (symbol) {
                 runs.push({
                     text: symbol.character,
                     ...format,
                     symbol,
-                    ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+                    ...linkMetadata(state),
                     ...(state.revision ? { revision: state.revision } : {}),
                 });
             }
@@ -315,7 +318,7 @@ function parseRun(run, state, context, sourcePartPath) {
                         noteType: child.name.localName === 'footnoteReference' ? 'footnote' : 'endnote',
                         noteId, ...(customMark ? {customMark} : {}), ...(brackets?{brackets:true}:{}),
                     },
-                    ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+                    ...linkMetadata(state),
                     ...(state.revision ? { revision: state.revision } : {}),
                 });
             }
@@ -355,7 +358,7 @@ function parseRun(run, state, context, sourcePartPath) {
                     text: ruby.baseRuns.map(({ text }) => text).join(''),
                     ...format,
                     ruby,
-                    ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
+                    ...linkMetadata(state),
                     ...(state.revision ? { revision: state.revision } : {}),
                 });
             }
@@ -370,10 +373,18 @@ function parseRun(run, state, context, sourcePartPath) {
     return { runs, images };
 }
 
+function linkMetadata(state) {
+    return state?.href ? {
+        href:state.href,
+        ...optional('linkTip',state.linkTip),
+        ...optional('linkHistory',state.linkHistory),
+    } : {};
+}
+
 function fieldRunMetadata(field, continuation = false, instruction = field?.instruction) {
     return { field: instruction, ...(field ? { fieldId: field.id } : {}), ...(field?.locked ? { fieldLocked: true } : {}),
         ...(field?.code ? { fieldCode: field.code } : {}), ...(continuation ? { fieldContinuation: true } : {}),
-        ...(field?.href ? { href: field.href } : {}),
+        ...linkMetadata(field),
         ...(field?.directive ? { fieldDirective: field.directive } : {}),
         ...(field?.interactive?.kind === 'autoTextList' && field.interactive.tip ? { fieldTip: field.interactive.tip } : {}) };
 }
@@ -463,7 +474,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
     const drawingHidden = getOoxmlAttribute(docPr, undefined, 'hidden');
     const visibility = docPr?.name.localName === 'docPr' && drawingHidden !== undefined
         ? { hidden: ['1', 'true'].includes(drawingHidden) } : {};
-    Object.assign(visibility, readInlineDrawingMargins(placementContainer), decorativeDrawing(docPr));
+    Object.assign(visibility, readInlineDrawingMargins(placementContainer), decorativeDrawing(docPr), retainedDrawingCommands(docPr));
     const alt = getOoxmlAttribute(docPr, undefined, 'descr') ?? getOoxmlAttribute(docPr, undefined, 'title');
     // Keep unsupported presets intact, including alternate markup and group
     // children. A future Office preset can still be round-tripped losslessly.
@@ -666,7 +677,8 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...surface,
             type: 'drawing',
             id: `word:drawing:${context.drawingIndex++}`,
-            ...(['rect', 'roundrect', 'oval'].includes(surface.geometry) && surface.drawingKind === 'shape' ? { inParagraph: true } : {}),
+            ...(surface.drawingKind === 'shape' && (['rect', 'roundrect', 'oval'].includes(surface.geometry)
+                || surface.geometry === 'line' && surface.points?.length === 2) ? { inParagraph: true } : {}),
             ...optional('drawingId', shapeId),
         });
     }
@@ -808,7 +820,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const box = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, child => {
             const placement = childOoxmlElements(child).find(n => ['anchor', 'inline'].includes(n.name.localName));
             if (wordPicturePart(placement)) return parseRunImages(child, relationships, context, sourcePartPath)[0];
-        });
+        }, context.numbering);
         const text = descendantsByLocalName(source, 'txbxContent').map(visibleText).join('\n');
         const geometry = getOoxmlAttribute(descendantsByLocalName(run, 'prstGeom')[0], undefined, 'prst');
         const shape = descendantsByLocalName(run, 'wsp')[0] ?? descendantsByLocalName(run, 'sp')[0] ?? descendantsByLocalName(run, 'cxnSp')[0];

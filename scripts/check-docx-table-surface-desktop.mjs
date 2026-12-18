@@ -746,7 +746,11 @@ export async function checkRowCopy(context){
     passed('UI-B071');
   }finally{await clip.dispose()}
 }
-async function fitTable(d,label,mode){
+async function fitTable(d,label,mode,native){
+  if(native){
+    await d.choose(8,1);
+    return d.run(label,()=>native('自动调整',mode+'表格'));
+  }
   await d.choose(8,1);await d.selectTable();await d.tool('自动调整');
   return d.run(label,()=>d.click(item(mode)));
 }
@@ -778,7 +782,8 @@ export async function checkAuto(context){
     assert.ok(snap.tail>=-1&&snap.cells.every(v=>Math.abs(v/snap.width-.25)<.015),JSON.stringify(snap));
     return snap;
   };
-  const windowed=await fitTable(d,'b060-fit','根据窗口调整');
+  if(context.tableMenu)await context.tableMenu.title(d);
+  const windowed=await fitTable(d,'b060-fit','根据窗口调整',context.tableMenu?.press);
   assert.equal(main(windowed).width.type,'percent');assert.equal(main(windowed).width.value,100);
   assert.deepEqual(grid(windowed),grid(d.original));
   const print=await wide('b060-paper');
@@ -797,7 +802,7 @@ export async function checkAuto(context){
   const long=await d.run('b061-text',()=>d.typing(extra));
   assert.equal(grid(long)[8][1],'浮标'+extra);
   const fixed=await sizes('b061-before');
-  const natural=await fitTable(d,'b061-contents','根据内容调整');
+  const natural=await fitTable(d,'b061-contents','根据内容调整',context.tableMenu?.press);
   assert.equal(main(natural).width.type,'auto');assert.deepEqual(grid(natural),grid(long));
   const check=s=>{
     assert.ok(s.width<=s.area+2&&s.x>=-1&&s.x+s.width<=s.area+2,JSON.stringify(s));
@@ -820,6 +825,7 @@ export async function checkDistribute(context){
     await until(()=>evaluate('document.querySelectorAll("[data-word-cell-selected]").length==='+n),'rectangular cell selection '+n);
     await d.selectTable();
   };
+  if(context.tableMenu)await context.tableMenu.title(d);
   for(const [r,height] of [[6,1.1],[7,1.5],[8,2]]){
     await d.choose(r,0);await d.selectTable();await d.tool('表格属性');await page('行');
     await d.fill('specified',true);await d.fill('height',height);
@@ -831,7 +837,8 @@ export async function checkDistribute(context){
   const unequal=heights(before).slice(-3);
   assert.equal(new Set(unequal).size,3);
   await select(6,0,8,3,12);await shot('b063-selected');
-  const even=await d.run('b063-distribute',()=>d.tool('平均分布行'));
+  const native=context.tableMenu?.press;
+  const even=await d.run('b063-distribute',()=>native?native('自动调整','平均分布各行'):d.tool('平均分布行'));
   assert.deepEqual(grid(even),grid(d.original));
   const checkRows=async label=>{
     const dims=await dimensions(context,d,label);
@@ -856,14 +863,17 @@ export async function checkDistribute(context){
   const widths=m=>m.rows.at(-1).map(col=>col[1]);
   const narrow=await dimensions(context,d,'b064-narrow');
   assert.ok(widths(narrow)[0]<widths(orig)[0]-30);
-  await select(8,0,8,1,2);await shot('b064-selected');
-  const changed=await d.run('b064-distribute',()=>d.tool('平均分布列'));
+  const count=native?3:2;
+  await select(8,0,8,count-1,count);await shot('b064-selected');
+  const changed=await d.run('b064-distribute',()=>native?native('自动调整','平均分布各列'):d.tool('平均分布列'));
   assert.deepEqual(grid(changed),grid(d.original));
   const checkColumns=async label=>{
     const result=await dimensions(context,d,label);
-    const [x,y]=widths(result),[a,b]=widths(narrow);
-    assert.ok(Math.abs(x-y)<.5&&x>a+20&&Math.abs(x+y-a-b)<.5,JSON.stringify({x,y,a,b}));
-    assert.deepEqual(result.rows.at(-1).slice(2),narrow.rows.at(-1).slice(2));
+    const before=widths(narrow).slice(0,count),after=widths(result).slice(0,count);
+    const total=row=>row.reduce((a,b)=>a+b,0);
+    assert.equal(new Set(before).size,count);
+    assert.ok(Math.max(...after)-Math.min(...after)<.5&&after[0]>before[0]+20&&Math.abs(total(before)-total(after))<.5,JSON.stringify({before,after}));
+    assert.deepEqual(result.rows.at(-1).slice(count),narrow.rows.at(-1).slice(count));
   };
   await checkColumns('b064-after');
   await d.save('b064');await checkColumns('b064-saved');passed('UI-B064');

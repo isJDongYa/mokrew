@@ -150,13 +150,18 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
     const items=records(group.items);
     const layers=surfaces(items,viewport,viewport.width,picture);
     if (group.kind==='shape-group' && layers.length===1 && items[0]?.kind==='group') {
-      const members=records(items[0].items);
-      for (const node of layers[0]!.querySelectorAll<HTMLElement>(':scope > [data-diagram-model]')) {
-        const member=members.find(m=>m.modelId===node.dataset.diagramModel);
-        if(!member) continue;
-        node.dataset.wordGroupChild=node.dataset.diagramModel;
-        node.dataset.wordGroupLabel=stringValue(member.name || member.geometry || member.kind)+' '+node.dataset.diagramModel;
+      function markMembers(parent:HTMLElement,members:Fields[],path:string[]) {
+        for (const node of parent.querySelectorAll<HTMLElement>(':scope > [data-diagram-model]')) {
+          const id=node.dataset.diagramModel!;
+          const member=members.find(m=>m.modelId===id);
+          if(!member||!/^\d+$/u.test(id))continue;
+          const address=[...path,id];
+          node.dataset.wordGroupChild=address.join('/');
+          node.dataset.wordGroupLabel=stringValue(member.name || member.geometry || member.kind)+' '+address.join(' › ');
+          if(member.kind==='group')markMembers(node,records(member.items),address);
+        }
       }
+      markMembers(layers[0]!,records(items[0].items),[]);
     }
     frame.append(...layers);
   }

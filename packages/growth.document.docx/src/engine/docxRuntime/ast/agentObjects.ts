@@ -28,6 +28,8 @@ type Control = Fields & { contentControlId: string; text: string; dataBinding?: 
 type Style = Fields & { id: string; paragraphFormat?: Fields; runFormat?: Fields };
 type Comment = Fields & { id: string; replyToCommentId?: string };
 type WordField = Fields & {
+  documentProperty?: Fields;
+  intrinsic?: Fields;
   id: string; instruction?: string; rawInstruction?: string; nestedFieldIds?: readonly string[];
   instructionSegments?: readonly (string | { fieldId: string })[];
   boundaries?: readonly Fields[];
@@ -38,7 +40,7 @@ type WordField = Fields & {
 export type DocxAgentObjectWord = {
   blocks: readonly Block[];
   contentControls?: readonly Control[];
-  styleSheet?: { styles: readonly Style[] };
+  styleSheet?: { partPath?: string; styles: readonly Style[] };
   comments?: readonly Comment[];
   fields?: readonly WordField[];
   fieldDiagnostics?: readonly Fields[];
@@ -106,7 +108,8 @@ function summarizeChart({ id, drawingId, paragraphId, partPath, chart }: DocxAge
 function summarizeControl(control: Control) {
   return {
     id: control.contentControlId, text: excerpt(control.text),
-    ...compact(control, ['sourcePartPath', 'title', 'tag', 'type', 'lock', 'level', 'parentContentControlId', 'paragraphId', 'tableId', 'rowId', 'cellId', 'checked', 'selectedValue', 'showingPlaceholder', 'placeholderDocumentPart']),
+    ...compact(control, ['sourcePartPath', 'title', 'tag', 'type', 'lock', 'formattingAllowed', 'level', 'parentContentControlId', 'paragraphId', 'tableId', 'rowId', 'cellId', 'checked', 'selectedValue', 'showingPlaceholder', 'placeholderDocumentPart']),
+    ...(control.webExtension ? {webExtension:compact(control.webExtension as Fields,['created','linked','state'])} : {}),
     choiceCount: control.listItems?.length ?? 0,
   };
 }
@@ -140,7 +143,7 @@ function readDiagrams(word: DocxAgentObjectWord, id: string | undefined, offset:
 }
 
 const summarizeComment = (comment: Comment) => ({
-  id: comment.id, ...compact(comment, ['author', 'date', 'dateUtc', 'durableId', 'commentParagraphId', 'anchorKind', 'text', 'resolved', 'replyToCommentId', 'startParagraphId', 'endParagraphId',
+  id: comment.id, ...compact(comment, ['partPath','author', 'date', 'dateUtc', 'durableId', 'commentParagraphId', 'anchorKind', 'text', 'resolved', 'replyToCommentId', 'startParagraphId', 'endParagraphId',
     'startOffset', 'endOffset', 'referenceParagraphId', 'referenceOffset']),
 });
 
@@ -155,10 +158,12 @@ function readComments(comments: readonly Comment[], id: string | undefined, offs
 
 const summarizeField = (field: WordField) => ({
   id: field.id,
+  ...(field.intrinsic ? {intrinsic:compact(field.intrinsic,['text','level','direction','codePoint','fontSize','fontFamily','fixedLine'])} : {}),
+  ...(field.documentProperty ? {documentProperty:compact(field.documentProperty,['name','source','propertyId','valueType','available'])} : {}),
   ...(field.mergeField ? {mergeField:compact(field.mergeField,['kind','name','mapped','sourceColumn','unmatched','fallback'])} : {}),
   ...(field.cache?{cache:field.cache,operations:field.locked?[]:
     [field.id.startsWith('word:database:')?'word.refreshDatabaseField':'word.refreshLinkedField']}:{}),
-  ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'locked', 'dirty', 'preserveReason', 'paragraphId', 'endParagraphId', 'ordinal', 'sourcePartPath']),
+  ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'href', 'linkTip', 'locked', 'dirty', 'preserveReason', 'paragraphId', 'endParagraphId', 'ordinal', 'sourceStartOrder', 'sourceOrder', 'sourcePartPath']),
 });
 
 function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: number, limit: number) {
@@ -181,9 +186,9 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
     return { field: { ...summarizeField(field), locked:field.locked===true,
       ...(field.interactive ? { interactive: { ...compact(field.interactive,['kind','prompt','bookmark','defaultValue','once','literal','style','tip']),
         ...(choices ? { options: { ...choices,items:choices.items.map(entry=>compact(entry,['id','name','category'])) } } : {}) } } : {}),
-      ...(field.legacyForm ? { legacyForm: { ...compact(field.legacyForm,['type','name','enabled','inputType','maxLength','format','checked','defaultValue','defaultIndex','selectedIndex']),
+      ...(field.legacyForm ? { legacyForm: { ...compact(field.legacyForm,['type','name','enabled','calcOnExit','entryMacro','exitMacro','inputType','maxLength','format','checked','defaultValue','defaultIndex','selectedIndex']),
         ...(entries ? { options:{ ...entries,items:entries.items.map(item=>excerpt(item)) } } : {}) } } : {}),
-      hasCachedResult:typeof field.result==='string' }, dependencies, ...nested,
+      hasCachedResult:typeof field.result==='string' && (field.representation!=='complex' || !!field.boundaries?.some(item=>item.kind==='separate')) }, dependencies, ...nested,
       nextOffset: nested.nextOffset ?? segments.nextOffset ?? dependencies.inputs.nextOffset ?? dependencies.consumers.nextOffset ?? choices?.nextOffset ?? entries?.nextOffset,
       syntax: {
       ...segments,
@@ -276,10 +281,14 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
     const control = requireObject(controls, id, item => item.contentControlId, scope);
     const options = page(control.listItems ?? [], offset, limit);
     const members = Array.isArray(control.memberIds) ? page(control.memberIds, offset, limit) : undefined;
-    return { control: { ...summarizeControl(control),
+    const extension = (control.webExtension as Fields|undefined)?.bindings;
+    const links = Array.isArray(extension) ? page(extension,offset,limit) : undefined;
+    const summary = summarizeControl(control);
+    return { control: { ...summary,
+      ...(links ? {webExtension:{...summary.webExtension,bindings:links.items.map(link=>compact(link,['id','type','partPath'])),count:links.total}} : {}),
       ...(members ? { members } : {}),
-      binding: compact(control.dataBinding, ['storeItemId', 'xpath', 'prefixMappings', 'connected', 'matchedNodeCount', 'customXmlPartPath', 'value']),
-    }, ...options, nextOffset: options.nextOffset ?? members?.nextOffset,
+      binding: compact(control.dataBinding, ['storeItemId', 'xpath', 'prefixMappings', 'connected', 'matchedNodeCount', 'customXmlPartPath', 'value', 'storeItemChecksum', 'checksumStatus']),
+    }, ...options, nextOffset: options.nextOffset ?? members?.nextOffset ?? links?.nextOffset,
     items: options.items.map(item => compact(item, ['displayText', 'value'])) };
   }
   const styles = word.styleSheet?.styles ?? [];

@@ -22,7 +22,7 @@ const families={
   '脚注与尾注': 'insertNote editNoteRange updateNote deleteNote updateNoteSpecialStory convertEndnoteToFootnote convertFootnoteToEndnote',
   '修订和比较': 'setTrackChanges replaceTextAsRevision resolveRevision resolveRevisions applyComparisonEdits',
   '批注和任务记录': 'anonymizeReviewers addComment updateComment deleteComment replyComment setCommentResolved createCommentTask updateCommentTask undoCommentTaskEvent',
-  '控件和保护': 'insertContentControl updateContentControl updateContentControlOptions setContentControlBinding insertRepeatingSectionItem deleteRepeatingSectionItem setDocumentProtection setEditableRange',
+  '控件和保护': 'insertContentControl removeContentControl updateContentControl updateContentControlOptions setContentControlBinding insertRepeatingSectionItem deleteRepeatingSectionItem setDocumentProtection setEditableRange',
   '插入和数据引用': 'insertDocumentContent materializeAltChunk deleteAltChunk refreshDatabaseField writeDatabaseCache refreshLinkedField writeLinkedFieldCache',
   '本地合并': 'setMailMergeSource setMailMergeMappings setMailMergeRecipientIncluded writeMailMergeRecipientRules flattenMailMergeFields',
 };

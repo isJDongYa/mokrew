@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { cjkListCounter } from '@mokrew/document/docx/pagination';
 import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { chartExChoiceSupport } from './wordChartEx.js';
@@ -246,6 +247,8 @@ function parsePageLayout(section, relationships, context) {
     const rightToLeftGutter = directWordChild(section, 'rtlGutter');
     const pageNumberStart = numberAttribute(numbering, 'start');
     const pageNumberFormat = wordAttribute(numbering, 'fmt');
+    const pageChapterStyle = numberAttribute(numbering, 'chapStyle');
+    const pageChapterSeparator = wordAttribute(numbering, 'chapSep');
     const sectionType = wordAttribute(directWordChild(section, 'type'), 'val');
     const width = unsignedPoints(wordAttribute(size, 'w')) ?? DEFAULT_PAGE_LAYOUT.width;
     const height = unsignedPoints(wordAttribute(size, 'h')) ?? DEFAULT_PAGE_LAYOUT.height;
@@ -284,6 +287,8 @@ function parsePageLayout(section, relationships, context) {
             : 'nextPage',
         ...(Number.isSafeInteger(pageNumberStart) && pageNumberStart >= 0 ? { pageNumberStart } : {}),
         ...(pageNumberFormat ? { pageNumberFormat } : {}),
+        ...(Number.isSafeInteger(pageChapterStyle) ? {pageChapterStyle} : {}),
+        ...(pageChapterSeparator ? {pageChapterSeparator} : {}),
         ...(verticalAlignment ? { verticalAlignment } : {}),
         ...(textDirection ? { textDirection } : {}),
         ...(grid ? { grid: {
@@ -336,7 +341,7 @@ function wordPageBorderImages(edge, side, relationships, context) {
     }));
 }
 
-function nextListMarker(context, numberingId, level) {
+function nextListMarker(context, numberingId, level, heading) {
     const definition = context.numbering.get(numberingId)?.get(level);
     if (!definition)
         return undefined;
@@ -354,6 +359,7 @@ function nextListMarker(context, numberingId, level) {
         };
     }
     if (definition.format === 'none') return undefined;
+    let chapterNumber;
     const text = definition.format === 'bullet' ? definition.levelText : definition.levelText.replace(/%([1-9])/gu, (_match, number) => {
         const referencedLevel = Number(number) - 1;
         if (referencedLevel > level) return '';
@@ -362,7 +368,11 @@ function nextListMarker(context, numberingId, level) {
         // A list started at a nested level may display a parent before its own
         // first paragraph. That displayed prefix consumes the parent start value.
         if (referencedLevel < level && referencedDefinition) counters[referencedLevel] ??= value;
-        return definition.legal ? String(value) : formatListCounter(value, referencedDefinition?.format ?? 'decimal', referencedDefinition?.customFormat);
+        const numberText = definition.legal ? String(value) : formatListCounter(value, referencedDefinition?.format ?? 'decimal', referencedDefinition?.customFormat);
+        // A chapter references the counter itself, not the literal prefix and
+        // suffix authored around its level token (e.g. «Chapter %1.»).
+        if (heading && referencedLevel === level) chapterNumber = numberText;
+        return numberText;
     });
     if (!text) return undefined;
     // Build each context from the numbering definitions, including ancestors
@@ -397,6 +407,7 @@ function nextListMarker(context, numberingId, level) {
         kind: 'text',
         text,
         ...(referenceNumbers.length ? { referenceNumbers } : {}),
+        ...optional('chapterNumber', chapterNumber),
         numberFormat: definition.format,
         fieldCounters: counters.slice(),
         ...optional('customNumberFormat', definition.customFormat),
@@ -433,37 +444,6 @@ function formatListCounter(value, format, customFormat) {
 
 function substituteListDigits(value, digits) {
     return String(value).replace(/\d/gu, digit => digits[Number(digit)]);
-}
-
-function cjkListCounter(value, format) {
-    if (!Number.isSafeInteger(value) || value < 0) return String(value);
-    if (value >= 1_000_000) return '';
-    const simplified = format === 'chineseLegalSimplified';
-    const traditional = format === 'ideographLegalTraditional';
-    const legal = simplified || traditional;
-    const japanese = format === 'japaneseCounting';
-    const digits = simplified ? '零壹贰叁肆伍陆柒捌玖' : traditional ? '零壹貳叁肆伍陸柒捌玖' : '零一二三四五六七八九';
-    const units = legal ? ['', '拾', '佰', '仟'] : ['', '十', '百', '千'];
-    const local = (group, omitLeadingOne, omitZero) => {
-        let output = '';
-        let pendingZero = false;
-        for (let power = 3; power >= 0; power -= 1) {
-            const digit = Math.floor(group / 10 ** power) % 10;
-            if (!digit) {
-                pendingZero ||= output !== '';
-                continue;
-            }
-            if (pendingZero && !omitZero) output += digits[0];
-            if (!(digit === 1 && (japanese && power > 0 || !output && omitLeadingOne && power === 1))) output += digits[digit];
-            output += units[power];
-            pendingZero = false;
-        }
-        return output;
-    };
-    if (value < 10_000) return local(value, !legal, japanese) || digits[0];
-    const tail = value % 10_000;
-    const group = local(Math.floor(value / 10_000), !legal, japanese) + (format.startsWith('chineseCounting') ? '万' : '萬');
-    return !tail ? group : group + (tail < 1000 && !japanese ? digits[0] : '') + local(tail, false, japanese);
 }
 
 function customListCounter(value, format) {
@@ -735,8 +715,6 @@ function topLevelVmlDrawables(parent) {
 function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
     const style = parseVmlStyle(getOoxmlAttribute(shape, undefined, 'style'));
     const placement = vmlPlacement(style);
-    const width = vmlLayoutLength(style.get('width'), 'horizontal', coordinateSpace);
-    const height = vmlLayoutLength(style.get('height'), 'vertical', coordinateSpace);
     const shapeId = getOoxmlAttribute(shape, undefined, 'id');
     const textBox = directVmlChildren(shape, 'textbox')[0];
     const story = textBox && directWordChild(textBox, 'txbxContent');
@@ -750,10 +728,19 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
         ? vmlCoordinatePairs(getOoxmlAttribute(shape, undefined, 'points'))
         : shape.name.localName === 'line'
             ? [
-                vmlCoordinatePair(getOoxmlAttribute(shape, undefined, 'from')),
-                vmlCoordinatePair(getOoxmlAttribute(shape, undefined, 'to')),
+                vmlLineEndpoint(getOoxmlAttribute(shape, undefined, 'from')),
+                vmlLineEndpoint(getOoxmlAttribute(shape, undefined, 'to')),
             ].filter((value) => Boolean(value))
             : undefined;
+    if (shape.name.localName === 'line' && points?.length === 2 && !coordinateSpace) {
+        const [a,b] = points;
+        if (!style.has('width')) style.set('width', Math.abs(a.x-b.x)+'pt');
+        if (!style.has('height')) style.set('height', Math.abs(a.y-b.y)+'pt');
+        if (!style.has('margin-left') && !style.has('left')) style.set('left', Math.min(a.x,b.x)+'pt');
+        if (!style.has('margin-top') && !style.has('top')) style.set('top', Math.min(a.y,b.y)+'pt');
+    }
+    const width = vmlLayoutLength(style.get('width'), 'horizontal', coordinateSpace);
+    const height = vmlLayoutLength(style.get('height'), 'vertical', coordinateSpace);
     const curve = shape.name.localName === 'curve' ? vmlCurve(shape) : undefined;
     const flip = new Set((style.get('flip') ?? '').toLowerCase().split(/[\s,]+/u));
     const ownCoordinateSpace = group && width !== undefined && height !== undefined
@@ -815,6 +802,14 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
         ...optional('textInsets', vmlTextInsets(textBox)),
         ...(children ? { children } : {}),
     };
+}
+
+// A line can specify physical endpoint lengths, unlike unitless coordorigin/coordsize.
+function vmlLineEndpoint(value) {
+    const values = value?.trim().split(/[\s,]+/u).filter(Boolean).map(vmlLengthPoints);
+    return values?.length === 2 && values.every(Number.isFinite)
+        ? { x: values[0], y: values[1] }
+        : undefined;
 }
 
 function vmlCoordinatePair(value) {

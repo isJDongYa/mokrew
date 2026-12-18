@@ -74,7 +74,7 @@ declare global {
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string, activate: boolean): Promise<void>;
-    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null][]):Promise<void>;
+    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null,boolean?,string?][]):Promise<void>;
     onWordMenu?(handler:(token:string,version:number,index:number)=>void):()=>void;
     wordDictionaries?(): Promise<string[]>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;

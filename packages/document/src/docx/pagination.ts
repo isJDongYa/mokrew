@@ -22,7 +22,8 @@ export function wordPageAt(layout: WordPageMap | undefined, id: string, offset: 
   return edge;
 }
 
-export { defaultWordNoteFormat, pageNumberText, wordFootnoteCounter, wordFootnotesRestartByPage } from './note-numbering.js';
+export { wordChapterNumbers } from './chapter-numbering.js';
+export { cjkListCounter, defaultWordNoteFormat, pageNumberText, wordFootnoteCounter, wordFootnotesRestartByPage } from './note-numbering.js';
 
 // One running head may be shared by many pages. Resolve each occurrence
 // against the paginated body instead of modifying the cached field result.

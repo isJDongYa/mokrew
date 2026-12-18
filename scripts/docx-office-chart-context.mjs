@@ -152,7 +152,9 @@ for(const [label,body,workbook,selection] of [
  const {slots,source,bytes}=verifyInput(label,body,workbook);
  const old=verifyInput(label+'-fallback',trimmed(body),workbook);
  assert.deepEqual(old.slots,[]);assert.deepEqual(old.source,source);
- assert.equal(slots.length,{style:1,auto:2,format:5,source:1,extra:5}[label]);
+ assert.equal(slots.length,{style:1,auto:4,format:5,source:1,extra:5}[label]);
+ if(label==='auto')assert.deepEqual(slots.filter(s=>s.source==='2012').map(s=>[s.name,s.cell]),[
+   ['categoryFilterExceptions',"'Review Data'!$B$3"],['invertIfNegative',"'Review Data'!$B$3"]]);
  const primary=slots.filter(slot=>selection.includes(slot.name));
  assert.equal(primary.length,label==='format'?4:label==='extra'?2:1);
  await validate(bytes,label+'-input');

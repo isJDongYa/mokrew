@@ -1,6 +1,6 @@
 import { button, element, input } from './dom.js';
 import type { Workbench } from './web.js';
-import { bindWordZoom } from './word-zoom.js';
+import { bindWordZoom, mountWordZoomStatus } from './word-zoom.js';
 import { officeLabel } from './office-ribbon.js';
 import { slideSurfaceDeactivated } from './slide-canvas-controls.js';
 
@@ -146,11 +146,12 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   apply: (scale: number, point?: ZoomPoint) => void, signal: AbortSignal, paperStack?: HTMLElement,
   setPaperMode?:(mode:'single'|'spread')=>void, ribbon?: HTMLElement) {
   const paper = Boolean(paperStack);
+  const maxPercent=paper ? 500 : 400;
   type Zoom = 'width' | 'page' | 'text' | 'natural' | number;
   const saved = localStorage.getItem(storage);
   const savedNumber = Number(saved);
   let mode: Zoom = saved === 'page' || saved === 'width' || (paper && saved === 'text') ? saved
-    : savedNumber >= 10 && savedNumber <= 400 ? savedNumber : paper ? 'natural' : 'width';
+    : savedNumber >= 10 && savedNumber <= maxPercent ? savedNumber : paper ? 'natural' : 'width';
   let scale = 1;
   let paperX = 0, paperY = 0;
   const tools = element('div', 'page-controls ' + (paper ? 'word-zoom-controls' : 'slide-zoom-controls'));
@@ -159,7 +160,7 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   const slider = paper ? input(app.language.startsWith('zh') ? '文档缩放滑杆' : 'Document zoom slider', '100', 'range') : input(officeLabel(app, ['幻灯片缩放滑杆', 'Slide zoom slider']), '', 'range');
   if (slider) {
     slider.min = '10';
-    slider.max = '400';
+    slider.max = String(maxPercent);
     slider.step = '1';
     slider.classList.add(paper ? 'word-zoom-slider' : 'slide-zoom-slider');
     slider.addEventListener('input', () => change(slider.valueAsNumber));
@@ -169,7 +170,9 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   const width = button(app.tr('fitWidth'), () => change('width'), 'move-horizontal');
   const page = button(app.tr('fitPage'), () => change('page'), 'maximize-2');
   const actual = button(app.tr('actualSize'), () => change(100), 'ratio');
-  tools.append(smaller, field, ...(paper && slider ? [slider] : []), larger, width, page, actual);
+  if (!paper) tools.append(smaller,field,larger);
+  tools.append(width,page,actual);
+  let syncStatus:((percent:number)=>void)|undefined;
   const upper = ribbon ? input(officeLabel(app, ['显示比例', 'Zoom percentage'])) : undefined;
   const fit = ribbon ? button(officeLabel(app, ['适应窗口', 'Fit to window']), () => change('page'), 'maximize-2') : undefined;
   if (upper && fit) {
@@ -259,8 +262,7 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   }
   toolbar.append(tools);
 
-  function resize(point?: ZoomPoint): void {
-    if (!viewport.clientWidth || !viewport.clientHeight || signal.aborted) return;
+  function scaleFor(mode:Zoom): number {
     const style = getComputedStyle(viewport);
     const size = dimensions();
     const usable = (available: number, start: string, end: string) => Math.max(24, available - (parseFloat(start) || 0) - (parseFloat(end) || 0));
@@ -270,8 +272,13 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
     const first = mode==='text' ? paperStack?.querySelector<HTMLElement>('.office-page') : null;
     const padding = first && getComputedStyle(first);
     const contentWidth = Math.max(1, size.width - (padding ? (parseFloat(padding.paddingLeft)||0)+(parseFloat(padding.paddingRight)||0) : 0));
-    scale = mode==='text' ? fitWidth*size.width/contentWidth : mode === 'width' ? fitWidth : mode === 'page' ? Math.min(fitWidth, fitHeight)
+    return mode==='text' ? fitWidth*size.width/contentWidth : mode === 'width' ? fitWidth : mode === 'page' ? Math.min(fitWidth, fitHeight)
       : mode === 'natural' ? Math.min(1, fitWidth) : mode / 100;
+  }
+
+  function resize(point?: ZoomPoint): void {
+    if (!viewport.clientWidth || !viewport.clientHeight || signal.aborted) return;
+    scale = scaleFor(mode);
     apply(scale, point);
     if (mode==='text') viewport.scrollLeft=Math.max(0,(viewport.scrollWidth-viewport.clientWidth)/2);
     const displayed = Math.round(scale * 100) + '%';
@@ -285,7 +292,8 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
     page.setAttribute('aria-pressed', String(mode === 'page'));
     actual.setAttribute('aria-pressed', String(mode === 100));
     smaller.disabled = scale <= .1;
-    larger.disabled = scale >= 4;
+    larger.disabled = scale >= maxPercent/100;
+    syncStatus?.(Math.round(scale*100));
   }
   let readerFitFrame = 0;
   function change(next: Zoom, anchor?: ZoomPoint | boolean): void {
@@ -295,7 +303,7 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
       paperStack.style.removeProperty('translate');
     }
     if (typeof next !== 'number' || Number.isFinite(next) && next > 0) {
-      mode = typeof next === 'number' ? Math.max(10, Math.min(400, next)) : next;
+      mode = typeof next === 'number' ? Math.max(10, Math.min(maxPercent, next)) : next;
       localStorage.setItem(storage, String(mode));
     }
     if (readerFitFrame) {
@@ -320,14 +328,19 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
       if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); control.blur() }
     });
   }
-  if (paperStack) bindWordZoom(toolbar, {
-    read:()=>({ mode, percent:Math.round(scale*100) }),
-    apply:(next,layout)=>{
-      if (layout) setPaperMode?.(layout);
-      change(next);
-      if (layout) viewport.scrollTop=0;
-    },
-  },signal);
+  if (paperStack) {
+    const zoom:Parameters<typeof bindWordZoom>[1]={
+      read:()=>({ mode, percent:Math.round(scale*100) }),
+      preview:next=>Math.round(scaleFor(next)*100),
+      apply:(next,layout)=>{
+        if (layout) setPaperMode?.(layout);
+        change(next);
+        if (layout) viewport.scrollTop=0;
+      },
+    };
+    bindWordZoom(toolbar,zoom,signal);
+    syncStatus=mountWordZoomStatus(app,tools,toolbar,field,slider,smaller,larger,zoom,signal);
+  }
   function zoomAt(percent: number, point: { clientX: number; clientY: number }, target: EventTarget | null) {
     if (!paperStack) return;
     const page = (target instanceof Element ? target.closest<HTMLElement>('.office-page') : null)

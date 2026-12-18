@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { extendedSymbolChoice } from '../../wordExtendedSymbol.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
 import { docxStage } from '../../diagnostics.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part06.mjs
@@ -246,7 +247,7 @@ function createRun(context, edit) {
     if (!symbol) {
         const values = {};
         for (const key of ['asciiFont','eastAsiaFont','complexScriptFont','complexScriptFontSize','complexBold','complexItalic',
-            'capitalization','hidden','kerning','characterSpacing','fitWidth','scaling','position','snapToGrid','emphasis','highlightName',
+            'capitalization','hidden','kerning','ligatures','characterSpacing','fitWidth','scaling','position','snapToGrid','emphasis','highlightName',
             'underlineStyle','underlineColor','doubleStrike','glyphFill','glyphOutline','glyphDepth','glyphGlow','glyphShadow','glyphReflection']) {
             if (edit[key] !== undefined) values[key] = edit[key];
         }
@@ -293,7 +294,11 @@ function createRun(context, edit) {
     // stays Unicode text for every reader. Scope the optional identity to
     // that text node so conversions and deletions remove it automatically.
     else if (symbol) {
-        if (symbol.codePoint <= 0xffff) {
+        if (edit.symbol.extended===true) {
+            if (/\p{Cc}/u.test(edit.text)) throw new TypeError('Invalid DOCX symbol fallback character');
+            const fallback=wordElement(context,'t',[],[{kind:'text',value:edit.text}]);
+            run.children.push(extendedSymbolChoice(symbol,fallback));
+        } else if (symbol.codePoint <= 0xffff) {
             run.children.push(wordElement(context, 'sym', [
                 wordAttribute(context, 'font', symbol.fontFamily),
                 wordAttribute(context, 'char', symbol.hex),

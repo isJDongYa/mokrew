@@ -2,7 +2,7 @@
 import { changeShapeVisibility } from '../../wordHiddenAppearance.js';
 import { wordChartReferenceIssue, selectedChartRelationship, chartExNamespace, chartDrawingLink, editChartDrawing } from '../../wordChartDrawing.js';
 import { editChartDrawingOptions, editThemeDrawingOptions } from '../../wordDrawingOptions.js';
-import { removeOfficeChartExtension } from '../../wordChartExtensions.js';
+import { removeOfficeChartExtension, restoreChartPoint } from '../../wordChartExtensions.js';
 import { restoreChartFilter } from '../../wordChartFilters.js';
 import { setWordChartOptions } from '../../wordChartOptions.js';
 import { docxStage } from '../../diagnostics.js';
@@ -463,6 +463,8 @@ function patchSectionLayout(context, command) {
     }
     for (const [key, tag, attr] of [
         ['pageNumberFormat','pgNumType','fmt'],
+        ['pageChapterStyle','pgNumType','chapStyle'],
+        ['pageChapterSeparator','pgNumType','chapSep'],
         ['verticalAlignment','vAlign','val'],
     ]) {
         if (command[key] === undefined) continue;
@@ -472,7 +474,7 @@ function patchSectionLayout(context, command) {
             insertWordPropertyChild(context, section, node);
         }
         if (node) {
-            setOoxmlAttribute(node, wordName(context, attr), command[key] ?? undefined);
+            setOoxmlAttribute(node, wordName(context, attr), command[key] == null ? undefined : String(command[key]));
             if (!node.attributes.length && !node.children.length) removeNode(section, node);
         }
     }
@@ -1647,6 +1649,18 @@ function setWordChartSpacing(area, plots, command, prefix, namespace) {
     }
 }
 
+function linkedChartBook(entries,part,partChanges,root){
+    const id = getOoxmlAttribute(directDrawingChild(root, 'externalData'), undefined, 'id');
+    const relationship = id && partRelationshipById(entries, part, id, true, partChanges);
+    const resolvedTarget = relationship && relationship.targetMode !== 'External'
+        ? createOoxmlPartLookup(partChanges)(resolveRelationshipTarget(part, relationship.target)) : undefined;
+    const relationships = relationship ? [{ id, ...relationship, resolvedTarget }] : [];
+    const workbook = chartWorkbook(root, relationships);
+    const staged = workbook?.kind === 'embedded' && partChanges.workbook(workbook.partPath);
+    if (!staged) throw new Error('Editing series data requires a local embedded XLSX workbook');
+    return staged;
+}
+
 function updateWordChart(entries, documentPartPath, context, command) {
     const { partChanges } = context;
     const selected = command[selectedChartRelationship];
@@ -1685,7 +1699,13 @@ function updateWordChart(entries, documentPartPath, context, command) {
         if (Object.keys(command).some(key => !['kind', 'drawingId', 'restoreFilter'].includes(key))
             || root.name.localName !== 'chartSpace' || root.name.namespaceUri !== chartNamespace)
             throw new Error('Restore a single classic DOCX chart filter separately');
-        restoreChartFilter(chart, command.restoreFilter);
+        if(command.restoreFilter?.kind==='point'){
+            const staged=linkedChartBook(entries,chartPartPath,partChanges,root);
+            restoreChartPoint(root,command.restoreFilter,(sheet,row,column)=>{
+                const cell=sheetColumn(column)+row;
+                return staged.sheet(sheet)(row,column,staged.pending[sheet.toLowerCase()+'!'+cell])?.value;
+            });
+        } else restoreChartFilter(chart, command.restoreFilter);
         partChanges.write(chartPartPath, document);
         return;
     }
@@ -1987,14 +2007,7 @@ function patchWordEmbeddedChartSeries(entries, partChanges, part, root, plots, e
     }
     if (!previous || !Number.isSafeInteger(count) || count < 1 || count > 100_000)
         throw new Error('The series requires a bounded numeric cell reference and a valid cache count');
-    const id = getOoxmlAttribute(directDrawingChild(root, 'externalData'), undefined, 'id');
-    const relationship = id && partRelationshipById(entries, part, id, true, partChanges);
-    const resolvedTarget = relationship && relationship.targetMode !== 'External'
-        ? createOoxmlPartLookup(partChanges)(resolveRelationshipTarget(part, relationship.target)) : undefined;
-    const relationships = relationship ? [{ id, ...relationship, resolvedTarget }] : [];
-    const workbook = chartWorkbook(root, relationships);
-    const staged = workbook?.kind === 'embedded' && partChanges.workbook(workbook.partPath);
-    if (!staged) throw new Error('Editing series data requires a local embedded XLSX workbook');
+    const staged=linkedChartBook(entries,part,partChanges,root);
     if (edit.categoryLevel !== undefined)
         return editWordChartLevel(staged,root,plots,target,count,edit,namespace);
     if (edit.name !== undefined) {

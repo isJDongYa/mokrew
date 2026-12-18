@@ -62,7 +62,7 @@ export function countWordBody(word: Fields): number {
 }
 
 export function showWordCount(tools:OfficeTools, anchor:HTMLElement, selected:string, word:Fields, pages:number,
-  ranges?:CountPart[]) {
+  ranges?:CountPart[],restore?:()=>void) {
   const title=tools.label(['字数统计','Word Count']);
   const panel=element('dialog','word-settings word-count-panel');
   panel.dataset.wordCountScope=selected?'selection':'document';
@@ -93,7 +93,7 @@ export function showWordCount(tools:OfficeTools, anchor:HTMLElement, selected:st
   const footer=element('div','word-settings-footer');
   footer.append(button(tools.label(['关闭','Close']),()=>panel.close(),undefined,'primary-button'));
   panel.append(element('h2','',title),element('strong','',tools.label(selected?['选区','Selection']:['全文','Document'])),stats,label,footer);
-  panel.onclose=()=>panel.remove();
+  panel.onclose=()=>{ panel.remove();restore?.() };
   tools.app.popups.closeAll();
   (anchor.closest('.document-pane')??document.body).append(panel);
   panel.showModal();

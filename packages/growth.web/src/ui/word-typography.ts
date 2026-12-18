@@ -1,3 +1,4 @@
+import { wordLigatureSettings } from '@mokrew/document/docx/open-type';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 type FontFields = Record<string, unknown>;
 type FontAsset = { base64: string };
@@ -147,6 +148,9 @@ function wordFontRole(value: string, run: FontFields, previous: WordFontRole): W
   if (character.codePointAt(0)! < 0x80) return 'ascii';
   if (complexScripts.test(character)) return 'complex';
   if (eastAsianScripts.test(character)) return 'eastAsia';
+  // ISO/IEC 29500-1:2026 §17.18.41 adds a complex-script preference
+  // for ambiguous signs. A font hint does not override an unambiguous script.
+  if (run.fontHint === 'cs' && eastAsianHint.test(character) && /\p{Script=Common}/u.test(character)) return 'complex';
   if (run.fontHint === 'eastAsia' && (eastAsianHint.test(character)
     || /^zh(?:-|$)/iu.test(String(run.language ?? '')) && eastAsianChinese.test(character))) return 'eastAsia';
   return 'highAnsi';
@@ -179,6 +183,10 @@ export function wordRangeFamily(run: FontFields, text: string) {
 }
 
 export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography?: WordTypography): void {
+  if (run.openType && typeof run.openType==='object') {
+    const settings=wordLigatureSettings((run.openType as FontFields).ligatures,run.openTypeEnabled===true);
+    if (settings) span.style.fontFeatureSettings=settings;
+  }
   if (typeof run.kerning==='number') {
     const size=Number(run.fontSize ?? run.fontSizePt);
     span.style.fontKerning=run.kerning>0 && size>=run.kerning ? 'normal' : 'none';

@@ -1,6 +1,7 @@
 import { drawingIdentity } from './wordNativeVersions.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
+import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { cloneOoxmlNode } from './wordDocumentEditor.part03.js';
 import { ensureIgnorableNamespace, ensureNamespace, findAncestor, findParent, isWord, removeNode, unqualifiedAttribute } from './wordDocumentEditor.part09.js';
 
@@ -9,7 +10,10 @@ type XmlAttribute = { name: XmlName; value: string };
 type Xml = { kind: 'element'; name: XmlName; attributes: XmlAttribute[]; children: (Xml | {kind:'text';value:string})[] };
 type Rect = { x: number; y: number; width: number; height: number };
 type Context = { root: Xml; body: Xml; wordNamespace: string };
-type Command = { kind: string; drawingIds?: string[]; drawingId?: string; operation?: string };
+type SectionOrigin = {section:number;left:number;top:number};
+export const groupOrigins=Symbol('DOCX grouping coordinate origins');
+type Command = { kind: string; drawingIds?: string[]; drawingId?: string; operation?: string; parentIds?:string[];
+  [groupOrigins]?:ReadonlyMap<string,SectionOrigin> };
 type FloatingShape = {
   drawing: Xml; anchor: Xml; data: Xml; shape: Xml; identity: Xml; position: Rect; z: number; coordinateSpace: string;
 };
@@ -176,6 +180,71 @@ export function checkDrawingLocks(root: Xml, operations: string[]) {
   }
 }
 
+// Page and margin coordinates are both absolute for a fixed section.
+// Resolve the section margins from the parsed AST, never from a request.
+// A mirrored spread needs the actual page parity and is deliberately kept
+// separate until both placements can be expressed in the same coordinates.
+type PageSection={startBlockIndex:number;endBlockIndex:number;pageLayout:{
+  margins:{left:number;top:number};gutter?:number;rightToLeftGutter?:boolean}};
+export function bindGroupOrigins(word:{sections:PageSection[];blocks:{drawingId?:string}[];
+  settings?:{mirrorMargins?:boolean;gutterAtTop?:boolean}},command:Command) {
+  const origins=new Map<string,SectionOrigin>(),selected=new Set(command.drawingIds);
+  if(word.settings?.mirrorMargins)return origins;
+  for(const [section,part] of word.sections.entries()){
+    const {margins,gutter=0,rightToLeftGutter}=part.pageLayout;
+    const left=Math.max(0,margins.left)+(rightToLeftGutter||word.settings?.gutterAtTop?0:Math.max(0,gutter));
+    const top=Math.abs(margins.top)+(word.settings?.gutterAtTop?Math.max(0,gutter):0);
+    if(!Number.isFinite(left)||!Number.isFinite(top))continue;
+    for(let i=part.startBlockIndex;i<part.endBlockIndex;i++){
+      const id=word.blocks[i]?.drawingId;
+      if(id&&selected.has(id))origins.set(id,{section,left:Math.round(left*12700),top:Math.round(top*12700)});
+    }
+  }
+  return origins;
+}
+
+function inCommonSpace(frames:FloatingShape[],command:Command) {
+  const first=frames[0]!;
+  if(frames.every(f=>f.coordinateSpace===first.coordinateSpace))return frames;
+  const [baseX,baseY,wrap,behind]=first.coordinateSpace.split(':');
+  const origin=command[groupOrigins]?.get(attr(first.identity,'id')!);
+  return frames.map(frame=>{
+    const [x,y,mode,layer]=frame.coordinateSpace.split(':');
+    const current=command[groupOrigins]?.get(attr(frame.identity,'id')!);
+    if(!origin||current?.section!==origin.section||wrap!==mode||behind!==layer||
+        ![baseX,baseY,x,y].every(axis=>axis==='page'||axis==='margin'))
+      throw new Error('请选择同一节中环绕、图层和定位方式可换算的浮动图形');
+    return {...frame,position:{...frame.position,
+      x:frame.position.x+(x==='margin'?current.left:0)-(baseX==='margin'?origin.left:0),
+      y:frame.position.y+(y==='margin'?current.top:0)-(baseY==='margin'?origin.top:0)}};
+  });
+}
+const groupParts=(shape:Xml)=>children(shape).filter(node=>!['cNvPr','cNvGrpSpPr','grpSpPr','extLst'].includes(node.name.localName));
+
+function editMembers(context:Context,drawings:Xml[],command:Command) {
+  const active=activeWordElements(context);
+  const targets=drawings.flatMap(drawing=>{
+    if(!active.has(drawing))return [];
+    const anchor=children(drawing).find(item=>placement.has(item.name.namespaceUri)&&['anchor','inline'].includes(item.name.localName));
+    if(!anchor||boolean(attr(anchor,'locked'))||attr(child(anchor,'docPr'),'id')!==command.drawingId)return [];
+    const data=child(child(anchor,'graphic'),'graphicData');
+    return data?children(data).filter(n=>n.name.namespaceUri===wpg&&n.name.localName==='wgp'):[];
+  });
+  const path=command.parentIds??[];
+  if(targets.length!==1||!Array.isArray(path)||path.length>64||path.some(id=>!nativeId(id)))
+    throw new Error('请选择当前文稿内的单一图形组及其父级路径');
+  let scope=targets[0]!;
+  for(const id of [...path,undefined]){
+    const locks=child(scope,'cNvGrpSpPr');
+    if(locks)checkDrawingLocks(locks,['noSelect',command.operation?.endsWith('clockwise')?'noRot':'noMove']);
+    if(id===undefined)break;
+    const nested=groupParts(scope).filter(p=>p.name.namespaceUri===wpg&&p.name.localName==='grpSp'&&attr(leafIdentity(p),'id')===id);
+    if(nested.length!==1)throw new Error('组内父对象已更改，请重新选择');
+    scope=nested[0]!;
+  }
+  transformChildren(groupParts(scope).filter(n=>foreground.has(n.name.namespaceUri)&&drawingTransform(n)),command);
+}
+
 function transformChildren(parts:Xml[],command:Command) {
   const ids=command.drawingIds;
   if (!Array.isArray(ids) || !ids.length || ids.length!==new Set(ids).size || ids.some(id=>typeof id!=='string'||!id))
@@ -221,6 +290,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   const drawingNs = [ns.wordprocessingDrawing,ns.strictWordprocessingDrawing];
   const drawings = [ns.wordprocessingml,ns.strictWordprocessingml].flatMap(namespace=>
     findOoxmlElements(context.body,namespace,'drawing'));
+  if(command.kind===transformMembers)return editMembers(context,drawings,command);
   const used = new Set<string>(drawingNs.flatMap(namespace=>findOoxmlElements(context.body,namespace,'docPr'))
     .flatMap(node=>nativeId(attr(node,'id')) ?? []));
   const listed = drawings.flatMap(drawing=>drawingPlacement(drawing) ?? []);
@@ -234,11 +304,8 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
     if (!Array.isArray(ids) || ids.length<2 || ids.length>64 || new Set(ids).size!==ids.length || ids.some(id=>!nativeId(id))) {
       throw new TypeError('请选择至少两个不同的浮动图形');
     }
-    const members = ids.map(find).sort((first,last)=>first.z-last.z || drawings.indexOf(first.drawing)-drawings.indexOf(last.drawing));
+    const members = inCommonSpace(ids.map(find).sort((first,last)=>first.z-last.z || drawings.indexOf(first.drawing)-drawings.indexOf(last.drawing)),command);
     for(const item of members)checkDrawingLocks(item.shape,['noSelect','noGrp','noMove']);
-    if (members.some(item=>item.coordinateSpace!==members[0]!.coordinateSpace)) {
-      throw new Error('请组合定位方式和文字环绕一致的浮动图形');
-    }
     if (members[0]!.coordinateSpace.startsWith('column:paragraph:')) {
       const paragraph=(member:FloatingShape)=>findAncestor(context.root,member.drawing,(node:Xml)=>isWord(node,'p'));
       const owner=paragraph(members[0]!);
@@ -284,12 +351,11 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   const transform=drawingTransform(group.shape)!;
   const [innerX,innerY]=point(transform,'chOff','x','y');
   const [innerW,innerH]=point(transform,'chExt','cx','cy');
-  const parts=children(group.shape).filter(node=>!['cNvPr','cNvGrpSpPr','grpSpPr','extLst'].includes(node.name.localName));
+  const parts=groupParts(group.shape);
   if (!parts.length || ![innerX,innerY,innerW,innerH].every(Number.isSafeInteger) || !(innerW>0 && innerH>0)
     || parts.some(node=>!foreground.has(node.name.namespaceUri) || !drawingTransform(node))) throw new Error('此组含有暂时无法拆分的对象');
   const scaleX=group.position.width/innerW, scaleY=group.position.height/innerH;
   const turn=scalar(attr(transform,'rot'))||0;
-  if (command.kind===transformMembers) { transformChildren(parts,command); return }
   checkDrawingLocks(group.shape,['noSelect','noUngrp','noMove',...(turn?['noRot']:[])]);
   const flipX=boolean(attr(transform,'flipH')) ? -1 : 1;
   const flipY=boolean(attr(transform,'flipV')) ? -1 : 1;

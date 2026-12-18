@@ -6,6 +6,8 @@ import { wordStyleShortcuts } from './word-paragraph-layout.js';
 type State = {
   word:Fields; current:string;
   apply?:(id:string)=>void;
+  hold?:()=> (()=>void) | undefined;
+  preview?:(format?:Fields,paragraph?:boolean)=>void;
   clear?:Fields;
   source?:WordStyleSource;
   canEdit:boolean;
@@ -37,7 +39,27 @@ export function wordStylePane(tools:OfficeTools, workspace:HTMLElement, key:stri
     const command=state?.clear;
     if (command) tools.app.act(()=>tools.dispatch(command));
   });
-  const close=()=>{pane.hidden=true;launcher?.setAttribute('aria-expanded','false')};
+  // A hover borrows the original paper range. Restore it before any command
+  // or focus change, including Escape while keyboard focus stays on paper.
+  let active:{release:()=>void; preview:NonNullable<State['preview']>}|undefined;
+  function clearPreview() {
+    if(!active)return;
+    const previous=active;
+    active=undefined;
+    window.removeEventListener('keydown',cancelPreview,true);
+    window.removeEventListener('blur',clearPreview);
+    previous.preview();
+    previous.release();
+  }
+  function cancelPreview(event:KeyboardEvent) {
+    if(event.isComposing||event.key!=='Escape')return;
+    if(pane.getClientRects().length){
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    clearPreview();
+  }
+  const close=()=>{clearPreview();pane.hidden=true;launcher?.setAttribute('aria-expanded','false')};
   head.append(element('strong','',caption),button(tools.label(['关闭样式窗格','Close styles pane']),close,'x'));
   pane.append(head,actions,element('strong','',tools.label(['请选择要应用的格式','Select formatting to apply'])),list,display,label);
   pane.onkeydown=e=>{
@@ -61,6 +83,7 @@ export function wordStylePane(tools:OfficeTools, workspace:HTMLElement, key:stri
     if(!pane.isConnected)workspace.append(pane);
     const {word,current,apply,canEdit}=state;
     const changed=force||rendered?.word!==word;
+    if(changed||rendered?.canEdit!==canEdit||rendered?.current!==current)clearPreview();
     if(changed||rendered?.canEdit!==canEdit||rendered.current!==current) {
       const [create,edit]=wordStyleControls(tools,word,current,()=>state?.source);
       actions.replaceChildren(...(canEdit?[create!,edit!]:[]),clear);
@@ -82,6 +105,19 @@ export function wordStylePane(tools:OfficeTools, workspace:HTMLElement, key:stri
           /^heading\s*[1-9]$/i.test(i.name)&&i.level!==undefined ? tools.label(['标题 '+(i.level+1),'Heading '+(i.level+1)]) : i.name;
         const choice=button(text,()=>state?.apply?.(i.id));
         choice.dataset.wordPaneStyle=i.id;
+        choice.addEventListener('pointerenter',()=>{
+          if(!sample.checked||choice.disabled||!state?.canEdit||!state.preview)return;
+          clearPreview();
+          const release=state.hold?.();
+          if(!release)return;
+          active={release,preview:state.preview};
+          window.addEventListener('keydown',cancelPreview,true);
+          window.addEventListener('blur',clearPreview);
+          state.preview(i.format,true);
+        });
+        choice.addEventListener('pointerleave',clearPreview);
+        choice.addEventListener('pointerdown',clearPreview);
+        choice.addEventListener('pointercancel',clearPreview);
         choice.style.setProperty('--sample-size',Math.max(11,Math.min(21,numeric(i.format.fontSize)||13))+'px');
         if(i.format.fontFamily) choice.style.setProperty('--sample-family',stringValue(i.format.fontFamily));
         if(i.format.bold)choice.style.setProperty('--sample-weight','700');

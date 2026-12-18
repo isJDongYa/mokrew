@@ -1,3 +1,4 @@
+import { wordMenuBranch } from './word-native-menu.js';
 import { element } from './dom.js';
 import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
 import { openWordSettings } from './word-settings.js';
@@ -68,5 +69,9 @@ export function pageDirectionMenu(tools:OfficeTools, current:string, update:((di
       wordDirectionDialog(tools,control,'page',current,pageDirections,update,hold?.());
     }},
   ]:[]);
-  return control;
+  return wordMenuBranch(control,(section,activate)=>[
+    {section,group:tools.label(['纸张和分栏','Orientation and columns']),label:tools.label(['文字方向','Text direction']),run:()=>activate(control)},
+    {section,label:tools.label(directionTitle),disabled:!update,
+      run:()=>{if(update)wordDirectionDialog(tools,control,'page',current,pageDirections,update,hold?.())}},
+  ]);
 }

@@ -1,6 +1,8 @@
 import { button, element, icon, input } from './dom.js';
 import { slideRibbonSettings } from './slide-ribbon-settings.js';
 import type { MenuAction } from './dom.js';
+import { wordTableMenu } from './word-table-menu.js';
+import { wordMenuChildren, type WordMenuEntry } from './word-native-menu.js';
 import {wordQuickAccess,type WordQuickAction} from './word-quick-access.js';
 import type { Workbench } from './web.js';
 
@@ -316,7 +318,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   body.append(groups, overflow);
   let available: OfficeTab[] = [];
   const temporary=new Set<string>();
-  const isTemporary=(id:string)=>wordRibbon&&(id==='mailings'||id==='draw');
+  const isTemporary=(id:string)=>wordRibbon&&(id==='mailings'||id==='draw'||id==='developer');
   const displayedTabs=()=>available.filter(tab=>!isTemporary(tab.id)||temporary.has(tab.id));
   let current = localStorage.getItem(storage + ':tab') ?? 'home';
   let wordReturnTab = current;
@@ -561,6 +563,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const activeGroup = available.find(entry => entry.id === tabId)?.groups[index];
     const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
     if (!target || target.matches(':disabled')) return;
+    const restoreGrid = wordRibbon && tabId==='table' ? holdWordTarget?.() : undefined;
     app.popups.closeAll();
     if (wordRibbon && target instanceof HTMLButtonElement && target.hasAttribute('data-word-preserve-tab')) {
       target.click();
@@ -571,24 +574,34 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     if (view?.slot.inert || view?.slot.hasAttribute('data-word-condensed') && !target.offsetWidth) openGroup(view, overflow);
     else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
     target.focus({ preventScroll: true });
-    if (target instanceof HTMLButtonElement) target.click();
+    if (target instanceof HTMLButtonElement) {
+      if (restoreGrid) wordGroupReturns.set(target,restoreGrid);
+      try { target.click() } finally { if (restoreGrid) wordGroupReturns.delete(target) }
+    }
   }
   function wordMenuCommands(){
     const homeEdit=new Set(['Cut','Copy','Paste','Undo','Redo','Delete','Select all','Find','Replace text','Go to','Paste special','Select']);
-    return available.flatMap(tab=>tab.groups.flatMap((group,index)=>{
+    const table=wordTableMenu(caption=>officeLabel(app,caption));
+    const actions=available.flatMap(tab=>tab.groups.flatMap((group,index)=>{
       const buttons=groupCommands(group).filter(control=>control instanceof HTMLButtonElement);
-      return buttons.map(target=>{
+      return buttons.flatMap((target):WordMenuEntry[]=>{
         const label=target.dataset.officeCommand!;
         const caption=target.dataset.officeCommandId;
         const tabId=tab.id;
         const section=tabId==='home'?officeLabel(app,homeEdit.has(caption??'')?['编辑','Edit']:['格式','Format']):
           tabId==='table'||tabId==='table-style'?officeLabel(app,['表格','Table']):
           tabId==='view'?officeLabel(app,['视图','View']):tab.caption;
-        return {section,group:group.caption,label,disabled:target.matches(':disabled'),
+        if(table.collect(tabId,target,()=>executeCommand(tabId,index,label)))return [];
+        const children=wordMenuChildren(target,section,control=>{
+          if(buttons.includes(control)&&control.dataset.officeCommand)
+            executeCommand(tabId,index,control.dataset.officeCommand);
+        });
+        return children??[{section,group:group.caption,label,disabled:target.matches(':disabled'),
           checked:target.hasAttribute('aria-pressed')?target.getAttribute('aria-pressed')==='true':undefined,
-          run:()=>executeCommand(tabId,index,label)};
+          run:()=>executeCommand(tabId,index,label)}];
       });
     }));
+    return [...table.entries(),...actions];
   }
   let openWordSearch: { panel: HTMLElement; refresh():void } | undefined;
   function showWordCommands() {
@@ -1312,6 +1325,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         dismissPeek();
         ribbon.toggleAttribute('data-word-ribbon',isWord);
         if (isWord) {
+          // Keep the direct entry on first open. Once dismissed, Developer is
+          // reopened explicitly from Tools, just like the other temporary tabs.
+          temporary.add('developer');
           tabs.before(actions);
           actions.append(customizeOffice);
           file.prepend(fileGlyph);
@@ -1336,6 +1352,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     },
     activate,current:()=>current,
     wordMenuCommands,
+    setWordPanelFold(fold:boolean) {if (wordRibbon) setFolded(fold,true)},
     closeTransient(id:string){temporary.delete(id)},
     snapshot:()=>({current,folded}),
     restore:(state:{current:string;folded:boolean})=>{

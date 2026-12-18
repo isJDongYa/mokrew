@@ -50,13 +50,17 @@ export function parseWordFieldInstruction(
   return { command, args, switches, orderedSwitches };
 }
 
-export function hyperlinkFieldTarget(source: string): string | undefined {
+export function hyperlinkFieldMetadata(source: string) {
   const field = parseWordFieldInstruction(source, ['l', 'o', 't']);
-  if (field?.command === 'GOTOBUTTON' || field && ['REF', 'PAGEREF', 'NOTEREF'].includes(field.command) && field.switches.has('h')) return field.args[0] ? '#' + field.args[0] : undefined;
+  if (field?.command === 'GOTOBUTTON' || field && ['REF', 'PAGEREF', 'NOTEREF'].includes(field.command) && field.switches.has('h')) return field.args[0] ? {href:'#' + field.args[0]} : undefined;
   if (field?.command !== 'HYPERLINK') return undefined;
   const anchor = field.switches.get('l')?.at(-1);
   const address = field.args[0];
-  if (typeof anchor !== 'string') return address;
-  const prefix = address?.split('#', 1)[0] ?? '';
-  return prefix + '#' + anchor;
+  const href = typeof anchor === 'string' ? (address?.split('#',1)[0] ?? '') + '#' + anchor : address;
+  const tip = field.switches.get('o')?.at(-1);
+  return href ? {href,...(typeof tip === 'string' ? {linkTip:tip} : {})} : undefined;
+}
+
+export function hyperlinkFieldTarget(source: string): string | undefined {
+  return hyperlinkFieldMetadata(source)?.href;
 }

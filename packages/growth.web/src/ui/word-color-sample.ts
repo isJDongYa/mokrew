@@ -1,0 +1,100 @@
+import { element } from './dom.js';
+import type { OfficeTools } from './office-ribbon.js';
+
+export type WordColorSampler = (apply:(hex:string)=>void,release?:()=>void)=>void;
+
+// Only sample the visible paper. The desktop's existing page clip verifies
+// the renderer, the owner and the intersection before returning any pixels.
+export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:OfficeTools,valid:()=>boolean,
+  apply:(hex:string)=>void,release?:()=>void) {
+  if(life.aborted||!valid()||root.hasAttribute('data-word-clipping')||!window.mokrew?.wordClip){
+    release?.();
+    return;
+  }
+  const handle=new AbortController(),{signal}=handle;
+  const stop=()=>handle.abort();
+  const tip=element('div','word-color-sample');
+  const prompt=tools.label(['在纸面上取色，Esc 取消','Pick a color on the page, Esc to cancel']);
+  tip.textContent=prompt;
+  tip.setAttribute('role','status');
+  let version=0,pending=false;
+  root.dataset.wordClipping='color';
+  window.document.body.append(tip);
+  life.addEventListener('abort',stop,{once:true});
+  signal.addEventListener('abort',()=>{
+    delete root.dataset.wordClipping;
+    tip.remove();
+    life.removeEventListener('abort',stop);
+    release?.();
+  });
+  window.addEventListener('blur',stop,{signal});
+  window.addEventListener('pointercancel',stop,{signal});
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation()}
+    stop();
+  },{capture:true,signal});
+  type Frame={page:HTMLElement;x:number;y:number;w:number;h:number};
+  let cache:{frame:Frame;data:Promise<HTMLCanvasElement>}|undefined;
+  async function read(frame:Frame){
+    const {page,x,y,w,h}=frame;
+    const rect=JSON.stringify([x,y,x+w,y+h]);
+    page.dataset.wordClip=rect;
+    tip.hidden=true;
+    const image=new Image();
+    try{
+      await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
+      if(signal.aborted||!valid()||!page.isConnected)throw new Error(prompt);
+      image.src='data:image/png;base64,'+await window.mokrew!.wordClip!();
+      await image.decode();
+    }finally{
+      if(page.dataset.wordClip===rect)delete page.dataset.wordClip;
+      tip.hidden=false;
+    }
+    const canvas=document.createElement('canvas');
+    canvas.width=image.width;canvas.height=image.height;
+    canvas.getContext('2d',{willReadFrequently:true})!.drawImage(image,0,0);
+    return canvas;
+  }
+  function at(e:PointerEvent,commit:boolean){
+    const page=e.target instanceof Element&&e.target.closest<HTMLElement>('.office-page[data-word-section]');
+    if(!page||!root.contains(page)||e.button>0){
+      version++;
+      if(commit)stop();
+      else{tip.textContent=prompt;tip.style.removeProperty('--word-picked')}
+      return;
+    }
+    e.preventDefault();e.stopImmediatePropagation();
+    if(pending)return;
+    if(!valid()){stop();return}
+    const r=page.getBoundingClientRect(),b=root.getBoundingClientRect();
+    const x=Math.ceil(Math.max(0,b.left,r.left)),y=Math.ceil(Math.max(0,b.top,r.top));
+    const w=Math.floor(Math.min(innerWidth,b.right,r.right))-x,h=Math.floor(Math.min(innerHeight,b.bottom,r.bottom))-y;
+    if(w<3||h<3){if(commit)stop();return}
+    const frame={page,x,y,w,h};
+    const last=cache?.frame;
+    if(!last||last.page!==page||last.x!==x||last.y!==y||last.w!==w||last.h!==h)cache={frame,data:read(frame)};
+    const request=++version;
+    pending=commit;
+    const clientX=e.clientX,clientY=e.clientY;
+    tools.app.act(async()=>{
+      try{
+        const canvas=await cache!.data;
+        if(signal.aborted||request!==version)return;
+        if(!valid()||!page.isConnected){stop();return}
+        const pixel=(value:number,size:number)=>Math.max(0,Math.min(size-1,Math.floor(value*size)));
+        const rgb=canvas.getContext('2d')!.getImageData(pixel((clientX-x)/w,canvas.width),pixel((clientY-y)/h,canvas.height),1,1).data;
+        const color='#'+[...rgb.slice(0,3)].map(n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
+        if(commit){apply(color);stop();return}
+        tip.textContent=color;
+        tip.style.setProperty('--word-picked',color);
+        tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,clientX+20))+'px';
+        tip.style.top=(clientY+50<innerHeight?clientY+18:clientY-40)+'px';
+      }catch(error){
+        if(signal.aborted||request!==version)return;
+        stop();throw error;
+      }
+    });
+  }
+  window.addEventListener('pointermove',e=>at(e,false),{capture:true,signal});
+  window.addEventListener('pointerdown',e=>at(e,true),{capture:true,signal});
+}

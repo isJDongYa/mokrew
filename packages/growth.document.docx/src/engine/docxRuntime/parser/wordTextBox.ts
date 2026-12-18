@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseEastAsianLayout, parseRunProperties } from './word.part04.js';
+import { nextListMarker, parseEastAsianLayout, parseRunProperties } from './word.part04.js';
 import { parseParagraphProperties } from './word.part03.js';
 import { paint } from './wordDiagramDrawing.js';
 
@@ -106,7 +106,7 @@ export function wordArtTextNode(shape) {
         item === stringNode || namespace(item, word) && item.name.localName === 'rPr') ? stringNode : undefined;
 }
 
-export function readWordTextBox(drawingElement, theme, readPicture) {
+export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
     if (!drawingElement) return;
     const shapes = findOoxmlElements(drawingElement, wsh, 'wsp');
     if (shapes.length !== 1) return;
@@ -133,9 +133,21 @@ export function readWordTextBox(drawingElement, theme, readPicture) {
         && childOoxmlElements(contents).every(item => paragraphs.includes(item))
         && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(run => namespace(run, word)
             && run.name.localName === 'r' && childOoxmlElements(run).every(child => namespace(child, word) && ['t','tab','br','cr'].includes(child.name.localName))));
+    // A box owns its own list counters, including when its overflow is
+    // displayed in later frames. Never advance the outer document's lists.
+    const storyLists = {numbering, listCounters:new Map()};
+    const readParagraph = p => {
+        const parsed = wordStoryParagraph(p,false,readPicture,Boolean(preset));
+        const {numberingId,numberingLevel=0} = parsed.paragraphFormat ?? {};
+        if (numbering && numberingId && numberingId !== '0') {
+            const marker = nextListMarker(storyLists,numberingId,numberingLevel);
+            if (marker) return {...parsed,numberingId,numberingLevel,listMarker:marker};
+        }
+        return parsed;
+    };
     return {
         ...(story !== undefined && sequence !== undefined && (!linked || sequence > 0) ? { story, sequence } : {}),
-        paragraphs: paragraphs.map(p => wordStoryParagraph(p,false,readPicture,Boolean(preset))),
+        paragraphs: paragraphs.map(readParagraph),
         simple: simple || Boolean(wordArtTextNode(shape)), editable, continuation: Boolean(linked),
         ...(preset ? { wordArtPreset: preset } : {}),
         direction: rotatedLegacy ? 'eaVert' : direction ?? 'horz',

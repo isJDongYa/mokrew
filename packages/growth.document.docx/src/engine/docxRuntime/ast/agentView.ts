@@ -2,7 +2,7 @@ import { wordLogicalRevisions, wordRevisionMembers } from '@mokrew/document/docx
 import { docxReadScopes as scopes, docxReviewModes, wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
 import { checkDocxReference, docxNodeReference } from '@mokrew/contracts/docx-reference';
 import { packageDependencies, preservationDigest } from './preservation.js';
-import { wordFormatSources } from './formatSources.js';
+import { wordFormatOwners, wordFormatSources } from './formatSources.js';
 import { assertDocxProjection } from './projectionBinding.js';
 import { docxReadingOrder } from './readingOrder.js';
 import { currentDocxLayout, matchingDocxLayout, readDocxLayout } from './layout.js';
@@ -55,12 +55,12 @@ const identifiers = new Set(['section', 'paragraph', 'table', 'cell']);
 const paragraphProperties = ['alignment', 'leftIndent', 'rightIndent', 'startIndent', 'endIndent', 'firstLineIndent',
   'hangingIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepWithNext', 'keepLines', 'widowControl', 'contextualSpacing', 'spaceBeforeAuto', 'spaceAfterAuto',
   'spaceBeforeLines', 'spaceAfterLines', 'leftChars', 'rightChars', 'startChars', 'endChars', 'hangingChars', 'firstLineChars', 'bidi', 'kinsoku', 'overflowPunctuation', 'pageBreakBefore',
-  'numberingId', 'numberingLevel', 'tabStops', 'textDirection', 'dropCap', 'suppressLineNumbers'];
+  'numberingId', 'numberingLevel', 'tabStops', 'borders', 'shading', 'textDirection', 'dropCap', 'suppressLineNumbers'];
 const textProperties = ['bold', 'italic', 'strike', 'underline', 'underlineStyle', 'underlineColor', 'fontFamily', 'fontSize',
   'asciiFont', 'highAnsiFont', 'eastAsiaFont', 'complexScriptFont', 'complexScriptFontSize', 'fontHint', 'rightToLeft',
-  'color', 'themeColor', 'themeShade', 'themeTint', 'highlight', 'highlightName', 'styleId', 'href', 'fieldId',
+  'color', 'themeColor', 'themeShade', 'themeTint', 'highlight', 'highlightName', 'styleId', 'href', 'linkTip', 'linkHistory', 'fieldId',
   'verticalAlign', 'complexBold', 'complexItalic', 'complexScript', 'hidden', 'capitalization', 'snapToGrid',
-  'language', 'eastAsiaLanguage', 'bidiLanguage', 'characterSpacing', 'characterScale', 'position', 'kerning',
+  'language', 'eastAsiaLanguage', 'bidiLanguage', 'characterSpacing', 'characterScale', 'position', 'kerning', 'openType', 'openTypeEnabled',
   'scaling', 'fitWidth', 'emphasis', 'doubleStrike', 'glyphFill', 'glyphOutline', 'glyphShadow', 'glyphReflection', 'glyphGlow', 'glyphDepth'];
 
 function pickProperties(record: Fields | undefined, keys: readonly string[]): Fields {
@@ -137,7 +137,7 @@ function summarizeSection(section: Section, endBlockIndex: number) {
   }));
   return {
     id: section.id, startBlockIndex: section.startBlockIndex, endBlockIndex,
-    pageLayout: pickProperties(section.pageLayout, ['width', 'height', 'orientation', 'margins', 'gutter', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'verticalAlignment', 'headerDistance', 'footerDistance',
+    pageLayout: pickProperties(section.pageLayout, ['width', 'height', 'orientation', 'margins', 'gutter', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'pageChapterStyle', 'pageChapterSeparator', 'verticalAlignment', 'headerDistance', 'footerDistance',
       'columns','lineNumbering','pageBorders','textDirection']),
     differentFirstPage: section.differentFirstPage === true, headers: stories(section.headers), footers: stories(section.footers),
   };
@@ -227,7 +227,7 @@ function rubySummary(ruby:Fields){
     annotation:annotation.length<=512?annotation:annotation.slice(0,graphemePageEnd(annotation,0,512))+'…'};
 }
 
-function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
+function readParagraph(paragraph: Paragraph, offset: number, limit: number, explain=false) {
   const { text } = paragraph;
   if (offset > text.length || !graphemeBoundary(text,offset)) {
     throw new RangeError('Word 段落读取偏移超出范围或位于字符中间');
@@ -260,7 +260,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
     const from = Math.max(start, offset);
     const to = Math.min(cursor, endOffset);
     runs.push({
-      startOffset: from, endOffset: to, text: text.slice(from, to),
+      ...(explain?{runIndex:index}:{}), startOffset: from, endOffset: to, text: text.slice(from, to),
       ...pickProperties(run, textProperties), directFormat: run.directFormat,
       ...(run.break?{break:run.break}:{}),...(run.symbol?{symbol:run.symbol}:{}),
       ...(run.ruby?{ruby:rubySummary(run.ruby as Fields)}:{}),
@@ -277,7 +277,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
     offsetUnit: 'utf-16', directParagraphFormat: paragraph.directParagraphFormat,
     drawingId: paragraph.drawingId, ordinal: paragraph.ordinal, parentContentControlId: paragraph.parentContentControlId,
     ...(paragraph.numberingId!==undefined?{numberingId:paragraph.numberingId,numberingLevel:paragraph.numberingLevel,
-      listMarker:pickProperties(paragraph.listMarker as Fields|undefined,['kind','text','numberFormat','referenceNumbers'])}:{}),
+      listMarker:pickProperties(paragraph.listMarker as Fields|undefined,['kind','text','numberFormat','referenceNumbers','chapterNumber'])}:{}),
     paragraphFormat: pickProperties(paragraph.paragraphFormat, paragraphProperties),
     formatSources: wordFormatSources(paragraph, undefined, paragraphProperties),
   };
@@ -390,10 +390,17 @@ function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normal
 // resolve the snapshot, document protection and locks at transaction time.
 function describeObject(object: Fields, location: Location, equation: boolean) {
   const kind = equation ? 'equation' : String(object.drawingKind ?? (object.type === 'image' ? 'image' : 'retained'));
+  const box=object.box as Fields | undefined;
   const commands: Record<string, string[]> = {
     image: ['word.setImageProperties','word.replaceImage'],
     chart: ['word.updateChart'], diagram: ['word.updateDiagram','word.refreshDiagramDrawing'],
-    ink: ['word.updateInk'], 'text-box': ['word.updateDrawing'], shape: object.shapeVisibility ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],
+    ink: ['word.updateInk'],
+    'text-box': ['word.updateDrawing', ...(box?.simple ? ['word.setTextBoxText'] : []),
+      ...(box?.editable ? ['word.editTextBoxParagraph'] : []),
+      ...(box && !box.wordArtPreset && !box.continuation ? ['word.setTextBoxDirection','word.linkTextBoxes'] : [])],
+    'shape-group': (object.group as Fields | undefined)?.kind==='shape-group'
+      ? ['word.transformGroupMembers',...(object.placement==='floating'?['word.ungroupShapes']:[])] : [],
+    shape: object.shapeVisibility ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],
     equation: ['word.editMathSlot', ...(typeof object.linear === 'string' ? ['word.writeMathLinear'] : [])],
     'embedded-object': [...(object.previewResourceId ? ['word.setEmbeddedObjectPreview'] : []),
       ...(object.attachmentName?['word.replaceFileAttachment']:[])],
@@ -528,7 +535,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     }))};
   }
   return arrayPage(items, offset, limit, item => pickProperties(item, ['id', 'name', 'type', 'mimeType', 'path', 'text', 'placement',
-    'partPath', 'storyId', 'paragraphId', 'startParagraphId', 'endParagraphId', 'startOffset', 'endOffset', 'drawingKind', 'resourceId',
+    'partPath', 'storyId', 'paragraphId', 'startParagraphId', 'endParagraphId', 'startOffset', 'endOffset', 'columns', 'columnIssue', 'shadowedBy', 'drawingKind', 'resourceId',
     'author','date','logicalId','pairedRevisionId','moveName','locations','objectPartPath','objectKind','operations',
     'access','width','height','previewOnly','objectResourceId','previewResourceId','relationshipId','graphicUri']));
 }
@@ -644,7 +651,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   const entry = lookup(ast,storyId as string | undefined,scope,normalized,signal);
   if (entry) {
     if (entry.kind === 'paragraph') {
-      const slice=readParagraph(entry.node,offset,limit);
+      const slice=readParagraph(entry.node,offset,limit,!!request.explainFormat);
       if(!request.explainFormat)return {...entry.location,...slice};
       const styles=word.styleSheet?.styles??[];
       const path=(id:unknown)=>{
@@ -667,7 +674,8 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
         else if(!values.has(undefined) && values.size)common[key]=values.values().next().value;
       }
       const characters=Array.from(new Set(slice.runs.map(run=>(run as Fields).styleId).filter(Boolean)),path);
-      return {...entry.location,...slice,format:{paragraph:path(entry.node.styleId),characters,common,mixed}};
+      const owners=wordFormatOwners(entry.node,entry.location.partPath??ast.container.documentPart,word.styleSheet,slice);
+      return {...entry.location,...slice,format:{paragraph:path(entry.node.styleId),characters,common,mixed,owners}};
     }
     if (entry.kind === 'cell') {
       const grid=wordLogicalGrid(entry.table);

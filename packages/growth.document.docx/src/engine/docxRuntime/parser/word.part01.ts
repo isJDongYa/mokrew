@@ -1,4 +1,7 @@
 // @ts-nocheck
+import { readWordBookmarks } from './wordBookmarks.js';
+import { checkStoreChecksums } from '../wordBindingChecksum.js';
+import { attachControlLinks } from '../wordControlLinks.js';
 import { wordMergeBindings } from '../wordMailMergeRules.js';
 import { wordVmlImage } from './wordVmlImage.js';
 import { prepareWordFieldScans } from '../wordFieldNodes.js';
@@ -329,7 +332,6 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         contentControlIds: new Map(),
         customXmlStores, bindingPaths,
         bookmarks: [],
-        openBookmarks: new Map(),
         wordPermissions: new Map(),
         fields: [],
         outline: [],
@@ -349,6 +351,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     prepareWordFieldScans(body.children, context.fieldScans);
     const parsedBody = parseWordBody(body, relationships, context);
     const blocks = parsedBody.blocks;
+    context.bookmarks = readWordBookmarks(body, context.nativeParagraphIds, context.paragraphBookmarks, blocks);
     const owners=contentsOwners(body);
     const ownerInfo=owner=>({
         page:owner.page,
@@ -421,6 +424,8 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         field.endParagraphId = context.nativeParagraphIds.get(end);
         field.boundaries.forEach((boundary,index) => { boundary.paragraphId = context.nativeParagraphIds.get(paragraphs[index]); });
     }
+    attachControlLinks(pkg,documentPart,context.contentControls);
+    checkStoreChecksums(context.contentControls,path=>pkg.readBuffer(path));
     const namespaceInfo = namespaceAudit.finish(documentFamily, pkg.relationshipsBySource, diagnostics);
     return {
         trackChanges,
@@ -490,13 +495,23 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
     const readDefinition = wordDefinitionReader(pkg, context.documentPart, [...documentRelationships.values()],
         context.schemaFamilies, diagnostics);
     const { path: partPath, root } = readDefinition('glossaryDocument');
+    const libraries = [...pkg.partTypes ?? []].filter(([,type]) =>
+        type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml');
+    if (libraries.length>1) diagnostics.push({part:context.documentPart,role:'glossaryDocument',
+        code:'multiple-glossary-parts',targets:libraries.map(([path])=>path)});
     if (!partPath) return { entries: [] };
     const relationships = parseRelationships(pkg, partPath);
+    const owned = wordDefinitionReader(pkg,partPath,[...relationships.values()],context.schemaFamilies,diagnostics);
+    const settings = owned('settings');
+    const web = owned('webSettings');
     const { styleModel, numbering, companions, fontData } = wordDefinitions(pkg, partPath, relationships, context.schemaFamilies,
         context.themeFonts, context.addResource, diagnostics);
-    const definitions = styleModel.styleSheet || numbering.summary || companions.length || fontData ? {
+    const definitions = styleModel.styleSheet || numbering.summary || companions.length || fontData || settings.path || web.path ? {
         partPath,
         ...fontData,
+        ...(settings.path ? { settings: parseWordDocumentSettings(settings.path, settings.root,
+            parseRelationships(pkg,settings.path),pkg,context.addResource) } : {}),
+        ...(web.path ? { webSettings: parseWordWebSettings(web.path,web.root) } : {}),
         ...(styleModel.styleSheet ? { styleSheet: styleModel.styleSheet } : {}),
         ...(numbering.summary ? { numbering: numbering.summary } : {}),
         ...(companions.length ? { styleCompanions: companions } : {}),
@@ -510,10 +525,22 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
         ...(numbering.summary ? { numbering: numbering.levelsByInstance, restartAfterSection: numbering.restartAfterSection } : {}),
     };
     const parts = directWordChild(root, 'docParts');
+    const guids = new Map();
     const entries = directWordChildren(parts, 'docPart').map((part, index) => {
         const properties = directWordChild(part, 'docPartPr');
         const category = directWordChild(properties, 'category');
         const body = directWordChild(part, 'docPartBody');
+        const guid = wordAttribute(directWordChild(properties,'guid'),'val');
+        if (guid) {
+            const key = guid.toUpperCase();
+            if (guids.has(key)) diagnostics.push({part:partPath,role:'docPart',code:'duplicate-glossary-guid',
+                guid, firstIndex:guids.get(key), index});
+            else guids.set(key,index);
+        }
+        const flag = (element,name) => {
+            const raw = wordAttribute(directWordChild(properties,element),name);
+            return raw===undefined ? undefined : wordBoolean(raw,root.name.namespaceUri);
+        };
         return {
             id: `word:glossary:${index}`,
             partPath,
@@ -532,7 +559,9 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
                 return value ? [value] : [];
             }),
             ...optional('description', wordAttribute(directWordChild(properties, 'description'), 'val')),
-            ...optional('guid', wordAttribute(directWordChild(properties, 'guid'), 'val')),
+            ...optional('guid',guid),
+            ...optional('decorated',flag('name','decorated')),
+            ...optional('allTypes',flag('types','all')),
             blocks: body ? parseWordBlocks(body.children, relationships, local, undefined, partPath) : [],
         };
     });
@@ -1480,9 +1509,10 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         : numberingFormat
             ? 'number'
             : undefined;
-    const listMarker = numberingId ? nextListMarker(context, numberingId, numberingLevel ?? 0) : undefined;
     const outlineLevel = numberAttribute(directWordChild(directWordChild(paragraph, 'pPr'), 'outlineLvl'), 'val')
         ?? style?.summary.outlineLevel;
+    const heading = outlineLevel >= 0 && outlineLevel < 9 || /^Heading[1-9]$/iu.test(styleId ?? '');
+    const listMarker = numberingId ? nextListMarker(context, numberingId, numberingLevel ?? 0, heading) : undefined;
     const text = inline.runs.map((run) => run.text).join('');
     const block = {
         type: 'paragraph',

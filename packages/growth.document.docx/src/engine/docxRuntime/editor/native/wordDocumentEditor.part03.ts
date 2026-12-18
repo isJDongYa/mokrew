@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { extendedSymbol, setExtendedSymbol } from '../../wordExtendedSymbol.js';
+import { usesIntrinsicResult } from '../../wordIntrinsicFields.js';
 import { cacheNamespace } from '../../fieldCache.js';
 import { parseWordFieldInstruction } from '../../wordFieldSyntax.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part03.mjs
@@ -143,6 +145,11 @@ function updateWordField(context, command, target = requireWordFieldTarget(conte
             insertBeforeComplexFieldBoundary(target, fieldTextRun(context, 'instrText', instruction), target.separate ?? target.end);
         }
     }
+    if ((instruction !== undefined || result !== undefined)
+        && usesIntrinsicResult(instruction ?? target.instructionTexts.map(wordFieldText).join(''))) {
+        if (target.separate) removeIntrinsicCache(target);
+        return;
+    }
     if (result !== undefined) {
         if (target.resultTexts.length > 0) {
             replaceWordCachedFieldResult(context, target, result);
@@ -155,6 +162,19 @@ function updateWordField(context, command, target = requireWordFieldTarget(conte
             applyFieldCharacterFormat(target,run);
             insertBeforeComplexFieldBoundary(target, run, target.end);
         }
+    }
+}
+
+// Only the separator and the cache's own text nodes can be removed. The
+// enclosing runs may carry unrelated text, bookmarks and character style.
+function removeIntrinsicCache(target) {
+    if (target.preserveReason || target.resultParts?.some(part=>typeof part==='string')
+        || target.resultTexts.some(node=>!isWord(node,'t')) || childOoxmlElements(target.separate).length)
+        throw new Error('Cannot remove a protected or structured DOCX field result');
+    for (const node of [target.separate,...target.resultTexts]) {
+        const parent=findParent(target.paragraph,node);
+        if (!parent || !isWord(parent,'r')) throw new Error('DOCX field result is outside an editable run');
+        parent.children=parent.children.filter(child=>child!==node);
     }
 }
 
@@ -277,6 +297,10 @@ function deleteWordField(context, fieldId, target = requireWordFieldTarget(conte
 }
 
 function createComplexFieldNodes(context, instruction, result, state) {
+    if (usesIntrinsicResult(instruction)) {
+        return [fieldControlRun(context, 'begin', state), fieldTextRun(context, 'instrText', instruction),
+            fieldControlRun(context, 'end')];
+    }
     if (state.marker === true && /^XE(?:\s|$)/iu.test(instruction)) {
         const runs = [fieldControlRun(context, 'begin', state), fieldTextRun(context, 'instrText', instruction),
             fieldControlRun(context, 'end')];
@@ -525,6 +549,10 @@ function updateWordSymbol(context, command) {
             ...section(run.children.slice(0,at)),run,...section(run.children.slice(at+1)));
         run.children = properties ? [properties,target] : [target];
     }
+    if (setExtendedSymbol(target,symbol)) {
+        setWordSymbolRunFont(context,run,symbol.fontFamily);
+        return;
+    }
     if (isWord(target,'sym') && symbol.codePoint<=0xffff) {
         setOoxmlAttribute(target, wordName(context, 'font'), symbol.fontFamily);
         setOoxmlAttribute(target, wordName(context, 'char'), symbol.hex);
@@ -602,7 +630,7 @@ function requireWordSymbolAtOffset(context, paragraph, offset) {
                 return;
             }
         }
-        if (isWord(node, 'sym')) {
+        if (isWord(node, 'sym') || extendedSymbol(node)) {
             const length = wordVisibleTextLength(node);
             if (cursor === offset && length > 0)
                 result = node;
@@ -1128,6 +1156,8 @@ function wordVisibleTextLength(node) {
         if (wordDynamicBlockKindFromElementName(node.name.localName)
             && wordNamespaces.has(node.name.namespaceUri))
             return 1;
+        const extended=extendedSymbol(node);
+        if (extended) return extended.character.length;
         if (isWord(node, 'sym'))
             return wordSymbolCharacter(getOoxmlAttribute(node, node.name.namespaceUri, 'char')).length;
         if (isWord(node, 'commentReference'))

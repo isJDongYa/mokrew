@@ -21,7 +21,7 @@ function relativeFileLink(source: string, target: string): string | undefined {
 
 // Split at the two text boundaries only. Linking a selection keeps the original
 // run properties, including style references and the separate script fonts.
-function linkedRuns(runs: Fields[], from: number, to: number, value: string, href: string, tip: string): Fields[] {
+function linkedRuns(runs: Fields[], from: number, to: number, value: string, href: string, tip: string, history?:boolean): Fields[] {
   const original = runs.map(r => stringValue(r.text)).join('');
   const slice = (start: number, end: number) => {
     let at = 0;
@@ -35,8 +35,8 @@ function linkedRuns(runs: Fields[], from: number, to: number, value: string, hre
   const selected = slice(from, to);
   const base = selected[0] ?? slice(Math.max(0,from-1), from || 1)[0] ?? {};
   const middle:Fields[] = value === original.slice(from,to) ? selected : [{ ...base, text: value }];
-  return [...slice(0,from), ...middle.map(({text,href:_href,linkTip:_tip,...style}) => ({
-    ...style, text, ...(href?{href}:{}), ...(tip && href ? {linkTip:tip} : {}),
+  return [...slice(0,from), ...middle.map(({text,href:_href,linkTip:_tip,linkHistory:_history,...style}) => ({
+    ...style, text, ...(href?{href}:{}), ...(tip && href ? {linkTip:tip} : {}), ...(href && history!==undefined ? {linkHistory:history} : {}),
   })), ...slice(to,original.length)];
 }
 
@@ -45,16 +45,17 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
   location?:{path?:string;workspace?:string}): void {
   const {paragraph} = target;
   let {start,end}=target;
-  const spans:{href:string;tip:string;start:number;end:number}[]=[];
+  const spans:{href:string;tip:string;history?:boolean;start:number;end:number}[]=[];
   let offset=0;
   for(const run of records(paragraph.runs)) {
     const from=offset;
     offset+=stringValue(run.text).length;
     const href=stringValue(run.href),tip=stringValue(run.linkTip);
     if(!href)continue;
+    const history=typeof run.linkHistory==='boolean'?run.linkHistory:undefined;
     const last=spans.at(-1);
-    if(last && last.end===from && last.href===href && last.tip===tip)last.end=offset;
-    else spans.push({href,tip,start:from,end:offset});
+    if(last && last.end===from && last.href===href && last.tip===tip && last.history===history)last.end=offset;
+    else spans.push({href,tip,history,start:from,end:offset});
   }
   const editing=spans.find(s=>start>=s.start && end<=s.end && start<s.end);
   if(editing){start=editing.start;end=editing.end}
@@ -101,6 +102,7 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     if (p) add(headings,{label:stringValue(heading.text),paragraph:p});
   }
   for (const b of records(word.bookmarks)) {
+    if (b.shadowedBy !== undefined || !b.endParagraphId || b.columnIssue === "empty") continue;
     const text=stringValue(b.name);
     if (text) add(bookmarks,{label:text,href:'#'+text});
   }
@@ -162,7 +164,11 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
   }
   modes.append(...buttons);
   main.append(modes,pane);
-  form.append(element('h2','',title),head,tip,main,error,footer);
+  const remember=element('input');remember.type='checkbox';
+  remember.checked=editing?.history===true;
+  const historyLabel=element('label');
+  historyLabel.append(remember,label(['将链接加入访问历史','Add link to visited history']));
+  form.append(element('h2','',title),head,tip,main,historyLabel,error,footer);
   dialog.append(form);
   form.onsubmit=event=>{
     event.preventDefault();
@@ -195,7 +201,8 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     }
     const value=unlink?selected:name.value;
     commands.unshift({kind:'word.setParagraph',paragraphId:paragraph.id,
-      runs:linkedRuns(records(paragraph.runs),start,end,value,href,tip.value.trim())});
+      runs:linkedRuns(records(paragraph.runs),start,end,value,href,tip.value.trim(),
+        remember.checked || editing?.history!==undefined ? remember.checked : undefined)});
     sending=ok.disabled=cancel.disabled=remove.disabled=true;
     tools.dispatch(changes(commands)).then(()=>{
       acceptedEnd=start+value.length;
@@ -219,7 +226,7 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     tip.value=editing.tip;
     if (editing.href.startsWith('#')) {
       mode=1;
-      destinations.selectedIndex=options.findIndex(o=>o.href===editing.href);
+      destinations.selectedIndex=options.findIndex(o=>o.href?.toLowerCase()===editing.href.toLowerCase());
     } else if(/^mailto:/i.test(editing.href)) {
       mode=2;
       const address=new URL(editing.href);

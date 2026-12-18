@@ -1,3 +1,5 @@
+import { wordSymbolField } from './wordIntrinsicFields.js';
+import { metadataFields, namedProperties } from './wordPropertyFields.js';
 import { wordStatistics } from '@mokrew/document/docx/word-statistics';
 import { wordPageAt, pageNumberText, wordFootnoteCounter, type WordPageMap } from '@mokrew/document/docx/pagination';
 import { referenceNumber } from '@mokrew/document/docx/reference-number';
@@ -15,7 +17,8 @@ import { parseWordFieldInstruction } from './wordFieldSyntax.js';
 type FieldRecord = {
   id: string; sourcePartPath: string; paragraphId: string; ordinal: number;
   instruction: string; result: string; locked?: boolean; dirty?: boolean; sourceOrder?: number;
-  boundaries?: Array<{ ordinal: number }>; hiddenByParent?: boolean;
+  boundaries?: Array<{ ordinal: number; kind?:string }>; hiddenByParent?: boolean;
+  representation?:string; intrinsic?:{text:string};
   instructionSegments?: Array<string | { fieldId: string }>;
   legacyForm?: { type: string; enabled?: boolean; inputType?: string; maxLength?: number; defaultValue?: string | boolean; checked?: boolean; selectedIndex?: number; defaultIndex?: number; options?: string[] };
 };
@@ -41,7 +44,7 @@ type Block = {
   runs?: Array<{ text?: string; fieldId?: string; field?: string; language?: string; noteReference?: { noteId: string; noteType: string; customMark?: string; brackets?: boolean } }>;
   rows?: Array<{ cells?: Array<{ blocks: Block[] }> }>;
 };
-type Bookmark = { name: string; startParagraphId: string; endParagraphId?: string; startOffset: number; endOffset?: number };
+import { bookmarkContains, type Bookmark } from './ast/bookmarkRange.js';
 type NoteNumbering = Record<string, { restart?: string; start?: number; format?: string }>;
 type NoteSection = { endBlockIndex: number; noteNumbering?: NoteNumbering };
 type FieldAst = {
@@ -79,19 +82,6 @@ const valueSwitches: Record<string, string[]> = {
   ...wordMergeSwitches, FILLIN: ['d'],
   HYPERLINK: ['l', 'o', 't'], SEQ: ['r', 's'], LISTNUM: ['l', 's'], SYMBOL: ['f', 's'], STYLEREF: [], NOTEREF: [],
 };
-const metadataFields: Record<string, [string, string]> = {
-  AUTHOR: ['core', 'creator'], COMMENTS: ['core', 'description'], CREATEDATE: ['core', 'created'],
-  EDITTIME: ['extended', 'TotalTime'], KEYWORDS: ['core', 'keywords'], LASTSAVEDBY: ['core', 'lastModifiedBy'],
-  PRINTDATE: ['core', 'lastPrinted'], REVNUM: ['core', 'revision'], SAVEDATE: ['core', 'modified'],
-  SUBJECT: ['core', 'subject'], TITLE: ['core', 'title'],
-};
-const namedProperties: Record<string, [string, string]> = {
-  author: metadataFields.AUTHOR!, comments: metadataFields.COMMENTS!, createtime: metadataFields.CREATEDATE!,
-  category: ['core', 'category'], company: ['extended', 'Company'], edittime: metadataFields.EDITTIME!,
-  keywords: metadataFields.KEYWORDS!, lastauthor: metadataFields.LASTSAVEDBY!, lastsavetime: metadataFields.SAVEDATE!,
-  manager: ['extended', 'Manager'], revisionnumber: metadataFields.REVNUM!, subject: metadataFields.SUBJECT!,
-  title: metadataFields.TITLE!,
-};
 const dateCommands = new Set(['CREATEDATE', 'PRINTDATE', 'SAVEDATE', 'DATE', 'TIME']);
 const sectionFields = new Set(['SECTION', 'SECTIONPAGES']);
 const userFieldNames = { USERNAME: 'name', USERINITIALS: 'initials', USERADDRESS: 'address' } as const;
@@ -124,7 +114,15 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput) {
   return fieldResults(ast, options);
 }
 
-function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnType<typeof wordStatistics>): { writes: FieldWrite[]; unresolved: string[]; problems: Map<string, FieldProblem>; skipped?: boolean } {
+// The form writer persists the answer and its ffData together. Evaluate
+// other caches against that confirmed answer without exposing a partially
+// edited tree or re-reading stale text from the current run.
+export function evaluateLegacyFormExit(ast:FieldAst, options:RefreshInput, id:string, result:string) {
+  return fieldResults(ast,options,undefined,{id,result});
+}
+
+function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnType<typeof wordStatistics>,
+    answer?: {id:string; result:string}): { writes: FieldWrite[]; unresolved: string[]; problems: Map<string, FieldProblem>; skipped?: boolean } {
   let statistics = prepared;
   const bodyFields = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart);
   const requested = options.fieldIds;
@@ -137,7 +135,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
   let chosen = requested && new Set(requested);
   const blocks = paragraphs(ast.word.blocks);
   const positions = new Map(blocks.map((block, index) => [block.id, index]));
-  const bookmarks = new Map(ast.word.bookmarks.map(bookmark => [keyOf(bookmark.name), bookmark]));
+  const bookmarks = new Map(ast.word.bookmarks.filter(b=>b.shadowedBy===undefined).map(bookmark => [keyOf(bookmark.name), bookmark]));
   const sorted = [...bodyFields].sort((a,b) =>
     (positions.get(a.paragraphId) ?? 0) - (positions.get(b.paragraphId) ?? 0)
       || (a.sourceOrder ?? a.ordinal) - (b.sourceOrder ?? b.ordinal));
@@ -153,7 +151,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     const affectedMarks = new Set<string>();
     for (const [name,mark] of bookmarks) {
       const start=positions.get(mark.startParagraphId), end=positions.get(mark.endParagraphId ?? mark.startParagraphId);
-      if (start!==undefined && end!==undefined && changed.some(id=>positions.get(id)!>=start && positions.get(id)!<=end))
+      if (start!==undefined && end!==undefined && changed.some(id=>positions.get(id)!>=start && positions.get(id)!<=end && bookmarkContains(ast.word.blocks,mark,id)))
         affectedMarks.add(name);
     }
     const heading = blocks.some(p=>p.id && affected.has(p.id) && (p.outlineLevel!==undefined || p.styleId));
@@ -185,8 +183,9 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
   function bookmarkText(bookmark: Bookmark): string | undefined {
     const start = positions.get(bookmark.startParagraphId), end = positions.get(bookmark.endParagraphId ?? '');
     if (start === undefined || end === undefined || start > end || bookmark.endOffset === undefined) return undefined;
-    return blocks.slice(start, end + 1).map((block, index) => bookmarkFragments(block,
-      index === 0 ? bookmark.startOffset : 0, start + index === end ? bookmark.endOffset : undefined,
+    return blocks.slice(start, end + 1).filter(block=>bookmarkContains(ast.word.blocks,bookmark,block.id))
+    .map(block => bookmarkFragments(block,block.id === bookmark.startParagraphId ? bookmark.startOffset : 0,
+      block.id === bookmark.endParagraphId ? bookmark.endOffset : undefined,
     ).map(part => {
       const field = part.fieldId && byId.get(part.fieldId);
       // A selective refresh must see the value that will actually be
@@ -251,6 +250,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     const end = positions.get(bookmark.endParagraphId ?? bookmark.startParagraphId);
     if (start === undefined || end === undefined) return undefined;
     for (let at = start; at <= end; at++) {
+      if (!bookmarkContains(ast.word.blocks,bookmark,blocks[at]?.id)) continue;
       let offset = 0;
       for (const run of blocks[at]?.runs ?? []) {
         const ref = run.noteReference;
@@ -378,10 +378,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
       return command === 'COMPARE' ? matched ? 1 : 0 : args[matched ? 3 : 4];
     }
     if (command === 'QUOTE') return args.length ? args.join('') : undefined;
-    if (command === 'SYMBOL' && first && !switches.has('a') && !switches.has('j') && !switches.has('f')) {
-      const code = /^0[xX][\da-f]+$/iu.test(first) ? Number(first) : /^\d+$/u.test(first) ? Number(first) : NaN;
-      if (Number.isInteger(code) && code >= 32 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) return String.fromCodePoint(code);
-    }
+    if (command === 'SYMBOL') return wordSymbolField(instruction)?.text;
     if (field.legacyForm?.enabled === false) return undefined;
     if (command === 'FORMTEXT' && field.legacyForm?.type === 'text') {
       const text = field.result || scalar(field.legacyForm.defaultValue);
@@ -409,6 +406,10 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
 
   for (const id of dependencies.order) {
     const field = byId.get(id)!;
+    if (answer?.id===field.id) {
+      results.set(field.id,answer.result);
+      continue;
+    }
     const problem = dependencies.nodes.get(id)?.problem;
     if (problem) {
       results.set(id,field.result);
@@ -424,6 +425,16 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     const keyword = source.trim().split(/\s/u, 1)[0]?.toUpperCase() ?? '';
     const instruction = parseWordFieldInstruction(source, valueSwitches[keyword]);
     const original = field.result;
+    if (field.intrinsic && !field.locked) {
+      const result=field.intrinsic.text;
+      results.set(field.id,result);
+      // Refresh a simple cache. For complex fields only remove a legacy
+      // result run if present, without fabricating a persisted cache.
+      const needsUpdate=field.representation==='simple' ? result!==original : field.boundaries?.some(b=>b.kind==='separate');
+      if ((!chosen || chosen.has(field.id)) && (field.dirty || needsUpdate))
+        writes.push({paragraphId:field.paragraphId,ordinal:field.ordinal,instruction:field.instruction,result,dirty:false});
+      continue;
+    }
     const selected = (!chosen || chosen.has(field.id)) && !field.locked;
     const evaluated = instruction && (!field.locked || keyword === 'SET' || keyword === 'SEQ' || keyword === 'LISTNUM' || keyword === 'ASK') ? evaluate(field, instruction, source) : undefined;
     const currentBlock = blocks[positions.get(field.paragraphId) ?? -1];
@@ -456,11 +467,12 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
       writes.push({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result, dirty: false });
     }
   }
-  if (!prepared && statistics && writes.length) {
+  if (!prepared && statistics && (writes.length || answer)) {
     // A full refresh may also replace another visible cache. Count that
     // revision once, before publishing NUM* and their dependents together.
     const updated = new Map<string,string>();
     const ids = new Map(bodyFields.map(f=>[f.paragraphId+'/'+f.ordinal,f.id]));
+    if (answer) updated.set(answer.id,answer.result);
     for (const write of writes) {
       const id = ids.get(write.paragraphId+'/'+write.ordinal);
       if (id && !/^(?:NUMWORDS|NUMCHARS)(?:\s|$)/iu.test(write.instruction)) updated.set(id,write.result);
@@ -468,7 +480,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     if (updated.size) {
       const next = wordStatistics(ast.word,'',undefined,false,updated);
       if (next.characters !== statistics.characters || next.words !== statistics.words)
-        return fieldResults(ast, {...options, now:now.toISOString()}, next);
+        return fieldResults(ast, {...options, now:now.toISOString()}, next, answer);
     }
   }
   return { writes, unresolved, problems, ...(mailMerge ? { skipped: mailMerge.skipped } : {}) };

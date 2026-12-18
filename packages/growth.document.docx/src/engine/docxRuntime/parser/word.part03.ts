@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { bindingChecksumNamespace } from '../wordBindingChecksum.js';
 import { officeChild, wordControlFeatures } from './wordOfficeFeatures.js';
 import { commentDurableId as normalizeCommentDurableId } from '../wordDurableId.js';
 import { wordControlBinding } from '../wordControlBinding.js';
@@ -12,7 +13,7 @@ import { readWordFieldDirective } from '../wordFieldDirectives.js';
 import { readWordReferenceEntry } from '../wordReferenceEntries.js';
 import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { scanWordParagraphFields, wordCachedFieldText, wordFieldText, wordFieldValue } from '../wordFieldNodes.js';
-import { hyperlinkFieldTarget } from '../wordFieldSyntax.js';
+import { hyperlinkFieldMetadata } from '../wordFieldSyntax.js';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
 import { parseWordDocumentSettings, parseWordFontTable, parseWordNoteNumbering, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';
 import { parseWordExtensions } from './wordExtension.js';
@@ -384,6 +385,7 @@ function parseComments(pkg, relationships, context, story) {
         const blocks = parseWordBlocks(comment.children, partRelationships, context, undefined, part);
         return {
             id,
+            partPath: part,
             author: wordAttribute(comment, 'author') ?? '',
             ...optional('initials', wordAttribute(comment, 'initials')),
             ...optional('date', wordAttribute(comment, 'date')),
@@ -703,6 +705,7 @@ function registerContentControl(element, context, sourcePartPath, location, leve
     const contentControlId = occurrence === 1 ? baseContentControlId : `${baseContentControlId}:${occurrence}`;
     const rawBinding = binding ? {
         ...optional('storeItemId', wordAttribute(binding, 'storeItemID')),
+        ...optional('storeItemChecksum', getOoxmlAttribute(binding,bindingChecksumNamespace,'storeItemChecksum')),
         ...optional('xpath', wordAttribute(binding, 'xpath')),
         ...optional('prefixMappings', wordAttribute(binding, 'prefixMappings')),
     } : undefined;
@@ -845,33 +848,7 @@ function onOffAnyAttribute(element, localName) {
 
 function registerBookmarks(paragraph, paragraphId, context) {
     const offsets = bookmarkOffsetsInParagraph(paragraph);
-    for (const start of descendantsByLocalName(paragraph, 'bookmarkStart')) {
-        if (!wordNamespaces.has(start.name.namespaceUri))
-            continue;
-        const id = wordAttribute(start, 'id');
-        const name = wordAttribute(start, 'name');
-        if (!id || !name)
-            continue;
-        const bookmark = {
-            id,
-            name,
-            startParagraphId: paragraphId,
-            startOffset: offsets.get(start) ?? 0,
-        };
-        context.bookmarks.push(bookmark);
-        context.openBookmarks.set(id, bookmark);
-    }
-    for (const end of descendantsByLocalName(paragraph, 'bookmarkEnd')) {
-        if (!wordNamespaces.has(end.name.namespaceUri))
-            continue;
-        const id = wordAttribute(end, 'id');
-        const bookmark = id ? context.openBookmarks.get(id) : undefined;
-        if (!bookmark)
-            continue;
-        bookmark.endParagraphId = paragraphId;
-        bookmark.endOffset = offsets.get(end) ?? 0;
-        context.openBookmarks.delete(id);
-    }
+    if (offsets.size) (context.paragraphBookmarks ??= new WeakMap()).set(paragraph,offsets);
 }
 
 function bookmarkOffsetsInParagraph(paragraph, markerNames = ['bookmarkStart', 'bookmarkEnd']) {
@@ -999,7 +976,7 @@ function registerFields(paragraph, paragraphId, context, sourcePartPath) {
             ...(interactive ? { interactive } : {}),
             ...optional('mergeField', containsFields ? undefined : wordMergeField(instruction)),
             ...(linked ? { linked, cache:readFieldStamp(anchor) } : {}),
-            ...optional('href', hyperlinkFieldTarget(instruction)),
+            ...hyperlinkFieldMetadata(instruction),
             ...(onOffAttribute(anchor, 'fldLock') ? { locked: true } : {}),
             ...(onOffAttribute(anchor, 'dirty') ? { dirty: true } : {}),
         };
@@ -1032,7 +1009,11 @@ function parseLegacyFieldForm(data, instruction) {
     const value = element => wordAttribute(element, 'val');
     const name = value(directWordChild(data, 'name'));
     const enabled = directWordChild(data, 'enabled');
-    const common = { ...optional('name', name), ...optional('enabled', enabled && wordToggleEnabled(enabled)) };
+    const onExit = directWordChild(data, 'calcOnExit');
+    const common = { ...optional('name', name), ...optional('enabled', enabled && wordToggleEnabled(enabled)),
+        ...optional('calcOnExit', onExit && wordToggleEnabled(onExit)),
+        ...optional('entryMacro',value(directWordChild(data,'entryMacro'))),
+        ...optional('exitMacro',value(directWordChild(data,'exitMacro'))) };
     const textInput = directWordChild(data, 'textInput');
     const checkBox = directWordChild(data, 'checkBox');
     const dropdown = directWordChild(data, 'ddList');

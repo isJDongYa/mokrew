@@ -1,3 +1,4 @@
+import { wordTableSubmenu } from './word-table-menu.js';
 import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { changes, flag, openWordSettings, opt } from './word-settings.js';
 import { wordColorPicker, wordShadingColor } from './word-color-picker.js';
@@ -435,7 +436,7 @@ export function wordTableMergeTarget(target: WordSelection) {
   if (grid[bottom + 1]?.some(item => item.cell.verticalMerge === 'continue' && tail.some(prior =>
     prior.start === item.start && prior.end === item.end && ['continue', 'restart'].includes(String(prior.cell.verticalMerge))))) return;
   const primary = head[0]?.cell.id;
-  if (typeof primary === 'string') return { primary, top, bottom, cells:rows.flat().map(item=>item.cell).filter(cell=>cell.verticalMerge!=='continue'), command: { kind: 'word.mergeTableCells', tableId, ...range, cellIds:rows.flat().map(item=>item.cell.id) } };
+  if (typeof primary === 'string') return { primary, top, bottom, cells:rows.flat().map(item=>item.cell).filter(cell=>cell.verticalMerge!=='continue'), command: { kind: 'word.mergeTableCells', tableId, startCellId:range.startCellId, endCellId:range.endCellId, cellIds:rows.flat().map(item=>item.cell.id) } };
 }
 
 export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelection, word: Fields,
@@ -520,8 +521,10 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
   }
   const showShift=(anchor:HTMLElement,initial='insertRight')=>showTableShift(tools,target,anchor,initial);
   const shifts=tools.action(['插删单元格','Insert or delete cells'],'table',anchor=>showShift(anchor),{disabled:!layout || !cellId || !!range});
-  const reshape = (action:string) => !layout || !cellId || ragged || range && range.startCellId !== range.endCellId ? undefined : tableCommand('reshapeTable',{action,cellId});
   const multiCell = range && range.startCellId !== range.endCellId;
+  const wholeTable = !ragged && region && region.cells.length === rows.reduce((n,row)=>n+records(row.cells).length,0);
+  const reshape = (action:string) => !layout || !cellId || multiCell && !(action==='transpose' && wholeTable)
+    ? undefined : tableCommand('reshapeTable',{action,cellId});
   const invalidRange = multiCell && !cells.length;
   const explain = (control: HTMLButtonElement, caption: Caption) => {
     if (control.disabled) {
@@ -532,9 +535,15 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
     }
     return control;
   };
-  const structures = cellStructureActions(target).map(([caption, glyph, command]) =>
-    explain(tools.command(caption,glyph,layout && !invalidRange ? command : undefined),
-      ['请保留至少一行一列，删除列需选中未合并的列','Keep at least one row and column. Select unmerged columns to delete.']));
+  const structures = cellStructureActions(target).map(([caption, glyph, command]) => {
+    // A single spanning cell represents as many tracks as its grid span.
+    // Keep the reference and offset fixed so the entire band is inserted
+    // outside that cell in one edit. The count picker has its own size.
+    const copies = !multiCell && command?.kind === 'word.insertTableColumn' ? numeric(target.cell?.colSpan) : 1;
+    const change = copies > 1 ? copies <= 63 ? changes(Array.from({length:copies},()=>({...command}))) : undefined : command;
+    return explain(tools.command(caption,glyph,layout && !invalidRange ? change : undefined),
+      ['请保留至少一行一列，删除列需选中未合并的列','Keep at least one row and column. Select unmerged columns to delete.']);
+  });
   const index = rows.findIndex(row=>row.id === rowId);
   const selectedRows = region ? rows.slice(region.top,region.bottom+1) : !multiCell && target.row ? [target.row] : [];
   const rowProperty = (property:'repeatHeader'|'cantSplit',value:boolean) => {
@@ -561,10 +570,17 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
     splitAcrossRow ? ['拆分位置穿过纵向合并单元格，请选择其他行','Select a row outside a vertical merge']
     : ['在首行以下选择单个单元格','Select a single cell below the first row']);
   const irregular: Caption = ['合并或不规则表格需先拆开合并格并补齐网格','Unmerge cells and complete the table grid first'];
+  const cut = numeric(target.cell?.gridColumnIndex);
+  const columnBoundary = !splitAcrossRow && rows.every(row=>{
+    const cells=records(row.cells);
+    return !numeric(row.gridBefore) && !numeric(row.gridAfter) &&
+      cells.some(cell=>numeric(cell.gridColumnIndex)===cut);
+  });
   const splitColumn = explain(tools.command(['按列拆表','Split at column'],'table-columns-split',
-    numeric(target.cell?.gridColumnIndex)>0 ? reshape('splitColumn'):undefined),
-    ragged ? irregular : ['请选择第二列及以后的单个单元格','Select a single cell after the first column']);
-  const transform = rows.length<=63 ? reshape('transpose') : undefined;
+    cut>0 && columnBoundary ? reshape('splitColumn'):undefined),
+    !columnBoundary ? ['请在每行都有分界的列上拆分，并避开纵向合并续行','Choose a boundary present in all rows outside a vertical merge continuation']
+      : ['请选择第二列及以后的单个单元格','Select a single cell after the first column']);
+  const transform = !ragged && rows.length<=63 ? reshape('transpose') : undefined;
   const transpose = explain(tools.action(['行列互换','Transpose table'],'arrow-left-right',anchor=>{
     if (!transform) return;
     const source=rows.map(row=>records(row.cells));
@@ -589,7 +605,7 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
       frame.append(grid);
     });
   },{disabled:!transform}),
-    ragged ? irregular : ['请选择不超过 63 行的表格中的单个单元格','Select a single cell in a table of up to 63 rows']);
+    ragged ? irregular : ['请选择不超过 63 行的整表或其中一个单元格','Select a table of up to 63 rows or a single cell in it']);
   const splitWidth = Math.max(1,numeric(target.cell?.colSpan));
   let splitHeight = 1;
   if (target.cell?.verticalMerge === 'restart' && index>=0) {
@@ -615,15 +631,16 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
   return { ...tools.tab('table', ['表格工具', 'Table tools'],
     tools.group(['行和列', 'Rows and columns'], tools.rows(structures.slice(0, 3), structures.slice(3)),
       tools.rows([tableInsertMenu(tools,target,!layout||!!invalidRange,anchor=>showShift(anchor))],[
-        tools.menu(['删除','Delete rows or columns'],'trash-2',layout && !invalidRange ? [
-          {label:tools.label(['单元格…','Cells…']),disabled:!!range,run:()=>showShift(shifts,'deleteLeft')},
-          ...cellStructureActions(target).flatMap(([label,glyph,command],i)=>i===2||i===5?[tools.item(label,command,glyph)]:[]),
-          tools.item(['表格','Table'],rowId && cellId ? {kind:'word.deleteTable',tableId,rowId,cellId} : undefined,'trash-2'),
+        wordTableSubmenu(tools,['删除','Delete rows or columns'],'trash-2',layout && !invalidRange ? [
+          ['shift',{label:tools.label(['单元格…','Cells…']),disabled:!!range,run:()=>showShift(shifts,'deleteLeft')}],
+          ...cellStructureActions(target).flatMap(([label,glyph,command],i)=>i===2||i===5?
+            [[i===2?'row':'column',tools.item(label,command,glyph)] as const]:[]),
+          ['table',tools.item(['表格','Table'],rowId && cellId ? {kind:'word.deleteTable',tableId,rowId,cellId} : undefined,'trash-2')],
         ]:[]),
       ]),
-      tools.menu(['选择','Select table parts'],'mouse-pointer-2',selectPart ? ([
+      wordTableSubmenu(tools,['选择','Select table parts'],'mouse-pointer-2',selectPart ? ([
         ['cell',['单元格','Cell']],['column',['列','Column']],['row',['行','Row']],['table',['表格','Table']],
-      ] as const).map(([scope,caption])=>({ label:tools.label(caption),run:()=>selectPart(scope) })) : [])),
+      ] as const).map(([scope,caption])=>[scope,{ label:tools.label(caption),run:()=>selectPart(scope) }] as const) : [])),
     tools.group(['表格属性','Table properties'],tableSizeControls(tools,target,layout,cells),
       tools.action(['表格属性','Table properties'],'table-properties',anchor=>tableProperties(tools,target,anchor,target.cellRange ? undefined : holdTarget?.()),{disabled:!layout||!rowId||!cellId})),
     tools.group(['表格布局', 'Table layout'],merge,splitButton,repeat),
@@ -640,13 +657,13 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
     tools.group(['尺寸和分页', 'Size and pagination'], tools.rows([
       splitRow,
       breakRows,
-      tools.menu(['自动调整', 'AutoFit'], 'move-horizontal', layout ? [
-        { ...tools.item(['根据内容调整', 'AutoFit contents'], tableCommand('autoFitTable', { mode: 'contents' })),
-          checked: !fixed && preferred.type === 'auto', shortcut: tools.label(['重新计算列宽','Recalculate widths']) },
-        { ...tools.item(['根据窗口调整', 'AutoFit window'], tableCommand('autoFitTable', { mode: 'window', measuredColumns })),
-          checked: fitWindow, shortcut: tools.label(['保留列宽比例','Keep proportions']) },
-        { ...tools.item(['固定列宽', 'Fixed column widths'], measuredColumns?.length
-          ? tableCommand('autoFitTable', { mode: 'fixed', measuredColumns }) : undefined), checked: fixed },
+      wordTableSubmenu(tools,['自动调整', 'AutoFit'], 'move-horizontal', layout ? [
+        ['contents',{ ...tools.item(['根据内容调整', 'AutoFit contents'], tableCommand('autoFitTable', { mode: 'contents' })),
+          checked: !fixed && preferred.type === 'auto', shortcut: tools.label(['重新计算列宽','Recalculate widths']) }],
+        ['window',{ ...tools.item(['根据窗口调整', 'AutoFit window'], tableCommand('autoFitTable', { mode: 'window', measuredColumns })),
+          checked: fitWindow, shortcut: tools.label(['保留列宽比例','Keep proportions']) }],
+        ['fixed',{ ...tools.item(['固定列宽', 'Fixed column widths'], measuredColumns?.length
+          ? tableCommand('autoFitTable', { mode: 'fixed', measuredColumns }) : undefined), checked: fixed }],
       ] : []),
     ], [
       tools.command(['平均分布行', 'Distribute rows'], 'align-vertical-space-around', layout && region && firstRow && lastRow && firstRow !== lastRow

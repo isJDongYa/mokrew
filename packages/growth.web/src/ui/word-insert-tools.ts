@@ -1,3 +1,6 @@
+import { wordResultSwitch } from '@mokrew/document/docx/table-formula';
+import { wordPageFieldText } from './word/render/word-field-pagination.js';
+import { wordMenuBranch } from './word-native-menu.js';
 import type {OfficeTools,OfficeOption} from './office-ribbon.js';
 import {openWordSettings,flag} from './word-settings.js';
 import {button,element} from './dom.js';
@@ -46,11 +49,13 @@ export function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:
     };
     const codeFor=(name:string)=>name==='TIME'?'TIME \\@ "HH:mm:ss"':name==='DATE'?'DATE \\@ "yyyy-MM-dd"':name==='CUSTOM'?'':name;
     const preview=(instruction:string)=>{
+      const name=instruction.trim().split(/\s+/u,1)[0]?.toUpperCase();
+      if(name&&byGroup.pages!.includes(name)){
+        const value=name==='PAGE'?position?.label:name==='NUMPAGES'?pagination?.count:
+          name==='SECTION'?position?.section:position?.sectionPages;
+        return value===undefined?'':wordPageFieldText(instruction,String(value));
+      }
       switch(instruction.trim().toUpperCase()){
-        case 'PAGE':return position?.label??'';
-        case 'NUMPAGES':return String(pagination?.count??'');
-        case 'SECTION':return String(position?.section??'');
-        case 'SECTIONPAGES':return String(position?.sectionPages??'');
         case 'DATE':case 'DATE \\@ "YYYY-MM-DD"':return wordDate('yyyy-MM-dd',clock);
         case 'TIME':case 'TIME \\@ "HH:MM:SS"':return wordDate('HH:mm:ss',clock);
         default:return '';
@@ -58,7 +63,7 @@ export function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:
     };
     const selection=(name:string)=>{
       const instruction=codeFor(name);
-      return {fieldName:name,instruction,result:preview(instruction)};
+      return {fieldName:name,numberFormat:'',instruction,result:preview(instruction)};
     };
     openWordSettings(tools,anchor,['域','Field'],[{name:['插入域','Insert field'],fields:[
       {key:'category',title:['类别','Category'],value:'dates',options:[
@@ -66,6 +71,13 @@ export function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:
         link:v=>selection(byGroup[v.category!]![0]!)},
       {key:'fieldName',title:['域名','Field name'],value:'DATE',choices:v=>literals(byGroup[v.category!]!),
         link:v=>selection(v.fieldName!)},
+      {key:'numberFormat',title:['数字格式','Number format'],value:'',visible:v=>v.category==='pages',
+        options:[['',['随文档','Document default']],['Arabic',['1, 2, 3','1, 2, 3']],['ROMAN',['I, II, III','I, II, III']],
+          ['roman',['i, ii, iii','i, ii, iii']],['ALPHABETIC',['A, B, C','A, B, C']],['alphabetic',['a, b, c','a, b, c']]],
+        link:v=>{
+          const instruction=v.fieldName!+(v.numberFormat?' \\* '+v.numberFormat:'');
+          return {instruction,result:preview(instruction)};
+        }},
       {key:'instruction',title:['域指令','Field instruction'],value:codeFor('DATE'),required:true,
         link:v=>({result:preview(v.instruction!)})},
       {key:'result',title:['显示文字','Displayed text'],value:preview(codeFor('DATE'))},
@@ -78,6 +90,31 @@ export function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:
 export function wordSymbolAndDate(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean) {
   const insert=(text:string)=>({kind:'word.editTextSelection',paragraphId:at.paragraphId,
     startOffset:at.offset,endOffset:at.offset,text,placeCaretAfter:true});
+  const numberDialog=(anchor:HTMLElement)=>{
+    const formats:[string,string,string][]=[
+      ['plain','Arabic','1, 2, 3'],['upperLetter','ALPHABETIC','A, B, C'],['lowerLetter','alphabetic','a, b, c'],
+      ['upperRoman','ROMAN','I, II, III'],['lowerRoman','roman','i, ii, iii'],
+      ['stem','ZODIAC1','甲, 乙, 丙'],['branch','ZODIAC2','子, 丑, 寅'],
+      ['legal','CHINESENUM2','壹, 贰, 叁'],['count','CHINESENUM3','一, 二, 三'],
+      ['currency','CHINESENUM4','壹元整, 贰元整, 叁元整'],['dot','GB1','⒈ ⒉ ⒊'],
+      ['paren','GB2','⑴ ⑵ ⑶'],['circle','GB3','① ② ③'],['ideograph','GB4','㈠ ㈡ ㈢'],
+      ['default','',tools.label(['使用默认编号','Default numbering'])],
+    ];
+    const field=(v:Record<string,string>)=>{
+      const number=Number(v.number),name=formats.find(f=>f[0]===v.kind)?.[1];
+      if(!Number.isSafeInteger(number)||!v.number||number<1||name===undefined)return;
+      const result=name?wordResultSwitch(String(number),name):String(number);
+      if(!result)return;
+      const instruction='= '+number+(name?' \\* '+name:'')+' \\* MERGEFORMAT';
+      return {...at,kind:'word.insertField',representation:'complex',instruction,result};
+    };
+    openWordSettings(tools,anchor,['插入编号','Insert number'],[{name:['编号','Numbering'],fields:[
+      {key:'number',title:['数字','Number'],value:'',type:'number',min:1,step:1,required:true},
+      {key:'kind',title:['编号形式','Number format'],value:'plain',options:formats.map(([id,,label])=>[id,[label,label]])},
+    ],submitDisabled:v=>!field(v)}],field,(node,v)=>{
+      node.textContent=field(v)?.result??(v.number?tools.label(['该格式不支持此数字。','This number is outside the format range.']):'');
+    });
+  };
   const details=(anchor:HTMLElement)=>{
     const choice=(v:Record<string,string>)=>v.recent?recent[Number(v.recent)]!:{font:v.font!.trim(),text:v.text||v.common!};
     openWordSettings(tools,anchor,['特殊符号','Symbol'],[{name:['符号','Symbols'],fields:[
@@ -140,16 +177,7 @@ export function wordSymbolAndDate(tools:OfficeTools,at:{paragraphId:string;offse
     more.append(tools.label(['其他符号…','More symbols…']));
     const numbering=button(tools.label(['编号','Numbering']),()=>{
       tools.app.popups.close();
-      const format=(v:Record<string,string>)=>{
-        const n=Number(v.number);
-        if(!Number.isInteger(n)||n<1||n>20)return '';
-        return v.kind==='plain'?String(n):String.fromCodePoint((v.kind==='paren'?0x2474:0x2460)+n-1);
-      };
-      openWordSettings(tools,anchor,['编号','Numbering'],[{name:['编号','Numbering'],fields:[
-        {key:'number',title:['编号','Number'],value:'1',type:'number',min:1,max:20,step:1,required:true},
-        {key:'kind',title:['编号形式','Number format'],value:'circle',options:[
-          ['circle',['① ② ③','① ② ③']],['paren',['⑴ ⑵ ⑶','⑴ ⑵ ⑶']],['plain',['1 2 3','1 2 3']]]},
-      ],submitDisabled:v=>!format(v)}],v=>insert(format(v)),(node,v)=>{node.textContent=format(v)});
+      numberDialog(anchor);
     },'list-ordered');
     numbering.append(tools.label(['编号','Numbering']));
     panel.append(more,numbering);
@@ -157,6 +185,10 @@ export function wordSymbolAndDate(tools:OfficeTools,at:{paragraphId:string;offse
     panel.querySelector('button')?.focus({preventScroll:true});
   },{disabled});
   gallery.setAttribute('aria-haspopup','dialog');
+  wordMenuBranch(gallery,(section,activate)=>[
+    {section,group:tools.label(['符号与域','Symbols and fields']),label:tools.label(['符号','Symbols']),run:()=>activate(gallery)},
+    {section,label:tools.label(['编号','Numbering']),run:()=>numberDialog(gallery)},
+  ]);
   const dates=tools.action(['日期和时间','Date and time'],'calendar',anchor=>{
     const now=new Date();
     const formats=(values:string[])=>values.map((m):OfficeOption=>[m,[wordDate(m,now),wordDate(m,now)]]);

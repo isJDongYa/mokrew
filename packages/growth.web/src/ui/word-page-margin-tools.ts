@@ -1,3 +1,4 @@
+import { wordMenuBranch } from './word-native-menu.js';
 import { numeric, object, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
 
@@ -66,14 +67,20 @@ export function wordLineNumberTools(tools: OfficeTools, sectionId: string, layou
         restart: data.restart },
     }) : undefined);
   const {suppressSelected,blanksSuppressed,selected,blanks}=exceptions;
-  return [
-    tools.menu(['行号', 'Line numbers'], 'list-ordered', writable ? [
+  const settingsItem={label:tools.label(['行编号选项…','Line numbering options…']),run:()=>options.click()};
+  const entries=[
       {...tools.item(['无行号', 'No line numbers'], command()),checked:!active},
       ...restarts.map(([restart, caption]) => ({...tools.item(caption, command(restart)),checked:active===restart})),
       {...tools.item(['禁止用于当前段落','Suppress for selected paragraphs'], selected),checkbox:true,checked:suppressSelected},
       {...tools.item(['空行不显示行号','Skip blank lines'], blanks),checkbox:true,checked:blanksSuppressed},
-      {label:tools.label(['行编号选项…','Line numbering options…']),run:()=>options.click()},
-    ] : []),
+      settingsItem,
+  ];
+  const menu=tools.menu(['行号','Line numbers'],'list-ordered',writable?entries:[]);
+  return [
+    wordMenuBranch(menu,(_section,activate)=>[entries[0]!,entries[3]!,entries[1]!,entries[2]!,...entries.slice(4)].map((item,index)=>({
+      ...item,run:item===settingsItem?()=>activate(options):item.run,
+      section:tools.label(['视图','View']),group:tools.label(['行号','Line numbers']),separated:index===4||index===6,
+    }))),
     options,
     tools.command(['当前段落取消行号','Suppress line numbers'], 'list-minus',selected,{pressed:suppressSelected}),
     tools.command(['空行取消行号','Skip blank lines'],'list-minus',blanks,{pressed:blanksSuppressed}),

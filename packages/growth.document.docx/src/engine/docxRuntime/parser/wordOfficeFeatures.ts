@@ -1,4 +1,5 @@
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
+import { controlWebExtension } from '../wordControlLinks.js';
 import { wordBoolean, wordDecimal } from './wordSchemaValues.js';
 
 const w14 = OOXML_NAMESPACE.word2010, w15 = OOXML_NAMESPACE.word2012;
@@ -12,6 +13,15 @@ const defined = (entries: Record<string, unknown>) => Object.fromEntries(Object.
 
 // Children typed by a WML complex type use WML attributes, even though the
 // extension element itself belongs to another namespace.
+const formatLock = 'http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock';
+export function controlFormattingPermission(properties: Node) {
+    if (!properties) return;
+    const namespace = properties.name.namespaceUri;
+    const lock = officeChild(properties,namespace,'lock');
+    if (!['contentLocked','sdtContentLocked'].includes(val(lock,namespace))) return;
+    return wordBoolean(getOoxmlAttribute(lock,formatLock,'formattingAllowed'),namespace);
+}
+
 export function wordControlFeatures(properties: Node, checkbox: Node) {
     if (!properties) return {};
     const appearance = val(officeChild(properties, w15, 'appearance'), w15);
@@ -24,6 +34,8 @@ export function wordControlFeatures(properties: Node, checkbox: Node) {
         controlColor: val(officeChild(properties, w15, 'color'), properties.name.namespaceUri),
         checkedState: symbol('checkedState'),
         uncheckedState: symbol('uncheckedState'),
+        webExtension: controlWebExtension(properties),
+        formattingAllowed: controlFormattingPermission(properties),
         entityPicker: officeChild(properties, w14, 'entityPicker') ? true : undefined,
     });
 }
