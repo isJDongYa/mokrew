@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { compatibilityProtocol, reviewStages } from '@mokrew/contracts/document-engine';
-import type { CompatibilityReport, CopyConfirmation, DocumentFields, DocumentTarget, Format,
+import type { CompatibilityReport, CopyConfirmation, DocumentReadAccess, DocumentFields, DocumentTarget, Format,
   ReviewFindings, ReviewOrigin, ReviewRequest, ReviewStage, TargetDecision } from '@mokrew/contracts/document-engine';
 import type { NativeSession } from './native.js';
 
 export type ReviewContext = Readonly<{
   stage: ReviewStage; target?: Readonly<DocumentTarget>; object?: string; viewId?: string;
-  origin: ReviewOrigin;
+  origin: ReviewOrigin; access?: DocumentReadAccess;
   decisions: readonly TargetDecision[]; signal?: AbortSignal;
 }>;
 export type ReviewResult = ReviewFindings & {
@@ -118,6 +118,8 @@ export class CompatibilitySession {
       policy: ((target: Readonly<DocumentTarget>)=>readonly TargetDecision[]) | undefined,
       request: DocumentFields, signal?: AbortSignal): Promise<CompatibilityReport> {
     const query = reviewRequest(request.review);
+    const access=request.access as DocumentReadAccess | undefined;
+    if (access && (query.stage==='copy' || request.destination!==undefined)) fail('局部读取不允许写出副本');
     const owner = fields(request.origin);
     if (typeof owner.revision!=='number' || !Number.isSafeInteger(owner.revision) || owner.revision<0 ||
         owner.source!=='active' && owner.source!=='saved') fail('无效的检查来源');
@@ -134,14 +136,14 @@ export class CompatibilitySession {
     for (const target of query.targets?.length ? query.targets : [undefined]) {
       signal?.throwIfAborted();
       const defaults=resolveDecisions(target && policy ? policy(target) : []);
-      const context=Object.freeze({stage,target,object,viewId,origin,decisions:defaults.decisions,signal});
+      const context=Object.freeze({stage,target,object,viewId,origin,access,decisions:defaults.decisions,signal});
       const result: ReviewResult=adapter ? await adapter.review(native,context) : {
         local:'unknown',recipient:'unknown',environment:'unverified',checked:[],unchecked:['object-review'],issues:[],
       };
       signal?.throwIfAborted();
       if (epoch!==this.epoch || adapter && adapter.version!==rulesVersion) stale();
       const resolved=result.decisions ? resolveDecisions(result.decisions) : defaults;
-      const unchecked=labels(result.unchecked);
+      const unchecked=labels(access ? [...new Set([...result.unchecked,'restricted-scope'])] : result.unchecked);
       const checked=labels(result.checked);
       if (!['allowed','blocked','unknown'].includes(result.local) ||
           !['unknown','supported','risk'].includes(result.recipient) || !Array.isArray(result.issues) || result.issues.length>4096)
@@ -160,7 +162,7 @@ export class CompatibilitySession {
         ? 'unknown' : result.recipient;
       const environment=field(result.environment,'environment');
       const decisions=resolved.decisions;
-      const key=createHash('sha256').update(JSON.stringify([format,origin,stage,object,viewId,target,rulesVersion,
+      const key=createHash('sha256').update(JSON.stringify([format,origin,stage,object,viewId,target,rulesVersion,access,
         environment,decisions,conflicts])).digest('hex');
       results.push({target,decisions,checked,unchecked,issues,local,recipient,environment,key});
       if (stage==='copy' && destination && !incomplete && local==='allowed' && result.copy) {
