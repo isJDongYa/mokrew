@@ -1,3 +1,8 @@
+import { CompatibilitySession, documentTarget, type CompatibilityAdapter } from './compatibility.js';
+import type { TargetDecision } from '@mokrew/contracts/document-engine';
+import { compatibilityProtocol } from '@mokrew/contracts/document-engine';
+export type { TargetDecision } from '@mokrew/contracts/document-engine';
+export { documentTarget, resolveDecisions, type CompatibilityAdapter, type ReviewContext, type ReviewResult } from './compatibility.js';
 import { createHash } from 'node:crypto';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import type { DocumentTarget, DocumentCompileOptions, DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocument } from '@mokrew/contracts/document-engine';
@@ -31,25 +36,8 @@ export type NativeSession = {
   close(): void;
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession; deferredRedo?: number }
-export type TargetDecision = Readonly<{
-  rule: string; behavior: string; basis: 'standard' | 'document' | 'observed' | 'local'; evidence?: string;
-}>;
-
-export function documentTarget(input: unknown): Readonly<DocumentTarget> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('缺少文档目标');
-  const fields = input as DocumentFields;
-  const text = (key: string) => {
-    const value = fields[key];
-    if (typeof value !== 'string' || !value.trim() || value.length > 512) throw new TypeError('文档目标参数无效 ' + key);
-    return value.trim();
-  };
-  const purpose = fields.purpose;
-  if (purpose !== 'print' && purpose !== 'display' && purpose !== 'compatible-copy') throw new TypeError('文档目标用途无效');
-  return Object.freeze({ product: text('product'), version: text('version'), platform: text('platform'),
-    language: text('language'), fonts: text('fonts'), purpose });
-}
-
 export type FormatDriver = {
+  compatibility?: CompatibilityAdapter;
   device?: DocumentDevice;
   policy?(target: Readonly<DocumentTarget>): readonly TargetDecision[];
   open(source: OpenDocument, signal?: AbortSignal): Promise<NativeSession | undefined>;
@@ -63,6 +51,7 @@ export const resourceUrl = (_path: string, id: string): string => 'echo-resource
 export class NativeFormat implements DocumentEngine {
   // A concurrent export must never acknowledge a different output.
   private readonly receipts = new WeakMap<Uint8Array, {id:string, revision:unknown}>();
+  private readonly reviews = new WeakMap<LiveDocument,CompatibilitySession>();
   private readonly opened = new Map<string, Promise<LiveDocument>>();
 
   constructor(readonly format: Format, private readonly driver: FormatDriver) {}
@@ -143,6 +132,7 @@ export class NativeFormat implements DocumentEngine {
   apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown {
     const native = this.requireNative(id);
     native.assertEditable?.();
+    this.reviews.get(this.get(id))?.invalidate();
     const result = this.format === 'docx' ? native.apply(command, context) : this.format==='pdf' && native.applyDerived ? native.applyDerived(command) : native.apply(command);
     if (this.format==='xlsx' && result && typeof result==='object' && 'changed' in result && result.changed)
       delete this.get(id).deferredRedo;
@@ -158,11 +148,13 @@ export class NativeFormat implements DocumentEngine {
   undo(id: string): boolean {
     const native = this.requireNative(id);
     native.assertEditable?.();
+    this.reviews.get(this.get(id))?.invalidate();
     return native.undo();
   }
   redo(id: string): boolean {
     const native = this.requireNative(id);
     native.assertEditable?.();
+    this.reviews.get(this.get(id))?.invalidate();
     if (native.redo()) return true;
     const current=this.get(id);
     const index=current.deferredRedo;
@@ -185,6 +177,18 @@ export class NativeFormat implements DocumentEngine {
     signal?.throwIfAborted();
     const value = this.get(id);
     const verify = value.native?.projectionGuard?.(request);
+    if (request.view === 'document-compatibility') {
+      if (request.protocol !== compatibilityProtocol || !value.native || this.format === 'pdf')
+        throw Object.assign(new Error('当前文档不支持此版本的兼容检查'),{code:'DOCUMENT_REVIEW_UNAVAILABLE'});
+      let session = this.reviews.get(value);
+      if (!session) this.reviews.set(value, session = new CompatibilitySession());
+      const result = await session.review(this.format, value.native, this.driver.compatibility,
+        this.driver.policy, request, signal);
+      signal?.throwIfAborted();
+      if (this.get(id)!==value) throw new Error('文档已重新打开，请重新检查');
+      verify?.(result);
+      return result;
+    }
     if (request.view === 'document-policy') {
       const target = documentTarget(request.target);
       const decisions = this.driver.policy?.(target) ?? [];
@@ -209,7 +213,16 @@ export class NativeFormat implements DocumentEngine {
   private readonly publications = new WeakMap<LiveDocument, { saveId: string; digest: string; receipt?: unknown }>();
   async serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const live = this.get(id);
+    options?.signal?.throwIfAborted();
+    if (options?.copy) {
+      const session=this.reviews.get(live);
+      if (!session || options.saveId!==undefined || options.password!==undefined || live.source.isolatedRead)
+        throw Object.assign(new Error('副本确认无效，请重新检查'),{code:'DOCUMENT_STALE_REVIEW'});
+      return session.compile(options.copy,this.driver.compatibility,options.signal);
+    }
+    if (options?.saveId && live.native) this.driver.compatibility?.checkSave?.(live.native);
     const output = await this.compile(id, unchanged, options);
+    options?.signal?.throwIfAborted();
     if (this.get(id) !== live) throw new Error('文档已重新打开，请重新编译');
     if (options?.saveId) {
       const digest = createHash('sha256').update(output).digest('hex');
@@ -254,11 +267,13 @@ export class NativeFormat implements DocumentEngine {
     }
     const prior = supplied && this.receipts.get(supplied);
     live.native?.acceptSaved(this.format === 'pdf' && typeof legacy === 'number' ? legacy : saveId !== undefined ? publication?.receipt : prior?.id === id ? prior.revision : undefined);
+    this.reviews.get(live)?.invalidate();
     this.publications.delete(live);
     if (supplied) this.receipts.delete(supplied);
   }
   close(id: string): void {
     const value = this.live.get(id);
+    if (value) this.reviews.get(value)?.invalidate();
     this.live.delete(id);
     this.opened.delete(id);
     value?.native?.close();

@@ -177,6 +177,10 @@ export const documentContracts = {
     properties: {
       id: text, path: text, page: { type: 'integer' }, word: wordReadSelectorSchema, pdf: pdfReadSelectorSchema,
       pptx: pptxReadSelectorSchema, xlsx: xlsxAgentSelectorSchema,
+      review: { type:'object', required:['stage'], additionalProperties:false, properties:{
+        stage:{type:'string',enum:['inspect','display','calculate','print','save','copy']},
+        targets:{type:'array'},object:text,viewId:text,
+      } },
     },
     required: [],
   },

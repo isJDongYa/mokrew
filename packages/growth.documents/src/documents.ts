@@ -1,3 +1,4 @@
+import { DocumentCopies, reviewDocument } from './compatibility.js';
 import { type Binding, DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
 import { docxSelection, docxRevisionConflict, type DocxSelection } from './docx-history.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
@@ -995,8 +996,57 @@ export class Documents {
     return {...command,...result};
   }
 
+  private readonly compatibilityCopies = new DocumentCopies();
+
+  private async review(id: string, request: Fields, signal?: AbortSignal) {
+    const entry=this.get(id);
+    if (entry.format==='pdf' || request.revision!==undefined && request.revision!==entry.revision)
+      throw new Error('请使用支持兼容检查的当前文档版本');
+    const engine=await this.engine(entry);
+    const check=this.sessions.guard(entry,engine);
+    const origin={source:'active' as const,binding:this.sessions.generation(id)!,revision:entry.revision,version:entry.version};
+    if (request.binding!==undefined && origin.binding!==request.binding) throw new Error('文档绑定已变更，请重新检查');
+    const destination=request.destination===undefined ? undefined : string(request.destination,'副本路径');
+    if (destination && (entry.path===destination || extname(destination).toLowerCase()!==extname(entry.name).toLowerCase() ||
+        this.files.existsSync(destination))) throw new Error('请选择新的同格式副本路径');
+    check(this.get(id));
+    const content=await reviewDocument(engine,id,origin,request.review,signal,destination);
+    check(this.get(id));
+    if (destination && content.copy) this.compatibilityCopies.register(this.engines.get(id)!,destination,content);
+    return {document:this.view(entry), content};
+  }
+
+  async saveCompatibleCopy(id: string, args: Fields, context: ToolContext, signal: AbortSignal) {
+    return this.sessions.run(id,async()=>{
+      signal.throwIfAborted();
+      const entry=this.get(id);
+      if (entry.format==='pdf' || args.password!==undefined || args.replaceWordTarget!==undefined)
+        throw new Error('不支持此兼容副本请求');
+      const resolve=()=>this.tools.path(context,string(args.path,'副本路径'),{mode:'write',followTargetSymlink:false});
+      const path=resolve();
+      const engine=await this.engine(entry);
+      const check=this.sessions.guard(entry,engine);
+      const verify=()=>{
+        signal.throwIfAborted();
+        check(this.get(id));
+        if (path===entry.path || this.files.existsSync(path) || path!==resolve()) throw new Error('副本目标已变化');
+      };
+      verify();
+      const copy=this.compatibilityCopies.take(this.engines.get(id)!,path,entry.revision,entry.version,args);
+      const bytes=Buffer.from(await engine.serialize(id,false,{copy,signal}));
+      verify();
+      const version=versionOf(bytes);
+      this.files.atomicWriteNew(path,bytes,0o600,staged=>{
+        if (versionOf(this.files.readFileSync(staged))!==version) throw new Error('副本输出校验失败');
+        verify();
+      });
+      return {id,revision:entry.revision,path,version,planId:copy.planId,changes:copy.approved};
+    });
+  }
+
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
+    if (request.view === 'document-compatibility') return this.sessions.snapshot(id,()=>this.review(id,request,signal));
     if (request.view === 'workbook-relocation') throw new Error('请使用工作簿另存命令。');
     if (entry.format==='xlsx' && request.view==='sheet-compatible-copy' && request.export===true) {
       // Admission precedes the first await. Closing the final view must keep
@@ -2625,7 +2675,7 @@ export class Documents {
     const saveId = randomUUID();
     const binding = this.engines.get(id);
     const assertSaveRevision = () => {
-      if (entry.format === 'docx') signal?.throwIfAborted();
+      if (entry.format !== 'pdf') signal?.throwIfAborted();
       const latest = this.get(id);
       if (this.engines.get(id) !== binding || latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
         || this.engines.get(id)?.provider !== engine || this.formatEngine(entry.format) !== engine) {
@@ -2674,7 +2724,7 @@ export class Documents {
     const session = this.engines.get(id)!;
     const publication = this.pdfPublications.get(session);
     const snapshotHistory = entry.format==='pdf' ? this.history(entry).slice(0,entry.cursor) : undefined;
-    const output = unchanged ? undefined : relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, { saveId });
+    const output = unchanged ? undefined : relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, { saveId, ...(entry.format!=='pdf' && {signal}) });
     const bytes = output && Buffer.from(output);
     const latest = this.get(id);
     if (snapshotHistory && (this.engines.get(id)!==session || this.pdfPublications.get(session)!==publication)) {
@@ -3187,6 +3237,25 @@ export class Documents {
     }, true));
     this.tools.register(documentTool('document_read', (args, context) => {
       const { entry, path, view } = target(args, context);
+      if (args.review!==undefined) {
+        if (['pptx','word','xlsx','pdf','page','view'].some(k=>args[k]!==undefined))
+          throw new Error('兼容检查不能与其他 AST 范围混用');
+        return {canRetry:true,execute:()=>withTarget(view,async()=>{
+          const value=entry ? await this.preview(document(args,context).id,
+            {view:'document-compatibility',review:args.review,revision:entry.revision},context.signal)
+            : await this.withSavedDocument(this.documentReadPath(context,path!),context.signal,async({id,...saved},engine)=>{
+              if (saved.format==='pdf') throw new Error('当前格式不支持此兼容检查');
+              const content=await reviewDocument(engine,id,{source:'saved',binding:id,revision:0,version:saved.version},
+                args.review,context.signal);
+              if (this.documentReadPath(context,path!)!==saved.path || versionOf(this.files.readFileSync(saved.path))!==saved.version)
+                throw new Error('磁盘版本已变化，请重新读取');
+              return {document:{...saved,source:'disk'},content};
+            });
+          context.signal.throwIfAborted();
+          if (entry) document(args,context);
+          return {ok:true,text:JSON.stringify(value),value,views:[view]};
+        })};
+      }
       const selector = args.pptx as Fields | undefined;
       const other = selector?.against === undefined ? undefined : target(selector.against as Fields, context);
       if (other && selector?.scope !== 'comparison') throw new Error('仅 comparison 可选择另一份演示文稿。');
@@ -3458,6 +3527,7 @@ export const documentOperations = {
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
+    if (args.copy==='compatible-copy') return owner.saveCompatibleCopy(id,args,owner.context(args,signal),signal);
     if (args.copy === 'pdf-office-conversion' || args.copy === 'pdf-ocr-copy') {
       const path=owner.tools.path(owner.context(args,signal),args.path);
       return owner.savePdfConversion(id,path,args,signal);
