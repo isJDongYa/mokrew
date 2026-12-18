@@ -21,7 +21,7 @@ export type NativeSession = {
   undo(): boolean;
   redo(): boolean;
   serialize(): Uint8Array;
-  serializeForSave?(password?: string): Uint8Array | Promise<Uint8Array>;
+  serializeForSave?(password?: string, signal?: AbortSignal): Uint8Array | Promise<Uint8Array>;
   serializeEncrypted?(options: DocumentFields): Promise<Uint8Array> | Uint8Array;
   readWorkbookPage?(request: DocumentFields): unknown;
   readWorkbookView?(request: DocumentFields): unknown;
@@ -272,7 +272,7 @@ export class NativeFormat implements DocumentEngine {
       return source.bytes;
     }
     const password = options?.password ?? source.password;
-    const serialized = options?.saveId && native.serializeForSave ? native.serializeForSave(password)
+    const serialized = options?.saveId && native.serializeForSave ? native.serializeForSave(password,options.signal)
       : password !== undefined && native.serializeEncrypted ? native.serializeEncrypted({ password }) : native.serialize();
     const bytes = serialized instanceof Uint8Array ? serialized : await serialized;
     const revision = native.outputReceipt?.(bytes);
