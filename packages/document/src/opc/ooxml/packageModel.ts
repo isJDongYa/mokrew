@@ -9,12 +9,12 @@ import { normalizePartPath } from '../projection/pathUtils.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from './xmlAst.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 import { readOoxmlPackageProperties } from './propertyValues.js';
-export function discoverOoxmlDigitalSignatureParts(entries) {
-    const resolvePart = createOoxmlPartLookup(entries);
+export function discoverOoxmlDigitalSignatureParts(entries, { packIri = false } = {}) {
+    const resolvePart = createOoxmlPartLookup(entries, packIri ? packItemKey : opcPartComparisonKey);
     const relationshipSets = [...entries.keys()]
         .filter(isRelationshipPart)
         .sort((left, right) => left === '_rels/.rels' ? -1 : right === '_rels/.rels' ? 1 : left.localeCompare(right))
-        .map((relationshipPart) => parseRelationshipSet(entries, relationshipPart, resolvePart));
+        .map((relationshipPart) => parseRelationshipSet(entries, relationshipPart, resolvePart, undefined, packIri));
     return relatedParts(entries, relationshipSets, ({ type }) => type === 'http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/signature');
 }
 const DEFAULT_PACKAGE_MODEL_LIMITS = Object.freeze({

@@ -1,6 +1,6 @@
 import { readOoxmlArchive, writeOoxmlArchive, writeOoxmlArchiveReusingParts } from '@mokrew/document/opc/opc/package';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
-import { discoverOoxmlDigitalSignatureParts } from '@mokrew/document/opc/ooxml/packageModel';
+import { discoverOoxmlDigitalSignatureParts, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import type { PptxPresentationSnapshot } from '../ast/model.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { writeDeliveryCopy } from './deliveryCopy.js';
@@ -20,17 +20,17 @@ function changedParts(original: Parts, compiled: Parts): readonly string[] {
 }
 
 function assessSignatures(original: Parts, source: Parts, compiled: Parts, ast: Snapshot, changes: readonly string[]) {
-  const previous = discoverOoxmlDigitalSignatureParts(original) as readonly string[];
+  const previous = discoverOoxmlDigitalSignatureParts(original, {packIri:true}) as readonly string[];
   if (!previous.length) return 'unsigned';
   if (!changes.length) return 'unchanged';
-  const remaining = discoverOoxmlDigitalSignatureParts(compiled) as readonly string[];
-  if (!remaining.length && (ast.signatureRemoval || (source !== original && !discoverOoxmlDigitalSignatureParts(source).length))) {
+  const remaining = discoverOoxmlDigitalSignatureParts(compiled, {packIri:true}) as readonly string[];
+  if (!remaining.length && (ast.signatureRemoval || (source !== original && !discoverOoxmlDigitalSignatureParts(source, {packIri:true}).length))) {
     return 'removed';
   }
   if (remaining.length !== previous.length || previous.some(part => !remaining.includes(part) || changes.includes(part))) {
     throw new Error('PPTX compilation would change the original package signatures');
   }
-  const { signatures } = inspectOoxmlDigitalSignatures(compiled);
+  const { signatures } = inspectOoxmlDigitalSignatures(compiled, parseOoxmlPackageModel(compiled, {packIri:true}));
   if (signatures.length !== previous.length || signatures.some(({ status }) => status !== 'integrity-valid')) {
     throw new Error('PPTX compilation cannot preserve integrity across the original signature coverage');
   }

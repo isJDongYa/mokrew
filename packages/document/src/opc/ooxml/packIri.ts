@@ -85,7 +85,8 @@ export function resolveOoxmlInternalRelationshipTarget(sourcePart: string, targe
     }
     const name = parts.join('/');
     if (!name || !target || /\.(?:\/|$)/u.test(name)) throw new Error(`Unsafe OPC relationship target: ${target}`);
-    opcPartComparisonKey(name);
+    try { opcPartComparisonKey(name); }
+    catch (cause) { throw new Error(`Unsafe OPC relationship target: ${target}`, { cause }); }
     return name + (end < 0 ? '' : target.slice(end));
 }
 

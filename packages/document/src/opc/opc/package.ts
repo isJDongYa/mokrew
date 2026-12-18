@@ -340,10 +340,11 @@ function* readArchive(input, limits, onPhysicalEntry, onCompressedPart, stepped,
             if (piece.index !== index || piece.last && index !== pieces.length - 1) {
                 const reason = piece.index < index ? 'duplicate index ' + piece.index
                     : piece.index > index ? 'missing index ' + index : 'misplaced last piece ' + index;
-                throw new Error(`OOXML interleaved sequence for ${name}: ${reason}`);
+                const qualifier = piece.index > index ? ' is incomplete' : '';
+                throw new Error(`OOXML interleaved sequence${qualifier} for ${name}: ${reason}`);
             }
         }
-        if (!pieces.at(-1).last) throw new Error(`OOXML interleaved sequence for ${name}: missing last piece after index ${pieces.length - 1}`);
+        if (!pieces.at(-1).last) throw new Error(`OOXML interleaved sequence is incomplete for ${name}: missing last piece after index ${pieces.length - 1}`);
         const length = pieces.reduce((sum, piece) => sum + piece.bytes.length, 0);
         if (length > budget.maxPartUncompressedBytes) throw new Error(`OOXML interleaved part size limit exceeded for ${name}: ${length}`);
         const complete = new Uint8Array(length);
