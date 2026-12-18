@@ -43,6 +43,55 @@ test('an explicitly approved output is isolated from the live document and the r
     return call('status');
   };
   const first=await edit(before.revision,'expected-first');
+  // Only trusted context can restrict this read. Simulate an older
+  // provider first, then let the adapter expose a bounded AST projection.
+  const grant={id:'scope-1',scopes:['body']};
+  const context={...app.tree.startById('mokrew.documents').context({workspace},new AbortController().signal),
+    documentAccess:grant};
+  const prepare=input=>app.tools.prepare('document_read',input,context);
+  const read=async input=>(await prepare(input)).execute();
+  const projection=driver.projection;
+  const scoped=driver.scopedReads;
+  try {
+    driver.scopedReads=undefined;
+    await assert.rejects(read({id}),/授权范围/);
+    await assert.rejects(read({path}),/授权范围/);
+    await assert.rejects(app.tools.prepare('document_render',{id,page:1},context),/指定范围/);
+    driver.scopedReads=true;
+    const seen=[];
+    driver.projection=(live,request,signal)=>{
+      assert.deepEqual(request.access,grant);
+      assert.ok(Object.isFrozen(request.access.scopes));
+      seen.push(request.snapshotKey);
+      return projection.call(driver,live,request,signal);
+    };
+    const active=await read({id}),disk=await read({path});
+    assert.match(active.text,/expected-first/);
+    assert.doesNotMatch(disk.text,/expected-first/);
+    assert.equal(new Set(seen).size,2);
+    const plan=await prepare({id});
+    grant.scopes.push('comments');
+    await assert.rejects(plan.execute(),/授权范围/);
+    grant.scopes.pop();
+    driver.projection=()=>{throw new Error('Private annotation text')};
+    await assert.rejects(read({path}),err=>/授权范围/.test(err.message)&&!err.message.includes('Private'));
+    driver.compatibility={version:'scope-test',review(_native,request){
+      assert.deepEqual(request.access,grant);
+      return {local:'allowed',recipient:'supported',environment:'test',checked:['body'],unchecked:[],issues:[]};
+    }};
+    for (const side of [{id},{path}]) {
+      const check=await read({...side,review:{stage:'save'}});
+      const report=JSON.parse(check.text).content;
+      assert.deepEqual(report.results[0].unchecked,['restricted-scope']);
+      assert.equal(report.results[0].recipient,'unknown');
+      await assert.rejects(read({...side,review:{stage:'copy'}}),/授权范围/);
+    }
+    assert.deepEqual(await call('status'),first);
+  } finally {
+    driver.projection=projection;
+    driver.scopedReads=scoped;
+    driver.compatibility=prior;
+  }
   const target={product:'test',version:'1',platform:'macos',language:'zh-CN',fonts:'device',purpose:'compatible-copy'};
   const review={stage:'copy',targets:[target]};
   const preview=(revision,dest=destination)=>call('preview',{revision,view:'document-compatibility',review,destination:dest});

@@ -250,6 +250,8 @@ export function documentTool(name: keyof typeof documentContracts, prepare: Tool
     // Local desktop calls have a separate contract. Model calls always pass
     // through full validation before any permission plan or engine operation.
     if (context.callId !== undefined) validateToolInput(args, contract);
+    if (context.documentAccess && name!=='document_read')
+      throw Object.assign(new Error('当前文档授权仅允许读取指定范围的 AST'),{code:'DOCUMENT_SCOPE_DENIED'});
     return prepare(args, context);
   }, readOnly);
 }

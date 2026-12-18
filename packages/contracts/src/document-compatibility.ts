@@ -3,6 +3,10 @@ import type { DocumentTarget } from './document-engine.js';
 // This is an optional extension of project/serialize. No additional mandatory
 // trait operations or cross-format object model are required.
 export const compatibilityProtocol = 'document-compatibility/1';
+// Granted by a trusted host, never by a selector from the model. The format
+// owns the meanings of the scopes. Older providers must fail closed.
+export type DocumentReadAccess = Readonly<{id: string; scopes: readonly string[]}>;
+export const scopedReadProtocol = 'document-scoped-read/1';
 export const reviewStages = ['inspect', 'display', 'print', 'calculate', 'save', 'copy'] as const;
 export type ReviewStage = typeof reviewStages[number];
 export type TargetDecision = Readonly<{

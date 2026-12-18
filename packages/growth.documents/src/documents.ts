@@ -1,4 +1,4 @@
-import { DocumentCopies, reviewDocument } from './compatibility.js';
+import { DocumentCopies, projectDocument, reviewDocument } from './compatibility.js';
 import { type Binding, DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
 import { docxSelection, docxRevisionConflict, type DocxSelection } from './docx-history.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
@@ -3243,6 +3243,56 @@ export class Documents {
     }, true));
     this.tools.register(documentTool('document_read', (args, context) => {
       const { entry, path, view } = target(args, context);
+      if (context.documentAccess) {
+        const grant=context.documentAccess;
+        const access=Object.freeze({id:grant.id,scopes:Object.freeze([...grant.scopes])});
+        const denied=()=>Object.assign(new Error('无法在授权范围内读取此文档内容'),{code:'DOCUMENT_SCOPE_DENIED'});
+        const authorize=()=>{
+          context.signal.throwIfAborted();
+          if (context.documentAccess!==grant || !isDeepStrictEqual(access,grant)) throw denied();
+        };
+        if (args.view!==undefined || args.page!==undefined || args.review!==undefined &&
+            ['pptx','word','xlsx','pdf'].some(k=>args[k]!==undefined)) throw denied();
+        const project=async(engine:DocumentEngine,id:string,format:Format,origin:Parameters<typeof reviewDocument>[2])=>{
+          authorize();
+          const query=astRequest(format,args);
+          if (format==='docx' && args.word===undefined) query.selector=undefined;
+          try {
+            const result=args.review!==undefined
+              ? await reviewDocument(engine,id,origin,args.review,context.signal,undefined,access)
+              : await projectDocument(engine,id,{...query,snapshotKey:JSON.stringify([origin,access])},context.signal,access);
+            authorize();
+            return result;
+          } catch {
+            // Provider exceptions can include source text. Never copy such
+            // diagnostics into an observation outside the allowed projection.
+            context.signal.throwIfAborted();
+            throw denied();
+          }
+        };
+        return {canRetry:true,execute:()=>withTarget(view,async()=>{
+          authorize();
+          const value=entry ? await this.sessions.snapshot(entry.id,async()=>{
+            const current=document(args,context);
+            const engine=await this.engine(current);
+            const verify=this.sessions.guard(entry,engine);
+            verify(current);
+            const binding=this.sessions.generation(entry.id)!;
+            const {id,format,revision,version}=entry;
+            const content=await project(engine,id,format,{source:'active',binding,revision,version});
+            verify(document(args,context));
+            return {document:{id,format,binding,revision,version,source:'session'},content};
+          }) : await this.withSavedDocument(this.documentReadPath(context,path!),context.signal,async(saved,engine)=>{
+            const {id,version,format}=saved;
+            const content=await project(engine,id,format,{source:'saved',binding:id,revision:0,version});
+            if (this.documentReadPath(context,path!)!==saved.path || versionOf(this.files.readFileSync(saved.path))!==version)
+              throw new Error('磁盘版本已变化，请重新读取');
+            return {document:{format,version,source:'disk'},content};
+          });
+          authorize();
+          return {ok:true,text:JSON.stringify(value),value,views:[view]};
+        })};
+      }
       if (args.review!==undefined) {
         if (['pptx','word','xlsx','pdf','page','view'].some(k=>args[k]!==undefined))
           throw new Error('兼容检查不能与其他 AST 范围混用');
