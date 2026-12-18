@@ -192,6 +192,7 @@ test('C-060.7 Storage prefixes do not change function spelling, spaces, string l
   const cases=[
     ['xLookup(1,A1:A2,B1:B2,0)','_xlfn.xLookup(1,A1:A2,B1:B2,0)'],
     ['Filter( A1:A2 , B1:B2 , "" )','_xlfn._xlws.Filter( A1:A2 , B1:B2 , "" )'],
+    ['@A2:A4','_xlfn.SINGLE(A2:A4)'],['@Sheet1!$A$2:A4','_xlfn.SINGLE(Sheet1!$A$2:A4)'],
     ['a1#','_xlfn.ANCHORARRAY(a1)'],['@a1','_xlfn.SINGLE(a1)'],
     ['" _xlfn.FILTER( ) " & "@"','" _xlfn.FILTER( ) " & "@"'],
   ];

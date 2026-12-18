@@ -87,6 +87,8 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
   if (sameSheet && !rowDelta && !columnDelta) return [];
   const before = snapshotXlsxPartState(entries);
   const models: Worksheet[] = [];
+  const movedMerges = new Map<string,string>();
+  const shift = (p:Address) => formatXlsxCellReference({row:p.row+rowDelta,column:p.column+columnDelta});
   const sheets: (typeof workbook.sheets[number])[] = [];
   for (const [id, bounds] of [[sourceSheetId, source], [destinationSheetId, destination]] as const) {
     const entry = workbook.sheets.find((sheet: { id: string }) => sheet.id === id);
@@ -98,15 +100,22 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       cell.formula?.kind === 'dynamicArray' && cell.formula.range && overlaps(bounds, cell.formula.range));
     if (spill) throw new Error('剪切选区不能与动态数组的溢出区域相交。');
     for (const merge of sheet.mergedRanges) {
-      if (overlaps(bounds,parseXlsxCellRangeReference(merge.reference))) {
-        throw new Error('剪切选区不能与合并单元格相交。');
+      const area=parseXlsxCellRangeReference(merge.reference);
+      if (!overlaps(bounds,area)) continue;
+      const contained=source.start.row<=area.start.row && source.start.column<=area.start.column &&
+        source.end.row>=area.end.row && source.end.column>=area.end.column;
+      if (!sameSheet || !contained || axis || command.kind!=='sheet.moveRange') {
+        throw new Error('剪切选区需要完整包含合并区域，并在同一工作表中移动。');
       }
+      if(sheet.protection?.sheet)throw new Error('不能移动受保护工作表中的合并区域。');
+      movedMerges.set(merge.reference,shift(area.start)+':'+shift(area.end));
     }
     // Moving the contents of ordinary data cells does not resize the table.
     // Keep structural rows and columns owned by the table editor.
     for (const table of sheet.tables) {
       const area = parseXlsxCellRangeReference(table.range);
       if (!overlaps(bounds,area)) continue;
+      if(movedMerges.size)throw new Error('合并区域不能移入结构化表格。');
       const insideBody = bounds.start.row >= area.start.row + table.headerRowCount
         && bounds.end.row <= area.end.row - table.totalsRowCount
         && bounds.start.column >= area.start.column && bounds.end.column <= area.end.column;
@@ -148,6 +157,18 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     const root = name && firstOoxmlElement(xml,namespace,'worksheet');
     const sheet = [sourceSheet, destinationSheet].find(sheet => sheet.partPath === part);
     if (!name || !root || !sheet) return [];
+    if(movedMerges.size){
+      const list=firstOoxmlElement(root,namespace,'mergeCells');
+      const found=new Set<string>();
+      if(list)for(const merge of childOoxmlElements(list,namespace,'mergeCell')){
+        const ref=getOoxmlAttribute(merge,undefined,'ref')??'';
+        const next=movedMerges.get(ref);
+        if(!next) continue;
+        setOoxmlAttribute(merge,ooxmlName('','ref',''),next);
+        found.add(ref);
+      }
+      if(found.size!==movedMerges.size)throw new Error('合并区域包含当前无法安全移动的分支。');
+    }
     retainXlsxRuleIdentities(root, parseXlsxWorksheetModel(entries, sheet.id, undefined));
     return [{ name,root }];
   });
@@ -156,7 +177,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     const { xml } = affected.get(part) ?? open(part);
     const sheetName = parts.get(part);
     const ruleRoot = sheetName && !affected.has(part) && firstOoxmlElement(xml,namespace,'worksheet');
-    let changed = sheetName ? changedRules.has(sheetName) || Boolean(ruleRoot && retargetXlsxRuleDependencies(ruleRoot,sheetName,movement)) : false;
+    let changed = sheetName ? (movedMerges.size>0&&part===sourceSheet.partPath) || changedRules.has(sheetName) || Boolean(ruleRoot && retargetXlsxRuleDependencies(ruleRoot,sheetName,movement)) : false;
     const previousAt = (address?: string) => {
       if (!sameSheet && sheetName === movement.destinationName && address) {
         const spot = parseXlsxCellReference(address.split(':',1)[0]!);

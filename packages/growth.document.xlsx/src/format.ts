@@ -1,15 +1,21 @@
 import { macGridRuler } from './grid-ruler.js';
+import { profileVersion } from './engine/xlsxRuntime/spreadsheet/formulaProfile.js';
 import { workbookPolicy } from './engine/xlsxRuntime/render/workbookTarget.js';
 import { readFileSync } from 'node:fs';
 import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/native';
 import { hasLegacySpreadsheetBof, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
 import type { WorkbookPackageView, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
-import type { NativeSession } from '@mokrew/document/native';
+import type { NativeSession,ReviewContext,ReviewResult } from '@mokrew/document/native';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import type { CanvasEnvironment, FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { resolveSheetFont, sheetTextFont } from '@mokrew/document/xlsx/text-layout';
+
+type WorkbookSession=NativeSession & {
+  checkWorkbookSave():void;
+  reviewWorkbook(context:ReviewContext):Promise<ReviewResult>;
+};
 
 const release = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
@@ -23,6 +29,15 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
   return new NativeFormat('xlsx', {
     device,
     policy: workbookPolicy,
+    compatibility:{
+      version:profileVersion,
+      targets:[
+        {product:'desktop-sheets',version:'12.1.29182',platform:'macos',language:'zh-CN',fonts:'device',purpose:'display'},
+        {product:'excel',version:'16.118.26121439',platform:'macos',language:'zh-CN',fonts:'device',purpose:'display'},
+      ],
+      checkSave:native=>(native as WorkbookSession).checkWorkbookSave(),
+      review:(native,context)=>(native as WorkbookSession).reviewWorkbook(context),
+    },
     originalIfUnchanged: true,
     async open({ id, name, path, bytes, password, isolatedRead }) {
       const compound = inspectOfficeCompoundContainer(bytes);

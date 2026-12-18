@@ -1,18 +1,21 @@
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
 import { formulaPolicy, formulaProfile } from './formulaCompatibility.js';
 import { calculateXlsxModel } from './formulaCalculation.js';
-import { measuredFunctions } from './formulaProfile.js';
+import { measuredFunctions,measuredStorage,observedCall,lexicalProfile,profileVersion } from './formulaProfile.js';
 import { trialInput, type WorkbookTrial } from './trialInput.js';
 
 // Rules are registered by the format package. A document, a consumer and a
 // projection request may select a target, but may never provide executable code.
 export interface TrialRules {
   readonly functions?: (name:string)=>'unrecognized'|undefined;
+  readonly call?: (node:Parameters<typeof observedCall>[0])=>string|undefined;
   readonly indirect?: 'A1'|'R1C1';
   readonly cache?: 'keep-unavailable'|'report-error';
 }
 function rulesFor(target:Readonly<DocumentTarget>):TrialRules|undefined {
-  if (measuredFunctions(target)) return {
+  const call=(node:Parameters<typeof observedCall>[0])=>observedCall(node,target)?.behavior;
+  if (measuredStorage(target))return {call};
+  if (measuredFunctions(target)) return {call,
     functions(name) { return formulaPolicy(name)?.risk==='unrecognized-name' ? 'unrecognized' : undefined },
   };
 }
@@ -32,7 +35,13 @@ export function calculateTrial(ast:WorkbookSnapshot,request:WorkbookTrial,signal
   }
   const rules=localRules(target);
   const policy={indirect:rules?.indirect??'A1',cache:rules?.cache??'keep-unavailable',
-    functions:rules?.functions ? (localRules===rulesFor?formulaProfile:'local') : 'standard'};
+    functions:rules?.call&&measuredStorage(target)?lexicalProfile:rules?.functions ? (localRules===rulesFor?formulaProfile:'local') : 'standard'};
+  const hidden=(sheetId:string,cell:string)=>{
+    const [owner,address]=String(cell).split('!');
+    const sheet=ast.worksheets.get(sheetId??owner);
+    cell=address??cell;
+    return sheet?.protection?.sheet && sheet.cellPresentations?.get(cell)?.resolvedStyle?.protection?.hidden;
+  };
   const result=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings,{
     snapshot:true,signal,formulaEnvironment:{locale:target.language},trialRules:rules,
     preserveUnavailable:policy.cache==='keep-unavailable',
@@ -45,12 +54,16 @@ export function calculateTrial(ast:WorkbookSnapshot,request:WorkbookTrial,signal
     const issue=result.unavailableDetails.get(key);
     const cached=issue && policy.cache==='keep-unavailable' && point.kind!=='blank';
     const source=issue ? (cached?'cached':'unavailable') : (executed.has(key)||result.arrayFollowers.has(key))?'evaluated':'literal';
-    const deps=result.dependencies(sheetId,cell);
+    const restricted=hidden(sheetId,cell);
+    const deps=restricted?[]:result.dependencies(sheetId,cell);
     const value=point.kind==='error'?point.code:point.value??null;
-    return {sheetId,cell,kind:point.kind,value,source,...(issue&&{code:issue.code}),
+    return {sheetId,cell,kind:point.kind,value,source,...(issue&&{code:issue.code}),...(restricted&&{restricted:true}),
       dependencies:deps.slice(0,limit),dependencyCount:deps.length};
   });
   signal?.throwIfAborted();
-  return structuredClone({target,policy,metrics:result.metrics,cells:output,
-    diagnosticCount:result.diagnostics.length,diagnostics:result.diagnostics.slice(0,limit)});
+  const diagnostics=result.diagnostics.filter((d:{sheetId:string;cell:string})=>!hidden(d.sheetId,d.cell));
+  return structuredClone({target,policy,metrics:result.metrics,cells:output,rulesVersion:profileVersion,
+    calculation:{mode:ast.workbook.calculation?.mode??'auto',locale:target.language,
+      dateSystem:ast.workbook.properties.dateSystem,isolated:true},
+    diagnosticCount:diagnostics.length,diagnostics:diagnostics.slice(0,limit)});
 }

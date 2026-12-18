@@ -1221,7 +1221,12 @@ function evaluateOfflineImage(args,current,context) {
 
 function evaluateCall(ast, current, context) {
     if (ast.member) return evaluateMember(ast,current,context);
-    if (context.trialRules?.functions?.(ast.name)==='unrecognized') return error('#NAME?');
+    const decision=context.trialRules?.call?.(ast);
+    if(decision==='unknown-name')return evaluatedError('#NAME?');
+    if(decision==='domain-error')return evaluatedError('#NUM!');
+    if(decision==='array-value-error')return evaluatedError('#VALUE!');
+    if(decision==='endpoint')return number(ast.arguments[0].value);
+    if (!decision && context.trialRules?.functions?.(ast.name)==='unrecognized') return error('#NAME?');
     if (ast.name==='EUROCONVERT') return euroFormula(ast.arguments,current,context);
     if (ast.name==='LONGTEXT') {
         // MS-XLSX §2.2.2 describes its argument production only.

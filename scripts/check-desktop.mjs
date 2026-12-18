@@ -1695,6 +1695,9 @@ try {
   const xlsxScenarios = [];
   if (process.env.MOKREW_XLSX_SCENARIO) {
     const modules = {
+      ...(process.env.MOKREW_XLSX_SCENARIO==='workbookReviews' ? {
+        workbookReviews: ['./check-xlsx-workbook-reviews-desktop.mjs','reviewFixtures','checkWorkbookReviews'],
+      } : {}),
       styles: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyles'],
       styleContext: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyleContext'],
       cellPaint: ['./check-xlsx-cell-paint-desktop.mjs', 'cellPaintFixtures', 'checkCellPaint'],

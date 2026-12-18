@@ -20,6 +20,7 @@ import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js'
 import { editableXlsxFormula } from '@mokrew/document/xlsx/formula-entry';
 import { planAutoSum } from '../ast/autoSum.js';
 import { formulaSnapshot, formulaContextKey, formulaIssue, previewFormula, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
+import { authorizedPreviewCell,formulaRestricted } from '../ast/protectionView.js';
 import { readXlsxFormulaAudit } from '../ast/formulaAudit.js';
 import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import { projectImplicitXlsxRowHeights } from '../spreadsheet/layoutMetrics.js';
@@ -101,7 +102,7 @@ interface WorkbookAst {
     filter?:{reference:string;columns:{columnId:number;criteria?:unknown}[]}}[]; name?:string; properties?: { fitToPage?: boolean; autoPageBreaks?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
     rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
     cells: { reference: string; row: number; column: number; formula?: { kind: string; role?:string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
-    cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean};numberFormat?:{code?:string}} }>; format?: SheetLayout & { customHeight?:boolean }; views?: SheetView[];
+    cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean;hidden?:boolean};numberFormat?:{code?:string}} }>; format?: SheetLayout & { customHeight?:boolean }; views?: SheetView[];
     layout?: {normalFont?:{name?:string;size?:number;bold?:boolean;italic?:boolean}};
     autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
     filterVisibility?: { manual: ReadonlySet<number>; excluded: ReadonlySet<number>; unattributed: ReadonlySet<number> };
@@ -322,7 +323,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const view = model?.views?.[0];
   const visible = view?.showDataTypeIcons ?? true;
   let hasDataTypeIcons = false;
-  const displayRows = pages || (!formula && !ast.metadataCatalog?.richValues) ? paintedRows : paintedRows.map(row => {
+  const displayRows = pages || (!formula && !ast.metadataCatalog?.richValues && !model?.protection?.sheet) ? paintedRows : paintedRows.map(row => {
     const cells = row.cells.map(cell => {
       const dataType = cell.dataType;
       if (dataType?.icon) {
@@ -330,6 +331,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
         if (dataType.icon.visible !== visible)
           cell = { ...cell, dataType: { ...dataType, icon: { ...dataType.icon, visible } } };
       }
+      if (formulaRestricted(model,cell.ref))return authorizedPreviewCell(model,cell);
       if (!formula) return cell;
       const key = sheet.id + '!' + cell.ref;
       const target = formula.hyperlinks.get(key);
@@ -473,7 +475,7 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
   for (const [sheetId,worksheet] of ast.worksheets) {
     if('pages' in worksheet) continue;
     for (const cell of worksheet.cells) {
-      if (!cell.formula) continue;
+      if (!cell.formula || formulaRestricted(worksheet,cell.reference)) continue;
       const lexical = formulaText(cell) ?? '';
       if (lexical && cell.formula.role==='follower') shared.set(sheetId+'!'+cell.reference,lexical);
       const sources = offlineFormulaSources(lexical);
@@ -491,6 +493,8 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
   const result = formulaSnapshot(ast,formulaEnvironment);
   const issues = new Map<string,FormulaIssue>();
   for (const key of result.unavailable) {
+    const [id,address]=String(key).split('!');
+    if(formulaRestricted(ast.worksheets.get(id!),address!))continue;
     const issue = formulaIssue(result,String(key),ast.worksheets);
     if (issue) issues.set(String(key),issue);
   }
@@ -536,7 +540,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if (!address) throw new Error('请选择公式单元格');
     const reference = sheetColumn(address.column) + address.row;
     const cell = ast.worksheets.get(request.sheet)?.cells.find(item=>item.reference===reference);
-    const expression = cell?.formula && formulaText(cell);
+    const expression = cell?.formula && !formulaRestricted(ast.worksheets.get(request.sheet),reference) && formulaText(cell);
     if (!expression) throw new Error('所选单元格没有可计算的公式');
     const formulaTrace = {sheetId:request.sheet,reference,steps:[] as unknown[],limit:false};
     calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{

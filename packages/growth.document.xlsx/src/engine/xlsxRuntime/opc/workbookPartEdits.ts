@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { synchronizeGridBranches } from '../ast/worksheetBranches.js';
 import { synchronizeSharedStringCounts } from '../spreadsheet/sharedStrings.js';
 import { registerPassiveGridParts } from '../spreadsheet/gridSource.js';
 import { writeXlsxCustomViewTargets } from '../spreadsheet/workbookEditor.js';
@@ -119,6 +120,7 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
     preserveXlsxMetadataIndexDialect(entries, metadataIndexBase);
     setXlsxMetadataIndexBaseHint(entries, undefined);
   }
+  synchronizeGridBranches(ast.source.xmlParts,entries);
   return entries;
 }
 

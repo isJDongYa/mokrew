@@ -1,5 +1,5 @@
 // @ts-nocheck
-import {assertGridBranchEdit} from '../ast/worksheetBranches.js';
+import {assertGridBranchEdit,synchronizeGridBranches} from '../ast/worksheetBranches.js';
 import { hasXlsxSheetSpans } from '../spreadsheet/formulaReferences.js';
 import { promotePagePart } from './promotePages.js';
 import { readXlsxXmlPart } from '../parser/xmlPart.js';
@@ -53,6 +53,7 @@ function stageSourceEdit(working, filePath, options, apply, allocateObjectIdenti
     bindXlsxDomainEdits(entries, working.ast, options);
     const previous = snapshotXlsxPartState(entries);
     apply(entries);
+    synchronizeGridBranches(working.ast.source.xmlParts,entries,previous);
     changedParts = diffXlsxPartState(previous, entries);
   }, allocateObjectIdentity);
   if (!changedParts.length) return { ...working, changedParts };
