@@ -76,6 +76,7 @@ import { createWordReview, resolvedWordRange } from './word-review.js';
 import { createWordReviewAssistance } from './word-review-assistance.js';
 import { openWordSpelling, correctWordOnInput, wordCorrection, wordSpellingIgnores, mountWordSpelling, openWordAutoCorrect, wordProofingLanguage, wordProofingLocale, wordProofingRange } from './word-proofing.js';
 import { wordAuxiliaryProperties } from './word-package-info.js';
+import { openOfficeReview } from './office-review-dialog.js';
 import { openOfficeSchemaValidation } from './word-schema-dialog.js';
 import { renderWordEmbeddedObject } from './word-embedded-object.js';
 import {clipWordPaper} from './word-picture.js';
@@ -4007,6 +4008,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }]:[]),
       { fileCommand: 'save' as const, label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
       { fileCommand: 'saveAs' as const, label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs },
+      ...(item.format==='pdf' ? [] : [{
+        label:local(['兼容性检查','Compatibility check']),icon:'file-check',
+        run:()=>app.act(async()=>{
+          if (item.format==='pptx') await flushSlideEdits();
+          else await commitInput(true);
+          await pendingMutation;
+          if (!disposed && document?.id===item.id && request && !sheetView?.hasDraft())
+            openOfficeReview(app,scope,document,request.signal);
+        }),
+      }]),
       ...(item.format==='docx' && window.mokrew?.wordPrintPdf ? [{fileCommand: 'pdf' as const, label:local(['导出 PDF','Export PDF']),
         icon:'file-down',run:()=>app.act(()=>printWordDocument(undefined, 'pdf'))},
         {fileCommand: 'image' as const, label:local(['导出页面图片','Export page images']),icon:'image',run:()=>app.act(()=>printWordDocument(undefined, 'images'))}]:[]),
