@@ -548,6 +548,12 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
   }
   for (const sheet of selected ? [selected] : ast.workbook.sheets) {
     yield* selectionDiagnostics(ast.worksheets.get(sheet.id),sheet);
+    for(const rule of ast.worksheets.get(sheet.id)?.dataValidations??[]){
+      if(rule.source==='x14'&&rule.listText!==undefined)
+        yield {kind:'dataValidation',code:'XLSX_VALIDATION_LIST_HOST',sheetId:sheet.id,partPath:sheet.partPath,
+          sourceNodeId:rule.id,severity:'warning',
+          message:'扩展有效性规则的引号列表不在宿主模式中。已保留原列表，编辑候选项时可改用基础列表及兼容分支。'};
+    }
     for (const entry of ast.worksheets.get(sheet.id)?.embeddedDiagnostics ?? [])
       yield {kind:entry.code==='XLSX_OLE_RESOURCE'?'resource':'package',partPath:sheet.partPath,sheetId:sheet.id,...entry};
     for (const rule of ast.worksheets.get(sheet.id)?.conditionalFormattingRules ?? []) {
@@ -1087,6 +1093,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     ...(worksheet?.dataConsolidate && {dataConsolidate:{
       function:worksheet.dataConsolidate.function, startLabels:worksheet.dataConsolidate.startLabels,
       topLabels:worksheet.dataConsolidate.topLabels, link:worksheet.dataConsolidate.link,
+      ...(worksheet.dataConsolidate.xmlSpace!==undefined && {xmlSpace:worksheet.dataConsolidate.xmlSpace}),
       ...pageArray(worksheet.dataConsolidate.refs,offset,limit,source=>({...source})),
     }}),
     ...(worksheet?.ignoredErrors?.length && {ignoredErrors:pageArray(worksheet.ignoredErrors,offset,limit,

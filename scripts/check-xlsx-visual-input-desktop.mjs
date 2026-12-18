@@ -524,7 +524,7 @@ export async function checkXlsxVisualInput(context) {
   await show(bar, 'value', '=SUM(');
   await mouseClick(tab("Shift's notes"));
   await activeSheet("Shift's notes");
-  await show(nameBox, 'value', "'Dispatch'!D4");
+  await until(()=>evaluate(ui(nameBox)+'.getAttribute("aria-description")==='+JSON.stringify("'Dispatch'!D4")), "cross-sheet entry retains the originating address");
   await show(bar, 'value', '=SUM(');
   await display('B3', '13');
   await display('B5', '39');
@@ -548,7 +548,7 @@ export async function checkXlsxVisualInput(context) {
     await host.runtime.dispatch('settings.set', { values: { appearance: { theme } } });
     await until(() => evaluate('document.documentElement.dataset.theme === ' + JSON.stringify(theme)), theme + ' theme applied');
     await activeSheet("Shift's notes");
-    await show(nameBox, 'value', "'Dispatch'!D4");
+    await until(()=>evaluate(ui(nameBox)+'.getAttribute("aria-description")==='+JSON.stringify("'Dispatch'!D4")), "cross-sheet entry retains the originating address");
     await show(bar, 'value', "=SUM('Shift''s notes'!$B$3:$B$5");
     const values = await colors();
     assert.ok(contrast(values[1], values[0]) >= 4.5, theme + ' formula text contrasts against the formula bar');

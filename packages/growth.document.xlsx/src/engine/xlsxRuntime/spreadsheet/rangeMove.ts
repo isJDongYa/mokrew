@@ -30,7 +30,7 @@ export function xlsxRangeMoveBounds(command: Record<string, unknown>) {
   const start: Address = parseXlsxCellReference(destinationCell);
   const height = source.end.row - source.start.row + 1;
   const width = source.end.column - source.start.column + 1;
-  const axis = command.kind==='sheet.copyRange' ? sheetRangeAxis(source) : undefined;
+  const axis = sheetRangeAxis(source);
   if (!axis && height * width > 1_000) throw new RangeError('原生剪切和粘贴区域超过 1000 格。');
   const destination: Rectangle = { start, end: { row: start.row + height - 1, column: start.column + width - 1 } };
   formatXlsxCellReference(destination.end);
@@ -42,14 +42,51 @@ function overlaps(left: Rectangle, right: Rectangle): boolean {
     && left.start.column <= right.end.column && left.end.column >= right.start.column;
 }
 
+type Worksheet = ReturnType<typeof parseXlsxWorksheetModel>;
+type Transfer = ReturnType<typeof xlsxRangeMoveBounds>;
+
+// Blank cells can replace occupied destinations. Include both populations, and
+// do not enumerate the untouched cells in a full row/column selection.
+export function sparseXlsxRangeCells(origin:Worksheet,target:Worksheet,transfer:Transfer,associated:boolean): Address[] {
+  const {source,destination} = transfer;
+  const rowDelta = destination.start.row-source.start.row;
+  const columnDelta = destination.start.column-source.start.column;
+  const positions = new Map<string,Address>();
+  const collect = (model:Worksheet,bounds:Rectangle,offsetRow:number,offsetColumn:number) => {
+    const add = (cell:Address) => {
+      if (!overlaps(bounds,{start:cell,end:cell})) return;
+      const row = cell.row+offsetRow,column = cell.column+offsetColumn;
+      positions.set(row+':'+column,{row,column});
+    };
+    for (const cell of model.cells) add(cell);
+    if (!associated) return;
+    for (const entry of [...model.comments,...model.reviewConversations]) add(parseXlsxCellReference(entry.reference));
+    for (const sparkline of model.sparklines) add(parseXlsxCellReference(sparkline.targetCell));
+    for (const link of model.hyperlinks) {
+      const range:Rectangle = parseXlsxCellRangeReference(link.reference);
+      if (!overlaps(bounds,range)) continue;
+      if (range.start.row!==range.end.row || range.start.column!==range.end.column) {
+        throw new Error('整行列粘贴范围包含跨格超链接 '+link.reference+'。');
+      }
+      add(range.start);
+    }
+  };
+  collect(origin,source,0,0);
+  collect(target,destination,-rowDelta,-columnDelta);
+  if (positions.size>1_000) throw new RangeError('原生整行列粘贴最多变更 1000 个现有单元格。');
+  return [...positions.values()].sort((a,b)=>a.row-b.row || a.column-b.column);
+}
+
 export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Record<string, unknown>): readonly string[] {
-  const { sourceSheetId, destinationSheetId, source, destination, height, width } = xlsxRangeMoveBounds(command);
+  const transfer = xlsxRangeMoveBounds(command);
+  const { sourceSheetId, destinationSheetId, source, destination, height, width, axis } = transfer;
   const workbook = parseXlsxWorkbookModel(entries);
   const sameSheet = sourceSheetId === destinationSheetId;
   const rowDelta = destination.start.row - source.start.row;
   const columnDelta = destination.start.column - source.start.column;
   if (sameSheet && !rowDelta && !columnDelta) return [];
   const before = snapshotXlsxPartState(entries);
+  const models: Worksheet[] = [];
   const sheets: (typeof workbook.sheets[number])[] = [];
   for (const [id, bounds] of [[sourceSheetId, source], [destinationSheetId, destination]] as const) {
     const entry = workbook.sheets.find((sheet: { id: string }) => sheet.id === id);
@@ -79,19 +116,21 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
         throw new Error('剪切仅支持表格数据区内的普通单元格。请避开表头、合计行、计算列、映射列和跨表格边界的选区。');
       }
     }
+    models.push(sheet);
     sheets.push(entry);
   }
   const [sourceSheet, destinationSheet] = sheets;
   if (!sourceSheet || !destinationSheet) throw new Error('找不到剪切或粘贴的工作表。');
-  const order = Array.from({ length: height * width }, (_, index) => index);
+  const order = axis ? sparseXlsxRangeCells(models[0]!,models[1]!,transfer,true)
+    : Array.from({ length: height * width }, (_, index) => ({
+      row:source.start.row + Math.floor(index/width),column:source.start.column + index%width,
+    }));
   if (sameSheet && (rowDelta > 0 || (!rowDelta && columnDelta > 0))) order.reverse();
-  for (const index of order) {
-    const row = Math.floor(index / width);
-    const column = index % width;
+  for (const {row,column} of order) {
     applyXlsxMoveCellEdit(entries, {
       sourceSheetId, destinationSheetId,
-      sourceCell: formatXlsxCellReference({ row: source.start.row + row, column: source.start.column + column }),
-      destinationCell: formatXlsxCellReference({ row: destination.start.row + row, column: destination.start.column + column }),
+      sourceCell: formatXlsxCellReference({ row,column }),
+      destinationCell: formatXlsxCellReference({ row:row+rowDelta,column:column+columnDelta }),
     }, { deferRangeRules: true });
   }
   const movement = { source, destination, rowDelta, columnDelta, sourceName: sourceSheet.name,

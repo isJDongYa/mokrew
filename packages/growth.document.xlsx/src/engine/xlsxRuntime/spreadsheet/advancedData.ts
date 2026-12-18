@@ -8,6 +8,7 @@ import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
 import { cacheProperties, cacheFieldProperties as standardCacheField, pivotAttributes, reportProperties, pivotSelections } from './pivotContentModel.js';
 import { pivotDynamicSource } from './pivotDynamicSource.js';
 import { pivotCalculationSettings } from './pivotCalculationSettings.js';
+import { validateDefaultedEntities } from './pivotVersionSettings.js';
 import { cacheFieldProperties,reportFieldProperties } from './pivotFieldExtensions.js';
 import { workbookPivotGroups, workbookReportValues, pivotCacheFeatures } from './pivotWorkbookExtensions.js';
 import { parseXlsxPivotLinkedParts, readXlsxPivotCacheExtensions, xlsxTimelineCacheDeclarations } from './pivotLinkedParts.js';
@@ -35,6 +36,8 @@ export function parseXlsxAdvancedDataCatalog(entries, inspection) {
     const versions=new Map(pivotCacheDefinitions.map(cache=>[cache.cacheId,cache.cacheIdVersion]));
     const pivotTables = internalRelationships(packageModel, 'pivotTable', inspection.profile.documentRelationships)
         .map(({ sourcePart, relationship }) => parsePivotTable(entries, packageModel, inspection, sourcePart, relationship, versions));
+    validateDefaultedEntities(pivotTables, pivotCacheDefinitions,
+        path => spreadsheetRoot(entries, path, inspection, 'pivotCacheDefinition'));
     const pivotLinks = parseXlsxPivotLinkedParts(entries, inspection, packageModel, workbookRoot);
     const queryTables = internalRelationships(packageModel, 'queryTable')
         .filter(({ relationship }) => relationship.type === inspection.profile.documentRelationships + '/queryTable')
@@ -250,6 +253,29 @@ function parsePivotCacheRecords(entries, inspection, relationship, fields) {
     return Object.freeze({ partPath: relationship.resolvedTarget, count: rows.length, rows: Object.freeze(rows.map(Object.freeze)) });
 }
 
+// Pivot filter column ordinals belong to a report, not to the visible grid.
+// Preserve authored thresholds in the AST for inspection without applying a
+// worksheet predicate to the report or evaluating unrelated criteria.
+function pivotDynamicThresholds(container, ns) {
+    const rows = [];
+    const attr = (node, key) => getOoxmlAttribute(node, '', key);
+    for (const filter of childOoxmlElements(container, ns, 'filter')) {
+        const auto = firstOoxmlElement(filter, ns, 'autoFilter');
+        if (!auto) continue;
+        for (const col of childOoxmlElements(auto, ns, 'filterColumn')) {
+            const criterion = firstOoxmlElement(col, ns, 'dynamicFilter');
+            if (!criterion) continue;
+            rows.push(Object.freeze({
+                filterId: attr(filter, 'id'), field: attr(filter, 'fld'), reference: attr(auto, 'ref'),
+                columnId: attr(col, 'colId'), type: attr(criterion, 'type'), value: attr(criterion, 'val'),
+                maximumValue: attr(criterion, 'maxVal'), valueIso: attr(criterion, 'valIso'),
+                maximumValueIso: attr(criterion, 'maxValIso'),
+            }));
+        }
+    }
+    return rows.length ? Object.freeze(rows) : undefined;
+}
+
 function parsePivotTable(entries, packageModel, inspection, sourcePart, relationship, versions) {
     assertInternal(entries, relationship, 'pivot table');
     const root = spreadsheetRoot(entries, relationship.resolvedTarget, inspection, 'pivotTableDefinition');
@@ -318,6 +344,8 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
     const cacheLink = relationshipsFrom(packageModel, relationship.resolvedTarget)
         .find(item => item.targetMode === 'Internal' && item.type === inspection.profile.documentRelationships + '/pivotCacheDefinition');
     const chartFormats = firstOoxmlElement(root, ns, 'chartFormats');
+    const filters = firstOoxmlElement(root,ns,'filters');
+    const dynamicThresholds = filters && pivotDynamicThresholds(filters,ns);
     return Object.freeze({
         id: `${sourcePart===inspection.parts.workbook?'workbook':'worksheet'}:pivot-table:${encodeURIComponent(relationship.resolvedTarget)}`,
         ...(sourcePart===inspection.parts.workbook && {nonWorksheet:true,...workbookReportValues(root)}),
@@ -333,7 +361,8 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
         ...reportProperties(root),
         ...(getOoxmlAttribute(root,'','grandTotalCaption')!==undefined &&
             {grandTotalCaption:getOoxmlAttribute(root,'','grandTotalCaption')}),
-        ...(firstOoxmlElement(root,ns,'filters') && {hasFilters:true}),
+        ...(filters && {hasFilters:true}),
+        ...(dynamicThresholds && {dynamicThresholds}),
         showDrill: booleanAttribute(root, 'showDrill', true),showHeaders:booleanAttribute(root,'showHeaders',true),
         refreshDataOnOpen: booleanAttribute(root, 'refreshDataOnOpen', false),
         ...(location ? { location: Object.freeze({ reference: requiredText(location, 'ref'),

@@ -22,7 +22,7 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
   const steps:{ depth:number;expression:string;result:string;kind:string }[]=[];
   let position=0,limited=false;
   const previous=button(local('上一步','Previous step'),()=>{position=Math.max(0,position-1);paint()},undefined,'flat-button');
-  const next=button(local('下一步','Next step'),()=>{position=Math.min(steps.length-1,position+1);paint()},undefined,'primary-button');
+  const next=button(local('求值','Evaluate'),()=>{position=Math.min(steps.length-1,position+1);paint()},undefined,'primary-button');
   const close=button(local('关闭','Close'),()=>app.popups.close(true),undefined,'flat-button');
   const stack:number[]=[];
   const enter=button(local('步入','Step in'),()=>{
@@ -71,6 +71,17 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
     if(!step){progress.textContent=local('暂无可显示的求值步骤','No evaluation steps are available');return}
     progress.textContent=(position+1)+' / '+steps.length+(limited?'+':'');
     operand.textContent=step.expression;
+    const source=original.textContent??'';
+    let cursor=0;
+    for(let i=0;i<position;i++){
+      const prior=steps[i]!;
+      if(prior.expression!==step.expression)continue;
+      const seen=source.indexOf(step.expression,cursor);
+      if(seen>=0)cursor=seen+step.expression.length;
+    }
+    const offset=source.indexOf(step.expression,cursor);
+    if(offset>=0)original.replaceChildren(source.slice(0,offset),element('u','',step.expression),source.slice(offset+step.expression.length));
+    else original.textContent=source;
     result.textContent=step.result;
     content.dataset.depth=String(step.depth);
     while (stack.length && stack.at(-1)!<=position) stack.pop();

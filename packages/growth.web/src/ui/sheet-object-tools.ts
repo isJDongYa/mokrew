@@ -7,6 +7,7 @@ import { button,element,field,input,updateIconButton } from './dom.js';
 import { sheetNoteObjects } from './sheet-note-bubble.js';
 import { object,records,stringValue,numeric,type Caption,type OfficeTools,type Fields } from './office-ribbon.js';
 import { openShapeGallery } from './sheet-shape-gallery.js';
+import { editDrawingVertices } from './sheet-drawing-vertices.js';
 import { shapePreview } from './sheet-shape-preview.js';
 
 const pixelsPerCm=96/2.54;
@@ -95,7 +96,10 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
   for(const [i,color] of palette.entries()) {
     const style={fill:color,stroke:color,lineWidth:1,opacity:.9,dash:'solid'};
     const b=button(tools.label(['图形样式 ','Shape style '])+(i+1),()=>edit(style),undefined,'flat-button');
-    b.disabled=disabled;b.replaceChildren(shapePreview('roundRect',28,16,style));styleGallery.append(b);
+    b.disabled=disabled;
+    b.setAttribute('aria-pressed',String([tree.fill,tree.stroke].every(hex=>stringValue(hex).toLowerCase()===color)
+      &&numeric(tree.lineWidth)===1&&tree.opacity===90000&&tree.dash==='solid'));
+    b.replaceChildren(shapePreview('roundRect',28,16,{...style,opacity:90000}));styleGallery.append(b);
   }
   const brush=tools.action(['对象格式刷','Shape format painter'],'paintbrush',()=>{
     const surface=grid();if (!surface) return;
@@ -107,28 +111,23 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
     window.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();current.abort()}},options);
     window.addEventListener('pointerdown',e=>{
       const target=e.target instanceof Element && e.target.closest<HTMLElement>('[data-drawing-id]');
+      if(e.target instanceof Node&&brush.contains(e.target))return;
       current.abort();
       if (!target || !surface.contains(target) || target.dataset.drawingKind!=='shape') return;
       e.preventDefault();e.stopImmediatePropagation();
-      const src={fill:tree.fill??'none',stroke:tree.stroke??'none',lineWidth:tree.lineWidth??1,
-        opacity:Number(tree.opacity??100000)/100000,dash:tree.dash??'solid'};
-      tools.app.act(()=>apply(src,target.dataset.drawingId));
+      if (target.dataset.drawingId!==id) tools.app.act(()=>apply({fromShape:id},target.dataset.drawingId));
     },options);
-  },{disabled,pressed:false});
+  },{disabled:disabled||tree.storage!=='sp',pressed:false});
   const styles=tools.group(['形状样式','Shape styles'],brush,effectMenu(tools,false,disabled,edit),
     tools.action(['更改形状','Change shape'],'shapes',a=>openShapeGallery(tools,a,t=>edit({geometry:t.geometry}),true),{disabled:disabled||tree.textBox===true||tree.storage!=='sp'}),
-    tools.action(['编辑顶点','Edit points'],'pen-tool',anchor=>{
-      const points=records(records(object(tree.custom).paths)[0]?.points);
-      const path=points.length?points.map(p=>p.x+','+p.y).join('\n'):'0,0\n100,0\n100,100\n0,100';
-      tools.app.form(anchor,[{id:'points',label:tools.label(['顶点坐标（百分比，每行 x,y）','Vertices in percent, one x,y pair per line']),type:'textarea',value:path}],
-        values=>apply({geometry:'freeform',points:values.points!.trim().split(/\n/u).map(s=>{
-          const [x,y]=s.split(/[,，]/u).map(Number);return {x,y};
-        })}));
-    },{disabled:disabled||tree.storage!=='sp'||tree.textBox===true}),styleGallery,
+    tools.action(['编辑顶点','Edit points'],'pen-tool',anchor=>editDrawingVertices(tools,anchor,tree,points=>apply({geometry:'freeform',points}))
+    ,{disabled:disabled||tree.storage!=='sp'||tree.textBox===true}),styleGallery,
     tools.form(['形状填充','Shape fill'],'paint-bucket',[
       {id:'fill',label:['填充色','Fill color'],type:'color',value:stringValue(tree.fill)||'#4472c4'},
       {id:'percent',label:['透明度 (%)','Transparency (%)'],type:'number',value:String(100-Number(tree.opacity??100000)/1000)}
     ],disabled?undefined:v=>cmd({fill:v.fill,opacity:1-Number(v.percent)/100})),
+    tools.action(['无填充','No fill'],'paint-bucket',()=>edit({fill:'none'}),{disabled,compact:true,pressed:object(object(tree.appearance).fill).kind==='noFill'}),
+    tools.action(['无轮廓','No outline'],'square-dashed',()=>edit({stroke:'none'}),{disabled,compact:true,pressed:object(object(tree.appearance).line).kind==='noFill'}),
     tools.form(['形状轮廓','Shape outline'],'pen-line',[
       {id:'stroke',label:['轮廓色','Outline color'],type:'color',value:stringValue(tree.stroke)||'#376892'},
       {id:'width',label:['粗细 (pt)','Width (pt)'],type:'number',value:String(Number(tree.lineWidth??1)*.75)},
@@ -138,6 +137,19 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
   const p=records(tree.paragraphs)[0]??{},run=records(p.runs)[0]??{};
   const range=object(drawing.textRange);
   const text=(values:Fields)=>edit({text:{...values,...(range.start!==undefined?{range}:{})}});
+  const gallery=element('div','sheet-art-choices');
+  const presets=palette.map((color,i)=>{
+    const name=tools.label(['艺术字样式 ','WordArt style '])+(i+1);
+    const runStyle=()=>text({color,bold:true,outline:{color:palette[(i+2)%palette.length],width:1.2,dash:'solid'},
+      effect:{kind:i%2?'outerShdw':'glow',color,amount:4}});
+    const tile=button(name,runStyle,undefined,'flat-button');
+    tile.disabled=disabled;tile.textContent='A';tile.style.color=color;
+    tile.style.webkitTextStroke='.7px '+palette[(i+2)%palette.length];
+    tile.style.textShadow=(i%2?'2px 2px 2px ':'0 0 4px ')+color;
+    tile.setAttribute('aria-pressed',String(stringValue(run.color).toLowerCase()===color&&run.bold===true));
+    gallery.append(tile);
+    return {label:name,disabled,run:runStyle};
+  });
   const textOptions=tools.group(['文字工具','Text tools'],
     ...objectFonts(tools,records(tree.paragraphs),range,disabled,text),
     ...([['bold','加粗','B','bold'],['italic','斜体','I','italic'],['underline','下划线','U','underline'],['strike','删除线','S','strikethrough']] as const)
@@ -147,14 +159,13 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
       if(range.start!==undefined&&v.rotation3d)throw new Error(tools.label(['三维旋转适用于整个文本框','Select the entire text box for 3D rotation']));
       text(v);
     }),
-    tools.menu(['艺术字样式','WordArt styles'],'type',[
-      ...palette.map((color,i)=>({label:tools.label(['艺术字样式 ','WordArt style '])+(i+1),disabled,run:()=>text({
-        color,bold:true,outline:{color:palette[(i+2)%palette.length],width:1.2,dash:'solid'},effect:{kind:i%2?'outerShdw':'glow',color,amount:4}})})),
+    gallery,tools.menu(['艺术字样式','WordArt styles'],'type',[
+      ...presets,
       {label:tools.label(['恢复普通文字','Reset text style']),disabled,run:()=>text({clear:true})},
     ]),
     tools.action(['清除文字格式','Clear text formatting'],'eraser',()=>text({clear:true}),{disabled,compact:true}),
     tools.select(['文字水平对齐','Horizontal text alignment'],stringValue(p.alignment)||'l',[
-      ['l',['左对齐','Left']],['ctr',['居中','Center']],['r',['右对齐','Right']],['just',['两端对齐','Justify']]
+      ['l',['左对齐','Left']],['ctr',['居中','Center']],['r',['右对齐','Right']],['just',['两端对齐','Justify']],['dist',['分散对齐','Distributed']]
     ],disabled?undefined:align=>text({align})),
     tools.select(['文字垂直对齐','Vertical text alignment'],stringValue(tree.valign)||'t',[
       ['t',['顶端','Top']],['ctr',['居中','Middle']],['b',['底端','Bottom']]

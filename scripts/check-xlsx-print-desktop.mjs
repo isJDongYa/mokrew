@@ -212,24 +212,24 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
     await evaluate(ui(editor + ' form') + '.requestSubmit()');
     await until(()=>evaluate('!'+ui(editor)),caption+' close');
   }, verify);
-  await choose('打印区域', '清除打印区域', data => !data.printArea);
+  await choose('打印区域', '取消打印区域', data => !data.printArea);
   await select('A1:G20');
   await choose('打印区域', '设置打印区域', data => data.printArea === "'Field report'!$A$1:$G$20");
   await form('打印标题', { 顶端标题行:'$1:$2',左端标题列:'$A:$B' }, data => data.printTitles === "'Field report'!$1:$2,'Field report'!$A:$B");
   const breakPositions = (data, axis) => data.printSettings[axis + 'Breaks'].breaks.map(item => item.position);
   await select('F11');
-  await choose('分页符', '插入行分页符', data => breakPositions(data, 'row').join(',') === '9,10');
-  await choose('分页符', '插入列分页符', data => breakPositions(data, 'column').join(',') === '4,5');
+  await choose('分页和区域选项', '插入行分页符', data => breakPositions(data, 'row').join(',') === '9,10');
+  await choose('分页和区域选项', '插入列分页符', data => breakPositions(data, 'column').join(',') === '4,5');
   await select('F11');
-  await choose('分页符', '移除行分页符', data => breakPositions(data, 'row').join(',') === '9'
+  await choose('分页和区域选项', '移除行分页符', data => breakPositions(data, 'row').join(',') === '9'
     && breakPositions(data, 'column').join(',') === '4,5');
-  await choose('纸张大小', 'A3', data => data.printSettings.pageSetup.paperSize === 8);
+  await form('纸张大小', {纸张大小:'8'}, data => data.printSettings.pageSetup.paperSize === 8);
   await choose('纸张方向','纵向', data => data.printSettings.pageSetup.orientation === 'portrait');
   await form('页面设置', { '左 (cm)':'1.397', '下 (cm)':'2.0828' }, data => Math.abs(data.printSettings.margins.left - .55)<1e-10 && Math.abs(data.printSettings.margins.bottom - .82)<1e-10);
   await form('页眉和页脚', { 预览页:'first', '页眉 first':'&LNorth basin&C&"Arial,Bold"Revised cover&R&P' }, data => data.printSettings.headerFooter.firstHeader.raw.includes('Revised cover'));
   await form('页眉和页脚', { 预览页:'even', '页脚 even':'&LVerified&CPage &P+2&RShift lead' }, data => data.printSettings.headerFooter.evenFooter.raw.includes('Shift lead'));
   await command('打印网格线', data => data.printSettings.options.gridLines === false);
-  await command('打印行列标题', data => data.printSettings.options.headings === false);
+  await command('打印行号列标', data => data.printSettings.options.headings === false);
   await form('页面设置', { 缩放方式:'fit', 横向页数:'1', 纵向页数:'2' }, data => data.fitToPage && data.printSettings.pageSetup.fitToWidth === 1 && data.printSettings.pageSetup.fitToHeight === 2);
   await showPrint();
   assert.ok((await countPages()) <= 2, 'fitting reduces the paper stack to the requested height');

@@ -97,7 +97,8 @@ export function parseWordChartContent(pkg, partPath) {
         ...(title ? { title } : {}),
         ...(titleRich?{titleParagraphs:textParagraphs(titleRich)}:{}),
         ...(titleSource ? { titleSource } : {}),
-        ...(firstChild(plotArea,'dTable')?{dataTable:true}:{}),
+        ...(booleanValue(firstChild(firstChild(chart,'title'),'overlay'))?{titleOverlay:true}:{}),
+        ...(firstChild(plotArea,'dTable')?{dataTable:true,dataTableKeys:booleanValue(firstChild(firstChild(plotArea,'dTable'),'showKeys'))===true}:{}),
         elementAppearance:{chart:chartColors(root),plot:chartColors(plotArea),title:chartColors(firstChild(chart,'title')),legend:chartColors(legendElement)},
         ...(builtInStyle !== undefined ? { builtInStyle } : {}),
         ...(choice && {styleChoice:choice.info}),
@@ -356,6 +357,7 @@ function parseChartPlot(element) {
         ...(firstChild(element,'marker')?{markers:booleanValue(firstChild(element,'marker'))}:{}),
         ...(firstChild(element,'ofPieType')?{pieVariant:valueOf(firstChild(element,'ofPieType'))}:{}),
         ...(element.name.localName==='pie3DChart'?{pieVariant:'3d'}:{}),
+        ...(firstChild(element,'upDownBars')?{barGap:Number(String(valueOf(firstChild(firstChild(element,'upDownBars'),'gapWidth'))??150).replace('%',''))}:{}),
         ...Object.fromEntries(['dropLines','hiLowLines','upDownBars'].filter(key=>firstChild(element,key)).map(key=>[key,true])),
         ...(radarStyle ? { radarStyle } : {}),
         ...(holeSize === undefined ? {} : { holeSize }),
@@ -427,6 +429,8 @@ function parseChartSeries(element) {
 }
 function parseSeriesLabels(labels) {
     const points = childElements(labels, 'dLbl').map(label => ({ index: integerValue(firstChild(label, 'idx')),
+        ...(firstChild(label,'showVal')?{showValue:booleanValue(firstChild(label,'showVal'))===true}:{}),
+        ...(firstChild(label,'showCatName')?{showCategory:booleanValue(firstChild(label,'showCatName'))===true}:{}),
         textSource: chartTextSource(label), hidden: booleanValue(firstChild(label, 'delete')) === true, position: valueOf(firstChild(label, 'dLblPos')) }));
     return {
         position: valueOf(firstChild(labels, 'dLblPos')),
@@ -466,6 +470,9 @@ function parseChartAxis(element) {
         id,
         ...(booleanValue(firstChild(element, 'delete')) === true ? { hidden: true } : {}),
         majorGridlines:Boolean(firstChild(element,'majorGridlines')),
+        ...(firstChild(element,'minorGridlines')?{minorGridlines:true}:{}),
+        ...(chartColors(element).lineColor?{lineColor:chartColors(element).lineColor}:{}),
+        ...(chartColors(firstChild(element,'majorGridlines')).lineColor?{gridColor:chartColors(firstChild(element,'majorGridlines')).lineColor}:{}),
         type: AXIS_TYPES.get(element.name.localName) ?? 'value',
         ...(position ? { position } : {}),
         ...(title ? { title } : {}),

@@ -94,14 +94,14 @@ function readCompatibility(bytes: Uint8Array, part: string) {
   }
   try {
     processMarkupCompatibility(ast, SUPPORTED_XLSX_NAMESPACES, {
-      validateOrder: true,
+      validateOrder: true, validateDirectives: true,
       onPreserve(_element: Element, attribute?: Attribute) {
         if (attribute) preserved.add(attribute);
       },
       onScope(node: Element, scope: ReadonlyMap<string, string>) {
         for (const directive of node.attributes) {
           if (directive.name.namespaceUri !== compatibility) continue;
-          const prefixes = directive.value.trim().split(/\s+/u)
+          const prefixes = directive.value.split(/[ \t\r\n]+/u)
             .map(value => value.split(':', 1)[0]!).filter(Boolean);
           const bindings = [...new Set(prefixes)].map(prefix => ({ prefix, namespace: scope.get(prefix) ?? '' }));
           traces.push({ ...row('scope', node, directive), directive: directive.value, bindings });

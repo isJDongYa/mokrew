@@ -14,11 +14,16 @@ export function paintWorksheetSparkline(source: Fields, width: number, height: n
   const group = object(source.group);
   const type = stringValue(group.type) || 'line';
   const date = Array.isArray(source.dates) ? source.dates.map(number) : [];
-  const values = source.values.map(item => {
+  const original = source.values.map(item => {
     const value = number(item);
     if (value === null) return group.displayEmptyCellsAs === 'zero' ? 0 : null;
-    return type === 'stacked' ? Math.sign(value) : value;
+    return value;
   });
+  // Only bar heights are normalized in a win/loss chart. Its high and low
+  // points still refer to extrema of the actual series.
+  const values = type==='stacked' ? original.map(value=>value===null?null:Math.sign(value)) : original;
+  let rawMin=Infinity,rawMax=-Infinity;
+  for(const datum of original)if(datum!==null){rawMin=Math.min(rawMin,datum);rawMax=Math.max(rawMax,datum)}
   const data = values.filter((item): item is number => item !== null);
   if (!data.length) return;
   const canvas = element('canvas', 'worksheet-sparkline');
@@ -70,8 +75,8 @@ export function paintWorksheetSparkline(source: Fields, width: number, height: n
   }
   for (const [index, value] of values.entries()) {
     if (value === null) continue;
-    const mark = group.high && value === hi ? 'high' : group.low && value === lo ? 'low' : group.first && index === 0 ? 'first'
-      : group.last && index === values.length - 1 ? 'last' : group.negative && value < 0 ? 'negative' : group.markers ? 'markers' : undefined;
+    const mark = group.high && original[index] === rawMax ? 'high' : group.low && original[index] === rawMin ? 'low' : group.first && index === 0 ? 'first'
+      : group.last && index === values.length - 1 ? 'last' : group.negative && value < 0 ? 'negative' : type==='line' && group.markers ? 'markers' : undefined;
     context.fillStyle = mark ? color(colors[mark], mark === 'negative' ? '#b44c52' : series) : series;
     if (type === 'line') {
       if (!mark) continue;

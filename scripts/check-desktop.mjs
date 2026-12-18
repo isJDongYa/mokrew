@@ -1715,6 +1715,7 @@ try {
       packageOpc: ['./check-xlsx-package-desktop.mjs', 'xlsxPackageFixtures', 'checkXlsxPackage'],
       packageSecurity: ['./check-xlsx-package-security-desktop.mjs', 'xlsxPackageSecurityFixtures', 'checkXlsxPackageSecurity'],
       compatibility: ['./check-xlsx-compatibility-desktop.mjs', 'xlsxCompatibilityFixtures', 'checkXlsxCompatibility'],
+      mceChoice: ['./check-xlsx-compatibility-desktop.mjs', 'xlsxChoiceFixtures', 'checkXlsxChoice'],
       schema: ['./check-xlsx-schema-desktop.mjs', 'xlsxSchemaFixtures', 'checkXlsxSchema'],
       printing: ['./check-xlsx-print-desktop.mjs', 'xlsxPrintFixtures', 'checkXlsxPrint'],
       overflow: ['./check-xlsx-overflow-desktop.mjs', 'xlsxOverflowFixtures', 'checkXlsxOverflow'],
@@ -1799,6 +1800,7 @@ try {
       taskPane: ['./check-xlsx-task-pane-desktop.mjs','taskPaneFixtures','checkTaskPane'],
       zoomSelection: ['./check-xlsx-zoom-selection-desktop.mjs','selectionZoomFixtures','checkSelectionZoom'],
       queryRetarget: ['./check-xlsx-query-retarget-desktop.mjs','queryRetargetFixtures','checkQueryRetarget'],
+      querySnapshot: ['./check-xlsx-query-snapshot-desktop.mjs','importedQueryFixtures','checkImportedQuery'],
       queryOutputs: ['./check-xlsx-query-outputs-desktop.mjs','queryOutputsFixtures','checkQueryOutputs'],
       localQueries: ['./check-xlsx-local-queries-desktop.mjs','localQueryFixtures','checkLocalQueries'],
       subtotalUI: ['./check-xlsx-subtotal-desktop.mjs','subtotalFixtures','checkSubtotal'],
@@ -1810,6 +1812,11 @@ try {
       validAlerts: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationAlerts'],
       validConditions: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationConditions'],
       validCircles: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationCircles'],
+      countArguments: ['./check-xlsx-standard-count-desktop.mjs','homeFixtures','checkCountArguments'],
+      visualFormulas: ['./check-xlsx-visual-formulas-desktop.mjs','visualFormulaFixtures','checkVisualFormulas'],
+      dynamicHosts: ['./check-xlsx-dynamic-filter-hosts-desktop.mjs','dynamicHostFixtures','checkDynamicHosts'],
+      dynamicImported: ['./check-xlsx-dynamic-filter-hosts-desktop.mjs','dynamicImportedFixtures','checkImportedDynamicFilters'],
+      quotedValidation: ['./check-xlsx-quoted-lists-desktop.mjs','quotedFixtures','checkQuotedValidation'],
       validLists: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationLists'],
       validSource: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationSource'],
       dateExchange: ['./check-xlsx-date-exchange-desktop.mjs', 'dateExchangeFixtures', 'checkDateExchange'],
@@ -1881,6 +1888,11 @@ try {
       watermarks: ['./check-xlsx-watermarks-desktop.mjs','watermarkFixtures','checkWatermarks'],
       picturePlacement: ['./check-xlsx-picture-placement-desktop.mjs','placementFixtures','checkPicturePlacement'],
       tilePlacement: ['./check-xlsx-picture-placement-desktop.mjs','placementFixtures','checkSheetBackground'],
+      objectPicture: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectPicture'],
+      objectBrush: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectBrush'],
+      objectNodes: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectNodes'],
+      objectStyle: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectStyle'],
+      objectText: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectText'],
       pictureGeometry: ['./check-xlsx-picture-geometry-desktop.mjs','pictureGeometryFixtures','checkPictureGeometry'],
       pictureCrop: ['./check-xlsx-picture-geometry-desktop.mjs','pictureGeometryFixtures','checkPictureCrop'],
       clearMenu: ['./check-xlsx-cell-strokes-desktop.mjs','strokeFixtures','checkClearMenu'],
@@ -1888,6 +1900,31 @@ try {
       clipboardSettings: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardSettings'],
       clipboardPicture: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardPicture'],
       painterOptions: ['./check-xlsx-painter-options-desktop.mjs','painterFixtures','checkPainterOptions'],
+      chartLayoutSource: ['./check-xlsx-chart-controls-desktop.mjs','chartLayoutSamples','checkChartLayoutSource'],
+      chartActions: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartActions'],
+      chartElements: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartElements'],
+      chartGrid: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartGrid'],
+      chartStatistics: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartStatistics'],
+      chartStrokes: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartStrokes'],
+      chartDesigns: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartDesigns'],
+      chartReshape: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartReshape'],
+      chartSource: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartSource'],
+      chartRelocation: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartRelocation'],
+      chartProperty: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartProperty'],
+      pivotMain: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotMain'],
+      pivotValues: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotValues'],
+      pivotDisplay: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotDisplay'],
+      pivotDesign: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotDesign'],
+      pivotTotals: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotTotals'],
+      pivotFields: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotFields'],
+      pivotActions: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotActions'],
+      pivotCalculation: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotCalculation'],
+      pivotRefresh: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotRefresh'],
+      pivotChart: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotChart'],
+      sparkData: ['./check-xlsx-sparkline-controls-desktop.mjs','sparkFixtures','checkSparkData'],
+      sparkStyle: ['./check-xlsx-sparkline-controls-desktop.mjs','sparkFixtures','checkSparkStyle'],
+      sparkGroups: ['./check-xlsx-sparkline-controls-desktop.mjs','sparkFixtures','checkSparkGroups'],
+      tabMove: ['./check-xlsx-worksheet-transfer-desktop.mjs','xlsxWorksheetTransferFixtures','checkTabMove'],
       tabTransfer: ['./check-xlsx-worksheet-transfer-desktop.mjs','xlsxWorksheetTransferFixtures','checkTabTransfer'],
       visibleClipboard: ['./check-xlsx-grid-fill-desktop.mjs','fillFixtures','checkVisibleClipboard'],
       fillHandles: ['./check-xlsx-grid-fill-desktop.mjs','fillFixtures','checkFillHandles'],
@@ -1942,6 +1979,8 @@ try {
       localTools: ['./check-xlsx-local-tools-desktop.mjs', 'localToolsFixtures', 'checkLocalTools'],
       ribbonFit: ['./check-xlsx-ribbon-fit-desktop.mjs', 'ribbonFitFixtures', 'checkRibbonFit'],
       fileTools: ['./check-xlsx-file-tools-desktop.mjs', 'fileToolsFixtures', 'checkFileTools'],
+      nativeWorkbookLocation: ['./check-xlsx-native-files-desktop.mjs','filePanelFixtures','checkNativeWorkbookLocation'],
+      nativeWorkbookPrint: ['./check-xlsx-native-files-desktop.mjs','filePanelFixtures','checkNativeWorkbookPrint'],
       filePanel: ['./check-xlsx-file-panel-desktop.mjs', 'filePanelFixtures', 'checkFilePanel'],
       astEditor: ['./check-xlsx-ast-editor-desktop.mjs', 'xlsxAstEditorFixtures', 'checkXlsxAstEditor'],
       historyCleanup: ['./check-xlsx-history-cleanup-desktop.mjs', 'xlsxHistoryCleanupFixtures', 'checkXlsxHistoryCleanup'],
@@ -1978,6 +2017,43 @@ try {
       retainedPictures: ['./check-xlsx-retained-pictures-desktop.mjs','retainedPictureFixtures','checkRetainedPictures'],
       retainedDrawings: ['./check-xlsx-retained-drawings-desktop.mjs','retainedDrawingFixtures','checkRetainedDrawings'],
       nativeShapes: ['./check-xlsx-native-shapes-desktop.mjs', 'nativeShapeFixtures', 'checkXlsxNativeShapes'],
+      insertLinks: ['./check-xlsx-insert-galleries-desktop.mjs','homeFixtures','checkInsertLinks'],
+      headerWhitespace: ['./check-xlsx-page-controls-desktop.mjs','headerSpaceFixtures','checkHeaderWhitespace'],
+      pageControls: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageControls'],
+      pageAreas: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageAreas'],
+      pageTitles: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageTitles'],
+      pageBreaks: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageBreaks'],
+      gridResize: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridResize'],
+      gridReveal: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridReveal'],
+      gridDrag: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridDrag'],
+      gridRuler: ['./check-xlsx-screen-measurements-desktop.mjs','rulerFixtures','checkSheetRuler'],
+      gridDensity: ['./check-xlsx-screen-density-desktop.mjs','homeFixtures','checkScreenDensity'],
+      gridPaint: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridPaint'],
+      gridFreeze: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridFreeze'],
+      gridSelection: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridSelection'],
+      gridMenu: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridMenu'],
+      gridAxes: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridAxes'],
+      gridShortcuts: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridShortcuts'],
+      textEntry: ['./check-xlsx-draft-controls-desktop.mjs','homeFixtures','checkTextEntry'],
+      candidateEntry: ['./check-xlsx-draft-controls-desktop.mjs','homeFixtures','checkCandidateEntry'],
+      referenceEntry: ['./check-xlsx-draft-controls-desktop.mjs','homeFixtures','checkReferenceEntry'],
+      functionNames: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionNames'],
+      functionAudit: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionAudit'],
+      functionErrors: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionErrors'],
+      functionCatalog: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionCatalog'],
+      functionGroups: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionGroups'],
+      functionCalculation: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionCalculation'],
+      pageBeauty: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageBeauty'],
+      pageThemes: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageThemes'],
+      insertGalleries: ['./check-xlsx-insert-galleries-desktop.mjs','homeFixtures','checkInsertGalleries'],
+      insertAttachments: ['./check-xlsx-insert-galleries-desktop.mjs','assetFixtures','checkInsertAttachments'],
+      numericTable: ['./check-xlsx-insert-galleries-desktop.mjs','homeFixtures','checkNumericTable'],
+      chartGalleries: ['./check-xlsx-insert-charts-desktop.mjs','homeFixtures','checkChartGalleries'],
+      dashboardSource: ['./check-xlsx-insert-charts-desktop.mjs','homeFixtures','checkDashboardSource'],
+      pivotNamed: ['./check-xlsx-pivot-sources-desktop.mjs','homeFixtures','checkPivotNamed'],
+      pivotNamedChart: ['./check-xlsx-pivot-sources-desktop.mjs','homeFixtures','checkPivotNamedChart'],
+      pivotMultiple: ['./check-xlsx-pivot-sources-desktop.mjs','homeFixtures','checkPivotMultiple'],
+      insertControls: ['./check-xlsx-insert-controls-desktop.mjs','homeFixtures','checkInsertControls'],
       formControls: ['./check-xlsx-form-controls-desktop.mjs', 'formCheckboxFixtures', 'checkXlsxFormControls'],
       camera: ['./check-xlsx-camera-desktop.mjs', 'cameraFixtures', 'checkXlsxCamera'],
       worksheetAttachments: ['./check-xlsx-worksheet-attachments-desktop.mjs', 'worksheetAttachmentFixtures', 'checkXlsxWorksheetAttachments'],
@@ -5814,14 +5890,14 @@ try {
     await pressEnter('.worksheet-formula-input', '50');
     await until(() => evaluate(ui('td[data-cell="B5"]') + '.textContent.trim() === "50"'), 'update the formula input');
     assert.equal(await gridValue('Calculations', 'C4'), '55');
-    await hit('calculate the visible worksheet', 'button[aria-label="重算当前工作表"]');
+    await hit('calculate the visible worksheet', 'button[aria-label="计算工作表"]');
     await until(() => evaluate(ui('td[data-cell="C4"]') + '.textContent.trim() === "77"'), 'current sheet recalculation publishes the fresh cache');
     passed('XLSX-E165');
     await gridValue('Inputs', 'B5');
     await pressEnter('.worksheet-formula > input:first-child', 'B5');
     await pressEnter('.worksheet-formula-input', '61');
     await until(() => evaluate(ui('td[data-cell="B5"]') + '.textContent.trim() === "61"'), 'second manual edit');
-    await hit('calculate all worksheets', 'button[aria-label="重新计算"]');
+    await hit('calculate all worksheets', 'button[aria-label="计算工作簿"]');
     await gridValue('Calculations', 'C4', '88');
     passed('XLSX-E164');
     await valueOf(calcSettings, 'auto');
@@ -5846,7 +5922,7 @@ try {
     assert.equal(await gridValue('Calendar cases', 'B4'), '');
     await click('button.document-mode[aria-label="编辑"]');
     await hit('calendar calculations in the Excel ribbon', '[role=tab][aria-label="公式"]');
-    await hit('calculate uncached calendar formulas', 'button[aria-label="重新计算"]');
+    await hit('calculate uncached calendar formulas', 'button[aria-label="计算工作簿"]');
     await gridValue('Calendar cases', 'B4', '1986');
     await gridValue('Calendar cases', 'B13', '21');
     await gridValue('Calendar cases', 'B14', '22');
@@ -5862,7 +5938,7 @@ try {
     await openOffice(auditWorkbook, '.worksheet-grid');
     await click('button.document-mode[aria-label="编辑"]');
     await hit('formula auditing ribbon', '[role=tab][aria-label="公式"]');
-    await hit('recalculate the workbook with the authored table', 'button[aria-label="重新计算"]');
+    await hit('recalculate the workbook with the authored table', 'button[aria-label="计算工作簿"]');
     await gridValue(auditSheet, 'B4', '17');
     await gridValue(auditSheet, 'B7', '91');
     const selectAuditCell = async address => {
@@ -5951,7 +6027,7 @@ try {
     await openOffice(criteriaWorkbook, '.worksheet-grid');
     await click('button.document-mode[aria-label="编辑"]');
     await hit('Excel formulas ribbon for the criteria workbook', '[role=tab][aria-label="公式"]');
-    await hit('recalculate criteria and arrays', 'button[aria-label="重新计算"]');
+    await hit('recalculate criteria and arrays', 'button[aria-label="计算工作簿"]');
     await gridValue('Averages', 'G2', '25');
     await gridValue('Quotas', 'G3', '2');
     await gridValue('Thresholds', 'G9', '27');
@@ -5975,7 +6051,7 @@ try {
     await openOffice(statisticsWorkbook, '.worksheet-grid');
     await click('button.document-mode[aria-label="编辑"]');
     await hit('statistical formulas ribbon', '[role=tab][aria-label="公式"]');
-    await hit('recalculate the statistical fixtures', 'button[aria-label="重新计算"]');
+    await hit('recalculate the statistical fixtures', 'button[aria-label="计算工作簿"]');
     await gridValue('Statistics', 'D3', '5.5');
     for (const [tab, address, expected] of [
       ['Statistics', 'D7', 6.906666667], ['Statistics', 'D9', 5.444454702],
@@ -6001,7 +6077,7 @@ try {
       await openOffice(name, '.worksheet-grid');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('open formulas for rank and percentiles', '[role=tab][aria-label="公式"]');
-      await hit('calculate order statistics in the native workbook', 'button[aria-label="重新计算"]');
+      await hit('calculate order statistics in the native workbook', 'button[aria-label="计算工作簿"]');
       await until(async () => (await host.runtime.dispatch('document.status', { id: await activeDocument() })).dirty, 'statistical formula caches change');
       for (const [address, expected] of [['C5', 5], ['C7', 3], ['C9', 1.9], ['C11', .066], ['C13', 3.5], ['C14', 3]]) {
         await until(async () => Number(await gridValue('Distribution review', address)) === expected, 'grid displays ' + address + ' after calculation');
@@ -6022,7 +6098,7 @@ try {
       assert.equal(await gridValue('Statistics', 'D5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show statistical workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('calculate the uncached distribution and regression cases', 'button[aria-label="重新计算"]');
+      await hit('calculate the uncached distribution and regression cases', 'button[aria-label="计算工作簿"]');
       const checkNumber = (address, value) => until(async () => {
         const actual = await gridValue('Statistics', address);
         return actual !== '' && Math.abs(Number(actual) - value) < 1e-8;
@@ -6051,7 +6127,7 @@ try {
       assert.equal(await gridValue('Number systems', 'C10'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show engineering workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the engineering workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the engineering workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Number systems', 'C10', '0001');
       await gridValue('Number systems', 'C13', 'FFFFFFFE00');
       await gridValue('Complex values', 'C5', '-3.5+19.6i');
@@ -6072,7 +6148,7 @@ try {
       assert.equal(await gridValue('Distributions', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show probability workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the probability workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the probability workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Distributions', 'C5', '0.75');
       await until(async () => Math.abs(Number(await gridValue('Significance tests', 'C5')) - .477878344488724) < 5e-8,
         'show the calculated chi-square right-tail probability');
@@ -6091,7 +6167,7 @@ try {
       assert.equal(await gridValue('Cash and rates', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show finance workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the finance workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the finance workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Cash and rates', 'C5', '-11135.23');
       await gridValue('Asset depreciation', 'C5', '186083.33');
       await gridValue('Coupon dates', 'C11', '2007-05-15');
@@ -6110,7 +6186,7 @@ try {
       assert.equal(await gridValue('Coupon bonds', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show the securities workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the securities workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the securities workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Coupon bonds', 'C5', '94.6344');
       await gridValue('Discount securities', 'C15', '9.4151%');
       await gridValue('Irregular coupons', 'C11', '99.8783');
@@ -6129,7 +6205,7 @@ try {
       assert.equal(await gridValue('Reference cases', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show database workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the database workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the database workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Reference cases', 'C5', '12');
       await gridValue('Filter behavior', 'C7', 'Pear?');
       await gridValue('Filter behavior', 'C24', '34');
@@ -6155,7 +6231,7 @@ try {
       assert.equal(await gridValue('Reference cases', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show the lookup workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the lookup workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the lookup workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Reference cases', 'C5', '$G$5');
       await gridValue('Lookup behavior', 'C5', '12');
       await gridValue('Lookup behavior', 'C13', '10');

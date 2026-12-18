@@ -1,5 +1,5 @@
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
-import { categories, functions, functionHint, functionName, parameterName, recentFunctions, rememberFunction, signatures } from './sheet-function-catalog.js';
+import { categories, functions, functionHint, functionName, parameterName, findFunctions, signatures } from './sheet-function-catalog.js';
 import { button, element, textButton } from './dom.js';
 
 type Preview = {value?:string; error?:string; invalid?:boolean; pending?:string; volatile?:boolean};
@@ -88,16 +88,25 @@ export function openSheetFunctionWizard(options:Options) {
 
   function search() {
     heading(label('插入函数','Insert function'));
+    dialog.classList.add('is-searching');
+    const tabs=element('div','sheet-settings-tabs');
+    tabs.setAttribute('role','tablist');
+    const all=button(label('全部函数','All functions'),()=>search());
+    const common=button(label('常用公式','Formula templates'),()=>templates(false));
+    for(const tab of [all,common]){tab.setAttribute('role','tab');tabs.append(tab)}
+    all.setAttribute('aria-selected','true');
+    common.setAttribute('aria-selected','false');
     const query=element('input','sheet-function-search');
     query.placeholder=label('搜索函数名称或用途','Find a function by name or purpose');
-    query.setAttribute('aria-label',query.placeholder);
+    query.setAttribute('aria-label',label('查找函数','Find function'));
     const category=element('select','sheet-function-category');
     category.setAttribute('aria-label',label('函数类别','Category'));
+    category.add(new Option(label('常用函数','Commonly used'),'common'));
     category.add(new Option(label('全部函数','All functions'),''));
-    const recent=recentFunctions();
     category.add(new Option(label('最近使用','Recently used'),'recent'));
     for (const [id,title] of Object.entries(categories)) category.add(new Option(label(title,id),id));
-    category.value=options.category??'';
+    category.add(new Option(label('推荐','Recommended'),'recommended'));
+    category.value=options.category??'common';
     const matches=element('select','sheet-function-matches');
     matches.size=9;
     matches.setAttribute('aria-label',label('选择函数','Select function'));
@@ -106,25 +115,21 @@ export function openSheetFunctionWizard(options:Options) {
       const fn=functions.find(f=>f.name===matches.value);
       ok.disabled=!fn;
       const parameters=fn?.fields??[];
-      hint.textContent=fn?fn.name+'('+parameters.map((value,i)=>i<fn.minimumArguments?value:'['+value+']').join(', ')+
-        (fn.maximumArguments>parameters.length?', …':'')+') · '+functionHint(fn,label)+(signatures[fn.name]?' · '+signatures[fn.name]:''):label('未找到匹配的函数','No matches');
+      hint.replaceChildren();
+      if(!fn){hint.textContent=label('未找到匹配的函数','No matches');return}
+      const signature=signatures[fn.name]??fn.name+'('+parameters.map((value,i)=>i<fn.minimumArguments?value:'['+value+']').join(', ')+
+        (fn.maximumArguments>parameters.length?', …':'')+')';
+      hint.append(element('strong','',signature),element('span','',functionHint(fn,label)));
     }
     function filter() {
-      const term=functionName(query.value.trim());
-      matches.replaceChildren();
-      const score=(name:string)=>name===term?0:name.startsWith(term)?1:name.includes(term)?2:3;
-      const choices=functions.filter(fn=>{
-        if (category.value==='recent' ? !recent.includes(fn.name) : category.value && category.value!==fn.category) return false;
-        return [fn.name,fn.summary,fn.purpose,categories[fn.category],fn.category].some(s=>s?.toUpperCase().includes(term));
-      });
-      choices.sort((a,b)=>score(a.name)-score(b.name) || (category.value==='recent'?recent.indexOf(a.name)-recent.indexOf(b.name):0));
-      for (const fn of choices) matches.append(new Option(fn.name+'   ·   '+functionHint(fn,label),fn.name));
-      matches.value=[...matches.options].find(o=>o.value===(term || (!category.value?'SUM':'')))?.value ?? matches.options[0]?.value ?? '';
+      const choices=findFunctions(query.value,category.value==='recommended'?'':category.value);
+      matches.replaceChildren(...choices.map(fn=>new Option(fn.name,fn.name)));
+      matches.selectedIndex=choices.length?0:-1;
       describe();
     }
     matches.onchange=describe;
     matches.ondblclick=()=>{if (!ok.disabled) accept?.()};
-    query.oninput=filter;
+    query.oninput=()=>{category.value=query.value.trim()?'recommended':'common';filter()};
     query.onkeydown=event=>{
       if (event.isComposing || !matches.length || !['ArrowUp','ArrowDown'].includes(event.key)) return;
       event.preventDefault();
@@ -133,12 +138,17 @@ export function openSheetFunctionWizard(options:Options) {
       describe();
     };
     category.onchange=filter;
-    body.replaceChildren(category,query,matches,hint);
+    const field=(text:string,control:HTMLElement)=>{
+      const row=element('label','sheet-function-control',text);row.append(control);return row;
+    };
+    body.replaceChildren(tabs,field(label('查找函数','Find function'),query),field(label('或选择类别','Or select a category'),category),
+      field(label('选择函数','Select a function'),matches),hint);
     accept=()=>edit(matches.value,[]);
     filter();
     query.focus();
   }
   function edit(name:string,initial:string[]) {
+    dialog.classList.remove('is-searching');
     const id=functionName(name), spec=functions.find(f=>f.name===id);
     const paired=['MAXIFS','MINIFS','SUMIFS','AVERAGEIFS','COUNTIFS'].includes(id);
     const existingFormula=options.formula;
@@ -195,7 +205,6 @@ export function openSheetFunctionWizard(options:Options) {
             : label('公式结果  =  ','Result  =  ')+value.value;
           accept=()=>{
             if (ok.disabled) return;
-            rememberFunction(id);
             close(unchanged?undefined:formula);
           };
         } catch {
@@ -273,8 +282,7 @@ export function openSheetFunctionWizard(options:Options) {
     inputs[0]?.focus();
     trial();
   }
-  if (options.category==='conditional' || options.category==='templates') {
-    const stats=options.category==='conditional';
+  function templates(stats:boolean) {
     dialog.classList.add('sheet-template-pane');
     const choices=element('select','sheet-template-choices');
     const caption=label(stats?'条件统计':'便捷公式',stats?'Conditional summary':'Formula templates');
@@ -291,10 +299,17 @@ export function openSheetFunctionWizard(options:Options) {
       edit(id,stats ? previous.slice(0,2) : []);
     };
     function listValues() { return Array.from(body.querySelectorAll('input'),i=>i.value) }
-    header.after(choices);
+    const back=button(label('全部函数','All functions'),()=>{
+      stopPreview();
+      choices.remove();back.remove();dialog.classList.remove('sheet-template-pane');
+      result.replaceChildren();delete result.dataset.state;search();
+    });
+    header.after(back,choices);
+    edit(options.initialName??templates[0]!,options.range?[options.range]:[]);
   }
   const existing=outerCall(options.formula);
-  if (options.initialName) edit(options.initialName,options.range?[options.range]:[]);
+  if(options.category==='conditional'||options.category==='templates')templates(options.category==='conditional');
+  else if (options.initialName) edit(options.initialName,[]);
   else if (existing) edit(existing.name,existing.args);
   else search();
 }

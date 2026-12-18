@@ -150,3 +150,21 @@ test('V026 copy custom row heights and column widths, restore all four original 
     assert.deepEqual(values(saved,'H16 I16 H17 I17'),['K1',90,'K2',80]);
   });
 });
+
+test('whole-axis movement only enumerates affected cells and keeps overlap and formula dependencies',()=>{
+  const transfer=(range,destinationCell)=>({kind:'sheet.moveRange',sourceSheetId:sheet,destinationSheetId:sheet,range,destinationCell});
+  const s=blank(name,options);
+  apply(s,set('D2',[[7,11,'replace']]),set('F7',[['clear']]),set('D1048576',[[17]]),formula('H1','D2+E2'));
+  s.apply(transfer('D1:E1048576','E1'));
+  const refs='D2 E2 F2 F7 D1048576 E1048576';
+  const result=[null,7,11,null,null,17];
+  assert.deepEqual(values(s,refs),result);
+  s.undo();assert.deepEqual(values(s,refs),[7,11,'replace','clear',17,null]);
+  s.redo();assert.deepEqual(values(s,refs),result);
+  s.apply(transfer('A2:XFD2','A8'));
+  s.apply({kind:'workbook.recalculate'});
+  roundTrip(s,doc=>{
+    assert.deepEqual(values(doc,refs+' E8 F8'),[null,null,null,null,null,17,7,11]);
+    assert.equal(read(doc)({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:sheet,cell:'H1'}}).xlsx.cell.formula.text,'E8+F8');
+  });
+});

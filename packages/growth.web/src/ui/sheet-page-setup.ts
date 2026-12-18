@@ -37,6 +37,8 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     return {tab,pane};
   });
   function visit(active:HTMLElement) {
+    if(active===margin)margin.append(preview);
+    else if(preview.parentElement!==form)form.insertBefore(preview,sync);
     for(const {tab,pane} of pages) {
       pane.hidden=pane!==active;
       tab.setAttribute('aria-selected',String(pane===active));
@@ -78,7 +80,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     parent.append(field(label,item));
     return item;
   }
-  const currentId = Number(setup.paperSize ?? 1);
+  const currentId = Number(setup.paperSize ?? 9);
   const current = sheetPaperDimensions({paperSize:currentId, paperWidth:setup.paperWidth, paperHeight:setup.paperHeight});
   const paperChoices = sheetPaperSizes.map(([id,name,w,h]) =>
     [String(id), name + ' (' + Number(w.toFixed(3)) + ' × ' + Number(h.toFixed(3)) + ' mm) · #' + id]);
@@ -89,10 +91,38 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
   }
   const paper=choice(page,t('纸张大小','Paper size'),paperChoices,current.custom?'custom':currentId);
   const orientation=choice(page,t('方向','Orientation'),[['default',t('默认','Default')],['portrait',t('纵向','Portrait')],['landscape',t('横向','Landscape')]],setup.orientation??'default');
+  const direction=element('div','sheet-page-direction');
+  direction.setAttribute('role','radiogroup');
+  direction.ariaLabel=t('方向','Orientation');
+  const portrait=button(t('纵向','Portrait'),()=>setDirection('portrait'),'rectangle-vertical','flat-button');
+  const landscape=button(t('横向','Landscape'),()=>setDirection('landscape'),'rectangle-horizontal','flat-button');
+  function setDirection(value:string) {
+    orientation.value=value;reflect();
+  }
+  for(const item of [portrait,landscape]){
+    item.setAttribute('role','radio');
+    item.append(element('span','',item.ariaLabel!));
+    item.onkeydown=event=>{
+      if(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(event.key)){
+        event.preventDefault();const next=item===portrait?landscape:portrait;next.focus();next.click();
+      }
+    };
+  }
+  orientation.parentElement!.hidden=true;
+  direction.append(portrait,landscape);
+  page.prepend(direction);
   const fit=choice(page,t('缩放方式','Scaling'),[['scale',t('调整为','Scale to')],['fit',t('适应页数','Fit to')]],sheet.fitToPage?'fit':'scale');
   const scale=number(page,t('打印比例 (%)','Print scale (%)'),setup.scale??100,10,400);
   const width=number(page,t('横向页数','Pages wide'),setup.fitToWidth??1);
   const height=number(page,t('纵向页数','Pages tall'),setup.fitToHeight??1);
+  const dpi=Number(setup.horizontalDpi??600);
+  const quality=choice(page,t('打印质量','Print quality'),[150,300,600,1200,2400].map(value=>
+    [String(value),value+t(' 点/英寸',' dpi')]),dpi);
+  const firstPage=input(t('起始页码','First page number'),setup.useFirstPageNumber?String(setup.firstPageNumber??1):'');
+  const auto=t('自动','Auto');
+  firstPage.placeholder=auto;firstPage.inputMode='numeric';
+  page.append(field(t('起始页码','First page number'),firstPage));
+  margin.classList.add('sheet-margin-layout');
   const sides=[
     ['top',t('上','Top'),.75],['bottom',t('下','Bottom'),.75],['left',t('左','Left'),.7],['right',t('右','Right'),.7],
     ['header',t('页眉','Header'),.3],['footer',t('页脚','Footer'),.3],
@@ -102,10 +132,13 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     // Match the two-decimal display without resaving a rounded inch value on every OK.
     const displayed=Math.round((inches*2.54+Number.EPSILON)*100)/100;
     const control=number(margin,name+' (cm)',displayed.toFixed(2),0,100,'any');
+    control.parentElement!.style.gridArea=key;
     return {key,control,value:()=>control.valueAsNumber===displayed?inches:control.valueAsNumber/2.54};
   });
   const horizontal=check(margin,t('水平居中','Center horizontally'),opts.horizontalCentered);
   const vertical=check(margin,t('垂直居中','Center vertically'),opts.verticalCentered);
+  horizontal.parentElement!.style.gridArea='horizontal';
+  vertical.parentElement!.style.gridArea='vertical';
   const first=check(header,t('首页不同','Different first page'),bands.differentFirst);
   const even=check(header,t('奇偶页不同','Different odd and even pages'),bands.differentOddEven);
   const band=choice(header,t('预览页','Preview page'),[['odd',t('常规页','Odd')],['even',t('偶数页','Even')],['first',t('首页','First')]],'odd');
@@ -118,14 +151,42 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     fields[id+key]=control;
     header.append(field(name,control));
   }
+  for(const [suffix,label] of [['Header',t('页眉','Header')],['Footer',t('页脚','Footer')]] as const){
+    const actions=element('div','sheet-band-actions');
+    const templates=choice(actions,label+t('预设',' preset'),[
+      ['custom',t('自定义','Custom')],['',t('无','None')],['&C&P',t('页码','Page number')],
+      ['&C&P / &N',t('页码 / 总页数','Page / pages')],['&C&A',t('工作表名','Sheet name')],
+      ['&L&A&R&P',t('表名与页码','Sheet name and page')],['&C&F',t('文件名','File name')],
+    ],'custom');
+    templates.dataset.bandPreset=suffix;
+    const custom=button(t('自定义','Custom ')+label,()=>{
+      const target=fields[band.value+suffix]!;
+      target.focus();target.select();
+    });
+    actions.append(custom);
+    templates.oninput=event=>event.stopPropagation();
+    templates.onchange=()=>{
+      if(templates.value==='custom'){custom.click();return}
+      fields[band.value+suffix]!.value=templates.value;
+      showHeadings();
+    };
+    header.insertBefore(actions,fields['odd'+suffix]!.parentElement!);
+    for(const variant of ['odd','even','first'])actions.after(fields[variant+suffix]!.parentElement!);
+  }
   header.append(element('small','',t('&P 页码　&N 总页数　&A 表名　&G 保留原图','&P page   &N pages   &A sheet   &G existing picture')));
   const badge=element('small','sheet-setup-page-number');
   header.append(badge);
-  const normalizeBand=(value:string)=>value && !/^&[LCR]/u.test(value)?'&C'+value:value;
+  function bandText(key:string) {
+    const value=fields[key]!.value,original=stringValue(object(bands[key]).raw);
+    // A textarea normalizes CR and CRLF on assignment. Preserve the original
+    // field verbatim unless the user actually changed its displayed text.
+    if(value===original.replace(/\r\n?/gu,'\n'))return original;
+    return value && !/^&[LCR]/u.test(value)?'&C'+value:value;
+  }
   let lastHeading='',generation=0,headingTimer=0;
   function showHeadings() {
     const record={sheet:sheet.id,variant:band.value,differentFirst:first.checked,
-      header:normalizeBand(fields[band.value+'Header']!.value),footer:normalizeBand(fields[band.value+'Footer']!.value)};
+      header:bandText(band.value+'Header'),footer:bandText(band.value+'Footer')};
     const key=JSON.stringify(record);
     if (lastHeading===key) return;
     lastHeading=key;
@@ -193,15 +254,15 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
   const area=rangeField(t('打印区域','Print area'),'area',unqualify(sheet.printArea).join(','));
   const rows=rangeField(t('顶端标题行','Rows to repeat'),'rows',titles.find(v=>/^\$?\d/u.test(v)));
   const columns=rangeField(t('左端标题列','Columns to repeat'),'columns',titles.find(v=>/^\$?[a-z]/iu.test(v)));
-  output.append(element('small','',t('仅支持重复顶端行和左端列。无法设置底端标题行。','Only top rows and left columns can repeat. Bottom rows cannot be repeated.')));
+  const repeatBottom=rangeField(t('底端标题行','Rows to repeat at bottom'),'rows',unqualify(sheet.printBottomTitles)[0]);
+  const monochrome=check(output,t('单色打印','Black and white'),setup.blackAndWhite);
   const lines=check(output,t('打印网格线','Gridlines'),opts.gridLines);
-  const headings=check(output,t('打印行列标题','Headings'),opts.headings);
+  const headings=check(output,t('打印行号列标','Headings'),opts.headings);
   const comments=choice(output,t('批注','Comments'),[['none',t('无','None')],['asDisplayed',t('如同显示','As displayed')],['atEnd',t('工作表末尾','End of sheet')]],setup.cellComments);
   const errors=choice(output,t('错误值','Errors'),[['displayed',t('显示原值','As displayed')],['blank',t('空白','Blank')],['dash','--'],['NA','#N/A']],setup.errors);
   const order=choice(output,t('打印顺序','Page order'),[['downThenOver',t('先下后右 ↓→','Down then over')],['overThenDown',t('先右后下 →↓','Over then down')]],setup.pageOrder);
   const ordering=element('output','sheet-page-order');
   output.append(ordering);
-  output.append(element('small','',t('底端标题行无法用标准 XLSX 重复标题保存。设备选项请在系统打印窗口设置。','Bottom repeat rows cannot be saved as XLSX print titles. Device options are in the system print dialog.')));
   const sync=element('details','sheet-setup-sync');
   sync.append(element('summary','',t('同步纸张、页边距、页眉页脚和打印选项到其他表','Sync page, margins, headers, footers and options to other sheets')));
   const other=sheets.filter(s=>s.id!==sheet.id&&s.kind!=='chartSheet' && s.kind!=='chartsheet').map(s=>({s,item:check(sync,stringValue(s.name),false)}));
@@ -221,6 +282,8 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     });
     scale.disabled=fit.value==='fit';
     width.disabled=height.disabled=!scale.disabled;
+    portrait.ariaChecked=String(size.width<=size.height);
+    landscape.ariaChecked=String(size.width>size.height);
     const wide=size.width/10, tall=size.height/10;
     preview.style.aspectRatio=String(wide/tall);
     ordering.textContent=order.value==='overThenDown'?'① → ② → ③\n④ → ⑤ → ⑥':'①　③　⑤\n↓　 ↓　 ↓\n②　④　⑥';
@@ -235,6 +298,10 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     for(const option of Array.from(band.options))option.disabled=option.value==='first'?!first.checked:option.value==='even'&&!even.checked;
     if(band.selectedOptions[0]?.disabled)band.value='odd';
     for(const [key,item] of Object.entries(fields))item.parentElement!.hidden=!key.startsWith(band.value);
+    for(const preset of header.querySelectorAll<HTMLSelectElement>('[data-band-preset]')){
+      const raw=fields[band.value+preset.dataset.bandPreset]!.value;
+      preset.value=[...preset.options].some(o=>o.value===raw)?raw:'custom';
+    }
     showHeadings();
   }
   form.oninput=reflect;
@@ -243,19 +310,32 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     error.textContent='';
     const row=rows.value.trim(), col=columns.value.trim().toUpperCase();
     const areas=area.value.trim()?area.value.trim().split(',').map(v=>v.trim().toUpperCase()):[];
-    const bad=(row&&!/^\$?\d+:\$?\d+$/u.test(row))||(col&&!/^\$?[A-Z]+:\$?[A-Z]+$/u.test(col))||areas.some(v=>!sheetRange(v));
+    const footer=repeatBottom.value.trim();
+    const validRows=(v:string)=>{
+      const match=/^\$?(\d+):\$?(\d+)$/u.exec(v);
+      return match && +match[1]!>0 && +match[1]!<=+match[2]! && +match[2]!<=1048576;
+    };
+    const bad=(footer&&!validRows(footer))||(row&&!validRows(row))||(col&&!/^\$?[A-Z]+:\$?[A-Z]+$/u.test(col))||areas.some(v=>!sheetRange(v));
     if (bad) {visit(output);error.textContent=t('请检查区域、标题行和标题列的方向及地址。','Check print area, row and column references.');return}
-    const pageSetup={orientation:orientation.value,pageOrder:order.value,errors:errors.value,cellComments:comments.value,
+    const pageNumber=firstPage.value.trim();
+    if(pageNumber&&pageNumber!==auto&&(!/^[1-9]\d*$/u.test(pageNumber)||Number(pageNumber)>4294967295)){
+      visit(page);firstPage.focus();error.textContent=t('起始页码应为正整数或自动。','Enter a positive first page number or Auto.');return;
+    }
+    const numbered=!!pageNumber&&pageNumber!==auto;
+    const pageSetup={blackAndWhite:monochrome.checked,
+      ...(Number(quality.value)!==dpi?{horizontalDpi:Number(quality.value),verticalDpi:Number(quality.value),usePrinterDefaults:false}:{}),
+      ...(numbered?{useFirstPageNumber:true,firstPageNumber:Number(pageNumber)}:setup.useFirstPageNumber?{useFirstPageNumber:false}:{}),
+      orientation:orientation.value,pageOrder:order.value,errors:errors.value,cellComments:comments.value,
       // fitToPage selects the active mode. Keep the other mode's settings for switching back.
       ...(scale.disabled ? { fitToWidth: width.valueAsNumber, fitToHeight: height.valueAsNumber } : { scale: scale.valueAsNumber }) };
     const printOptions={horizontalCentered:horizontal.checked,verticalCentered:vertical.checked,headings:headings.checked,gridLines:lines.checked};
     const pageMargins=Object.fromEntries(cm.map(({key,value})=>[key,value()]));
-    const headerFooter={...Object.fromEntries(Object.entries(fields).map(([key,control])=>[key,control.value===object(bands[key]).raw ? control.value : normalizeBand(control.value)])),differentFirst:first.checked,differentOddEven:even.checked};
+    const headerFooter={...Object.fromEntries(Object.keys(fields).map(key=>[key,bandText(key)])),differentFirst:first.checked,differentOddEven:even.checked};
     const commands:Fields[]=[];
     for(const target of [sheet,...other.filter(i=>i.item.checked).map(i=>i.s)]) {
       // Leaving an existing vendor code alone must not resubmit it as a new setting.
       const same = target === sheet && (current.custom ? paper.value==='custom' : Number(paper.value)===currentId);
-      const stock = same ? {} : paper.value==='custom' ? {paperWidth:setup.paperWidth,paperHeight:setup.paperHeight}
+      const stock = same&&setup.paperSize!==undefined ? {} : paper.value==='custom' ? {paperWidth:setup.paperWidth,paperHeight:setup.paperHeight}
         : isSheetPaperSize(Number(paper.value)) ? {paperSize:Number(paper.value),paperWidth:null,paperHeight:null} : {};
       commands.push({kind:'sheet.setProperties',sheetId:target.id,fitToPage:scale.disabled},
         {kind:'sheet.setPrintSettings',sheetId:target.id,pageSetup:{...pageSetup,...stock},pageMargins,printOptions,headerFooter});
@@ -264,13 +344,14 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
       if(values.join(',')===unqualify(previous).join(','))return;
       const prefix="'"+stringValue(sheet.name).replaceAll("'","''")+"'!";
       const formula=values.map(v=>prefix+v.replaceAll('$','').replace(/([A-Z]+|\d+)/gu,'$$$1')).join(',');
-      commands.push({kind:formula?'workbook.upsertDefinedName':'workbook.deleteDefinedName',name:'_xlnm.'+name,
+      commands.push({kind:formula?'workbook.upsertDefinedName':'workbook.deleteDefinedName',name:name==='Print_Bottom_Titles'?name:'_xlnm.'+name,
         scopeSheetId:sheet.id,...(formula?{formula}:{})});
     }
     defined('Print_Area',areas,sheet.printArea);
     defined('Print_Titles',[row,col].filter(Boolean),sheet.printTitles);
+    defined('Print_Bottom_Titles',footer?[footer]:[],sheet.printBottomTitles);
     ok.disabled=true;
-    void dispatch({kind:'document.batch',commands}).then(()=>{saveMargins(pageMargins);cancel()}).catch(reason=>{
+    void dispatch({kind:'document.batch',commands}).then(()=>{if(cm.some(({key,value})=>Math.abs(value()-Number(margins[key]??0))>1e-8))saveMargins(pageMargins);cancel()}).catch(reason=>{
       error.textContent=String(reason);
       ok.disabled=false;
     });

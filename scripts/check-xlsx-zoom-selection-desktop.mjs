@@ -73,7 +73,8 @@ export async function checkSelectionZoom({openOffice,evaluate,ui,until,mouseClic
     await start(review,'Review');
     await pressEnter(names,'C5');await wait(cell('C5')+'.worksheet-active-cell');
     await apply(75);await pic('review75','Review',75);
-    await pressEnter(names,'C4:C7');await wait(cell('C7')+'.worksheet-active-cell');
+    await pressEnter(names,'C4:C7');await wait(cell('C4')+'.worksheet-active-cell');
+    assert.equal(await evaluate(ui(names)+'.getAttribute("aria-description")'),'C4:C7');
     const fitted=await apply('fit');
     await current('Review',fitted);await wait(cell('C4')+'.worksheet-active-cell');await wait(cell('C7'));
     assert.equal(await read(names),'C4');assert.equal(fitted,333);

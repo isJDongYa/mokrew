@@ -1,3 +1,4 @@
+import { macGridRuler } from './grid-ruler.js';
 import { workbookPolicy } from './engine/xlsxRuntime/render/workbookTarget.js';
 import { readFileSync } from 'node:fs';
 import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/native';
@@ -35,6 +36,7 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
       const measure = canvas?.createCanvas(1, 1).getContext('2d');
       const families=new Map<string,ReturnType<typeof resolveSheetFont>>();
       const layoutMetrics = measure && canvas && {
+        gridRuler:process.platform==='darwin'?macGridRuler(canvas):undefined,
         substitutions:()=>[...families.values()].filter(item=>item.substituted),
         measureText: ({ text, font }: {
         text: string; font: { family: string; sizePoints: number; bold: boolean; italic: boolean };

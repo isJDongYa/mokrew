@@ -42,13 +42,13 @@ import { reviewHiddenRows } from './sheet-filter-visibility.js';
 import { rangeOperations } from './sheet-range-tools.js';
 import { worksheetDrawingTools,sheetTaskPanes } from './sheet-object-tools.js';
 import { shapeTools } from './sheet-shape-gallery.js';
-import { categories, recentFunctions } from './sheet-function-catalog.js';
+import { categories, commonFunctions, functions } from './sheet-function-catalog.js';
 import { protectionAction } from './sheet-protection.js';
-import { sheetChartOptions, openQuickChart, dashboardSnapshot } from './sheet-chart-options.js';
+import { changeChartGallery, sheetChartStyleStrip, sheetChartOptions, openQuickChart, quickChartGallery, dashboardSnapshot } from './sheet-chart-options.js';
 import { openSheetRangeSharing, openSheetSurveyIntake } from './sheet-distribution.js';
-import { openSheetPageSetup,previousMargins,saveMargins,worksheetPaperSizes, type RangePicker } from './sheet-page-setup.js';
+import { openSheetPageSetup,previousMargins,worksheetPaperSizes, type RangePicker } from './sheet-page-setup.js';
 import { tableEditControls } from './sheet-table-edit.js';
-import { sheetSymbols,editAllowedRanges } from './sheet-tool-controls.js';
+import { editAllowedRanges } from './sheet-tool-controls.js';
 import { openSheetXmlMaps } from './sheet-xml-maps.js';
 import type { createSheetClipboard } from './sheet-clipboard.js';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetLimits, sheetRange, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
@@ -68,8 +68,9 @@ import { openSheetCsvImport } from './sheet-csv-import.js';
 import { numericFilterCriteria } from './sheet-filter-tools.js';
 import { openSheetSort, warnSortScope } from './sheet-sorting.js';
 import { openSheetNames, createNamesFromLabels } from './sheet-names.js';
-import { attachmentThumbnail } from './word-embedded-object.js';
-import { clearSheetSelection, editSheetHyperlink, sheetFontControls, sheetCopyControl, sheetPasteControl, sheetSelectionStyle, sheetStyleButton, sheetStyleSelect } from './sheet-edit-controls.js';
+import {sparklineTab} from './sheet-sparkline-tools.js';
+import { localFileTools,sparklineTool,symbolTool,worksheetIcons } from './sheet-insertion-tools.js';
+import { type SheetMenuExtras, clearSheetSelection, editSheetHyperlink, sheetFontControls, sheetCopyControl, sheetPasteControl, sheetSelectionStyle, sheetStyleButton, sheetStyleSelect } from './sheet-edit-controls.js';
 import { sheetFormatPicker } from './sheet-format-pickers.js';
 import type { SheetPalette } from './sheet-format-pickers.js';
 import { sheetNumberField } from './sheet-number-field.js';
@@ -137,10 +138,10 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   transformSelection: (edit: SheetSelectionEdit) => Promise<void>,
   clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>,
   painter: { mode?: 'once'|'persistent'; toggle(selection: SheetSelection,persistent?: boolean): void },
-  cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{previewSort:(range:string)=>(()=>void)|undefined;sort:(fields:Fields,undoRange?:string)=>Promise<void>;insert:(category?:string,name?:string)=>void;names:(anchor:HTMLElement)=>void;sum:(fn?:string)=>void;pick:RangePicker;symbol:(value:string)=>void;locate:(id:string,ref:string)=>void;
+  cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{previewSort:(range:string)=>(()=>void)|undefined;sort:(fields:Fields,undoRange?:string)=>Promise<void>;insert:(category?:string,name?:string)=>void;names:(anchor:HTMLElement)=>void;sum:(fn?:string)=>void;pick:RangePicker;pickSheet:RangePicker;selectAreas:(refs:string[])=>void;symbol:(value:string)=>void;locate:(id:string,ref:string)=>void;
     goTo:()=>void;selectObjects:()=>void;reviewVisibility:(toggle?:boolean)=>boolean; groupedSheets:()=>string[]; openSheetMenu:(a:HTMLElement)=>void;
     viewMode:(mode:'breaks'|'lines'|'print')=>void;showLines:()=>boolean;
-    drawingGrid:()=>HTMLElement|undefined;read:(fields:Fields)=>Promise<Fields>;pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>}, bindFilter:(toggle:()=>void)=>void): OfficeTab[] {
+    drawingGrid:()=>HTMLElement|undefined;read:(fields:Fields)=>Promise<Fields>;pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>}, bindFilter:(toggle:()=>void,extras:SheetMenuExtras)=>void): OfficeTab[] {
   const tools = view.tools;
   const reviewAction = (caption: Caption, icon: string, mode: SheetReviewRequest, disabled = false) =>
     tools.action(caption, icon, anchor => annotations.open(anchor, mode), { disabled });
@@ -169,14 +170,16 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     else if (current.range===current.cell || current.range===current.cell+':'+current.cell) formulaTools.sum();
     else dispatch(command('autoSumSelection',{sheetId:current.sheet,range:current.range}));
   },{disabled:!sheetId || sheetProtected});
-  const aggregate=()=>tools.menu(['常用函数','Common functions'],'chevron-down',[
+  const aggregate=(home=true)=>tools.menu(['常用函数','Common functions'],'chevron-down',[
     ['SUM','求和'],['AVERAGE','平均值'],['COUNT','计数'],['MAX','最大值'],['MIN','最小值'],
   ].map(([fn,caption])=>({label:tools.label([caption!,fn!]),disabled:!singleSortTarget||sheetProtected,
     run:()=>formulaTools.sum(fn) } )).concat([
-    {label:tools.label(['条件统计','Conditional summary']),disabled:!singleSortTarget||sheetProtected,run:()=>formulaTools.insert('conditional','COUNTIF')},
+    ...(home?[{label:tools.label(['条件统计','Conditional summary']),disabled:!singleSortTarget||sheetProtected,run:()=>formulaTools.insert('conditional','COUNTIF')}]:[]),
     {label:tools.label(['其他函数…','More functions…']),disabled:!sheetId,run:()=>formulaTools.insert()}]),true,'position');
   const library=Object.entries(categories);
-  const insertCategory=(id:string)=>()=>formulaTools.insert(id);
+  const functionMenu=(id:string)=>functions.filter(fn=>fn.category===id).map(fn=>({
+    label:fn.name,run:()=>formulaTools.insert(id,fn.name),disabled:!sheetId,
+  }));
   const templates=()=>tools.action(['函数模板','Function templates'],'book-open',()=>formulaTools.insert('templates','SUMIF'),{disabled:!sheetId});
   const editRanges=(anchor:HTMLElement,manage=false)=>{
     if(!sheetId)return;
@@ -280,11 +283,6 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const sparklineTypes: readonly OfficeOption[] = [
     ['line',['折线','Line']], ['column',['柱形','Column']], ['stacked',['盈亏','Win/loss']],
   ];
-  const sparklineFor = (selection: SheetSelection) => {
-    const sheet = sheets.find(item => item.id === selection.sheet);
-    return object(records(sheet?.sparklines).find(item => item.targetCell === selection.cell)?.group);
-  };
-  const currentSparkline = target && sparklineFor(target);
   const pivot = target && records(sheet.pivotReports).map(report => sheetRange(stringValue(report.reference))).find(bounds => {
     return bounds && target.row >= bounds.start.row && target.row <= bounds.end.row
       && target.column >= bounds.start.column && target.column <= bounds.end.column;
@@ -402,17 +400,28 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     }));
   }, { disabled: !target, pressed: pane.state === 'split' });
   const chartSource = escaped + range;
-  const quickChart=(type:string,caption:Caption,glyph:string)=>tools.action(caption,glyph,anchorNode=>{
-    if (!target) return;
-    tools.app.act(async()=>{
-      const inferred=target.range.includes(':')?{}:await view.sheetData('selection-region',
-        {sheet:target.sheet,ranges:[target.range],cell:target.cell});
-      const region=stringValue(inferred.expanded??inferred.range)||target.range;
-      if(selected()?.cell!==target.cell||selected()?.sheet!==target.sheet)return;
-      openQuickChart(tools.app,anchorNode,{...target,range:region},sheetName,type,chartTypes.map(([value,text])=>[value,tools.label(text)]),
-        query=>view.sheetData('grid',query),settings=>tools.dispatch(command('addChart',settings)),object(palette.theme));
-    });
-  },{disabled:!target||sheetProtected||last.column-first.column>254});
+  const quickChart=(type:string,caption:Caption,glyph:string,full=false)=>{
+    const disabled=!target||sheetProtected||last.column-first.column>254;
+    const open=(anchorNode:HTMLElement,variant?:string)=>{
+      const target=selected();
+      if (!target) return;
+      tools.app.act(async()=>{
+        const inferred=target.range.includes(':')?{}:await view.sheetData('selection-region',
+          {sheet:target.sheet,ranges:[target.range],cell:target.cell});
+        const region=(!target.range.includes(':')&&tableArea)||stringValue(inferred.expanded??inferred.range)||target.range;
+        if(selected()?.cell!==target.cell||selected()?.sheet!==target.sheet)return;
+        openQuickChart(tools.app,anchorNode,{...target,range:region},sheetName,type,chartTypes.map(([value,text])=>[value,tools.label(text)]),
+          query=>view.sheetData('grid',query),settings=>tools.dispatch(command('addChart',settings)),object(palette.theme),variant,full);
+      });
+    };
+    const main=tools.action(caption,glyph,a=>open(a),{disabled});
+    if(full)return main;
+    const more=tools.action([caption[0]+'图库',caption[1]+' gallery'],'chevron-down',a=>{
+      quickChartGallery(tools.app,a,type,object(palette.theme),variant=>open(a,variant));
+    },{disabled,compact:true});
+    more.setAttribute('aria-haspopup','dialog');
+    return splitTool(main,more);
+  };
   const canRefreshCharts = !sheetProtected && records(sheet.drawings).some(item => {
     const chart = object(item.chart);
     return chart.format === 'classic' && !chart.pivotSource;
@@ -420,12 +429,16 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const anchor = { kind: 'oneCell', from: { row: first.row, column: first.column, rowOffset: 0, columnOffset: 0 }, width: 300, height: 180 };
   const pivotAnchor = !pivot ? anchor : { ...anchor, from: { ...anchor.from, row: pivot.start.row,
     column: Math.min(16_384, pivot.end.column + 2) } };
-  const pivotChart = () => !inPivot ? launchTool('pivotChart',['透视图','PivotChart'],'chart-column') :
-    tools.form(['透视图', 'PivotChart'], 'chart-column', [
+  const pivotChart = (context=false) => !inPivot ? launchTool('pivotChart',['透视图','PivotChart'],'chart-column') :
+    tools.form(context?['数据透视图','PivotChart']:['透视图', 'PivotChart'], 'chart-column', [
       field('type', ['图表类型', 'Chart type'], 'bar', 'text', chartTypes.filter(([id]) => id !== 'scatter')),
       field('title', ['标题', 'Title'], tools.label(['透视图', 'PivotChart'])),
-    ], !sheetProtected ? values => command('createPivotChart', { cell, name: values.title || 'PivotChart', title: values.title,
-      chartType: values.type, anchor: pivotAnchor }) : undefined);
+      field('at',['放置位置','Place at'],sheetColumn(pivotAnchor.from.column)+pivotAnchor.from.row),
+    ], !sheetProtected ? values => {
+      const at=sheetAddress(values.at??'');if(!at)throw new Error(tools.label(['请输入有效的目标首格','Enter a valid destination cell']));
+      return command('createPivotChart', {cell,name:values.title||'PivotChart',title:values.title,
+        chartType:values.type,anchor:{...pivotAnchor,from:{...pivotAnchor.from,...at}}});
+    } : undefined);
   const drawingForm = (caption: Caption, icon: string, kind: string, width: number, height: number, fields: OfficeField[]) =>
     tools.action(caption,icon,control => {
       const selection = selected();
@@ -570,7 +583,6 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     return {value:name,label:name,paint:{...(!keepFill&&{backgroundColor:'',backgroundImage:''}),...object(item.preview)}};
   });
   const sheetCommand = (kind: string, fields: Fields = {}) => sheetId ? { kind: 'workbook.' + kind, sheetId, ...fields } : undefined;
-  const boundary = { row: first.row, column: first.column };
   const activeThread=records(object(sheet.review).conversations).find(entry=>entry.reference===cell);
   const rootMessage=records(activeThread?.messages)[0];
   const allNotes=records(object(sheet.review).classicComments);
@@ -623,7 +635,11 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const pageMargins = object(printSettings.margins);
   const breakAt = (axis: 'row' | 'column', remove = false) => {
     const key = axis === 'row' ? 'rowBreaks' : 'columnBreaks';
+    const selection=selected();
+    const boundary=selection?.sheet===sheetId&&sheetRange(selection?.range??'')?.start;
+    if(!boundary)return;
     const id = axis === 'row' ? boundary.row - 1 : boundary.column - 1;
+    if(id<1)return;
     const previous = records(object(printSettings[key]).breaks).map(item => ({ id: numeric(item.position),
       min: numeric(item.min), max: numeric(item.max), manual: item.manual === true, pivotCreated: item.pivotCreated === true }));
     if (remove && !previous.some(item => item.id === id && item.manual === true)) return undefined;
@@ -638,7 +654,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   ] });
   const pageChoice=(caption:Caption,edit:Fields|undefined,checked:boolean)=>({...tools.item(caption,edit),checked});
   const openSetup=(caption:Caption,page=0)=>({label:tools.label(caption),run:()=>showPage(page)});
-  const paperId=Number(pageSetup.paperSize??1);
+  const paperId=Number(pageSetup.paperSize??9);
   const loadedSize=sheetPaperDimensions({paperSize:paperId,paperWidth:pageSetup.paperWidth,paperHeight:pageSetup.paperHeight,
     orientation:stringValue(pageSetup.orientation)});
   const loadedPaper=worksheetPaperSizes.some(([id])=>id===paperId);
@@ -646,9 +662,21 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const marginOption=(caption:Caption,values?:Fields)=>({
     label:tools.label(caption),disabled:!values||!sheetId,
     checked:!!values&&Object.keys(values).every(k=>Math.abs(Number(pageMargins[k])-Number(values[k]))<1e-7),
-    run:()=>{if(values)tools.app.act(async()=>{
-      await tools.dispatch(printCommand({pageMargins:values}));saveMargins(values);
-    })},
+    leadingSample:()=> {
+      const paper=element('span','worksheet-margin-icon');
+      if(values) paper.style.padding=['top','right','bottom','left'].map(k=>Math.round(Number(values[k])*5)+'px').join(' ');
+      paper.append(element('span'));
+      return paper;
+    },
+    sample:()=>{
+      const grid=element('span','worksheet-margin-values');
+      const captions:Caption[]=[['上','Top'],['下','Bottom'],['左','Left'],['右','Right'],['页眉','Header'],['页脚','Footer']];
+      if(values)['top','bottom','left','right','header','footer'].forEach((side,i)=>{
+        grid.append(element('span','',tools.label(captions[i]!)+' '+(Number(values[side])*2.54).toFixed(2)));
+      });
+      return grid;
+    },
+    run:()=>{if(values)tools.app.act(()=>tools.dispatch(printCommand({pageMargins:values})))},
   });
   const margins=(tb:number,lr:number,hf:number)=>({top:tb,bottom:tb,left:lr,right:lr,header:hf,footer:hf});
   const fitChoice=(caption:Caption,w:number,h:number)=>pageChoice(caption,
@@ -659,11 +687,61 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const additional=areas.filter(term=>!existingAreas.some(a=>a.slice(a.lastIndexOf('!')+1)===term.slice(term.lastIndexOf('!')+1)));
   const combinedBreak=(remove:boolean)=>{
     const changes=[
-      boundary.row>1 ? breakAt('row',remove):undefined,
-      boundary.column>1 ? breakAt('column',remove):undefined,
+      breakAt('row',remove),
+      breakAt('column',remove),
     ].filter(edit=>!!edit);
     return changes.length?Object.assign({},...changes):undefined;
   };
+  const scaleButton=tools.action(['打印缩放','Print scale'],'scaling',anchor=>{
+    const toolbar=element('form','worksheet-scale');
+    const caption=tools.label(['打印比例 (%)','Print scale (%)']);
+    const percent=input(caption,String(pageSetup.scale??100),'number');
+    percent.min='10';percent.max='400';percent.step='1';percent.required=true;
+    const submit=element('button','',tools.label(['应用','Apply']));
+    toolbar.append(element('label','',caption),percent,submit);
+    toolbar.onsubmit=event=>{
+      event.preventDefault();
+      if(!percent.reportValidity())return;
+      tools.app.popups.close();
+      tools.app.act(()=>tools.dispatch(printScale(false,{scale:percent.valueAsNumber})));
+    };
+    tools.app.popups.menu(anchor.getBoundingClientRect(),[
+          pageChoice(['无缩放','No scaling'],printScale(false,{scale:100,fitToWidth:null,fitToHeight:null}),!sheet.fitToPage&&Number(pageSetup.scale??100)===100),
+          fitChoice(['将工作表调整为一页','Fit sheet on one page'],1,1),
+          fitChoice(['将所有列调整为一页','Fit all columns on one page'],1,0),
+          fitChoice(['将所有行调整为一页','Fit all rows on one page'],0,1),
+          openSetup(['自定义缩放…','Custom scaling…']),
+    ],{toolbar});
+  });
+  scaleButton.setAttribute('aria-haspopup','menu');
+  scaleButton.append(icon('chevron-down'));
+  const manualBreaks=['rowBreaks','columnBreaks'].some(key=>records(object(printSettings[key]).breaks).some(entry=>entry.manual));
+  function customColors():void{
+    tools.app.form(themes.getBoundingClientRect(),[
+      {id:'scheme',label:tools.label(['颜色方案名称','Color scheme name']),value:stringValue(theme.name)||'Office'},
+      ...themePalettes[0]!.accent.map((rgb,index)=>{
+        const id='accent'+(index+1);
+        return {id,label:tools.label(['强调色 '+(index+1),'Accent '+(index+1)]),type:'color',
+          value:solidColor(object(theme.colors)[id])||'#'+rgb};
+      }),
+    ],({scheme,...colors})=>tools.dispatch({kind:'workbook.setThemeColors',name:scheme,colors}));
+  }
+  const themes=tools.menu(['主题','Themes'],'palette',[
+    {label:tools.label(['主题样式','Theme styles']),run:()=>{},children:themePalettes.map((p,i)=>tools.item(p.name,{
+      kind:'workbook.setThemeColors',themeName:p.name[1],name:p.name[1],fonts:themeFonts[i],effect:themeEffects[i],
+      colors:Object.fromEntries(p.accent.map((rgb,j)=>['accent'+(j+1),rgb])),
+    }))},
+    {label:tools.label(['配色主题','Color themes']),run:()=>{},children:[
+      ...themePalettes.map(palette=>tools.item(palette.name,{
+        kind:'workbook.setThemeColors',name:palette.name[1],colors:Object.fromEntries(palette.accent.map((rgb,i)=>['accent'+(i+1),rgb])),
+      })),
+      {label:tools.label(['自定义主题颜色','Custom theme colors']),run:customColors},
+    ]},
+    {label:tools.label(['主题字体','Theme fonts']),run:()=>{},children:themeFonts.map(fonts=>
+      tools.item([fonts.name+' · '+fonts.eastAsian,fonts.name],{kind:'workbook.setThemeColors',fonts}))},
+    {label:tools.label(['主题效果','Theme effects']),run:()=>{},children:themeEffects.map((effect,i)=>
+      tools.item([['无阴影','柔和','深色阴影'][i]!,effect],{kind:'workbook.setThemeColors',effect}))},
+  ]);
   const selectionMerges = (selection: SheetSelection | undefined) => {
     if (!selection) return [];
     const ranges = (selection.ranges ?? [selection.range]).map(sheetRange);
@@ -788,26 +866,65 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     const allNames=new Set(sheets.flatMap(item=>records(item.tables).map(t=>stringValue(t.name).toLowerCase())));
     let i=1;
     while(allNames.has('table'+i))i++;
-    const binary=yesNo.map(([value,caption])=>({value,label:tools.label(caption)}));
+    const box=sheetRange(source);
+    if(!box)return;
+    const {start,end}=box;
+    const sample=await view.sheetData('grid',{sheet:selection.sheet,rowStart:start.row,rowCount:1,
+      columnStart:start.column,columnCount:Math.min(128,end.column-start.column+1)});
+    if(selected()?.range!==selection.range||selected()?.sheet!==selection.sheet)return;
+    const fields=records(records(sample.rows)[0]?.cells);
+    const hasHeaders=fields.length>0&&fields.every(c=>stringValue(c.value).trim().length>0&&c.textKind!=='number'&&
+      typeof c.rawValue!=='number'&&!c.formula&&Number.isNaN(Number(c.value)));
+    const absolute=(p:typeof start)=>'$'+sheetColumn(p.column)+'$'+p.row;
     tools.app.form(position,[
-      {id:'range',label:tools.label(['区域','Range']),value:source},
+      {id:'range',label:tools.label(['区域','Range']),value:'='+absolute(start)+':'+absolute(end)},
+      {id:'header',label:tools.label(['首行是表头','First row has headers']),type:'checkbox',value:hasHeaders?'yes':'no'},
+      {id:'filter',label:tools.label(['筛选按钮','Filter button']),type:'checkbox',value:'yes'},
       {id:'name',label:tools.label(['表名','Table name']),value:'Table'+i},
-      {id:'header',label:tools.label(['首行是表头','First row has headers']),value:'yes',options:binary},
-      {id:'filter',label:tools.label(['筛选按钮','Filter button']),value:'yes',options:binary},
       {id:'columns',label:tools.label(['自定义列名（逗号分隔）','Custom column names (comma-separated)'])},
     ],values=>{
       const columns=values.columns?.trim()?values.columns.split(/[,，]/u).map(c=>c.trim()):undefined;
-      return tools.dispatch(tableCommand('create',{range:values.range?.replace(/^=/u,'').replaceAll('$',''),name:values.name?.trim(),
-        header:values.header!=='no',filter:values.filter!=='no',...(styleName?{styleName}:{}),...(columns?{columns}:{})}));
-    });
+      const range=values.range?.replace(/^=/u,'').replaceAll('$','').toUpperCase()??'';
+      const filter=values.filter==='yes',header=values.header==='yes';
+      const properties={range,name:values.name?.trim(),header,filter,...(styleName?{styleName}:{}),...(columns?{columns}:{})};
+      if(header||!filter)return tools.dispatch(tableCommand('create',properties));
+      const region=sheetRange(range);
+      if(!region||region.sheet||region.end.row>=sheetLimits.rows)
+        throw Error(tools.label(['请选择可向下增加标题行的本表区域。','Select a local range with room for a header row.']));
+      const left=sheetColumn(region.start.column),right=sheetColumn(region.end.column);
+      const first=left+region.start.row+':'+right;
+      const names=columns??Array.from({length:region.end.column-region.start.column+1},(_,index)=>tools.label(['列','Column'])+(index+1));
+      // Shift through the existing reference-aware edit before adding filters.
+      // Both steps share one revision and one undo entry.
+      return tools.dispatch({kind:'document.batch',commands:[
+        command('insertCells',{range:first+region.start.row,direction:'down'}),
+        tableCommand('create',{...properties,header:true,columns:names,range:first+(region.end.row+1)}),
+      ]});
+    },undefined,form=>{
+      const inputs=Array.from(form.querySelectorAll('input'));
+      const extra=element('details');
+      extra.append(element('summary','',tools.label(['表名和自定义列名','Table and column names'])));
+      for(const field of inputs.slice(3))extra.append(field.closest('.field')!);
+      for(const item of inputs.slice(1,3)){
+        item.checked=item.value==='yes';
+        item.closest('.field')?.classList.add('sheet-table-checkbox');
+        item.onchange=()=>{item.value=item.checked?'yes':'no'};
+      }
+      const info=element('p','muted',tools.label(['将插入标题行，现有单元格下移。','A new header row shifts existing cells down.']));
+      const sync=()=>{info.hidden=!!inputs[1]?.checked||!inputs[2]?.checked};
+      form.addEventListener('change',sync);sync();
+      inputs[2]?.closest('.field')?.after(info,extra);
+      return undefined;
+    },{label:tools.label(['创建表','Create table'])});
   };
-  const tableStyles=tools.action(['表格样式','Format as table'],'table-2',anchor=>{
+  const chooseTableStyle=(anchor:HTMLElement)=>{
     const selectedTable=activeTable();
     tableStyleGallery(tools,anchor,object(selectedTable?.style),tableColors,name=>{
       if(selectedTable)dispatch(command('updateTable',{tableId:selectedTable.id,style:{...object(selectedTable.style),name}}));
       else tools.app.act(()=>makeTable(anchor,name));
     });
-  },{disabled:!sheetId||sheetProtected});
+  };
+  const tableStyles=tools.action(['表格样式','Format as table'],'table-2',chooseTableStyle,{disabled:!sheetId||sheetProtected});
   const currentFilter=object(table?table.filter:sheet.autoFilter);
   const filterRef=stringValue(currentFilter.reference);
   const tableArea=tableBounds?sheetColumn(tableBounds.start.column)+tableBounds.start.row+':'+sheetColumn(tableBounds.end.column)+
@@ -863,7 +980,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       await tools.dispatch(command('setAutoFilter',{filter:{reference,columns:[]}}));
     });
   };
-  bindFilter(applyFilter);
+
   const dataSplit=(main:HTMLButtonElement,arrow:HTMLButtonElement)=>{
     const control=splitTool(tools.primary(main),arrow);
     control.classList.add('sheet-data-split');
@@ -906,6 +1023,67 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       first.column<bounds.start.column||last.column>bounds.end.column;
   });
   const canSort=singleSortTarget&&!inPivot&&!crossesTable&&(!sheetProtected||sheetProtection.sort===false);
+  const toggleTableHeader=(anchor:HTMLElement,info:Fields)=>{
+    const shown=numeric(info.headerRowCount)>0;
+    const edit=tableCommand('header',{tableId:info.id,...(shown?{show:false,clearLabels:true}:{show:true})});
+    if(shown&&filterRef)runClear(anchor,[edit]);else dispatch(edit);
+  };
+  const toggleTableTotals=(info:Fields)=>dispatch(tableCommand('totals',{tableId:info.id,...(numeric(info.totalsRowCount)>0
+    ?{show:false}:{show:true,lastColumn:true,label:tools.label(['汇总','Total'])})}));
+  bindFilter(applyFilter,(node,selection,pickText)=>{
+    const label=(zh:string,en:string)=>tools.label([zh,en]);
+    const local=activeTable(),box=local && sheetRange(stringValue(local.range)),one=(selection.ranges?.length??1)===1;
+    const safe=one&&selection.writable!==false;
+    const shortcut=navigator.platform.startsWith('Mac')?'⌘':'Ctrl+';
+    const current=()=>selected()?.cell===selection.cell&&selected()?.sheet===selection.sheet&&selected()?.range===selection.range;
+    const header=box?box.start.row+numeric(local?.headerRowCount):0;
+    const bottom=box?box.end.row-numeric(local?.totalsRowCount):0;
+    const column=sheetColumn(selection.column);
+    const choose=(zh:string,en:string,ref:string)=>({label:label(zh,en),run:()=>formulaTools.locate(selection.sheet,ref)});
+    const tableItems=local&&box?[{
+      label:label('选择','Select'),icon:'scan',run:()=>{},children:[
+        choose('表格列','Table column',column+header+':'+column+bottom),
+        choose('工作表中的表格行','Table row',sheetColumn(box.start.column)+selection.row+':'+sheetColumn(box.end.column)+selection.row),
+        choose('整个表格','Entire table',stringValue(local.range)),
+      ],
+    },{
+      label:label('表格','Table'),icon:'table-2',run:()=>{},children:[
+        {label:label('标题行','Header row'),checked:header>box.start.row,disabled:sheetProtected,run:()=>{
+          if(current())toggleTableHeader(node,local);
+        }},
+        {label:label('汇总行','Totals row'),checked:numeric(local.totalsRowCount)>0,disabled:sheetProtected,run:()=>{
+          if(current())toggleTableTotals(local);
+        }},
+        {label:label('表格样式','Table style'),disabled:sheetProtected,run:()=>chooseTableStyle(node)},
+      ],
+    }]:undefined;
+    const ordinary=local?undefined:[{
+      label:label('筛选','Filter'),icon:'filter',disabled:!filterAllowed,run:()=>{},children:[
+        {label:label('自动筛选','AutoFilter'),checked:Boolean(filterRef),run:()=>applyFilter(node)},
+        {label:label('全部显示','Show all records'),disabled:!filterActions(true).length,run:()=>runClear(node)},
+      ],
+    },{
+      label:label('排序','Sort'),icon:'arrow-down-up',disabled:!canSort,run:()=>{},children:[
+        {label:label('升序','Ascending'),run:()=>sort(node,'quick','ascending')},
+        {label:label('降序','Descending'),run:()=>sort(node,'quick','descending')},
+        {label:label('自定义排序','Custom sort'),run:()=>sort(node,'dialog')},
+      ],
+    },{
+      label:label('插入图表','Insert chart'),icon:'chart-column',disabled:!safe||sheetProtected||!selection.range.includes(':'),
+      run:()=>{if(current())quickChart('bar',['插入图表','Insert chart'],'chart-column',true).click()},
+    }];
+    return {table:tableItems,ordinary,
+      choose:{label:label('从下拉列表中选择','Pick from drop-down list'),disabled:!safe||selection.cell!==selection.range,run:pickText},
+      commands:[
+        {label:label('插入批注','Insert comment'),separated:true,shortcut:'⇧F2',icon:'message-square-plus',disabled:!canAnnotate,
+          run:()=>{if(current())annotations.open(node,rootMessage?'editThread':'newNote')}},
+        {label:label('超链接','Hyperlink'),icon:'link',shortcut:shortcut+'K',disabled:!safe||sheetProtected,
+          run:()=>editSheetHyperlink(tools,node,selection.sheet,selection.range,selection.hyperlink,selection,sheets)},
+        {label:label('格式刷','Format painter'),icon:'paintbrush',disabled:!one||!sheetSelectionStyle(selection,sheetProtection,{}),
+          run:()=>{if(current())painter.toggle(selection)}},
+        {label:label('表格样式','Format as table'),icon:'table-2',disabled:!one||sheetProtected,run:()=>chooseTableStyle(node)},
+      ]};
+  });
   const layout=object(sheet.layout) as SheetLayout;
   const axes=sheetAxes(layout);
   const currentSize=(axis:SheetAxis)=>axis==='column' ? sheetColumnFieldWidth(layout,first.column)
@@ -1205,6 +1383,33 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     checks.querySelectorAll('.office-action').forEach(control=>control.remove());
     checks.append(...viewChecks);
   }
+  const controlTools=(()=>{
+      const formControl=object(drawing?.control), id=drawing?.id;
+      if(!formControl.kind || !id)return;
+      const type=stringValue(formControl.kind), list=type==='list'||type==='combo', number=type==='scroll'||type==='spin';
+      const fields=[
+        field('name',['控件标题','Caption'],stringValue(formControl.label)),
+        field('disabled',['可用状态','Availability'],formControl.disabled?'1':'0','text',[['0',['启用','Enabled']],['1',['停用','Disabled']]]),
+        ...(list?[field('items',['列表项（每行一项）','List items (one per line)'],Array.isArray(formControl.items)?formControl.items.join('\n'):'','textarea')]:[]),
+        ...(number?[field('min',['最小值','Minimum'],stringValue(formControl.min),'number'),
+          field('max',['最大值','Maximum'],stringValue(formControl.max),'number'),field('step',['步长','Step'],stringValue(formControl.step),'number')]:[]),
+        ...(list||number?[field('value',list?['选中项序号','Selected index']:['当前值','Current value'],stringValue(formControl.value),'number')]:[]),
+      ];
+      const change=sheetProtected?undefined:(values:Record<string,string>)=>({kind:'document.batch',commands:[
+        command('setFormControlProperties',{controlId:formControl.id,name:values.name,disabled:values.disabled==='1',
+          ...(list?{items:values.items?.split(/\r?\n/u)}:{}),...(number?{min:Number(values.min),max:Number(values.max),step:Number(values.step)}:{}),
+          ...(list||number?{value:Number(values.value)}:{})}),
+        ...(values.name!==formControl.label?[command('setShapeText',{drawingId:id,text:values.name})]:[]),
+      ]});
+      const settings=tools.form(['控件属性','Control properties'],'settings',fields,change);
+      const open=change?(anchor:HTMLElement)=>tools.app.form(anchor.getBoundingClientRect(),fields.map(spec=>({
+        ...spec,label:tools.label(spec.label),step:spec.type==='number'?'any':undefined,
+        options:spec.options?.map(([value,caption])=>({value,label:tools.label(caption)})),
+      })),v=>tools.dispatch(change(v))):undefined;
+      return {type,settings,open};
+  })();
+  const insertion=shapeTools(tools,sheetId,formulaTools.drawingGrid,!sheetId||sheetProtected,controlTools?.open);
+  const files=localFileTools(view,selected,!sheetId||sheetProtected);
   const tabs = [
     tools.tab('home', ['开始', 'Home'],
       tools.group(['剪贴板', 'Clipboard'],
@@ -1301,50 +1506,68 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       },{disabled:!target}),
         tools.action(['清除内容', 'Clear contents'], 'eraser', () => { if (target) tools.app.act(() => clearSheetSelection(tools,target)) }, { disabled: !sheetId }))),
     tools.tab('insert', ['插入', 'Insert'],
-      tools.group(['表格', 'Tables'], tools.action(['表格','Table'],'table-2',a=>tools.app.act(()=>makeTable(a)),{disabled:!sheetId||sheetProtected||!!blockedTable}), launchTool('pivot', ['数据透视表', 'PivotTable'], 'table-properties'),
+      tools.group(['表格', 'Tables'],
+        launchTool('pivot', ['数据透视表', 'PivotTable'], 'table-properties'),pivotChart(),
+        tools.action(['表格','Table'],'table-2',a=>tools.app.act(()=>makeTable(a)),{disabled:!sheetId||sheetProtected||!!blockedTable}),
         launchTool('pivotDetails', ['透视表详情', 'PivotTable details'], 'info'),
         launchTool('pivotFields', ['透视字段布局','Pivot fields and layout'], 'layout-list'),
         launchTool('pivotFieldFilter', ['透视字段筛选','Pivot field filter'], 'filter'),
         launchTool('pivotSlicer', ['插入透视表切片器','Insert PivotTable slicer'], 'list-filter')),
-      tools.group(['图片与照相机','Pictures and camera'],
-      pictures(),
-      splitTool(tools.action(['照相机','Camera'],'camera',control=>{
-        const selection=selected();
-        if(selection)view.placeSheetCamera(selection,control);
-      },{disabled:!singleSortTarget || sheetProtected}),
-      tools.action(['指定照相机范围和位置','Camera range and placement'],'chevron-down',control=>{
-        const selection=selected();
-        if(!selection) return;
-        tools.app.form(control.getBoundingClientRect(),[
-          {id:'source',label:tools.label(['引用范围','Source range']),value:selection.range},
-          {id:'name',label:tools.label(['名称','Name']),value:tools.label(['相机快照','Camera snapshot'])},
-          {id:'to',label:tools.label(['放置位置','Place at']),value:sheetColumn(Math.min(16384,last.column+1))+first.row},
-        ],({source,name,to})=>{
-          const point=sheetAddress(to||'');
-          if(!point)throw new Error(tools.label(['请输入有效的放置位置','Choose a valid location']));
-          return view.sheetCamera({...selection,...point,cell:to!},source??'',name??'');
-        });
-      },{compact:true,disabled:!sheetId || sheetProtected}))),
+      tools.group(['插图','Illustrations'],pictures(),files.documentTool,localPanels.watermark(),
+        worksheetIcons(tools,selected,!sheetId||sheetProtected),
+        ...insertion.shapes,
+        diagramTool(tools,false,sheet,selected,!sheetId||sheetProtected),diagramTool(tools,true,sheet,selected,!sheetId||sheetProtected),
+      tools.action(['单元格图片', 'Picture in cell'], 'image-plus', control => {
+        const selection = selected();
+        if (!selection) return;
+        view.file(['选择单元格图片', 'Choose picture for cell'], control, ['png', 'jpeg', 'jpg', 'gif'], data =>
+          tools.dispatch(command('insertCellImage', { sheetId:selection.sheet, cell:selection.cell,
+            alt: data.name.replace(/\.[^.]+$/u,''), mimeType: data.mime, dataBase64: data.base64 })));
+      }, { disabled: !sheetId || sheetProtected }),
+      tools.action(['浮动图片', 'Floating picture'], 'image-plus', control => {
+        const selection = selected();
+        if (!selection) return;
+        const placement = { ...anchor, from: { row:selection.row, column:selection.column, rowOffset:0, columnOffset:0 } };
+        view.file(['插入浮动图片', 'Insert floating picture'], control, ['png', 'jpeg', 'jpg', 'gif'], data =>
+          tools.dispatch(command('addImage', { sheetId:selection.sheet, name: data.name,
+            mimeType: data.mime, dataBase64: data.base64, anchor:placement })));
+      }, { disabled: !sheetId || sheetProtected }),
+        drawingForm(['插入形状','Insert shape'],'shapes','addShape',154,78,[
+          field('name',['名称','Name'],tools.label(['形状','Shape'])),
+          field('geometry',['形状','Shape'],'rect','text',drawingShapes),
+          field('fill',['填充颜色','Fill color'],'#bfdbec','color'),
+        ]),
+        drawingForm(['插入文本框','Insert text box'],'text-cursor-input','addTextBox',264,92,[
+          field('name',['名称','Name'],tools.label(['文本框','Text box'])),
+          field('text',['文本框内容','Text box contents'],'','textarea'),
+        ]),
+        drawingForm(['插入艺术字','Insert WordArt'],'type','addWordArt',340,124,[
+          field('name',['名称','Name'],tools.label(['艺术字','WordArt'])),
+          field('text',['艺术字正文','WordArt text']),
+          field('preset',['变形','Transform'],'textArchUp','text',drawingTextPresets),
+          field('color',['文字颜色','Text color'],'#125a7c','color'),
+        ])),
       tools.group(['图表', 'Charts'],
         quickChart('bar',['柱形图','Column chart'],'chart-column'),
         quickChart('line',['折线图','Line chart'],'chart-line'),
         quickChart('pie',['饼图','Pie chart'],'chart-pie'),
         quickChart('scatter',['散点图','Scatter chart'],'chart-scatter'),
-        quickChart('bar',['插入图表','Insert chart'],'chart-column'),
+        quickChart('bar',['插入图表','Insert chart'],'chart-column',true),
         tools.form(['按公式插入图表', 'Insert chart by formula'], 'chart-column', [
         field('type', ['图表类型', 'Chart type'], 'bar', 'text', chartTypes), field('title', ['标题', 'Title']),
         field('categories', ['类别区域', 'Category range'], chartSource), field('values', ['数值区域', 'Value range'], chartSource),
         field('seriesName', ['系列名称', 'Series name']), field('legend', ['显示图例', 'Show legend'], 'no', 'text', yesNo),
       ], sheetId ? values => command('addChart', { name: values.title || 'Chart', title: values.title, chartType: values.type,
-        categoriesFormula: values.categories, valuesFormula: values.values, seriesName: values.seriesName, legend: values.legend === 'yes', anchor }) : undefined),
+        categoriesFormula: values.categories, valuesFormula: values.values, seriesName: values.seriesName, legend: values.legend === 'yes', anchor }) : undefined,'position'),
       tools.action(['生成图表看板','Create chart dashboard'],'layout-dashboard',control => {
         const selection = selected();
         if (!selection) return;
+        const dashboardRange=!selection.range.includes(':')&&tableArea||selection.range;
         let capture:HTMLInputElement|undefined;
         let pending:Promise<HTMLCanvasElement>|undefined;
         tools.app.form(control.getBoundingClientRect(), [
           { id: 'name', label: tools.label(['看板工作表名称','Dashboard sheet name']), value: tools.label(['图表看板','Chart dashboard']) },
-          { id: 'range', label: tools.label(['来源区域（首行为标题，首列为类别）','Source range (headers first, categories in first column)']), value: selection.range },
+          { id: 'range', label: tools.label(['来源区域（首行为标题，首列为类别）','Source range (headers first, categories in first column)']), value: dashboardRange },
           { id: 'chartType', label: tools.label(['图表类型','Chart type']), options: chartTypes.filter(([type]) => type === 'bar' || type === 'line')
             .map(([value, caption]) => ({ value, label: tools.label(caption) })) },
           {id:'capture',label:tools.label(['生成旧版兼容快照','Include a compatibility snapshot']),type:'checkbox',decorateInput:box=>{
@@ -1352,7 +1575,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
             box.checked=true;
             const wrap=document.createElement('div'),sample=document.createElement('div');
             sample.className='sheet-dashboard-preview';
-            wrap.append(box,sample);
+            wrap.append(box,element('p','',tools.label(['将在新工作表中创建仪表盘。','Create the dashboard on a new worksheet.'])),sample);
             let serial=0;
             queueMicrotask(()=>{
               const form=box.form;
@@ -1379,7 +1602,6 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         },tools.label(['创建','Create']));
       }, { disabled: !target || structureLocked || (target.ranges?.length ?? 1) > 1 }),
       tools.command(['刷新当前工作表图表','Refresh worksheet charts'],'refresh-cw',canRefreshCharts ? command('refreshWorksheetCharts') : undefined),
-      pivotChart(),
       tools.form(['股价图', 'Stock chart'], 'chart-candlestick', [field('title', ['标题', 'Title']),
         field('dates', ['日期区域', 'Date range'], chartSource), field('high', ['最高价区域', 'High range'], chartSource),
         field('low', ['最低价区域', 'Low range'], chartSource), field('close', ['收盘价区域', 'Close range'], chartSource),
@@ -1395,22 +1617,18 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ], sheetId ? values => command('addChart', { name: values.title || 'Combo chart', title: values.title, chartType: 'combo',
         categoriesFormula: values.categories, valuesFormula: values.bar, seriesName: values.barName,
         extraSeries: [{ name: values.lineName, valuesFormula: values.line }], legend: true, anchor }) : undefined)),
-      tools.group(['迷你图', 'Sparklines'],tools.action(['插入迷你图','Insert sparkline'],'chart-no-axes-column',control => {
-        const selection = selected();
-        if (!selection) return;
-        tools.app.form(control.getBoundingClientRect(),[
-          { id:'source',label:tools.label(['数据区域','Data range']),value:selection.range },
-          { id:'destination',label:tools.label(['放置区域','Location range']),value:'' },
-          { id:'type',label:tools.label(['类型','Type']),options:sparklineTypes.map(([value,caption])=>({value,label:tools.label(caption)})) },
-        ],values => tools.dispatch(command('insertSparkline',{sheetId:selection.sheet,...values})));
+      tools.group(['迷你图', 'Sparklines'],sparklineTool(tools,selected,sparklineTypes,!sheetId||sheetProtected)),
+      tools.group(['超链接','Hyperlink'],
+      tools.action(['链接','Link'],'link',control=>{
+        const selection=selected();
+        if (selection) editSheetHyperlink(tools,control.getBoundingClientRect(),selection.sheet,selection.cell,selection.hyperlink,selection,sheets);
       },{disabled:!sheetId || sheetProtected})),
+      tools.group(['公式和符号','Equations and symbols'],
+        mathTool(tools,sheetId,cell,undefined,!sheetId||sheetProtected),
+        symbolTool(tools,stringValue(style.fontFamily),formulaTools.symbol,!target || sheetProtected && style.locked!==false)),
+      tools.group(['附件','Attachments'],files.attachment),
       tools.group(['表单控件','Form controls'],
-        tools.menu(['窗体控件','Form controls'],'panel-top',[
-          ['label','标签','Label'],['group','分组框','Group box'],['button','按钮','Button'],['radio','选项按钮','Option button'],
-          ['list','列表框','List box'],['combo','组合框','Combo box'],['scroll','滚动条','Scroll bar'],['spin','微调项','Spin button'],
-          ['checkbox','复选框','Checkbox'],
-        ].map(([controlType,zh,en])=>tools.item([zh!,en!],sheetProtected||!target?undefined:
-          command('addFormControl',{cell:target.cell,name:tools.label([zh!,en!]),controlType})))),
+        insertion.forms,
         tools.action(['插入复选框','Insert checkbox'],'square-check',control => {
         const selection = selected();
         if (!selection) return;
@@ -1418,159 +1636,106 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           {id:'name',label:tools.label(['标签','Label']),value:tools.label(['复选框','Check box'])},
         ],values => tools.dispatch(command('addFormCheckbox',{sheetId:selection.sheet,cell:selection.cell,name:values.name})));
       },{disabled:!sheetId || sheetProtected})),
-      tools.group(['形状和文字','Shapes and text'],localPanels.watermark(),
-        ...shapeTools(tools,sheetId,formulaTools.drawingGrid,!sheetId||sheetProtected),
-        diagramTool(tools,false,sheet,selected,!sheetId||sheetProtected),diagramTool(tools,true,sheet,selected,!sheetId||sheetProtected),
-        mathTool(tools,sheetId,cell,undefined,!sheetId||sheetProtected),
-        tools.action(['符号','Symbol'],'omega',anchor=>sheetSymbols(tools.app,anchor,stringValue(style.fontFamily),formulaTools.symbol),
-          {disabled:!target || sheetProtected && style.locked!==false}),
-        drawingForm(['插入形状','Insert shape'],'shapes','addShape',154,78,[
-          field('name',['名称','Name'],tools.label(['形状','Shape'])),
-          field('geometry',['形状','Shape'],'rect','text',drawingShapes),
-          field('fill',['填充颜色','Fill color'],'#bfdbec','color'),
-        ]),
-        drawingForm(['插入文本框','Insert text box'],'text-cursor-input','addTextBox',264,92,[
-          field('name',['名称','Name'],tools.label(['文本框','Text box'])),
-          field('text',['文本框内容','Text box contents'],'','textarea'),
-        ]),
-        drawingForm(['插入艺术字','Insert WordArt'],'type','addWordArt',340,124,[
-          field('name',['名称','Name'],tools.label(['艺术字','WordArt'])),
-          field('text',['艺术字正文','WordArt text']),
-          field('preset',['变形','Transform'],'textArchUp','text',drawingTextPresets),
-          field('color',['文字颜色','Text color'],'#125a7c','color'),
-        ])),
-      tools.group(['插图与链接', 'Illustrations and links'],
-      tools.action(['插入文档','Insert document'],'file-input',control=>{
+      tools.group(['照相机','Camera'],
+      splitTool(tools.action(['照相机','Camera'],'camera',control=>{
         const selection=selected();
-        if(!selection)return;
-        view.file(['选择本地文档','Choose a local document'],control,['docx','xlsx','pptx','pdf','doc','xls','ppt','txt','csv'],data=>
-          tools.dispatch(command('addFileAttachment',{sheetId:selection.sheet,cell:selection.cell,fileName:data.name,
-            dataBase64:data.base64,previewBase64:attachmentThumbnail(data.name)})));
-      },{disabled:!sheetId||sheetProtected}),
-      tools.action(['单元格图片', 'Picture in cell'], 'image-plus', control => {
-        const selection = selected();
-        if (!selection) return;
-        view.file(['选择单元格图片', 'Choose picture for cell'], control, ['png', 'jpeg', 'jpg', 'gif'], data =>
-          tools.dispatch(command('insertCellImage', { sheetId:selection.sheet, cell:selection.cell,
-            alt: data.name.replace(/\.[^.]+$/u,''), mimeType: data.mime, dataBase64: data.base64 })));
-      }, { disabled: !sheetId || sheetProtected }),
-      tools.action(['浮动图片', 'Floating picture'], 'image-plus', control => {
-        const selection = selected();
-        if (!selection) return;
-        const placement = { ...anchor, from: { row:selection.row, column:selection.column, rowOffset:0, columnOffset:0 } };
-        view.file(['插入浮动图片', 'Insert floating picture'], control, ['png', 'jpeg', 'jpg', 'gif'], data =>
-          tools.dispatch(command('addImage', { sheetId:selection.sheet, name: data.name,
-            mimeType: data.mime, dataBase64: data.base64, anchor:placement })));
-      }, { disabled: !sheetId || sheetProtected }),
-      tools.action(['插入附件','Insert attachment'],'paperclip',control=>{
+        if(selection)view.placeSheetCamera(selection,control);
+      },{disabled:!singleSortTarget || sheetProtected}),
+      tools.action(['指定照相机范围和位置','Camera range and placement'],'chevron-down',control=>{
         const selection=selected();
         if(!selection) return;
-        view.file(['插入附件','Insert attachment'],control,[],data=>tools.dispatch(command('addFileAttachment',{
-          sheetId:selection.sheet,cell:selection.cell,fileName:data.name,dataBase64:data.base64,previewBase64:attachmentThumbnail(data.name),
-        })));
-      },{disabled:!sheetId || sheetProtected}),
-      tools.action(['链接','Link'],'link',control=>{
-        const selection=selected();
-        if (selection) editSheetHyperlink(tools,control.getBoundingClientRect(),selection.sheet,selection.cell,selection.hyperlink,selection,sheets);
-      },{disabled:!sheetId || sheetProtected}))),
+        tools.app.form(control.getBoundingClientRect(),[
+          {id:'source',label:tools.label(['引用范围','Source range']),value:selection.range},
+          {id:'name',label:tools.label(['名称','Name']),value:tools.label(['相机快照','Camera snapshot'])},
+          {id:'to',label:tools.label(['放置位置','Place at']),value:sheetColumn(Math.min(16384,last.column+1))+first.row},
+        ],({source,name,to})=>{
+          const point=sheetAddress(to||'');
+          if(!point)throw new Error(tools.label(['请输入有效的放置位置','Choose a valid location']));
+          return view.sheetCamera({...selection,...point,cell:to!},source??'',name??'');
+        });
+      },{compact:true,disabled:!sheetId || sheetProtected})))),
     tools.tab('layout', ['页面', 'Page layout'],
-      tools.group(['背景','Background'],tools.action(['背景图片','Sheet background image'],'image',
-        control=>view.file(['选择工作表背景图','Choose worksheet background image'],control,['png','jpg','jpeg','gif'],
-          data=>tools.dispatch(command('setBackgroundImage',{image:{mimeType:data.mime,dataBase64:data.base64}}))),
-        {disabled:!sheetId || sheetProtected}),
-        tools.command(['移除工作表背景图','Remove sheet background image'],'image-off',
-          sheetId && !sheetProtected && sheet.backgroundResourceId ? command('setBackgroundImage',{image:null}) : undefined)),
-      tools.group(['主题', 'Themes'],localPanels.watermark(),localPanels.beautify(),
-        tools.menu(['主题','Themes'],'palette',themePalettes.map((p,i)=>tools.item(p.name,{
-          kind:'workbook.setThemeColors',themeName:p.name[1],name:p.name[1],fonts:themeFonts[i],effect:themeEffects[i],
-          colors:Object.fromEntries(p.accent.map((rgb,j)=>['accent'+(j+1),rgb])),
-        }))),
-        tools.menu(['主题字体','Theme fonts'],'type',themeFonts.map(fonts=>tools.item([fonts.name+' · '+fonts.eastAsian,fonts.name],{kind:'workbook.setThemeColors',fonts})), false, 'element', {}),
-        tools.menu(['主题效果','Theme effects'],'sun',themeEffects.map((effect,i)=>tools.item([['无阴影','柔和','深色阴影'][i]!,effect],{kind:'workbook.setThemeColors',effect}))),
-        tools.menu(['配色主题', 'Color themes'], 'palette', themePalettes.map(palette => tools.item(palette.name, {
-        kind: 'workbook.setThemeColors', name: palette.name[1], colors: Object.fromEntries(palette.accent.map((rgb, index) => ['accent' + (index + 1), rgb])),
-      }))), tools.form(['自定义主题颜色', 'Custom theme colors'], 'paint-bucket', [
-        field('scheme', ['颜色方案名称', 'Color scheme name'], stringValue(theme.name) || 'Office'),
-        ...themePalettes[0]!.accent.map((rgb, index) => {
-          const color = 'accent' + (index + 1);
-          return field(color, ['强调色 ' + (index + 1), 'Accent ' + (index + 1)], solidColor(object(theme.colors)[color]) || '#' + rgb, 'color');
-        }),
-      ], ({ scheme, ...colors }) => ({ kind: 'workbook.setThemeColors', name: scheme, colors }))),
-      tools.group(['页面设置','Page setup'],pageDialog(),
+      tools.group(['页面设置','Page setup'],
+        tools.action(['打印预览','Print preview'],'printer',()=>formulaTools.viewMode('print')),
         tools.menu(['页边距','Margins'],'move',[
-          marginOption(['上次设置','Last custom setting'],previous),
-          marginOption(['常规','Normal'],margins(.75,.7,.3)),marginOption(['窄','Narrow'],margins(.75,.25,.3)),
-          marginOption(['宽','Wide'],margins(1,1,.5)),openSetup(['自定义页边距…','Custom margins…'],1),
+          marginOption(['常规','Normal'],margins(1,.75,.5)),marginOption(['窄','Narrow'],margins(.75,.25,.3)),
+          marginOption(['宽','Wide'],margins(1,1,.5)),marginOption(['上次设置','Last custom setting'],previous),
+          openSetup(['自定义页边距…','Custom margins…'],1),
         ]),
         tools.menu(['纸张方向','Orientation'],'rectangle-horizontal',[
           pageChoice(['纵向','Portrait'],printCommand({pageSetup:{orientation:'portrait'}}),loadedSize.width<=loadedSize.height),
           pageChoice(['横向','Landscape'],printCommand({pageSetup:{orientation:'landscape'}}),loadedSize.width>loadedSize.height),
         ]),
-        tools.menu(['纸张大小','Paper size'],'files',[
+        tools.action(['纸张大小','Paper size'],'files',()=>showPage(0)),
+        tools.menu(['打印区域','Print area'],'scan',[
+          tools.item(['设置打印区域','Set print area'],sheetId?printName('Print_Area',areas.join(',')):undefined),
+          tools.item(['取消打印区域','Clear print area'],sheet.printArea?printName('Print_Area'):undefined),
+        ]),
+        scaleButton,
+        tools.menu(['分页符','Breaks'],'separator-horizontal',()=>[
+          tools.item(['插入分页符','Insert page break'],combinedBreak(false)),
+          tools.item(['删除分页符','Remove page break'],combinedBreak(true)),
+          tools.item(['重置所有分页符','Reset all page breaks'],manualBreaks?printCommand({rowBreaks:null,columnBreaks:null}):undefined),
+        ],false,'position'),
+        tools.action(['打印标题','Print titles'],'rows-3',()=>showPage(3)),
+        tools.action(['页眉和页脚','Header and footer'],'panel-top',()=>showPage(2)),
+        pageDialog()),
+      tools.group(['打印选项','Print options'],
+        tools.menu(['分页和区域选项','Break and print area options'],'separator-horizontal',()=>[
+          tools.item(['插入行分页符','Insert row page break'],breakAt('row')),
+          tools.item(['插入列分页符','Insert column page break'],breakAt('column')),
+          tools.item(['移除行分页符','Remove row page break'],breakAt('row',true)),
+          tools.item(['移除列分页符','Remove column page break'],breakAt('column',true)),
+          tools.item(['添加到打印区域','Add to print area'],existingAreas.length&&additional.length?
+            printName('Print_Area',[...existingAreas,...additional].join(',')):undefined),
+          {label:tools.label(['纸张预设','Paper presets']),run:()=>{},children:[
           ...(loadedSize.custom?[{label:tools.label(['自定义纸型','Custom size']),disabled:true,checked:true,run:()=>{}}]:!loadedPaper?[{label:tools.label(['已载入纸型 #','Loaded size #'])+paperId,disabled:true,checked:true,run:()=>{}}]:[]),
           ...worksheetPaperSizes.map(([id,name])=>pageChoice([name,name],printCommand({pageSetup:{paperSize:id,paperWidth:null,paperHeight:null}}),!loadedSize.custom&&id===paperId)),
           openSetup(['其他纸张大小…','More paper sizes…']),
-        ]),
-        tools.menu(['打印区域','Print area'],'scan',[
-          tools.item(['设置打印区域','Set print area'],sheetId?printName('Print_Area',areas.join(',')):undefined),
-          tools.item(['添加到打印区域','Add to print area'],existingAreas.length&&additional.length?
-            printName('Print_Area',[...existingAreas,...additional].join(',')):undefined),
-          tools.item(['清除打印区域','Clear print area'],sheet.printArea?printName('Print_Area'):undefined),
-        ]),
-        tools.menu(['分页符','Breaks'],'separator-horizontal',[
-          tools.item(['插入分页符','Insert page break'],combinedBreak(false)),
-          tools.item(['删除分页符','Remove page break'],combinedBreak(true)),
-          tools.item(['插入行分页符','Insert row page break'],boundary.row>1?breakAt('row'):undefined),
-          tools.item(['插入列分页符','Insert column page break'],boundary.column>1?breakAt('column'):undefined),
-          tools.item(['移除行分页符','Remove row page break'],breakAt('row',true)),
-          tools.item(['移除列分页符','Remove column page break'],breakAt('column',true)),
-          tools.item(['重置所有分页符','Reset all page breaks'],printCommand({rowBreaks:null,columnBreaks:null})),
-        ]),
-        tools.action(['打印标题','Print titles'],'rows-3',()=>showPage(3)),
-        tools.action(['页眉和页脚','Header and footer'],'panel-top',()=>showPage(2))),
-      tools.group(['调整为合适大小','Scale to fit'],
-        tools.menu(['打印缩放','Print scale'],'scaling',[
-          pageChoice(['无缩放','No scaling'],printScale(false,{scale:100,fitToWidth:null,fitToHeight:null}),!sheet.fitToPage&&Number(pageSetup.scale??100)===100),
-          fitChoice(['将工作表调整为一页','Fit sheet on one page'],1,1),
-          fitChoice(['将所有列调整为一页','Fit all columns on one page'],1,0),
-          fitChoice(['将所有行调整为一页','Fit all rows on one page'],0,1),
-          openSetup(['自定义缩放…','Custom scaling…']),
-        ]),
+          ]},
+        ],true,'position'),
         tools.menu(['打印顺序','Page order'],'move',[
           pageChoice(['先纵向后横向','Down then over'],printCommand({pageSetup:{pageOrder:'downThenOver'}}),pageSetup.pageOrder!=='overThenDown'),
           pageChoice(['先横向后纵向','Over then down'],printCommand({pageSetup:{pageOrder:'overThenDown'}}),pageSetup.pageOrder==='overThenDown'),
-        ],true)),
-      tools.group(['打印选项','Print options'],tools.rows(
+        ],true),tools.rows(
         [tools.command(['打印网格线','Print gridlines'],'grid-2x2',printCommand({printOptions:{gridLines:!printOptions.gridLines}}),{pressed:!!printOptions.gridLines,compact:true})],
-        [tools.command(['打印行列标题','Print row and column headings'],'table-properties',printCommand({printOptions:{headings:!printOptions.headings}}),{pressed:!!printOptions.headings,compact:true})])),
+        [tools.command(['打印行号列标','Print row and column headings'],'table-properties',printCommand({printOptions:{headings:!printOptions.headings}}),{pressed:!!printOptions.headings,compact:true})])),
       tools.group(['工作表视图','Worksheet view'],
         tools.action(['分页预览','Page break preview'],'separator-horizontal',()=>formulaTools.viewMode('breaks')),
-        tools.action(['打印预览','Print preview'],'printer',()=>formulaTools.viewMode('print')),
-        tools.action(['显示分页符','Show page breaks'],'between-horizontal-start',a=>{formulaTools.viewMode('lines');a.setAttribute('aria-pressed',String(formulaTools.showLines()))},{pressed:formulaTools.showLines()}))),
+        tools.action(['显示分页符','Show page breaks'],'between-horizontal-start',a=>{formulaTools.viewMode('lines');a.setAttribute('aria-pressed',String(formulaTools.showLines()))},
+          {pressed:formulaTools.showLines(),disabled:formulaTools.drawingGrid()?.hasAttribute('data-page-preview')})),
+      tools.group(['主题','Themes'],themes),
+      tools.group(['背景','Background'],tools.action(['背景图片','Sheet background image'],'image',
+        control=>view.file(['选择工作表背景图','Choose worksheet background image'],control,['png','jpg','jpeg','gif'],
+          data=>tools.dispatch(command('setBackgroundImage',{image:{mimeType:data.mime,dataBase64:data.base64}}))),
+        {disabled:!sheetId || sheetProtected}),
+        tools.command(['移除工作表背景图','Remove sheet background image'],'image-off',
+          sheetId && !sheetProtected && sheet.backgroundResourceId ? command('setBackgroundImage',{image:null}) : undefined),localPanels.watermark(),splitTool(localPanels.beautify(),localPanels.beautify(true)))),
     tools.tab('formulas', ['公式', 'Formulas'],
       tools.group(['函数', 'Functions'], tools.action(['插入函数', 'Insert function'], 'function-square',()=>formulaTools.insert(),
-        {disabled:!sheetId}),autoSum(),aggregate(),
-        tools.action(['最近使用','Recently used'],'history',anchor=>{
-          const recent=recentFunctions();
-          tools.app.popups.menu(anchor,[...recent.map(name=>({label:name,run:()=>formulaTools.insert('recent',name)})),
-            {label:tools.label(['插入函数…','Insert function…']),run:()=>formulaTools.insert()}]);
-        },{disabled:!sheetId}),
-        ...library.slice(0,6).map(([id,title],i)=>tools.action([title,id],['coins','git-branch','type','clock','search','calculator'][i]!,insertCategory(id),{compact:true,disabled:!sheetId})),
-        tools.menu(['其他函数','More functions'],'library',library.slice(6).map(([id,title])=>({
-          label:tools.label([title,id]),run:insertCategory(id),disabled:!sheetId
-        })),true),tools.menu(['便捷公式','Formula helper'],'function-square',assisted),templates()),
+        {disabled:!sheetId}),splitTool(autoSum(),aggregate(false)),
+        tools.menu(['常用','Common'],'star',()=>[
+          ...commonFunctions().map(name=>({label:name,run:()=>formulaTools.insert('recent',name)})),
+          {label:tools.label(['插入函数…','Insert function…']),run:()=>formulaTools.insert(),separated:true},
+        ],false,'position'),
+        ...library.slice(0,6).map(([id,title],i)=>tools.menu([title,id],['coins','git-branch','type','clock','search','calculator'][i]!,
+          ()=>functionMenu(id),false,'position')),
+        tools.menu(['其他函数','More functions'],'library',()=>library.slice(6,9).map(([id,title])=>({
+          label:tools.label([title,id]),run:()=>{},children:functionMenu(id),disabled:!sheetId
+        })),false,'position'),tools.menu(['便捷公式','Formula helper'],'function-square',assisted),templates()),
       tools.group(['名称与计算', 'Names and calculation'],
       tools.action(['使用名称','Use a name'],'tag',formulaTools.names,
-        {disabled:!sheetId||(!definedNames().length&&!sheets.some(row=>records(row.tables).length))}),
+        {disabled:!sheetId||!formulaTools.drawingGrid()?.hasAttribute('data-name-paste')}),
       tools.action(['名称管理器','Name manager'],'tags',anchor => {
-        openSheetNames(tools.app,anchor,sheets,escaped+rangePair.map(abs).join(':'),definedNames,fields=>tools.dispatch(fields));
+        openSheetNames(tools.app,anchor,sheets,escaped+rangePair.map(abs).join(':'),definedNames,fields=>tools.dispatch(fields),formulaTools.read);
       }),
       tools.action(['根据所选内容创建名称','Create names from selection'],'tags',anchor=>{
-        if (!sheetId) return;
-        createNamesFromLabels(tools.app,anchor,range,sheetId,escaped,
+        const value=selected();
+        if(!sheetId||!value||value.sheet!==sheetId)return;
+        createNamesFromLabels(tools.app,anchor,value.range,sheetId,escaped,
           [...definedNames().filter(n=>!n.scopeSheetId).map(n=>stringValue(n.name)),...sheets.flatMap(s=>records(s.tables).map(t=>stringValue(t.displayName)))],
           formulaTools.read,fields=>tools.dispatch(fields));
-      },{disabled:!sheetId || !range.includes(':')}),
+      },{disabled:!sheetId}),
       tools.form(['定义名称', 'Define name'], 'tag', [field('name', ['名称', 'Name']), field('range', ['引用位置', 'Refers to'], escaped + rangePair.map(abs).join(':'))],
         sheetId ? values => ({ kind: 'workbook.upsertDefinedName', name: values.name, formula: values.range }) : undefined),
       tools.form(['迭代计算','Iterative calculation'],'repeat',[
@@ -1584,14 +1749,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         return {kind:'workbook.setCalculation',iterate:values.iterate==='yes',iterationCount,iterationDelta};
       }),
       tools.select(['计算方式', 'Calculation mode'], stringValue(calculation.mode) || 'auto', [
-        ['auto', ['自动', 'Automatic']], ['autoNoTable', ['自动（数据表除外）', 'Automatic except data tables']],
-        ['manual', ['手动', 'Manual']],
+        ['auto', ['自动', 'Automatic']], ['manual', ['手动', 'Manual']],
+        ['autoNoTable', ['除模拟运算表外自动', 'Automatic except data tables']],
       ], mode => dispatch({ kind: 'workbook.setCalculation', mode })),
+      tools.rows([tools.command(['计算工作簿', 'Recalculate workbook'], 'calculator', { kind: 'workbook.recalculate' })],
+        [tools.command(['计算工作表', 'Calculate current sheet'], 'refresh-cw', sheetId ? { kind: 'sheet.recalculate', sheetId } : undefined)]),
       tools.select(['引用样式','Reference style'],stringValue(calculation.referenceMode) || 'A1',[
         ['A1',['A1','A1']], ['R1C1',['R1C1','R1C1']],
       ], referenceMode=>dispatch({kind:'workbook.setCalculation',referenceMode})),
-      tools.command(['重新计算', 'Recalculate workbook'], 'calculator', { kind: 'workbook.recalculate' }),
-      tools.command(['重算当前工作表', 'Calculate current sheet'], 'refresh-cw', sheetId ? { kind: 'sheet.recalculate', sheetId } : undefined),
       tools.action(['实时数据连接','Real-time data connection'],'activity', anchor => view.sheetRtd(anchor)),
       tools.command(['显示公式', 'Show formulas'], 'function-square', changeView({ showFormulas: !viewState.showFormulas }), { pressed: Boolean(viewState.showFormulas) })),
       tools.group(['公式审核', 'Formula auditing'],
@@ -1601,16 +1766,31 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           tools.action(['引用位置列表','Precedent list'],'chevron-down',anchor=>audit('precedents',anchor,true),{disabled:!sheetId,compact:true})),
         splitTool(tools.action(['追踪从属单元格', 'Trace dependents'], 'arrow-right-to-line', anchor => audit('dependents', anchor), { disabled: !sheetId }),
           tools.action(['从属公式列表','Dependent list'],'chevron-down',anchor=>audit('dependents',anchor,true),{disabled:!sheetId,compact:true})),
-        tools.action(['错误检查', 'Error checking'], 'circle-alert', anchor => audit('errors', anchor), { disabled: !sheetId }),
+        splitTool(tools.action(['错误检查','Error checking'],'circle-alert',anchor=>audit('errors',anchor),{disabled:!sheetId}),
+          tools.action(['错误检查选项','Error checking options'],'chevron-down',anchor=>{
+            const target=selected(),bounds=anchor.getBoundingClientRect();
+            if(!target)return;
+            tools.app.act(async()=>{
+              const data=await formulaTools.read({view:'formulaAudit',direction:'errors',sheet:target.sheet,cell:target.cell});
+              if(target.sheet!==selected()?.sheet||target.cell!==selected()?.cell)return;
+              const cycles=records(data.targets).filter(item=>object(item.calculationIssue).code==='CIRCULAR');
+              tools.app.popups.menu(bounds,[
+                {label:tools.label(['错误检查','Error checking']),run:()=>audit('errors',anchor)},
+                {label:tools.label(['循环引用','Circular references']),disabled:!cycles.length,run:()=>{},
+                  children:cycles.map(item=>({label:item.name+'!'+item.start,disabled:item.visible===false,
+                    run:()=>formulaTools.locate(stringValue(item.sheetId),stringValue(item.start))}))},
+              ]);
+            });
+          },{disabled:!sheetId,compact:true})),
         tools.action(['转换公式为固定数值','Freeze numeric formulas'],'hash',anchor=>{
           const selection=selected();
           if (selection) dataTool('freezeFormula',anchor,selection);
         },{disabled:!target}),
         splitTool(tools.action(['清除公式追踪', 'Clear tracing'], 'eraser', anchor => audit('clear', anchor), { disabled: !hasTrace }),
           tools.menu(['清除箭头','Remove arrows'],'chevron-down',[
+            {label:tools.label(['移去所有箭头','Remove all arrows']),run:()=>audit('clear',view.pageTools)},
             {label:tools.label(['移去引用箭头','Remove precedent arrows']),run:()=>audit('clearPrecedents',view.pageTools)},
-            {label:tools.label(['移去从属箭头','Remove dependent arrows']),run:()=>audit('clearDependents',view.pageTools)},
-            {label:tools.label(['移去所有箭头','Remove all arrows']),run:()=>audit('clear',view.pageTools)}
+            {label:tools.label(['移去从属箭头','Remove dependent arrows']),run:()=>audit('clearDependents',view.pageTools)}
           ],true,'position')))),
     tools.tab('data', ['数据', 'Data'],
       tools.group(['分析','Analyze'],tools.primary(launchTool('pivot',['数据透视表','PivotTable'],'table-properties'))),
@@ -1765,6 +1945,19 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       tools.group(['本地工具','Local tools'],launchTool('records',['录入记录单','Data form'],'clipboard'),
         launchTool('spelling',['拼写检查','Spelling'],'spell-check'),tools.action(['XML 映射','XML mappings'],'file-code',anchor=>openSheetXmlMaps(view,anchor)))),
   ];
+  // Defer secondary precision forms until after the primary insertion groups.
+  const insert=tabs.find(tab=>tab.id==='insert')!;
+  const secondary=new Set(['PivotTable details','Pivot fields and layout','Pivot field filter','Insert PivotTable slicer',
+    'Picture in cell','Floating picture','Insert shape','Insert text box','Insert WordArt','Insert chart by formula',
+    'Refresh worksheet charts','Stock chart','Combo chart']);
+  const advanced:HTMLElement[]=[];
+  for(const group of insert.groups){
+    group.controls=group.controls.filter(control=>{
+      if(!secondary.has(control.dataset.officeCommandId??''))return true;
+      advanced.push(control);return false;
+    });
+  }
+  insert.groups.push(tools.group(['其他插入选项','More insertion options'],...advanced));
   const home=tabs[0]!;
   const homeGroups = [
     ['clipboard','clipboard-paste'], ['font','type'], ['alignment','align-center'], ['numbers','file-digit'],
@@ -1805,15 +1998,15 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     },{disabled:!styleCommand({}),compact:true});
   }
   if (inPivot&&target) {
-    const pa=pivotActions(tools,sheet,target,formulaTools);
+    const pa=pivotActions(tools,sheet,target,formulaTools,sheets);
     const details=launchTool('pivotDetails',['显示明细','Show details'],'list-tree');
     if(!pa.value)details.disabled=true;
-    tabs.push({...tools.tab('pivot',['透视表分析','Pivot analysis'],pa.reportGroup,pa.fieldGroup,pa.dataGroup,pa.reportActions,pa.show,tools.group(['字段','Fields'],
-      pivotChart(), launchTool('pivotDock',['字段列表','Field list'],'list'),
+    tabs.push({...tools.tab('pivot',['透视表分析','Pivot analysis'],pa.reportGroup,pa.fieldGroup,pa.dataGroup,pa.reportActions,tools.group(['字段','Fields'],
+      pivotChart(true), launchTool('pivotDock',['字段列表','Field list'],'list'),
       launchTool('pivotFields',['字段布局','Field layout'],'settings'),
       launchTool('pivotFieldFilter',['透视字段筛选','Pivot field filter'],'filter'),
       details,
-      launchTool('pivotSlicer',['插入切片器','Insert slicer'],'sliders-horizontal'))),contextual:true});
+      launchTool('pivotSlicer',['插入切片器','Insert slicer'],'sliders-horizontal')),pa.show),contextual:true});
     tabs.push({...tools.tab('pivotDesign',['透视表设计','Pivot design'],pa.layout,pa.styles,
     tools.group(['布局与样式','Layout and styles'],launchTool('pivotDesign',['报表布局与样式','Report layout and styles'],'table-properties'),
       launchTool('pivotDock',['值字段设置','Value field settings'],'sigma'))),contextual:true});
@@ -1833,12 +2026,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       return control;
     };
     const option=(key:string,label:Caption)=>checked(label,tableStyle[key]===true,()=>dispatch(patchTable({[key]:!tableStyle[key]})));
-    const header=checked(['标题行','Header row'],headerShown,anchor=>{
-      const edit=tableCommand('header',headerShown?{show:false,clearLabels:true}:{show:true});
-      if(headerShown&&filterRef)runClear(anchor,[edit]);else dispatch(edit);
-    });
-    const total=checked(['汇总行','Total row'],totalsShown,()=>dispatch(tableCommand('totals',totalsShown?
-      {show:false}:{show:true,lastColumn:true,label:tools.label(['汇总','Total'])})));
+    const header=checked(['标题行','Header row'],headerShown,anchor=>toggleTableHeader(anchor,table));
+    const total=checked(['汇总行','Total row'],totalsShown,()=>toggleTableTotals(table));
     const styleOptions=tools.rows([header,total,option('showRowStripes',['镶边行','Banded rows'])],
       [option('showFirstColumn',['第一列','First column']),option('showLastColumn',['最后一列','Last column']),
         option('showColumnStripes',['镶边列','Banded columns'])]);
@@ -1868,15 +2057,9 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           stringValue(object(tableColumnInfo?.calculatedColumnFormula).text))], values => tableCommand('column-formula',
           { column: tableColumn, formula: values.formula })))), contextual: true });
   }
-  if (currentSparkline?.id) {
-    tabs.push({ ...tools.tab('sparkline', ['迷你图','Sparkline'],
-      tools.group(['类型','Type'],...sparklineTypes.map(([type,caption]) => tools.action(caption,
-        type === 'line' ? 'chart-no-axes-combined' : 'chart-no-axes-column', () => {
-          const selection = selected();
-          if (!selection) return;
-          const group = sparklineFor(selection);
-          if (group.id && group.type !== type) dispatch(command('setSparklineType', { sheetId:selection.sheet, groupId:group.id, type }));
-        },{pressed:currentSparkline.type === type,disabled:sheetProtected})))),contextual:true });
+  if (target) {
+    const tab=sparklineTab(tools,sheet,target,sparklineTypes,sheetProtected,formulaTools.pick);
+    if(tab)tabs.push(tab);
   }
   if (drawing?.slicer) {
     const source=object(drawing.slicer);
@@ -1919,7 +2102,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     const series = plots.flatMap(plot => records(plot.series));
     const main = plots[0];
     const type = main?.type === 'bar' && main.direction === 'bar' ? 'horizontalBar' : stringValue(main?.type);
-    const changeType = !chart.pivotSource&&plots.length>=1&&plots.length<=2&&plots.every(p=>['bar','line','area','pie','radar','scatter'].includes(String(p.type)));
+    const changeType = !chart.pivotSource&&plots.length>=1&&plots.length<=2&&plots.every(p=>['bar','line','area','pie','radar','scatter','stock','of-pie','doughnut'].includes(String(p.type)));
     const axis = records(chart.axes).find(axis => ['date', 'category'].includes(stringValue(axis.type)));
     const trendSeries = plots.filter(plot => ['bar', 'line', 'area', 'scatter'].includes(stringValue(plot.type)) && plot.direction !== 'bar')
       .flatMap(plot => records(plot.series));
@@ -1937,26 +2120,40 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     const firstLabels = object(chartSeries[0]?.dataLabels);
     const priorError = records(chartSeries[0]?.errorBars).find(error => error.type === 'fixedVal' && error.direction === 'y');
     const nextChartSheetName=()=>{
-      const stem=tools.label(['图表','Chart']);
+      const stem='Chart';
       const names=new Set(sheets.map(item=>stringValue(item.name).toLowerCase()));
       let ordinal=1;
-      while (names.has((stem+' '+ordinal).toLowerCase())) ordinal++;
-      return stem+' '+ordinal;
+      while (names.has((stem+ordinal).toLowerCase())) ordinal++;
+      return stem+ordinal;
     };
-    const chartTools = [
-      ...(drawing.chart ? [tools.form(['移动图表','Move chart'],'move',[
-        field('destination',['放置图表','Place chart'],'new','text',[
+    const relocation=()=>tools.form(['移动图表','Move chart'],'move',[
+        field('destination',['放置图表','Place chart'],sheetId??'new','text',[
           ['new',['新图表工作表','New chart sheet']],
-          ...sheets.filter(s=>s.id!==sheetId&&s.kind==='worksheet'&&!object(s.protection).sheet&&s.state!=='hidden'&&s.state!=='veryHidden')
+          ...sheets.filter(s=>s.kind==='worksheet'&&!object(s.protection).sheet&&s.state!=='hidden'&&s.state!=='veryHidden')
             .map(s=>[String(s.id),[String(s.name),String(s.name)]] as const)]),
-        field('name',['图表工作表名','Chart sheet name'],nextChartSheetName()),field('cell',['已有表目标首格','Target cell on existing sheet'],'B2'),
+        {...field('name',['图表工作表名','Chart sheet name'],nextChartSheetName()),enabledWhen:{id:'destination',value:'new'}},
+        field('cell',['已有表目标首格','Target cell on existing sheet'],sheetColumn(numeric(from.column)||2)+(numeric(from.row)||2)),
       ],sheetProtected || structureLocked ? undefined : values=>{
         if(values.destination==='new')return command('moveChartToSheet',{drawingId:id,name:(values.name ?? '').trim()});
         const point=sheetAddress(values.cell?.trim().toUpperCase()??'');
         if(!point)throw new Error(tools.label(['目标首格无效','Invalid destination']));
-        return command('moveChartToSheet',{drawingId:id,targetSheetId:values.destination,
-          anchor:{kind:'oneCell',from:{...point,rowOffset:0,columnOffset:0},width:numeric(currentAnchor.width)||360,height:numeric(currentAnchor.height)||220}});
-      })] : []),
+        const anchor={kind:'oneCell',from:{...point,rowOffset:0,columnOffset:0},width:numeric(currentAnchor.width)||360,height:numeric(currentAnchor.height)||220};
+        return values.destination===sheetId?command('setDrawingAnchor',{drawingId:id,anchor}):
+          command('moveChartToSheet',{drawingId:id,targetSheetId:values.destination,anchor});
+      },'position',(form,read)=>{
+        const target=[...form.querySelectorAll<HTMLInputElement>('input')].at(-1);
+        const apply=form.querySelector<HTMLButtonElement>('button[type=submit]');
+        const initial=read().cell;
+        const update=()=>{
+          const v=read();
+          if(target)target.disabled=v.destination==='new';
+          if(apply)apply.disabled=v.destination===sheetId&&initial===v.cell;
+        };
+        form.addEventListener('input',update);form.addEventListener('change',update);update();
+        return ()=>{form.removeEventListener('input',update);form.removeEventListener('change',update)};
+      });
+    const chartTools = [
+      ...(drawing.chart ? [relocation()] : []),
       ...(plots.length && !chart.pivotSource ? [tools.command(['刷新图表数据','Refresh chart data'],'refresh-cw',
         sheetProtected ? undefined : command('refreshChartCaches',{drawingId:id}))] : []),
       ...(changeType ? [tools.form(['更改图表类型', 'Change Chart Type'], 'chart-column', [
@@ -1998,28 +2195,35 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       abs(sheetColumn(Math.min(...chartData.map(area=>area.start.column)))+Math.min(...chartData.map(area=>area.start.row)))+':'+
       abs(sheetColumn(Math.max(...chartData.map(area=>area.end.column)))+Math.max(...chartData.map(area=>area.end.row))):'';
     const canReshape=changeType && !chart.pivotSource && !sheetProtected && series.every(item=>item.valueFormula && item.categoryFormula);
+    const submitChart=(changes:Fields[])=>{
+      const entries=changes.map(({kind,...settings})=>command(String(kind),{drawingId:id,...settings}));
+      return tools.dispatch(entries.length===1?entries[0]!:{kind:'document.batch',commands:entries});
+    };
     const openChart=(anchor:HTMLElement,mode:'data'|'layout'|'styles'|'format')=>
-      sheetChartOptions(tools.app,anchor,mode,drawing,dataRef,byRows,canReshape,formulaTools.pick,changes=>{
-        const entries=changes.map(({kind,...settings})=>command(String(kind),{drawingId:id,...settings}));
-        return tools.dispatch(entries.length===1?entries[0]!:{kind:'document.batch',commands:entries});
-      });
-    const chartUI=series.length&&!chart.pivotSource&&sheetId?chartControls(tools,sheetId,drawing,formulaTools.drawingGrid,openChart):undefined;
-    if(chartUI&&drawing.partKind==='title'){
-      tabs.push({...tools.tab('chartText',['文字工具','Text tools'],tools.group(['图表标题','Chart title'],
+      sheetChartOptions(tools.app,anchor,mode,drawing,dataRef,byRows,canReshape,formulaTools.pickSheet,submitChart);
+    const chartUI=series.length&&!chart.pivotSource&&sheetId?chartControls(tools,sheetId,drawing,formulaTools.drawingGrid,openChart,sheetProtected):undefined;
+    const chartTabs:OfficeTab[]=[];
+    if(chartUI&&(!drawing.partKind||['chart','title'].includes(String(drawing.partKind)))){
+      chartTabs.push({...tools.tab('chartText',['文本工具','Text tools'],tools.group(['图表标题','Chart title'],
         ...objectFonts(tools,records(chart.titleParagraphs),{},sheetProtected||!records(chart.titleParagraphs).length,
           text=>tools.app.act(()=>tools.dispatch(command('setChartAppearance',{drawingId:id,element:'title',text})))),
         tools.form(['编辑标题','Edit title'],'type',[field('title',['标题','Title'],stringValue(chart.title))],
           sheetProtected?undefined:v=>command('setChartTitle',{drawingId:id,title:v.title})),
-        tools.action(['设置标题格式','Format title'],'palette',a=>openChart(a,'format'),{disabled:sheetProtected}),
+        tools.action(['设置标题格式','Format title'],'palette',a=>sheetChartOptions(tools.app,a,'format',{...drawing,partKind:'title'},dataRef,byRows,canReshape,formulaTools.pickSheet,submitChart),{disabled:sheetProtected||!chart.title}),
         tools.command(['删除标题','Delete title'],'trash-2',sheetProtected?undefined:command('setChartTitle',{drawingId:id,title:''})))),contextual:true});
     }
     if(chartUI){
-      tabs.push({...tools.tab('chartDesign',['图表设计','Chart design'],
-        tools.group(['图表布局','Chart layouts'],chartUI.control,tools.action(['快速布局','Quick layout'],'layout-grid',a=>openChart(a,'layout')),
-          tools.action(['图表样式','Chart styles'],'paintbrush',a=>openChart(a,'styles'))),
-        tools.group(['图表数据','Chart data'],tools.action(['选择数据','Select data'],'table-properties',a=>openChart(a,'data')),
-          tools.command(['切换行列','Switch row/column'],'repeat-2',canReshape&&dataRef?command('setChartSource',{drawingId:id,source:dataRef,rows:!byRows}):undefined))),
-          contextual:true});
+      chartTabs.push({...tools.tab('chartDesign',['图表工具','Chart tools'],
+        tools.group(['图表布局','Chart layouts'],chartUI.control,
+          tools.action(['快速布局','Quick layout'],'layout-grid',a=>openChart(a,'layout'),{disabled:sheetProtected})),
+        tools.group(['图表样式','Chart styles'],sheetChartStyleStrip(tools,chart,sheetProtected,submitChart),
+          tools.action(['图表样式','Chart styles'],'chevron-down',a=>openChart(a,'styles'),{compact:true,disabled:sheetProtected})),
+        tools.group(['图表类型','Chart type'],tools.action(['更改图表类型','Change chart type'],'chart-column',
+          a=>changeChartGallery(tools,a,chart,chartTypes,v=>submitChart([{kind:'setChartType',...v}])),{disabled:sheetProtected||!changeType})),
+        tools.group(['图表数据','Chart data'],
+          tools.command(['切换行列','Switch row/column'],'repeat-2',canReshape&&dataRef?command('setChartSource',{drawingId:id,source:dataRef,rows:!byRows}):undefined),
+          tools.action(['选择数据','Select data'],'table-properties',a=>openChart(a,'data'),{disabled:sheetProtected})),
+        tools.group(['位置','Location'],relocation()),chartUI.current),contextual:true});
     }
     const displayTools=series.length&&!chart.pivotSource?[
       tools.command(['显示隐藏数据','Show hidden data'],'eye',displayChart(chart.plotVisibleOnly===false),{pressed:chart.plotVisibleOnly===false}),
@@ -2069,20 +2273,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     const attachment = drawing.kind === 'attachment';
     const formControl = object(drawing.control);
     if (formControl.kind) {
-      const type=stringValue(formControl.kind), list=type==='list'||type==='combo', number=type==='scroll'||type==='spin';
-      const settings=tools.form(['控件属性','Control properties'],'settings',[
-        field('name',['控件标题','Caption'],stringValue(formControl.label)),
-        field('disabled',['可用状态','Availability'],formControl.disabled?'1':'0','text',[['0',['启用','Enabled']],['1',['停用','Disabled']]]),
-        ...(list?[field('items',['列表项（每行一项）','List items (one per line)'],Array.isArray(formControl.items)?formControl.items.join('\n'):'','textarea')]:[]),
-        ...(number?[field('min',['最小值','Minimum'],stringValue(formControl.min),'number'),
-          field('max',['最大值','Maximum'],stringValue(formControl.max),'number'),field('step',['步长','Step'],stringValue(formControl.step),'number')]:[]),
-        ...(list||number?[field('value',list?['选中项序号','Selected index']:['当前值','Current value'],stringValue(formControl.value),'number')]:[]),
-      ],sheetProtected?undefined:values=>({kind:'document.batch',commands:[
-        command('setFormControlProperties',{controlId:formControl.id,name:values.name,disabled:values.disabled==='1',
-          ...(list?{items:values.items?.split(/\r?\n/u)}:{}),...(number?{min:Number(values.min),max:Number(values.max),step:Number(values.step)}:{}),
-          ...(list||number?{value:Number(values.value)}:{})}),
-        ...(values.name!==formControl.label?[command('setShapeText',{drawingId:id,text:values.name})]:[]),
-      ]}));
+      const {type,settings}=controlTools!;
       tabs.push({...tools.tab('drawing',['表单控件','Form control'],tools.group(['绑定','Binding'],settings,
         tools.form(['绑定返回值单元格','Link return-value cell'],'link',[
           field('target',['返回值单元格','Return-value cell'],stringValue(formControl.linkedCell)),
@@ -2104,10 +2295,10 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     ];
     const objectGroups=worksheetDrawingTools(tools,sheet,drawing,formulaTools.drawingGrid,sheetProtected,view.file,taskPanes.showSelection);
     const shape=drawing.kind==='shape';
-    const inserts=shapeTools(tools,sheetId,formulaTools.drawingGrid,!sheetId||sheetProtected);
-    tabs.push({ ...tools.tab('drawing', drawing.chart ? ['图表格式', 'Chart format'] : picture
+    const inserts=shapeTools(tools,sheetId,formulaTools.drawingGrid,!sheetId||sheetProtected).shapes;
+    tabs.push({ ...tools.tab('drawing', picture
       ? ['图片工具', 'Picture tools'] : attachment ? ['附件格式','Attachment format'] : ['绘图工具', 'Drawing tools'],
-      ...(chartUI?[chartUI.current]:[]),
+      ...(chartUI&&sheetId?[chartControls(tools,sheetId,drawing,formulaTools.drawingGrid,openChart,sheetProtected).current]:[]),
       ...(picture?[tools.group(['图片','Picture'],
         tools.action(['更改图片','Replace picture'],'image',control=>
           view.file(['选择替换图片','Choose replacement picture'],control,['png','jpeg','jpg','gif'],data=>
@@ -2143,6 +2334,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         width: Number(values.width), height: Number(values.height) } })),
       tools.command(['删除对象', 'Delete object'], 'trash-2', drawing.slicer || drawing.timeline
         ? undefined : command('deleteDrawing', { drawingId: id })))), contextual: true });
+    tabs.push(...chartTabs);
     if(objectGroups.textOptions)tabs.push({...tools.tab('drawingText',['文本工具','Text tools'],objectGroups.textOptions),contextual:true});
   }
   return tabs;

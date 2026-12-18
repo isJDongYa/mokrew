@@ -142,7 +142,7 @@ function openVml(entries,ctx, create) {
 
 // Controls and file attachments use the same worksheet marker representation.
 // Keep the worksheet's EMUs and the legacy shape's pixel offsets in sync.
-export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, makeMarker) {
+export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, makeMarker, columnDigitWidth) {
     const ctx=contextOf(entries,sheetId);
     const attachment=target.kind==='attachment', id=String(target.numericId);
     const kind=attachment?'oleObject':'control', group=firstOoxmlElement(ctx.root,ctx.ns,kind+'s');
@@ -152,7 +152,7 @@ export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, mak
         model.protection?.sheet && model.protection.objects)))
         throw Error('工作表嵌入对象受保护或绑定不明确，未移动。');
     const record=records[0];
-    const axes=sheetAxes({...model.layout,rows:[...model.layout.rows.values()],columns:model.columnRanges});
+    const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,columnDigitWidth});
     const {start,width,height}=sheetDrawingBox(axes,anchor);
     if (!(width>0 && height>0)) throw Error('Invalid XLSX object anchor dimensions');
     const point=(x,y)=>{
@@ -195,6 +195,32 @@ export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, mak
     writeXlsxPartTree(entries,legacy.part,legacy.doc);
 }
 
+// The three representations of a native control share one pair of markers.
+// Convert the pointer rectangle once, using the sheet's actual row and column sizes.
+function controlBounds(entries, edit, start, rows) {
+    if (!edit.anchor) return {
+        origin:{row:start.row,column:start.column},end:{row:start.row+rows,column:start.column+2},
+        style:'position:absolute;width:100pt;height:15pt',
+    };
+    const {kind,from,width,height}=edit.anchor;
+    const offset=value=>Number.isSafeInteger(value)&&value>=0&&value<=1_000_000;
+    if (edit.kind!=='sheet.addFormControl'||kind!=='oneCell'||from?.column!==start.column||from?.row!==start.row||
+        !offset(from.columnOffset??0)||!offset(from.rowOffset??0)||!offset(width)||!offset(height)||width<2||height<2)
+        throw Error('请选择有效的控件区域。');
+    const model=parseXlsxWorksheetModel(entries,edit.sheetId);
+    const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,columnDigitWidth:edit.columnDigitWidth});
+    const {start:{x,y}}=sheetDrawingBox(axes,edit.anchor);
+    const marker=(left,top)=>{
+        const column=axes.columns.at(left),row=axes.rows.at(top);
+        if (column<1 || column>16384 || row<1 || row>1048576) throw Error('控件超出工作表。');
+        return {column,row,columnOffset:Math.round(left-axes.columns.offset(column)),rowOffset:Math.round(top-axes.rows.offset(row))};
+    };
+    const origin=marker(x,y),end=marker(x+width,y+height);
+    if(origin.column!==start.column||origin.row!==start.row)throw Error('控件起点超出指定单元格。');
+    const style='position:absolute;margin-left:'+x*.75+'pt;margin-top:'+y*.75+'pt;width:'+width*.75+'pt;height:'+height*.75+'pt';
+    return {origin,end,style};
+}
+
 export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const ctx=contextOf(entries,edit.sheetId);
     if (ctx.ns!==OOXML_NAMESPACE.spreadsheetml) throw Error('Native legacy form controls require Transitional OOXML');
@@ -213,17 +239,17 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const shapes=findOoxmlElements(legacy.root,vml,'shape').map(item=>Number(getXlsxVmlShapeId(item)?.replace(/^_x0000_s/u,'')));
     const ids=[...existing,...shapes].filter(Number.isSafeInteger);
     const rows=type==='list'||type==='group'?4:type==='button'?2:1;
-    const origin={row:start.row,column:start.column}, end={row:start.row+rows,column:start.column+2};
+    const {origin,end,style}=controlBounds(entries,edit,start,rows);
     if(end.row>1048576)throw Error('控件超出工作表。');
     const anchor={kind:'twoCell',from:origin,to:end};
     const shapeId=addDrawing(entries,ctx,edit,anchor,Math.max(1025,...ids.map(id=>id+1)));
     const legacyId='_x0000_s'+shapeId;
     const vp=scopedPrefix(legacy.root,vml,'v'), xp=scopedPrefix(legacy.root,excel,'x');
-    const style='position:absolute;width:100pt;height:15pt';
+    const coords=p=>[p.column-1,p.columnOffset??0,p.row-1,p.rowOffset??0];
     const checkbox=element(vp,vml,'shape',{id:legacyId,style,filled:'f',stroked:'f'},[
         element(vp,vml,'textbox',{},[element('','','div',{},text(name))]),
         element(xp,excel,'ClientData',{ObjectType:type==='checkbox'?'Checkbox':formTypes[type]},[
-            element(xp,excel,'MoveWithCells'),element(xp,excel,'Anchor',{},text([origin.column-1,0,origin.row-1,0,end.column-1,0,end.row-1,0].join(', '))),
+            element(xp,excel,'MoveWithCells'),element(xp,excel,'Anchor',{},text([...coords(origin),...coords(end)].join(', '))),
             element(xp,excel,'TextHAlign',{},text('Left')),element(xp,excel,'TextVAlign',{},text('Center')),
             ...(['checkbox','radio'].includes(type)?[element(xp,excel,'Checked',{},text(0))]:[]),
             ...(numericControl(type)?['Val','Min','Max','Inc'].map((n,i)=>element(xp,excel,n,{},text([0,0,100,1][i]))):[]),
@@ -243,8 +269,8 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id:rel,type:ctx.owner+'/ctrlProp',target:posix.relative(posix.dirname(ctx.sheetPart),ctrlPart),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
     const xdr=OOXML_NAMESPACE.spreadsheetDrawing, prefix=scopedPrefix(ctx.root,xdr,'xdr');
     const marker=(local,point)=>element(prefix,xdr,local,{},[
-        element(prefix,xdr,'col',{},text(point.column-1)),element(prefix,xdr,'colOff',{},text(0)),
-        element(prefix,xdr,'row',{},text(point.row-1)),element(prefix,xdr,'rowOff',{},text(0)),
+        element(prefix,xdr,'col',{},text(point.column-1)),element(prefix,xdr,'colOff',{},text((point.columnOffset??0)*9525)),
+        element(prefix,xdr,'row',{},text(point.row-1)),element(prefix,xdr,'rowOff',{},text((point.rowOffset??0)*9525)),
     ]);
     const sp=ctx.root.name.prefix;
     const control=element(sp,ctx.ns,'control',{shapeId,name},[

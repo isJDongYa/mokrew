@@ -30,7 +30,7 @@ export async function checkXlsxFinancialErrors({ openOffice, reopenSavedOffice, 
   await gridValue(financialErrorSheet, 'E4', '-444');
   await hit('show spreadsheet editing tools', '.document-mode[aria-label="编辑"]');
   await hit('open Excel formula operations', ribbon + ' [role=tab][aria-label="公式"]');
-  await hit('recalculate the investment results', ribbon + ' button[aria-label="重新计算"]');
+  await hit('recalculate the investment results', ribbon + ' button[aria-label="计算工作簿"]');
   await verifyDisplayedErrors();
   await shot('xlsx-118-financial-errors-recalculated');
   await pressEnter('.worksheet-formula > input:first-child', 'B4');

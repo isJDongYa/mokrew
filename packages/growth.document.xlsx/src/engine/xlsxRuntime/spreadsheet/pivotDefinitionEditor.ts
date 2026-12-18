@@ -6,6 +6,7 @@ import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel'
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference,parseXlsxCellRangeReference } from './cellReference.js';
+import {applyXlsxRangeMove,xlsxRangeMoveBounds} from './rangeMove.js';
 import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
 import { compilePivotExpression } from '../ast/pivotExpression.js';
@@ -393,6 +394,45 @@ export function updatePivotLabels(row,ns,enabled){
   }
 }
 
+// Preserve the report part and cache identity. Only the owning worksheet,
+// its relationship and the rectangle change, inside the workbook transaction.
+function movePivotToSheet(entries,ast,sheet,table,edit){
+  const target=ast.workbook.sheets.find(s=>s.name===edit.destinationSheet);
+  const next=target&&ast.worksheets.get(target.id);
+  if(!next||next.id===sheet.id||target.state==='hidden'||target.state==='veryHidden'||sheet.opaqueSource||next.opaqueSource||
+    sheet.protection?.sheet||next.protection?.sheet)throw new Error('请选择其他可编辑工作表。');
+  if(!table.location?.reference||table.pageFields.length)throw new Error('移动前请先移除报表筛选字段。');
+  const move={kind:'sheet.moveRange',sourceSheetId:sheet.id,destinationSheetId:target.id,
+    range:table.location.reference,destinationCell:edit.destination};
+  const {destination}=xlsxRangeMoveBounds(move);
+  const inside=({row,column})=>row>=destination.start.row&&row<=destination.end.row&&column>=destination.start.column&&column<=destination.end.column;
+  const intersects=reference=>{
+    if(!reference)return false;
+    const {start,end}=parseXlsxCellRangeReference(reference);
+    return start.row<=destination.end.row&&end.row>=destination.start.row&&start.column<=destination.end.column&&end.column>=destination.start.column;
+  };
+  const data=ast.workbook.advancedData;
+  if(next.cells.some(c=>inside(c)&&(c.content||c.formula||c.formulaMembership||c.metadata))||
+     [...(next.comments??[]),...(next.reviewConversations??[]),...(next.hyperlinks??[])].some(c=>intersects(c.reference))||
+     next.sparklines?.some(c=>intersects(c.targetCell))||next.tables?.some(t=>intersects(t.range))||
+     data.pivotTables.some(t=>t.sourcePart===next.partPath&&intersects(t.location?.reference))||
+     data.pivotCacheDefinitions.some(c=>c.source.sheetName===target.name&&intersects(c.source.reference)))
+    throw new Error('透视表目标已有数据或与其他结构重叠。');
+  applyXlsxRangeMove(entries,move);
+  const links=readXlsxPackageGraph(entries).relationshipSets;
+  const parent=links.find(set=>set.sourcePart===sheet.partPath)?.relationships.find(r=>r.id===table.relationshipId);
+  if(!parent?.type.endsWith('/pivotTable'))throw new Error('缺少原透视表连接。');
+  const used=new Set(links.find(set=>set.sourcePart===next.partPath)?.relationships.map(r=>r.id));
+  let index=1;
+  while(used.has('rId'+index))index++;
+  const drafts=xlsxPartDrafts(entries);
+  updateOoxmlRelationships(entries,sheet.partPath,{removeIds:[parent.id]},drafts);
+  updateOoxmlRelationships(entries,next.partPath,{upsert:[{id:'rId'+index,type:parent.type,
+    target:path.relative(path.dirname(next.partPath),table.partPath),targetMode:'Internal'}]},drafts);
+  invalidateXlsxCalculationChain(entries);
+  return formatXlsxCellReference(destination.start)+':'+formatXlsxCellReference(destination.end);
+}
+
 export function applyXlsxPivotOptions(entries,ast,edit){
   const sheet=ast.worksheets.get(edit.sheetId);
   const catalog=ast.workbook.advancedData;
@@ -406,6 +446,11 @@ export function applyXlsxPivotOptions(entries,ast,edit){
   const equal=name=>name?.toLowerCase()===table.name.toLowerCase();
   const linked=[...links?.slicers??[],...links?.timelines??[]].some(link=>link.references.some(r=>equal(r.name)))||
     links?.charts?.some(c=>equal(c.name));
+  if(edit.destinationSheet!==undefined){
+    if(linked||edit.remove||edit.clear)throw new Error('请先解除图表和控件的报表连接。');
+    const location=firstOoxmlElement(root,ns,'location');
+    set(location,'ref',movePivotToSheet(entries,ast,sheet,table,edit));
+  }
   if(edit.remove||edit.clear){
     if(!edit.remove&&table.subtotalExtensions?.some(item=>item.binding==='unresolved-line'))
       throw new Error('无法确认扩展小计的行列位置，不能清空透视表。');

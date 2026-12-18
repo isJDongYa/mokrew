@@ -4,12 +4,16 @@ import { sheetAddress, sheetColumn, sheetLimits } from '@mokrew/document/sheet-l
 
 type Params=Record<string,unknown>;
 type Source={id:string;name:string};
+type SourceOptions={
+  table?:{id:string;range:string;name:string};
+  consolidate?:(target:string)=>void;
+};
 type PivotField={index:number;label:string;numeric:boolean};
 type PivotPlan={name:string;destination:string;blockers:string[];collisions:string[];
   rows:{cell:string;value:unknown}[][]};
 
 export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:string,range:string,sheets:Source[],
-  read:(query:Params,signal:AbortSignal)=>Promise<Params>,apply:(edit:Params)=>Promise<void>,locate:(sheetId:string,cell:string)=>void,chart=false) {
+  read:(query:Params,signal:AbortSignal)=>Promise<Params>,apply:(edit:Params)=>Promise<void>,locate:(sheetId:string,cell:string)=>void,chart=false,setup:SourceOptions={}) {
   const local=(zh:string,en:string)=>app.language.startsWith('zh') ? zh : en;
   const panel=element('div','menu form-popover sheet-data-tool sheet-pivot-tool');
   const title=chart ? local('创建透视图','Create PivotChart') : local('数据透视表','PivotTable');
@@ -29,15 +33,22 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
   const sheetName=sheets.find(s=>s.id===sourceSheetId)?.name ?? '';
   const qualifier=(/^[A-Za-z_][A-Za-z0-9_.]*$/u.test(sheetName)?sheetName:"'"+sheetName.replaceAll("'","''")+"'")+'!';
   const absolute=range.split(':').map(cell=>cell.replace(/^([A-Z]+)([0-9]+)$/u,'$$$1$$$2')).join(':');
-  const source=inputField(local('源范围','Source range'),chart ? qualifier+absolute : range);
+  const source=inputField(local('源范围','Source range'),setup.table?.name??(chart ? qualifier+absolute : range));
   const name=inputField(local('透视表名称','PivotTable name'));
   const sheet=choose(local('目标工作表','Destination sheet'));
   sheet.control.append(...sheets.map(item=>new Option(item.name,item.id)));
-  sheet.control.value=sourceSheetId;
+  const names=new Set(sheets.map(s=>s.name.toLowerCase()));
+  let suffix=1;
+  while(names.has('sheet'+suffix))suffix++;
+  const addedName='Sheet'+suffix;
+  const newTarget='@new:'+addedName;
+  const insertSheet=new Option(local('新工作表','New worksheet')+' · '+addedName,newTarget);
+  if(setup.table)sheet.control.prepend(insertSheet);
+  sheet.control.value=setup.table?newTarget:sourceSheetId;
   const last=sheetAddress(range.split(':').at(-1) ?? 'A1');
   const first=sheetAddress(range.split(':')[0] ?? 'A1');
   const fallback=sheetColumn(Math.min((last?.column ?? 1)+2,sheetLimits.columns))+(first?.row ?? 1);
-  const destination=inputField(local('目标首格','Destination start'),fallback);
+  const destination=inputField(local('目标首格','Destination start'),setup.table?'A3':fallback);
   const rows=choose(local('行字段','Rows'));
   const columns=choose(local('列字段','Columns'));
   const values=choose(local('值字段','Values'));
@@ -67,7 +78,16 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
   const reload=button(local('刷新预览','Refresh preview'),()=>void refresh(true));
   actions.append(button(app.tr('close'),()=>app.popups.close(true)),reload,submit);
   form.append(options,preview,status,actions);
-  panel.append(element('strong','',title),form);
+  panel.append(element('strong','',title));
+  if(setup.consolidate){
+    const multi=button(local('使用多重合并计算区域','Multiple consolidation ranges'),()=>{
+      if(busy)return;
+      app.popups.close();
+      setup.consolidate!(fallback);
+    },'table-2','flat-button');
+    panel.append(multi);
+  }
+  panel.append(form);
   let controller:AbortController|undefined;
   let command:Params|undefined;
   let busy=false;
@@ -96,7 +116,13 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
     controller=job;
     const text=source.control.value.trim();
     const ref=text.startsWith(qualifier)?text.slice(qualifier.length):text;
-    const base={sourceSheetId,range:ref.toUpperCase().replaceAll('$','')};
+    const defined=setup.table?.name.toLowerCase()===text.toLowerCase()?setup.table:undefined;
+    const base={sourceSheetId,range:defined?.range??ref.toUpperCase().replaceAll('$','')};
+    insertSheet.disabled=!defined;
+    if(!defined&&sheet.control.value===newTarget){
+      sheet.control.value=sourceSheetId;
+      destination.control.value=fallback;
+    }
     command=undefined;
     submit.disabled=true;
     preview.replaceChildren();
@@ -107,7 +133,7 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
         if(job.signal.aborted) return;
         setChoices(fields);
       }
-      const selectors={...base,sheetId:sheet.control.value,destination:destination.control.value.trim().toUpperCase(),
+      const selectors={...base,...(defined?{sourceTableId:defined.id}:{}),sheetId:sheet.control.value,destination:destination.control.value.trim().toUpperCase(),
         name:name.control.value.trim(),rowField:Number(rows.control.value),columnField:columns.control.value==='' ? null : Number(columns.control.value),
         valueField:Number(values.control.value),subtotal:aggregate.control.value};
       const plan=await read({view:'pivotPlan',...selectors},job.signal) as unknown as PivotPlan;
@@ -130,17 +156,18 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
         ? [local('已有内容 ','Occupied ')+plan.collisions.join(', ')] : [])].join(' · ');
       if(!plan.collisions.length && !plan.blockers.length) {
         const create={kind:'sheet.createPivotTable',...selectors};
+        const commands:Params[]=selectors.sheetId===newTarget?[{kind:'workbook.addSheet',name:addedName,position:0},create]:[create];
         const end=sheetAddress(plan.destination.split(':').at(-1)!);
         const start=sheetAddress(selectors.destination);
         if(chart && start && end) {
           const title=chartTitle.control.value.trim() || plan.name;
-          command={kind:'document.batch',commands:[create,{
+          commands.push({
             kind:'sheet.createPivotChart',sheetId:selectors.sheetId,cell:selectors.destination,
             name:title,title,chartType:type.control.value,anchor:{kind:'oneCell',width:300,height:180,
               from:{row:start.row,column:Math.min(sheetLimits.columns,end.column+2),rowOffset:0,columnOffset:0}},
-          }]};
-        } else if(!chart) command=create;
-        else return;
+          });
+        } else if(chart)return;
+        command=commands.length===1?create:{kind:'document.batch',commands};
         submit.disabled=false;
       }
     } catch(error) {
@@ -148,7 +175,7 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
     }
   }
   form.addEventListener('change',event=>{
-    if(event.target===sheet.control) destination.control.value=sheet.control.value===sourceSheetId ? fallback : 'A1';
+    if(event.target===sheet.control) destination.control.value=sheet.control.value===sourceSheetId ? fallback : sheet.control.value===newTarget?'A3':'A1';
     void refresh(event.target===source.control);
   });
   form.addEventListener('submit',event=>{

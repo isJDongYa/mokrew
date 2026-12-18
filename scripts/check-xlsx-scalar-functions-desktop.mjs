@@ -63,7 +63,7 @@ export async function checkXlsxFormulas({ openOffice, reopenSavedOffice, saveDoc
     await until(() => evaluate(ui(td(scalarCell(0))) + '?.innerText.trim() === ' + JSON.stringify(firstDisplay)), 'automatic native recalculation updates the result grid');
   }
   await hit('open the formula ribbon', '.document-ribbon [role=tab][aria-label="公式"]');
-  await hit('recalculate the workbook natively', '.document-ribbon button[aria-label="重新计算"]');
+  await hit('recalculate the workbook natively', '.document-ribbon button[aria-label="计算工作簿"]');
   try {
     await until(() => evaluate(ui(td(scalarCell(0))) + '?.innerText.trim() === ' + JSON.stringify(firstDisplay)), 'render recalculated cells in edit mode');
   } catch (error) {

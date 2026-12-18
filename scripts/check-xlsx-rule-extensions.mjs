@@ -167,6 +167,65 @@ test('S-G004/005 adjust and preserve generic references in an opaque extension',
   assert.equal(hash(doc.serialize()),digest);
 });
 
+test('S-G066 keep incompatible source hosts intact until edited, then migrate losslessly',t=>{
+  const make=(value,flags='',settings='')=>{
+    const pkg=change(unzipSync(source(93)),/<x14:dataValidations count="1"><x14:dataValidation [\s\S]+?<\/x14:dataValidation>/,
+      '<x14:dataValidations count="1"'+settings+'><x14:dataValidation type="list" xr:uid="'+guid+'">'+
+      '<x12ac:list xmlns:x12ac="http://schemas.microsoft.com/office/spreadsheetml/2011/1/ac">'+value+
+      '</x12ac:list><xm:sqref'+flags+'>C2:C5</xm:sqref></x14:dataValidation>');
+    return zipSync(pkg);
+  };
+  const original='"Green, blue","Two ""quoted""","Plain"';
+  const command={kind:'sheet.setDataValidation',sheetId:first,source:'x14',type:'list',ranges:['C2:C5'],listText:'"Cherry, ripe","Other"'};
+  const issues=book=>book.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'diagnostics',sheetId:first}}).xlsx.items;
+  for(const [i,v]of [original,'"Green, blue","Two ""quoted""","One, ""Two""","_x005F_x0041_"'].entries()){
+    const raw=make(v),doc=start(t,raw);
+    assert.equal(hash(doc.serialize()),hash(raw));
+    const legacy=rules(doc).dataValidations.find(rule=>rule.uid===guid);
+    assert.equal(legacy.source,'x14');
+    assert.ok(issues(doc).some(w=>w.code==='XLSX_VALIDATION_LIST_HOST'&&w.sourceNodeId===legacy.id));
+    for(const mode of ['incremental','full']){
+      const saved=doc.compile({mode}).bytes;
+      const host=bytes=>text(unzipSync(bytes)[page]).match(/<x14:dataValidations [\s\S]+?<\/x14:dataValidations>/u)[0];
+      assert.equal(host(saved),host(raw));
+      schemaInput.push(['retained legacy '+i+' '+mode,text(unzipSync(saved)[page]),true]);
+    }
+    doc.apply({...command,validationId:legacy.id});
+    assert.ok(doc.undo());
+    assert.equal(rules(doc).dataValidations.find(rule=>rule.uid===guid).source,'x14');
+    assert.ok(doc.redo());
+    round(doc,target=>{
+      const moved=rules(target).dataValidations.find(rule=>rule.uid===guid);
+      assert.equal(moved.source,'base');assert.equal(moved.listText,command.listText);
+      assert.ok(!issues(target).some(w=>w.code==='XLSX_VALIDATION_LIST_HOST'));
+      assert.equal(rules(target).dataValidationCollections.x14,undefined);
+      assert.equal(rules(target).dataValidationCollections.base.actualCount,2);
+    },'converted '+i);
+  }
+  for(const raw of [make(original,' edited="1"'),make(original,'',' disablePrompts="1"')]){
+    const doc=start(t,raw),before=doc.ast();
+    const validationId=rules(doc).dataValidations.find(rule=>rule.uid===guid).id;
+    for(const source of ['base','x14']){
+      assert.throws(()=>doc.apply({...command,validationId,source}),/reference flags|prompt settings/);
+      assert.equal(doc.ast(),before);assert.equal(hash(doc.serialize()),hash(raw));
+    }
+  }
+  const explicit=start(t,make(original,'',' disablePrompts="1" xWindow="10"'));
+  const validationId=rules(explicit).dataValidations.find(rule=>rule.uid===guid).id;
+  explicit.apply({...command,validationId,collection:{disablePrompts:false,xWindow:null}});
+  for(const mode of ['incremental','full']){
+    const reread=start(t,explicit.compile({mode}).bytes),target=rules(reread);
+    assert.equal(target.dataValidationCollections.base.disablePrompts,false);
+    assert.equal(target.dataValidationCollections.base.explicitXWindow,false);
+    assert.equal(target.dataValidations.find(rule=>rule.uid===guid).source,'base');
+  }
+  const doc=start(t,source(93));
+  doc.apply({...command,listText:'$A$2:$A$3',ranges:['Y5'],referenceState:{adjust:true}});
+  const r=rules(doc).dataValidations.find(item=>item.ranges[0]==='Y5');
+  assert.equal(r.source,'x14');assert.equal(r.formula1,'$A$2:$A$3');
+  assert.equal(r.referenceState.adjust,true);assert.equal(r.listText,undefined);
+});
+
 test('S-G066 quoted items with commas and escaped quotation marks',t=>{
   const doc=start(t,source(93));
   const listText='"Green, blue","Two ""quoted""","Plain"';
@@ -174,6 +233,10 @@ test('S-G066 quoted items with commas and escaped quotation marks',t=>{
   round(doc,target=>{
     const model=rules(target).dataValidations.find(item=>item.listText);
     assert.equal(model.listText,listText);
+    const warnings=target.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'diagnostics',sheetId:first}}).xlsx.items;
+    assert.equal(model.source,'base');
+    assert.ok(!warnings.some(w=>w.code==='XLSX_VALIDATION_LIST_HOST'));
+    assert.match(text(unzipSync(target.serialize())[page]),/AlternateContent/);
     assert.deepEqual(target.readWorkbookView({view:'validationOptions',sheet:first,cell:'Y1'}).options,
       ['Green, blue','Two "quoted"','Plain']);
   },'quoted');
@@ -183,11 +246,16 @@ test('S-G066 quoted items with commas and escaped quotation marks',t=>{
   const command={kind:'sheet.setDataValidation',sheetId:first,source:'x14',type:'list',ranges:['Y1:Y3'],
     validationId:id,listText:revised,showErrorMessage:true};
   doc.apply(command);
+  assert.ok(doc.undo());
+  assert.equal(rules(doc).dataValidations.find(rule=>rule.id===id).listText,listText);
+  assert.ok(doc.redo());
+  assert.equal(rules(doc).dataValidations.find(rule=>rule.id===id).listText,revised);
   const digest=hash(doc.serialize());
   assert.throws(()=>doc.apply({...command,listText:'"Lost,"end"'}),/quoted|validation/i);
   assert.equal(hash(doc.serialize()),digest);
   round(doc,target=>{
     assert.equal(rules(target).dataValidations.filter(i=>i.listText).length,1);
+    assert.equal(rules(target).dataValidations.find(i=>i.listText).id,id);
     assert.deepEqual(target.readWorkbookView({view:'validationOptions',sheet:first,cell:'Y1'}).options,
       ['Green, blue','Two "quoted"','One, "Two"','_x0041_']);
     assert.ok(text(unzipSync(target.serialize())[page]).includes('_x005F_x0041_'));
@@ -275,6 +343,9 @@ test('S-G003-008/028/066 reject broken host and reference state, preserve invali
     ['unquoted base list',{source:'base',listText:'One,Two'}],['list and formula',{formula1:'$C$1'}],
     ['non-list quoted child',{type:'whole'}],['quoted item missing end',{listText:'"A,"B"'}],
     ['reference flags',{referenceState:{adjusted:true}}],
+    ['moving flags',{referenceState:{adjust:true,adjusted:true}}],
+    ['base with flags',{source:'base',referenceState:{edited:true}}],
+    ['unrelated prompts',{collection:{disablePrompts:true}}],
   ]){
     assert.throws(()=>doc.apply({...list,...change}),error=>{
       results.rejected.push({label,reason:error.message});
@@ -305,7 +376,7 @@ if(process.env.XLSX_TEST_CHROME)test('S-G066 browser loads and edits one choice 
       input.dispatchEvent(new Event('input',{bubbles:true}));
       input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
       popup.querySelector('[type="submit"]').click();await Promise.resolve();
-      if(command?.listText!=='"Green, blue","Two ""quoted""","One, ""Two"""'||command.formula1!==undefined)
+      if(command?.source!=='base'||command.listText!=='"Green, blue","Two ""quoted""","One, ""Two"""'||command.formula1!==undefined)
         throw Error('replaced quoted source '+JSON.stringify(command));
       document.body.innerText='UI_OK';
     }catch(error){document.body.innerText='UI_ERROR '+error.stack}
@@ -386,7 +457,7 @@ for label,saved,ok in json.load(sys.stdin):
     if validator.validate(item):
      if ok and label.startswith('original '):original[key]+=1
      elif ok:stats[key]+=1
-    elif ok and key=='dataValidations' and item.find('.//{'+x12+'}list') is not None:
+    elif ok and label.startswith('retained legacy ') and key=='dataValidations' and item.find('.//{'+x12+'}list') is not None:
      assert len(validator.error_log)==1 and x12 in validator.error_log[0].message
      unresolved.append([label,validator.error_log[0].message])
     elif ok:raise AssertionError((label,key,validator.error_log))
@@ -401,7 +472,8 @@ print(json.dumps({'original':original,'passed':stats,'rejected':failures,'x12Lis
   assert.equal(result.status,0,result.stderr);
   results.xsd=JSON.parse(result.stdout);
   assert.equal(results.xsd.x12ListHost.length,4);
-  assert.equal(results.xsd.passed.list,4);
+  assert.ok(results.xsd.x12ListHost.every(([label])=>label.startsWith('retained legacy ')));
+  assert.equal(results.xsd.passed.list,12);
   assert.equal(results.xsd.passed.ref,4);
   assert.equal(results.xsd.rejected.length,13);
 });

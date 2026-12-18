@@ -20,7 +20,7 @@ export async function checkXlsxLocalCube(context) {
   const edit=()=>hit('enable CUBE worksheet editing','.document-mode[aria-label="编辑"]');
   const calc=async()=>{
     await hit('show the Formulas ribbon',ribbon+' [role=tab][aria-label="公式"]');
-    await hit('recalculate the bound local workbook',ribbon+' button[aria-label="重新计算"]');
+    await hit('recalculate the bound local workbook',ribbon+' button[aria-label="计算工作簿"]');
   };
   const offline=(ref,state)=>until(()=>evaluate('Boolean('+ui(cell(ref)+' [data-formula-cache-state="'+state+'"]')+')'),
     'show '+state+' dependency state for '+ref);

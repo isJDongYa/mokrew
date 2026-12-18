@@ -4,16 +4,13 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
 import { xlsxStoredFormulaText } from './formulaLanguage.js';
+import { readXlsxXmlSpace } from './xmlSpace.js';
 const FORMULA_ATTRIBUTES = new Set([
     'aca', 'bx', 'ca', 'del1', 'del2', 'dt2D', 'dtr', 'r1', 'r2', 'ref', 'si', 't',
 ]);
 const MAX_FORMULA_CHARACTERS = 8_192;
 export function readXlsxFormulaSpace(element) {
-    const rawSpace = getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space');
-    if (rawSpace !== undefined && rawSpace !== 'default' && rawSpace !== 'preserve') {
-        throw new Error(`XLSX formula xml:space is invalid: ${rawSpace}`);
-    }
-    return rawSpace;
+    return readXlsxXmlSpace(element, 'formula');
 }
 export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
     if (childOoxmlElements(element).length > 0)

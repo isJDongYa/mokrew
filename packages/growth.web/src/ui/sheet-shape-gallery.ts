@@ -1,12 +1,13 @@
+import { splitTool } from './sheet-style-actions.js';
 import { renderWordArt } from './word-art.js';
-import { sheetAddress } from '@mokrew/document/sheet-layout';
+import { sheetAddress,sheetColumn } from '@mokrew/document/sheet-layout';
 import { worksheetShapeGroups, worksheetWordArt, type ShapeTile } from '@mokrew/document/drawing/worksheet-shapes';
 import { button,element } from './dom.js';
 import type { OfficeTools, Fields } from './office-ribbon.js';
 import { shapePreview } from './sheet-shape-preview.js';
 
 type Host=()=>HTMLElement|undefined;
-type Tool='shape'|'text'|'art';
+type Tool='shape'|'text'|'art'|'control';
 const placements=new WeakMap<HTMLElement,AbortController>();
 
 export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(item:ShapeTile)=>void,change=false) {
@@ -41,8 +42,8 @@ export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(
   choices[0]?.focus();
 }
 
-export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,disabled:boolean) {
-  function place(kind:Tool,tile?:ShapeTile,preset?:string) {
+export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,disabled:boolean,properties?: (anchor:HTMLElement)=>void) {
+  function place(kind:Tool,tile?:ShapeTile,preset?:string,caption?:string) {
     const surface=grid();
     if (!surface || !sheetId) return;
     placements.get(surface)?.abort();
@@ -92,6 +93,14 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
       const width=click?(kind==='shape'?154:264):Math.max(2,Math.round(Math.abs(dx)/scale));
       const height=click?(kind==='shape'?78:92):Math.max(2,Math.round(Math.abs(dy)/scale));
       const anchor={kind:'oneCell',from,width,height};
+      if(kind==='control'&&caption) {
+        const used=new Set(Array.from(surface.querySelectorAll<HTMLElement>('[data-drawing-name]'),n=>n.dataset.drawingName));
+        let name=caption;
+        for(let i=2;used.has(name);i++) name=caption+' '+i;
+        tools.app.act(()=>tools.dispatch({kind:'sheet.addFormControl',sheetId,controlType:preset,name,
+          cell:sheetColumn(location.column)+location.row,...(click?{}:{anchor})}));
+        return;
+      }
       const wordArt=kind==='art',box=kind==='text' || tile?.geometry==='textBox' || tile?.geometry==='verticalTextBox';
       const description=tile ? tools.label([tile.label,tile.english]) : tools.label(wordArt?['艺术字','WordArt']:['文本框','Text box']);
       const used=new Set(Array.from(surface.querySelectorAll<HTMLElement>('[data-drawing-name]'),n=>n.dataset.drawingName));
@@ -115,14 +124,25 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
       }
     },opts);
   }
-  return [
+  const controls=[
+    ['label','标签','Label'],['group','分组框','Group box'],['button','按钮','Button'],['checkbox','复选框','Checkbox'],
+    ['radio','选项按钮','Option button'],['list','列表框','List box'],['combo','组合框','Combo box'],
+    ['scroll','滚动条','Scroll bar'],['spin','微调项','Spin button'],
+  ].map(([type,zh,en])=>{
+    const label=tools.label([zh!,en!]);
+    return {label,disabled,run:()=>place('control',undefined,type,label)};
+  });
+  controls.push({label:tools.label(['窗体属性','Form properties']),disabled:!properties,run:()=>properties?.(forms)});
+  const forms:HTMLButtonElement=tools.menu(['窗体控件','Form controls'],'panel-top',controls,false,'position');
+  return {forms,shapes:[
     tools.action(['形状','Shapes'],'shapes',anchor=>openShapeGallery(tools,anchor,tile=>place('shape',tile)),{disabled}),
     tools.menu(['文本框','Text box'],'text-cursor-input',[
       {label:tools.label(['横向文本框','Horizontal text box']),disabled,run:()=>place('text')},
       {label:tools.label(['竖向文本框','Vertical text box']),disabled,run:()=>place('text',
         worksheetShapeGroups.flatMap(g=>g.items).find(t=>t.geometry==='verticalTextBox'))},
     ],false,'position'),
-    tools.action(['艺术字','WordArt'],'type',anchor=>{
+    splitTool(tools.action(['艺术字','WordArt'],'type',()=>place('art',undefined,worksheetWordArt[0]),{disabled}),
+      tools.action(['艺术字样式','WordArt styles'],'chevron-down',anchor=>{
       const gallery=element('div','menu sheet-art-gallery');
       const labels='上弧 下弧 波形 反向波形 双波形 圆形 按钮 三角形 倒三角形 上尖角 下尖角 内环 外环 上弯 下弯 膨胀 收缩 向右渐缩 向左渐缩 左斜 右斜 上阶梯 下阶梯'.split(' ');
       worksheetWordArt.forEach((name,i)=>{
@@ -132,6 +152,6 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
         b.replaceChildren(visual,element('small','',tools.label([labels[i]!,name])));gallery.append(b);
       });
       tools.app.popups.open(anchor.getBoundingClientRect(),gallery);
-    },{disabled})
-  ];
+    },{disabled,compact:true}))
+  ]};
 }

@@ -6,7 +6,7 @@ import { drawingSourceRows, drawingSourcesFixture, updatedChartTitle, verifyDraw
 
 export const drawingSourceFixtures = [drawingSourcesFixture];
 
-export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, saveDocument, evaluate, ui, until, shot, hit,
+export async function checkXlsxDrawingSources({ host, activeDocument, openOffice, reopenSavedOffice, saveDocument, evaluate, ui, until, shot, hit,
   resize, toggleMax, gridValue, pressEnter, project, savedChecklistSamples, passed }) {
   const native = join(project, drawingSourcesFixture);
   const grid = '.worksheet-grid';
@@ -21,7 +21,13 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
     await until(() => evaluate(ui(image) + '?.naturalWidth === 80'), 'load the true local native picture resource');
     await until(()=>evaluate('Boolean('+ui(cell('J11'))+' && '+ui(shape('Inspection patch'))+')'),'mount the two-cell endpoint and nested shape');
     const shapes = await evaluate(`(() => {
-      const rect = item => item?.getBoundingClientRect();
+      // Measure screen coordinates in the file's unzoomed drawing units.
+      // Check the platform ruler independently of the anchor coordinates.
+      const zoom = Number(getComputedStyle(${ui(drawing('Four-band tile'))}).getPropertyValue('--worksheet-grid-density'));
+      const rect = item => {
+        const box = item.getBoundingClientRect();
+        return Object.fromEntries(['left','right','top','bottom','width','height'].map(key => [key,box[key]/zoom]));
+      };
       const picture=${ui(drawing('Four-band tile'))}, key=${ui(drawing('Calibration key'))}, group=${ui(drawing('Assembly group'))};
       const sizes=[rect(picture),rect(key),rect(group)], anchors=[rect(${ui(cell('B4'))}),rect(${ui(cell('A1'))}),rect(${ui(cell('F4'))})];
       // The rotation handle transforms the outer drawing. The OOXML anchors
@@ -32,8 +38,8 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
       const end=rect(${ui(cell('J11'))});
       const img=${ui(image)}, pictureRect=rect(img);
       const root=${ui(shape('Assembly group'))}, nested=${ui(shape('Offset subgroup'))}, patch=${ui(shape('Inspection patch'))};
-      const patchRect=rect(patch), top=document.elementFromPoint(patchRect.left+patchRect.width/2,patchRect.top+patchRect.height/2);
-      return { boxes:sizes.map((r,i)=>[r.left-anchors[i].left,r.top-anchors[i].top,r.width,r.height].map(Math.round)),
+      const patchRect=rect(patch), top=document.elementFromPoint((patchRect.left+patchRect.width/2)*zoom,(patchRect.top+patchRect.height/2)*zoom);
+      return { zoom, boxes:sizes.map((r,i)=>[r.left-anchors[i].left,r.top-anchors[i].top,r.width,r.height].map(Math.round)),
         to:[Math.round(sizes[2].right-end.left),Math.round(sizes[2].bottom-end.top)],
         modes:[picture,key,group].map(node=>node.dataset.anchorMode), names:[...root.children].map(node=>node.dataset.nativeShape),
         descendants:[...nested.children].map(node=>node.dataset.nativeShape), top:top?.closest('[data-native-shape]')?.dataset.nativeShape,
@@ -41,6 +47,8 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
         image:[img.alt,img.title,Math.round(pictureRect.left-sizes[0].left),Math.round(pictureRect.width),img.parentElement.className],
         text:key.textContent, alt:key.querySelector('[role=img]')?.getAttribute('aria-label') };
     })()`);
+    console.log('Drawing ruler',suffix,JSON.stringify(shapes));
+    assert.ok(Math.abs(shapes.zoom-(process.platform==='darwin' ? 0.9 : 1))<=Number.EPSILON);
     assert.deepEqual(shapes.boxes.slice(0,2),[[7,5,158,68],[285,70,174,68]]);
     assert.deepEqual(shapes.boxes[2].slice(0,2),[9,13]);
     assert.deepEqual(shapes.to,[18,4]);
@@ -76,7 +84,15 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
   async function paintedCharts(title,suffix) {
     await gridValue('Chart records','A1');
     const combo = ui(chart(title));
-    await until(() => evaluate(combo + '?.getBoundingClientRect().width >= 455'),'paint the chart and current title reference');
+    await until(() => evaluate(combo + '?.getBoundingClientRect().width > 0'),'paint the chart and current title reference');
+    const box=await evaluate(`(() => {
+      const chart=${combo};
+      return {width:chart.getBoundingClientRect().width,
+        zoom:Number(getComputedStyle(chart).getPropertyValue('--worksheet-grid-density'))};
+    })()`);
+    assert.ok(Math.abs(box.zoom-(process.platform==='darwin' ? 0.9 : 1))<=Number.EPSILON);
+    assert.ok(box.width/box.zoom>=455,JSON.stringify(box));
+    console.log('Chart ruler',suffix,JSON.stringify(box));
     const colors = await evaluate(`(() => {
       const plot=${combo}, context=plot.getContext('2d');
       const bytes=context.getImageData(0,0,plot.width,plot.height).data;
@@ -90,7 +106,18 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
     })()`);
     assert.ok(colors.columns>9000&&colors.line>190,JSON.stringify(colors));
     assert.equal(colors.legend,'138,97,173');
-    assert.deepEqual(colors.scales,['0:12','0:16']);
+    // The secondary series peaks at 16. Its fitted line with a fixed
+    // zero intercept and a two-period forecast extends the scale to 24.
+    const view=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'});
+    const plots=view.content.workbook.sheets.find(s=>s.name==='Chart records').drawings[0].chart.plots;
+    const {values,trendlines:[trend]}=plots[1].series[0];
+    assert.deepEqual(values,[7,11,9,16]);
+    assert.deepEqual([trend.type,trend.intercept,trend.forward,trend.backward],['linear',0,2,1]);
+    const slope=values.reduce((sum,y,i)=>sum+(i+1)*y,0) / values.reduce((sum,_,i)=>sum+(i+1)**2,0);
+    const upper=slope*(values.length+trend.forward);
+    assert.equal(upper,24);
+    assert.deepEqual(colors.scales,['0:12','0:'+upper]);
+    console.log('Chart bounds',suffix,JSON.stringify({values,slope,upper,colors}));
     assert.ok(colors.label.includes('Verified sample')&&colors.label.includes('y = 4x + 0'),colors.label);
     await shot('xlsx-91-linked-chart-style-and-native-text-' + suffix);
     await gridValue('Calendar source','A1');
@@ -117,6 +144,11 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
   await pressEnter('.worksheet-formula-input',updatedChartTitle);
   await gridValue('Chart records','A2',updatedChartTitle);
   await paintedCharts(updatedChartTitle,'edited');
+  for(const [action,title,step] of [['撤销','Regional release figures','undo'],['重做',updatedChartTitle,'redo']]){
+    await hit(action,'.office-quick-actions button[aria-label="'+action+'"]:not(:disabled)');
+    await gridValue('Chart records','A2',title);
+    await paintedCharts(title,step);
+  }
   await saveDocument();
   verifyDrawingSourceArchive(original,readFileSync(native));
   if (savedChecklistSamples) {

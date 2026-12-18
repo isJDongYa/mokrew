@@ -10,7 +10,7 @@ const runtime = 'growth.document.xlsx/dist/engine/xlsxRuntime/';
 const { createXlsxDocumentSession, createEmptyXlsxDocumentSession } = await load(runtime + 'session.js');
 const { openXlsxPackage } = await load(runtime + 'parser/package.js');
 const { processMarkupCompatibility } = await load('document/dist/opc/ooxml/mce.js');
-const { SUPPORTED_XLSX_NAMESPACES } = await load('document/dist/opc/ooxml/namespaces.js');
+const { OOXML_NAMESPACE:ns, SUPPORTED_DOCX_NAMESPACES, SUPPORTED_PPTX_NAMESPACES, SUPPORTED_XLSX_NAMESPACES } = await load('document/dist/opc/ooxml/namespaces.js');
 const { parseOoxmlXml, serializeOoxmlXml } = await load('document/dist/opc/ooxml/xmlAst.js');
 
 const opts = { preview: false };
@@ -252,7 +252,7 @@ test('S-09 unfamiliar relationships and binary payload, invalid and interleaved 
   for (const key of ['survey/data.raw', 'unused.raw']) assert.deepEqual([...result.parts[key]], [...blob]);
   assert.throws(() => parse(parts), /mixes whole/);
   delete parts[page + '/[0].piece'];
-  assert.throws(() => open(zipSync(parts)), /sequence is incomplete/);
+  assert.throws(() => open(zipSync(parts)), /OOXML interleaved sequence for xl\/worksheets\/sheet1\.xml: missing index 0$/u);
 });
 
 test('S-10 workbook and worksheet targets must come from the unique root and scoped Id', () => {
@@ -343,6 +343,98 @@ test('S-18 require all prefixes, select first matching branch, fallback or nothi
   const trace = valid.inspectPackage({ view: 'workbook-compatibility', part: page });
   assert.deepEqual(trace.rows.filter(r => r.category === 'alternate').map(r => r.selected), [1, 'fallback', null]);
   assert.deepEqual(rows(save(valid).after), [2, 5, 6]);
+});
+
+
+test('S-18 unqualified Requires controls choice regardless of the order of ignorable attributes',()=>{
+  const active='<c r="A1"><v>41</v></c>';
+  const dormant=choice('s','<c r="A1"><v>73</v></c>')+fallback('<c r="A1"><v>90</v></c>');
+  for(const profile of ['strict','transitional'])for(const first of [true,false]){
+    const marker=key=>'<u:marker key="'+key+'"/>';
+    const attrs=first?'u:Requires="u" Requires="s"':'Requires="s" u:Requires="u"';
+    const body=alt(marker('before')+'<mc:Choice '+attrs+'>'+active+'</mc:Choice>'+marker('between')+dormant+marker('after'));
+    const pageParts=pageWith('<row r="1">'+body+'</row>');
+    const parts=Object.fromEntries(Object.entries({...base,...pageParts}).map(([path,bytes])=>[path,Buffer.from(profile==='strict'
+      ?str(bytes).replaceAll(sml,ns.strictSpreadsheetml).replaceAll(doc,ns.strictRelationshipAttributes)
+        .replace('<workbook ','<workbook conformance="strict" '):str(bytes))]));
+    const s=parse(parts);
+    const check=(book,value)=>{
+      assert.equal(cell(book,'A1').value,value);
+      const trace=book.inspectPackage({view:'workbook-compatibility',part:page});
+      assert.equal(trace.diagnostic,undefined);
+      const record=trace.rows.find(r=>r.category==='alternate');
+      assert.equal(record.selected,0);
+      assert.deepEqual(record.choices.map(c=>c.requires.map(r=>r.prefix)),[['s'],['s']]);
+    };
+    try{
+      check(s,41);
+      s.apply({kind:'sheet.setCell',sheet,cell:'A1',value:42});check(s,42);
+      assert.ok(s.undo());check(s,41);assert.ok(s.redo());check(s,42);
+      for(const mode of ['incremental','full']){
+        const bytes=s.compile({mode}).bytes,xml=str(unzipSync(bytes)[page]);
+        const saved=open(bytes);
+        try{check(saved,42)}finally{saved.close()}
+        for(const key of ['before','between','after'])assert.ok(xml.includes(marker(key)));
+        assert.ok(xml.includes(dormant)&&xml.includes(attrs));
+      }
+    }finally{s.close()}
+  }
+});
+
+test('S-18 DOCX and PPTX compatibility projection keeps legacy defaults and resolves mixed attributes',()=>{
+  for(const [uri,known] of [[ns.wordprocessingml,SUPPORTED_DOCX_NAMESPACES],[ns.presentationml,SUPPORTED_PPTX_NAMESPACES]]){
+    const read=body=>{
+      const root='<p:r xmlns:p="'+uri+'" xmlns:mc="'+mc+'" xmlns:u="urn:extra" mc:Ignorable="u">'+alt(body)+'</p:r>';
+      let result;
+      processMarkupCompatibility(parseOoxmlXml(root),known,{onAlternate:r=>{result=r.selected}});
+      return result;
+    };
+    assert.equal(read(choice('p','')+fallback('')),0);
+    assert.equal(read(choice('u','')+fallback('')),'fallback');
+    assert.equal(read(choice('u','')),null);
+    assert.equal(read('<mc:Choice u:Requires="u" Requires="p"/>'+fallback('')),0);
+    assert.equal(read('<mc:Choice u:Requires="p" Requires="u"/>'+fallback('')),'fallback');
+    assert.equal(read('<mc:Choice u:Requires="p"/>'+fallback('')),0);
+    assert.equal(read(choice('p\u00a0p','')+fallback('')),0);
+  }
+});
+
+test('S-15 to S-18 compatibility checks distinguish names, namespace aliasing and XML list separators',()=>{
+  const verify=(body,attributes='')=>processMarkupCompatibility(
+    parseOoxmlXml(wrap(body).replace('<s:worksheet ','<s:worksheet '+attributes+' '),page),
+    new Set(SUPPORTED_XLSX_NAMESPACES),{validateDirectives:true,validateOrder:true});
+  const checkInvalid=(body,diagnostic)=>{
+    assert.throws(()=>verify(body),diagnostic);
+    const doc=parse(pageWith(row(1)+body));
+    try{
+      const issue=doc.inspectPackage({view:'workbook-compatibility',part:page}).diagnostic;
+      assert.match(issue,diagnostic);
+      assert.equal(cell(doc,'A1').value,1);
+    }finally{doc.close()}
+  };
+  checkInvalid('<u:ignored mc:Ignorable="mc"/>',/Ignorable.*compatibility namespace/iu);
+  checkInvalid('<row r="2" mc:MustUnderstand="mc"/>',/MustUnderstand.*compatibility namespace/iu);
+  checkInvalid('<row r="2" mc:ProcessContent="s:box"/>',/ProcessContent.*ignorable/iu);
+  checkInvalid('<row r="2" mc:ProcessContent="v:1bad"/>',/ProcessContent.*name/iu);
+  checkInvalid('<row r="2" mc:ProcessContent="v:box\u00a0v:later"/>',/ProcessContent.*name/iu);
+  checkInvalid(alt(choice('mc','')),/Requires.*compatibility namespace/iu);
+  checkInvalid(alt(choice('s\u00a0u','')),/Choice Requires/iu);
+  checkInvalid(alt('<mc:Choice u:Requires="s"/>'),/Choice Requires/iu);
+  checkInvalid(alt(choice('s','',' extra="unqualified"')),/Choice.*attribute/iu);
+  checkInvalid(alt(choice('s','')+'<mc:Fallback selected="0"/>'),/Fallback.*attribute/iu);
+  checkInvalid(alt(choice('s','')).replace('<mc:AlternateContent>','<mc:AlternateContent s:item="extra">'),/AlternateContent.*attribute/iu);
+  checkInvalid(alt(choice('s','')+'<s:other/>'),/Choice elements followed by at most one Fallback/iu);
+  checkInvalid('<mc:Choice Requires="s"/>',/Choice.*AlternateContent/iu);
+  checkInvalid('<mc:Fallback/>',/Fallback.*AlternateContent/iu);
+  const text=serializeOoxmlXml(verify('<v:数据><s:row r="5"/></v:数据><v:discard><s:row r="6"/></v:discard>',
+    'mc:ProcessContent="u:数据"'));
+  assert.ok(text.includes('r="5"')&&!text.includes('r="6"'));
+  const choices=alt('<u:extra/>'+choice('s&#9;s&#13;s&#10;s','<s:row r="1"/>')+fallback('')+'<v:trace/>');
+  assert.ok(serializeOoxmlXml(verify(choices)).includes('r="1"'));
+  const permitted='<s:row mc:Ignorable="u" mc:ProcessContent="u:*"><v:box><s:c r="A1"/></v:box></s:row>';
+  assert.ok(serializeOoxmlXml(verify(permitted)).includes('r="A1"'));
+  const unselected=alt(choice('s','<s:row r="2"/>')+choice('u','<s:row mc:MustUnderstand="u"/>'));
+  assert.ok(serializeOoxmlXml(verify(unselected)).includes('r="2"'));
 });
 
 test('S-19 application extension lists preserve payload and order without consuming private directives', () => {

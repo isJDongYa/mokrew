@@ -586,7 +586,7 @@ function readCalculatedCell(key, context) {
     if (result.kind === 'lambda') result = evaluatedError('#CALC!');
     if (context.dynamicArrays.has(key) && !unavailableError(result)) result = stageDynamicSpill(key, formula, result, context);
     const members = context.legacyArrays.get(key);
-    if (members && (result.kind !== 'error' || !['#NAME?', '#BLOCKED!', '#CALC!'].includes(result.code))) {
+    if (members && !unavailableError(result)) {
         for (const member of members) {
             const value = result.kind === 'array' ? result.rows[member.row]?.[member.column] ?? error('#N/A')
                 : result.kind === 'error' ? result : error('#N/A');
@@ -723,8 +723,14 @@ function readReferenceAreas(areas, context, cellOnly = false, sparseAggregate = 
     return { kind: 'sparse', values, implicitBlanks: capacity - values.length, first: read(area, area.top, area.left) };
 }
 
+// Keep evaluated error objects intact. Turning a literal #NAME? into a
+// new error from its code would mark a calculated value as unavailable.
+function referenceResult(result) {
+    return typeof result === 'string' ? error(result) : result;
+}
+
 function calculationReference(node, current, context, names) {
-    return resolveXlsxReference(node, current, context.cell, context.referenceContext, names,
+    const result = resolveXlsxReference(node, current, context.cell, context.referenceContext, names,
         (call, sheet, cell, scopedNames) => {
             const nested = { ...context, cell };
             if (call.kind === 'spill') return spillReference(call.operand, sheet, nested, scopedNames);
@@ -732,18 +738,19 @@ function calculationReference(node, current, context, names) {
                 ? spillReference(call.arguments[0], sheet, nested, scopedNames) : '#VALUE!';
             return lookupReference(call, sheet, nested, scopedNames);
         });
+    return referenceResult(result);
 }
 
 function spillReference(operand, current, context, names) {
     const areas = calculationReference(operand, current, context, names);
-    if (typeof areas === 'string') return areas;
+    if (areas?.kind === 'error') return areas;
     if (areas?.length !== 1 || xlsxAreaSize(areas[0]) !== 1) return '#REF!';
     const area = areas[0];
     const key = cellKey(area.sheetId, formatXlsxCellReference({ row: area.top, column: area.left }));
     const anchor = context.formulas.get(key)?.cell.formula;
     if (anchor?.kind !== 'dynamicArray' && !context.dynamicArrays.has(key)) return '#REF!';
     const result = evaluateCell(key, context);
-    if (result.kind === 'error') return result.code === '#SPILL!' ? '#REF!' : result.code;
+    if (result.kind === 'error') return result.code === '#SPILL!' ? '#REF!' : result;
     const range = context.dynamicRanges.get(key) ?? anchor.range;
     const { start, end } = typeof range === 'string' ? parseXlsxCellRangeReference(range) : range;
     if (start.row !== area.top || start.column !== area.left) return '#REF!';
@@ -767,7 +774,7 @@ function evaluateCellExpression(ast, current, context, asCell) {
 
 function implicitIntersection(operand, current, context) {
     const areas = calculationReference(operand, current, context);
-    if (typeof areas === 'string') return error(areas);
+    if (areas?.kind === 'error') return areas;
     if (!areas?.length) return scalar(evaluateAst(operand, current, context));
     if (areas.length !== 1) return error('#VALUE!');
     const area = areas[0];
@@ -826,7 +833,7 @@ function evaluateAstNode(ast, current, context) {
             }
         }
         const areas = calculationReference(ast, current, context);
-        if (typeof areas === 'string') return error(areas);
+        if (areas?.kind === 'error') return areas;
         if (!areas?.length) return error('#CALC!');
         return readReferenceAreas(areas, context, ast.kind === 'reference',context.sparseOperand===ast);
     }
@@ -907,7 +914,7 @@ function readFormulaProperty({name,arguments:args},current,context) {
         const index=sheets.findIndex(s=>s.name.toLowerCase()===toText(arg).toLowerCase());
         return index<0 ? error('#N/A') : number(index+1);
     }
-    if(typeof areas==='string')return error(areas);
+    if(areas?.kind==='error')return areas;
     if(!areas?.length)return error(name==='SHEETS'?'#REF!':'#VALUE!');
     if(name==='SHEETS')return number(new Set(areas.map(a=>a.sheetId)).size);
     const {sheetId,top,left}=areas[0];
@@ -1238,7 +1245,7 @@ function evaluateCall(ast, current, context) {
         if(field.kind==='error')return fieldResult(field,'field-argument');
         const key=toText(field).toLowerCase();
         const areas=calculationReference(ast.arguments[0],current,context);
-        if(typeof areas==='string')return fieldResult(error(areas),'invalid-reference');
+        if(areas?.kind==='error')return fieldResult(areas,'invalid-reference');
         if(areas && areas.length!==1)return fieldResult(error('#FIELD!'),'not-one-reference');
         const area=areas?.[0];
         const model=area && context.sheetById.get(area.sheetId)?.model;
@@ -1271,7 +1278,7 @@ function evaluateCall(ast, current, context) {
         const elements=output.map(v=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(v)&&Number.isFinite(Number(v))?number(+v):text(v));
         return elements.length===1?elements[0]:array(elements.map(v=>[v]));
     }
-    if ((ast.name === 'NOW' || ast.name === 'TODAY') && ast.arguments.length) return error('#VALUE!');
+    if ((ast.name === 'NOW' || ast.name === 'TODAY' || ast.name === 'RAND') && ast.arguments.length) return error('#VALUE!');
     if (context.previewing && ['NOW','TODAY','RAND','RANDBETWEEN','RANDARRAY','RTD'].includes(ast.name)) {
         context.pending.reason ??= {code:'#BLOCKED!', name:ast.name, volatile:true};
         return error('#BLOCKED!');
@@ -1332,7 +1339,7 @@ function evaluateCall(ast, current, context) {
         ? implicitIntersection(ast.arguments[0], current, context) : error('#VALUE!');
     if (ast.name === 'ANCHORARRAY') {
         const areas = calculationReference(ast, current, context);
-        return typeof areas === 'string' ? error(areas) : readReferenceAreas(areas, context);
+        return areas?.kind === 'error' ? areas : readReferenceAreas(areas, context);
     }
     if (['CELL', 'INFO', 'HYPERLINK'].includes(ast.name)) return evaluateMetadataFormula(ast, current, context);
     if (ast.name === 'GETPIVOTDATA') return evaluatePivotFormula(ast.arguments, current, context);
@@ -1364,7 +1371,7 @@ function evaluateCall(ast, current, context) {
     if (ast.name === 'ADDRESS') return evaluateAddress(ast.arguments, current, context);
     if (['OFFSET', 'INDIRECT', 'INDEX'].includes(ast.name)) {
         const areas = lookupReference(ast, current, context);
-        if (typeof areas === 'string') return error(areas);
+        if (areas?.kind === 'error') return areas;
         if (areas?.length) return lookupResult(readReferenceAreas(areas, context, xlsxAreaSize(areas[0]) === 1));
         return evaluateIndexArray(ast, current, context);
     }
@@ -1408,6 +1415,9 @@ function evaluateCall(ast, current, context) {
     if (probabilityTests.has(ast.name)) return evaluateProbabilityTest(probabilityTests.get(ast.name), ast.arguments, current, context);
     if (cashFlowFunctions.has(ast.name)) return evaluateCashFlow(ast.name, ast.arguments, current, context);
     if (['MATCH', 'XMATCH', 'LOOKUP', 'VLOOKUP', 'HLOOKUP', 'XLOOKUP'].includes(ast.name)) return evaluateLookupFunction(ast, current, context);
+    // Count arguments before expanding ranges. One range may legitimately
+    // supply many more cells than there are argument slots.
+    if (ast.name === 'COUNTA' && (!ast.arguments.length || ast.arguments.length > 255)) return error('#VALUE!');
     const args = ast.arguments.map((argument) => evaluateAst(argument, current,
         aggregateFunctions.has(ast.name) && ['range','axisRange'].includes(argument.kind)
             ? {...context,sparseOperand:argument} : context));
@@ -1520,7 +1530,7 @@ function evaluateCall(ast, current, context) {
         () => (context.clock?.now?.() ?? new Date()).getFullYear());
     if (calendar !== undefined) return typeof calendar === 'number' ? number(calendar) : error(calendar);
     if (ast.name === 'TODAY' || ast.name === 'NOW') return volatileDate(ast.name, context);
-    if (ast.name === 'RAND') return args.length ? error('#VALUE!') : randomNumber(context);
+    if (ast.name === 'RAND') return randomNumber(context);
     if (ast.name === 'RANDBETWEEN') return numbers.length !== 2 || numbers.includes(undefined) ? error('#VALUE!') : randomBetween(numbers[0], numbers[1], context);
     if (!ast.namespace) {
         const named = evaluateName({ name: ast.name }, current, context);
@@ -1535,7 +1545,7 @@ function evaluatePivotFormula(args, current, context) {
     if (name?.kind === 'error') return name;
     if (name?.kind !== 'text') return error('#VALUE!');
     const areas = calculationReference(args[1], current, context);
-    if (typeof areas === 'string') return error(areas);
+    if (areas?.kind === 'error') return areas;
     if (!areas?.length) return error('#REF!');
     const fields = [];
     for (let index = 2; index < args.length; index += 2) {
@@ -1585,7 +1595,7 @@ function evaluateMetadataFormula({ name, arguments: args }, current, context) {
     let coordinate;
     if (args[1] && args[1].kind !== 'missing') {
         const areas = calculationReference(args[1], current, context);
-        if (typeof areas === 'string') return error(areas);
+        if (areas?.kind === 'error') return areas;
         if (areas?.length !== 1) return error('#VALUE!');
         const area = areas[0];
         sheet = context.sheetById.get(area.sheetId);
@@ -1660,7 +1670,7 @@ function evaluateReferenceFunction(ast, current, context) {
         return error('#VALUE!');
     }
     const areas = calculationReference(args[0], current, context);
-    if (typeof areas === 'string') return error(areas);
+    if (areas?.kind === 'error') return areas;
     if (areas?.length) {
         if (name === 'AREAS') return number(areas.length);
         if (areas.length !== 1) return error(name === 'ROWS' || name === 'COLUMNS' ? '#NULL!' : '#REF!');
@@ -1710,7 +1720,7 @@ function lookupReference(node, current, context, names) {
         for (const area of result) targets.set(areaKey(area), area);
         context.resolvedAddresses.set(context.ownerKey, targets);
     }
-    return result;
+    return referenceResult(result);
 }
 
 function resolveLookupReference({ name, arguments: args }, current, context, names) {
@@ -1719,17 +1729,17 @@ function resolveLookupReference({ name, arguments: args }, current, context, nam
         const selector = evaluateAst(args[0],current,context);
         if (selector.kind === 'array') return;
         const index = chooseIndex(scalar(selector),args.length);
-        return typeof index === 'number' ? calculationReference(args[index],current,context,names) : index.code;
+        return typeof index === 'number' ? calculationReference(args[index],current,context,names) : index;
     }
     if (name === 'XLOOKUP') {
-        const result = evaluateLookupFunction({name,arguments:args},current,context,true);
-        return result?.kind === 'error' ? result.code : result;
+        return evaluateLookupFunction({name,arguments:args},current,context,true);
     }
     if (name === 'INDIRECT') {
         if (args.length < 1 || args.length > 2 || args[0].kind === 'missing') return '#VALUE!';
         const input = lookupArgument(args[0], current, context);
         const mode = lookupArgument(args[1], current, context);
-        if (input.kind === 'error' || mode?.kind === 'error') return input.code ?? mode.code;
+        if (input.kind === 'error') return input;
+        if (mode?.kind === 'error') return mode;
         const source = toText(input).trim();
         if (!source || source.startsWith('=')) return '#REF!';
         const a1 = args.length===1 && context.trialRules?.indirect==='R1C1' ? false : referenceFlag(mode);
@@ -1739,17 +1749,17 @@ function resolveLookupReference({ name, arguments: args }, current, context, nam
         if (!translated && reference.kind !== 'name') return '#REF!';
         if (!['reference', 'axisRange', 'range', 'name', 'structured'].includes(reference.kind)) return '#REF!';
         const result = calculationReference(reference, current, context, names);
-        return !result || result === '#BLOCKED!' ? '#REF!' : result;
+        return !result || result.code === '#BLOCKED!' ? '#REF!' : result;
     }
     if (name !== 'OFFSET' && name !== 'INDEX') return;
     const offset = name === 'OFFSET';
     if (args.length < (offset ? 3 : 2) || args.length > (offset ? 5 : 4) || args[0].kind === 'missing') return '#VALUE!';
     const areas = calculationReference(args[0], current, context, names);
-    if (typeof areas === 'string') return areas;
+    if (areas?.kind === 'error') return areas;
     if (!areas?.length) return offset ? '#VALUE!' : undefined;
     const options = args.slice(1).map(node => lookupArgument(node, current, context));
     const failure = options.find(value => value?.kind === 'error');
-    if (failure) return failure.code;
+    if (failure) return failure;
     const numbers = options.map(value => integerArgument(value));
     if (numbers.some((value, index) => value === undefined && options[index] !== undefined)) return '#VALUE!';
     if (offset) {
@@ -1887,7 +1897,7 @@ function evaluateSubtotal([selection, ...operands], current, context, aggregate)
     const visibility = new Map();
     for (const operand of operands) {
         const areas = calculationReference(operand, current, context);
-        if (typeof areas === 'string') return error(areas);
+        if (areas?.kind === 'error') return areas;
         if (!areas?.length) {
             if (!aggregate) return error('#VALUE!');
             const value = evaluateAst(operand,current,{ ...context, arrayMode:true });
@@ -2167,7 +2177,7 @@ function evaluatePhonetic(arguments_, current, context) {
     if (arguments_.length !== 1) return error('#VALUE!');
     const source = arguments_[0];
     const areas = calculationReference(source, current, context);
-    if (typeof areas === 'string') return error(areas);
+    if (areas?.kind === 'error') return areas;
     if (areas?.length > 1) return error('#N/A');
     if (!areas?.length) {
         const value = scalar(evaluateAst(source, current, context));
@@ -2401,7 +2411,7 @@ export function wildcardExpression(value, prefix = false) {
 
 function formulaGrid(node, current, context, size) {
     const areas = calculationReference(node, current, context);
-    if (typeof areas === 'string') return error(areas);
+    if (areas?.kind === 'error') return areas;
     if (areas?.length > 1) return error('#VALUE!');
     if (areas?.length) {
         const area = size?.area ? alignXlsxCriteriaArea(areas[0], size.area) : areas[0];
@@ -2771,7 +2781,7 @@ function evaluateLookupFunction({ name, arguments: args }, current, context, asR
     // Resolve the selected row/column before dereferencing. This preserves the
     // range for ROW/ISREF and avoids reading unrelated results (e.g. blocked data).
     const areas = calculationReference(args[2], current, context);
-    if (typeof areas === 'string') return error(areas);
+    if (areas?.kind === 'error') return areas;
     if (areas?.length > 1) return error('#VALUE!');
     const source = areas?.[0];
     if (source) {
@@ -2892,7 +2902,9 @@ function contentValue(content, sharedStrings, dateSystem) {
     if (!content) return blank();
     if (content.kind === 'number') return content.preferredFormat !== undefined ? content : number(content.value);
     if (content.kind === 'boolean') return boolean(content.value);
-    if (content.kind === 'error') return error(content.code);
+    // A cell with t="e" carries an error value. Unresolved dependencies
+    // are tracked separately by evaluateCell, even if a display cache exists.
+    if (content.kind === 'error') return evaluatedError(content.code);
     if (content.kind === 'formulaString') return text(content.value);
     if (content.kind === 'inlineString') return text(content.value.text ?? content.value.runs?.map(({ text: value }) => value).join('') ?? '');
     if (content.kind === 'sharedString') return text(sharedStrings[content.index]?.text ?? '');

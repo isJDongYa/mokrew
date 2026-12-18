@@ -78,9 +78,9 @@ export async function homeTools(ctx,record,source=homeFixtures[0]) {
     report.cases[id]={...details,cursor,revision};
     console.log('Verified',id,JSON.stringify(report.cases[id]));
   };
-  const finish=async verify=>{
+  const finish=async(verify,surface=grid)=>{
     await saveDocument();
-    await reopenSavedOffice(source,grid);
+    await reopenSavedOffice(source,surface);
     const {createXlsxDocumentSession}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
     const ast=createXlsxDocumentSession(source,readFileSync(path)).ast();
     const native=[...ast.worksheets.values()][0];

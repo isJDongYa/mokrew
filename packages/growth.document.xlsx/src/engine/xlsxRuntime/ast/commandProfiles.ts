@@ -11,7 +11,7 @@ const declarations:Readonly<Record<string,readonly [string,...string[]]>>={
   'sheet.addFileAttachment': ['source','cell=string,dataBase64=string,fileName=string,previewBase64=string,sheetId=string'],
   'sheet.setCellCheckbox': ['source','cell=string,checked=true,sheetId=string','cell=string,checked=false,sheetId=string','cell=string,checked=null,sheetId=string','cell=string,remove=true,sheetId=string'],
   'sheet.deleteFormControl': ['source','controlId=string,sheetId=string'],
-  'sheet.addFormControl': ['source','cell=string,controlType=string,name=string,sheetId=string'],
+  'sheet.addFormControl': ['source','cell=string,controlType=string,name=string,sheetId=string','anchor=oneCell,cell=string,controlType=string,name=string,sheetId=string'],
   'sheet.setFormControlProperties': ['source','controlId=string,name=string,sheetId=string','controlId=string,inputRange=string,sheetId=string','controlId=string,disabled=true,sheetId=string','controlId=string,disabled=false,sheetId=string'],
   'sheet.setFormControlValue': ['source','controlId=string,sheetId=string,value=number'],
   'sheet.addFormCheckbox': ['source','cell=string,name=string,sheetId=string'],

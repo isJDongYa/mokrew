@@ -102,7 +102,7 @@ import { renderWordVmlShape } from './word-vml-shape.js';
 import { openOfficeCustomProperties, openWordCoreProperties, openWordDocumentInspection } from './word-document-inspection.js';
 import { sheetRibbon } from './office-sheet.js';
 import { sheetPictureContext } from './sheet-picture-import.js';
-import { clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetFontToggle, sheetQuickFormat, sheetSelectionStyle } from './sheet-edit-controls.js';
+import { type SheetMenuExtras, clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetFontToggle, sheetQuickFormat, sheetSelectionStyle } from './sheet-edit-controls.js';
 import type { SheetPalette } from './sheet-format-pickers.js';
 import { openWorkbookPackageInspection } from './workbook-package-inspection.js';
 import { openPresentationPackageInspection } from './presentation-package-inspection.js';
@@ -1078,36 +1078,34 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const wordGraphics = new Map<string, Fields>();
   const wordCarets = new WeakMap<HTMLElement, number>();
   let sheetTarget: SheetSelection | undefined;
-  let activeQueryReport: {key:string;wrapper:HTMLElement}|undefined;
-  function queryReportSelection(point:SheetSelection|undefined){
+  let activePivotReport: {key:string;wrapper:HTMLElement}|undefined;
+  function pivotReportSelection(point:SheetSelection|undefined){
     const sheet=point&&sheets().find(s=>s.id===point.sheet);
     const report=point&&list(sheet?.pivotReports).find(item=>{
-      const table=text(obj(item.source).definedName);
-      const structured=table&&sheets().some(s=>list(s.tables).some(t=>text(t.name)===table));
-      const area=(item.localQuery===true||structured)&&sheetRange(text(item.reference));
+      const area=sheetRange(text(item.reference));
       if(area&&item.pageField!=null&&point.row===area.start.row-2&&
         point.column>=area.start.column&&point.column<=area.start.column+1)return true;
       return area&&point.row>=area.start.row&&point.row<=area.end.row&&
         point.column>=area.start.column&&point.column<=area.end.column;
     });
-    if(!point||!report){activeQueryReport=undefined;return}
+    if(!point||!report){activePivotReport=undefined;return}
     const revision=document?.revision;
     requestAnimationFrame(()=>{
       if(disposed||document?.mode!=='edit'||document.revision!==revision||sheetTarget!==point)return;
       const wrapper=documentRoot.querySelector<HTMLElement>('.worksheet');
       if(!wrapper)return;
       const key=text(report.id)+'/'+revision;
-      if(activeQueryReport?.wrapper===wrapper&&activeQueryReport.key===key)return;
-      activeQueryReport={key,wrapper};
+      if(activePivotReport?.wrapper===wrapper&&activePivotReport.key===key)return;
+      activePivotReport={key,wrapper};
       const mount=()=>{
-        if(!wrapper.isConnected||document?.revision!==revision||activeQueryReport?.key!==key)return;
+        if(!wrapper.isConnected||document?.revision!==revision||activePivotReport?.key!==key)return;
         openSheetPivotFields(app,wrapper,point,async(fields,signal)=>{
           await pendingMutation;return (await get(fields,signal)).content;
         },command=>{
           if(document?.revision!==revision||sheetTarget?.sheet!==point.sheet)
             throw Error(local(['工作簿已更改，请重新选择透视表。','Workbook changed. Select the PivotTable again.']));
           return tools.dispatch(command);
-        },{wrapper,design:false,current:()=>sheetTarget,again:mount});
+        },{wrapper,design:false,current:()=>sheetTarget,again:mount,automatic:true});
       };
       mount();
     });
@@ -1395,6 +1393,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfReviewDisplay:PdfReviewDisplay={query:'',order:'page'};
   let pdfReader: ReturnType<typeof mountPdfReader>;
   let toggleSheetFilter: (()=>void) | undefined;
+  let sheetMenuExtras:SheetMenuExtras|undefined;
   let pdfViewLanguage = app.language;
   let sheetView: ReturnType<typeof mountSheetView> | undefined;
   const circledValidationSheets=new Set<string>();
@@ -1526,7 +1525,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     layout: sheetId => sheets().find(item=>item.id === sheetId)?.layout as SheetLayout | undefined,
     sheetName: sheetId => text(sheets().find(item=>item.id===sheetId)?.name) || undefined,
     signal: () => request?.signal,
-    read: async (sheet,range,trimAxisExtent) => text((await get({view:'selection-copy',sheet,ranges:[range],includeHidden:true,trimAxisExtent},request?.signal)).content.text),
+    read: async (sheet,range,trimAxisExtent,includeHidden=true) => text((await get({view:'selection-copy',sheet,ranges:[range],includeHidden,trimAxisExtent},request?.signal)).content.text),
     picture:async(sheet,source,choice)=>{
       const signal=request?.signal??viewEvents.signal;
       const page=(await get({view:'camera',sheet,source},signal)).content as unknown as SheetCameraPage;
@@ -1907,7 +1906,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       let restoredSheet: SheetViewAnchor | undefined;
       if (movedSheetCursor && data.direction === 'undo') restoredSheet = sheetHistory.get(previousCursor)?.before;
       if (movedSheetCursor && data.direction === 'redo') restoredSheet = sheetHistory.get(update.cursor)?.after;
-      if(movedSheetCursor&&['sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addCamera'].includes(text(mutation.kind))){
+      if(movedSheetCursor&&['sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addCamera','sheet.addFormControl'].includes(text(mutation.kind))){
         const previous=list(sheets().find(item=>item.id===mutation.sheetId)?.drawings).map(item=>text(item.id));
         sheetDrawingRestore={sheet:text(mutation.sheetId),id:'',previous};
       }
@@ -8040,9 +8039,29 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 (sheet,cell)=>sheetView?.locate(sheet,cell)));
           }
           else if (tool === 'pivot' || tool === 'pivotChart') {
-            const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
-            openSheetPivot(app, anchor, selection.sheet, selection.range, sources, read, apply,
-              (sheet,cell) => { sheetView?.locate(sheet,cell); },tool==='pivotChart');
+            const sources=sheets().map(item=>({id:text(item.id),name:text(item.name)}));
+            const current=sheets().find(item=>item.id===selection.sheet);
+            const table=!selection.range.includes(':')&&list(current?.tables).find(item=>{
+              const area=sheetRange(text(item.range));
+              return area&&item.headerRowCount===1&&selection.row>=area.start.row&&selection.row<=area.end.row
+                &&selection.column>=area.start.column&&selection.column<=area.end.column;
+            });
+            const bounds=table&&sheetRange(text(table.range));
+            const named=table&&bounds?{id:text(table.id),name:text(table.name),range:text(table.range).replace(/\d+$/u,
+              String(bounds.end.row-Number(table.totalsRowCount??0)))}:undefined;
+            const show=(range:string,source?:typeof named)=>{
+              openSheetPivot(app,anchor,selection.sheet,range,sources,read,apply,(target,cell)=>{
+                const id=target.startsWith('@new:')?sheets().find(s=>s.name===target.slice(5))?.id:target;
+                if(id)sheetView?.locate(text(id),cell);
+              },tool==='pivotChart',{table:source,consolidate:destination=>{
+                openSheetAnalysisTool(app,anchor,'consolidate',selection.sheet,destination,sources,read,apply,locate,{
+                  scope,editor:Boolean(tab.localFile),pick:change=>sheetView?.pickLocalRange(change,true),
+                  revision:()=>!disposed&&document?.id===scope.id&&document.mode==='edit'?document.revision:undefined,
+                  pivotSource:result=>show(result),
+                });
+              }});
+            };
+            show(named?.range??selection.range,named);
           } else if (tool === 'subtotal' || tool === 'consolidate' || tool === 'cleanup') {
             const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
             openSheetAnalysisTool(app, anchor, tool, selection.sheet, selection.range, sources, read, apply, locate, {
@@ -8067,6 +8086,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               return applyCommand({command},undefined,undefined,at,undefined,before);
             },
             insert:(category,name)=>sheetView?.insertFunction(category,name),sum:fn=>sheetView?.autoSum(fn),names:anchor=>sheetView?.pickName(anchor),symbol:s=>sheetView?.insertSymbol(s),locate:(id,ref)=>sheetView?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>sheetView?.pickLocalRange(change),
+            pickSheet:change=>sheetView?.pickLocalRange(change,true),selectAreas:refs=>sheetView?.selectAreas(refs),
             drawingGrid:()=>sheetView?.drawingGrid(),
             goTo:()=>openSheetSearch(false,undefined,true),
             selectObjects:()=>sheetView?.selectObjects(),
@@ -8074,7 +8094,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             groupedSheets:()=>sheetView?.groupedSheets()??[],openSheetMenu:a=>sheetView?.openSheetMenu(a),
             viewMode:mode=>sheetView?.viewMode(mode),showLines:()=>sheetView?.showLines()??false,
             read:async fields=>(await get(fields,request?.signal)).content,
-            pageHeadings:async fields=>(await get({...fields,view:'print-band-preview'},request?.signal)).content,pictureUrl},toggle=>{toggleSheetFilter=toggle})
+            pageHeadings:async fields=>(await get({...fields,view:'print-band-preview'},request?.signal)).content,pictureUrl},(toggle,extras)=>{toggleSheetFilter=toggle;sheetMenuExtras=extras})
       : document.format === 'pptx' ? slideMasterSelection ? slideMasterRibbon(view, obj(snapshot.presentation),
         slideMasterSelection, switchSlideMaster, part => exportSlideBackground(undefined, part), previewSlideTheme)
         : slidesRibbon(view, obj(snapshot.presentation), { slide: current, shapes, shapeOrder: shapeIds, cellId: slideCell, cellEnd: slideCellEnd, sectionId: slideSection,
@@ -9870,11 +9890,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     return candidate;
   }
-  function copySheetToWorkbook(sheetId: string,anchor: HTMLElement): void {
+  function copySheetToWorkbook(sheetId: string,anchor: HTMLElement,move=false): void {
     const location = anchor.getBoundingClientRect();
     let destination: {path:string; source:View; target:View; names:Fields[]; sheetName:string} | undefined;
     openPathPicker(app, {
-      kind: 'file', title: local(['复制到工作簿', 'Copy to workbook']), workspace: scope.workspace, accept: app.tr('confirm'),
+      kind: 'file', title: local(move?['移动到工作簿','Move to workbook']:['复制到工作簿', 'Copy to workbook']), workspace: scope.workspace, accept: app.tr('confirm'),
       confirm: async ([path]) => {
         if (!/\.(?:xlsx|xlsm|xltx|xltm)$/iu.test(path)) throw new Error(local(['请选择 Excel 工作簿','Choose an Excel workbook']));
         if (!document || disposed) return;
@@ -9915,10 +9935,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (disposed || document?.id!==source.id || document.revision!==source.revision || latest.revision!==target.revision) {
             throw new Error(local(['工作簿已修改，请重新预览复制位置','A workbook changed. Open the copy preview again.']));
           }
-          await app.api('document.command',{...address,revision:latest.revision,editOnApply:true,command:{kind:'workbook.copyWorksheetFrom',
+          if (move && latest.dirty) throw new Error(local([
+            '目标工作簿有未保存的更改，请先保存后再移动。','Save pending changes in the destination before moving a sheet.',
+          ]));
+          const copied=await app.api<View>('document.command',{...address,revision:latest.revision,editOnApply:true,command:{kind:'workbook.copyWorksheetFrom',
             sourceId:source.id,sourceRevision:source.revision,sheetId,name,position:Number(values.position),state:values.state}});
+          if (move) {
+            // Never remove the source until the destination's exact revision has reached disk.
+            const saved=await app.api<View>('document.save',{...address,revision:copied.revision});
+            if (saved.dirty || disposed || document?.mode!=='edit' || document.id!==source.id ||
+                document.revision!==source.revision || sheetView?.hasDraft()) {
+              throw new Error(local(['目标已收到副本，工作簿已变化，未移除源表。','Sheet copied. The workbook changed, so the source was retained.']));
+            }
+            await applyCommand({command:{kind:'workbook.deleteSheet',sheetId}});
+          }
           if (!disposed) await app.openPath(path,tab.workspaceId,undefined,tab);
-        },local(['复制工作表','Copy worksheet']));
+        },local(move?['保存目标并移动工作表','Save destination and move worksheet']:['复制工作表','Copy worksheet']));
       },
     });
   }
@@ -18111,7 +18143,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             : local(['外部依赖未载入 · 暂无缓存','External dependency unavailable · No cached value']);
           items.unshift({label:message+' · '+sources,icon:'circle-alert',disabled:true,run:()=>{}});
         }
-        if (!items.length) items.push({ label: app.tr('noMatch'), icon: 'minus', disabled: true, run: () => {} });
+        if(!items.length)items.push({label:direction==='dependents'
+          ?local(['未发现引用活动单元格的公式','No formulas refer to the active cell'])
+          :direction==='precedents'?local(['活动单元格没有引用其他单元格','The active cell has no precedents']):app.tr('noMatch'),
+          icon:'minus',disabled:true,run:()=>{}});
         const visibleTrace = sheetTraces;
         // Changing sheets can replace the ribbon while the dependency graph is being read.
         const bounds=anchor.isConnected ? anchor.getBoundingClientRect() : fallbackAnchor;
@@ -21171,7 +21206,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             sheetCellMenu(tools,anchor,selection,{...sheetProtection(selection.sheet),readOnly:!editable||finalized},sheetClipboard,
               () => editSheetCellFormat(cell,selection),sheetPalette(selection),reference ? {
                 label:app.tr('addToConversation'),icon:'link',run:() => app.act(() => addDocumentReference(reference)),
-              } : undefined,pictureMenu(selection.sheet,selection.ranges??[selection.range]));
+              } : undefined,pictureMenu(selection.sheet,selection.ranges??[selection.range]),
+              editable&&!finalized?sheetMenuExtras?.(cell,selection,()=>sheetView?.pickExistingText(cell)):undefined);
           },
 
           ...(editable && !finalized ? {
@@ -21188,7 +21224,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           commitValue: (sheetId, cell, value) => applyCommand({ command: { kind: 'sheet.setCell', sheet: sheetId, cell, value } }),
           selected: value => {
             sheetTarget = value; sheetPresence.notify(); scheduleRibbon();
-            if(editable&&!finalized)queryReportSelection(value);
+            if(editable&&!finalized)pivotReportSelection(value);
           },
           traces: editable ? sheetTraces : [], ...(editable ? {clearTrace:clearSheetTracing} : {}),
           openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
@@ -21208,10 +21244,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (value) {
               const last=officeRibbon.current();
               syncRibbon();
+              const chart=value.chart&&ribbon.querySelector('[data-office-tab="chartDesign"]');
+              const keep=sameDrawing&&['chartDesign','drawing','chartText'].includes(last)&&ribbon.querySelector('[data-office-tab="'+last+'"]');
               officeRibbon.activate(value.slicer?'slicer':value.editingText?'drawingText':
-                sameDrawing&&value.chart&&['chartDesign','drawing','chartText'].includes(last)?last:'drawing');
-              if(panel&&value.chart&&value.partKind!=='axis'){
-                officeRibbon.activate('drawing');
+                chart?keep?last:'chartDesign':'drawing');
+              if(panel&&value.chart&&value.partKind!=='axis'&&value.partKind!=='grid'){
+                if(!ribbon.querySelector('[data-format-chart]'))officeRibbon.activate('drawing');
                 ribbon.querySelector<HTMLButtonElement>('[data-format-chart]')?.click();
               }
             } else if(sheetBeforeDrawing){

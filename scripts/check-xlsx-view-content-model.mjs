@@ -16,7 +16,8 @@ const load=file=>import(pathToFileURL(resolve(root,file+'.js')));
 const {createXlsxDocumentSession:open}=await load('growth.document.xlsx/dist/engine/xlsxRuntime/session');
 const schemaTools=await load('document/dist/opc/ooxml/schemaXml');
 const {validateOoxmlSchema,ooxmlSchemaProfile}=await load('document/dist/opc/ooxml/schemaValidation');
-const {parseOoxmlXml}=await load('document/dist/opc/ooxml/xmlAst');
+const {parseOoxmlXml,serializeOoxmlXml}=await load('document/dist/opc/ooxml/xmlAst');
+const {serializeXlsxXmlText}=await load('growth.document.xlsx/dist/engine/xlsxRuntime/opc/xmlPartBytes');
 function semantic(b,p){
   const key=n=>[n.name.namespaceUri,n.name.localName];
   const walk=n=>n.kind==='element'?[key(n),n.attributes.map(a=>[key(a),a.value]).sort(),n.children.map(walk)]:n.value;
@@ -90,6 +91,16 @@ function sample(strict){
 const grid=s=>s.ast().worksheets.get(sheetId);
 const profiles=['strict','transitional'].map(profile=>({profile,z:sample(profile==='strict'),samples:[]}));
 
+test('XLSX escapes text CR through both XML readers without changing the default document writer',()=>{
+  const src='<n a="&#xD;&#xA;&#x9;"><u>A&#xD;B&#xD;\nC\nD &amp; &lt;E&gt;</u><!--ok--><![CDATA[b]]></n>';
+  const tree=parseOoxmlXml(src,'whitespace.xml');
+  const expected='<n a="&#xD;&#xA;&#x9;"><u>A\rB\r\nC\nD &amp; &lt;E&gt;</u><!--ok--><![CDATA[b]]></n>';
+  assert.equal(serializeOoxmlXml(tree),expected);
+  const escaped=serializeXlsxXmlText(tree);
+  assert.equal(escaped,src);
+  assert.deepEqual(semantic(data(escaped),'whitespace.xml'),semantic(data(src),'whitespace.xml'));
+  assert.equal(serializeOoxmlXml(tree),expected);
+});
 test('Original 44 is preserved with its missing window sizes. An explicit AST write supplies both sizes.',()=>{
   const doc=read(bytes);
   try {
@@ -207,6 +218,69 @@ for(const item of profiles){
     }
   };
   capture('walk',z);
+  test(profile+' / header and footer whitespace in normal and custom views, including special-sheet Agent reads',()=>{
+    const names=['oddHeader','oddFooter','evenHeader','evenFooter','firstHeader','firstFooter'];
+    const spaces=['preserve','default',undefined];
+    const raw=(owner,key)=>'  &L'+owner+' '+key+['\n','\r','\r\n'][names.indexOf(key)%3]+'中文 && _x000D_ &P  ';
+    const body=owner=>'<x:headerFooter differentFirst="1" differentOddEven="1">'+names.map((name,i)=>{
+      const space=spaces[i%3],attr=space?' xml:space="'+space+'"':'';
+      return '<x:'+name+attr+'>'+raw(owner,name).replaceAll('&','&amp;').replaceAll('\r','&#13;')+'</x:'+name+'>';
+    }).join('')+'</x:headerFooter>';
+    let files=z;
+    for(const [i,path]of [sheet,chart,dialog].entries()){
+      let count=0;
+      files=edit(files,path,/<x:headerFooter\b[\s\S]*?<\/x:headerFooter>/gu,()=>body(i*2+count++));
+      assert.equal(count,2);
+    }
+    const changed='  &R中文 && 中段\n&P+2  ';
+    const verify=(doc,edited)=>{
+      const check=(owner,bands)=>{
+        assert.ok(bands.differentFirst&&bands.differentOddEven);
+        for(const [j,name]of names.entries()){
+          assert.equal(bands[name].xmlSpace,spaces[j%3],owner+' '+name);
+          assert.equal(bands[name].raw,edited&&owner===1&&name==='oddHeader'?changed:raw(owner,name));
+        }
+      };
+      check(0,grid(doc).customViews[0].headerFooter);check(1,grid(doc).headerFooter);
+      for(const index of [1,2]){
+        const item=doc.ast().workbook.sheets[index];
+        const projected=doc.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'sheet',sheetId:item.id}}).xlsx;
+        for(const view of [item.specialSheet,projected]){
+          check(index*2,view.customViews[0].headerFooter);
+          check(index*2+1,view.printSettings.headerFooter);
+        }
+      }
+    };
+    const source=pack(files),doc=read(source);
+    const save=(label,bytes)=>{
+      const folder=process.env.MOKREW_CHECKLIST_SAVED;
+      if(folder)writeFileSync(resolve(folder,'header-'+profile+'-'+label+'.xlsx'),bytes);
+    };
+    save('source',source);
+    try{
+      verify(doc,false);
+      doc.apply({kind:'sheet.setPrintSettings',sheetId,headerFooter:{oddHeader:changed}});
+      verify(doc,true);
+      assert.ok(doc.undo());verify(doc,false);
+      assert.ok(doc.redo());verify(doc,true);
+      entry.whitespace=[];
+      for(const mode of ['incremental','full']){
+        const bytes=doc.compile({mode}).bytes,parts=unzipSync(bytes);
+        const copy=read(bytes);
+        try{
+          verify(copy,true);
+          for(const path of [sheet,chart,dialog]){
+            const xml=text(parts[path]);
+            for(const kind of ['preserve','default'])
+              assert.equal(xml.match(new RegExp('xml:space="'+kind+'"','gu')).length,4);
+            if(path!==sheet)assert.deepEqual(semantic(parts[path],path),semantic(files[path],path));
+          }
+          save(mode,bytes);
+          entry.whitespace.push({mode,source:hash(source),saved:hash(bytes),hosts:6,fields:36,agentHosts:4});
+        }finally{copy.close()}
+      }
+    }finally{doc.close()}
+  });
   test(profile+' / worksheet, workbook, custom chart and dialog host edits, linked removal and two compilers',()=>{
     const doc=read(z);
     try{
@@ -282,6 +356,10 @@ for(const {profile,z,samples} of profiles){
       }catch(e){reason=e.message}
       assert.match(reason,pattern,path+' '+String(from)+' '+reason);
       stats.rejected.push({profile,path,from:String(from),to,reason});
+    }
+    for(const path of [sheet,chart,dialog]){
+      reject(path,'<x:oddHeader>','<x:oddHeader xml:space="trim">',/xml:space/iu);
+      reject(path,'<x:firstFooter>','<x:firstFooter xml:space="unexpected">',/xml:space/iu);
     }
     function check(path,from,to,fn){
       const changed=edit(z,path,from,to);

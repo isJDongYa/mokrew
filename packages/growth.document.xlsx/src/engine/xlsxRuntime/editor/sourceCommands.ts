@@ -203,12 +203,14 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
   };
   if (['sheet.addImage','sheet.groupDrawings','sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addFormCheckbox','sheet.addFormControl','sheet.addCamera','sheet.addFileAttachment','sheet.copyChart'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'drawings',
-    apply: entries => applyXlsxCommand(entries, command),
+    apply: entries => applyXlsxCommand(entries, command.kind === 'sheet.addFormControl'
+      ? { ...command, columnDigitWidth: workbook.columnDigitWidth } : command),
   };
   if (['sheet.setDrawingAnchor','sheet.setDrawingCrop','sheet.replaceDrawingImage','sheet.setDrawingAlternativeText'].includes(command.kind)) return {
     nodeId: `xlsx:${command.drawingId}`, property: command.kind === 'sheet.setDrawingAnchor' ? 'anchor'
       : command.kind === 'sheet.setDrawingCrop' ? 'crop' : command.kind === 'sheet.replaceDrawingImage' ? 'media' : 'alternativeText',
-    apply: entries => applyXlsxCommand(entries, command),
+    apply: entries => applyXlsxCommand(entries, command.kind === 'sheet.setDrawingAnchor'
+      ? { ...command, columnDigitWidth: workbook.columnDigitWidth } : command),
   };
   if (command.kind==='sheet.setShapeText') return {nodeId:`xlsx:${command.drawingId}`,property:'text',
     apply:entries=>applyXlsxCommand(entries,command)};

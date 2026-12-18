@@ -28,22 +28,23 @@ export function objectFonts(tools:OfficeTools,paragraphs:Fields[],range:Fields,d
   return [family,sizes];
 }
 
-export function effectMenu(tools:OfficeTools,text:boolean,disabled:boolean,edit:Edit,picture=false){
+export function effectMenu(tools:OfficeTools,text:boolean,disabled:boolean,edit:Edit,picture=false,preview?:(value:Fields)=>(active:boolean)=>void){
   const name=picture?tools.label(['图片效果','Picture effects']):text?tools.label(['文字效果','Text effects']):tools.label(['形状效果','Shape effects']);
+  const change=(patch:Fields)=>({run:()=>edit(patch),preview:preview?.(patch)});
   const menu=button(name,()=>{
     const choices=([['outerShdw','阴影','Shadow'],['reflection','倒影','Reflection'],['glow','发光','Glow'],
       ['softEdge','柔化边缘','Soft edges']] as const).filter(([kind])=>!text||kind!=='softEdge');
     tools.app.popups.menu(menu,[
-      {label:tools.label(['清除效果','Clear effects']),run:()=>edit({effect:{kind:'clear'},...(!text?{rotation3d:'none'}:{})})},
+      {label:tools.label(['清除效果','Clear effects']),...change({effect:{kind:'clear'},...(!text?{rotation3d:'none'}:{})})},
       ...choices.map(([kind,zh,en])=>({label:tools.label([zh,en]),run:()=>edit({effect:{kind}}),
-        children:[...[3,6,12].map(amount=>({label:amount+' px',run:()=>edit({effect:{kind,amount,color:'#255E91'}})})),
+        children:[...[3,6,12].map(amount=>({label:amount+' px',...change({effect:{kind,amount,color:'#255E91'}})})),
           {label:tools.label(['更多设置…','More settings…']),run:()=>tools.app.form(menu,[
             {id:'amount',type:'number',label:tools.label(['半径或距离','Radius or distance']),value:'8'},
             ...(kind==='glow'||kind==='outerShdw'?[{id:'color',type:'color',label:tools.label(['颜色','Color']),value:'#266687'}]:[]),
           ],v=>edit({effect:{kind,color:v.color,amount:Number(v.amount)}}))}]})),
       {label:tools.label(['三维旋转','3D rotation']),run:()=>{},children:([
         ['none','无旋转'],['isometricTopUp','等轴测上方'],['perspectiveLeft','透视向左'],['perspectiveRight','透视向右'],['obliqueTopLeft','斜轴测左上']
-      ] as const).map(([rotation3d,cn])=>({label:tools.label([cn,rotation3d]),run:()=>edit({rotation3d})}))},
+      ] as const).map(([rotation3d,cn])=>({label:tools.label([cn,rotation3d]),...change({rotation3d})}))},
     ]);
   },'sparkles','office-action');
   menu.append(element('span','office-action-label',name));menu.disabled=disabled;
@@ -114,6 +115,7 @@ export function objectPaint(tools:OfficeTools,run:Fields,outline:boolean,disable
     details.append(element('summary','',l('颜色值','Color value')),field(color.placeholder,color),pick);
     details.open=true;
     panel.append(colors,field(type,style),...(outline?[field(size.placeholder,size)]:[secondary,gradient,hatch]),more,details,sample,footer);
-    panel.oninput=update;update();tools.app.popups.open(anchor,panel);
+    // A selected shape can refresh the ribbon while the colour dialog is open.
+    panel.oninput=update;update();tools.app.popups.open(anchor.getBoundingClientRect(),panel);
   },{disabled});
 }

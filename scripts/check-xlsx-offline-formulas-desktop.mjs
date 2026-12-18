@@ -53,7 +53,7 @@ export async function checkXlsxOfflineFormulas(context) {
   await select('B5');
   await pressEnter('.worksheet-formula-input','24');
   await gridValue(sheet,'F8','36');
-  await hit('recalculate while the sources remain unavailable',ribbon+' button[aria-label="重新计算"]');
+  await hit('recalculate while the sources remain unavailable',ribbon+' button[aria-label="计算工作簿"]');
   await check(36);
   await saveDocument();
   const saved=unzipSync(readFileSync(path));

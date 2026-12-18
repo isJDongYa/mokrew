@@ -2,7 +2,7 @@ import { element } from './dom.js';
 import { chartCanvasHeight,chartCanvasWidth } from './office-chart-hit.js';
 import type { ChartHit, ChartHitList } from './office-chart-hit.js';
 
-type Part = ChartHit | (Omit<ChartHit,'kind'> & {kind:'series'});
+type Part = ChartHit | (Omit<ChartHit,'kind'> & {kind:'series'|'grid'});
 
 export function installSheetChartSelection(node:HTMLElement,regions:ChartHitList,active:()=>boolean,zoom:()=>number,
   rotation:number,local:(zh:string,en:string)=>string,changed:(series:number|undefined)=>void,signal:AbortSignal) {
@@ -24,6 +24,8 @@ export function installSheetChartSelection(node:HTMLElement,regions:ChartHitList
   }
   function show(part?:Part): void {
     selected=part;
+    if(part?.kind==='axis'||part?.kind==='grid')node.dataset.chartAxis=part.label;
+    else delete node.dataset.chartAxis;
     if (!part) {
       node.removeAttribute('data-chart-part');
       node.removeAttribute('aria-description');
@@ -36,7 +38,7 @@ export function installSheetChartSelection(node:HTMLElement,regions:ChartHitList
       if (part.kind==='point' && part.pointIndex!==undefined) node.dataset.chartPoint=String(part.pointIndex);
       else delete node.dataset.chartPoint;
       const label = ({
-        title:local('图表标题','Chart title'),axis:local('坐标轴','Axis'),plot:local('绘图区','Plot area'),
+        title:local('图表标题','Chart title'),grid:local('主要网格线','Major gridlines'),axis:local('坐标轴','Axis'),plot:local('绘图区','Plot area'),
         legend:local('图例','Legend'),series:local('数据系列','Series'),point:local('数据点','Data point'),
       })[part.kind];
       const detail = part.kind==='axis' ? part.label==='category' ? local('类别','Category')
@@ -59,6 +61,12 @@ export function installSheetChartSelection(node:HTMLElement,regions:ChartHitList
     const [kind,source,point]=(event as CustomEvent<string>).detail.split(':');
     if(kind==='chart'){show();return}
     if(kind==='series'){show(series(Number(source)));return}
+    if(kind==='axis'||kind==='grid'){
+      const part=regions.find(r=>r.kind==='axis'&&r.label===source);
+      const plot=regions.find(r=>r.kind==='plot');
+      if(part)show(kind==='axis'?part:{...part,kind:'grid',box:plot?.box??part.box});
+      return;
+    }
     const region=regions.find(r=>r.kind===kind&&(kind!=='point'||r.seriesIndex===Number(source)&&r.pointIndex===Number(point)));
     if(region)show(region);
   },{signal});

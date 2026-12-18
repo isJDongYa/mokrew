@@ -5,7 +5,7 @@ import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
 export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fields[], preferredReference: string,
-  readNames: () => Fields[], dispatch: (command: Fields) => Promise<void>): void {
+  readNames: () => Fields[], dispatch: (command: Fields) => Promise<void>,read:(request:Fields)=>Promise<Fields>): void {
   const local = (zh:string,en:string) => app.language.startsWith('zh') ? zh : en;
   const workbook = local('工作簿','Workbook');
   const scopes = new Map(sheets.filter(item=>item.kind==='worksheet' || item.kind===undefined)
@@ -45,7 +45,21 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
   filters.append(search,filter);
   search.oninput=render;
   filter.onchange=render;
-  contents.append(creation,filters,list,status,footer);
+  const overview=element('table','sheet-names-overview');
+  const columns=overview.createTHead().insertRow(),rows=overview.createTBody();
+  for(const title of [local('名称','Name'),local('数值','Value'),local('引用位置','Refers to'),local('范围','Scope'),local('备注','Comment')]){
+    const cell=element('th','',title);cell.scope='col';columns.append(cell);
+  }
+  const scroll=element('div','sheet-names-scroll');scroll.append(overview);
+  contents.append(filters,scroll,creation,list,status,footer);
+  const previews=new Map<string,Promise<string>>();
+  function summarize(name:string,value:string,reference:string,scope:string,note:string){
+    const row=rows.insertRow();row.dataset.name=name;
+    for(const content of [name,value,reference,scope,note]){
+      const cell=row.insertCell();cell.textContent=cell.title=content;
+    }
+    return row;
+  }
   panel.append(contents);
 
   function scope(active:string,caption:string) {
@@ -78,6 +92,7 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
     const names = readNames().filter(n=>test(n.name,n.formula,n.comment,n.value) &&
       (!filter.value || filter.value==='book' && !n.scopeSheetId || filter.value==='sheet' && !!n.scopeSheetId ||
        filter.value==='error' && /#(REF!|DIV\/0!|N\/A|NAME\?|VALUE!|NUM!)/u.test(String(n.formula)+' '+String(n.value))));
+    rows.replaceChildren();
     list.replaceChildren(...names.map(record => {
       const name = stringValue(record.name);
       const current = stringValue(record.scopeSheetId);
@@ -86,6 +101,8 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       row.dataset.scope = current;
       const caption = element('div','sheet-name-target');
       const expression=stringValue(record.formula);
+      summarize(name,String(record.value??'')+(record.multiple?' …':''),'='+expression.replace(/^=/u,''),
+        scopes.get(current)??workbook,stringValue(record.comment));
       const reference = input(local('引用位置','Refers to')+' · '+name,expression);
       const note=input(local('备注','Comment')+' · '+name,stringValue(record.comment));
       note.maxLength=255;
@@ -149,7 +166,28 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       if (!name || !test(name,item.name,table.range)) continue;
       const row=element('div','sheet-table-name');
       row.dataset.name=name;
-      row.append(element('strong','',name),element('span','',local('表格','Table')+' · '+item.name+'!'+table.range));
+      const area=sheetRange(stringValue(table.range));
+      if(!area)continue;
+      const first=area.start.row+Number(table.headerRowCount??1);
+      const last=area.end.row-Number(table.totalsRowCount??(table.totalsRowShown?1:0));
+      const sheet=stringValue(item.name);
+      const owner=/^[\p{L}_][\p{L}0-9_.]*$/u.test(sheet)?sheet:"'"+sheet.replaceAll("'","''")+"'";
+      const ref=first>last?'#REF!':'='+owner+'!$'+sheetColumn(area.start.column)+'$'+first+':$'+sheetColumn(area.end.column)+'$'+last;
+      const summary=summarize(name,first<=last?'…':'',ref,workbook,stringValue(table.comment));
+      if(first<=last){
+        const cached=previews.get(ref)??read({view:'grid',sheet:item.id,rowStart:first,columnStart:area.start.column,
+          rowCount:1,columnCount:Math.min(3,area.end.column-area.start.column+1)}).then(data=>{
+            const cells=records(records(data.rows)[0]?.cells);
+            return '{'+cells.map(c=>JSON.stringify(c.value??'')).join(', ')+
+              (first<last||area.end.column-area.start.column>=3?', …':'')+'}';
+          }).catch(()=>local('暂不可用','Unavailable'));
+        previews.set(ref,cached);
+        void cached.then(value=>{if(summary.isConnected)summary.cells[1]!.textContent=summary.cells[1]!.title=value});
+      }
+      const remove=button(local('删除名称','Delete name')+' · '+name,()=>{},'trash-2');
+      remove.disabled=true;
+      remove.title=local('表名请在表格工具中管理','Manage table names from Table tools');
+      row.append(element('strong','',name),element('span','',local('表格','Table')+' · '+item.name+'!'+table.range),remove);
       list.append(row);
     }
     if (!list.children.length) list.append(element('p','muted',local('暂无自定义名称','No defined names')));
@@ -189,7 +227,7 @@ export function createNamesFromLabels(app:Workbench,anchor:HTMLElement,selection
   const options=element('div','sheet-label-sides');
   const sides=[local('首行','Top row'),local('最左列','Left column'),local('末行','Bottom row'),local('最右列','Right column')].map((text,i)=>{
     const c=input(text,'','checkbox');
-    c.checked=i===0&&end.row>start.row || i===1&&end.row===start.row;
+    c.checked=i===0&&end.row>start.row || i===1&&end.row===start.row&&end.column>start.column;
     c.disabled=i%2===0 ? end.row===start.row : end.column===start.column;
     options.append(field(text,c));
     return c;

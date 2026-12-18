@@ -55,6 +55,7 @@ declare global {
     onSheetScroll?(move:(p:SheetWindowMessage)=>void,link:(state:SheetWindowInfo[])=>void):()=>void;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
+    revealWorkbook?(scope:{id:string;workspace?:string;session?:string;homeWorkspace?:string}):Promise<boolean>;
     prepareFileWindow?(local: boolean): Promise<void>;
     fileWindowReady?(local: boolean): Promise<void>;
     setPresentationMenu?(value:string|null):Promise<void>;

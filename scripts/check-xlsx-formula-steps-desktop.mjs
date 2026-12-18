@@ -23,7 +23,7 @@ export async function checkXlsxFormulaSteps({openOffice,reopenSavedOffice,saveDo
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   };
   const steps=()=>hit('open actual formula step evaluator',label(ribbon+' button','公式求值'));
-  const next=()=>hit('evaluate next operand',label(panel+' button:not(:disabled)','下一步'));
+  const next=()=>hit('evaluate next operand',label(panel+' button:not(:disabled)','求值'));
   const waitStep=([expr,value])=>until(()=>evaluate(ui(panel+' .sheet-formula-step-expression')+'?.textContent==='+JSON.stringify(expr)+
     ' && '+ui(panel+' .sheet-formula-step-result')+'?.textContent==='+JSON.stringify(value)), 'visible evaluation of '+expr);
   const revision=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision;

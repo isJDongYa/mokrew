@@ -112,7 +112,7 @@ export function localSheetPanels(view:OfficeView,sheets:Fields[],sheet:Fields,se
     const arrow=icon('chevron-down');arrow.classList.add('office-menu-arrow');control.append(arrow);
     return control;
   };
-  const beautify=()=>beautifySheet(view,sheet,selected,read,disabled);
+  const beautify=(automatic=false)=>beautifySheet(view,sheet,selected,read,disabled,automatic);
   const lookup=()=>tools.action(['查找录入','Lookup and fill'],'search',()=>{
     openLookupEntry(tools,sheetId,sheets,pick,read);
   },{disabled});

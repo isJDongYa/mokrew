@@ -4,7 +4,7 @@ import {sheetRange,sheetColumn,sheetAddress,sheetLimits} from '@mokrew/document/
 import type {Workbench} from './web.js';
 import type {RangePicker} from './sheet-page-setup.js';
 import {gridPickButton} from './sheet-tool-controls.js';
-import {numeric,object,records,stringValue,type Fields} from './office-ribbon.js';
+import {numeric,object,records,stringValue,type Fields,type OfficeOption,type OfficeTools} from './office-ribbon.js';
 import {renderOfficeChart} from './sheet-chart-render.js';
 
 export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'styles'|'layout'|'format',
@@ -40,6 +40,23 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
   let changes:Fields[]=[];
   const mapSeries=(apply:(item:Fields,index:number)=>Fields)=>({...chart,plots:plots.map(plot=>({...plot,series:records(plot.series).map(apply)}))});
   const render=(current:Fields)=>sample.replaceChildren(renderOfficeChart(current));
+  const previewOnHover=(control:HTMLButtonElement)=>{
+    let original:Node|undefined;
+    control.addEventListener('pointerenter',()=>{
+      const graphic=control.querySelector('canvas');
+      if(!graphic||original)return;
+      original=sample.firstChild??undefined;
+      const copy=element('canvas','office-chart');
+      copy.width=graphic.width;copy.height=graphic.height;
+      copy.getContext('2d')?.drawImage(graphic,0,0);
+      sample.replaceChildren(copy);
+    });
+    control.addEventListener('pointerleave',()=>{
+      if(original)sample.replaceChildren(original);
+      original=undefined;
+    });
+    control.addEventListener('click',()=>{original=undefined});
+  };
   const check=(name:string,checked:boolean,parent:HTMLElement=controls)=>{
     const item=input(name,'','checkbox');
     item.checked=checked;
@@ -49,12 +66,21 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
   render(chart);
   if(mode==='data'){
     const ref=input(label('图表数据区域','Chart data range'),reference);
+    ref.setAttribute('aria-label',ref.placeholder);
     const source=element('div','actions');
-    source.append(ref,gridPickButton(app,panel,ref,pick));
+    source.append(field(ref.placeholder,ref),gridPickButton(app,panel,ref,pick));
     controls.append(source);
     const header=check(label('所选区域包含首行标题','Selection includes headers'),false);
-    const byRow=check(label('按行绘制系列','Series in rows'),rows);
-    ref.disabled=header.disabled=byRow.disabled=!canReshape;
+    const byRow=input('','','radio'),byCol=input('','','radio');
+    byRow.name=byCol.name='series-direction';
+    byRow.checked=rows;byCol.checked=!rows;
+    byRow.setAttribute('aria-label',label('按行绘制系列','Series in rows'));
+    byCol.setAttribute('aria-label',label('按列绘制系列','Series in columns'));
+    const orientation=element('div','actions');
+    orientation.append(element('span','',label('系列方向','Series direction')),
+      field(label('行','Rows'),byRow),field(label('列','Columns'),byCol));
+    controls.append(orientation);
+    ref.disabled=header.disabled=byRow.disabled=byCol.disabled=!canReshape;
     source.querySelector('button')!.disabled=!canReshape;
     const lists=element('div','sheet-chart-lists');
     const x=element('fieldset'),y=element('fieldset');
@@ -166,7 +192,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       },undefined,'flat-button');
       thumb.dataset.chartStyle=String(i);
       thumb.replaceChildren(renderOfficeChart({...mapSeries(s=>({...s,fillColor:undefined,lineColor:undefined})),builtInStyle:i}));
-      gallery.append(thumb);
+      previewOnHover(thumb);gallery.append(thumb);
     }
     const sets=[['#4279b5','#d27645','#408370','#8a63a1'],['#166748','#4da474','#9ed5a0','#e2b64e'],
       ['#374d79','#739ad0','#eb8776','#f1c976'],['#583874','#ab7ab0','#eba970','#77b3a8']];
@@ -234,8 +260,9 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       preset.replaceChildren(renderOfficeChart({...mapSeries(s=>({...s,dataLabels:{...object(s.dataLabels),showValue:values}})),
         ...previewLayout(settings),title:showTitle?graphName:'',legend:position?{position}:undefined,seriesLegend:!!position}));
       preset.dataset.chartLayout=String(index+1);
-      presets.append(preset);
+      previewOnHover(preset);presets.append(preset);
     }
+    controls.prepend(presets);
     labels.oninput=()=>{changeLabels=true};
     controls.oninput=refresh;
   }else{
@@ -248,8 +275,34 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
     const fill=input(label('填充颜色','Fill color'),stringValue(previous.fillColor)||(seriesMode?stringValue(scope.fillColor):'')||'#4279b5','color');
     const line=input(label('线条颜色','Line color'),stringValue(previous.lineColor)||(seriesMode?stringValue(scope.lineColor):'')||'#273443','color');
     const originalFill=fill.value,originalLine=line.value;
-    controls.append(field(fill.placeholder,fill),field(line.placeholder,line));
-    const shadow=check(label('效果 · 外部阴影','Effects · Outer shadow'),previous.shadow===true);
+    const paints=element('div','sheet-chart-fields'),effects=element('div','sheet-chart-fields'),options=element('div','sheet-chart-fields');
+    const current=plots.find(plot=>records(plot.series).some(s=>s.index===scope.index));
+    const supportsAxis=elementKey==='series'&&['bar','line','area'].includes(stringValue(current?.type))&&current?.direction!=='bar';
+    const smooth=supportsAxis&&current?.type==='line'?check(label('平滑线','Smoothed line'),scope.smooth===true,options):undefined;
+    const ids=Array.isArray(current?.axisIds)?current.axisIds:[];
+    const secondary=records(chart.axes).some(a=>a.position==='right'&&ids.includes(a.id));
+    const axis=element('select');
+    if(supportsAxis){
+      axis.add(new Option(label('主坐标轴','Primary axis'),'primary'));
+      axis.add(new Option(label('次坐标轴','Secondary axis'),'secondary'));
+      axis.value=secondary?'secondary':'primary';
+      axis.setAttribute('aria-label',label('系列绘制在','Plot series on'));
+      options.append(field(axis.ariaLabel!,axis));
+    }
+    for(const item of [fill,line])item.setAttribute('aria-label',item.placeholder);
+    paints.append(field(fill.placeholder,fill),field(line.placeholder,line));
+    const shadow=check(label('外部阴影','Outer shadow'),previous.shadow===true,effects);
+    const tabs=element('div','actions'),pages=[paints,effects,...(supportsAxis?[options]:[])];
+    tabs.setAttribute('role','tablist');
+    const select=(i:number)=>pages.forEach((p,n)=>{
+      p.hidden=i!==n;tabs.children[n]!.setAttribute('aria-selected',String(i===n));
+    });
+    pages.forEach((page,i)=>{
+      page.setAttribute('role','tabpanel');
+      const item=button([label('填充与线条','Fill & line'),label('效果','Effects'),label('系列','Series')][i]!,()=>select(i));
+      item.setAttribute('role','tab');tabs.append(item);
+    });
+    controls.append(tabs,...pages);select(supportsAxis?2:0);
     const refresh=()=>{
       const style:Fields={};
       const action={kind:'setChartAppearance',...(seriesMode?{seriesIndex:numeric(scope.index),pointIndex:point}:{element:elementKey})};
@@ -257,6 +310,11 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       if(fill.value!==originalFill){style.fillColor=fill.value;changes.push({...action,color:fill.value})}
       if(line.value!==originalLine){style.lineColor=line.value;changes.push({...action,color:line.value,line:true})}
       if(shadow.checked!==(previous.shadow===true)){style.shadow=shadow.checked;changes.push({...action,shadow:shadow.checked})}
+      if(smooth&&smooth.checked!==(scope.smooth===true)){
+        style.smooth=smooth.checked;
+        changes.push({kind:'setChartElements',seriesIndex:scope.index,smooth:smooth.checked});
+      }
+      if(supportsAxis&&secondary!==(axis.value==='secondary'))changes.push({kind:'setChartSecondaryAxis',seriesIndex:scope.index,secondary:!secondary});
       if(!seriesMode){
         render({...chart,elementAppearance:{...object(chart.elementAppearance),[elementKey]:{...previous,...style}}});
         return;
@@ -264,9 +322,9 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       render(mapSeries(s=>s.index!==scope.index?s:point===undefined?{...s,...style}:
         {...s,pointColors:{...object(s.pointColors),[point]:{...previous,...style}}}));
     };
-    controls.oninput=refresh;
+    controls.oninput=refresh;controls.onchange=refresh;
   }
-  if(mode!=='format'){app.popups.open(anchor,panel);return}
+  if(mode!=='format'){app.popups.open(anchor.getBoundingClientRect(),panel);return}
   const workspace=anchor.closest('.document-ribbon')?.parentElement?.querySelector('.office-workspace');
   if(!workspace)return;
   workspace.querySelector('.sheet-chart-format-panel')?.remove();
@@ -277,8 +335,44 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
 }
 
 
+const subtypes:Record<string,[string,string,string][]>={
+    bar:[['clustered','簇状柱形图','Clustered'],['stacked','堆积柱形图','Stacked'],['percentStacked','百分比堆积柱形图','100% stacked']],
+    line:[['standard','折线图','Line'],['stacked','堆积折线图','Stacked'],['percentStacked','百分比堆积折线图','100% stacked'],
+      ['standardMarker','带数据标记的折线图','Line with markers'],['stackedMarker','带标记堆积折线图','Stacked with markers'],['percentStackedMarker','带标记百分比堆积折线图','100% stacked with markers']],
+    pie:[['standard','饼图','Pie'],['3d','三维饼图','3-D pie'],['pie','复合饼图','Pie of pie'],['bar','复合条饼图','Bar of pie'],['ring','圆环图','Doughnut']],
+    scatter:[['marker','仅带数据标记','Markers'],['smoothMarker','带平滑线和标记','Smooth lines and markers'],['smooth','带平滑线','Smooth lines'],
+      ['lineMarker','带直线和标记','Straight lines and markers'],['line','带直线','Straight lines']],
+  };
+
+function variantSettings(type:string,variant:string):Fields {
+  if(type==='line')return {grouping:variant.replace('Marker',''),markers:variant.endsWith('Marker')};
+  if(type==='bar')return {grouping:variant};
+  if(type==='scatter')return {scatterStyle:variant};
+  if(type==='pie')return {pieVariant:variant};
+  return {};
+}
+
+export function quickChartGallery(app:Workbench,anchor:HTMLElement,type:string,theme:Fields,onChoose:(variant:string)=>void) {
+  const gallery=element('div','menu sheet-chart-gallery');
+  gallery.setAttribute('role','dialog');gallery.ariaLabel=anchor.ariaLabel;
+  const series=[[2,5,4,7,3],[6,2,3,2,5],[4,3,6,5,8]].slice(0,type==='pie'?1:3).map((values,index)=>({
+    index,name:String(index+1),categories:[1,2,3,4,5],values,
+    ...(type==='scatter'?{xValues:[1,2,3,4,5],yValues:values}:{}),
+  }));
+  for(const [variant,zh,en] of subtypes[type]??[]){
+    const label=app.language.startsWith('zh')?zh:en;
+    const graphic=renderOfficeChart({plots:[{type,direction:'col',series,...variantSettings(type,variant)}]},theme);
+    const tile=button(label,()=>{app.popups.close();onChoose(variant)},undefined,'flat-button');
+    tile.dataset.variant=variant;
+    tile.replaceChildren(graphic,element('span','',label));
+    gallery.append(tile);
+  }
+  app.popups.open(anchor.getBoundingClientRect(),gallery);
+  gallery.querySelector('button')?.focus();
+}
+
 export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet:string;range:string},sheetName:string,
-  initial:string,types:[string,string][],read:(query:Fields)=>Promise<Fields>,send:(settings:Fields)=>Promise<unknown>,theme:Fields={}){
+  initial:string,types:[string,string][],read:(query:Fields)=>Promise<Fields>,send:(settings:Fields)=>Promise<unknown>,theme:Fields={},initialVariant?:string,navigation=false){
   const area=sheetRange(selection.range);
   if(!area)return;
   const {start,end}=area;
@@ -293,14 +387,6 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
   const header=input(text('首行是标题','First row is header'),'','checkbox');
   const byRow=input(text('按行绘制系列','Series in rows'),'','checkbox');
   const variant=element('select');
-  const subtypes:Record<string,[string,string,string][]>={
-    bar:[['clustered','簇状柱形图','Clustered'],['stacked','堆积柱形图','Stacked'],['percentStacked','百分比堆积柱形图','100% stacked']],
-    line:[['standard','折线图','Line'],['stacked','堆积折线图','Stacked'],['percentStacked','百分比堆积折线图','100% stacked'],
-      ['standardMarker','带数据标记的折线图','Line with markers'],['stackedMarker','带标记堆积折线图','Stacked with markers'],['percentStackedMarker','带标记百分比堆积折线图','100% stacked with markers']],
-    pie:[['standard','饼图','Pie'],['3d','三维饼图','3-D pie'],['pie','复合饼图','Pie of pie'],['bar','复合条饼图','Bar of pie'],['ring','圆环图','Doughnut']],
-    scatter:[['marker','仅带数据标记','Markers'],['smoothMarker','带平滑线和标记','Smooth lines and markers'],['smooth','带平滑线','Smooth lines'],
-      ['lineMarker','带直线和标记','Straight lines and markers'],['line','带直线','Straight lines']],
-  };
   variant.setAttribute('aria-label',text('子类型','Subtype'));
   const populate=()=>{
     const list=subtypes[type.value]??[];
@@ -309,6 +395,7 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
   };
   type.addEventListener('input',populate);
   populate();
+  if(initialVariant&&[...variant.options].some(o=>o.value===initialVariant))variant.value=initialVariant;
   const labelColumn=input(text('首列为分类','First column contains categories'),'','checkbox');
   labelColumn.checked=start.column<end.column;
   labelColumn.disabled=start.column===end.column;
@@ -332,8 +419,34 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
     field(byRow.placeholder,byRow),field(header.placeholder,header),field(labelColumn.placeholder,labelColumn),
     field(title.placeholder,title),field(target.placeholder,target),summary,sample,status);
   actions.append(button(text('取消','Cancel'),()=>app.popups.close()),ok);
+  if(navigation) {
+    panel.classList.add('sheet-chart-browser');
+    const sidebar=element('nav','sheet-chart-navigation');
+    sidebar.ariaLabel=text('图表分类','Chart categories');
+    const draw=()=>{
+      sidebar.replaceChildren();
+      for(const [key,caption] of types){
+        const row=button(caption,()=>{
+          type.value=key;type.dispatchEvent(new Event('input',{bubbles:true}));draw();
+        },undefined,'flat-button');
+        row.dataset.chart=key;
+        const active=type.value===key;
+        row.ariaPressed=String(active);
+        sidebar.append(row);
+        if(active)for(const [value,zh,en] of subtypes[key]??[]){
+          const child=button(text(zh,en),()=>{
+            variant.value=value;variant.dispatchEvent(new Event('input',{bubbles:true}));draw();
+          },undefined,'flat-button');
+          child.dataset.variant=value;child.ariaPressed=String(variant.value===value);
+          sidebar.append(child);
+        }
+      }
+    };
+    type.addEventListener('change',draw);variant.addEventListener('change',draw);
+    draw();panel.append(sidebar);
+  }
   panel.append(fields,actions);
-  app.popups.open(anchor,panel);
+  app.popups.open(anchor.getBoundingClientRect(),panel);
   const cells=new Map<string,Fields>();
   const prefix="'"+sheetName.replaceAll("'","''")+"'!";
   const lastRow=Math.min(end.row,start.row+32);
@@ -363,8 +476,7 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
     });
     const kind=type.value==='horizontalBar'?'bar':type.value;
     const sub=variant.value;
-    const settings:Fields=kind==='line'?{grouping:sub.replace('Marker',''),markers:sub.endsWith('Marker')}:
-      type.value==='bar'?{grouping:sub}:kind==='scatter'?{scatterStyle:sub}:kind==='pie'?{pieVariant:sub}:{};
+    const settings=variantSettings(type.value,sub);
     summary.textContent=text('分类 ','Categories ')+(categoriesFormula??text('自动编号','Automatic'))+'\n'+
       series.map(s=>s.name+'　'+s.valuesFormula).join('\n');
     const plots=kind==='combo'?[{type:'bar',series:series.slice(0,1)},{type:'line',series:series.slice(1)}]:
@@ -428,4 +540,70 @@ export async function dashboardSnapshot(sheet:string,range:string,type:string,re
   ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
   images.forEach((img,i)=>ctx.drawImage(img,(i%2)*480,Math.floor(i/2)*270,480,270));
   return canvas;
+}
+
+export function sheetChartStyleStrip(tools:OfficeTools,chart:Fields,locked:boolean,send:(changes:Fields[])=>Promise<unknown>){
+  const strip=element('div','sheet-chart-style-strip');
+  const plots=records(chart.plots),series=plots.flatMap(p=>records(p.series));
+  const current=numeric(chart.builtInStyle)||1;
+  for(let n=Math.min(43,Math.max(1,current-2));n<=Math.min(43,Math.max(1,current-2))+5;n++){
+    const name=tools.label(['样式 ','Style '])+n;
+    const tile=button(name,()=>tools.app.act(async()=>{
+      await send([{kind:'setChartElements',builtInStyle:n},...series.map(s=>({kind:'setChartAppearance',seriesIndex:s.index,reset:true}))]);
+    }),undefined,'flat-button');
+    tile.dataset.chartStyle=String(n);tile.disabled=locked;
+    tile.setAttribute('aria-pressed',String(current===n));
+    tile.replaceChildren();strip.append(tile);
+    requestAnimationFrame(()=>{
+      if(!tile.isConnected||!tile.getClientRects().length)return;
+      tile.replaceChildren(renderOfficeChart({...chart,builtInStyle:n,plots:plots.map(p=>({...p,
+        series:records(p.series).map(s=>({...s,fillColor:undefined,lineColor:undefined}))}))}));
+    });
+  }
+  return strip;
+}
+
+export function changeChartGallery(tools:OfficeTools,anchor:HTMLElement,chart:Fields,types:readonly OfficeOption[],
+  send:(settings:Fields)=>Promise<unknown>){
+  const label=(a:string,b:string)=>tools.label([a,b]);
+  const panel=element('div','menu form-popover sheet-chart-options sheet-chart-browser');
+  panel.setAttribute('role','dialog');panel.ariaLabel=label('更改图表类型','Change chart type');
+  const plots=records(chart.plots),series=plots.flatMap(p=>records(p.series));
+  const frame=element('div','sheet-chart-fields'),preview=element('div','sheet-chart-sample');
+  const heading=element('strong','',panel.ariaLabel);
+  const type=element('select'),sub=element('select');
+  type.ariaLabel=label('图表类型','Chart type');sub.ariaLabel=label('子类型','Subtype');
+  const note=element('small');
+  const buttons=element('div','actions');
+  const cancel=button(tools.app.tr('cancel'),()=>tools.app.popups.close(true));
+  const settings=()=>({chartType:type.value,...variantSettings(type.value,sub.value)});
+  const save=button(tools.app.tr('confirm'),()=>tools.app.act(async()=>{
+    save.disabled=true;
+    try{await send(settings());if(panel.isConnected)tools.app.popups.close(true)}
+    finally{save.disabled=false}
+  }),undefined,'primary-button');
+  const update=()=>{
+    const kind=type.value;
+    const valid=kind==='pie'?series.length===1:kind==='combo'?series.length===2:kind==='stock'?series.length===3:
+      kind!=='scatter'||series.every(s=>Array.isArray(s.rawCategories)&&s.rawCategories.some(n=>typeof n==='number')&&s.rawCategories.every(n=>n==null||typeof n==='number'));
+    save.disabled=!valid;
+    note.textContent=valid?'':kind==='scatter'?label('散点图需要数值分类。','Scatter requires numeric categories.'):
+      label('此类型所需系列数为 ','Required number of series ')+({pie:1,combo:2,stock:3} as Record<string,number>)[kind];
+    const projected=kind==='combo'?[{type:'bar',series:series.slice(0,1)},{type:'line',series:series.slice(1)}]:
+      [{type:kind==='horizontalBar'?'bar':kind,direction:kind==='horizontalBar'?'bar':'col',...settings(),
+        series:kind==='scatter'?series.map(s=>({...s,xValues:s.categories,yValues:s.values})):series}];
+    preview.replaceChildren(...(valid?[renderOfficeChart({...chart,plots:projected})]:[]));
+  };
+  const populate=()=>{
+    const list=subtypes[type.value]??[];
+    sub.replaceChildren(...list.map(([key,zh,en])=>new Option(label(zh,en),key)));
+    sub.disabled=!list.length;
+    update();
+  };
+  for(const [id,text] of types)type.add(new Option(tools.label(text),id));
+  type.value=plots.length===2?'combo':plots[0]?.direction==='bar'?'horizontalBar':stringValue(plots[0]?.type);
+  if(!type.value)type.selectedIndex=0;
+  type.onchange=populate;sub.onchange=update;populate();
+  buttons.append(cancel,save);frame.append(heading,field(type.ariaLabel,type),field(sub.ariaLabel,sub),note,buttons);
+  panel.append(frame,preview);tools.app.popups.open(anchor.getBoundingClientRect(),panel);
 }
