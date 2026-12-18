@@ -7,6 +7,14 @@
 3. `document_open({"path":"报告.pptx"})` 或 `document_open({"resource":"资源ID"})`。保留返回的 id、format、path、version、mode。资源无本地路径时，保存须指定已授权的同格式新路径。不推测会话 ID，不把资源名当路径。
 4. `document_read({"id":"活动ID"})` 先定位，再按格式缩小范围。用 document.id 和 document.revision 指向活动会话。content 是引擎的 AST 读视图。version 指向磁盘基线，snapshot、nodeRef、handle、cursor 与各自视图绑定。不要混用这些身份。缺失部分、截断、不可读和未计算要单独报告。若返回完整结果资源而非内联结果，优先用更小的范围重查。需要续读时只分页读取本次工具返回的 AST 结果资源，不要改读原始文档。
 
+## 检查同一稿件的接收风险
+
+DOCX、XLSX、PPTX 可用 `document_read({"id":"活动ID","review":{"stage":"save"}})` 查询当前 AST 的普通保存条件。只核磁盘稿时将 id 换成 path。检查请求不能同时带 word、xlsx、pptx、pdf、page 或 view。对照两份报告时先核 content.origin 的 source、binding、revision 和 version。换稿或换绑定后重新定位对象。
+
+- 先看 content.targets 中由当前格式引擎给出的可选接收条件。将需要核对的条目原样放进 review.targets，可一次核对至多八个不同接收者。普通保存检查使用 purpose 为 `display` 的条件。未知版本、模拟结果、缺失字体和没有已知接收端的情况都不能推断为兼容。
+- 单独检查可指定 stage 为 `inspect`、`display`、`calculate`、`print` 或 `copy`。前四种至多一个目标，副本检查恰好一个。打印目的用 `print`，副本目的用 `compatible-copy`，其他目的用 `display`。可按格式提供的 AST 对象引用传 review.object。viewId 只标识当前观察视图，不授予读取权限。
+- 逐项核对 results 中的 local、recipient、checked、unchecked、issues 及 decisions。说明已查范围、未查范围和实际风险。即使本地写入安全，接收者再次保存仍可能有损失。工具不能替用户批准有损变换。检查自身不会生成副本或更新域、计算缓存与作者设置。
+
 ## 执行和核验
 
 - 用最新节点和选择器复查目标。遵守只读、保护、加密、签名和会话授权。外部链接、宏、表单动作和嵌入对象不可自动执行。未经确认不覆盖其他文件、不移除保护或签名。没有调用权限时不转用终端、脚本或通用文件工具。

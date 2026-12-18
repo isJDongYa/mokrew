@@ -121,6 +121,27 @@ export async function checkSessionDesktop(ctx, options) {
     assert.equal((await status()).historyNode,before.historyNode);
     assert.equal(digest(),original);
     record('review',{panel:panel.content,active:active.content,saved:saved.content});
+    if (process.env.MOKREW_CHECK_REVIEW_DIALOG==='1') {
+      await hit('open the file menu','.document-ribbon:not([hidden]) .office-file-menu');
+      await hit('open compatibility check','[role=menuitem][aria-label="兼容性检查"]');
+      const count=n=>ctx.evaluate('document.querySelectorAll(".office-review[open] .office-review-results section").length==='+n);
+      await until(()=>count(1),'render local findings');
+      if (active.content.targets?.length>=2) {
+        for (const index of [1,2]) {
+          await hit('choose recipient '+index,'.office-review-choices label:nth-of-type('+index+') input');
+          await until(()=>ctx.evaluate('!!document.querySelector(".office-review[open] footer button:last-child:enabled")'),'check ready');
+        }
+        await until(()=>count(2),'both receiver reports');
+      }
+      const text=await ctx.evaluate('document.querySelector(".office-review").innerText');
+      assert.match(text,/普通保存/);
+      await shot('session-review');
+      await hit('close check','.office-review header button');
+      await until(()=>ctx.evaluate('!document.querySelector(".office-review[open]")'),'close review');
+      assert.equal((await status()).historyNode,before.historyNode);
+      assert.equal(digest(),original);
+      record('review-dialog',{text});
+    }
   }
   assert.equal((await status()).cursor,start.cursor+1);
   if (options.compare) options.compare(edited,live);
