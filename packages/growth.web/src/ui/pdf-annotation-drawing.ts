@@ -7,9 +7,9 @@ export type PdfDrawingSelection = { page: number; rect: Box };
 export type PdfShapeStyle={color:number[];width:number;opacity:number;fillColor?:number[];borderStyle:'S'|'D'};
 export type PdfShapePreview=PdfShapeStyle & {shape:'Square'|'Circle'};
 export type PdfDrawingCalibration={unit:string;unitPerPoint:number};
-type Target = { page: number; stage: HTMLElement; point: Point; bounds: Box; unit:number; scale:number;
+type Target = { page: number; stage: HTMLElement; point: Point; bounds: Box; unit:number; scale:number; fromClient:(event:MouseEvent)=>Point;
   toPaper: (point: Point) => Point; snap?:(point:Point)=>Point };
-type PointerPreview = { show: (target: Target) => void; clear: () => void };
+type PointerPreview = { show: (target: Target, origin?:Point) => void; clear: () => void; resizable?:boolean };
 
 export function pdfMeasuredPath(points:Point[],xScale:number,yScale=xScale) {
   let perimeter=0,signedArea=0;
@@ -207,6 +207,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     hint.remove();
     previous?.preview?.clear();
     delete viewport.dataset.pdfDrawing;
+    delete viewport.dataset.pdfImageResize;
     previous?.ended?.();
   }
   function finish() {
@@ -269,6 +270,14 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
       paint(work.points);
     }
   }, { capture: true, signal });
+  function dragPoint(target:Target,event:PointerEvent) {
+    // Fit-page can run between pointermove and pointerup as the protection
+    // toolbar changes height. Keep the mark on the original paper coordinates.
+    if (work?.target && (work.mode==='redaction-area' || work.mode==='redaction-move' || work.preview?.resizable)) {
+      return work.target.fromClient(event);
+    }
+    return work?.calibration && event.altKey && target.snap ? target.snap(target.point) : target.point;
+  }
   viewport.addEventListener('pointermove', event => {
     if (work?.mode==='ink') {
       const target=locate(event);
@@ -296,8 +305,12 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
       }
       append(inkPoint(target.point,event));
     }
-    const point=work.calibration && event.altKey && target.snap ? target.snap(target.point) : target.point;
+    const point=dragPoint(target,event);
     work.last=point;
+    if (work.preview?.resizable) {
+      work.preview.show({...target,point},work.points[0]);
+      return;
+    }
     const closing=closedPolygon(work.mode) && work.points.length>=3 && nearStart(target,event);
     paint(work.mode === 'ink' || closing ? work.points : [...work.points, endPoint(point,event.shiftKey)],closing,event.shiftKey);
   }, { capture: true, signal });
@@ -307,8 +320,9 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     if (multiPoint(work.mode) || work.pointer !== event.pointerId) return;
     const target = locate(event);
     const moved = work.origin && Math.hypot(event.clientX - work.origin.x, event.clientY - work.origin.y) >= 4;
+    if (work.preview?.resizable && (!target || target.page!==work.target?.page)) return cancel();
     if ((work.dragging || moved) && target && target.page === work.target?.page) {
-      append(endPoint(work.calibration && event.altKey && target.snap ? target.snap(target.point) : target.point,event.shiftKey));
+      append(endPoint(dragPoint(target,event),event.shiftKey));
     }
     finish();
   }, { capture: true, signal });
@@ -327,7 +341,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
   window.addEventListener('keydown',updateConstraint,{signal});
   window.addEventListener('keyup',updateConstraint,{signal});
   window.addEventListener('keydown', event => {
-    if (!work || event.isComposing || event.target instanceof Element && event.target.closest('dialog[open]')
+    if (!work || event.defaultPrevented || event.isComposing || event.target instanceof Element && event.target.closest('dialog[open],.menu')
       || event.key!=='Escape' && !(event.key==='Enter' && multiPoint(work.mode))
         && !(event.key==='Backspace' && closedPolygon(work.mode))) return;
     stop(event);
@@ -344,6 +358,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     cancel();
     work = { mode, finish: onFinish, points: [], selection, ended, preview, shape,calibration };
     viewport.dataset.pdfDrawing = mode;
+    if (preview?.resizable) viewport.dataset.pdfImageResize='';
     window.getSelection()?.removeAllRanges();
   }
   return Object.assign(start, { cancel });

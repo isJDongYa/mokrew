@@ -6,6 +6,25 @@ import type { PdfCanvasTool } from './pdf-reader.js';
 type Fields = Record<string,unknown>;
 type Label = (caption:Caption)=>string;
 
+export function placePdfTextTools(toolbar:HTMLElement,viewport:HTMLElement,rects:DOMRect[]):boolean {
+  const bounds=viewport.getBoundingClientRect();
+  const selected=rects.filter(rect=>rect.width && rect.height
+    && rect.bottom>=bounds.top && rect.top<=bounds.bottom && rect.right>=bounds.left && rect.left<=bounds.right);
+  const first=selected[0];
+  if (!first) return false;
+  const view=toolbar.getBoundingClientRect();
+  const x=Math.max(bounds.left+5,Math.min(first.left,bounds.right-view.width-7));
+  const sideY=Math.max(bounds.top+5,Math.min(first.top,bounds.bottom-view.height-5));
+  const placements=[[x,first.top-view.height-8],[first.right+8,sideY],[first.left-view.width-8,sideY],[x,first.bottom+8]];
+  const position=placements.find(([left,top])=>left!>=bounds.left+4 && top!>=bounds.top+4
+    && left!+view.width<=bounds.right-4 && top!+view.height<=bounds.bottom-4
+    && !selected.some(rect=>rect.left<left!+view.width && rect.right>left! && rect.bottom>top! && rect.top<top!+view.height));
+  if (!position) return false;
+  toolbar.style.left=position[0]+'px';
+  toolbar.style.top=position[1]+'px';
+  return true;
+}
+
 function pdfPictureCaption(image:Fields,label:Label):string {
   const position=(image.editablePlacement??{}) as Fields;
   const opacity=Math.round(Number(image.opacity??1)*100);
@@ -59,7 +78,7 @@ export function createPdfContext(label:Label) {
   let restore=()=>{};
   details.append(summary,settings,draft);
   root.append(common,title,details,more,finish);
-  function update(tool:PdfCanvasTool, selection:PdfSelection|undefined, drawing:string|undefined, cropping:boolean, placement?:Caption) {
+  function update(tool:PdfCanvasTool, selection:PdfSelection|undefined, drawing:string|undefined, cropping:boolean, placement?:Caption, resizable=false) {
     const writing=draft.childElementCount>0;
     const text=selection?.text;
     const image=selection?.image;
@@ -76,7 +95,8 @@ export function createPdfContext(label:Label) {
     summary.textContent=writing ? '' : drawing==='text-area' ? label(['单击空白处添加正文，单击原文可改字','Click blank space to add text or existing text to edit'])
       : drawing ? label(drawing==='annotation-point' ? ['单击放置批注 · Esc 取消','Click to place a comment · Esc cancels']
         : drawing==='annotation-area' ? ['拖框放置批注 · Esc 取消','Drag a comment box · Esc cancels']
-        : drawing==='image-point' ? ['单击放置图片 · Esc 取消','Click to place an image · Esc cancels']
+        : drawing==='image-point' ? resizable ? ['单击放置或拖框定尺寸 · Esc 取消','Click to place or drag to size · Esc cancels']
+          : ['单击放置图片 · Esc 取消','Click to place an image · Esc cancels']
         : ['Esc 取消当前操作','Esc cancels the current action']) : tool==='form'||tool==='fill' ? String(selection?.field?.name ?? '')
       : tool==='annotation'||tool==='link' ? String(selection?.annotation?.contents ?? '')
       : tool==='content'||tool==='general' ? text ? pdfRunCaption(text,label) : image ? pdfPictureCaption(image,label) : '' : '';

@@ -22,13 +22,17 @@ export function pdfDeclaredProfileChecks(document, declarations, logicalStructur
         if (label === 'PDF/UA-2') {
             const tags = logicalStructure?.elements ?? [];
             const invalidRoles = tags.filter(tag => {
-                const { role, namespace, cycle } = tag.effectiveRole;
-                return cycle || namespace?.standard !== 'MathML' && !isStandardPdfStructureRole(role,namespace?.standard);
+                const { role, namespace, cycle, mappingIssue } = tag.effectiveRole;
+                return cycle || mappingIssue || namespace?.standard !== 'MathML' && !isStandardPdfStructureRole(role,namespace?.standard);
             });
             const unnumberedHeadings = tags.filter(tag => tag.effectiveRole.role === 'H');
             return [
                 { label, code:'pdfua2-structure-tree', passed:tags.length > 0 },
-                { label, code:'pdfua2-structure-types', passed:tags.length > 0 && !invalidRoles.length, objects:invalidRoles.map(tag=>tag.id) },
+                { label, code:'pdfua2-structure-types', passed:tags.length > 0 && !invalidRoles.length, objects:invalidRoles.map(tag=>tag.id),
+                  ...(invalidRoles.length ? { diagnostics:invalidRoles.map(tag=>({
+                      id:tag.id,role:tag.type,ref:tag.ref,reason:tag.effectiveRole.mappingIssue ?? 'unrecognized-role',
+                      path:tag.effectiveRole.mappingPath,
+                  })) } : {}) },
                 { label, code:'pdfua2-numbered-headings', passed:tags.length > 0 && !unnumberedHeadings.length, objects:unnumberedHeadings.map(tag=>tag.id) },
             ];
         }

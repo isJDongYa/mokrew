@@ -3,6 +3,7 @@
 import {
     pdfBooleanValue, pdfDictValue, pdfIntegerValue, pdfNameArray, pdfNameValue, pdfNumberArray, resolvePdfValue,
 } from '../syntax/pdfValueAccessors.js';
+import { effectivePdfVersion } from './pdfDocumentHeader.js';
 import { pdfStructureResolvedDict } from './pdfDocumentStructureHelpers.js';
 
 const PDF_PAGE_LAYOUTS = new Set([
@@ -27,9 +28,26 @@ function pageBoundary(value) {
 
 function printPageRange(value) {
     const range = pdfNumberArray(value);
-    if (!range || range.length % 2 !== 0 || range.some((entry) => !Number.isInteger(entry) || entry < 1)) return [];
+    if (!range || range.length % 2 !== 0 || range.some((entry) => !Number.isSafeInteger(entry) || entry < 1)) return [];
     for (let index = 0; index < range.length; index += 2) if (range[index] > range[index + 1]) return [];
     return range;
+}
+
+// Preserve the authored preferences separately from settings usable by this reader.
+// Absence of a duplex preference leaves the printer's own choice intact.
+export function effectivePdfViewerSettings(document, preferences=extractPdfViewerPreferences(document)) {
+    const version=Number(effectivePdfVersion(document));
+    const mode=preferences.nonFullScreenPageMode;
+    const active=preferences.pageMode==='FullScreen' && version>=1.2
+        && (mode!=='UseAttachments' || version>=2) && (mode!=='UseOC' || version>=1.5);
+    const available=version>=1.7;
+    const ranges=available ? preferences.printPageRange : [];
+    return {
+        ...(active ? {exitFullScreenMode:mode} : {}),
+        copies:available ? preferences.numCopies ?? 1 : 1,
+        duplex:available && preferences.duplex ? preferences.duplex : 'printer',
+        pages:ranges.length ? [...ranges] : 'all',
+    };
 }
 
 export function extractPdfViewerPreferences(document) {
@@ -69,7 +87,7 @@ export function extractPdfViewerPreferences(document) {
         ...(PDF_DUPLEX_MODES.has(declaredDuplex) ? { duplex: declaredDuplex } : {}),
         pickTrayByPDFSize: pdfBooleanValue(preference('PickTrayByPDFSize')) ?? false,
         printPageRange: printPageRange(entries('PrintPageRange')),
-        ...(declaredNumCopies && declaredNumCopies > 0 ? { numCopies: declaredNumCopies } : {}),
+        ...(Number.isSafeInteger(declaredNumCopies) && declaredNumCopies > 0 ? { numCopies: declaredNumCopies } : {}),
         enforce: pdfNameArray(entries('Enforce')) ?? [],
     };
 }

@@ -3,7 +3,15 @@
 const PDF_CHOICE_EDIT = 1 << 18;
 const PDF_CHOICE_MULTI_SELECT = 1 << 21;
 
-export function validatePdfChoiceFieldValue(field, value) {
+export function validatePdfChoiceFieldValue(field, value, selectedIndexes) {
+    if (selectedIndexes !== undefined) {
+        const values = Array.isArray(value) ? value : [value];
+        if (!Array.isArray(selectedIndexes) || value === null || selectedIndexes.length !== values.length
+            || !selectedIndexes.every((index, i) => Number.isSafeInteger(index) && index >= 0 &&
+                (i === 0 || index > selectedIndexes[i - 1]) && field.options?.[index]?.exportValue === values[i])) {
+            throw new RangeError('PDF choice indexes must be ordered and match the selected export values');
+        }
+    }
     if (value === null) {
         if (field.inheritedValue === undefined) return;
         throw new Error(`PDF choice field has an inherited value: ${field.name}`);
@@ -16,7 +24,7 @@ export function validatePdfChoiceFieldValue(field, value) {
     if (values.some((item) => typeof item !== 'string')) {
         throw new TypeError(`PDF choice field value must be a string${multiSelect ? ' or string array' : ''}: ${field.name}`);
     }
-    if (new Set(values).size !== values.length) {
+    if (selectedIndexes === undefined && new Set(values).size !== values.length) {
         throw new RangeError(`PDF multi-select choice field values must be unique: ${field.name}`);
     }
     const allowed = new Set((field.options ?? []).map(({ exportValue }) => exportValue));
@@ -26,12 +34,27 @@ export function validatePdfChoiceFieldValue(field, value) {
     }
 }
 
-export function pdfChoiceFieldSelection(field, value) {
-    if (!isPdfMultiSelectChoiceField(field)) return { value };
+export function pdfChoiceFieldSelection(field, value, selectedIndexes) {
+    const options = field.options ?? [];
+    const multi = isPdfMultiSelectChoiceField(field);
+    if (selectedIndexes !== undefined) {
+        validatePdfChoiceFieldValue(field, value, selectedIndexes);
+        return { value: multi && !Array.isArray(value) ? [value] : value, selectedIndexes };
+    }
     const requested = new Set(Array.isArray(value) ? value : [value]);
-    const ordered = (field.options ?? [])
-        .map(({ exportValue }, index) => ({ exportValue, index }))
-        .filter(({ exportValue }) => requested.has(exportValue));
+    // Preserve the current label on a value-only round trip. For a new
+    // ambiguous value choose one item, never every item with the same export.
+    const current = new Map((field.selectedIndexes ?? []).map(i => [options[i]?.exportValue, i]));
+    const ordered = [];
+    for (const [index, {exportValue}] of options.entries()) {
+        if (!requested.has(exportValue) || (current.get(exportValue) ?? index) !== index) continue;
+        ordered.push({exportValue, index});
+        requested.delete(exportValue);
+    }
+    if (!multi) {
+        const duplicate = ordered.length && options.filter(o => o.exportValue === value).length > 1;
+        return duplicate ? { value, selectedIndexes: [ordered[0].index] } : { value };
+    }
     return {
         value: ordered.map(({ exportValue }) => exportValue),
         selectedIndexes: ordered.map(({ index }) => index),

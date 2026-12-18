@@ -95,6 +95,27 @@ test('PDF-K-011/014/015/016/019/020 Agent tools recheck live references, snapsho
       evidence.scopes.push({scope,origin:value.origin,revision:value.revision,unauthorized:'rejected',revoked:'rejected'});
     }
     grant();
+    const large=await (await prepare('document_read',{id,pdf:{scope:'text',glyphDetails:true,fontDiagnostics:true}})).execute();
+    assert.ok(large.detailResource,'exercise a real paginated PDF detail');
+    const resource=large.detailResource;
+    const detail=runtime.resources.bytes(resource).toString('utf8');
+    assert.equal(JSON.parse(JSON.parse(detail).text).content.scope,'text');
+    assert.ok(!runtime.store.read().resources.some(asset=>asset.id===resource));
+    const start=await tool('file_read',{resource,maxBytes:1000});
+    assert.ok(start.page.nextCursor && start.text && detail.startsWith(start.text));
+    const resumeDetail={resource,cursor:start.page.nextCursor,maxBytes:1000};
+    const next=await prepare('file_read',resumeDetail);
+    await assert.rejects(tools.prepare('file_read',resumeDetail,{...ctx,session:{...ctx.session,id:session+'2'}}),/会话/);
+    await assert.rejects(tools.prepare('file_read',resumeDetail,{...ctx,session:{...ctx.session,workspaceId:'different'}}),/会话|工作区/);
+    revoke();
+    await assert.rejects(unpack(next),/引用|打开/);
+    await assert.rejects(tool('file_read',resumeDetail),/引用|打开/);
+    assert.throws(()=>runtime.resources.bytes(resource),/引用|打开/);
+    grant();
+    const again=await tool('file_read',resumeDetail);
+    assert.ok(again.text && detail.startsWith(start.text+again.text));
+    evidence.detail={bytes:Buffer.byteLength(detail),first:start.page.bytes,next:again.page.bytes,denied:[
+      'other-session','other-workspace','prepared-then-revoked','revoked-cursor','revoked-bytes'],persisted:false};
     const first=await read({id,pdf:{scope:'text',limit:1}});
     const resume={id,pdf:{scope:'text',limit:1,cursor:first.nextCursor}};
     assert.ok(first.nextCursor);
@@ -105,6 +126,12 @@ test('PDF-K-011/014/015/016/019/020 Agent tools recheck live references, snapsho
     await assert.rejects(tool('document_render',{id,page:1}),/引用|打开/u);
     grant();
     const current=await read({id});
+    for (const change of [{page:2},{order:'geometry'},{rect:[20,0,275,200]}]) {
+      await assert.rejects(read({...resume,pdf:{...resume.pdf,...change}}),/游标/);
+    }
+    evidence.cursorRejected=['page','order','rectangle'];
+    await assert.rejects(tool('document_read',{id,word:{scope:'paragraphs'}}),/格式|PDF|word/iu);
+    evidence.negative.push('word-selector-on-pdf');
     const bounded={scope:'text',maxBytes:5000,timeoutMs:30000};
     const small=await read({id,pdf:bounded});
     assert.equal(small.reason,'byte-limit');
@@ -163,9 +190,39 @@ test('PDF-K-011/014/015/016/019/020 Agent tools recheck live references, snapsho
     await assert.rejects(unpack(edit),/引用|打开/u);
     grant();
     assert.equal((await read({id})).snapshot,current.snapshot);
+    const prior=structuredClone(owner.history(owner.get(id)));
+    const priorView=owner.view(owner.get(id));
+    await assert.rejects(tool('document_edit',{...write,revision:write.revision+1}),/版本|修订/);
+    assert.deepEqual(owner.history(owner.get(id)),prior);
+    assert.deepEqual(owner.view(owner.get(id)),priorView);
+    evidence.staleWrite={revision:write.revision,attempt:write.revision+1,cursor:priorView.cursor,history:prior.length};
     await tool('document_edit',write);
+    await assert.rejects(tool('file_read',resumeDetail),/快照/);
+    evidence.detail.denied.push('previous-revision');
     const active=await read({id,page:1});
     assert.equal(active.items[1].text,'UPPER BLUE TIDE LOWER');
+    const [live,disk]=await Promise.all([tool('document_open',{path}),tool('document_read',{path})]);
+    assert.equal(live.value.id,id);
+    assert.equal(live.value.dirty,true);
+    assert.equal(live.value.source,'session');
+    const savedRead=JSON.parse(disk.text);
+    assert.equal(savedRead.document.source,'disk');
+    assert.equal(savedRead.content.origin.kind,'saved');
+    assert.equal(savedRead.content.items[1].text,'UPPER RED TIDE LOWER');
+    assert.notEqual(savedRead.content.documentId,id);
+    assert.notEqual(savedRead.content.snapshot,active.snapshot);
+    await assert.rejects(tool('document_edit',{...write,id:savedRead.content.documentId}),/找不到|会话|不存在|关闭/);
+    evidence.sources={live:live.value,saved:savedRead.document,version:savedRead.content.origin,
+      savedId:savedRead.content.documentId,activeText:active.items[1].text,savedText:savedRead.content.items[1].text};
+    const temporary=path+'.unavailable';
+    fs.renameSync(path,temporary);
+    try {
+      assert.ok(!existsSync(path));
+      const detached=await read({id});
+      assert.deepEqual(detached,active);
+      await assert.rejects(read({path}),/找不到|不存在|访问|ENOENT/);
+      evidence.detached={readById:detached.origin,readByPath:'rejected',snapshot:detached.snapshot};
+    } finally {fs.renameSync(temporary,path)}
     const {resolveInputReferences}=await load('growth.sessions','reference-input');
     const {versionOf}=await load('contracts','file-text');
     const sessionOwner=runtime.tree.startById('mokrew.sessions');
@@ -176,7 +233,19 @@ test('PDF-K-011/014/015/016/019/020 Agent tools recheck live references, snapsho
     const selection=await resolveRef(reference);
     assert.deepEqual(traces.slice(addressStart).map(entry=>entry.scope),['selection']);
     assert.equal(selection.references[0].excerpt,active.items[1].text);
+    const range=(start,end)=>({...reference,anchor:{...reference.anchor,text:{start,end}}});
+    const excerptStart=traces.length;
+    const excerpt=(await resolveRef(range(6,9))).references[0].excerpt;
+    assert.equal(excerpt,active.items[1].text.slice(6,9));
+    assert.equal(excerpt.length,3);
+    assert.deepEqual(traces.slice(excerptStart).map(entry=>entry.scope),['selection']);
+    await assert.rejects(resolveRef(range(6,active.items[1].text.length+1)));
+    await assert.rejects(resolveRef(range(9,6)));
+    evidence.characterSelection={start:6,end:9,excerpt,scope:'selection',invalidRanges:2};
     await assert.rejects(resolveRef({...reference,revision:reference.revision+1}),/失效/);
+    await assert.rejects(resolveRef({...reference,revision:current.origin.revision,
+      anchor:{...reference.anchor,targets:[{type:'text',address:before.astSelection}]}}),/失效/);
+    evidence.staleSelection={old:before.text,current:selection.references[0].excerpt,expired:true};
     const source=readFileSync(path);
     const alternate=join(project,'attachment.txt');
     copyFileSync(path,alternate);
@@ -272,6 +341,21 @@ test('PDF-K-011/014/015/016/019/020 Agent tools recheck live references, snapsho
     assert.deepEqual((await preview({templatePath:dest})).structure,template.structure);
     assert.equal((await read({path:dest})).items[1].text,'UPPER RED TIDE LOWER');
     await assert.rejects(create({templatePath:path}));
+    const blank=join(project,'blank.pdf');
+    const blankArgs={path:blank};
+    const blankReceipt=await tool('document_create',blankArgs);
+    const blankBytes=readFileSync(blank);
+    assert.equal(blankReceipt.value.version,versionOf(blankBytes));
+    const blankAst=await read({path:blank,pdf:{scope:'overview'}});
+    assert.equal(blankAst.origin.version,blankReceipt.value.version);
+    assert.equal(blankAst.revision,0);
+    assert.equal(blankAst.pageCount,1);
+    const beforeCollision=fs.readdirSync(project);
+    await assert.rejects(tool('document_create',blankArgs),/存在|覆盖|EEXIST/);
+    assert.deepEqual(fs.readdirSync(project),beforeCollision);
+    assert.deepEqual(readFileSync(blank),blankBytes);
+    copyFileSync(blank,join(out,'blank.pdf'));
+    evidence.blank={...blankReceipt.value,ast:blankAst,collision:'rejected without temporary file'};
     assert.deepEqual(readFileSync(path),templateSource);
     assert.deepEqual(readFileSync(dest),created);
     copyFileSync(dest,join(out,'from-template.pdf'));

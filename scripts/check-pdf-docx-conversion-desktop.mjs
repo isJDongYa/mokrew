@@ -7,7 +7,7 @@ const converted=fixture.replace(/\.pdf$/u,'.docx');
 export const pdfDocxConversionFixtures=[fixture];
 
 export async function checkPdfDocxConversionDesktop({openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,waitForForm,
-  shot,toggleMax,resize,passed,savedChecklistSamples,workspace}) {
+  shot,toggleMax,resize,passed,savedChecklistSamples,workspace},addIllustration,openTools) {
   const nativePdf='.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page';
   const ribbon='.document-ribbon:not([hidden]) ';
   const modal='.pdf-docx-conversion[open]';
@@ -18,8 +18,12 @@ export async function checkPdfDocxConversionDesktop({openOffice,activeDocument,h
   await resize(1530,950);
   await openOffice(fixture,nativePdf);
   await hit('switch the PDF to native editing','button.document-mode[aria-label="编辑"]');
-  await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
-  await hit('choose the PDF Word text conversion',ribbon+'button[aria-label="预览文字转 Word"]');
+  if (addIllustration) await addIllustration();
+  if(openTools)await openTools('预览文字转 Word');
+  else {
+    await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
+    await hit('choose the PDF Word text conversion',ribbon+'button[aria-label="预览文字转 Word"]');
+  }
   await valueOf('.form-popover input[aria-label="转换页码范围"]','1-2');
   await hit('preview text flow from both PDF pages','.form-popover button[type=submit]');
   await waitForForm();
@@ -51,7 +55,10 @@ export async function checkPdfDocxConversionDesktop({openOffice,activeDocument,h
   await valueOf('select[aria-label="文件工作区"]',workspace.id);
   await openOffice(converted,paper);
   const native=(await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.word;
-  assert.deepEqual(native.blocks.map(p=>p.text),expected);
+  const paragraphs=expected.slice();
+  if(addIllustration)paragraphs.splice(5,0,'');
+  assert.deepEqual(native.blocks.filter(p=>p.type!=='image').map(p=>p.text),paragraphs);
+  assert.equal(native.blocks.filter(p=>p.type==='image').length,addIllustration?1:0);
   assert.deepEqual(native.outline.map(p=>[p.level,p.text]),[[0,expected[0]],[1,expected[2]]]);
   const reopened=await rendered(paper);
   assert.deepEqual(reopened.positions,convertedPage.positions);

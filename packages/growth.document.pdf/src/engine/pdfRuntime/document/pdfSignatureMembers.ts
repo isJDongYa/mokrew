@@ -1,0 +1,36 @@
+import { isPdfName, isPdfRef } from '../syntax/pdfValues.js';
+
+const timestampIgnored = new Set([
+  'Name', 'M', 'Location', 'Reason', 'ContactInfo', 'Prop_AuthTime', 'Prop_AuthType', 'Changes', 'Reference',
+]);
+const certIgnored = new Set(['adbe.pkcs7.detached', 'adbe.pkcs7.sha1', 'ETSI.CAdES.detached', 'ETSI.RFC3161']);
+const name = (v: unknown) => isPdfName(v) ? (v as {value: string}).value : undefined;
+
+export function isPdfDocumentTimestamp(entries: Record<string, unknown>) {
+  return name(entries.Type) === 'DocTimeStamp' || name(entries.SubFilter) === 'ETSI.RFC3161';
+}
+
+// A timestamp token supplies its own identity. Preserve ignored entries in
+// the lossless AST, without treating them as assertions by a document signer.
+export function pdfSignatureMember(entries: Record<string, unknown>, key: string) {
+  const subFilter = name(entries.SubFilter);
+  const timestamp = isPdfDocumentTimestamp(entries);
+  return {
+    direct: entries.ByteRange != null,
+    required: key === 'Cert' && subFilter === 'adbe.x509.rsa_sha1' && !timestamp,
+    ignored: key === 'R' || timestamp && timestampIgnored.has(key) ||
+      key === 'Cert' && (timestamp || certIgnored.has(subFilter ?? '')),
+  };
+}
+
+export function validPdfSignatureMember(entries: Record<string, unknown>, key: string, value: unknown) {
+  if (key === 'ByteRange') return Array.isArray(value) && value.length >= 2 && value.length % 2 === 0 &&
+    value.every(component => Number.isSafeInteger(component) && component >= 0);
+  if (key === 'V' && isPdfDocumentTimestamp(entries)) return value === 0;
+  if (key === 'Prop_AuthTime') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return true;
+}
+
+export function hasIndirectPdfSignatureMember(entries: Record<string, unknown>) {
+  return entries.ByteRange != null && Object.values(entries).some(value => isPdfRef(value));
+}

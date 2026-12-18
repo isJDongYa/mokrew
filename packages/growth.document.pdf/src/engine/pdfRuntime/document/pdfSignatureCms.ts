@@ -38,7 +38,14 @@ type CertificateDetails = {
   validFrom: string;
   validUntil: string;
 };
-type Report = { integrity: PdfCmsStatus; trust?: PdfCertificateTrust; digest?: string; certificate?: CertificateDetails; timestamp?: PdfTimestampReport };
+export type PdfCadesAttributes = {
+  binding: 'missing' | 'invalid' | 'matched';
+  signedTime: boolean;
+  policy: boolean;
+  commitment: boolean;
+  duplicate: boolean;
+};
+type Report = { integrity: PdfCmsStatus; cadesAttributes?: PdfCadesAttributes; trust?: PdfCertificateTrust; digest?: string; certificate?: CertificateDetails; timestamp?: PdfTimestampReport };
 
 export function pdfSignatureScheme(subFilter: string | undefined): 'cms-detached' | 'cades' | 'legacy' | 'timestamp' | 'unknown' {
   if (subFilter === 'adbe.pkcs7.detached') return 'cms-detached';
@@ -241,14 +248,24 @@ export async function verifyPdfSignatureCms(
     if (!result.signerCertificate) return { integrity: 'unverifiable', digest };
     const signerDer = Buffer.from(result.signerCertificate.toSchema().toBER(false));
     const bindings = attributes?.filter(attribute => signerCertificates.includes(attribute.type)) ?? [];
-    if ((scheme === 'cades' && !bindings.length) || new Set(bindings.map(attribute => attribute.type)).size !== bindings.length
-      || bindings.some(binding => !certificateBinding(binding, signerDer))) return { integrity: 'invalid', digest };
+    const invalidBinding = new Set(bindings.map(attribute => attribute.type)).size !== bindings.length
+      || bindings.some(binding => !certificateBinding(binding, signerDer));
+    const count = (oid:string) => attributes?.filter(attr => attr.type === oid).length ?? 0;
+    const policy = '1.2.840.113549.1.9.16.2.15';
+    const commitment = '1.2.840.113549.1.9.16.2.16';
+    const cadesAttributes: PdfCadesAttributes | undefined = scheme === 'cades' ? {
+      binding: !bindings.length ? 'missing' : invalidBinding ? 'invalid' : 'matched',
+      signedTime: count('1.2.840.113549.1.9.5') > 0, policy: count(policy) > 0, commitment: count(commitment) > 0,
+      duplicate: [policy, commitment, '1.2.840.113549.1.9.16.2.54'].some(oid => count(oid) > 1),
+    } : undefined;
+    if (invalidBinding || cadesAttributes?.binding === 'missing')
+      return { integrity: 'invalid', digest, ...(cadesAttributes && {cadesAttributes}) };
     const certificate = trustDetails(new X509Certificate(signerDer));
     if (signers) signers.signature = { signer: result.signerCertificate,
       candidates: (signed.certificates ?? []).filter((item): item is Certificate => item instanceof Certificate) };
     const timestamp = await signatureTimestamp(signer, trustAnchors, signers);
     return { integrity: 'valid', digest, certificate, trust: await verifyTrust(signed.certificates ?? [], result.signerCertificate, certificate, trustAnchors),
-      ...(timestamp ? { timestamp } : {}) };
+      ...(cadesAttributes && { cadesAttributes }), ...(timestamp ? { timestamp } : {}) };
   } catch (error) {
     if (error instanceof SignedDataVerifyError && (error.code === 2 || error.code === 3))
       return { integrity: 'unverifiable' };

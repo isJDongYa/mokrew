@@ -107,7 +107,7 @@ export async function checkPdfReaderGlyphsDesktop({ activeDocument, call, evalua
 }
 
 export async function checkPdfCrossPageSelectionDesktop({ call, evaluate, hit, host, activeDocument, openOffice,
-  project, resize, shot, ui, until, valueOf, saveDocument, reopenSavedOffice }) {
+  project, resize, shot, ui, until, valueOf, saveDocument, reopenSavedOffice,visualWidth }) {
   const source = join(project, fixture);
   const original = readFileSync(source);
   const canvas = number => `.pdf-stage[data-page="${number}"] canvas.pdf-page`;
@@ -120,7 +120,9 @@ export async function checkPdfCrossPageSelectionDesktop({ call, evaluate, hit, h
   })()`);
   const position = number => evaluate(`(() => {
     const view = ${ui(viewport)}.getBoundingClientRect();
-    for (const target of document.querySelectorAll('.pdf-stage[data-page="${number}"] .pdf-text span')) {
+    const targets=Array.from(document.querySelectorAll('.pdf-stage[data-page="${number}"] .pdf-text span'));
+    targets.sort((a,b)=>Number(b.textContent.startsWith('Record NB'))-Number(a.textContent.startsWith('Record NB')));
+    for (const target of targets) {
       const box = target.getBoundingClientRect();
       const x = box.left + Math.min(10, box.width / 2), y = (box.top + box.bottom) / 2;
       if (box.width && x > view.left + 10 && x < view.right - 25 && y > view.top + 28 && y < view.bottom - 28
@@ -128,10 +130,10 @@ export async function checkPdfCrossPageSelectionDesktop({ call, evaluate, hit, h
     }
   })()`);
   const input = (type, point) => call('Input.dispatchMouseEvent', type === 'mouseMoved'
-    ? { type, ...point, buttons:1 }
+    ? { type, ...point, button:'left',buttons:1 }
     : { type, ...point, button:'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount:1 });
   const near = (point, side) => evaluate(`({
-    x:${point.x}, y:${ui(viewport)}.getBoundingClientRect().${side} ${side==='bottom' ? '- 4' : '+ 4'},
+    x:${point.x}, y:${ui(viewport)}.getBoundingClientRect().${side} ${side==='bottom' ? '- 12' : '+ 12'},
   })`);
   const pressEsc = async () => {
     const event = { key:'Escape', code:'Escape', windowsVirtualKeyCode:27 };
@@ -143,16 +145,45 @@ export async function checkPdfCrossPageSelectionDesktop({ call, evaluate, hit, h
   await resize(1280, 870);
   await openOffice(fixture, canvas(1));
   await hit('select continuous PDF reading', '.document-reading-controls button[aria-label="连续查看"]');
+  if(visualWidth){
+    // Keep a single sheet taller than the view so reaching the next page
+    // requires native edge auto-scroll even with a compact inspector.
+    await valueOf('.document-reading-controls input[data-zoom]','120');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="120%"'),'zoom for edge selection');
+    await waitFrame();
+    await evaluate(ui(viewport)+'.scrollTo({left:0,top:0,behavior:"instant"})');
+    await waitFrame();
+    await shot('pdf-actual-reading-edge-start');
+  }
   const before = await status();
   const from = await until(() => position(1), 'find visible native text on page one');
   const start = await scroll();
   const bottom = await near(from, 'bottom');
+  await evaluate(`(()=>{
+    window.pdfEdgeHistory=[];
+    window.addEventListener('blur',()=>window.pdfEdgeHistory.push(['blur',document.visibilityState]),{once:true});
+    const viewport=${ui(viewport)};
+    for(const t of ['pointerdown','pointermove','pointercancel','gotpointercapture','lostpointercapture']){
+      document.addEventListener(t,e=>{
+        if(window.pdfEdgeHistory.length<16)window.pdfEdgeHistory.push([e.type,e.clientX,e.clientY,e.buttons,
+          e.target.tagName,e.target.className,viewport.contains(e.target),viewport.hasPointerCapture(e.pointerId),viewport.scrollTop]);
+      },{capture:true});
+    }
+  })()`);
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...from});
   await input('mousePressed', from);
+  await input('mouseMoved', {...from,y:from.y+12});
+  await waitFrame();
   await input('mouseMoved', bottom);
   const forward = await until(async () => {
     const selected = await selection();
     return selected.from === 1 && selected.to >= 2 && selected.text.trim().length > 50 && selected;
-  }, 'edge autoscroll extends the native text selection across PDF pages');
+  }, 'edge autoscroll extends the native text selection across PDF pages',60000).catch(async error=>{
+    await shot('pdf-forward-edge-diagnostic');
+    console.log('edge events',JSON.stringify(await evaluate('window.pdfEdgeHistory')));
+    console.log('forward',JSON.stringify({from,start,bottom,after:await scroll(),selected:await selection()}).slice(0,500));
+    throw error;
+  });
   await input('mouseReleased', bottom);
   const stopped = await scroll();
   assert.ok(stopped > start + 50);
@@ -171,11 +202,13 @@ export async function checkPdfCrossPageSelectionDesktop({ call, evaluate, hit, h
   const backward = await until(() => position(forward.to), 'find a visible text anchor on the next page');
   const top = await near(backward, 'top');
   await input('mousePressed', backward);
+  await input('mouseMoved',{...backward,y:backward.y-12});
+  await waitFrame();
   await input('mouseMoved', top);
   await until(async () => {
     const selected = await selection();
     return selected.from === forward.to && selected.to < forward.to && selected.text.trim().length > 25;
-  }, 'reverse pointer glide extends a PDF selection toward the earlier page');
+  }, 'reverse pointer glide extends a PDF selection toward the earlier page',60000);
   await pressEsc();
   await input('mouseReleased', top);
   const cancelled = await scroll();

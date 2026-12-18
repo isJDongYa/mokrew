@@ -9,6 +9,7 @@ import { decodePdfJpxData } from '../codec/pdfJpx.js';
 import { decodePdfLzw } from './pdfLzwFilter.js';
 import { applyPdfPredictor } from './pdfPredictors.js';
 import { isPdfDict, isPdfName, isPdfStream, } from '../syntax/pdfValues.js';
+import { pdfCryptParameterName } from '../syntax/pdfCryptParameters.js';
 import { PDF_STREAM_DECODE_LIMITS, pdfStreamOutputLimit } from './pdfStreamLimits.js';
 export { PDF_STREAM_DECODE_LIMITS };
 function numericFilterValue(value) {
@@ -68,9 +69,12 @@ function ccittFaxKValue(params) {
 function isCcittFaxDecodeSupported(params) {
     return Number.isFinite(ccittFaxKValue(params));
 }
-function isIdentityCryptFilter(params) {
-    const name = params?.entries.Name;
-    return isPdfName(name) && name.value === 'Identity';
+function isIdentityCryptFilter(dict,index) {
+    const raw=dict.entries.DecodeParms ?? dict.entries.DP;
+    const params=Array.isArray(raw)?raw[index]:raw;
+    if (index!==0) return false;
+    try { return pdfCryptParameterName(params)==='Identity'; }
+    catch { return false; }
 }
 function jbig2Globals(params) {
     const globals = params?.entries.JBIG2Globals;
@@ -87,13 +91,21 @@ export function getUnsupportedPdfStreamFilters(dict) {
         if (canonicalFilter === 'CCITTFaxDecode' && !isCcittFaxDecodeSupported(decodeParams[index])) {
             return [canonicalFilter];
         }
-        if (canonicalFilter === 'Crypt' && !isIdentityCryptFilter(decodeParams[index])) {
+        if (canonicalFilter === 'Crypt' && !isIdentityCryptFilter(dict,index)) {
             return [canonicalFilter];
         }
         return [];
     });
 }
 export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
+    const rawFilters = dict.entries.Filter;
+    const list=Array.isArray(rawFilters) ? rawFilters : rawFilters==null ? [] : [rawFilters];
+    const invalid=list.findIndex(item=>!isPdfName(item));
+    // Never compact the list ahead of DecodeParms. That changes the decoder
+    // receiving each parameter dictionary after a malformed name.
+    if (invalid!==-1) throw Object.assign(new TypeError('Invalid PDF filter at index '+invalid),
+        {code:'pdf-filter.invalid-name',filterIndex:invalid});
+    const diagnostics=[];
     const filters = getPdfStreamFilters(dict);
     const decodeParams = getPdfStreamDecodeParams(dict);
     const limits = pdfStreamDecodeLimits(options.limits);
@@ -108,6 +120,11 @@ export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
     for (const [index, filter] of filters.entries()) {
         const canonicalFilter = canonicalPdfStreamFilterName(filter);
         const params = decodeParams[index];
+        const report=(reason,offset)=>{
+            const diagnostic={code:'pdf-filter.'+reason,filter:canonicalFilter,filterIndex:index,offset};
+            if (options.strict) throw Object.assign(new Error('Invalid '+canonicalFilter+' at byte '+offset+' ('+reason+')'),diagnostic);
+            diagnostics.push(diagnostic);
+        };
         if (canonicalFilter === 'FlateDecode') {
             decoded = applyPdfPredictor(decodePdfCompressed(decoded, outputLimit, 'Flate', inflateSync), params);
         }
@@ -117,16 +134,18 @@ export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
             }), params);
         }
         else if (canonicalFilter === 'ASCIIHexDecode') {
-            decoded = decodePdfAsciiHex(decoded);
+            decoded = decodePdfAsciiHex(decoded, report);
         }
         else if (canonicalFilter === 'ASCII85Decode') {
-            decoded = decodePdfAscii85(decoded, outputLimit.maximum);
+            decoded = decodePdfAscii85(decoded, outputLimit.maximum, report);
         }
         else if (canonicalFilter === 'RunLengthDecode') {
-            decoded = decodePdfRunLength(decoded, outputLimit.maximum);
+            decoded = decodePdfRunLength(decoded, outputLimit.maximum, report);
         }
         else if (canonicalFilter === 'LZWDecode') {
-            decoded = applyPdfPredictor(decodePdfLzw(decoded, numericFilterValue(params?.entries.EarlyChange) ?? 1, outputLimit.maximum), params);
+            const early=params?.entries.EarlyChange ?? 1;
+            if (early!==0 && early!==1) report('early-change',0);
+            decoded = applyPdfPredictor(decodePdfLzw(decoded, early, outputLimit.maximum), params);
         }
         else if (canonicalFilter === 'DCTDecode') {
             decoded = decodePdfDctData(decoded, outputLimit.maximum, numericFilterValue(params?.entries.ColorTransform));
@@ -149,14 +168,14 @@ export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
                 kind: 'dict', entries: { Height: dict.entries.Height, DecodeParms: params },
             }, outputLimit.maximum);
         }
-        else if (canonicalFilter !== 'Crypt' || !isIdentityCryptFilter(params)) {
+        else if (canonicalFilter !== 'Crypt' || !isIdentityCryptFilter(dict,index)) {
             unsupportedFilters.push(canonicalFilter);
             break;
         }
         assertPdfStreamOutputBudget(decoded.length, outputLimit, limits);
         appliedFilters.push(canonicalFilter);
     }
-    return { data: decoded, appliedFilters, unsupportedFilters };
+    return { data: decoded, appliedFilters, unsupportedFilters, ...(diagnostics.length ? {diagnostics} : {}) };
 }
 
 function pdfStreamDecodeLimits(value = {}) {

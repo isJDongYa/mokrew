@@ -11,6 +11,7 @@ import { extractPdfPageLabels } from './pdfPageLabelStructure.js';
 import { readPdfPageDecorations } from '../editing/pdfPageDecorations.js';
 import { measurePdfPagePath, readPdfPageMeasurements } from './pdfAnnotationMeasurement.js';
 import { readPdfSemanticAst,selectPdfPages } from './pdfSemanticAst.js';
+import { pdfTableBoundaryReview } from './pdfTableBoundaryReview.js';
 import type { PdfObjectHitContext } from '../geometry/pdfObjectPoint.js';
 import type { AttachmentBinding } from './pdfAttachmentResources.js';
 import { record } from '@mokrew/contracts/schema';
@@ -401,6 +402,12 @@ function query(ast: PdfAst, value: unknown, options: Options) {
   }
   if (scope !== 'content-stream' && scope !== 'object') {
     const result=readPdfSemanticAst(ast,request,options);
+    if(request.tableBoundaries===true){
+      if(scope!=='tables'||request.tableId!==undefined||request.tableColumn!==undefined||request.tableRow!==undefined||
+         request.rect!==undefined||request.nodeId!==undefined||request.pages!==undefined)
+        throw new Error('推断边界只允许读取单页完整表格。');
+      return {...identity,scope,...result,boundaries:pdfTableBoundaryReview(ast,request.page,options)};
+    }
     if (scope==='diagnostics' && 'items' in result) return {...identity,scope,...result,
       items:publicPdfDiagnostics(ast,result.items as typeof ast.diagnostics,options.signal)};
     return {...identity,scope,...result};

@@ -243,8 +243,22 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     const width=fallback?.width ?? (embedded.advance*fontSize/1000+embedded.encoded.length/2*charSpacing)*horizontalScale/100;
     const available=parts[1]!.advance;
     const fits=width<=available+.01 || extendLine===true;
-    if (inspect==='replacement') return {objects:[],replacement:{width,available,fits,fontSize,
-      ...(fallback?{family:embedded.family,ranges:fallback.pieces.map(({codes,...piece})=>piece)}:{})}};
+    if (inspect==='replacement') {
+      // A glyph supplied by the replacement font says nothing about the ability
+      // to recover the same text through the original PDF character map.
+      let originalCanEncode=false;
+      if (!group) {
+        try {
+          const encoded=encodePdfTextForFont(text,run.font);
+          originalCanEncode=decodeAndMeasurePdfText(encoded,run.font,textState).text===text;
+        } catch (error) {
+          const code=(error as {code?:string})?.code;
+          if (code!=='PDF_FONT_UNENCODABLE' && code!=='PDF_FONT_MISSING_GLYPH') throw error;
+        }
+      }
+      return {objects:[],replacement:{width,available,fits,fontSize,originalCanEncode,replacementCanRender:true,
+        ...(fallback?{family:embedded.family,ranges:fallback.pieces.map(({codes,...piece})=>piece)}:{})}};
+    }
     if ((missingOnly || command.replacement!.fitOriginal) && !fits) throw new RangeError('替代字形超出了所选原生文字的宽度。请缩短替换文字或扩大选区。');
     selected=embedded.encoded;
     objects.push(...embedded.objects);

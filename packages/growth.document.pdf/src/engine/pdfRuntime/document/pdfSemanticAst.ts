@@ -38,7 +38,7 @@ function layerIdentity(type:string,record:unknown) {
   const item=record as Request;
   const source=(item.astSelection ?? item.source ?? item.contentSource ?? item.editTarget ?? {}) as Request;
   const origin=item.contentSource as Request|undefined;
-  return JSON.stringify([type,source.nodeId,origin?.streamReference,source.operatorIndex,source.textOperandIndex,
+  return JSON.stringify([type,source.nodeId,origin?.streamReference,(origin?.formPath as {calls?:Request[]}|undefined)?.calls?.map(edge=>edge.nodeId),source.operatorIndex,source.textOperandIndex,
     item.occurrenceId,item.transform,item.matrix,item.x,item.y,item.text,item.resourceId]);
 }
 
@@ -286,7 +286,7 @@ function anchor(run:Run, start=0,end=run.text.length) {
     ...(run.groupingConflict ? {groupingConflict:run.groupingConflict}:{}),
     ...(run.readingRegion ? {region:run.readingRegion}:{}),
     ...(run.nativeSources ? {nativeSources:run.nativeSources} : {}),
-    ...(run.editTarget ? {editTarget:run.editTarget} : {readOnly:true})};
+    ...(run.editTarget ? {editTarget:run.editTarget} : {readOnly:true,...(run.nativeEditRestriction?{reason:run.nativeEditRestriction}:{})})};
 }
 
 // Keep the exact UTF-16 match distinct from the smallest reference that can

@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {environmentBonds} from './pdf-core-raster.mjs';
 import {setup,save,sha,sample,out,parse,read} from './pdf-core-runtime.mjs';
 
-const split='split-glyphs.pdf',compact='compact-table.pdf';
+function original(alias,fixture,expected){
+  const name=existsSync(join(process.argv[2],alias))?alias:fixture;
+  assert.equal(sha(sample(name)),expected,name);
+  return name;
+}
+const split=original('split-glyphs.pdf','pdf-returned-split-glyphs-20261218-905db4c74954.pdf',
+  '905db4c74954c07aeb72ffa33850e224264e42e00693c66e1c61cd5800bc2207');
+const compact=original('compact-table.pdf','pdf-returned-narrow-cell-20261217-b914.pdf',
+  'ab3233707d609eaabefe7a6325c535d028dbfb48885017339ccca1ae9e54006a');
 const options={page:1,order:'drawing'};
 const measurements=entries=>entries.map(({text,x,y,width,height})=>[text,...[x,y,width,height].map(v=>Number(v.toFixed(4)))]);
 const replace=(target,text,flow='preserve-position')=>({operation:'replaceText',pageNumber:1,target,text,flow});

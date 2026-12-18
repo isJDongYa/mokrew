@@ -385,6 +385,11 @@ function choose(candidates,value,document) {
       kinds=kinds.filter(candidate=>candidate.name.endsWith('StructArray')===structureTarget);
     }
   }
+  if (isPdfDict(value) && kinds.length===2 && kinds.every(item=>['Bead','BeadFirst'].includes(item.name))) {
+    const thread=document.resolve(value.entries.T);
+    const first=isPdfDict(thread) && document.resolve(thread.entries.F)===value;
+    return kinds.find(item=>item.name===(first?'BeadFirst':'Bead'));
+  }
   if (kinds.some(candidate=>candidate.name==='CryptFilterMap') && kinds.some(candidate=>candidate.name==='CryptFilterPublicKeyMap')) {
     return kinds.find(candidate=>candidate.name===(document.security.publicKeyHandler ? 'CryptFilterPublicKeyMap' : 'CryptFilterMap'));
   }
@@ -433,7 +438,9 @@ function choose(candidates,value,document) {
   if (first && (first.discriminator>next.discriminator || first.missing<next.missing || first.keys>next.keys && first.keys>=2)) return first.candidate;
 }
 
+let verifyingSave=false;
 function record(witnesses,key,evidence) {
+  if (verifyingSave) return;
   const existing=witnesses.get(key);
   if (existing) existing.count++;
   else witnesses.set(key,{...evidence,count:1});
@@ -748,7 +755,7 @@ function pageStructureParent(document,page,getParentTree,getLogicalStructure) {
   return {required:false,dangling:{key,registeredSlots,physicalMarkedContent:0}};
 }
 
-function audit(document,sample,sourceDocument=document) {
+function audit(document,sample,sourceDocument=document,observe) {
   const versionText=effectivePdfVersion(document);
   const version=/^(?:1\.[0-7]|2\.0)$/u.test(versionText) ? Number(versionText) : undefined;
   sample.version=version;
@@ -899,7 +906,7 @@ function audit(document,sample,sourceDocument=document) {
       const childPath=Array.isArray(value) ? `${path}[${key}]` : `${path}/${key}`;
       const resolved=document.resolve(child);
       const knownUnencrypted=value===encryptionDictionary || value===trailerId || value===verifiedAuthCode && key==='MAC';
-      const context={...evaluation,frame,value:resolved,entryKey:key,wildcardEntry:row.key==='*',knownUnencrypted,decodeText:decodePdfTextString,
+      const context={...evaluation,frame,value:resolved,entryKey:key,repeatKey:repeated===row ? row.key : undefined,wildcardEntry:row.key==='*',knownUnencrypted,decodeText:decodePdfTextString,
         isHexString:()=>hexStringAt(document,frame,key,child)};
       if (chosen.name==='PageObject' && key==='StructParents') context.danglingPageStructureParent=structureParent(frame).dangling;
       const quartzUse=chosen.name==='GraphicsStateParameter' && ['AAPL:ST','AAPL:AA'].includes(key)
@@ -938,6 +945,11 @@ function audit(document,sample,sourceDocument=document) {
           const schema=prefix==='ISO_' ? 'ISO_DevExtensions' : prefix==='GTSm' ? 'GTSm_DevExtensions' : 'DevExtensions';
           return linked.filter(candidate=>candidate.name===schema);
         }
+        if (chosen.name==='ArrayOfDevExtensions' && parent?.definition?.name==='IndependentContainer' && parent.entries.XXPrefix) {
+          const prefix=literal(parent.entries.XXPrefix);
+          const schema=prefix==='ISO_'?'ISO_DevExtensions':prefix==='GTSm'?'GTSm_DevExtensions':'DevExtensions';
+          return linked.filter(candidate=>candidate.name===schema);
+        }
         return linked;
       }
       const {result,checks}=fieldResult(row,child,resolved,context,(index,kind,rule)=>{
@@ -958,6 +970,23 @@ function audit(document,sample,sourceDocument=document) {
       const owner=containingRef(frame);
       const at={...evidence(childPath,child),...(owner ? {container:owner} : {}),version,
         ...(context.danglingPageStructureParent ? {dangling:context.danglingPageStructureParent} : {})};
+      if (observe && result==='basic-checks-pass') observe({
+        schema:chosen.name,row,at,key,child,resolved,context,checks,
+        choices:()=>chosenTypes(row,resolved).map(({index,kind,branch})=>{
+          const linked=linkedDefinitions(index);
+          const tree=(kind==='name-tree'?collectPdfNameTree(document,child,true)
+            :kind==='number-tree'?collectPdfNumberTree(document,child):undefined);
+          const leaves=tree?.entries.map(e=>({
+            key:e.name??e.key,source:e.sourceNodeRef,ref:refText(e.value),type:choose(linked,document.resolve(e.value),document)?.name,
+          }));
+          const match=tree ? !tree.diagnostics?.length && leaves.length && leaves.every(e=>e.type)
+            ? [...new Set(leaves.map(e=>e.type))].sort().join('|'):undefined
+            : linked.length ? choose(linked,resolved,document)?.name : undefined;
+          return {kind,index,branch,...(tree?{leaves}:{}),reference:requiresReference(branchRule(row.indirect,index),context),
+            values:allowedLiterals(branchRule(row.values,index)),link:branchRule(row.link,index),
+            linked:linked.map(item=>item.name),match};
+        }),
+      });
       record(row.witnesses,JSON.stringify([result,sample.path,childPath,at.object]),{result,...at});
       for (const item of checks) {
         if (item.column==='type' && !item.expression.includes('fn:') || !item.expression) continue;
@@ -979,6 +1008,23 @@ function audit(document,sample,sourceDocument=document) {
     }
   }
   walk(document.trailer,[definitions.get('FileTrailer')],'trailer');
+  // Only a locally supplied manifest can designate independent test
+  // containers. An untrusted file cannot assign itself a type.
+  const typed=containers?.[sample.sha256];
+  if (typed) {
+    const records=document.catalog.entries.XXContainers;
+    if (!Array.isArray(records) || records.length!==typed.cases.length || Number(typed.version)!==version)
+      throw new Error('Container inventory mismatch');
+    records.forEach((raw,index)=>{
+      const value=document.resolve(raw);
+      const key=typed.cases[index];
+      if (!isPdfRef(raw) || !isPdfDict(value) || literal(value.entries.XXSchema)!==key || !definitions.has(key))
+        throw new Error('Invalid container '+key);
+      const frame={raw,value,entries:value.entries,definition:{name:'IndependentContainer'}};
+      const filters=key==='ArrayOfDecodeParams' && Array.isArray(value.entries.Filter)?value.entries.Filter.map(literal):[];
+      walk(value.entries.XXValue,[definitions.get(key)],'trailer/Root/XXContainers['+index+']/XXValue',0,filters,frame);
+    });
+  }
   if (sourceDocument!==document) {
     // Opening an authenticated document consumes the Crypt filter. Check its authored parameters on the same reached stream.
     for (const [key,{value}] of sourceDocument.objects) {
@@ -1015,6 +1061,16 @@ function* pdfFiles(path) {
   } else if (/\.pdf$/iu.test(path)) yield path;
 }
 
+const trialPath=process.env.MOKREW_PDF_FIELD_TRIALS;
+const containers=trialPath && process.env.MOKREW_PDF_CONTAINERS ?
+  JSON.parse(readFileSync(process.env.MOKREW_PDF_CONTAINERS,'utf8')) : undefined;
+if (trialPath && !requireAst) throw new Error('PDF field trials require the native document AST');
+const trials=trialPath && await (await import('./pdf-standard-field-trials.mjs'))
+  .fieldTrials({load,report,trialPath,verify:(ast,sample,observe)=>{
+    verifyingSave=true;
+    try { audit(ast.model,{...sample},ast.model,observe); }
+    finally { verifyingSave=false; }
+  }});
 for (const input of inputs) for (const file of pdfFiles(input)) {
   const path=statSync(input).isDirectory() ? join(basename(input),relative(input,file)) : basename(input);
   const bytes=readFileSync(file);
@@ -1047,13 +1103,20 @@ for (const input of inputs) for (const file of pdfFiles(input)) {
       sample.authenticated=true;
       sourceDocument=parsePdfDocumentModel(bytes);
     }
-    audit(document,sample,sourceDocument);
+    const trial=trials && trials.open(ast,sample,bytes);
+    audit(document,sample,sourceDocument,trial?.observe);
     sample.parsed=true;
+    trial?.exercise();
   }
-  catch (error) { sample.parsed=false; sample.failure=error instanceof Error ? error.message : String(error) }
+  catch (error) {
+    if (sample.parsed) throw error;
+    sample.parsed=false;
+    sample.failure=error instanceof Error ? error.message : String(error);
+  }
   samples.push(sample);
 }
 
+if (trials) trials.finish();
 const tables=[...definitions.values()];
 const rows=tables.flatMap(table=>table.rows.map(row=>({schema:table.name,...row,witnesses:[...row.witnesses.values()],
   ruleResults:[...row.ruleResults.values()]})));

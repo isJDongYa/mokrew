@@ -189,9 +189,13 @@ export function createPdfIncrementalUpdate(document, mutation, protection?: Retu
     if (!protection) {
         const root = document.trailer.entries.Root;
         const replacement = mutation.objects.find(({ref})=>ref.objectNumber===root?.objectNumber && ref.generationNumber===root?.generationNumber);
-        if (effectivePdfVersion(currentModel)==='2.0' || requiresPdf2Identifier(replacement?.value)) {
-            const originals = document.resolve(previousId);
-            ids = fileIdentifiers(chunks,Array.isArray(originals) ? originals[0] : undefined);
+        // Older PDFs may omit the ID pair. Once present, the second
+        // identifier names this revision, independently of the PDF version.
+        const originals = document.resolve(previousId);
+        const permanent=Array.isArray(originals)?document.resolve(originals[0]):undefined;
+        if (typeof permanent==='string' && permanent.length || effectivePdfVersion(currentModel)==='2.0' ||
+            requiresPdf2Identifier(replacement?.value)) {
+            ids = fileIdentifiers(chunks,permanent);
         }
     }
     const trailerEntries = {

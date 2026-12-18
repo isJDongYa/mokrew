@@ -9,8 +9,10 @@ const barrier=Symbol.for('mokrew.pdf.test.projectionReady');
 const hooks=registerHooks({load(url,context,next){
   const actual=next(url,context);
   if(!url.endsWith('/growth.documents/dist/documents.js') || actual.format!=='module')return actual;
-  const source=Buffer.from(actual.source).toString(),marker='const content = await provider.project(id, request, signal);';
-  assert.ok(source.includes(marker+'\n        verify(this.get(id));'));
+  const source=Buffer.from(actual.source).toString();
+  const projections=source.match(/const content = await provider\.project\(id, [^\n]+, signal\);(?=\s+verify\(this\.get\(id\)\);)/gu);
+  assert.equal(projections?.length,1);
+  const [marker]=projections;
   return {...actual,source:source.replace(marker,marker+'if(request.view==="ocr-write-preview")await globalThis[Symbol.for("mokrew.pdf.test.projectionReady")]?.(id,content);')};
 }});
 after(()=>{hooks.deregister();delete globalThis[barrier]});

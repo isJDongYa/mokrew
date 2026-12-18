@@ -1,0 +1,19 @@
+import { isPdfDict, isPdfName, isPdfRef } from './pdfValues.js';
+
+// Missing DecodeParms and an omitted /Name both select Identity. A malformed
+// explicit choice must never silently turn encrypted content into plain bytes.
+export function pdfCryptParameterName(parameters: unknown, resolve: (v: unknown)=>any = v=>v): string {
+    if (parameters==null) return 'Identity';
+    const source=resolve(parameters);
+    if (!isPdfDict(source)) throw new Error('Invalid PDF Crypt filter parameters');
+    const field=(key:string)=>{
+        const raw=source.entries[key];
+        const value=raw==null ? undefined : resolve(raw);
+        if (isPdfRef(raw) && value==null || value!=null && !isPdfName(value))
+            throw new Error('Invalid PDF Crypt filter /'+key);
+        return value?.value;
+    };
+    const type=field('Type');
+    if (type!==undefined && type!=='CryptFilterDecodeParms') throw new Error('Invalid PDF Crypt filter /Type');
+    return field('Name') ?? 'Identity';
+}

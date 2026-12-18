@@ -153,8 +153,19 @@ export function pdfPngDensity(png:Buffer,dpi:number) {
   return Buffer.concat(parts);
 }
 
+// Only for freshly encoded pages. Never alter embedded image streams.
+export function pdfJpegDensity(jpeg:Buffer,dpi:number) {
+  if(jpeg.length<20||jpeg.readUInt16BE(0)!==0xffd8)throw new Error('JPEG 编码失败。');
+  const jfif=jpeg.readUInt16BE(2)===0xffe0&&jpeg.readUInt16BE(4)>=16&&jpeg.toString('latin1',6,11)==='JFIF\0';
+  const output=jfif?jpeg:Buffer.concat([jpeg.subarray(0,2),Buffer.from('ffe000104a46494600010101000000000000','hex'),jpeg.subarray(2)]);
+  output[13]=1;
+  output.writeUInt16BE(dpi,14);
+  output.writeUInt16BE(dpi,16);
+  return output;
+}
+
 export async function exportScanImages(source:ScanSource, request:Record<string,unknown>, raster:PageRaster,signal:AbortSignal,
-  render?:(page:number)=>Promise<Uint8Array>) {
+  render?:(page:number)=>Promise<ImageFile & {width:number;height:number}>) {
   const pages=request.pageNumbers;
   if (!Array.isArray(pages)||!pages.length||pages.length>200||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>source.document.pages.length)) {
     throw new RangeError('Select valid pages to export PDF images');
@@ -164,7 +175,10 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
   const name=safeName(String(source.filePath).split(/[\\/]/u).at(-1)?.replace(/\.pdf$/iu,'') ?? 'PDF');
   const files:Record<string,Uint8Array>=Object.create(null);
   let total=0,index=0, fileType='';
-  for (const page of [...new Set(pages)].sort((a,b)=>a-b)) {
+  const selected=[...new Set(pages)];
+  if(!render||request.imageFormat===undefined)selected.sort((a,b)=>a-b);
+  let dimensions:{width:number;height:number}|undefined;
+  for (const page of selected) {
     signal.throwIfAborted();
     let values:ImageFile[];
     if(request.mode==='original') {
@@ -185,10 +199,13 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
         values.push({mimeType:image.mimeType,bytes:image.buffer});
       }
     } else if (request.mode==='page') {
-      const bytes = render ? await render(page) : await renderScanPage(source,page,raster,signal);
-      total += bytes.byteLength;
+      if(render){
+        const pageImage=await render(page);
+        if(selected.length===1)dimensions={width:pageImage.width,height:pageImage.height};
+        values=[pageImage];
+      }else values=[{mimeType:'image/png',bytes:await renderScanPage(source,page,raster,signal)}];
+      total += values[0]!.bytes.byteLength;
       if (total > 96 * 1024 * 1024) throw new RangeError('The PDF image export is too large for a single download');
-      values = [{ mimeType: 'image/png', bytes }];
     }
     else throw new TypeError('Choose original images or rendered PDF pages');
     for (const [occurrence,file] of values.entries()) {
@@ -213,5 +230,5 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
   const payload=names.length===1?files[first]!:zipSync(files,{level:0});
   signal.throwIfAborted();
   return { name:names.length===1?first:name+'-images.zip', mimeType:names.length===1?fileType:'application/zip',
-    base64:Buffer.from(payload).toString('base64'),entries:names };
+    base64:Buffer.from(payload).toString('base64'),entries:names,...dimensions };
 }

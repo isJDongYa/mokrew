@@ -13,6 +13,7 @@ import * as canvas from '@napi-rs/canvas';
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = (name, file) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', file)).href);
 const { RunningTree } = await load('tree', 'startup.js');
+const { versionOf } = await load('contracts', 'file-text.js');
 const { documentEngine } = await load('contracts', 'document-engine.js');
 const { create: createPdf } = await load('growth.document.pdf', 'format.js');
 const { createBlankPdf } = await load('growth.document.pdf', 'blank-pdf.js');
@@ -98,9 +99,12 @@ test('PDF-C008/C011 keep the current AST dirty and the last valid PDF after a fa
   }
 });
 
-for (const laterSave of [false,true]) test(laterSave
+for (const race of ['editor','agent','competing']) test(race==='agent'
+  ? 'PDF-KT-005 Agent receipt binds the published revision while a later human edit stays dirty'
+  : race==='competing'
   ? 'PDF-C010/K-049 rejects an older late publication after a newer snapshot was saved'
   : 'PDF-K-049 publishes frozen V1 while V2 remains dirty and undoable', { timeout: 30_000 }, async () => {
+  const laterSave=race==='competing';
   const document = await openedPdf();
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -131,8 +135,18 @@ for (const laterSave of [false,true]) test(laterSave
     await document.runtime.tree.replace('mokrew.documents', contract, fixture);
     await document.append('First compiled revision', 120);
     const oldView = await document.preview();
-    pending = laterSave ? assert.rejects(document.save(), /当前文档已变更，请重新保存/u) : document.save();
-    const bytes = await entered.promise;
+    const approved=await document.status();
+    if (race==='agent') {
+      const {workspace,id}=document.args;
+      const {id:session}=await document.runtime.dispatch('session.new',{workspace,name:'PDF snapshot receipt'});
+      const owner=document.runtime.tree.startById('mokrew.documents');
+      const base=owner.context({workspace,session},new AbortController().signal);
+      const context={...base,callId:'save-receipt',turnId:'save',session:{...base.session,permissionMode:'approval',
+        turns:[{input:{references:[{kind:'document',documentId:id}]},steps:[]}]}};
+      const plan=await owner.tools.prepare('document_save',{id,revision:approved.revision},context);
+      pending=plan.execute();
+    } else pending = laterSave ? assert.rejects(document.save(), /当前文档已变更，请重新保存/u) : document.save();
+    const bytes = await Promise.race([entered.promise,pending.then(()=>assert.fail('expected pending serialization'))]);
     retain(laterSave ? 'v1-late' : 'v1-first', bytes);
     assert.deepEqual(await reopenedTextRuns(document.file, bytes), ['First compiled revision']);
     await document.append('Concurrent later edit', 90);
@@ -141,7 +155,18 @@ for (const laterSave of [false,true]) test(laterSave
     assert.deepEqual(textRuns(updated), ['First compiled revision', 'Concurrent later edit']);
     if (laterSave) await document.save();
     release.resolve();
-    await pending;
+    const receipt=await pending;
+    if (race==='agent') {
+      assert.ok(receipt.ok);
+      const response=JSON.parse(receipt.text);
+      assert.deepEqual(response.saved,{id:approved.id,path:document.file,revision:approved.revision,
+        version:versionOf(readFileSync(document.file)),historyNode:approved.historyNode});
+      assert.ok(response.dirty && response.revision>approved.revision);
+      assert.notEqual(response.saved.historyNode,response.historyNode);
+      if (process.argv[3]) writeFileSync(join(resolve(process.argv[3]),'published.json'),JSON.stringify({
+        approved,receipt:response,astBefore:oldView.astRevision,astAfter:updated.astRevision
+      },null,2));
+    }
     assert.deepEqual((await document.preview()).astRevision, updated.astRevision);
     assert.equal((await document.status()).dirty, !laterSave);
     if (!laterSave) {

@@ -74,7 +74,16 @@ export function evaluatePdfShadingFunctions(context, value, inputs) {
 export function pdfFunctionGradientComponentStops(context, value, domain = [0, 1]) {
     const resolved = resolvePdfFunctionValue(context, value);
     const functions = Array.isArray(resolved) ? resolved : [resolved];
-    const [start,end] = domain;
+    const [first,last] = domain;
+    if (!Number.isFinite(last-first)) return [];
+    if (first===last) {
+        const components=evaluatePdfShadingFunctions(context,resolved,[first]);
+        return components ? [{offset:0,components},{offset:1,components}] : [];
+    }
+    // The axis maps its two geometric endpoints to t0 and t1 in that order.
+    // Sample in the function's own order so both sides of a stitch survive.
+    const reversed=first>last;
+    const [start,end]=reversed ? [last,first] : domain;
     const breakpoints = new Set([start,end]);
     for (const fn of functions) {
         const dict = pdfFunctionDictionary(context, fn);
@@ -90,15 +99,16 @@ export function pdfFunctionGradientComponentStops(context, value, domain = [0, 1
     for (let segment = 0; segment < sorted.length - 1; segment += 1) {
         const left = sorted[segment];
         const right = sorted[segment+1];
-        const steps = Math.max(1, Math.ceil(64 * (right - left) / (end - start)));
+        const steps = Math.max(1, Math.ceil(64 * ((right - left) / (end - start))));
         for (let sample = 0; sample <= steps; sample++) {
-            const location = left + (right - left) * sample / steps;
+            const location = sample===steps ? right : left + (right - left) * (sample / steps);
             const beforeDiscontinuity = sample === steps && segment + 1 < sorted.length - 1;
             const lookup = beforeDiscontinuity ? right - (right - left) * 1e-9 : location;
             const components = evaluatePdfShadingFunctions(context, resolved, [lookup]);
             if (!components) return [];
-            output.push({ offset: normalizeFunctionDomainOffset(location, domain), components });
+            const offset=normalizeFunctionDomainOffset(location,[start,end]);
+            output.push({ offset:reversed?1-offset:offset, components });
         }
     }
-    return output;
+    return reversed ? output.reverse() : output;
 }

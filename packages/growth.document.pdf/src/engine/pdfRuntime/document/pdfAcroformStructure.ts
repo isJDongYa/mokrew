@@ -155,23 +155,38 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
             ? [inherited.name, partialName].filter(Boolean).join('.')
             : inherited.name;
         const type = pdfNameValue(entry('FT')) ?? inherited.type;
-        const ownValue = fieldValue(document, field.entries.V, type);
-        const valueSnapshot = typeof ownValue !== 'undefined' ? ownValue : inherited.value;
-        const ownDefaultValue = fieldValue(document, field.entries.DV, type);
-        const defaultValue = typeof ownDefaultValue !== 'undefined' ? ownDefaultValue : inherited.defaultValue;
-        const richTextValue = pdfStructureStringValue(entry('RV'));
-        const defaultStyle = pdfStructureStringValue(entry('DS'));
+        const flags = pdfIntegerValue(entry('Ff')) ?? inherited.flags;
+        // Pushbuttons invoke an action. Preserve stray V and DV in the AST but do not
+        // expose them as form answers or reset targets, even through inheritance.
+        const push = type==='Btn' && Boolean(flags & 65536);
+        const ownValue = push ? undefined : fieldValue(document, field.entries.V, type);
+        const valueSnapshot = push ? undefined : typeof ownValue !== 'undefined' ? ownValue : inherited.value;
+        const ownDefaultValue = push ? undefined : fieldValue(document, field.entries.DV, type);
+        const defaultValue = push ? undefined : typeof ownDefaultValue !== 'undefined' ? ownDefaultValue : inherited.defaultValue;
+        const signatureValue=field.entries.V ?? inherited.signatureValue;
+        const signatureDefault=field.entries.DV ?? inherited.signatureDefault;
+        const variableText = type !== 'Btn' && type !== 'Sig';
+        const richTextValue = variableText ? pdfStructureStringValue(entry('RV')) : undefined;
+        const defaultStyle = variableText ? pdfStructureStringValue(entry('DS')) : undefined;
         const ownMaxLength = pdfIntegerValue(entry('MaxLen'));
         const maxLength = ownMaxLength !== null && ownMaxLength >= 0 ? ownMaxLength : inherited.maxLength;
-        const selectedIndexes = pdfNumberArray(entry('I'));
-        const topIndex = pdfNumericValue(entry('TI'));
-        const flags = pdfIntegerValue(entry('Ff')) ?? inherited.flags;
+        const options = entry('Opt') == null ? inherited.options : fieldOptions(document, field.entries.Opt);
+        const authoredIndexes = pdfNumberArray(entry('I')) ?? inherited.selectedIndexes;
+        const values = Array.isArray(valueSnapshot) ? valueSnapshot : [valueSnapshot];
+        // A local V or Opt can invalidate the inherited selection. The value
+        // takes precedence over an inconsistent I, even for a single selection.
+        const selectedIndexes = type === 'Ch' && authoredIndexes && options
+            && (authoredIndexes.length === values.length || !authoredIndexes.length && valueSnapshot === undefined)
+            && authoredIndexes.every((index, i) => Number.isInteger(index) && index >= 0 && index < options.length
+                && (i === 0 || index > authoredIndexes[i-1]) && options[index].exportValue === values[i])
+            ? authoredIndexes : undefined;
+        const firstVisible = pdfIntegerValue(entry('TI')) ?? inherited.topIndex;
+        const topIndex = type === 'Ch' && firstVisible >= 0 && firstVisible < options?.length ? firstVisible : undefined;
         const defaultAppearance = pdfStructureStringValue(entry('DA')) ?? inherited.defaultAppearance;
-        const quadding = pdfNumericValue(entry('Q')) ?? inherited.quadding;
+        const quadding = variableText ? pdfNumericValue(entry('Q')) ?? inherited.quadding : undefined;
         const alternateName = pdfStructureStringValue(entry('TU'));
         const mappingName = pdfStructureStringValue(entry('TM'));
         const additionalActions = pdfStructureAdditionalActionsSnapshot(document, field.entries.AA);
-        const options = fieldOptions(document, field.entries.Opt);
         const kids = pdfStructureResolvedArray(document, field.entries.Kids);
         const childValues = childFieldValues(document, kids);
         const childRefs = childValues.flatMap((child) => {
@@ -204,7 +219,7 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         if (typeof valueSnapshot !== 'undefined') {
             fieldSnapshot.value = valueSnapshot;
         }
-        if (inherited.value !== undefined) fieldSnapshot.inheritedValue = inherited.value;
+        if (!push && inherited.value !== undefined) fieldSnapshot.inheritedValue = inherited.value;
         if (typeof defaultValue !== 'undefined') {
             fieldSnapshot.defaultValue = defaultValue;
         }
@@ -241,7 +256,7 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         if (typeof quadding === 'number') {
             fieldSnapshot.quadding = quadding;
         }
-        if (options) {
+        if (options && (type === 'Ch' || type === 'Btn')) {
             fieldSnapshot.options = options;
         }
         if (additionalActions) {
@@ -257,7 +272,10 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
             fieldSnapshot.widgets = widgets;
         }
         if (type === 'Sig') {
-            const signature=pdfStructureResolvedDict(document,field.entries.V);
+            const signature=pdfStructureResolvedDict(document,signatureValue);
+            if (signature && isPdfRef(signatureValue)) fieldSnapshot.signatureRef=refSnapshot(signatureValue);
+            if (isPdfRef(signatureDefault) && pdfStructureResolvedDict(document,signatureDefault))
+                fieldSnapshot.defaultSignatureRef=refSnapshot(signatureDefault);
             const signed=signature?.entries.Contents!==undefined && pdfStructureResolvedArray(document,signature.entries.ByteRange).length>=4;
             fieldSnapshot.signatureStatus=signed ? 'signed' : signature || (flags&1) ? 'restricted' : 'unsigned';
             const lock = signatureLock(document, field);
@@ -270,10 +288,15 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
             type,
             value: valueSnapshot,
             defaultValue,
+            signatureValue,
+            signatureDefault,
             flags,
             defaultAppearance,
             quadding,
             maxLength,
+            options,
+            selectedIndexes,
+            topIndex,
             ...(ownRef ? { parentRef: ownRef } : {}),
         }, pageContexts, visited, depth + 1);
     }
@@ -285,7 +308,7 @@ export function extractPdfAcroFormFields(document) {
     }
     const fields = [];
     extractFormFields(document, pdfStructureResolvedArray(document, acroForm.entries.Fields), fields, {
-        defaultAppearance: pdfStructureStringValue(acroForm.entries.DA),
+        defaultAppearance: pdfStructureStringValue(pdfStructureResolvedValue(document, acroForm.entries.DA)),
         quadding: pdfNumericValue(acroForm.entries.Q) ?? undefined,
     }, widgetPages(document));
     describePdfCalculations(fields,pdfStructureResolvedArray(document,acroForm.entries.CO).flatMap(entry=>fieldRefId(entry)??[]));

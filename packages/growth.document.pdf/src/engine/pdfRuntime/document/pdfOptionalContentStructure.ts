@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfOptionalContentStructure.mjs
+import {pdfProcessingStep} from './pdfProcessingSteps.js';
 import { pdfArrayValue, pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
 import { pdfStructureNameArrayOrSingle, pdfStructureOcgRefIds, pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
@@ -224,6 +225,8 @@ export function extractPdfOptionalContent(document) {
         if (name) {
             snapshot.name = name;
         }
+        const process=pdfProcessingStep(document,group);
+        if(process)snapshot.processingStep=process;
         const usage = extractOptionalContentUsage(document, group);
         if (usage) {
             snapshot.usage = usage;

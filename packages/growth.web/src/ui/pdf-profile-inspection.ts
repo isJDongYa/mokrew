@@ -6,7 +6,8 @@ import type { Workbench } from './web.js';
 
 const profiles = ['PDF/A-1a', 'PDF/A-1b', 'PDF/A-2a', 'PDF/A-2b', 'PDF/A-2u', 'PDF/A-3a', 'PDF/A-3b', 'PDF/A-3u',
   'PDF/A-4', 'PDF/A-4e', 'PDF/A-4f', 'PDF/UA-1', 'PDF/UA-2', 'PDF/X-1', 'PDF/X-1a', 'PDF/X-2', 'PDF/X-3',
-  'PDF/X-4', 'PDF/X-4p', 'PDF/X-5g', 'PDF/X-5pg', 'PDF/X-5n', 'PDF/X-6', 'PDF/X-6p', 'PDF/X-6n'];
+  'PDF/X-4', 'PDF/X-4p', 'PDF/X-5g', 'PDF/X-5pg', 'PDF/X-5n', 'PDF/X-6', 'PDF/X-6p', 'PDF/X-6n',
+  'PDF/X-1a:2001','PDF/X-1a:2003','PDF/X-3:2002','PDF/X-3:2003','PDF/X-4:2010','PDF/X-6:2020'];
 
 export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
   signal: AbortSignal, read: (profile: string, signal: AbortSignal) => Promise<Fields>): void {
@@ -21,7 +22,10 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
   const selected = element('select', 'office-select');
   selected.setAttribute('aria-label', local('配置', 'Profile'));
   for (const profile of profiles) selected.append(new Option(profile, profile));
-  selected.value = declarations.map(item => stringValue(item.label).split(':')[0] ?? '').find(label => profiles.includes(label)) ?? 'PDF/A-4';
+  selected.value = declarations.map(item => {
+    const name=stringValue(item.label);
+    return profiles.includes(name)?name:name.split(':')[0] ?? '';
+  }).find(label => profiles.includes(label)) ?? 'PDF/A-4';
   const results = element('div', 'pdf-profile-inspection-results');
   results.setAttribute('aria-live', 'polite');
   let current: AbortController | undefined;
@@ -39,7 +43,7 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
       const model = await read(selected.value, pending);
       if (pending.aborted || !popup.open) return;
       const batch = document.createDocumentFragment();
-      for (const issue of records(model.checks)) {
+      for (const issue of [...records(model.checks),...records(model.pressChecks)]) {
         const caption = pdfProfileCheckCaptions[stringValue(issue.code)];
         if (!caption) continue;
         const status = issue.passed === true ? local('通过', 'Passed')
@@ -52,7 +56,7 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
       for (const font of records(model.fonts)) {
         const status = font.embedded ? local('已嵌入', 'Embedded') : local('未嵌入', 'Not embedded');
         const pages = Array.isArray(font.pages) ? local('页', 'Pages') + ' ' + font.pages.join(', ') : '';
-        batch.append(element('p', '', [stringValue(font.name), status, pages].filter(Boolean).join(' · ')));
+        batch.append(element('p', '', [stringValue(font.name), stringValue(font.ref), status, pages].filter(Boolean).join(' · ')));
       }
       const hierarchy = object(model.hierarchy);
       const hierarchyReasons = new Map([

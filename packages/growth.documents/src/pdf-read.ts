@@ -35,6 +35,7 @@ export const pdfReadSelectorSchema = {
     tableId:{type:'string',maxLength:512,description:'tables 返回的物理表格 ID。'},
     tableRow:{type:'integer',minimum:1,maximum:500},
     tableColumn:{type:'integer',minimum:1,maximum:128},
+    tableBoundaries:{type:'boolean',description:'tables 单页读取时附带可复核的推断列线、合并范围和独立单元格 ID。'},
     editHints:{type:'boolean',description:'text、text-sources、fields、annotations、objects 可返回 editing.actions。选择其中一项，将 required 列出的参数补入 edit，连同外层文档的 revision 调用 document_edit。无可写目标时返回原因。'},
     glyphDetails:{type:'boolean',description:'text 按内容操作数列出原始代码、Unicode 来源、字形和字形簇边界。byteStart 和 byteEnd 相对于解码后的字符串操作数。可测量时 outlineBounds 给出页面坐标中的字形轮廓范围，不含描边扩张和裁剪。textPaint 区分填充与描边透明度、文字剪裁贡献。'},
     fontDiagnostics:{type:'boolean',description:'text 可按行返回字体文件摘要、匹配方式、覆盖与字宽差异，省略本机路径。'},

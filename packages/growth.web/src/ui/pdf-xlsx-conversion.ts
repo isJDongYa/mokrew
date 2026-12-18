@@ -24,6 +24,18 @@ export function showPdfXlsxConversion(app:Workbench,result:Fields,lifetime:Abort
   save.append(element('span','',local('下载 XLSX','Download XLSX')));
   tools.append(choose,save);
   const layout=element('div','pdf-xlsx-conversion-layout');
+  const skipped=records(result.warnings);
+  if(skipped.length) {
+    const notices=element('ul','pdf-xlsx-source-warnings');
+    notices.setAttribute('aria-label',local('待复核的原文位置','Source regions to review'));
+    for(const issue of skipped) {
+      const page=String(numeric(issue.page));
+      const region=Array.isArray(issue.rect)?' ['+issue.rect.join(', ')+']':'';
+      notices.append(element('li','',local('第 '+page+' 页'+region+' 未识别出可靠表格，已跳过。',
+        'Page '+page+region+' skipped. No reliable table detected.')));
+    }
+    layout.append(notices);
+  }
   const table=element('table','pdf-xlsx-conversion-grid');
   layout.append(table);
   function show() {

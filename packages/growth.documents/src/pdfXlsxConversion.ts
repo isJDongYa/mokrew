@@ -62,11 +62,13 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
     throw new RangeError('请选择 1 至 80 个有效 PDF 页码。');
   }
   const tables:Table[]=[];
+  const warnings:Fields[]=[];
   for(const page of pages) {
     signal.throwIfAborted();
     const report=obj(await source.project(id,{view:'pdf-output-tables',page},signal));
     if(report.documentId!==full.documentId || report.revision!==full.revision)
       throw new Error('PDF 已更改，请重新选择要导出的页面。');
+    warnings.push(...list(report.warnings));
     const byTable=new Map<string,Fields[]>();
     for (const cell of list(report.cells)) {
       const key=str(cell.table);
@@ -79,7 +81,11 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
       if(mode==='calculate') tables.push(worksheet(page,cells,'source'));
     }
   }
-  if(!tables.length) throw new Error('所选 PDF 页面中没有可转换的可靠表格。');
+  if(!tables.length) {
+    const first=warnings[0];
+    const region=Array.isArray(first?.rect)?'，区域 ['+first.rect.join(', ')+']':'';
+    throw new Error('所选 PDF 页面中没有可转换的可靠表格。请检查第 '+(first?.page??pages[0])+' 页'+region+'。');
+  }
   if(tables.length>40||tables.reduce((sum,{values})=>sum+values.length*values[0]!.length,0)>50_000) {
     throw new RangeError('请选择更少的 PDF 表格或页码。');
   }
@@ -114,7 +120,7 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
             row:num(cell.row),column:num(cell.column),
             value:cell.textKind==='number'?Number(cell.rawValue??cell.value):cell.rawValue??cell.value,bold:obj(cell.style).fontWeight===700})))});
       }
-      return {filename,bytes,worksheets};
+      return {filename,bytes,worksheets,warnings};
     } finally { target.close(reopened); }
   } finally { target.close(edit); }
 }

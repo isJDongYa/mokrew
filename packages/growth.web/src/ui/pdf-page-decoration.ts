@@ -68,12 +68,19 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
 
 export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DOMRect,
   fields:OfficeField[], prepare:(values:Record<string,string>)=>Fields, inspect:PdfDecorationPreview,
-  options:{page:number;total:number;signal:AbortSignal;automatic?:boolean}): void {
+  options:{page:number;total:number;signal:AbortSignal;automatic?:boolean;note?:string;commit?:(edit:Fields)=>Promise<void>}): void {
   if (options.signal.aborted) return;
   const label=tools.label.bind(tools);
   const panel=element('div','menu form-popover pdf-decoration-form');
   const form=element('form');
   const inputs=fields.map(spec=>{
+    if(spec.options){
+      const control=element('select','office-select');
+      control.setAttribute('aria-label',label(spec.label));
+      for(const [value,caption] of spec.options)control.add(new Option(label(caption),value));
+      control.value=spec.value??'';
+      return {id:spec.id,control,view:field(label(spec.label),control)};
+    }
     if(spec.id==='parity'||spec.id==='numbering') {
       const control=element('select','office-select');
       control.setAttribute('aria-label',label(spec.label));
@@ -106,6 +113,7 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
   paper.hidden=true;
   const actions=element('div','pdf-decoration-actions');
   actions.append(field(pageLabel,page),preview,confirm);
+  if(options.note)form.append(element('p','muted',options.note));
   form.append(settings,actions,status,paper);
   panel.append(form);
   let active:AbortController|undefined;
@@ -140,7 +148,9 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
         paper.src='data:image/png;base64,'+stringValue(result.image);
         paper.hidden=false;
         const under=edit.operation==='setPageBackground';
-        status.textContent=caption+' · '+(under?label(['正文下方','Below page content']):label(['正文上方','Above page content']))
+        status.textContent=caption+' · '+(edit.operation==='removePageWatermark'
+          ? label(['移除选中水印后','After removing the selected watermark'])
+          : under?label(['正文下方','Below page content']):label(['正文上方','Above page content']))
           +(edit.operation==='appendText' ? ' · '+String(edit.rotationDegrees??0)+'° · '+label(['不改变页标签','Page labels unchanged']) : '');
       } catch(error) {
         if (!signal.aborted) status.textContent=error instanceof Error ? error.message : String(error);
@@ -148,6 +158,18 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
     });
   }
   preview.addEventListener('click',showPreview);
+  const preset=inputs.find(item=>item.id==='preset')?.control;
+  preset?.addEventListener('change',()=>{
+    if(!preset.value)return;
+    const text=preset.value;
+    const style:Record<string,string>={text,size:'42',angle:'32',opacity:'32',
+      color:text==='内部资料'?'#475d74':'#b0232a',offsetX:'0',offsetY:'0'};
+    for(const {id,control} of inputs)if(style[id]!==undefined)control.value=style[id];
+    previewing=true;
+  });
+  if(preset)for(const {id,control} of inputs)if(['text','size','angle','opacity','color','offsetX','offsetY'].includes(id)){
+    control.addEventListener('input',()=>{preset.value=''});
+  }
   function queuePreview():void {
     if (!previewing || confirm.disabled) return;
     dispose();
@@ -164,7 +186,9 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
     dispose();
     tools.app.act(async()=>{
       try {
-        await tools.dispatch(prepare(values()));
+        const edit=prepare(values());
+        if(options.commit)await options.commit(edit);
+        else await tools.dispatch(edit);
         if (panel.isConnected) tools.app.popups.close();
       } catch(error) {
         status.textContent=error instanceof Error ? error.message : String(error);

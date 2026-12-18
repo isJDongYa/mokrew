@@ -12,6 +12,7 @@ import { expandPdfObjectStreams } from './pdfObjectStreams.js';
 import { createPdfSecurityContext } from './pdfSecurity.js';
 import { pdfSignatureCoverage } from './pdfSignatureCoverage.js';
 import { parsePdfCrossReference, } from './pdfXref.js';
+import { PdfSyntaxError } from '../syntax/pdfSyntaxError.js';
 import { inheritPdfDocumentContentStreams } from './pdfDocumentContentAst.js';
 export { createPdfIncrementalUpdate } from './pdfIncrementalUpdate.js';
 // Only the explicit recovery-copy planner may set this key. A normal open
@@ -56,6 +57,7 @@ export class PdfDocumentModel {
     catalog;
     pageTree;
     sourcePageTreeRepairs;
+    dictionaryConflicts = [];
     constructor(buffer, options = {}) {
         const budget = options.parseBudget ?? new PdfParseBudget(buffer.byteLength,options);
         this.originalBytes = buffer;
@@ -98,6 +100,24 @@ export class PdfDocumentModel {
         }
         budget.check('references','trailer');
         const root = this.trailer.entries.Root;
+        // Preserve otherwise ambiguous keys on read-only opens. Compressed
+        // offsets are in the decoded object stream, not file coordinates.
+        const recordConflicts = (source, owner) => {
+            for (const duplicate of source.duplicateKeys ?? []) {
+                const issue = {...duplicate,owner,
+                    ...(source.kind==='compressed' ? {objectStream:source.objectStreamNumber} : {})};
+                if (options.strictSyntax) {
+                    const failure = new PdfSyntaxError('Repeated PDF dictionary key in '+owner+
+                        ' (first occurrence at '+issue.firstOffset+')',issue.offset,'duplicate-key');
+                    throw Object.assign(failure,{detail:issue});
+                }
+                this.dictionaryConflicts.push(issue);
+            }
+        };
+        for (const section of this.xref.sections) if (section.duplicateKeys) recordConflicts(section,'trailer');
+        for (const [key,source] of this.objectSources) if (source.duplicateKeys && source.sectionStartOffset !== source.offset) {
+            recordConflicts(source,key);
+        }
         const rootEntry = isPdfRef(root) ? this.xref.entries.get(objectKey(root.objectNumber,root.generationNumber)) : undefined;
         this.catalog = locked && rootEntry?.kind === 'compressed' ? {kind:'dict',entries:{}} : findPdfCatalog(this.objects, this.trailer);
         if (this.xref.sections.some(section => section.externalFile !== undefined) && !/^1\.[5-7]$/u.test(effectivePdfVersion(this))) {
@@ -201,6 +221,7 @@ export function applyPdfMutationToDocumentModel(model, mutation, { retainContent
     next.security = model.security;
     next.catalog = findPdfCatalog(next.objects, next.trailer);
     next.sourcePageTreeRepairs = model.sourcePageTreeRepairs;
+    next.dictionaryConflicts = model.dictionaryConflicts;
     next.objectReferences = indexPdfObjectReferences(next.objects, next.trailer);
     if (retainContentLineage) inheritPdfDocumentContentStreams(model, next, mutation);
     return next;

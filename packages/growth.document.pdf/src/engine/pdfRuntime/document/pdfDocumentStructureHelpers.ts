@@ -98,23 +98,27 @@ function pdfStructureNameTreeLimits(value) {
     return first != null && last != null ? [first, last] : undefined;
 }
 function collectPdfNameTreeInto(document, value, traversal, depth, visited, requireStrings) {
-    if (depth > 40 || typeof value === 'undefined') {
-        return;
-    }
     const rawRef = isPdfRef(value) ? value : null;
     const ref = pdfStructureRefSnapshot(rawRef);
+    const issue=(reason,detail={})=>{
+        if (!traversal.diagnostics) traversal.diagnostics=[];
+        if (traversal.diagnostics.length<256) traversal.diagnostics.push({code:'pdf-name-tree.'+reason,ref,depth,...detail});
+    };
+    if (depth>40) return issue('depth');
+    if (value===undefined && depth===0) return;
     if (ref) {
-        if (visited.has(ref)) {
-            return;
-        }
+        if (visited.has(ref)) return issue('repeated-node');
         visited.add(ref);
     }
     const tree = pdfStructureResolvedDict(document, value);
-    if (!tree) {
-        return;
-    }
-    const names = pdfArrayValue(pdfDictValue(document.objects, tree, 'Names'));
-    const kids = pdfArrayValue(pdfDictValue(document.objects, tree, 'Kids'));
+    if (!tree) return issue('invalid-node');
+    const start=traversal.entries.length;
+    const nameList=pdfDictValue(document.objects, tree, 'Names');
+    const childList=pdfDictValue(document.objects, tree, 'Kids');
+    if (Array.isArray(nameList)===Array.isArray(childList)) issue('node-kind');
+    const names = pdfArrayValue(nameList);
+    const kids = pdfArrayValue(childList);
+    if (names.length%2) issue('incomplete-pair',{index:names.length-1});
     const limits = pdfStructureNameTreeLimits(pdfDictValue(document.objects, tree, 'Limits'));
     traversal.nodes.push({
         ...(ref ? { ref } : {}),
@@ -124,13 +128,17 @@ function collectPdfNameTreeInto(document, value, traversal, depth, visited, requ
         kidCount: kids.length,
     });
     for (let index = 0; index + 1 < names.length; index += 2) {
-        const rawName = names[index];
+        const rawName = pdfStructureResolvedValue(document,names[index]);
         const rawValue = names[index + 1];
         if (typeof rawValue === 'undefined') {
             continue;
         }
         const name = requireStrings ? (typeof rawName === 'string' ? rawName : undefined) : pdfStructureTreeKey(rawName);
+        if (typeof rawName!=='string') issue('invalid-key',{index});
         if (name != null) {
+            const previous=traversal.entries.at(-1);
+            if (previous && Buffer.compare(Buffer.from(previous.name,'latin1'),Buffer.from(name,'latin1'))>=0)
+                issue('order',{index,previous:previous.name,name});
             traversal.entries.push({
                 name,
                 value: rawValue,
@@ -144,8 +152,11 @@ function collectPdfNameTreeInto(document, value, traversal, depth, visited, requ
     for (const kid of kids) {
         collectPdfNameTreeInto(document, kid, traversal, depth + 1, visited, requireStrings);
     }
+    if (depth && traversal.entries.length>start && (!limits || limits[0]!==traversal.entries[start].name ||
+        limits[1]!==traversal.entries.at(-1).name)) issue('limits');
 }
 type PdfNameTree = {
+    diagnostics?: {code:string; ref?:string; depth:number}[];
     rootRef?: string;
     nodes: { ref?: string; limits?: [string, string]; depth: number; entryCount: number; kidCount: number }[];
     entries: { name: string; value: unknown; sourceNodeRef?: string; sourceNodeLimits?: [string, string]; indexInNode: number; depth: number }[];

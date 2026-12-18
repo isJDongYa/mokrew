@@ -1,5 +1,6 @@
 import {isDeepStrictEqual} from 'node:util';
 import {readPdfSemanticAst} from '../document/pdfSemanticAst.js';
+import {approvedPdfTableBounds,pdfTableBoundaryReview} from '../document/pdfTableBoundaryReview.js';
 
 type Ast=Parameters<typeof readPdfSemanticAst>[0];
 type Request=Record<string,unknown>;
@@ -40,7 +41,7 @@ export function planPdfTableEdit(base:Ast,request:Request,environmentBonds:unkno
     throw refusal('请选择单行且非空的替换内容。');
   }
   const query=(ast:Ast,scope:string,params:Request={})=>{
-    const result=readPdfSemanticAst(ast,{scope,page,order:'drawing',limit:100,...params},{environmentBonds});
+    const result=readPdfSemanticAst(ast,{scope,page,order:scope==='tables'?'reading':'drawing',limit:100,...params},{environmentBonds});
     if(!('items' in result) || !result.complete || !result.items || result.errors?.length || result.tableWarnings?.length) {
       throw refusal('表格来源或相邻内容不完整，无法安全写入。');
     }
@@ -48,9 +49,13 @@ export function planPdfTableEdit(base:Ast,request:Request,environmentBonds:unkno
   };
   const cells=query(base,'tables',{tableId,tableRow,tableColumn}) as Cell[];
   const cell=cells[0],part=cell?.parts[0];
-  if(cells.length!==1 || !cell || cell.role!=='TD' || cell.confidence!=='inferred' || cell.widgets?.length ||
+  const approved=request.columnEdges!==undefined||request.confirmBoundaries!==undefined||request.cellId!==undefined
+    ? approvedPdfTableBounds(pdfTableBoundaryReview(base,page,{environmentBonds}),request):undefined;
+  const bounds=approved?.rect??cell?.rect;
+  if(cells.length!==1 || !cell || !bounds || cell.role!=='TD' ||
+      (approved ? cell.id!==approved.cellId : cell.confidence!=='inferred') || cell.widgets?.length ||
       cell.parts.length!==1 || part?.source!=='native' || !part.editTarget || part.text!==cell.text ||
-      !within(cell.rect,part.rect)) {
+      !within(bounds,part.rect)) {
     throw refusal('需要唯一可编辑的原生单行正文，表头、表单、合并格和不确定范围不可直接替换。');
   }
   const target=part.editTarget;
@@ -59,18 +64,20 @@ export function planPdfTableEdit(base:Ast,request:Request,environmentBonds:unkno
   if (index===-1 || previous[index]!.text!==cell.text || !isDeepStrictEqual(previous[index]!.rect,part.rect)) {
     throw refusal('单元格无法完整对应原生文字。');
   }
-  const obstacles=query(base,'objects') as {rect:Box}[];
-  const annotations=(query(base,'annotations') as {annotation:{rect:Box}}[]).map(item=>item.annotation);
+  const obstacles=(query(base,'objects') as {rect:Box;occurrenceId?:string}[])
+    .filter(item=>!approved?.backing||item.occurrenceId!==approved.backing);
+  const annotations=query(base,'annotations') as {rect:Box}[];
   const command={kind:'pdf.replaceText',target,pageNumber:page,text,flow:'inline'};
   function verify(ast:Ast) {
     const next=query(ast,'text') as Run[];
     const run=next[index];
     if (next.length!==previous.length || !run || run.text!==text || run.source!=='native' ||
-        !isDeepStrictEqual(previous[index]?.style,run.style) || !within(cell!.rect,run.rect)) {
+        !isDeepStrictEqual(previous[index]?.style,run.style) || !within(bounds!,run.rect)) {
       throw refusal('内容超出原单元格边界或无法原位写回。');
     }
     const current=query(ast,'tables',{tableId,tableRow,tableColumn}) as Cell[];
-    if (current.length!==1 || current[0]?.text!==text || current[0].confidence!=='inferred') {
+    if (current.length!==1 || current[0]?.text!==text || current[0].confidence!==cell!.confidence ||
+        approved&&current[0].id!==approved.cellId) {
       throw refusal('替换后无法确认单元格归属。');
     }
     if ([...obstacles,...annotations].some(obstacle=>overlaps(run.rect,obstacle.rect))) {

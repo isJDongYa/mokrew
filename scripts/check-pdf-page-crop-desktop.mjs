@@ -77,7 +77,18 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
   assert.match(await evaluate(ui(controls+' [role=status]')+'.textContent'),/裁剪只改变可见范围/u);
   assert.equal(await evaluate(`getComputedStyle(${ui(page4+' .pdf-page-crop path')}).fill`),'rgba(16, 12, 9, 0.48)');
   const handle = page4+' [data-pdf-crop-edges="2"]';
-  const point = await evaluate(`(() => { const b=${ui(handle)}.getBoundingClientRect(); return {x:b.left+b.width/2,y:b.top+b.height/2}; })()`);
+  const point = await until(()=>evaluate(`(() => {
+    const h=${ui(handle)},b=h.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+    return h.contains(document.elementFromPoint(x,y))&&{x,y};
+  })()`),'target the actual rotated crop edge').catch(async error=>{
+    await shot('pdf-crop-edge-blocked');
+    console.error('Crop controls',await evaluate(`(()=>{
+      const h=${ui(handle)},b=h.getBoundingClientRect();
+      return JSON.stringify({edge:b.toJSON(),hit:document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.outerHTML.slice(0,140),
+        bounds:${ui(page4)}?.getBoundingClientRect().toJSON(),controls:${ui(controls)}?.getBoundingClientRect().toJSON()});
+    })()`));
+    throw error;
+  });
   await evaluate(`(() => {
     const grip=${ui(handle)};
     grip.addEventListener('pointerdown',event=>{ window.pdfCropPointer=event.pointerId },{once:true});
@@ -91,7 +102,11 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y+22,button:'left',buttons:1});
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y+23,button:'left',buttons:1});
   await until(async()=>await evaluate(`window.pdfCropCaptureStarted && ${capture}`) && (await margins())[2]<geometry[2]-1,
-    'a real crop handle drag gains capture and previews native geometry only after the threshold');
+    'a real crop handle drag gains capture and previews native geometry only after the threshold').catch(async error=>{
+      await shot('pdf-crop-margin-check');
+      console.error(JSON.stringify({point,geometry,margins:await margins(),captured:await evaluate(capture)}));
+      throw error;
+    });
   await evaluate(`${ui(handle)}.releasePointerCapture(window.pdfCropPointer)`);
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y+27,button:'left',buttons:1});
   await until(async()=>await evaluate(capture)===false && matches(await margins(),geometry),

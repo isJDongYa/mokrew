@@ -102,7 +102,10 @@ export async function checkPdfCoreFlattenDesktop(ctx) {
   const status=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
   const cursor=await status();
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
-  await hit('open flattened annotations export','.document-ribbon button[aria-label="导出批注扁平化副本"]:enabled');
+  const exportCopy='.document-ribbon button[aria-label="导出批注扁平化副本"]:enabled';
+  await until(()=>evaluate('Boolean('+ui(exportCopy)+')'),'flattened annotation export is available');
+  await evaluate(ui(exportCopy)+".scrollIntoView({block:'nearest',inline:'center',behavior:'instant'})");
+  await hit('open flattened annotations export',exportCopy);
   for(const name of ['Line','Square','Link']) await hit('include '+name,'.form-popover label[data-flatten-target="'+name+'"] input');
   await hit('include the separate Link border','.form-popover .office-flatten-option:not([data-flatten-target]) input');
   await shot('pdf-core-flatten-before');

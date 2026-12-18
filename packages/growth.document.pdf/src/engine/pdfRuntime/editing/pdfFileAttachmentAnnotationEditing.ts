@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFileAttachmentAnnotationEditing.mjs
+import { pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import {
@@ -61,9 +62,10 @@ export function createPdfFileAttachmentFileSpec(command, { nextRef, addObject })
     ...(command.contentType ? { Subtype: name(command.contentType) } : {}),
     Params: dict({ Size: bytes.byteLength }),
   }));
+  const filename=pdfNameTreeTextKey(command.filename);
   return dict({
-    Type: name('Filespec'), F: command.filename, UF: command.filename,
-    ...(command.description ? { Desc: command.description } : {}),
+    Type: name('Filespec'), F: filename, UF: filename,
+    ...(command.description ? { Desc: pdfNameTreeTextKey(command.description) } : {}),
     EF: dict({ F: embeddedRef }),
   });
 }
@@ -73,11 +75,11 @@ export function updatePdfFileAttachmentFileSpec({ model, objects, fileSpecValue,
   if (!fileSpec) throw new Error('PDF FileAttachment annotation has no editable file specification');
   const entries = { ...fileSpec.entries, Type: name('Filespec') };
   if (command.filename !== undefined) {
-    entries.F = command.filename;
-    entries.UF = command.filename;
+    entries.F = pdfNameTreeTextKey(command.filename);
+    entries.UF = entries.F;
   }
   if (command.description === null) delete entries.Desc;
-  else if (command.description !== undefined) entries.Desc = command.description;
+  else if (command.description !== undefined) entries.Desc = pdfNameTreeTextKey(command.description);
 
   if (command.dataBase64 !== undefined || command.contentType !== undefined) {
     const ef = pendingDict(model, objects, entries.EF);

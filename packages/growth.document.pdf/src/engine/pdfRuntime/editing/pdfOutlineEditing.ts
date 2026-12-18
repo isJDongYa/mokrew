@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfOutlineEditing.mjs
 import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { encodeFormValue as encodeTextValue } from './pdfTextAppearanceEditing.js';
 import {
     editableOutlineItemContext,
     editableOutlineRootContext,
@@ -82,8 +83,9 @@ function validatePosition(value, maximum) {
 function validateOutlineView(command) {
     if (command.view === undefined) return;
     const { x, y, zoom } = command.view ?? {};
-    if (command.pageNumber === undefined || ![x,y,zoom].every(Number.isFinite) || zoom<=0) {
-        throw new RangeError('PDF bookmark view requires a page, coordinates, and a positive zoom');
+    if (command.pageNumber === undefined || ![x, y, zoom].every(value => value === null || Number.isFinite(value))
+        || (zoom !== null && zoom <= 0)) {
+        throw new RangeError('PDF bookmark view requires a page, finite coordinates and a positive zoom, or null for unchanged values');
     }
 }
 
@@ -249,16 +251,14 @@ function recomputeOutlineCounts(context) {
         const item = context.pendingDict(itemRef);
         if (!item) throw new Error('PDF outline item is not an editable indirect dictionary');
         const childMetrics = pendingChildRefs(context, itemRef).map(visit);
-        const descendants = childMetrics.reduce((sum, child) => sum + child.total, 0);
+        // Count describes what expanding this item reveals. Descendants of a closed child stay hidden.
+        const descendants = childMetrics.reduce((sum, child) => sum + child.visible, 0);
         const wasClosed = typeof item.entries.Count === 'number' && item.entries.Count < 0;
         const entries = { ...item.entries };
         if (descendants > 0) entries.Count = (wasClosed ? -1 : 1) * descendants;
         else delete entries.Count;
         context.replaceEntries(itemRef, entries);
-        return {
-            total: descendants + 1,
-            visible: 1 + (wasClosed ? 0 : childMetrics.reduce((sum, child) => sum + child.visible, 0)),
-        };
+        return { visible: 1 + (wasClosed ? 0 : descendants) };
     };
     const root = context.pendingDict(rootRef);
     if (!root) throw new Error('PDF outline root is not an editable indirect dictionary');
@@ -279,7 +279,7 @@ export function writePdfOutlineCommand(context, command) {
         if (!page?.pageRef) throw new Error('PDF outline destination page is not an editable indirect object');
         const itemRef = context.nextRef();
         context.replaceEntries(itemRef, {
-            Title: command.title.trim(),
+            Title: encodeTextValue(command.title.trim()),
             Dest: destination(page),
         });
         attachOutlineItem(context, itemRef, parentRef, command.position);
@@ -289,7 +289,7 @@ export function writePdfOutlineCommand(context, command) {
         const item = itemRef ? context.pendingDict(itemRef) : null;
         if (!itemRef || !item) throw new Error(`PDF outline item cannot be written: ${command.outlineId}`);
         const entries = { ...item.entries };
-        if (command.title !== undefined) entries.Title = command.title.trim();
+        if (command.title !== undefined) entries.Title = encodeTextValue(command.title.trim());
         if (command.pageNumber !== undefined) {
             const page = context.virtualPages[command.pageNumber - 1];
             if (!page?.pageRef) throw new Error('PDF outline destination page is not an editable indirect object');

@@ -69,6 +69,10 @@ export async function checkPdfStampGalleryDesktop({activeDocument,call,host,eval
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate('!'+ui(ghost)+' && !'+ui('.pdf-document[data-pdf-drawing]')),'cancel the stamp placement and clear its overlay');
+  await until(()=>evaluate(`(async()=>{
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    return !${ui('.office-group-popup')} && !${ui(gallery)};
+  })()`),'cancel the gallery without leaving an obsolete folded group behind');
   assert.equal((await status()).cursor,0);
   await open();
   await until(()=>evaluate(`Boolean(${ui('.pdf-stamp-choice[data-pdf-stamp="TopSecret"][aria-pressed="true"]')})`),'remember the selected standard style');

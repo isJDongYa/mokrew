@@ -209,6 +209,21 @@ export function describePageReferences(model, page, incoming=[]) {
     return references;
 }
 
+// An incremental update can replace an indirect outline action with a new
+// destination. The old action still appears in xref but no longer owns a page.
+// Follow incoming edges through shared objects and cycles to any trailer entry.
+function hasLiveSource(model, key) {
+    if (key == null || !isPdfRef(model.trailer.entries.Root)) return true;
+    const sources = new Set([key]);
+    for (const source of sources) {
+        for (const {fromKey} of model.objectReferences.incoming.get(source) ?? []) {
+            if (fromKey == null) return true;
+            sources.add(fromKey);
+        }
+    }
+    return false;
+}
+
 export function assertPageCanBeDetached(model, pageTree, page) {
     if (page.blank || page.created) return;
     const key = pdfPageObjectKey(page);
@@ -217,7 +232,7 @@ export function assertPageCanBeDetached(model, pageTree, page) {
     const arrayRef=pageTree.nodes.get(parentKey)?.kidsRef;
     const owner=arrayRef ? refKey(arrayRef) : parentKey;
     const externalReferences = (model.objectReferences.incoming.get(key) ?? []).filter(edge=>edge.fromKey!==owner &&
-        !(model.catalog.entries.StructTreeRoot && isTagPageEdge(model,edge)));
+        !(model.catalog.entries.StructTreeRoot && isTagPageEdge(model,edge)) && hasLiveSource(model,edge.fromKey));
     if (externalReferences.length > 0) {
         const references=describePageReferences(model,page,externalReferences);
         const shown=references.slice(0,12).map(item=>item.label.replace(/[\x00-\x1f]/gu,' ').slice(0,100)).join('，');
@@ -237,7 +252,7 @@ function assertPageTreeNodesHaveNoExternalReferences(model, rootRef, nodes, tree
             .filter(({ fromKey, path }) => {
                 if (fromKey === catalogKey) return key !== rootKey || path.length !== 1 || path[0] !== 'Pages';
                 if (indirectKids.has(fromKey)) return path.length!==1;
-                if (!treeKeys.has(fromKey)) return true;
+                if (!treeKeys.has(fromKey)) return hasLiveSource(model,fromKey);
                 if (path.length === 1 && path[0] === 'Parent') return false;
                 return !nodes.has(fromKey) || path.length !== 2 || path[0] !== 'Kids';
             });

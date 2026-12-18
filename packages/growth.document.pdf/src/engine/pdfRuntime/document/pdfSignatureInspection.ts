@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ContentInfo, SignedData } from 'pkijs';
+import { hasIndirectPdfSignatureMember, isPdfDocumentTimestamp } from './pdfSignatureMembers.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict } from '../syntax/pdfValues.js';
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';
@@ -10,6 +11,8 @@ import type { PdfCmsStatus, ValidationSigners } from './pdfSignatureCms.js';
 import { locatePdfSignatureFields, locatePdfSignatures, pdfSignatureRefKey, pdfSignatureRules } from './pdfSignatureDeclarations.js';
 import type { PdfSignatureRules } from './pdfSignatureDeclarations.js';
 import { assessPdfLongTermEvidence } from './pdfLongTermEvidence.js';
+import { pdfArchiveChecks, pdfPadesMaterial, pdfPadesSignedFields } from './pdfPadesEvidence.js';
+import type { ArchiveStamp, PdfPadesEvidence } from './pdfPadesEvidence.js';
 import type { PdfDssNativeEvidence } from './pdfSignatureValidationStore.js';
 import { readPdfValidationStore } from './pdfSignatureValidationStore.js';
 import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
@@ -42,6 +45,7 @@ type SignatureResult = Partial<PdfSignatureRules> & {
   certificate?: Awaited<ReturnType<typeof verifyPdfSignatureCms>>['certificate'];
   timestamp?: Awaited<ReturnType<typeof verifyPdfSignatureCms>>['timestamp'];
   validationIndexTimestamp?: PdfTimestampReport;
+  pades?: PdfPadesEvidence;
   validationEvidence?: Awaited<ReturnType<typeof assessPdfLongTermEvidence>>;
   offlineVerification?:{
     time:'signature'|'document'|'validation-index'|'untrusted'|'invalid'|'missing'|'unknown';
@@ -124,7 +128,7 @@ export async function inspectPdfSignatures(
     }
     const subFilter = pdfNameValue(value.entries.SubFilter) ?? undefined;
     const type = pdfNameValue(value.entries.Type);
-    const isDocumentTimestamp = type === 'DocTimeStamp' || subFilter === 'ETSI.RFC3161';
+    const isDocumentTimestamp = isPdfDocumentTimestamp(value.entries);
     const byteRange = declaredPdfSignatureByteRange(value.entries.ByteRange);
     const declared = {
       ...identity, filter: pdfNameValue(value.entries.Filter) ?? undefined, subFilter, scheme: pdfSignatureScheme(subFilter),
@@ -136,7 +140,7 @@ export async function inspectPdfSignatures(
       }),
       byteRange,
     };
-    const structurallyValid = Boolean(declared.filter && declared.subFilter
+    const structurallyValid = Boolean(!hasIndirectPdfSignatureMember(value.entries) && declared.filter && declared.subFilter
       && (value.entries.Type === undefined || type === 'Sig' || type === 'DocTimeStamp')
       && ((type === 'DocTimeStamp') === (subFilter === 'ETSI.RFC3161'))
       && (type !== 'DocTimeStamp' || value.entries.V === undefined || value.entries.V === 0));
@@ -166,7 +170,7 @@ export async function inspectPdfSignatures(
       continue;
     }
     const [, prefixLength, suffixStart] = coverage.byteRange;
-    const signers: ValidationSigners | undefined = nativeEvidence ? {} : undefined;
+    const signers: ValidationSigners | undefined = options.includeValidationEvidence !== false ? {} : undefined;
     const crypto = await verifyPdfSignatureCms(
       coverage.contents, [bytes.subarray(0, prefixLength), bytes.subarray(suffixStart, coverage.end)], subFilter, options.trustAnchors, signers,
       { legacyCertificates: original.entries.Cert },
@@ -174,7 +178,9 @@ export async function inspectPdfSignatures(
     options.signal?.throwIfAborted();
     const declaredQuality = crypto.integrity === 'valid' && ['1.7', '2.0'].includes(effectivePdfVersion(coveredDocument))
       ? declaredSignatureQuality(original.entries.Prop_Build) : undefined;
-    const row: SignatureResult = { ...signed, ...rules, ...crypto,
+    const { cadesAttributes, ...checked } = crypto;
+    const row: SignatureResult = { ...signed, ...rules, ...checked,
+      ...(declared.scheme === 'cades' && { pades: { signedFields: pdfPadesSignedFields(original.entries,cadesAttributes) } }),
       ...(declaredQuality && { declaredQuality }),
       name: originalField?.name ?? field?.name, label: originalField?.label ?? field?.label };
     rows.push(row);
@@ -217,12 +223,27 @@ export async function inspectPdfSignatures(
         row.trailingUnsignedBytes!, getCovered, options.signal, timestamps, approvals);
     }
   }
-  if (nativeEvidence) {
-    const documentTimestamps = [...validation.values()].filter(item => item.archivePrefix !== undefined).sort((a,b) => a.end-b.end);
+  if (validation.size) {
+    const documentTimestamps:ArchiveStamp[] = [];
+    for (const [row,candidate] of validation) {
+      if (candidate.archivePrefix === undefined || row.revision === undefined || !row.byteRange) continue;
+      documentTimestamps.push({...candidate,archivePrefix:candidate.archivePrefix,revision:row.revision,suffix:row.byteRange[2]!});
+    }
+    documentTimestamps.sort((a,b)=>a.end-b.end);
     const now = options.evidenceNow ?? new Date();
+    const checkArchives = pdfArchiveChecks(getCovered,now,options.trustAnchors,options.signal);
     for (const [row,candidate] of validation) {
       options.signal?.throwIfAborted();
-      row.validationEvidence = await assessPdfLongTermEvidence(candidate, documentTimestamps, nativeEvidence, now, options.trustAnchors);
+      if (nativeEvidence)
+        row.validationEvidence = await assessPdfLongTermEvidence(candidate, documentTimestamps, nativeEvidence, now, options.trustAnchors);
+      if (!row.pades) continue;
+      row.pades.material = pdfPadesMaterial(validationStore,row.validationEvidence);
+      const archives = await checkArchives(candidate,documentTimestamps);
+      if (archives.length) row.pades.archives = archives;
+      if (row.timestamp?.status === 'trusted' && new Date(row.timestamp.date) <= now)
+        row.pades.proofTime = {source:'signature',date:row.timestamp.date};
+      else if (archives[0] && new Date(archives[0].time) <= now)
+        row.pades.proofTime = {source:'document',date:archives[0].time};
     }
     options.signal?.throwIfAborted();
   }

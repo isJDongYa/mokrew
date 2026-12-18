@@ -7,7 +7,7 @@ import { inspectPdfPrintProfile, supportsPdfPrintProfile } from './pdfPrintProfi
 import { inspectPdfFontEmbedding } from './pdfProfileFontInspection.js';
 import { inspectPdfPageTransparency } from './pdfPageTransparencyInspection.js';
 import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
-import { pdfDictFromValue, pdfDictValue, pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { hasArchivalGroupSpace, inspectArchivalStructure } from './pdfArchivalInspection.js';
 
 const archival = /^PDF\/A-(?:1[ab]|2[abu]|3[abu]|4[ef]?)$/u;
 const accessibility = new Set(['PDF/UA-1','PDF/UA-2']);
@@ -17,35 +17,50 @@ export async function inspectSelectedPdfProfile(document, label, signal) {
         throw new TypeError('Choose a supported PDF/A, PDF/UA, or PDF/X inspection profile');
     }
     signal?.throwIfAborted();
-    if (supportsPdfPrintProfile(label)) return inspectPdfPrintProfile(document,label);
+    if (supportsPdfPrintProfile(label)) return inspectPdfPrintProfile(document,label,signal);
     if (archival.test(label)) {
-        const { fonts, pagesWithUnreadableContent } = await inspectPdfFontEmbedding(document,signal);
+        const { fonts, pagesWithUnreadableContent, mapping } = await inspectPdfFontEmbedding(document,signal,/[au]$/u.test(label));
         const missing = fonts.filter(font => !font.embedded);
         const checks=[{
             code:'pdfa-embedded-fonts', passed:missing.length ? false : pagesWithUnreadableContent.length ? null : true,
         }];
-        if (!label.startsWith('PDF/A-4')) return { label,fonts,pagesWithUnreadableContent,checks };
+        const {part,checks:rules,...archive}=inspectArchivalStructure(document,label,signal);
+        checks.push(...rules);
+        if (mapping) checks.push({code:'pdfa-text-mapping',
+            passed:mapping.unmapped.length?false:mapping.unresolved || pagesWithUnreadableContent.length?null:true,
+            objects:mapping.unmapped.slice(0,40).map(g=>[g.page,g.font,g.stream,g.operatorIndex,'<'+g.code+'>'].join(' · '))});
         const intents=extractPdfOutputIntents(document).filter(intent=>intent.subtype==='GTS_PDFA1' && intent.destinationOutputProfile?.validHeader);
         const transparent=[];
         const unready=[];
         const unknown=[];
-        const objects=document.objects;
+        const invalid=[],unmanaged=[];
         for (const page of document.getPages()) {
-            const result=inspectPdfPageTransparency(document,page,signal);
+            const intent=intents.find(i=>!i.pageNumber || part===4 && i.pageNumber===page.pageNumber);
+            const result=inspectPdfPageTransparency(document,page,signal,(device,resource,ref)=>{
+                if ((part!==2 && part!==3) || !device || resource) return;
+                const space=intent?.destinationOutputProfile.colorSpace?.trim();
+                if (!space || device!=='DeviceGray' && device!=='Device'+space) unmanaged.push(
+                    [page.pageNumber,ref,device].filter(Boolean).join(' · '));
+            });
             transparent.push(result);
             if (result.containsTransparency===null) unknown.push(page.pageNumber);
             if (result.containsTransparency) {
-                const group=pdfDictFromValue(pdfDictValue(objects,page.dict,'Group'));
-                const space=pdfDictValue(objects,group,'CS');
-                const namedSpace=pdfNameValue(Array.isArray(space) ? space[0] : space);
-                const hasBlendSpace=pdfNameValue(pdfDictValue(objects,group,'S'))==='Transparency' && Boolean(namedSpace);
-                if (!hasBlendSpace && !intents.some(intent=>!intent.pageNumber || intent.pageNumber===page.pageNumber)) unready.push(page.pageNumber);
+                if (part===1) unready.push(page.pageNumber);
+                else if (!hasArchivalGroupSpace(document,page.dict.entries.Group)) {
+                    const group=document.resolve(page.dict.entries.Group);
+                    if (!intent) unready.push(page.pageNumber);
+                    if (group?.entries?.CS!==undefined) invalid.push(page.pageNumber);
+                }
             }
             await new Promise(resolve=>setImmediate(resolve));
         }
-        checks.push({code:'pdfa4-transparency-blending-space',passed:unready.length ? false : unknown.length ? null : true,
+        if (part===2||part===3) checks.push({code:'pdfa-image-device-space',passed:unmanaged.length?false:unknown.length?null:true,
+            objects:unmanaged});
+        if (invalid.length) checks.push({code:'pdfa-page-group-space',passed:false,objects:invalid.map(String)});
+        const code=part===1?'pdfa1-transparency':part===4?'pdfa4-transparency-blending-space':'pdfa-transparency-blending-space';
+        checks.push({code,passed:unready.length ? false : unknown.length ? null : true,
             objects:(unready.length ? unready : unknown).map(String)});
-        return {label,fonts,pagesWithUnreadableContent,checks,transparencyPages:transparent};
+        return {label,fonts,pagesWithUnreadableContent,checks,transparencyPages:transparent,...archive,...(mapping?{mapping}:{})};
     }
     const logical = extractPdfLogicalStructure(document);
     const elements = logical?.elements ?? [];

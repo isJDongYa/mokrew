@@ -3,6 +3,8 @@
 import { colorFromAlternateComponents, colorFromRawOperands, } from './pdfColorConversion.js';
 import { pdfDictFromValue as dictFromValue, pdfNumericValue as numericValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfName, isPdfStream, } from '../syntax/pdfValues.js';
+import { pdfColorComponentCount } from './pdfColorComponents.js';
+export { pdfColorComponentCount };
 import { resolvePdfCieImageColorSpace } from './pdfCieColorspaces.js';
 export { indexedColorToRgb } from './pdfColorConversion.js';
 function dictValue(context, dict, key) {
@@ -57,12 +59,6 @@ function lookupBytes(context, value) {
         return context.decodeStream(resolved);
     }
     return Buffer.alloc(0);
-}
-export function pdfColorComponentCount(space) {
-    if (space.kind === 'DeviceCMYK' || space.kind === 'ICCBased' || space.kind === 'DeviceN') {
-        return space.components ?? space.colorantNames?.length ?? 4;
-    }
-    return ['DeviceRGB','CalRGB','Lab'].includes(space.kind) ? 3 : 1;
 }
 function baseColorRange(space, count) {
     if (space.kind === 'Lab') return [0, 100, ...space.range];

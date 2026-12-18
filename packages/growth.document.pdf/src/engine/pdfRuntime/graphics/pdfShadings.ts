@@ -58,7 +58,7 @@ export function resolvePdfShading(objects, value, resources, environmentBonds, r
     const coords = pdfNumberArray(pdfDictValue(objects, dict, 'Coords')) ?? [];
     const extend = pdfBooleanPair(pdfDictValue(objects, dict, 'Extend'));
     const domain = pdfNumberArray(pdfDictValue(objects, dict, 'Domain')) ?? [0,1];
-    if (domain.length !== 2 || domain[0] >= domain[1]) return null;
+    if (domain.length !== 2 || !Number.isFinite(domain[1]-domain[0])) return null;
     const stops = pdfShadingGradientStops(objects, pdfDictValue(objects, dict, 'ColorSpace'), functionValue, resources, domain, environmentBonds, renderingIntent);
     if (!stops || stops.length < 2) {
         return null;

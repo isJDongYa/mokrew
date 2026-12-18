@@ -9,7 +9,7 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
   active?:number;
   find:(query:string,signal:AbortSignal)=>Promise<{revision:number;matches:PdfReplacementMatch[];truncated:boolean}>;
   preview:(revision:number,commands:Fields[],signal:AbortSignal)=>Promise<Fields>;
-  apply:(revision:number,commands:Fields[])=>Promise<void>;
+  apply:(revision:number,commands:Fields[],current?:{match:PdfReplacementMatch;after:string})=>Promise<void>;
 }):void {
   if (signal.aborted) return;
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
@@ -58,13 +58,19 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
         replacements:group.map(({start,end})=>({start,end,text:replacement.value}))};
     });
   }
+  function currentMatch(){
+    if(options.active===undefined||query.value.trim()!==initial.trim())return;
+    const row=rows[options.active];
+    if(row?.box.checked&&!row.box.disabled&&rows.every(other=>other===row||!other.box.checked))
+      return {match:row.match,after:replacement.value};
+  }
   const apply=textButton(local('替换已确认项目','Replace confirmed occurrences'),()=>app.act(async()=>{
     if (!plan || apply.disabled || applying) return;
     const check=measuring,revision=plan.revision;
     if (!check || !await check || check!==measuring || !plan || revision!==plan.revision || applying) return;
     applying=true;
     apply.disabled=true;
-    try { await options.apply(revision,selectedEdits()); dialog.close(); }
+    try { await options.apply(revision,selectedEdits(),currentMatch()); dialog.close(); }
     catch (error) {
       applying=false;
       apply.disabled=false;
@@ -88,6 +94,7 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
     if(plan) {
       const usable=rows.filter(({box})=>!box.disabled);
       status.textContent=usable.filter(({box})=>box.checked).length+' / '+usable.length+' '+local('项已确认','confirmed');
+      if(currentMatch())status.textContent+=' · '+local('替换后定位下一项','Move to the next match after replacing');
       const restricted=rows.length-usable.length;
       if (restricted) status.textContent+=' · '+restricted+' '+local('项只读或为识别文字','read-only or recognized matches');
       if(plan.truncated) status.textContent+=' · '+local('仅显示前 200 项','Showing the first 200');

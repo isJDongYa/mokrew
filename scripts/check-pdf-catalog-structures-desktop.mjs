@@ -127,7 +127,11 @@ export async function checkPdfCatalogStructuresDesktop({ openOffice, saveDocumen
   await hit('confirm replacement attachment contents',picker + ' ' + button('确认'));
   await until(() => evaluate('!' + ui(picker)), 'standalone attachment picker closes');
   const attachmentBytes = async () => {
-    const response = await host.runtime.dispatch('document.resource',{ id:await activeDocument(), resource:nativeManifest.resourceId });
+    // Resource handles are issued per document revision. Locate the same
+    // Filespec after each edit and again after closing and reopening.
+    const current = (await snapshot()).attachments.find(item => item.id === nativeManifest.id);
+    assert.equal(current.filename,nativeManifest.filename);
+    const response = await host.runtime.dispatch('document.resource',{ id:await activeDocument(), resource:current.resourceId });
     return Buffer.from(response.base64,'base64').toString();
   };
   const manifestBytes = 'item,weight\ncrane,31\n';

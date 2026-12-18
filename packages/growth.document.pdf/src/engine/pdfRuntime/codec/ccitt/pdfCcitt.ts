@@ -71,7 +71,10 @@ export function decodePdfCcittFaxData(data, dict, maxOutputBytes = 256 * 1024 * 
         referenceChanges = line.changes;
         previousDamaged = damaged;
     }
-    if (imageHeight > rows.length) throw new Error('Truncated CCITT Fax raster');
+    // A standalone encoded stream can declare /Rows without /Height.
+    // With /EndOfBlock false, padding is not a substitute for missing rows.
+    if (imageHeight > rows.length || (Number.isFinite(rowCount) && rows.length<rowCount))
+        throw new Error('Truncated CCITT Fax raster');
     if (imageHeight > 0 && rows.length > imageHeight) throw new Error('CCITT Fax raster exceeds its image height');
     if (params.requiresEndOfBlock && !blockEnd) throw new Error('Missing CCITT Fax end-of-block marker');
     return Buffer.concat(rows);

@@ -40,6 +40,12 @@ export function pdfWritePolicy(ast, options: { mode?: WriteMode; purpose?: Outpu
   const unchanged = !ast.pendingObjects.size && !ast.contentStreams.size && !Object.keys(ast.trailerEntries).length;
   const signing = countPdfSignatures(ast.baseModel) > 0;
   const blockers: {code:string; message:string}[] = [];
+  const ambiguous = ast.source.dictionaryConflicts?.find(({owner}) => rewrite || owner === 'trailer'
+    || ast.pendingObjects.has(owner) || ast.contentStreams.has(owner));
+  if (ambiguous && (rewrite || !unchanged)) {
+    blockers.push({code:'duplicate-key', message:'PDF 字典键重复，不能重写含歧义的对象 ' + ambiguous.owner +
+      '（偏移 ' + ambiguous.firstOffset + '、' + ambiguous.offset + '）。'});
+  }
   if (ast.source.ending?.incompleteAt !== undefined && (rewrite || !unchanged))
     blockers.push({code:'incomplete-revision',message:'未完成的 PDF 修订不能写回。'});
   if (!rewrite && purpose === 'remove-content') blockers.push({code:'prefix-retained',message:'PDF 内容移除需要完整重写。'});

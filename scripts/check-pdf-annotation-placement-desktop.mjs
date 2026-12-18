@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {exposePdfRibbonCommand} from './check-pdf-local-desktop.mjs';
 
 const fixture='pdf-ui-overlap-routing-20261210.pdf';
 export const pdfAnnotationPlacementFixtures=[fixture];
@@ -394,6 +395,9 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
   await until(()=>withText('n-page text annotation'),'write the annotation contents without removing the object');
   await hit('undo the actual character deletion','.office-quick-actions button[aria-label="撤销"]:enabled');
   await until(()=>withText('In-page text annotation'),'recover the original annotation text');
+  const undoRevision=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.astRevision.revision;
+  await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(String(undoRevision))),
+    'wait for the selected annotation to match the undo revision before Delete');
   await until(()=>evaluate('Boolean('+ui(freeFrame)+')'),'restore the object selection after undoing the text change');
   await evaluate(ui('.pdf-document')+'.focus()');
   await key('Delete','Delete',46);
@@ -436,7 +440,8 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
     await until(async()=>{const [w,h]=await proportions();return Math.abs(w-h)>1000},'release Shift without moving the pointer to restore the oval');
     const style=await evaluate(`(() => {const s=getComputedStyle(${ui(oval)});return [s.stroke,s.fill,s.opacity,parseFloat(s.strokeWidth)]})()`);
     assert.deepEqual(style.slice(0,3),['rgb(18, 96, 164)','rgb(246, 206, 83)','0.62']);
-    assert.ok(style[3]>3);
+    const expectedStroke=3*await evaluate(ui(canvas)+'.getBoundingClientRect().width')/510;
+    assert.ok(Math.abs(style[3]-expectedStroke)<.01,JSON.stringify({style,expectedStroke}));
     await shift('keyDown',8);
     await shot('pdf-shape-ellipse-native-preview-color-and-live-constraint');
   },8);
@@ -455,17 +460,30 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
   await waitForForm();
   await draw('矩形标注',[200,79,270,123]);
   await until(async()=> (await annotations()).filter(item=>item.subtype==='Square').length===2,'persist the independent rectangle over the original page');
-  const repeated='.document-ribbon button[data-pdf-repeat-annotation][aria-label="重复放置矩形标注"]';
+  const repeatRevision=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.astRevision.revision;
+  await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(String(repeatRevision))),
+    'wait for the rectangle and its contextual tools to finish updating');
+  await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  const repeated=':is(.document-ribbon,.office-group-popup) button[data-pdf-repeat-annotation][aria-label="重复放置矩形标注"]';
+  const visibleArrow=':is(.document-ribbon,.office-group-popup) button[aria-label="在页上添加批注"]';
+  await exposePdfRibbonCommand({evaluate,ui,call,until},'在页上添加批注');
   const half=selector=>until(()=>evaluate(`(() => {const item=${ui(selector)},b=item?.getBoundingClientRect();if(!b?.width)return;
     const x=b.left+b.width/2,y=b.top+b.height/2;if (item.contains(document.elementFromPoint(x,y)))return {x,y};})()`),
     'reach an independent half of the actual split button');
-  const mainHalf=await half(repeated),arrowHalf=await half(menu);
+  const mainHalf=await half(repeated),arrowHalf=await half(visibleArrow);
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',...mainHalf});
-  await until(()=>evaluate(`${ui(repeated)}?.matches(':hover') && !${ui(menu)}.matches(':hover')`),'highlight the main half independently');
+  await until(()=>evaluate(`${ui(repeated)}?.matches(':hover') && !${ui(visibleArrow)}.matches(':hover')`),'highlight the main half independently').catch(async error=>{
+    await shot('pdf-split-hover-diagnostic');
+    console.error('Split',JSON.stringify({mainHalf,arrowHalf,info:await evaluate(`(()=>{
+      const node=${ui(repeated)},p=document.elementFromPoint(${mainHalf.x},${mainHalf.y});
+      return {hit:p?.outerHTML.slice(0,108),popup:!!${ui('.office-group-popup')},current:node?.getBoundingClientRect().toJSON(),hover:node?.matches(':hover')};
+    })()`)}));
+    throw error;
+  });
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',...arrowHalf});
-  await until(()=>evaluate(`${ui(menu)}?.matches(':hover') && !${ui(repeated)}.matches(':hover')`),'highlight the menu half independently');
+  await until(()=>evaluate(`${ui(visibleArrow)}?.matches(':hover') && !${ui(repeated)}.matches(':hover')`),'highlight the menu half independently');
   await pointer('mousePressed',mainHalf);
-  await until(()=>evaluate(`${ui(repeated)}?.matches(':active') && !${ui(menu)}.matches(':active')`),'press only the main half without opening its menu');
+  await until(()=>evaluate(`${ui(repeated)}?.matches(':active') && !${ui(visibleArrow)}.matches(':active')`),'press only the main half without opening its menu');
   await pointer('mouseReleased',mainHalf);
   await until(()=>evaluate(`${ui('.pdf-document')}?.dataset.pdfDrawing==='annotation-area' && ${ui(repeated)}?.getAttribute('aria-pressed')==='true'`),
     'the primary half starts drawing and gets its own active state');
@@ -477,20 +495,44 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
   await until(()=>evaluate(`${ui(repeated)}?.getAttribute('aria-pressed')==='false'`),'the one-use annotation command is idle again');
   assert.equal((await status()).cursor,unchanged.cursor);
   await hit('open only the annotation choices with the arrow',menu);
-  await until(()=>evaluate(`${ui(menu)}?.getAttribute('aria-expanded')==='true' && Boolean(${ui('[role=menuitemradio][aria-label="矩形标注"][aria-checked=true]')})`),
+  await until(()=>evaluate(`${ui(visibleArrow)}?.getAttribute('aria-expanded')==='true' && Boolean(${ui('[role=menuitemradio][aria-label="矩形标注"][aria-checked=true]')})`),
     'the expanded arrow shows the last choice without starting the drawing tool');
   assert.equal(await evaluate('Boolean('+ui('[data-pdf-drawing]')+')'),false);
   await escape();
-  await until(()=>evaluate(`${ui(menu)}?.getAttribute('aria-expanded')==='false' && document.activeElement===${ui(menu)}`),'Escape restores focus to the annotation choices');
+  await until(()=>evaluate(`(()=>{
+    const arrow=${ui(visibleArrow)},slot=arrow?.closest('.office-group-slot');
+    const anchor=slot?.inert?${ui('.document-ribbon .office-group-overflow')}:
+      slot?.dataset.officeGroup==='compact'?slot.querySelector('.office-group-trigger'):arrow;
+    return arrow?.getAttribute('aria-expanded')==='false' && anchor?.offsetWidth && document.activeElement===anchor;
+  })()`),'Escape restores focus to the visible launcher of the annotation choices').catch(async e=>{
+    console.error('Escape focus',await evaluate('document.activeElement?.outerHTML.slice(0,180)'));
+    throw e;
+  });
   await hit('open the actual annotation list','.document-ribbon button[aria-label="批注列表"]');
   await until(()=>evaluate(`${ui('.office-properties')}?.textContent.includes('现场便签')`),'the review panel lists the note at its updated position');
   const pixels=()=>evaluate(ui(canvas)+'?.toDataURL()');
+  const stableRevision=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.astRevision.revision;
+  const settled=()=>evaluate(`(async()=>{
+    const surface=${ui(stage+' .pdf-surface')},paper=${ui(canvas)};
+    if(!paper?.width||surface?.dataset.pdfRevision!==${JSON.stringify(String(stableRevision))})return false;
+    const width=paper.width;
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    return paper.isConnected && paper.width===width && !surface.closest('[aria-busy="true"]');
+  })()`);
+  await until(settled,'finish painting the final native revision before comparing themes');
   const rendered=await until(pixels,'mount the final annotation raster');
   await theme('浅色','light');
+  await until(settled,'finish painting the native revision in light mode');
   await until(async()=>await pixels()===rendered,'switch workspace colors while preserving the actual native appearance pixels');
   await shot('pdf-native-annotations-light-theme');
   await theme('深色','dark');
-  await until(async()=>await pixels()===rendered,'repaint the same appearance after restoring the dark theme');
+  await until(settled,'finish painting the native revision in dark mode');
+  await until(async()=>await pixels()===rendered,'repaint the same appearance after restoring the dark theme').catch(async error=>{
+    await shot('pdf-native-annotations-dark-diagnostic');
+    const size=src=>[Buffer.from(src.split(',')[1],'base64').readUInt32BE(16),Buffer.from(src.split(',')[1],'base64').readUInt32BE(20)];
+    console.error('Native raster dimensions before and after',size(rendered),size(await pixels()));
+    throw error;
+  });
   await shot('pdf-native-annotations-dark-theme');
   const index=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.annotationIndex;
   const selectedBatch=async()=>{

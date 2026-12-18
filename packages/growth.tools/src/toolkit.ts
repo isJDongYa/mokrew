@@ -11,7 +11,7 @@ import { digest } from '@mokrew/trait';
 
 import type { PreparedTool, Tool, ToolAvailability, ToolContext, ToolSource } from '@mokrew/contracts/tool';
 import type { EntryName } from '@mokrew/contracts/entries';
-import { inside, StaleToolError, takePptxSelectionReply, validateToolInput } from '@mokrew/contracts/tool';
+import { inside, pdfDetailCheck, StaleToolError, takePptxSelectionReply, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
 const goalTools = new Set(['goal_read_parent_turns', 'goal_check_result', 'file_list', 'file_inspect', 'file_read', 'file_search',
@@ -213,7 +213,10 @@ export class ToolKit {
     // An encoded UTF-16 unit cannot cost less than one UTF-8 byte.
     // For a known large selection, Buffer.from below computes the exact size.
     if ((!builtIn || output.length < inlineToolResultBytes) && Buffer.byteLength(output) < inlineToolResultBytes) return result;
-    const asset = this.resources.create('工具结果-' + now().slice(0, 10) + '.json', Buffer.from(output), this.scope(context),
+    const pdfDetail=pdfDetailCheck(result);
+    pdfDetail?.(context);
+    const scope=pdfDetail ? {...this.scope(context),pdfDetail} : this.scope(context);
+    const asset = this.resources.create('工具结果-' + now().slice(0, 10) + '.json', Buffer.from(output), scope,
       toolResultMime, undefined, repeatable ? 'pptx-ast-detail' : undefined);
     const preview = utf8Prefix(Buffer.from(result.text.slice(0, toolResultPreviewBytes)).subarray(0, toolResultPreviewBytes));
     return {

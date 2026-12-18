@@ -155,7 +155,7 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
             operations: interpretation.operations,
             ...(interpretation.pathHits ? {pathHits:interpretation.pathHits} : {}),
             ...(interpretation.formHits ? {formHits:interpretation.formHits} : {}),
-            markedContent: pdfPageMarkedContent(page, interpretation.operations, document.structure.logicalStructure),
+            markedContent: pdfPageMarkedContent(page, interpretation.operations, document.structure.logicalStructure,document.model),
         };
     });
     return {
@@ -433,7 +433,7 @@ function readPdfFontResourceFromDocument(filePath, document, resourceId) {
     };
     const displayName = nameValue(dictValue(document.objects, fontDict, 'BaseFont')) ?? resourceId;
     const descriptor = pdfFontDescriptorForFont(document.objects, fontDict);
-    const fontFile = pdfFontFileStreamForDescriptor(document.objects, descriptor);
+    const fontFile = pdfFontFileStreamForDescriptor(document.objects, descriptor,fontDict);
     if (!fontFile) {
         throw new Error(`PDF font resource has no embedded font file: ${resourceId}`);
     }

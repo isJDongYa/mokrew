@@ -76,6 +76,7 @@ function objectSourceFromParsedObject(parsed, entry) {
             startOffset: parsed.startOffset,
             endOffset: parsed.endOffset,
         },
+        ...(parsed.duplicateKeys ? {duplicateKeys:parsed.duplicateKeys} : {}),
         valueSpan: parsed.valueSpan,
         syntaxSpan: parsed.syntaxSpan,
     };
@@ -92,7 +93,7 @@ function xrefObjectError(entry, parsed) {
         generationNumber, offset, revision:entry.source.revisionIndex, section:entry.source.sectionIndex,
         ...(actual ? {actual} : {})});
 }
-export function parsePdfObjectGraphFromXref(buffer, xref, budget = undefined) {
+export function parsePdfObjectGraphFromXref(buffer, xref, budget?:import('./pdfParseBudget.js').PdfParseBudget) {
     const objects = new Map();
     const objectSources = new Map();
     const readObject=createPdfIndirectObjectReader(buffer);

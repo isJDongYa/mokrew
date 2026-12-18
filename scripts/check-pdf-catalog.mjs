@@ -343,7 +343,13 @@ test('PDF-E250/E251/E252 edit structure roles, descriptions and sibling reading 
   assert.throws(() => session.apply({...changed,role:'unmapped-role'}), /not defined/u);
   assert.throws(() => session.apply({...order,order:order.order.map((id,index) => index === 1 ? order.order[0] : id)}), /exactly/u);
   const revision = session.apply({kind:'document.batch',commands:[changed,order]});
-  assert.deepEqual([...revision.changedNodeIds].sort(),['pdf:object:22:0','pdf:object:24:0']);
+  // This fixture has no Info dictionary. Saving the modification date also updates the trailer.
+  assert.deepEqual([...revision.changedNodeIds].sort(),['pdf:document','pdf:object:22:0','pdf:object:24:0','pdf:object:40:0']);
+  const model = session.ast().model;
+  assert.equal(model.trailer.entries.Info.objectNumber,40);
+  const info = model.resolve(model.trailer.entries.Info).entries;
+  assert.deepEqual(Object.keys(info),['ModDate']);
+  assert.match(info.ModDate,/^D:\d{14}Z$/u);
   assert.ok(session.undo());
   assert.deepEqual((await readPdfDocumentModel(name,session.ast().model)).logicalStructure,base.logicalStructure);
   assert.ok(session.redo());

@@ -91,6 +91,8 @@ function colorSpaceNameFromImageSpace(colorSpace) {
 export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, stream, ref, objects, transform, edit, opacity, occurrenceId, environmentBonds, resources }) {
     const imageEncodingContext = createPdfImageEncodingContext(objects,environmentBonds,resources);
     const { resolve, resolveValues } = imageEncodingContext;
+    const renderingIntent = nameValue(resolve(stream.dict.entries.Intent));
+    if (renderingIntent) imageEncodingContext.colorContext.renderingIntent=renderingIntent;
     const filters = pdfImageFilters(imageEncodingContext, stream);
     const pixelInfo = resolvePdfImagePixelInfo(imageEncodingContext, stream);
     const mimeType = pdfImageMimeType(imageEncodingContext, stream);
@@ -99,7 +101,6 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
         ? resolvePdfStreamStorage(objects,stream,{environmentBonds}).data : imageEncodingContext.decodeStream(stream);
     const decode = numberArray(resolveValues(stream.dict.entries.Decode)) ?? undefined;
     const interpolate = resolve(stream.dict.entries.Interpolate);
-    const renderingIntent = nameValue(resolve(stream.dict.entries.Intent));
     const jbigIndex = filters.findIndex(filter => canonicalPdfStreamFilterName(filter)==='JBIG2Decode');
     const stored = pdfStreamStorageDictionary(stream.dict).entries;
     const filterParams = resolve(stored.DecodeParms ?? stored.DP);
@@ -112,8 +113,17 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     const bitsPerComponent = numericValue(resolve(stream.dict.entries.BitsPerComponent)) ?? pixelInfo?.bitsPerComponent;
     const colorSpace = colorSpaceNameFromImageSpace(pixelInfo?.colorSpace)
         ?? resolvedColorSpaceName(imageEncodingContext.colorContext, stream.dict.entries.ColorSpace);
+    const icc=pixelInfo?.colorSpace?.kind==='ICCBased' ? pixelInfo.colorSpace : undefined;
+    const declaration=icc ? resolve(stream.dict.entries.ColorSpace) : undefined;
+    const profileRef=Array.isArray(declaration) && isPdfRef(declaration[1]) ? refSnapshot(declaration[1]) : undefined;
     return {
         resourceId,
+        ...(icc ? {iccProfile:{
+            ...(profileRef ? {ref:profileRef} : {}),
+            components:icc.components,alternate:icc.alternate.kind,hasTransform:typeof icc.transform==='function',
+            ...(icc.profile ? {space:icc.profile.colorSpace,version:icc.profile.version} : {}),
+            ...(icc.fallbackReason ? {fallbackReason:icc.fallbackReason} : {}),
+        }} : {}),
         occurrenceId,
         name,
         pageNumber,

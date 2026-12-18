@@ -73,8 +73,12 @@ export function pdfNumberAppearance(text:string,rule?:NumericRule) {
     if(!rule || !text.trim())return text;
     const number=Number(text),{range,format}=rule;
     if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u.test(text.trim())||!Number.isFinite(number)
-        || (range?.min!==undefined && number<range.min) || (range?.max!==undefined && number>range.max))
-        throw new RangeError('PDF 字段必须是允许范围内的数字。');
+        || (range?.min!==undefined && number<range.min) || (range?.max!==undefined && number>range.max)) {
+        const bounds=range?.min!==undefined
+            ? range.max!==undefined ? range.min+' 至 '+range.max+'，含边界' : '不小于 '+range.min
+            : range?.max!==undefined ? '不大于 '+range.max : '';
+        throw new RangeError('PDF 字段必须是允许范围内的数字'+(bounds?'（'+bounds+'）':'')+'。');
+    }
     if(!format)return text;
     if(Math.abs(number)>=1e21)throw new RangeError('PDF 数值超出定点格式范围。');
     const [units,fraction]=Math.abs(number).toFixed(format.precision).split('.');

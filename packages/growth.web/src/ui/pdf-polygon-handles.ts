@@ -28,7 +28,7 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
   signal:AbortSignal;
   limit:Box;
   toPaper:(point:Point)=>Point;
-  fromScreen:(x:number,y:number)=>Point;
+  capturePageTransform:()=>((x:number,y:number)=>Point);
   label:(index:number)=>string;
   commit:(geometry:number[])=>void;
   closed?:boolean;
@@ -80,7 +80,10 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
     active=drag;
     const signal=AbortSignal.any([options.signal,drag.signal]);
     const [left,bottom,right,top]=options.limit;
-    const first=options.fromScreen(event.clientX,event.clientY);
+    // An automatic refit during a gesture must not change the committed
+    // point after the user has already seen its calibrated preview.
+    const fromScreen=options.capturePageTransform();
+    const first=fromScreen(event.clientX,event.clientY);
     const initial=vertices[index]!;
     let moved=false;
     let cancelled=false;
@@ -88,7 +91,7 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
     function move(next:PointerEvent):void {
       if (!moved && Math.hypot(next.clientX-event.clientX,next.clientY-event.clientY)<4) return;
       moved=true;
-      const nextPoint=options.fromScreen(next.clientX,next.clientY);
+      const nextPoint=fromScreen(next.clientX,next.clientY);
       draft=[...vertices];
       draft[index]={
         x:Math.max(left,Math.min(right,initial.x+nextPoint.x-first.x)),

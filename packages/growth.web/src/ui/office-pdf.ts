@@ -1,6 +1,7 @@
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import { element } from './dom.js';
 import { pdfTableEditor } from './pdf-table.js';
+import { showPdfTableReview } from './pdf-table-review.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { officeViewTools } from './office-workbench.js';
 import type { OfficeView, PdfSelection } from './office-workbench.js';
@@ -376,7 +377,12 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const decoration = (kind: PdfDecoration, caption: Caption, glyph: string) => {
     const numbered = kind === 'page-number' || kind === 'bates';
     return decorateForm(caption, glyph, [
-      ...pageBoundsFields,
+      ...(kind==='watermark'
+        ? [field('preset',['水印预设','Watermark preset'],'','text',[
+            ['', ['自定义','Custom']], ['保密',['保密','Confidential']], ['绝密',['绝密','Top secret']],
+            ['严禁复制',['严禁复制','Do not copy']], ['内部资料',['内部资料','Internal use']],
+          ]),field('first',['起始页','First page'],'1','number'),field('last',['结束页','Last page'],String(total),'number')]
+        : pageBoundsFields),
       field('group',['组名（同组替换）','Group (replace same group)'],kind),
       field('parity',['应用到','Apply to'],'all'),
       ...(kind==='page-number'?[field('numbering',['全册编号策略','Whole document numbering'],'sequence')]:[]),
@@ -395,6 +401,52 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       color: rgb(values.color ?? '#222222'),offsetX:Number(values.offsetX),offsetY:Number(values.offsetY),
       angle:Number(values.angle),opacity:Number(values.opacity)/100 }));
   };
+  const removeWatermark=tools.action(['删除水印','Remove watermark'],'eraser',anchor=>{
+    const preview=review?.previewDecoration;
+    if(!preview)return;
+    const bounds=anchor.getBoundingClientRect();
+    tools.app.popups.close();
+    tools.app.act(async()=>{
+      const result=await preview.watermarks(preview.signal);
+      if(preview.signal.aborted)return;
+      const targets=records(result.targets);
+      if(!targets.length){
+        tools.app.alert(tools.label(['未找到可独立删除的水印。正文、页眉和不可区分的内容均会保留。',
+          'No separate watermark was found. Text, headers and unrecognized content are preserved.']));
+        return;
+      }
+      const groups=new Map<string,Fields[]>();
+      for(const item of targets){
+        const id=stringValue(item.groupId);
+        if(!groups.has(id))groups.set(id,[]);
+        groups.get(id)!.push(item);
+      }
+      const choices:OfficeOption[]=[...groups].map(([id,items])=>{
+        const labels=[...new Set(items.map(item=>stringValue(item.text)))].join(' / ');
+        return [id,[id+' · '+labels+' · '+items.length+' 页',id+' · '+labels+' · '+items.length+' pages']];
+      });
+      const first=targets.find(item=>item.pageNumber===pageNumber)??targets[0]!;
+      showPdfDecorationForm(tools,bounds,[
+        field('group',['选择水印组','Watermark group'],stringValue(first.groupId),'text',choices),
+        field('first',['起始页','First page'],'1','number'),field('last',['结束页','Last page'],String(total),'number'),
+        field('parity',['应用到','Apply to'],'all'),
+      ],values=>{
+        const from=Number(values.first),to=Number(values.last);
+        if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<1||to<from||to>total)
+          throw new RangeError(tools.label(['请选择有效的页码范围。','Choose a valid page range.']));
+        const edits=(groups.get(values.group??'')??[]).flatMap(({pageNumber,groupId,nodeId})=>{
+          const n=numeric(pageNumber);
+          return n<from||n>to||values.parity!=='all'&&n%2!==Number(values.parity==='odd')
+            ? []:[{operation:'removePageWatermark',pageNumber,groupId,nodeId}];
+        });
+        if(!edits.length)throw new Error(tools.label(['选中的页内无可分离水印。','No separate watermark in this range.']));
+        return {operation:'batch',edits};
+      },preview.inspect,{page:numeric(first.pageNumber),total,signal:preview.signal,automatic:true,
+        note:tools.label(['只移除选中组的独立水印，正文、页眉和不可区分的内容会保留。',
+          'Remove only the selected separate watermark. Text, headers and ambiguous content are preserved.']),
+        commit:edit=>preview.commit(edit,numeric(result.revision),preview.signal)});
+    });
+  },{disabled:!review?.previewDecoration});
   const surfaceImage = (watermark: boolean) => {
     const caption: Caption = watermark ? ['图片水印', 'Image watermark'] : ['背景图片', 'Background image'];
     return tools.action(caption, watermark ? 'stamp' : 'image', anchor => {
@@ -503,7 +555,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     pdfFlattenControl(view,annotations.filter(item=>!['Popup','Widget'].includes(String(item.subtype))),
       'annotations',pageNumber,(ids,frame)=>review.flattenFormCopy!(ids,pageNumber,frame)):undefined;
   const comment = pdfAnnotationTools(view, target, defaultPoint, review);
-  const redaction = pdfRedactionTools(view, target, review);
+  const redaction = pdfRedactionTools(view, target, records(snapshot.pageSizes), rgb, review);
   const markup = (markupType: string) => target.quadPoints?.length ? action('addTextMarkupAnnotation', { markupType, quadPoints: target.quadPoints }) : undefined;
   const textMarkup = (kind:PdfTextMarkup, caption:Caption, glyph:string) => review?.markupText
     ? tools.action(caption,glyph,()=>review.markupText?.(kind),{pressed:review.markupMode?.()===kind})
@@ -652,7 +704,10 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   };
   function formatMenu(key:'family'|'size',caption:Caption,glyph:string,current:string,choices:string[]) {
     const control=tools.action(caption,glyph,anchor=>{
-      const invalid=key==='family' ? tools.label(['请选择一种可用字体。','Select an available font.'])
+      const invalid=key==='family' ? (value:string)=>tools.label([
+        '当前 PDF 文字工具未提供字体“'+value.trim()+'”。请保留原字体，或在字体列表中选择 '+choices.join('、')+'。',
+        'The PDF text tool does not offer “'+value.trim()+'”. Keep the original font or choose '+choices.join(', ')+' in the font list.',
+      ])
         : tools.label(['请输入 1 至 300 pt 的字号。','Enter a font size from 1 through 300 pt.']);
       const style=(value:string)=>({[key]:key==='size' ? Number(value) : value});
       openPdfTextStyleMenu(tools.app,anchor,{label:tools.label(caption),current,choices,invalid,size:key==='size',
@@ -930,6 +985,10 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   placeSignature.setAttribute('aria-haspopup','menu');
   const table=tools.action(['插入表格','Insert table'],'table',()=>pdfTableEditor(tools,pageNumber,cropBox,defaultPoint),
     {disabled:object(snapshot.pdfAccess).modify===false});
+  const reviewTable=tools.action(['识别并编辑表格','Review and edit table'],'table-2',()=>{
+    const service=review?.tableReview;
+    if(service)tools.app.act(()=>showPdfTableReview(tools,pageNumber,service));
+  },{disabled:!review?.tableReview||object(snapshot.pdfAccess).modify===false||object(snapshot.pdfAccess).copy===false});
   const runItem=(caption:Caption,icon:string,tab:string,id:string,disabled=false)=>({
     label:tools.label(caption),icon,disabled:disabled || !review?.runCommand,run:()=>review?.runCommand?.(tab,id),
   });
@@ -997,7 +1056,10 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         tools.action(['查找替换','Find and replace'],'replace',()=>review?.findReplace?.(),{disabled:!review?.findReplace}),
         ...officeViewTools(view, ['navigation', 'properties']))),
     tools.tab('edit', ['编辑', 'Edit'],
-      tools.group(['文字', 'Text'], tools.primary(placeText), addText, replace,editWithFont,textStyle,formatting,reflowText,
+      tools.group(['文字', 'Text'], tools.primary(placeText), ...(review?.selectTextOnly ? [tools.menu(['编辑内容','Edit content'],'mouse-pointer',[
+        {label:tools.label(['文字和图形','Text and graphics']),checked:!review.textOnly,run:()=>review.selectTextOnly!(false)},
+        {label:tools.label(['仅文字','Text only']),checked:!!review.textOnly,run:()=>review.selectTextOnly!(true)},
+      ],false,'position')] : []), addText, replace,editWithFont,textStyle,formatting,reflowText,
         painter,copyStyle,applyStyle,clearStyle,textBackground,styleSummary,
         tools.command(['删除选中文字', 'Delete selected text'], 'eraser', canReplace && !ocrRef ? replacement('') : undefined),
         tools.action(['翻译选中文字', 'Translate selected text'], 'languages', () => review?.translateSelection?.(),
@@ -1023,7 +1085,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         tools.action(['页面对象','Page objects'],'list-tree',()=>review.openObjects?.()),geometryPreferences,...((formTarget||vectorTarget)&&picks.length<=1?[shapeTransform]:[]),...(picks.length>1 ? [arrangeObjects,...(grouped?[moveGroup]:[])]:[]))] : []),
       tools.group(['媒体', 'Media'], mediaFile(['嵌入视频', 'Embed video'], 'video', 'video', ['mp4','webm']),
         mediaFile(['嵌入音频', 'Embed audio'], 'volume-2', 'audio', ['wav','mp3','flac','m4a'])),
-      tools.group(['矢量形状', 'Vector shapes'], shapeCommand,table, tools.rows([vectorOutline, vectorOrder], [removeGraphic,vectorEdit])),
+      tools.group(['矢量形状', 'Vector shapes'], shapeCommand,tools.rows([table],[reviewTable]),tools.rows([vectorOutline, vectorOrder], [removeGraphic,vectorEdit])),
       tools.group(['复用图形', 'Reusable graphics'], tools.primary(addForm), tools.rows([placeForm, detachForm], [formFill])),
       tools.group(['链接', 'Links'], split(tools.action(['链接编辑模式','Link editing mode'],'link-2',()=>review?.linkTool?.(),
         {disabled:!review?.linkTool,pressed:review?.linkToolActive}),['更多链接操作','More link actions'],[
@@ -1046,7 +1108,16 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.group(['文档信息', 'Document information'], tools.form(['文档属性', 'Document properties'], 'info', [
         field('Title', ['标题', 'Title'], stringValue(documentInfo.Title)), field('Author', ['作者', 'Author'], stringValue(documentInfo.Author)),
         field('Subject', ['主题', 'Subject'], stringValue(documentInfo.Subject)),
-      ], values => ({ operation: 'setMetadata', values })),
+        field('destination', ['写入位置', 'Write to'], xmp.ref && xmp.invalidXml !== true ? 'both' : 'info', 'text',
+          xmp.invalidXml === true ? [['info',['仅文档信息','Document information only']]] : [
+            ['info',['仅文档信息','Document information only']],
+            ['both',['同步改动到 XMP','Sync changes to XMP']],
+          ]),
+      ], ({destination,...input}) => {
+        const changed=Object.entries(input).filter(([key,value])=>value!==stringValue(documentInfo[key]));
+        if (!changed.length) throw new Error(tools.label(['请先修改文档属性。','Change a property first.']));
+        return {operation:'setMetadata', values:Object.fromEntries(changed), syncXmp:destination==='both'};
+      }),
       tools.form(['XMP 属性', 'XMP properties'], 'file-text', [
         field('title', ['标题', 'Title'], stringValue(xmp.title)), field('author', ['作者', 'Author'], stringValue(xmp.author)),
         field('description', ['说明', 'Description'], stringValue(xmp.description), 'textarea'),
@@ -1120,7 +1191,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       ],async values=>{
         const current=plan(values);
         if (!candidate || preview.signal.aborted || JSON.stringify(current)!==JSON.stringify(candidate.edit)) throw new Error(stale);
-        await preview.commitLabels(candidate.edit,candidate.revision,owner.signal);
+        await preview.commit(candidate.edit,candidate.revision,owner.signal);
       },undefined,()=>owner.abort(),form=>{
         const summary=element('div','pdf-range-summary'),submit=form.querySelector('button')!;
         summary.setAttribute('role','status');
@@ -1169,7 +1240,12 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           values => ({ operation: 'setPageBackground', ...pageBounds(values), color: rgb(values.color ?? '#ffffff') })),
         surfaceImage(false), surfaceImage(true),
       ], [decorateForm(['移除背景', 'Remove background'], 'eraser', pageBoundsFields,
-        values => ({ operation: 'setPageBackground', ...pageBounds(values), color: null }))]))),
+        values => ({ operation: 'setPageBackground', ...pageBounds(values), color: null })),removeWatermark])),
+      tools.group(['批量水印','Watermark copies'],tools.rows([
+        tools.action(['批量添加水印','Batch add watermark'],'files',()=>review?.batchOutput?.('watermark-add'),{disabled:!review?.batchOutput}),
+      ],[
+        tools.action(['批量删除水印','Batch remove watermark'],'eraser',()=>review?.batchOutput?.('watermark-remove'),{disabled:!review?.batchOutput}),
+      ]))),
     tools.tab('comment', ['批注', 'Comment'],
       tools.group(['文字符号', 'Text markup'], highlight, ...([
         ['Underline', ['下划线', 'Underline'], 'underline'],
@@ -1197,7 +1273,9 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.group(['测量设置','Measurement options'],comment.perimeter,comment.measurementSettings)),
     tools.tab('tools', ['工具', 'Tools'],
       tools.group(['打印','Print'],tools.action(['批量打印','Batch print'],'printer',()=>review?.printQueue?.(),
-        {disabled:!review?.printQueue||object(snapshot.pdfAccess).print===false})),
+        {disabled:!review?.printQueue||object(snapshot.pdfAccess).print===false}),
+        tools.action(['页面拼版','Page imposition'],'grid-2x2',()=>review?.printQueue?.(true),
+          {disabled:!review?.printQueue||object(snapshot.pdfAccess).print===false})),
       tools.group(['扫描件', 'Scanned pages'], tools.action(['扫描识别', 'Recognize scan'], 'scan-text',
         () => review?.openOcr(), { disabled: !review }),
       tools.action(['批量识别文字','Batch text recognition'],'files',()=>review?.batchOutput?.('ocr'),{disabled:!review?.batchOutput}),
@@ -1245,17 +1323,18 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.group(['签名', 'Signatures'], imageFile(['放置签名图片', 'Place a signature image'], 'signature', { ...defaultPoint, width: 110, height: 40 }),
         signatureAppearance,placeSignature,
         tools.action(['数字签名', 'Digital signatures'], 'badge-check', () => tools.app.act(() => review?.signatures()), { disabled: !review }))),
-    tools.tab('protect', ['保护', 'Protect'], tools.group(['标记敏感内容', 'Mark sensitive content'], redaction.text, redaction.area),
-      tools.group(['遮盖标记', 'Redaction marks'], redaction.preview, redaction.move, redaction.withdraw),
+    tools.tab('protect', ['保护', 'Protect'], tools.group(['标记敏感内容', 'Mark sensitive content'], redaction.text, redaction.area, redaction.pages),
+      tools.group(['遮盖标记', 'Redaction marks'], redaction.style, redaction.preview, redaction.move, redaction.withdraw),
       tools.group(['副本', 'Copy'], redaction.apply, tools.action(['生成清理副本', 'Create a clean copy'], 'file-output',
-        () => tools.app.act(() => review?.cleanCopy()), { disabled: !review })),
+        () => tools.app.act(() => review?.cleanCopy()), { disabled: !review }),
+        tools.action(['文档定稿','Finalize document'],'file-check',()=>tools.app.act(()=>review?.finalize()),{disabled:!review})),
       tools.group(['文档权限', 'Document permissions'], tools.action(['PDF 保护设置', 'PDF protection settings'], 'lock',
         () => tools.app.act(() => review?.protection()), { disabled: !review }),
         tools.action(['保护任务说明','Protection guide'],'info',anchor=>{
           const guide=element('div','pdf-delete-pages-summary pdf-protection-guide');
           for(const entry of [
             ['权限 · 设置打开凭据、修改与打印许可，另存受保护副本。','Permissions · Save a separate copy with access, editing and printing permissions.'],
-            ['定稿 · 当前未提供独立定稿功能。限制编辑仍由阅读器执行。','Finalization · No separate finalization action. Edit restrictions depend on the viewer.'],
+            ['定稿 · 将选中字段和批注外观固化到独立副本，其他内容仍按原权限编辑。','Finalization · Flatten selected appearances in a copy. Other content keeps its editing permissions.'],
             ['脱敏 · 标记和预览仍保留原文。导出脱敏副本后重新打开核验。','Redaction · Marks and previews retain the source. Reopen the exported copy and verify removal.'],
             ['清理 · 在单独副本中移除所选元数据和附件等信息。','Cleanup · Remove selected metadata and attachments in a separate copy.'],
           ] as const)guide.append(element('p','',tools.label(entry)));

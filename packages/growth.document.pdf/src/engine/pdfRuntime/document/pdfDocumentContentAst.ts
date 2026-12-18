@@ -551,6 +551,11 @@ export function encodeEditedPdfContentStream(ast: ContentAst) {
   let priorOriginal: IdentifiedOperation | undefined;
   for (const operation of ast.nodes) {
     const origin = source.origins.get(operation.nodeId);
+    if (operation.operandError==='operand-range' && origin?.operation!==operation) {
+      throw Object.assign(new Error('Out-of-range operand for '+operation.operator),{
+        code:'pdf-content.operand-range',nodeId:operation.nodeId,
+      });
+    }
     if (!origin) {
       parts.push(newline, serializePdfContentAstNode(operation), newline);
       priorOriginal = undefined;

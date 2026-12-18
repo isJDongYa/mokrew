@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfTextAppearanceEditing.mjs
+import { taggedFormAppearances } from './pdfTaggedFormFont.js';
 import { encodePdfTextForFont } from './pdfPageTextEditing.js';
 import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction } from '../font/pdfTextRun.js';
 import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
@@ -37,14 +38,14 @@ export function writePdfAppendedTextFont({ nextRef, addObject, completeMetrics }
     return reference;
 }
 
-export function pdfAppendedTextOperations(command, fontName = 'MokrewHelvetica', alphaName) {
+export function pdfAppendedTextOperations(command, fontName = 'MokrewHelvetica', alphaName, encodedText=command.text) {
     const color = command.color ?? [0, 0, 0];
     const fontSize = command.fontSize ?? 12;
     const radians = (command.rotationDegrees ?? 0) * Math.PI / 180;
     const cos = Math.cos(radians), sin = Math.sin(radians);
     const matrix = [cos, sin, -sin, cos, command.x, command.y].map(value => Number(formatNumber(value)));
     const operation = (operator, operands = []) => ({ operator, operands });
-    const shows = [operation('Tm',matrix),operation('Tj',[command.text])];
+    const shows = [operation('Tm',matrix),operation('Tj',[encodedText])];
     if (command.boxWidth!==undefined || /[\r\n]/u.test(command.text)) {
         const text=command.text.replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
         const font=createPdfFontDefinition(new Map(),fontName,dict({
@@ -75,7 +76,7 @@ export function pdfAppendedTextOperations(command, fontName = 'MokrewHelvetica',
 
 import { pdfNumberAppearance } from '../document/pdfStandardFormRules.js';
 
-export function formTextAppearancePlan(model, field, value) {
+export function formTextAppearancePlan(model, field, value, indexes = field.selectedIndexes) {
     const acroForm = resolvedDict(model, model.catalog.entries.AcroForm);
     if (!acroForm) throw new Error('PDF AcroForm dictionary is unavailable for appearance generation');
     const resources = resolvedDict(model, acroForm.entries.DR);
@@ -88,7 +89,12 @@ export function formTextAppearancePlan(model, field, value) {
     const fontResource = fonts?.entries[fontName];
     if (fontResource === undefined) throw new Error(`PDF form field default font resource is missing: ${fontName}`);
     const multiSelectChoice = field.type === 'Ch' && ((field.flags ?? 0) & (1 << 21)) !== 0;
-    const display = item => field.type === 'Ch' ? field.options?.find(option => option.exportValue === item)?.displayValue ?? item : item;
+    const display = (item, position = 0) => {
+        if (field.type !== 'Ch') return item;
+        const option = field.options?.[indexes?.[position]];
+        if (option && option.exportValue === item) return option.displayValue ?? item;
+        return field.options?.find(candidate => candidate.exportValue === item)?.displayValue ?? item;
+    };
     const rawText = Array.isArray(value) ? value.map(display).join(multiSelectChoice ? '\n' : ', ') : String(display(value));
     const text = (field.flagNames ?? []).includes('Password') ? '*'.repeat([...rawText].length) : pdfNumberAppearance(rawText,field.numberRule);
     const multiline = multiSelectChoice || ((field.flags ?? 0) & 4096) !== 0;
@@ -235,9 +241,10 @@ export function createFormTextAppearanceStream(plan, widget, hasBorderStyle = Bo
     });
 }
 
-export function writePdfFormFieldValues({ model, formValues, addObject, nextRef, catalogRef, pendingDict, replaceEntries }) {
+export function writePdfFormFieldValues({ model, environmentBonds, formValues, formIndexes, addObject, nextRef, catalogRef, pendingDict, replaceEntries }) {
     const fields = extractPdfAcroFormFields(model);
     const explicitAppearanceMatrix = Number(effectivePdfVersion(model)) < 1.3;
+    const ensureEmbedded=taggedFormAppearances(model,environmentBonds,nextRef,addObject);
     let generatedTextAppearance = false;
     for (const [fieldName, value] of formValues) {
         const matches = fields.filter(({ name: candidate, terminal }) => terminal && candidate === fieldName);
@@ -249,7 +256,7 @@ export function writePdfFormFieldValues({ model, formValues, addObject, nextRef,
         const resetting = value === PDF_FORM_VALUE_RESET;
         const requestedValue = resetting ? field.defaultValue : value;
         const choiceSelection = field.type === 'Ch' && requestedValue != null
-            ? pdfChoiceFieldSelection(field, requestedValue) : null;
+            ? pdfChoiceFieldSelection(field, requestedValue, formIndexes?.get(fieldName)) : null;
         const effectiveValue = choiceSelection?.value ?? requestedValue
             ?? (field.type === 'Btn' ? 'Off' : field.type === 'Ch' ? [] : '');
         const encodedValue = field.type === 'Btn' ? name(effectiveValue)
@@ -272,7 +279,8 @@ export function writePdfFormFieldValues({ model, formValues, addObject, nextRef,
             }
         }
         else if (['Tx', 'Ch'].includes(field.type) && (field.widgets?.length ?? 0) > 0) {
-            const plan = formTextAppearancePlan(model, field, effectiveValue);
+            const plan = formTextAppearancePlan(model, field, effectiveValue, choiceSelection?.selectedIndexes);
+            ensureEmbedded(plan);
             for (const widget of field.widgets) {
                 const widgetRef = editableRefSnapshot(widget.ref);
                 const widgetObject = widgetRef ? model.objects.get(objectKey(widgetRef.objectNumber, widgetRef.generationNumber)) : null;

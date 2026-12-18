@@ -139,8 +139,14 @@ test('PDF-P029–P035 PDF-P037 PDF-P041–P043 PDF-P045–P048 PDF-V008–V011 d
     assert.ok(trace.valueSpan.startOffset > 0);
     assert.ok(trace.tokens.some(item=>item.kind==='name'));
     assert.deepEqual(model.trailer.entries.Root,{kind:'ref',objectNumber:1,generationNumber:0});
-    assert.deepEqual(model.trailer.entries.ID.map(value=>Buffer.from(value,'latin1').toString('hex')),
-      ['0123456789abcdef1032547698badcfe','abcdef0123456789547698badcfe1032']);
+    const identifiers=trailer=>trailer.entries.ID.map(value=>Buffer.from(value,'latin1').toString('hex'));
+    const previous=identifiers(model.xref.revisions[1].sections[0].trailer);
+    assert.deepEqual(previous,['0123456789abcdef1032547698badcfe','abcdef0123456789547698badcfe1032']);
+    const current=identifiers(model.trailer);
+    assert.equal(current.length,2);
+    assert.equal(current[0],previous[0]);
+    assert.match(current[1],/^[0-9a-f]{32}$/u);
+    assert.notEqual(current[1],previous[1]);
     const lzwStream = obj(model,'7 0');
     assert.deepEqual(getPdfStreamDecodeParams(lzwStream.dict).map(params=>params?.entries.Predictor ?? null),[null,2]);
     for (const [id, expected, result] of [

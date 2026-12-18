@@ -15,7 +15,8 @@ type Services = {
   languages(signal: AbortSignal): Promise<{ available: boolean; languages: string[] }>;
   recognize(page: number, languages: string[], signal: AbortSignal, region?: PdfOcrBox, preprocess?:Record<string,number|boolean>): Promise<PdfOcrResult>;
   drop(page:number,candidateId:string,lineId:number,revision:number,signal:AbortSignal):Promise<{candidateId?:string;total:number}>;
-  locate(page: number, bounds: PdfOcrBox): void;
+  locate(page: number, bounds: PdfOcrBox, lowConfidence:boolean, overlaps:PdfOcrBox[]): void;
+  clearRegion():void;
   preview(page:PdfOcrResult,revision:number,editable:boolean,signal:AbortSignal):Promise<string>;
   write(pages: PdfOcrResult[], revision: number, editable: boolean, signal: AbortSignal): Promise<void>;
 };
@@ -23,7 +24,7 @@ type Status = 'queued' | 'reading' | 'done' | 'empty' | 'error' | 'cancelled';
 type Result = { page:number; selected?:boolean;status:Status; region?:PdfOcrBox; result?:PdfOcrResult; error?:string; card?:HTMLElement };
 const lowConfidence = .75;
 
-export function pdfPageRange(text: string, total: number, limit = 200): number[] {
+export function pdfPageRange(text: string, total: number, limit = 200, preserveOrder=false): number[] {
   const pages = new Set<number>();
   for (const part of text.split(/[,，]/u)) {
     const range = part.trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/u);
@@ -32,7 +33,8 @@ export function pdfPageRange(text: string, total: number, limit = 200): number[]
     if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || last < first || last > total || last-first >= limit) return [];
     for (let page = first; page <= last; page++) pages.add(page);
   }
-  return pages.size <= limit ? [...pages].sort((a, b) => a-b) : [];
+  if(pages.size>limit)return [];
+  return preserveOrder?[...pages]:[...pages].sort((a, b) => a-b);
 }
 
 export function createPdfOcrPanel(app: Workbench, service: Services) {
@@ -42,6 +44,11 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
   const language = element('select');
   language.setAttribute('aria-label', local('识别语言', 'Recognition language'));
   language.append(new Option(local('自动检测', 'Detect automatically'), ''));
+  const code=input(local('识别语言代码','Recognition language code'));
+  const manual=field(code.placeholder,code);
+  code.placeholder='en-US';
+  manual.hidden=true;
+  let languages:string[]=[];
   const range = input(local('页码范围', 'Page range'), String(service.selection().page));
   range.setAttribute('aria-label', local('页码范围', 'Page range'));
   range.placeholder = '1–3, 5';
@@ -118,8 +125,13 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
   outputs.append(compare,save, editable);
   const writeHelp=element('p','muted',local('本机识别结果可在下方更正。可搜索层保持原图，可编辑文字将覆盖对应图像区域。',
     'Correct the local results below. The searchable layer retains the image. Editable text covers the recognized areas.'));
-  root.append(field(local('识别语言', 'Recognition language'), language), field(local('页码范围', 'Page range'), range),
+  root.append(field(local('识别语言', 'Recognition language'), language), manual,field(local('页码范围', 'Page range'), range),
     enhancement, options, available, report, writeHelp,outputs, list);
+  language.addEventListener('change',()=>{
+    manual.hidden=language.value!=='manual';
+    available.textContent='';
+    if(!manual.hidden)code.focus();
+  });
   range.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) multiple.click() });
 
   const retryable=()=>results.filter(item=>['error','cancelled','empty'].includes(item.status));
@@ -130,7 +142,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     select.disabled=current.disabled;
     area.disabled = current.disabled || !service.selection().region;
     language.disabled = !ready || busy;
-    for(const control of [turn,deskew,contrast,threshold,denoise])control.disabled=language.disabled;
+    for(const control of [code,turn,deskew,contrast,threshold,denoise])control.disabled=language.disabled;
     range.disabled = !ready || busy;
     stop.hidden = !batch;
     retry.hidden=!retryable().length;
@@ -138,6 +150,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     if (stale) {
       batch?.abort();
       cancelComparison?.();
+      service.clearRegion();
       report.textContent=expiredMessage;
     }
     list.inert=stale || writing || removing;
@@ -157,6 +170,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
       const next=await service.drop(result.page,page.candidateId,line.lineId,revision,lifetime.signal);
       if(lifetime.signal.aborted || outdated() || result.result!==page)return;
       page.runs.splice(index,1);
+      service.clearRegion();
       page.candidateId=next.candidateId;
       if(!next.total)result.status='empty';
       show(result);
@@ -215,7 +229,15 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
         edit.value = line.text;
         edit.setAttribute('aria-label', local('识别行 ', 'Recognized line ') + (index + 1));
         edit.dataset.ocrLine = String(index + 1);
-        const locate = () => { if (!outdated()) service.locate(result.page, line.rect) };
+        const locate = () => {
+          if (outdated()) return;
+          const [x0,y0,x1,y1]=line.rect;
+          const overlaps=(result.result?.runs??[]).filter(other=>{
+            const [left,bottom,right,top]=other.rect;
+            return other!==line && x0<right && x1>left && y0<top && y1>bottom;
+          }).map(other=>other.rect);
+          service.locate(result.page,line.rect,line.confidence<lowConfidence,overlaps);
+        };
         edit.addEventListener('focus', locate);
         edit.addEventListener('pointerdown', locate);
         if(line.review?.length) {
@@ -256,9 +278,22 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     result.card = card;
   }
 
+  function resolvedLanguages() {
+    if (language.value!=='manual')return language.value ? [language.value] : [];
+    const typed=code.value.trim();
+    const match=languages.find(id=>id.toLowerCase()===typed.toLowerCase());
+    if (match) { available.textContent='';return [match] }
+    available.textContent=typed
+      ? local('本机识别服务没有提供语言“'+typed+'”。请在上方“识别语言”中改选本机支持的语言，或使用自动检测。',
+        'The local recognizer does not offer “'+typed+'”. Choose a supported recognition language above or use automatic detection.')
+      : local('请填写上方列表中的语言代码，例如 en-US。','Enter a language code from the list above, for example en-US.');
+    code.focus();
+    return undefined;
+  }
   async function beginRecognition(pages:number[],region?:PdfOcrBox) {
-    if (batch || writing || !ready) return;
+    if (batch || writing || !ready || !resolvedLanguages()) return;
     revision=service.revision();
+    service.clearRegion();
     results=pages.map(page=>({page,status:'queued',region}));
     list.replaceChildren();
     await recognize(results);
@@ -266,6 +301,8 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
 
   async function recognize(targets:Result[]) {
     if (batch || writing || !ready || !targets.length || revision!==service.revision()) return;
+    const capturedLanguages=resolvedLanguages();
+    if(!capturedLanguages)return;
     if([deskew,contrast,threshold].some(control=>!control.value || !control.checkValidity())){
       enhancement.open=true;
       report.textContent=local('请检查纠偏角度、对比度和二值化范围。','Check deskew angle, contrast and threshold.');
@@ -275,7 +312,6 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
       contrast:Number(contrast.value),denoise:denoise.checked};
     const controller = new AbortController();
     batch = controller;
-    const capturedLanguages=language.value ? [language.value] : [];
     const owner=service.selection().name;
     const progress=()=>{
       const count=results.filter(result=>result.status==='done' || result.status==='empty').length;
@@ -370,6 +406,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     update();
     try {
       await service.write(pages, revision, asEditable, lifetime.signal);
+      service.clearRegion();
       revision = service.revision();
       report.textContent = asEditable ? local('已写入可编辑文字', 'Editable text written')
         : local('已写入可搜索文字层', 'Searchable text layer written');
@@ -381,9 +418,12 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     if (lifetime.signal.aborted) return;
     loading = false;
     ready = result.available;
+    languages=result.languages;
     const names = new Intl.DisplayNames([app.language], { type: 'language', fallback: 'code' });
     for (const item of result.languages) language.append(new Option((names.of(item) ?? item) + ' (' + item + ')', item));
-    available.textContent = ready ? '' : local('当前平台没有可用的本机识别服务', 'Local recognition is unavailable on this platform');
+    if(ready)language.append(new Option(local('按语言代码选择…','Choose by language code…'),'manual'));
+    available.textContent = ready ? '' : local('本机识别服务未启用。请检查系统文字识别支持，恢复后重新打开扫描识别。',
+      'Local recognition is unavailable. Check system recognition support, then reopen Scan recognition.');
     update();
   }).catch(error => {
     if (lifetime.signal.aborted) return;
@@ -392,7 +432,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     update();
   });
   available.textContent = loading ? local('正在读取识别语言', 'Loading recognition languages') : '';
-  return { root, update,selectRegion:service.selectRegion, dispose: () => lifetime.abort() };
+  return { root, update,selectRegion:service.selectRegion, stop:()=>batch?.abort(), dispose: () => lifetime.abort() };
 }
 
 export function showPdfRegionText(app:Workbench,page:number,lifetime:AbortSignal,clear:()=>void,

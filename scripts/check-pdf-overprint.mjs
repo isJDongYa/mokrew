@@ -150,9 +150,21 @@ test('PDF-K-077 independent renderer only cross-checks native files and sampled 
     assertOverprinted(expected);
     const max=Math.max(...actual.flat().map((n,i)=>Math.abs(n-expected.flat()[i])));
     const gs=process.env.MOKREW_GS;
-    assert.ok(gs,'Ghostscript is required for the independent plate comparison');
     const base=join(output,'gs'+version);
-    execFileSync(gs,['-dSAFER','-dBATCH','-dNOPAUSE','-q','-sDEVICE=tiffsep','-r144','-sOutputFile='+base+'-%d.tif',file]);
+    const args=['-dSAFER','-dBATCH','-dNOPAUSE','-q','-sDEVICE=tiffsep','-r144'];
+    if (process.env.MOKREW_GS_WASM) {
+      const {default:factory}=await import(pathToFileURL(resolve(process.env.MOKREW_GS_WASM)));
+      const mod=await factory({print:()=>{},printErr:line=>console.error(line)});
+      mod.FS.writeFile('/source.pdf',readFileSync(file));
+      assert.equal(mod.callMain([...args,'-sOutputFile=/proof-%d.tif','/source.pdf']),0);
+      for(const suffix of ['', '(Cyan)', '(Magenta)', '(Yellow)', '(Black)', '(EchoMagentaInk)']) {
+        const tail='-1'+suffix+'.tif';
+        writeFileSync(base+tail,mod.FS.readFile('/proof'+tail));
+      }
+    } else {
+      assert.ok(gs,'Ghostscript is required for the independent plate comparison');
+      execFileSync(gs,[...args,'-sOutputFile='+base+'-%d.tif',file]);
+    }
     const result=JSON.parse(execFileSync('python3',['-c',`import json,sys
 from PIL import Image,ImageCms as cms
 base,icc=sys.argv[1:]
@@ -178,4 +190,62 @@ with Image.open(base+'-1.tif') as im:
     }
   }
   writeFileSync(join(output,'independent-inks.json'),JSON.stringify(observations));
+});
+
+test('PDF-S03-008 switch only the spot operation and compare the five individual plates',async()=>{
+  const {parsePdfDocumentAst:parse,compilePdfDocumentAst:compile,applyPdfDocumentAstMutation:apply,
+    readPdfAstContentStream:content,replacePdfContentStreamAstNodes:replace}=await load('growth.document.pdf','engine/pdfRuntime/document/pdfDocumentAst.js');
+  const {parsePdfContentStreamAst:program}=await load('growth.document.pdf','engine/pdfRuntime/content/pdfContentStream.js');
+  const {exercise}=await import('./pdf-standard-session.mjs');
+  const {sha}=await import('./pdf-core-runtime.mjs');
+  const src=readFileSync(join(fixtures,overprintFixture)),a=parse(src);
+  const raw=a.model.resolve(ref(4)).data.toString('ascii');
+  const off=raw.replace('/One gs /Spot cs','/Zero gs /Spot cs');
+  assert.notEqual(raw,off);
+  const original=content(a,ref(4));
+  const changes=program(Buffer.from(off)).nodes;
+  const altered=changes.map((node,i)=>[node,i]).filter(([node,i])=>node.operator==='gs'
+    && node.operands[0].value!==original.nodes[i].operands[0].value);
+  assert.equal(altered.length,1);
+  const knockout=compile(apply(a,{contentStreams:[{ref:ref(4),ast:replace(original,changes)}]}));
+  const report=[];
+  for(const [mode,bytes,enabled] of [['over',src,true],['knockout',knockout,false]]){
+    const id='S03-008-'+mode;
+    exercise(id,{file:overprintFixture,original:sha(src),bytes},
+      {kind:'pdf.appendText',pageNumber:1,x:30,y:164,fontSize:12,text:'Same spot'},
+      ast=>{
+        const states=content(ast,ref(4)).nodes.filter(n=>n.operator==='gs').map(n=>n.operands[0].value);
+        assert.deepEqual(states,['Zero','One',enabled?'One':'Zero']);
+        return {states,contents:ast.model.getPages()[0].dict.entries.Contents};
+      });
+    for(const suffix of ['in','out']){
+      const stem=id+'-'+suffix;
+      const copy=readFileSync(join(output,stem+'.pdf'));
+      const driver=make();
+      await driver.open({id:stem,name:overprintFixture,bytes:copy,history:[],cursor:0,cleanCursor:0});
+      const plates={};
+      for(const colorant of ['Cyan','Magenta','Yellow','Black','EchoMagentaInk']){
+        const p=await driver.project(stem,{view:'output-proof',outputIntent:intent,page:1,overprint:true,colorant});
+        assert.equal(p.engine,'mokrew');
+        const image=Buffer.from(p.image,'base64');
+        writeFileSync(join(output,stem+'-'+colorant+'.png'),image);
+        plates[colorant]=(await sampleOverprint(image)).map(rgba=>rgba[0]);
+      }
+      assert.deepEqual(plates,{Cyan:[0,0,255,255],Magenta:[255,255,255,255],Yellow:[255,0,enabled?0:255,0],
+        Black:[255,255,255,255],EchoMagentaInk:[255,255,0,255]});
+      await driver.close?.(stem);
+      if (process.env.MOKREW_GS_WASM) {
+        const {default:factory}=await import(pathToFileURL(resolve(process.env.MOKREW_GS_WASM)));
+        const mod=await factory({print:()=>{},printErr:line=>console.error(line)});
+        mod.FS.writeFile('/source.pdf',copy);
+        assert.equal(mod.callMain(['-dSAFER','-dBATCH','-dNOPAUSE','-q','-sDEVICE=tiffsep','-r144',
+          '-sOutputFile=/proof-%d.tif','/source.pdf']),0);
+        for(const plane of Object.keys(plates)){
+          writeFileSync(join(output,stem+'-'+plane+'.tif'),mod.FS.readFile('/proof-1('+plane+').tif'));
+        }
+      }
+      report.push({stem,plates,operatorIndex:altered[0][1]});
+    }
+  }
+  writeFileSync(join(output,'S03-008-plates.json'),JSON.stringify(report));
 });

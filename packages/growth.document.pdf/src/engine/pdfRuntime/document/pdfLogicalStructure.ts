@@ -1,5 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfLogicalStructure.mjs
+import { pdfBatesDeclared } from './pdfPaginationArtifact.js';
+import { resolvePdfStructureAttributes, pdfStructureAttribute } from './pdfEffectiveAttributes.js';
+import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { extractPdfMetadata } from './pdfMetadataStructure.js';
 import { pdfArrayValue, pdfNameValue, pdfNumericValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef, } from '../syntax/pdfValues.js';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureStringValue, pdfStructureValueType, } from './pdfDocumentStructureHelpers.js';
@@ -108,7 +112,10 @@ function extractNamespaceDefinitions(document, root) {
             const targetRole = pdfNameValue(Array.isArray(target) ? target[0] : target);
             if (!targetRole) return [];
             const namespace = Array.isArray(target) ? structureNamespace(document,target[1]) : undefined;
-            return [[role,{ role:targetRole, ...(namespace ? { namespace } : {}) }]];
+            // A malformed [role, namespace] pair must not turn into a plain
+            // name, which would silently place its target in the default namespace.
+            const malformed = Array.isArray(target) && (target.length !== 2 || !namespace?.name);
+            return [[role,{ role:targetRole, ...(namespace ? { namespace } : {}), ...(malformed ? {malformed:true} : {}) }]];
         }));
         return [{ ...namespace, roleMap, ...(schema ? { schema } : {}) }];
     });
@@ -117,9 +124,23 @@ function effectiveRole(element, globalMap, definitions) {
     let role = element.type;
     let namespace = element.namespace;
     const used = new Set();
+    const explicit = new Set();
+    const path = [];
+    let issue;
+    function result(cycle=false) {
+        return {role,namespace:namespace ?? {name:LEGACY_STRUCTURE_NAMESPACE,standard:'PDF1.7'},
+            ...(cycle?{cycle:true}:{}),...(cycle||issue?{mappingIssue:cycle?'cycle':issue,mappingPath:path}:{})};
+    }
     while (role && used.size < 128) {
         const key = (namespace?.ref ?? namespace?.name ?? '') + '#' + role;
-        if (used.has(key)) return { role, namespace, cycle:true };
+        path.push({role,...(namespace?.ref?{ref:namespace.ref}:{}),namespace:namespace?.name ?? LEGACY_STRUCTURE_NAMESPACE});
+        if (used.has(key)) return result(true);
+        // UA-2 §8.2.4 forbids returning to an explicit namespace even when
+        // the chain terminates at a different, valid role in that namespace.
+        if (namespace?.name) {
+            if (explicit.has(namespace.name)) issue ??= 'repeated-namespace';
+            explicit.add(namespace.name);
+        }
         used.add(key);
         if (!namespace) {
             const mapped = Object.hasOwn(globalMap,role) ? globalMap[role] : undefined;
@@ -131,14 +152,18 @@ function effectiveRole(element, globalMap, definitions) {
             const definition = definitions.find(entry => namespace.ref ? entry.ref === namespace.ref : entry.name === namespace.name);
             const mapped = definition && Object.hasOwn(definition.roleMap,role) ? definition.roleMap[role] : undefined;
             if (mapped) {
+                if (mapped.malformed) {
+                    issue = 'invalid-namespace-target';
+                    return result();
+                }
                 role = mapped.role;
                 namespace = mapped.namespace ?? { name:LEGACY_STRUCTURE_NAMESPACE, standard:'PDF1.7' };
                 continue;
             }
         }
-        return { role, namespace:namespace ?? { name:LEGACY_STRUCTURE_NAMESPACE, standard:'PDF1.7' } };
+        return result();
     }
-    return { role, namespace, ...(role ? { cycle:true } : {}) };
+    return result(!!role);
 }
 function structureAttributeValue(document, value, depth = 0) {
     if (depth > 10) return undefined;
@@ -148,6 +173,20 @@ function structureAttributeValue(document, value, depth = 0) {
         [key, structureAttributeValue(document,item,depth + 1)]));
     return pdfStructureStringValue(value) ?? pdfNameValue(value) ?? value;
 }
+// For standard scalar and array attributes the logical value may itself
+// be indirect. Preserve reference identities in the raw attribute snapshot.
+// Never project a referenced dictionary, stream, or cyclic array as text.
+function attributeOperand(document, value, budget, depth=0) {
+    if (depth>5 || --budget.left<0) return;
+    const resolved=resolvePdfValue(document.objects,value);
+    if (Array.isArray(resolved)) {
+        if (resolved.length>budget.left) return;
+        const members=resolved.map(item=>attributeOperand(document,item,budget,depth+1));
+        return members.includes(undefined) ? undefined : members;
+    }
+    if (resolved!=null && typeof resolved==='object' && !pdfNameValue(resolved)) return;
+    return structureAttributeValue(document,resolved);
+}
 function structureAttributeSnapshot(document, value) {
     const ref = isPdfRef(value) ? refSnapshot(value) : undefined;
     const dict = pdfStructureResolvedDict(document, value);
@@ -155,9 +194,17 @@ function structureAttributeSnapshot(document, value) {
         return null;
     }
     const keys = Object.keys(dict.entries).filter((key) => key !== 'O' && key !== 'R');
-    const owner = pdfNameValue(dict.entries.O) ?? undefined;
+    const owner = pdfNameValue(resolvePdfValue(document.objects,dict.entries.O)) ?? undefined;
     const revision = pdfNumericValue(dict.entries.R);
+    const operands={left:8192};
+    const resolvedValues = ['Layout','List','Table','FENote','Artifact','PrintField'].includes(owner)
+        && keys.some(key=>isPdfRef(dict.entries[key]) || Array.isArray(dict.entries[key]))
+        ? Object.fromEntries(keys.flatMap(key=>{
+            const result=attributeOperand(document,dict.entries[key],operands);
+            return result===undefined ? [] : [[key,result]];
+        })) : undefined;
     return {
+        ...(resolvedValues ? {resolvedValues} : {}),
         ...(ref ? { ref } : {}),
         ...(owner ? { owner } : {}),
         ...(typeof revision === 'number' ? { revision } : {}),
@@ -198,7 +245,7 @@ function collectStructureElements(document, value, output, visited, context = {}
         const type = pdfNameValue(dict.entries.S) ?? undefined;
         const classValue = resolvePdfValue(document.objects,dict.entries.C);
         const classes = (Array.isArray(classValue) ? classValue : [classValue]).flatMap(value => {
-            const name = pdfNameValue(value);
+            const name = pdfNameValue(resolvePdfValue(document.objects,value));
             return name ? [name] : [];
         });
         const attributes = structureAttributes(document, dict.entries.A);
@@ -325,9 +372,15 @@ export function extractPdfLogicalStructure(document) {
     if (pronunciationLexicons.length) snapshot.pronunciationLexicons = pronunciationLexicons;
     for (const element of snapshot.elements) {
         element.effectiveRole = effectiveRole(element,snapshot.roleMap,namespaces);
+    }
+    const version=Number(effectivePdfVersion(document));
+    resolvePdfStructureAttributes(snapshot.elements,classMap,version);
+    let wtpdf;
+    for (const element of snapshot.elements) {
         if (element.effectiveRole.role!=='FENote') continue;
-        const attribute=element.attributes?.find(item=>item.owner==='FENote');
-        const type=attribute?.values.NoteType;
+        wtpdf ??= version >= 2 && extractPdfMetadata(document).declarations.some(entry=>
+            entry.family==='WTPDF' || entry.family==='PDF/UA' && entry.part===2);
+        const type=pdfStructureAttribute(element,'FENote','NoteType',wtpdf).value;
         if (['Footnote','Endnote','None'].includes(type)) element.noteType=type;
     }
     const reachable = new Set(snapshot.elements.map(element => element.ref));
@@ -360,7 +413,7 @@ export function extractPdfLogicalStructure(document) {
     return snapshot;
 }
 
-export function pdfPageMarkedContent(page, operations, structure) {
+export function pdfPageMarkedContent(page, operations, structure, model) {
     const pageRef = isPdfRef(page.pageRef) ? refSnapshot(page.pageRef) : undefined;
     const byMcid = new Map();
     for (const element of structure?.elements ?? []) {
@@ -387,6 +440,9 @@ export function pdfPageMarkedContent(page, operations, structure) {
         ])] : [];
         return [{ operationIndex:index, tag:tagged.tag, streamRef:ref, ...(hasId ? { mcid:properties.MCID, elementIds } : {}),
             ...(artifact ? { artifact:true, properties } : {}),
+            ...(tagged.bates ? {bates:tagged.bates.error || model && pdfBatesDeclared(model) ? tagged.bates :
+                {error:'pdf-bates.version'}} : {}),
+            ...(tagged.initialStyle ? {initialStyle:tagged.initialStyle} : {}),
             ...(tagged.actualText!==undefined ? { actualText:tagged.actualText } : {}),
             ...(typeof properties.Lang === 'string' ? { language:pdfStructureStringValue(properties.Lang) } : {}) }];
     });

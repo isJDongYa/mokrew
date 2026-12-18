@@ -7,7 +7,7 @@ const converted=fixture.replace(/\.pdf$/u,'.xlsx');
 export const pdfXlsxConversionFixtures=[fixture];
 
 export async function checkPdfXlsxConversionDesktop({openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,waitForForm,
-  shot,toggleMax,resize,passed,savedChecklistSamples,workspace}) {
+  shot,toggleMax,resize,passed,savedChecklistSamples,workspace},openTools) {
   const nativePdf='.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page';
   const ribbon='.document-ribbon:not([hidden]) ';
   const modal='.pdf-xlsx-conversion[open]';
@@ -18,8 +18,11 @@ export async function checkPdfXlsxConversionDesktop({openOffice,activeDocument,h
   await resize(1530,950);
   await openOffice(fixture,nativePdf);
   await hit('switch the PDF to native editing','button.document-mode[aria-label="编辑"]');
-  await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
-  await hit('choose the PDF table conversion',ribbon+'button[aria-label="预览表格转 Excel"]');
+  if(openTools)await openTools('预览表格转 Excel');
+  else {
+    await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
+    await hit('choose the PDF table conversion',ribbon+'button[aria-label="预览表格转 Excel"]');
+  }
   await valueOf('.form-popover input[aria-label="转换页码范围"]','1-2');
   await hit('preview tables from both selected pages','.form-popover button[type=submit]');
   await waitForForm();

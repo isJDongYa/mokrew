@@ -40,7 +40,7 @@ export function freezePdfDocumentCommand(command) {
             commands: Object.freeze(command.commands.map(freezePdfDocumentCommand)),
         });
     }
-    if (command.kind === 'pdf.writeContentsPage' || command.target?.formText) {
+    if (command.kind === 'pdf.writeContentsPage' || command.target?.formText || command.watermarkGlyphs) {
         return Object.freeze(structuredClone(command));
     }
     if (command.kind === 'pdf.setStructureTableHeaders') {
@@ -84,6 +84,8 @@ export function freezePdfDocumentCommand(command) {
     }
     return Object.freeze({
         ...command,
+        ...(Array.isArray(command.printPageRange) ? { printPageRange:Object.freeze([...command.printPageRange]) } : {}),
+        ...(Array.isArray(command.enforce) ? { enforce:Object.freeze([...command.enforce]) } : {}),
         ...(Array.isArray(command.pageTransform) ? { pageTransform:Object.freeze([...command.pageTransform]) } : {}),
         ...(Array.isArray(command.color) ? { color: Object.freeze([...command.color]) } : {}),
         ...(Array.isArray(command.fillColor) ? { fillColor: Object.freeze([...command.fillColor]) } : {}),

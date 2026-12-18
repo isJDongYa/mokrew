@@ -275,13 +275,16 @@ export async function checkPdfImageTransformDesktop(context) {
   const pair=await until(()=>evaluate(`(() => {
     const first=${ui(canvas)}, second=${ui(secondStage+' canvas.pdf-page')};
     const view=${ui('.document-body.pdf-document')}?.getBoundingClientRect();
-    if(!first || !second || !view) return;
+    const nav=${ui('.office-nav [aria-current="page"]')}?.getBoundingClientRect();
+    const tab=${ui('.document-ribbon [role=tab][aria-label="编辑"][aria-selected="true"]')};
+    if(!first || !second || !view || !nav?.width || !tab) return;
     const a=first.getBoundingClientRect(),b=second.getBoundingClientRect();
-    if(!a.width || !b.width) return;
+    if(!a.width || !b.width || a.left<nav.right || a.top<view.top) return;
     const y=Math.max(a.top,b.top)+Math.min(a.height,b.height)/2;
     const gap={x:(Math.min(a.right,b.right)+Math.max(a.left,b.left))/2,y};
     const to={x:b.left+b.width/2,y};
-    if(document.elementFromPoint(to.x,to.y)?.closest('.pdf-stage')?.dataset.page==='2'
+    if(document.elementFromPoint(a.left+a.width*113/520,a.top+a.height*(1-218/370))?.closest('.pdf-stage')?.dataset.page==='1'
+      && document.elementFromPoint(to.x,to.y)?.closest('.pdf-stage')?.dataset.page==='2'
       && !document.elementFromPoint(gap.x,gap.y)?.closest('.pdf-stage')) return {a:a.toJSON(),gap,to};
   })()`),'locate the real targets on each side and the gap between them');
   const viewState=()=>evaluate(`({page:${ui('.pdf-page-status')}.textContent,
@@ -290,18 +293,59 @@ export async function checkPdfImageTransformDesktop(context) {
   await click(pair.gap);
   assert.deepEqual(await viewState(),beforeGap);
   assert.equal(await status(),0);
-  const grab=at(pair.a,113,218);
+  let grab=at(pair.a,113,218);
   await click(grab);
-  await gripBox(rightGrip);
+  await gripBox(rightGrip).catch(async error=>{
+    const target=await evaluate(`(() => {
+      const at=document.elementFromPoint(${grab.x},${grab.y});
+      const handle=${ui(rightGrip)};
+      const area=handle?.getBoundingClientRect();
+      return {page:${ui(canvas)}.getBoundingClientRect().toJSON(),target:at?.outerHTML.slice(0,350),
+        grip:area?.toJSON(),over:area&&document.elementFromPoint(area.x+area.width/2,area.y+area.height/2)?.outerHTML.slice(0,350)};
+    })()`);
+    await shot('pdf-image-selection-in-spread');
+    console.error(JSON.stringify({pair,grab,target}));
+    throw error;
+  });
   const rotatedCursor=await evaluate(`getComputedStyle(${ui(rightGrip)}).cursor`);
   assert.equal(rotatedCursor,'nesw-resize');
+  if(context.visualWidth===416){
+    const interior=()=>evaluate(`(()=>{
+      const frame=${ui('.pdf-image-transform')};
+      if(!frame)return;
+      const grips=Array.from(frame.querySelectorAll('.pdf-image-transform-handle'),h=>{
+        const r=h.getBoundingClientRect();
+        return [r.left+r.width/2,r.top+r.height/2,r.width];
+      });
+      if(grips.length!==8)return;
+      const x=(grips[0][0]+grips[2][0])/2,y=(grips[0][1]+grips[2][1])/2;
+      const at=document.elementFromPoint(x,y);
+      return {x,y,grips,gap:frame.style.getPropertyValue('--pdf-image-grip-gap'),hit:at?.outerHTML.slice(0,98),
+        cursor:at&&getComputedStyle(at).cursor,stage:at?.closest('.pdf-stage')?.dataset.page,button:!!at?.closest('button')};
+    })()`);
+    const target=await until(interior,'calculate the center of the rotated native image');
+    assert.ok(!target.button && target.stage==='1',JSON.stringify(target));
+    grab={x:target.x,y:target.y};
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...grab});
+    await until(async()=> (await interior())?.cursor==='move','show the actual move cursor inside the rotated image')
+      .catch(async error=>{console.error(JSON.stringify(await interior()));throw error});
+    await shot('pdf-small-image-interior');
+  }
   await press(grab);
   const moved={x:grab.x+20,y:grab.y+18};
   await drag(moved,1);
   await until(()=>evaluate('Boolean('+ui(drawing)+')'),'show the native image ghost before crossing pages');
   await drag(pair.gap);
   const cursorAt=point=>evaluate(`getComputedStyle(document.elementFromPoint(${point.x},${point.y})).cursor`);
-  await until(async()=>await cursorAt(pair.gap)==='no-drop','forbid a drop on the blank workbench');
+  await until(async()=>await cursorAt(pair.gap)==='no-drop','forbid a drop on the blank workbench').catch(async error=>{
+    const state=await evaluate(`(()=>{
+      const desc=p=>{const n=document.elementFromPoint(p.x,p.y);return n&&[n.outerHTML.slice(0,144),getComputedStyle(n).cursor]};
+      return {grab:desc(${JSON.stringify(grab)}),gap:desc(${JSON.stringify(pair.gap)}),
+        page:${ui(canvas)}.getBoundingClientRect().toJSON(),mode:${ui('.pdf-document')}.dataset.pdfObjectDrag};
+    })()`);
+    await shot('pdf-image-gap-witness');
+    console.log(JSON.stringify({pair,state}));throw error;
+  });
   await drag(pair.to);
   await until(async()=>await cursorAt(pair.to)==='no-drop','show the prohibited cursor on the neighbouring page');
   await shot('pdf-image-no-drop-on-the-neighbouring-page');
@@ -323,9 +367,15 @@ export async function checkPdfImageTransformDesktop(context) {
   const view='.document-body.pdf-document';
   const metrics=()=>evaluate(`(() => {const view=${ui(view)}, box=view.getBoundingClientRect();
     return {top:box.top,bottom:box.top+view.clientHeight,y:view.scrollTop};})()`);
-  await evaluate(`${ui(view)}.scrollTop=0`);
+  await evaluate(`(()=>{
+    const view=${ui(view)},page=${ui(canvas)};
+    view.scrollTop=0;
+    const x=page.getBoundingClientRect().left+page.getBoundingClientRect().width*(113/520);
+    view.scrollLeft+=x-view.getBoundingClientRect().left-view.clientWidth/2;
+  })()`);
   const areaAtTop=await paper();
   const scrolledFrom=at(areaAtTop,113,218);
+  assert.equal(await evaluate(`document.elementFromPoint(${scrolledFrom.x},${scrolledFrom.y})?.closest('.pdf-stage')?.dataset.page`),'1');
   const bounds=await metrics();
   assert.ok(zoomed.height>bounds.bottom-bounds.top && scrolledFrom.y>bounds.top && scrolledFrom.y<bounds.bottom);
   await click(scrolledFrom);

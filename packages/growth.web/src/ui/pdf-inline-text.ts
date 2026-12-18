@@ -1,5 +1,5 @@
 import { button, element } from './dom.js';
-import { pdfRunCaption, type PdfContext } from './pdf-context.js';
+import { pdfRunCaption, placePdfTextTools, type PdfContext } from './pdf-context.js';
 import type { Caption } from './office-ribbon.js';
 import { pdfTextMarkupQuad } from './pdf-text-markup.js';
 
@@ -79,6 +79,7 @@ type ActiveEdit = Entry & {
   events: AbortController;
   preview?: HTMLCanvasElement;
   selectionPaint?: SVGSVGElement;
+  placeTools?:()=>void;
   projectedPage?: Fields;
   projectedText?: string;
   verticalCaret?: { offset:number; line:number; x:number };
@@ -92,6 +93,7 @@ type ActiveEdit = Entry & {
   composing: boolean;
   afterComposition?: PromiseWithResolvers<void>;
   pending?: Promise<void>;
+  switching?: Promise<void|false>;
 };
 
 const nativeEditNotices = new Map<unknown, Caption>([
@@ -406,6 +408,7 @@ export function createPdfInlineTextEditor(options: {
 
   function paintSelection(edit: ActiveEdit): void {
     edit.describe?.();
+    edit.placeTools?.();
     const input = edit.input;
     const start = input.selectionStart, end = input.selectionEnd;
     const projectCaret=start===end && !edit.composing;
@@ -571,6 +574,48 @@ export function createPdfInlineTextEditor(options: {
 
   const receive = () => { void commit().catch(() => {}); };
 
+  function beforeComment():Promise<void|false> {
+    const edit=active;
+    if (!edit || edit.pending) return edit?.pending ?? Promise.resolve();
+    if (edit.switching) return edit.switching;
+    if (edit.composing) {
+      const wait=edit.afterComposition ??= Promise.withResolvers<void>();
+      return wait.promise.then(()=>active===edit ? beforeComment() : false as const);
+    }
+    syncRuns(edit);
+    if (!isChanged(edit)) return commit();
+    const {input}=edit;
+    const start=input.selectionStart,end=input.selectionEnd,direction=input.selectionDirection;
+    const title=options.local(['切换到批注前，如何处理正文草稿？','What should happen to the text draft before commenting?']);
+    const dialog=element('dialog','editor-close-dialog pdf-draft-switch');
+    dialog.setAttribute('aria-label',title);
+    const actions=element('div','actions');
+    const back=button(options.local(['取消切换','Keep editing']),()=>dialog.close('stay'));
+    const discard=button(options.local(['放弃改字并切换','Discard and switch']),()=>dialog.close('discard'));
+    const apply=button(options.local(['应用改字并切换','Apply and switch']),()=>dialog.close('apply'),undefined,'primary-button');
+    actions.append(back,discard,apply);
+    dialog.append(element('strong','',title),actions);
+    const choice=Promise.withResolvers<string>();
+    const dismiss=()=>choice.resolve('stay');
+    dialog.addEventListener('close',()=>choice.resolve(dialog.returnValue),{once:true});
+    edit.events.signal.addEventListener('abort',dismiss,{once:true});
+    document.body.append(dialog);
+    edit.switching=choice.promise.then(result=>{
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      edit.events.signal.removeEventListener('abort',dismiss);
+      edit.switching=undefined;
+      if (signal.aborted || active!==edit) return false as const;
+      if (result==='apply') return commit();
+      if (result==='discard') return cancel();
+      input.focus({preventScroll:true});
+      input.setSelectionRange(start,end,direction??undefined);
+      return false as const;
+    });
+    dialog.showModal();
+    return edit.switching;
+  }
+
   function symbolPicker(edit:ActiveEdit) {
     if (edit.pending || edit.composing || active!==edit) return;
     const {input}=edit;
@@ -680,6 +725,7 @@ export function createPdfInlineTextEditor(options: {
     });
     lift.addEventListener('change',()=>{if(!Number.isFinite(lift.valueAsNumber))lift.value=String(edit.offsetY??0)});
     const symbols=button(local(['插入符号','Insert symbol']),()=>symbolPicker(edit),'omega');
+    if(edit.runs?.length)mountRangeTools(edit,flow,symbols);
     context.finish.replaceChildren(apply,discard);
     context.draft.replaceChildren(flow,symbols,lineStatus,liftLabel,feedback,replaceFont,caption);
     options.refresh();
@@ -725,6 +771,53 @@ export function createPdfInlineTextEditor(options: {
       apply.disabled=!!edit.pending || !edit.error.hidden;
       discard.disabled=!!edit.pending;
     };
+  }
+
+  function mountRangeTools(edit:ActiveEdit,flow:HTMLSelectElement,symbols:HTMLButtonElement):void {
+    const {input,events:{signal}}=edit;
+    const strip=element('div','pdf-inline-selection-tools');
+    strip.setAttribute('role','toolbar');
+    strip.setAttribute('aria-label',options.local(['选中文字的排法','Selected text flow']));
+    const switchTo=(value:ActiveEdit['flow'])=>{
+      if(active!==edit || edit.pending || edit.composing || flow.hidden || value===edit.flow)return;
+      flow.value=value;
+      flow.dispatchEvent(new Event('change'));
+    };
+    const inline=button(options.local(['整行续排','Reflow line']),()=>switchTo('inline'),'wrap-text');
+    const fixed=button(options.local(['保留邻字位置','Keep adjacent positions']),()=>switchTo('preserve-position'),'pin');
+    const replace=button(options.local(['用符号替换选文','Replace selection with a symbol']),()=>symbols.click(),'omega');
+    strip.append(inline,fixed,replace);
+    strip.addEventListener('pointerdown',event=>event.preventDefault(),{signal});
+    strip.addEventListener('keydown',event=>{
+      if(event.key==='Escape') {
+        event.preventDefault();
+        input.focus({preventScroll:true});
+      }
+    },{signal});
+    let frame=0;
+    const place=()=>{
+      frame=0;
+      if(active!==edit || edit.pending || edit.composing || flow.hidden || !edit.error.hidden ||
+          (document.activeElement!==input && !strip.contains(document.activeElement)))return strip.remove();
+      const ranges=Array.from(edit.selectionPaint?.querySelectorAll('polygon')??[],polygon=>polygon.getBoundingClientRect());
+      if(!ranges.length)return strip.remove();
+      inline.setAttribute('aria-pressed',String(flow.value==='inline'));
+      fixed.setAttribute('aria-pressed',String(flow.value==='preserve-position'));
+      if(!strip.isConnected)document.body.append(strip);
+      if(!placePdfTextTools(strip,viewport,ranges))strip.remove();
+    };
+    const schedule=()=>{if(!frame && !signal.aborted)frame=requestAnimationFrame(place)};
+    edit.placeTools=schedule;
+    strip.addEventListener('focusout',schedule,{signal});
+    viewport.addEventListener('scroll',schedule,{passive:true,signal});
+    const resize=new ResizeObserver(schedule);
+    resize.observe(viewport);
+    resize.observe(edit.surface);
+    signal.addEventListener('abort',()=>{
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      strip.remove();
+    },{once:true});
   }
 
   function mountBoxTools(edit:ActiveEdit,dimensions:HTMLElement):void {
@@ -869,9 +962,30 @@ export function createPdfInlineTextEditor(options: {
     for (const name of ['pointerdown', 'pointermove', 'pointerup', 'click', 'dblclick', 'contextmenu', 'cut', 'copy', 'paste']) {
       frame.addEventListener(name, event => event.stopPropagation(), listener);
     }
-    input.addEventListener('compositionstart', () => { edit.composing = true; paintSelection(edit) }, listener);
+    // A tab press can blur the native editor and end composition with the
+    // unfinished spelling. Keep that spelling out of the PDF and preserve
+    // any text that was already confirmed before the composition began.
+    let composition:{value:string;start:number;end:number;switching:boolean}|undefined;
+    input.addEventListener('compositionstart', () => {
+      composition={value:input.value,start:input.selectionStart ?? 0,end:input.selectionEnd ?? 0,switching:false};
+      edit.composing=true;
+      stopPreview(edit);
+      paintSelection(edit);
+    },listener);
+    document.addEventListener('pointerdown', event => {
+      if (!composition || event.button!==0 || !(event.target instanceof Element)) return;
+      composition.switching=!!event.target.closest('[data-view="document"] .tab:not([data-active="true"]) .title');
+    },{...listener,capture:true});
     input.addEventListener('compositionend', () => {
       edit.composing = false;
+      const prior=composition;
+      composition=undefined;
+      if (prior?.switching) {
+        input.value=prior.value;
+        input.setSelectionRange(prior.start,prior.end);
+      }
+      edit.beforeInput=prior && {start:prior.start,end:prior.end};
+      syncRuns(edit);
       const waiting = edit.afterComposition;
       edit.afterComposition = undefined;
       waiting?.resolve();
@@ -879,6 +993,10 @@ export function createPdfInlineTextEditor(options: {
     }, listener);
     input.addEventListener('input', () => {
       edit.verticalCaret=undefined;
+      if (edit.composing) {
+        paintSelection(edit);
+        return;
+      }
       syncRuns(edit);
       edit.error.hidden = true;
       input.removeAttribute('aria-invalid');
@@ -937,5 +1055,5 @@ export function createPdfInlineTextEditor(options: {
     }
   }, { capture: true, signal });
   signal.addEventListener('abort', cancel, { once: true });
-  return { open, commit, cancel, hasEdit: () => active !== undefined, owns: (surface: HTMLElement) => active?.surface === surface };
+  return { open, commit, cancel, beforeComment, hasEdit: () => active !== undefined, owns: (surface: HTMLElement) => active?.surface === surface };
 }

@@ -9,7 +9,7 @@ import { cffFontForDefinition, cidToGidMapForDefinition, embeddedFontForDefiniti
 import { descendantFontForFont, pdfFontDescriptorForFont, } from './pdfFontDescriptors.js';
 import { parsePdfCidDefaultVerticalMetrics, parsePdfCidVerticalMetrics, parsePdfCidWidthArray } from './pdfFontMetrics.js';
 import { resolvePdfSystemFont } from './pdfSystemFonts.js';
-import { buildPdfEncodingMaps, glyphNameToUnicode, parsePdfToUnicodeCMap, } from './pdfTextEncoding.js';
+import { buildPdfEncodingMaps, parsePdfToUnicodeCMap, } from './pdfTextEncoding.js';
 import { parsePdfCidCmap } from './pdfCidCmap.js';
 import { pdfAdobeCidUnicode, pdfPredefinedToUnicode } from './pdfAdobeCidUnicode.js';
 import { type3CharProcsForDefinition, type3FontMatrixForDefinition, } from './pdfType3Font.js';
@@ -33,9 +33,6 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
     const writingMode=cidCmap?.writingMode ?? (predefinedCMap?.endsWith('-V') ? 1 : 0);
     const cidVerticalMetrics=parsePdfCidVerticalMetrics(dictValue(objects,metricsDict,'W2'));
     const verticalDefault=parsePdfCidDefaultVerticalMetrics(dictValue(objects,metricsDict,'DW2'));
-    const encodingMaps = fontDict
-        ? buildPdfEncodingMaps(objects, fontDict)
-        : { unicode: new Map(), glyphNames: new Map() };
     const declaredFont = embeddedFontForDefinition(objects, resourceName, fontDict, fontRef, baseFont);
     const subtype = nameValue(dictValue(objects, fontDict, 'Subtype'));
     const descriptorFlags = numericValue(dictValue(objects, descriptor, 'Flags')) ?? 0;
@@ -46,7 +43,8 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
     const cidUnicode=pdfAdobeCidUnicode(registry,ordering);
     // A damaged font program need not invalidate ToUnicode, /Widths or the
     // rest of the page. Never let a local face disguise a damaged source.
-    const slot=['FontFile2','FontFile','FontFile3'].find(key=>descriptor?.entries[key]!==undefined);
+    const slot=['FontFile2','FontFile','FontFile3'].find(key=>descriptor?.entries[key]!==undefined &&
+        (key!=='FontFile' || ['MMType1','Type1'].includes(subtype)));
     const raw=descriptor?.entries[slot];
     const sourceRef=raw?.kind==='ref' ? [raw.objectNumber,raw.generationNumber] : undefined;
     let unreadable=false;
@@ -63,13 +61,9 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
         : null;
     const embeddedCffFont = program(()=>cffFontForDefinition(objects, fontDict));
     const type1Font = subtype === 'Type1' || subtype === 'MMType1' ? type1FontForDefinition(objects,fontDict) : null;
-    if (type1Font && !fontDict?.entries.Encoding && type1Font.encoding.size) {
-        for (const [code,name] of type1Font.encoding) {
-            encodingMaps.glyphNames.set(code,name);
-            const unicode = glyphNameToUnicode(name);
-            if (unicode) encodingMaps.unicode.set(code,unicode);
-        }
-    }
+    const encodingMaps = fontDict
+        ? buildPdfEncodingMaps(objects, fontDict, type1Font?.encoding)
+        : { unicode: new Map(), glyphNames: new Map() };
     const hasEmbeddedOutlineFont = Boolean(embeddedTrueTypeFont || embeddedCffFont || type1Font);
     const damaged=slot && !hasEmbeddedOutlineFont && subtype!=='Type3';
     const embeddedFont=damaged?null:declaredFont;
@@ -82,7 +76,7 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
     const fingerprint = () => {
         if (!hasEmbeddedOutlineFont) return systemFont?.sha256;
         if (programDigest !== undefined) return programDigest;
-        const file=pdfFontFileStreamForDescriptor(objects,descriptor);
+        const file=pdfFontFileStreamForDescriptor(objects,descriptor,fontDict);
         if (file) programDigest=createHash('sha256').update(decodePdfEmbeddedStreamData(objects,file.stream)).digest('hex');
         return programDigest;
     };

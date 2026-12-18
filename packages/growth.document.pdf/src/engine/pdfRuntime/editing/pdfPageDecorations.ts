@@ -1,4 +1,8 @@
 import {readPdfDocumentContentStreamAst} from '../document/pdfDocumentContentAst.js';
+import {parsePdfToUnicodeCMap} from '../font/pdfToUnicodeCmap.js';
+import {pdfSystemGlyphs} from '../font/pdfSystemGlyphs.js';
+import {pdfHelveticaWinAnsiWidths} from '../font/pdfFontMetrics.js';
+import {pdfPredefinedEncodingNames} from '../font/pdfStandardEncodingTables.js';
 import {pdfPageToUserTransform,pdfPageUserSpaceTransform,pdfPageViewportSize} from '../geometry/pdfPageGeometry.js';
 import {pdfDict,pdfName} from './pdfSessionMutationValues.js';
 
@@ -13,7 +17,10 @@ const transform=([a,b,c,d,e,f]:number[],x:number,y:number)=>[a!*x+c!*y+e!,b!*x+d
 export function validatePdfDecoration(c:Placement) {
     const g=c.decoration;
     if (!g || typeof g!=='object'||typeof g.role!=='string'||!Object.hasOwn(subtypes,g.role)||typeof g.id!=='string'||
-        !/^[A-Za-z0-9_-]{1,48}$/u.test(g.id)||!c.text||c.text.length>540||/[^\x20-\xff]/u.test(c.text))
+        !/^[A-Za-z0-9_-]{1,48}$/u.test(g.id)||typeof c.text!=='string'||!c.text||c.text.length>540||
+        (g.role==='watermark'
+            ? !c.text.trim()||/[\p{Control}\p{Surrogate}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(c.text)||new Set(c.text).size>255
+            : /[^\x20-\xff]/u.test(c.text)))
         throw new Error('请指定有效的 PDF 页面装饰类型、组名和单行文字');
     if (g.policy!==undefined&&g.policy!=='sequence'&&g.policy!=='fixed') throw new Error('页面装饰更新策略无效');
     if (g.policy==='sequence'&&(g.role!=='page-number'||!Number.isSafeInteger(g.start)||g.start!<0||
@@ -39,7 +46,7 @@ function contents(model:RecordValue,value:unknown) {
 
 // Only an isolated, marked stream with the exact authored program is eligible
 // for replacement. Never infer a target from a matching string or coordinates.
-function authored(model:RecordValue,ref:any) {
+function authored(model:RecordValue,ref:any,page:RecordValue) {
     if (ref?.kind!=='ref')return;
     const stream=model.resolve(ref);
     const data=stream?.dict?.entries?.MokrewDecoration?.entries;
@@ -57,10 +64,29 @@ function authored(model:RecordValue,ref:any) {
     const args=(op:string)=>nodes.find(n=>n.operator===op)?.operands;
     const [font,size]=args('Tf');
     const [a,b,,,x,y]=args('Tm');
-    const text=args('Tj')[0],color=args('rg');
-    if(typeof text!=='string'||!/^MokrewHelvetica\d*$/u.test(font?.value)||
+    const encoded=args('Tj')[0],color=args('rg');
+    if(typeof encoded!=='string'||encoded.length>540||
         ![a,b,x,y,size,...color].every(Number.isFinite)||size<1e-6||size>14400||color.length!==3||
         color.some((n:number)=>n<0||n>1))return;
+    let text=encoded;
+    if(g.role==='watermark'&&/^MokrewWatermark\d+$/u.test(font?.value)){
+        const resources=model.resolve(page.dict.entries.Resources)??page.resources;
+        const fonts=model.resolve(resources?.entries?.Font);
+        const face=model.resolve(fonts?.entries?.[font.value])?.entries;
+        if(face?.Subtype?.value!=='Type3'||face.Name?.value!==font.value||face.FirstChar!==1)return;
+        try{
+            const map=parsePdfToUnicodeCMap(model.resolve(face.ToUnicode),model.objects);
+            if(!map||map.maxCodeBytes!==1)return;
+            text='';
+            for(const byte of encoded){
+                const code=byte.charCodeAt(0);
+                const key=code.toString(16).padStart(2,'0').toUpperCase();
+                const char=map.get(key);
+                if(!code||code>face.LastChar||map.conflict(key)||!char||[...char].length!==1)return;
+                text+=char;
+            }
+        }catch{return}
+    }else if(!/^MokrewHelvetica\d*$/u.test(font?.value))return;
     const placement:Placement={decoration:g,text,x,y,fontSize:size,color,rotationDegrees:Math.atan2(b,a)*180/Math.PI};
     try{validatePdfDecoration(placement)}catch{return}
     return {placement,state:args('gs')?.[0]?.value,nodeId:ast.meta.nodeId};
@@ -68,7 +94,7 @@ function authored(model:RecordValue,ref:any) {
 
 export function readPdfPageDecorations(model:RecordValue,page:RecordValue) {
     return contents(model,page.dict.entries.Contents).flatMap(ref=>{
-        const owned=authored(model,ref);
+        const owned=authored(model,ref,page);
         if(!owned)return [];
         const {placement:p,state,nodeId}=owned;
         if(state){
@@ -82,7 +108,91 @@ export function readPdfPageDecorations(model:RecordValue,page:RecordValue) {
     });
 }
 
-export function replacePdfDecorations(model:RecordValue,entries:RecordValue,commands:Placement[]) {
+type WatermarkSelection={groupId:string;nodeId:string};
+
+export function pdfWatermarkTargets(model:RecordValue, signal?:AbortSignal) {
+    const targets:{pageNumber:number;groupId:string;nodeId:string;text:string}[]=[];
+    const ambiguous:number[]=[];
+    for(const [index,page] of model.getPages().entries()){
+        signal?.throwIfAborted();
+        const marks=readPdfPageDecorations(model,page).filter(item=>item.decoration.role==='watermark');
+        const seen=new Set<string>(),duplicates=new Set<string>();
+        for(const {decoration:{id}} of marks){
+            if(seen.has(id))duplicates.add(id);
+            seen.add(id);
+        }
+        if(duplicates.size)ambiguous.push(index+1);
+        for(const {decoration:{id},nodeId,text} of marks){
+            if(!duplicates.has(id))targets.push({pageNumber:index+1,groupId:id,nodeId,text});
+        }
+    }
+    return {targets,ambiguous};
+}
+
+// Derive each target from the selected document's AST, including rotation,
+// crop-box origin and UserUnit. Never accept arbitrary operations from a queue.
+export function pdfWatermarkCopyPlan(model:RecordValue,requested:unknown,spec:RecordValue,
+    environment:Parameters<typeof pdfSystemGlyphs>[1],signal?:AbortSignal){
+    const pages=model.getPages();
+    if(!Array.isArray(requested)||!requested.length||requested.length>200||new Set(requested).size!==requested.length||
+        requested.some(n=>!Number.isSafeInteger(n)||n<1||n>pages.length))
+        throw new Error('水印页码范围无效。');
+    const {action,groupId,text}=spec;
+    if(action!=='add'&&action!=='remove')throw new Error('请选择添加或删除水印。');
+    const decoration={role:'watermark',id:groupId} as const;
+    validatePdfDecoration({decoration,text,x:0,y:0});
+    let advance=0;
+    if(action==='add'){
+        if(/[^\x20-\xff]/u.test(text)){
+            const glyphs=pdfSystemGlyphs([text],environment);
+            for(const char of text)advance+=glyphs[char]!.width/1000;
+        }else{
+            const widths=pdfHelveticaWinAnsiWidths(pdfPredefinedEncodingNames.WinAnsiEncoding);
+            for(const char of text)advance+=(widths[char.charCodeAt(0)-32]??600)/1000;
+        }
+        if(!Number.isFinite(advance)||advance<=0)throw new Error('水印文字宽度无效。');
+    }
+    const edits:RecordValue[]=[],written:number[]=[],skipped:number[]=[];
+    for(const pageNumber of requested){
+        signal?.throwIfAborted();
+        const page=pages[pageNumber-1];
+        const same=readPdfPageDecorations(model,page).filter(d=>d.decoration.role==='watermark'&&d.decoration.id===groupId);
+        if(action==='remove'){
+            if(same.length!==1||same[0]!.text!==text){skipped.push(pageNumber);continue}
+            edits.push({operation:'removePageWatermark',pageNumber,groupId,nodeId:same[0]!.nodeId});
+        }else{
+            if(same.length)throw new Error('第 '+pageNumber+' 页已有同组水印，请另选组名。');
+            const {width,height}=pdfPageViewportSize(page);
+            const angle=32,radians=angle*Math.PI/180,cos=Math.cos(radians),sin=Math.sin(radians);
+            const size=Math.min(42,(width-32)/(advance*cos+sin),(height-32)/(advance*sin+cos));
+            if(size<6)throw new Error('第 '+pageNumber+' 页无法容纳选定水印。');
+            const [x,y]=transform(pdfPageToUserTransform(page),(width-advance*size*cos)/2,(height+advance*size*sin)/2);
+            edits.push({operation:'appendText',pageNumber,x,y,text,decoration,fontSize:size/(page.userUnit||1),
+                rotationDegrees:((page.rotation||0)+angle)%360,color:[176/255,35/255,42/255],opacity:.32});
+        }
+        written.push(pageNumber);
+    }
+    return {written,skipped,edits};
+}
+
+export function selectedPdfWatermark(model:RecordValue,page:RecordValue,selection:WatermarkSelection) {
+    const matches=readPdfPageDecorations(model,page).filter(item=>item.decoration.role==='watermark'
+        &&item.decoration.id===selection.groupId);
+    const target=matches[0];
+    if(matches.length!==1||!target||typeof selection.nodeId!=='string'||target.nodeId!==selection.nodeId)
+        throw new Error('未找到唯一可分离的水印，请重新选择。正文、页眉和不可区分的文字不会删除。');
+    return target;
+}
+
+export function removePdfWatermark(model:RecordValue,page:RecordValue,entries:RecordValue,selection:WatermarkSelection) {
+    const {ref}=selectedPdfWatermark(model,page,selection);
+    const kept=contents(model,entries.Contents).filter(item=>item?.kind!=='ref'
+        ||item.objectNumber!==ref[0]||item.generationNumber!==ref[1]);
+    if(kept.length)entries.Contents=kept;
+    else delete entries.Contents;
+}
+
+export function replacePdfDecorations(model:RecordValue,page:RecordValue,entries:RecordValue,commands:Placement[]) {
     const groups=new Set<string>();
     for(const c of commands){
         if(!c.decoration)continue;
@@ -91,9 +201,15 @@ export function replacePdfDecorations(model:RecordValue,entries:RecordValue,comm
         groups.add(key);
     }
     if(!groups.size)return;
+    const matches=new Set<string>();
     const kept=contents(model,entries.Contents).filter(ref=>{
-        const existing=authored(model,ref);
-        return !existing||!groups.has(series(existing.placement.decoration));
+        const existing=authored(model,ref,page);
+        if(!existing)return true;
+        const key=series(existing.placement.decoration);
+        if(!groups.has(key))return true;
+        if(matches.has(key))throw new Error('装饰组无法唯一定位，请重新选择。');
+        matches.add(key);
+        return false;
     });
     if(kept.length)entries.Contents=kept;
     else delete entries.Contents;

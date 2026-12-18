@@ -15,7 +15,7 @@ export function pdfFontDescriptorForFont(objects, fontDict) {
     const descendant = descendantFontForFont(objects, fontDict);
     return dictFromValue(dictValue(objects, descendant ?? fontDict, 'FontDescriptor'));
 }
-export function pdfFontFileStreamForDescriptor(objects, descriptor) {
+export function pdfFontFileStreamForDescriptor(objects, descriptor, fontDict?: unknown) {
     if (!descriptor) {
         return null;
     }
@@ -23,7 +23,12 @@ export function pdfFontFileStreamForDescriptor(objects, descriptor) {
     if (trueType) {
         return { stream: trueType, mimeType: 'font/ttf', format: 'truetype', sourceKind: 'FontFile2' };
     }
-    const type1 = streamFromValue(dictValue(objects, descriptor, 'FontFile'));
+    // /FontFile belongs to a Type 1 or multiple-master font only. In
+    // particular it cannot take precedence over a CID program in /FontFile3.
+    const owner=fontDict && (descendantFontForFont(objects,fontDict) ?? fontDict);
+    const subtypeName=owner && nameValue(dictValue(objects,owner,'Subtype'));
+    const type1 = (!subtypeName || ['MMType1','Type1'].includes(subtypeName)) &&
+        streamFromValue(dictValue(objects, descriptor, 'FontFile'));
     if (type1) {
         return { stream: type1, mimeType: 'application/x-font-type1', format: 'type1', sourceKind: 'FontFile' };
     }

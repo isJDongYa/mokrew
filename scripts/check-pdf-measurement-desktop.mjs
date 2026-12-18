@@ -62,6 +62,8 @@ export async function checkPdfMeasurementDesktop(context) {
     if(!b?.width)return;const x=b.left+b.width/2,y=b.top+b.height/2;if(handle===document.elementFromPoint(x,y))return {x,y};
   })()`),'reach the real rotated native endpoint handle');
   const target=await point(180,460,true);
+  const trace=()=>evaluate('({rect:'+ui(canvas)+'.getBoundingClientRect().toJSON(),reading:'+ui('.pdf-measurement-vertex-readout')+'?.textContent})');
+  const beforeDrag=await trace();
   await pointer('mousePressed',terminal,1);
   await pointer('mouseMoved',target,1);
   await until(()=>evaluate(`(() => {const line=${ui('.pdf-measurement-vertex-readout:not([hidden])')}?.textContent;
@@ -72,12 +74,22 @@ export async function checkPdfMeasurementDesktop(context) {
         dragging:Boolean(${ui('.pdf-annotation-vertices[data-dragging]')}),
         stage:${ui('.pdf-stage[data-page="1"] .pdf-surface')}?.style.transform})`)),{cause:error});
     });
+  const moved=await trace();
   await shot('pdf-rotated-native-distance-endpoint-and-scale');
+  console.log('Distance drag',JSON.stringify({beforeDrag,moved,releasing:await trace(),terminal,target}));
   await pointer('mouseReleased',target,0);
   const distance=await until(async()=>{
     const now=(await preview(1)).annotations.find(item=>item.id===line.id);
     return Math.abs(now.measurement.value-4)<.06 && now;
-  },'write the measured distance in the actual page coordinate system');
+  },'write the measured distance in the actual page coordinate system').catch(async error=>{
+    await shot('pdf-measurement-after-release');
+    const current=(await preview(1)).annotations.find(item=>item.id===line.id);
+    console.error(JSON.stringify({vertices:current?.linePoints??current?.vertices,measurement:current?.measurement,
+      active:await evaluate("document.activeElement?.className"),terminal,target}));
+    throw error;
+  });
+  assert.ok(Math.abs(distance.measurement.value-Number.parseFloat(moved.reading))<1e-6,
+    'saved endpoint must match the visible preview, including across a whole-page refit');
   await hit('undo the endpoint edit','.office-quick-actions button[aria-label="撤销"]:enabled');
   await until(async()=> (await preview(1)).annotations.find(item=>item.id===line.id).measurement.formatted==='3 m 40.00 cm','restore the original calibrated distance');
   await hit('redo the endpoint edit','.office-quick-actions button[aria-label="重做"]:enabled');

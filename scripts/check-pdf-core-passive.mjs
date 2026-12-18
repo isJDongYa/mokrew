@@ -24,6 +24,7 @@ const names=['pdf-64-passive-action-trigger-atlas.pdf','comparison-64-historical
   'pdf-04-annotations-and-attachment.pdf','pdf-13-actions-and-annotation-properties.pdf',
   'pdf-68-passive-media-and-print-annotations.pdf','pdf-50-canal-native-links-bookmarks-and-text.pdf'];
 const samples=names.map(name=>({name,bytes:input(name)}));
+for(const path of process.argv.slice(4)) samples.push({name:path,bytes:readFileSync(path)});
 const bad=input('comparison-35-pages-inner-count-mismatch.pdf');
 
 test('PDF-K-218 opening, querying and painting passive actions, attachments and links does not invoke host services',async()=>{
@@ -67,7 +68,7 @@ test('PDF-K-218 opening, querying and painting passive actions, attachments and 
         records[scope]=result.items?.length??result.pages?.length??0;
       }
       if(index===2) assert.ok(records.attachments>0);
-      if(index===samples.length-1) assert.ok(records.text>0);
+      if(index===names.length-1) assert.ok(records.text>0);
       const reader=project(name,ast);
       const snapshot=await reader.createPreviewSnapshot(undefined,{pageLimit:1});
       const target=canvas.createCanvas(1,1);

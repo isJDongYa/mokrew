@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGraphicsStateOperations.mjs
+import { validPdfDashPattern } from './pdfContentOperands.js';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { pdfNameValue as nameValue, } from '../syntax/pdfValueAccessors.js';
 import { createInitialPdfAdvancedGraphicsState, restorePdfAdvancedGraphicsState, snapshotPdfAdvancedGraphicsState, } from './pdfAdvancedGraphicsState.js';
@@ -98,6 +99,7 @@ export function restorePdfGraphicsState(state, snapshot) {
     restorePdfAdvancedGraphicsState(state, snapshot);
 }
 export function applyPdfLineWidth(renderOps, state, value) {
+    if (!Number.isFinite(value) || value<0) return;
     state.lineWidth = value;
     renderOps.push({ type: 'setLineWidth', width: value });
 }
@@ -116,10 +118,19 @@ export function applyPdfLineJoin(renderOps, state, value) {
     }
 }
 export function applyPdfMiterLimit(renderOps, state, value) {
+    if (!Number.isFinite(value) || value<1) return;
     state.miterLimit = value;
     renderOps.push({ type: 'setMiterLimit', limit: value });
 }
 export function applyPdfDash(renderOps, state, dashArray, phase) {
+    if (!validPdfDashPattern(dashArray) || !Number.isFinite(phase)) return;
+    if (phase<0) {
+        // An odd number of lengths reverses the painted and unpainted
+        // intervals on the next cycle. Advance by pairs of cycles.
+        const period=2*dashArray.reduce((sum,length)=>sum+length,0);
+        if (!Number.isFinite(period)) return;
+        phase=period ? (phase%period)+period : 0;
+    }
     state.dashArray = [...dashArray];
     state.dashPhase = phase;
     renderOps.push({ type: 'setDash', dashArray: [...dashArray], phase });

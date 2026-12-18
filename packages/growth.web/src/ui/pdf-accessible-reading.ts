@@ -26,7 +26,7 @@ const semanticTags = new Map<string,keyof HTMLElementTagNameMap>([
   ['H','h2'],['H1','h1'],['H2','h2'],['H3','h3'],['H4','h4'],['H5','h5'],['H6','h6'],
   ['P','p'],['L','ul'],['LI','li'],['Lbl','span'],['Caption','caption'],['Table','table'],
   ['THead','thead'],['TBody','tbody'],['TFoot','tfoot'],['TR','tr'],['TH','th'],['TD','td'],['Figure','figure'],
-  ['Em','em'],['Strong','strong'],['Span','span'],['Ruby','ruby'],['RB','span'],['RT','rt'],['RP','rp'],
+  ['Link','span'],['Em','em'],['Strong','strong'],['Span','span'],['Ruby','ruby'],['RB','span'],['RT','rt'],['RP','rp'],
 ]);
 const numberedLists = new Map([['Decimal','1'],['LowerRoman','i'],['UpperRoman','I'],['LowerAlpha','a'],['UpperAlpha','A']]);
 
@@ -70,8 +70,58 @@ function appendAccessibleFields(main: HTMLElement, snapshot: Fields, page: Field
   if (section.children.length>1) main.append(section);
 }
 
+// Keep the grid in logical table coordinates. The DOM cell index skips slots
+// occupied by earlier row spans and does not encode column spans.
+function associateTableHeaders(table: HTMLTableElement, tableId: number, scopes: WeakMap<HTMLTableCellElement,string>) {
+  const occupiedUntil:number[]=[];
+  const byRow=new Map<number,HTMLTableCellElement[]>();
+  const byColumn=new Map<number,HTMLTableCellElement[]>();
+  const cells:{cell:HTMLTableCellElement;row:number;column:number}[]=[];
+  let serial=0;
+  for (const [row,tr] of Array.from(table.rows).entries()) {
+    let column=0;
+    for (const cell of tr.cells) {
+      while ((occupiedUntil[column]??0)>row) column++;
+      const scope=scopes.get(cell);
+      if (scope) cell.id ||= 'pdf-reading-th-'+tableId+'-'+serial++;
+      for (let x=column;x<column+cell.colSpan;x++) {
+        occupiedUntil[x]=row+cell.rowSpan;
+        if (scope==='column'||scope==='both') {
+          const headers=byColumn.get(x) ?? [];
+          headers.push(cell);
+          byColumn.set(x,headers);
+        }
+      }
+      if (scope==='row'||scope==='both') {
+        for (let y=row;y<row+cell.rowSpan;y++) {
+          const headers=byRow.get(y) ?? [];
+          headers.push(cell);
+          byRow.set(y,headers);
+        }
+      }
+      if (cell.localName==='td' && !cell.headers && cell.textContent) cells.push({cell,row,column});
+      column+=cell.colSpan;
+    }
+  }
+  for (const {cell,row,column} of cells) {
+    const linked=new Set<string>();
+    for (let x=column;x<column+cell.colSpan;x++) {
+      for (const header of byColumn.get(x) ?? []) if ((header.parentElement as HTMLTableRowElement).rowIndex<row) linked.add(header.id);
+    }
+    for (let y=row;y<row+cell.rowSpan;y++) {
+      for (const header of byRow.get(y) ?? []) linked.add(header.id);
+    }
+    if (linked.size) cell.headers=[...linked].join(' ');
+    if (linked.size>1) {
+      // Some readers announce only the nearest header on direct keyboard focus.
+      // Keep cell content separately accessible, including links and inline language changes.
+      cell.setAttribute('aria-labelledby',cell.headers);
+    }
+  }
+}
+
 function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapshot: Fields, page: Fields,
-  local: (caption:Caption)=>string): HTMLElement[] {
+  local: (caption:Caption)=>string, pageCount:number, goTo:(page:number,id?:string)=>void): HTMLElement[] {
   type OrderedText = {item:Fields; index:number};
   const recordsByTag = new Map<string,OrderedText[]>();
   const untagged:Fields[]=[];
@@ -92,16 +142,19 @@ function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapsh
     children.set(id,group);
   });
   const localHeaders=new Map(elements.flatMap((node,index)=>typeof node.structureId==='string' ? [[node.structureId,'pdf-reading-cell-'+index]] : []));
+  const scopes=new WeakMap<HTMLTableCellElement,string>();
+  const pageId=stringValue(record(page.astSelection).nodeId).replace(/^pdf:page:/u,'');
   const markedHere=new Set(records(page.markedContent).flatMap(entry=>Array.isArray(entry.elementIds) ? entry.elementIds : []));
   const targets:HTMLElement[]=[];
-  const attr = (node:Fields) => records(node.attributes).reduce<Fields>((merged, entry)=>Object.assign(merged,record(entry.values)),{});
+  const attributesOf=(node:Fields,owner:string)=>record(
+    records(node.effectiveAttributes ?? node.attributes).findLast(attribute=>attribute.owner===owner)?.values);
 
   function build(node:Fields,depth=0,parentRole=''): {entry:HTMLElement;index:number}|undefined {
     if (depth>80) return;
     const role=stringValue(record(node.effectiveRole).role ?? node.type);
-    const attributes=attr(node);
-    const ordered=role==='L' ? numberedLists.get(stringValue(attributes.ListNumbering)) : undefined;
-    const layout=record(records(node.attributes).findLast(attribute=>attribute.owner==='Layout')?.values);
+    const attributes=attributesOf(node,'Table');
+    const ordered=role==='L' ? numberedLists.get(stringValue(attributesOf(node,'List').ListNumbering)) : undefined;
+    const layout=attributesOf(node,'Layout');
     const inlinePosition=role==='Span' && (layout.TextPosition==='Sup' || layout.TextPosition==='Sub')
       ? layout.TextPosition==='Sup' ? 'sup' : 'sub' : undefined;
     const type=inlinePosition ?? (ordered ? 'ol' : role==='Caption' && parentRole==='Figure' ? 'figcaption' : semanticTags.get(role) ?? 'div');
@@ -109,19 +162,45 @@ function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapsh
     const lang=stringValue(node.effectiveLanguage ?? node.language);
     if (lang) entry.lang=lang;
     if (layout.WritingMode==='RlTb' || layout.WritingMode==='RlBt') entry.dir='rtl';
+    const kids=records(node.kids);
+    const elementIndex=new Map<unknown,number>();
+    const contentIndex=new Map<unknown,number>();
+    kids.forEach((item,index)=>{
+      if ((item.kind==='mcid' || item.kind==='marked-content' && !item.streamRef) && (!item.pageRef || item.pageRef===pageId)) contentIndex.set(item.mcid,index);
+      if (item.kind==='element' && item.ref) elementIndex.set(item.ref,index);
+    });
     const nested=(children.get(node.id) ?? []).flatMap(child=>{
       const result=build(child,depth+1,role);
-      return result ? [result] : [];
+      if (!result) return [];
+      return [{...result,rank:typeof child.readingRank==='number'?child.readingRank:elementIndex.get(child.ref) ?? Infinity}];
     });
     const owned=recordsByTag.get(stringValue(node.id)) ?? [];
-    const alternate=type==='figure' && markedHere.has(node.id) ? stringValue(node.alternateDescription) : '';
-    if (!nested.length && !owned.length && !alternate) return;
+    const alternate=type==='figure' && markedHere.has(node.id)
+      ? (stringValue(node.actualText)||stringValue(node.alternateDescription)).replace(/\0+$/u,'') : '';
+    const blankCell=(type==='td'||type==='th') && (node.blankCell===true || pageId && node.pageRef===pageId && !kids.length);
+    if (!nested.length && !owned.length && !alternate && !blankCell) return;
     if (entry instanceof HTMLOListElement && ordered) entry.type=ordered;
+    if (typeof node.id==='string') entry.dataset.pdfReadingId=node.id;
+    const destination=record(node.localTarget);
+    const pageNumber=destination.page;
+    if (role==='Link' && typeof pageNumber==='number' && Number.isSafeInteger(pageNumber)
+        && pageNumber>0 && pageNumber<=pageCount) {
+      entry.tabIndex=0;
+      entry.setAttribute('role','link');
+      const follow=()=>{ if (entry.isConnected) goTo(pageNumber,stringValue(destination.id)); };
+      entry.addEventListener('click',follow);
+      entry.addEventListener('keydown',event=>{
+        if(event instanceof KeyboardEvent && event.key==='Enter' && !event.repeat) {
+          event.preventDefault();
+          follow();
+        }
+      });
+    }
     if (type==='li' && nested.some(child=>child.entry.dataset.pdfListLabel!==undefined)) entry.classList.add('pdf-authored-list-label');
     if (role==='Lbl') entry.dataset.pdfListLabel='';
     if (role==='LBody') entry.classList.add('pdf-list-body');
     if (role==='Form') {
-      const printField=record(records(node.attributes).findLast(attribute=>attribute.owner==='PrintField')?.values);
+      const printField=attributesOf(node,'PrintField');
       const state=stringValue(printField.Checked ?? printField.checked);
       if (printField.Role==='cb' && ['on','off','neutral'].includes(state)) {
         entry.setAttribute('role','checkbox');
@@ -135,6 +214,7 @@ function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapsh
     if (entry instanceof HTMLTableCellElement) {
       if (type==='th' && typeof attributes.Short==='string') entry.abbr=attributes.Short;
       const scope=stringValue(attributes.Scope).toLowerCase();
+      if (type==='th' && ['column','row','both'].includes(scope)) scopes.set(entry,scope);
       if (type==='th' && (scope==='row'||scope==='column')) entry.scope=scope==='column'?'col':'row';
       const headers=Array.isArray(attributes.Headers) ? attributes.Headers.map(value=>localHeaders.get(stringValue(value))).filter(Boolean) : [];
       if (headers.length) entry.headers=headers.join(' ');
@@ -146,24 +226,35 @@ function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapsh
       }
     }
     const orderedParts = [
-      ...owned.map(({item,index})=>({ index, content:stringValue(item.actualText ?? item.text), line:item.readingLine })),
-      ...nested.map(child=>({index:child.index,content:child.entry,line:undefined})),
+      ...owned.map(({item,index})=>({ index, content:stringValue(item.actualText ?? item.text), line:item.readingLine,
+        rank:typeof item.readingRank==='number'?item.readingRank:contentIndex.get(record(item.semanticTag).mcid) ?? Infinity })),
+      ...nested.map(child=>({index:child.index,content:child.entry,line:undefined,rank:child.rank})),
     ];
     // A block may interleave direct marked content and inline structure elements.
-    if (owned.length) orderedParts.sort((a,b)=>a.index-b.index);
+    if (owned.length) orderedParts.sort((a,b)=>a.rank-b.rank || a.index-b.index);
     let previous:unknown;
     for (const part of orderedParts) {
       if (part.line!==undefined && previous!==undefined && previous!==part.line) entry.append(element('br'));
       entry.append(part.content);
       previous=part.line;
     }
-    if (alternate && !owned.length) entry.append(element('figcaption','',alternate));
+    if (alternate && !owned.length && !nested.length) {
+      entry.setAttribute('role','img');
+      entry.setAttribute('aria-label',alternate);
+      const caption=element('figcaption','',alternate);
+      caption.setAttribute('aria-hidden','true');
+      entry.append(caption);
+    }
     return {entry,index:orderedParts.reduce((index,part)=>Math.min(index,part.index),Infinity)};
   }
   for (const root of roots) {
     const branch=build(root);
     if (branch) main.append(branch.entry);
   }
+  // Adjacent PDF glyphs are often separate Tj/TJ runs. Present one text
+  // node per contiguous span without crossing language or markup boundaries.
+  main.normalize();
+  main.querySelectorAll('table').forEach((table,index)=>associateTableHeaders(table,index,scopes));
   for (const line of linesOf(untagged)) main.append(element('p','',line));
   appendAccessibleFields(main,snapshot,page,local);
   for (const entry of main.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,ol,ul')) {
@@ -210,7 +301,7 @@ export function showPdfAccessibleReading(app: Workbench, source: HTMLButtonEleme
     target.scrollIntoView({block:'start'});
     navigation.value='';
   });
-  async function show(page:number) {
+  async function show(page:number, focusId?:string) {
     const restoreNavigationFocus=document.activeElement === navigation;
     current=page;
     pending?.abort();
@@ -234,8 +325,15 @@ export function showPdfAccessibleReading(app: Workbench, source: HTMLButtonEleme
       quality.hidden=!inferred;
       quality.textContent=inferred ? local(inferred.caption) : '';
       main.lang=stringValue(snapshot.documentLanguage);
-      targets=accessiblePage(main,navigation,snapshot,first,local);
+      targets=accessiblePage(main,navigation,snapshot,first,local,pageCount,(next,id)=>void show(next,id ?? ''));
       navigation.disabled=!targets.length;
+      if (focusId!==undefined) {
+        const item=Array.from(main.querySelectorAll<HTMLElement>('[data-pdf-reading-id]'))
+          .find(element=>element.dataset.pdfReadingId===focusId) ?? main;
+        if (!item.hasAttribute('tabindex')) item.tabIndex=-1;
+        item.focus();
+        item.scrollIntoView({block:'nearest'});
+      }
       if (targets.length && restoreNavigationFocus && document.activeElement===document.body) {
         navigation.focus({preventScroll:true});
       }

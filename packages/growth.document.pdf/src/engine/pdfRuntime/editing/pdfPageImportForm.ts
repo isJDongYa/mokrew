@@ -42,7 +42,8 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
   const rootNames = new Set<string>();
   const widgets = new Set<Dictionary>();
   const fields = new Set<Dictionary>();
-  function collect(values: unknown[], parent?: unknown, depth = 0) {
+  const useFormAlignment = new Set<Dictionary>();
+  function collect(values: unknown[], parent?: unknown, depth = 0, inheritedAlignment = false) {
     if (depth > 100) throw new Error('PDF 表单层级超过支持上限。');
     for (const value of values) {
       const field = resolveDict(source, value);
@@ -50,8 +51,13 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       if (parent === undefined ? field.entries.Parent !== undefined : source.resolve(field.entries.Parent) !== source.resolve(parent))
         throw new Error('PDF 表单字段父节点无效。');
       fields.add(field);
+      // Preserve the source form default at the first variable text field.
+      // A root may also be an untyped group, a push button or a signature.
+      const type = pdfNameValue(source.resolve(field.entries.FT));
+      const aligned = inheritedAlignment || field.entries.Q !== undefined;
+      if (!aligned && (type === 'Tx' || type === 'Ch')) useFormAlignment.add(field);
       if (pdfNameValue(source.resolve(field.entries.Subtype)) === 'Widget') widgets.add(field);
-      collect(resolveList(source, field.entries.Kids), value, depth + 1);
+      collect(resolveList(source, field.entries.Kids), value, depth + 1, aligned || useFormAlignment.has(field));
     }
   }
   collect(roots);
@@ -127,8 +133,8 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       const replacement = name && renamed.get(name);
       if (replacement) entries.T = encodeFormValue(replacement);
       if (entries.DA === undefined && imported!.entries.DA !== undefined) entries.DA = imported!.entries.DA;
-      if (entries.Q === undefined) entries.Q = source.resolve(imported!.entries.Q) ?? 0;
     }
+    if (useFormAlignment.has(original)) entries.Q = source.resolve(imported!.entries.Q) ?? 0;
     if (fields.has(original) && entries.DA !== undefined) entries.DA = defaultAppearance(entries.DA);
     const action = pdfNameValue(source.resolve(entries.S));
     const type = pdfNameValue(source.resolve(entries.Type));

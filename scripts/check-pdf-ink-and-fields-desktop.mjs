@@ -134,7 +134,20 @@ export async function checkPdfInkAndFieldsDesktop(context) {
     return rect?.width && {x:rect.left,y:rect.top,width:rect.width,height:rect.height};
   })()`),'paint the current physical page for the gesture');
   const points = async coords=>{
-    const r=await paperPlan();
+    let r=await paperPlan();
+    if (context.visualWidth===416){
+      const xx=coords.map(([x])=>r.x+x/612*r.width);
+      const yy=coords.map(([,y])=>r.y+(792-y)/792*r.height);
+      await evaluate(`(()=>{
+        const viewport=${ui('.pdf-document')},b=viewport.getBoundingClientRect();
+        const x=${JSON.stringify(xx)},y=${JSON.stringify(yy)};
+        if(Math.min(...x)<b.left+10||Math.max(...x)>b.right-10)
+          viewport.scrollLeft+=(Math.max(...x)+Math.min(...x)-b.left-b.right)/2;
+        if(Math.min(...y)<b.top+10||Math.max(...y)>b.bottom-10)
+          viewport.scrollTop+=(Math.max(...y)+Math.min(...y)-b.top-b.bottom)/2;
+      })()`);
+      r=await paperPlan();
+    }
     return coords.map(([x,y])=>({x:r.x+x/612*r.width,y:r.y+(792-y)/792*r.height}));
   };
   const drag = async locations=>{

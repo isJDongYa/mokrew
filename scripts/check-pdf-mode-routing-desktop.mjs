@@ -437,8 +437,14 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   await view('content');
   await editNative();
   const invalid='Unmapped draft 🧪';
+  const applyAndComment=async()=>{
+    await mouseClick(tab('批注'));
+    const confirm='.pdf-draft-switch[open] button[aria-label="应用改字并切换"]';
+    await until(()=>evaluate('!!'+ui(confirm)),'choose how to handle the text draft');
+    await mouseClick(confirm);
+  };
   await replace(edit,invalid);
-  await mouseClick(tab('批注'));
+  await applyAndComment();
   await until(()=>evaluate(`${ui(edit)}?.value===${JSON.stringify(invalid)} && ${ui(edit)}?.getAttribute('aria-invalid')==='true'
     && document.activeElement===${ui(edit)}`),'keep invalid PDF text in its editor when another tool is requested');
   await view('content');
@@ -446,7 +452,7 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   // The field, native text and link intentionally occupy the same rectangle.
   // Extending the original run through it must not silently switch tools.
   await replace(edit,colliding);
-  await mouseClick(tab('批注'));
+  await applyAndComment();
   await until(()=>evaluate(`${ui(edit)}?.getAttribute('aria-invalid')==='true' &&
     /字符位置.*冲突/u.test(document.body.innerText) && document.activeElement===${ui(edit)}`),
     'report the native overlap before switching tools');
@@ -455,7 +461,7 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   assert.equal((await nativeSource()).includes(colliding),false);
   await replace(edit,expectedText);
   assert.equal((await nativeSource()).includes(expectedText),false);
-  await mouseClick(tab('批注'));
+  await applyAndComment();
   await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfTool==="annotation" || '+ui(edit)+'?.getAttribute("aria-invalid")==="true"'),
     'commit the text or report the precise editing conflict');
   const invalidDraft=await evaluate('('+ui(edit)+'?.getAttribute("aria-invalid")==="true" ? '+ui(edit)+'?.title || document.body.innerText.slice(-450) : null)');
@@ -747,7 +753,14 @@ export async function checkPdfModeHoverDesktop({activeDocument,call,evaluate,hit
       await hit('switch to '+name,tab(name));
       if(mode==='form')await hit('choose field design',command('设计字段'));
       await tool(mode);
-      await evaluate(ui(page(1))+'.scrollIntoView({block:"center",inline:"center"})');
+      await until(()=>evaluate(`new Promise(done=>{
+        const sheet=${ui(page(1))};
+        const viewport=sheet.closest('.pdf-document').getBoundingClientRect(),paper=sheet.getBoundingClientRect();
+        if(paper.top<viewport.top-1 || paper.bottom>viewport.bottom+1 || paper.left<viewport.left-1 || paper.right>viewport.right+1)return done(false);
+        const position=()=>JSON.stringify(sheet.getBoundingClientRect());
+        const start=position();
+        requestAnimationFrame(()=>requestAnimationFrame(()=>done(sheet.isConnected&&position()===start)));
+      })`),'settle the rotated page before measuring the physical overlap');
       const pt=await point(x,y).catch(async e=>{
         console.log('overlap witness',degrees,mode,await evaluate(`(()=>{const p=${ui(page(1))},r=p?.getBoundingClientRect();return [r?.toJSON(),r&&document.elementFromPoint(r.x+${x}*r.width,r.y+${y}*r.height)?.outerHTML.slice(0,128)]})()`));
         await shot('pdf-L033-diagnostic');throw e;
@@ -776,7 +789,9 @@ export async function checkPdfModeHoverDesktop({activeDocument,call,evaluate,hit
   }
 }
 
-export async function checkPdfCompactDockDesktop({call,evaluate,mouseClick,openOffice,resize,shot,toggleMax,ui,until}) {
+export async function checkPdfCompactDockDesktop({activeDocument,call,evaluate,host,mouseClick,openOffice,project,resize,shot,toggleMax,ui,until}) {
+  const original=readFileSync(join(project,fixture));
+  const cursor=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
   const pane='[data-window="editor"] .document-pane';
   const view='.document-pane .pdf-document';
   const reader='.document-reading-controls:not([hidden])';
@@ -815,6 +830,7 @@ export async function checkPdfCompactDockDesktop({call,evaluate,mouseClick,openO
   }
   await resize(1280,900);
   await openOffice(fixture,canvas(1));
+  const historyStart=await cursor();
   await toggleMax(false);
   const [start,end]=await until(()=>evaluate(`(() => {
     const editor=${ui('[data-window="editor"]')}?.getBoundingClientRect(), pane=${ui(pane)}?.getBoundingClientRect();
@@ -857,6 +873,22 @@ export async function checkPdfCompactDockDesktop({call,evaluate,mouseClick,openO
     await until(()=>evaluate(`${ui('.pdf-selection-status')}?.textContent===${JSON.stringify(caption)}`),'pick '+caption+' from the compact canvas');
   }
   await chooseTab('编辑');
+  const verifyGroup=async (anchor,mode)=>{
+    const label=await evaluate(ui(anchor)+'.getAttribute("aria-label")');
+    assert.ok(label);
+    await click(anchor);
+    const popup='.office-group-popup[role=dialog]';
+    await until(()=>evaluate('!!'+ui(popup+' .office-group-controls')+'?.offsetWidth'),'expand '+label);
+    assert.equal(await evaluate(ui(popup)+'.getAttribute("aria-label")'),label);
+    assert.equal(await evaluate('!!'+ui(popup+' .office-group-caption')),false);
+    await shot('pdf-ribbon-'+mode);
+    for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await until(()=>evaluate('!'+ui(popup)),'close '+label);
+    console.log('PDF-UL01-009',mode,label);
+  };
+  await verifyGroup('.document-ribbon [data-office-group="compact"] .office-group-trigger','compact');
+  await click('.document-ribbon .office-group-overflow:not([hidden])');
+  await verifyGroup('[role=menu] [role=menuitem]','overflow');
   await pick('content','原生文字');
   await chooseTab('批注');
   await pick('annotation','批注');
@@ -866,6 +898,10 @@ export async function checkPdfCompactDockDesktop({call,evaluate,mouseClick,openO
   await click('.document-ribbon '+button('折叠功能区'));
   assert.ok(await physical('.document-ribbon '+button('展开功能区')));
   await click('.document-ribbon '+button('展开功能区'));
+  assert.equal(await evaluate('!!'+ui('.document-ribbon .office-group-caption')),false);
+  const size=await evaluate(`({pane:${ui(pane)}.getBoundingClientRect().width,
+    row:${ui('.document-ribbon .office-ribbon-body')}.getBoundingClientRect().height})`);
+  assert.ok(size.row>0 && size.row<70);
   await shot('pdf-compact-dock-416-form-and-ribbon');
   await toggleMax(true);
   assert.equal(await evaluate(`${ui('.pdf-selection-status')}?.textContent`),'表单字段');
@@ -874,5 +910,8 @@ export async function checkPdfCompactDockDesktop({call,evaluate,mouseClick,openO
   await until(()=>physical(widget(1,'Overlapping text field')),'keep the selected Widget usable in the expanded view');
   await click(widget(1,'Overlapping text field'));
   await until(()=>evaluate(`document.activeElement===${ui(widget(1,'Overlapping text field'))}`),'focus the actual form Widget');
+  assert.equal(await cursor(),historyStart);
+  assert.deepEqual(readFileSync(join(project,fixture)),original);
+  console.log('PDF-UL01-009 restored',JSON.stringify({...size,cursor:historyStart,unchanged:true}));
   console.log('Verified compact Dock reading selection, native editing, annotations, form design and restored field focus.');
 }

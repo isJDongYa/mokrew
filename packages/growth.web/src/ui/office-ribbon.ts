@@ -79,6 +79,9 @@ export class OfficeTools {
       const popup = control.closest('.office-group-popup');
       const trigger = popup && popupAnchors.get(popup);
       if (!trigger) return run(control,event);
+      // A PDF tool may arm a page gesture or start an asynchronous modal
+      // export. Return focus before opening it so Escape reaches that owner.
+      if (trigger.closest('.document-pane[data-office-format="pdf"]')) this.app.popups.close(true);
       // The popup closes before a file picker returns. Preserve which command
       // opened it even if a contextual tab rebuilds the ribbon in the meantime.
       trigger.dataset.popupCommandId = caption[1];
@@ -252,7 +255,7 @@ function groupCommands(group: OfficeGroup): HTMLElement[] {
 export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage: string, file: HTMLButtonElement, quick: HTMLElement[],
   pinFormat?: () => string | undefined, holdWordTarget?: () => () => void, wordActions?:WordQuickAction[],
     sheetQuick: [string, HTMLButtonElement, boolean][] = [],focusSheet?:()=>void,
-    tabTransition?: {commit:(id:string)=>Promise<void>|undefined; refresh:()=>void}) {
+    tabTransition?: {commit:(id:string)=>Promise<void|false>|undefined; refresh:()=>void}) {
   const head = element('div', 'office-ribbon-head');
   const actions = element('div', 'office-quick-actions');
   const pinnedActions = element('div', 'office-pinned-actions');
@@ -708,6 +711,19 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   inlineSearch.addEventListener('click', () => {
     if (!inlineSearch.hasAttribute('aria-expanded')) showCommands(inlineSearch);
   });
+  function runLocatedControl(index:number,target:HTMLElement) {
+    const view = groupViews[index];
+    if (view?.slot.inert) openGroup(view, overflow);
+    else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
+    target.focus({ preventScroll: true });
+    if (!(target instanceof HTMLButtonElement)) return;
+    // PDF actions anchor their popovers to the trigger outside the folded
+    // group. A leftover group would intercept Escape in the new dialog.
+    const foldedPdf = pinFormat?.()==='pdf' && target.classList.contains('office-action')
+      && groupPopup?.view===view ? groupPopup : undefined;
+    target.click();
+    if (foldedPdf && foldedPdf===groupPopup) foldedPdf.dismiss();
+  }
   function showCommands(inline?: HTMLInputElement) {
     if (inline?.hasAttribute('aria-expanded')) return;
     const session = new AbortController();
@@ -781,11 +797,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
           }
           app.popups.closeAll();
           activate(tab.id);
-          const view = groupViews[index];
-          if (view?.slot.inert) openGroup(view, overflow);
-          else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
-          target.focus({ preventScroll: true });
-          if (target instanceof HTMLButtonElement) target.click();
+          runLocatedControl(index,target);
           if (sheet && document.activeElement === target && !document.querySelector('.menu,dialog[open]')) focusSheet?.();
         }, undefined, 'office-command-result');
         if (sheet) {
@@ -894,11 +906,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         const target = find(group);
         if (!target) continue;
         if (target.matches(':disabled')) return;
-        const view = groupViews[index];
-        if (view?.slot.inert) openGroup(view, overflow);
-        else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
-        target.focus({ preventScroll: true });
-        if (target instanceof HTMLButtonElement) target.click();
+        runLocatedControl(index,target);
         return;
       }
     });
@@ -922,11 +930,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
             const activeGroup = available.find(entry => entry.id === tab.id)?.groups[index];
             const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
             if (!target || target.matches(':disabled')) return;
-            const view = groupViews[index];
-            if (view?.slot.inert) openGroup(view, overflow);
-            else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
-            target.focus({ preventScroll: true });
-            if (target instanceof HTMLButtonElement) target.click();
+            runLocatedControl(index,target);
           });
         }, undefined, 'office-command-result');
         item.append(element('small', '', tab.caption + ' · ' + group.caption));
@@ -1160,7 +1164,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const pending=id!==current ? tabTransition?.commit(id) : undefined;
     if (!pending) show();
     else app.act(async()=>{
-      await pending;
+      if (await pending===false) return;
       if (activation===requested && available.some(tab=>tab.id===id)) show();
     });
   }
@@ -1204,6 +1208,8 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     if (tabTrack.children.length !== entries.length || entries.some((entry, index) => tabTrack.children[index] !== entry)) {
       tabTrack.replaceChildren(...entries);
     }
+    const format = pinFormat?.();
+    const showCaption = format !== 'pdf' && (format !== 'sheet' || showSheetCaptions);
     groupViews = (selected?.groups ?? []).map(group => {
       const slot = element('div', 'office-group-slot');
       const frame = element('div', 'office-tool-group');
@@ -1214,17 +1220,18 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       contents.append(...group.controls);
       frame.setAttribute('role', 'group');
       frame.setAttribute('aria-label', group.caption);
-      const showCaption = pinFormat?.() !== 'sheet' || showSheetCaptions;
-      const heading = pinFormat?.() === 'sheet' && current === 'home' ?
+      const heading = format === 'sheet' && current === 'home' ?
         ({'对齐':'对齐方式','数字与样式':'数字格式','数据操作':'数据处理'} as Record<string, string>)[group.caption] ?? group.caption : group.caption;
-      const caption = element('span', 'office-group-caption', showCaption ? heading : '');
-      frame.classList.toggle('sheet-group-no-caption', !showCaption);
-      if (group.launcher) {
-        group.launcher.classList.add('office-launcher');
-        caption.append(group.launcher);
-      }
+      frame.classList.toggle('sheet-group-no-caption', format === 'sheet' && !showCaption);
       frame.append(contents);
-      if (showCaption || group.launcher) frame.append(caption);
+      if (showCaption || group.launcher) {
+        const caption = element('span', 'office-group-caption', showCaption ? heading : '');
+        if (group.launcher) {
+          group.launcher.classList.add('office-launcher');
+          caption.append(group.launcher);
+        }
+        frame.append(caption);
+      }
       const trigger = button(heading, () => openGroup(view, trigger), undefined, 'office-group-trigger');
       if (group.sheetHome) {
         slot.dataset.sheetHome = frame.dataset.sheetHome = group.sheetHome.key;

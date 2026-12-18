@@ -31,6 +31,10 @@ const groups=[
   ['sign','pdfSign pdfTimestamp pdfSigningTargets','signature-revisions'],
   ['identities','pdfSigningCertificates pdfSigningImport pdfSigningRename pdfSigningRemove','pdfCertificate'],
 ];
+const separateOperations={
+  cancelPptxOpen:'owner.presentationEditors.cancel(',recoverPptx:'owner.recoverPptx(',
+  releasePptxEditor:'owner.releasePptxEditor(',sheetPresence:'owner.sheetPresence(',
+};
 const declarations=[
   ['agent','pdf-agent-ast','core-access'],
   ['assistive','pdf-accessible-page','core-permissions'],
@@ -41,6 +45,10 @@ const declarations=[
   ['compare','compare-pdf compare-pdf-page','core-output-sources'],
   ['review','annotation-appearances annotation-data annotation-import-preview form-data form-data-import-preview','pdfFormValidation'],
   ['preview','contents-plan page-import-preview page-decoration-draft image-replacement-preview pdf-edit-plan','core-preflight'],
+  ['page watermarks: unique authored streams for the active revision','page-watermarks','core-watermarks'],
+  ['table boundary review: page AST, inferred separators and independent editable cells','table-boundary-review','core-table-boundaries'],
+  ['finalization: selected forms and annotations or a byte-identical signed copy','finalization-review finalized-copy','core-finalization'],
+  ['watermark PDF copy: reviewed range, group, text and unsigned source','watermark-copy','core-watermark-copies'],
   ['label draft: modify permitted, one range on a private AST','page-label-draft','core-draft-policies'],
   ['OCR draft: copy and modify permitted, one matching candidate page on a private AST','ocr-write-preview','core-draft-policies'],
   ['OCR suggestion removal: current branch and original line id','ocr-drop-candidate','core-ocr-drop'],
@@ -50,6 +58,7 @@ const declarations=[
   ['ocr','ocr ocr-block-prepare ocr-languages scan-prepare scan-preview scan-export','core-ocr'],
   ['page source','pdf-import-source','core-page-imports'],
   ['convert','pdf-output-input pdf-output-origin pdf-output-tables','core-output-sources'],
+  ['editable slide layers: copy permission, source page and scale','pdf-pptx-layers','core-output-sources'],
   ['print','output-proof-options output-proof','output-proof'],
   ['rewrite','clean-copy clean-copy-options conformance-copy conformance-copy-options fast-web-copy fast-web-options form-fields-copy annotation-flatten-copy page-copy resource-cleanup-copy resource-cleanup-options','core-policy'],
   ['redaction','content-redacted-copy redacted-copy-verification redaction-plan redaction-preview text-redacted-copy text-redaction-options','core-policy'],
@@ -73,13 +82,18 @@ test('PDF-K-011/020/031 all built document tools, operations and PDF views must 
   const file=ts.createSourceFile('documents.js',service,ts.ScriptTarget.Latest,true);
   const names=[],operations=[];
   function visit(node) {
-    if(ts.isCallExpression(node) && node.expression.getText(file)==='tool') {
+    if(ts.isCallExpression(node) && node.expression.getText(file)==='documentTool') {
       const name=node.arguments[0];
       assert.ok(name && ts.isStringLiteralLike(name),'all document tool names must be statically registered');
       names.push(name.text);
     }
     if(ts.isPropertyAssignment(node) && ts.isStringLiteral(node.name) && node.name.text.startsWith('document.')) {
-      operations.push(node.name.text.slice(9));
+      const name=node.name.text.slice(9);
+      if(Object.hasOwn(separateOperations,name)){
+        const implementation=node.initializer.getText(file);
+        assert.ok(implementation.includes(separateOperations[name]));
+        assert.doesNotMatch(implementation,/pdf|\.preview\(|readFileSync|\.project\(/iu);
+      }else operations.push(name);
     }
     ts.forEachChild(node,visit);
   }
@@ -95,15 +109,24 @@ test('PDF-K-011/020/031 all built document tools, operations and PDF views must 
     assert.match(readFileSync(new URL('./check-pdf-'+row[2]+'.mjs',import.meta.url),'utf8'),new RegExp(key));
   }
   assert.throws(()=>ensure(projectionNames(format+"\nif(request.view==='unregistered') return 1;"),declarations));
-  const starts=service.indexOf("tool('document_read'");
-  const block=service.slice(starts,service.indexOf("tool('document_render'",starts));
+  const starts=service.indexOf("documentTool('document_read'");
+  const block=service.slice(starts,service.indexOf("documentTool('document_render'",starts));
   assert.ok(starts>0 && block.includes('readPdfSnapshot('));
-  assert.doesNotMatch(block,/readFileSync|\.serialize\(|createPreviewSnapshot|extractPdf/u);
+  assert.equal(block.match(/pdfQuery\(/gu)?.length,2);
+  // The saved workbook branch rechecks its source file on disk after each read.
+  const savedWorkbook=block.indexOf('await readWorkbookAst(args, { id, ...document }');
+  const endWorkbook=block.indexOf(' : await provider.project(id, { ...readRequest(',savedWorkbook);
+  assert.ok(savedWorkbook>block.indexOf('await pdfQuery({ id, ...document }') && endWorkbook>savedWorkbook);
+  const workbookOnly=block.slice(savedWorkbook,endWorkbook);
+  assert.doesNotMatch(workbookOnly,/pdf/iu);
+  const versionCheck='versionOf(this.files.readFileSync(path))';
+  assert.ok(workbookOnly.includes(versionCheck));
+  assert.doesNotMatch(block.replace(versionCheck,''),/readFileSync|\.serialize\(|createPreviewSnapshot|extractPdf/u);
   const reference=source('growth.documents','reference-selection');
   const branch=reference.slice(reference.indexOf('function pdfSelection'),reference.indexOf('function readOfficeSelection'));
   assert.match(branch,/view:\s*'pdf-agent-ast'/u);
   assert.doesNotMatch(branch,/readFileSync|\.serialize\(|workbench/u);
-  const report={tools,groups,declarations,views,hashes:{service:sha(service),format:sha(format),reference:sha(reference)},
+  const report={tools,groups,declarations,views,separateOperations,hashes:{service:sha(service),format:sha(format),reference:sha(reference)},
     selection:['session owner and content rights','readReferenceSelection / selection','selectionVersion','core-access'],
     goal:['saved path only','readPdfSnapshot / readPdfAgentAst','snapshot','core-access'],
     replay:['document and command digests','history / editPdfDocumentAst','revision','core-recovery']};
@@ -113,6 +136,7 @@ test('PDF-K-011/020/031 all built document tools, operations and PDF views must 
 // Inventory every dispatched operation, including commands recognized by separate
 // validators. Changes to dispatch or to a writer must update the inventory.
 const writes=[
+  ['decorations','removePageWatermark','unique authored group and stream on the selected page','core-watermarks'],
   ['text','appendText replaceText replaceTextWithFont reflowTextBlock setTextBlockGeometry setTextStyle clearTextStyle','glyphs, encoding, metrics and clearance','core-text'],
   ['inferred table','replaceTableCellText','confirmed boundaries and post-edit table identity','core-tables'],
   ['ocr','writeOcrTextLayer writeOcrEditableBlocks editOcrBlock','source page and block ownership','core-ocr'],
@@ -131,6 +155,8 @@ const writes=[
   ['catalog','setCatalogMetadata setLegacyProcessCurve setMetadata setOpenView setProcessScreenOrigin setRequirementPenalty setViewerPreferences useDefaultProcessScreen','catalog, print settings, metadata types','core-intents'],
 ];
 const derivatives=[
+  ['finalized-copy','reviewed fields, annotations and signature state','previewPdfDocumentAstCommand on private tree','compilePdfDocumentAst or preserve signed bytes','no overwrite, no invalidation','core-finalization'],
+  ['watermark-copy','chosen pages, independent marked stream, permissions','previewPdfDocumentAstCommand','compilePdfDocumentAst full','no copy if restricted or no matching target','core-watermark-copies'],
   // input, check, AST effect, compiler, rejection, regression
   ['zero-offset recovery','source version and single complete xref table','quarantined objects and detached optional links','compilePdfDocumentAst full and strict graph check','no overwrite','core-zero-xref'],
   ['blank / scanCreate','page geometry, source resolution','createAuthoredPdfAst','compilePdfDocumentAst','no output','scan'],

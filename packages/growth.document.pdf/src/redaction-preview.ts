@@ -1,8 +1,37 @@
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
+import { deflateSync } from 'node:zlib';
 
 type Canvas = InstanceType<Awaited<ReturnType<CanvasEnvironment['context']>>['Canvas']>;
 type Point = [number, number];
 type Label = { text: string; defaultAppearance: unknown; repeat: boolean; justify: unknown };
+
+/** Only the user-supplied caption and solid fill enter this image. No source
+ * page pixels, text operators, external fonts or annotation streams are copied. */
+export function redactionLabelWriter(canvas:Awaited<ReturnType<CanvasEnvironment['context']>>) {
+  let totalPixels=0;
+  return (polygon:Point[],fill:number[],label:Label)=>{
+    const xs=polygon.map(([x])=>x),ys=polygon.map(([,y])=>y);
+    const x=Math.min(...xs),y=Math.min(...ys);
+    const w=Math.max(...xs)-x,h=Math.max(...ys)-y;
+    const width=Math.ceil(w*2),height=Math.ceil(h*2);
+    totalPixels+=width*height;
+    if(!(w>0&&h>0)||Math.max(width,height)>16000||totalPixels>48_000_000 || label.text.length>4096)
+      throw new Error('遮盖说明的绘制范围过大，请减少所选标记或缩短说明。');
+    const surface=canvas.createCanvas(width,height);
+    const ctx=surface.getContext('2d');
+    ctx.fillStyle='rgb('+fill.map(c=>Math.round(c*255)).join(',')+')';
+    ctx.fillRect(0,0,width,height);
+    paintRedactionLabel(surface,{width:w,height:h},[1,0,0,1,-x,-y],[polygon],label);
+    const data=ctx.getImageData(0,0,width,height).data;
+    const rgb=Buffer.alloc(width*height*3);
+    for(let pixel=0;pixel<width*height;pixel++){
+      rgb[3*pixel]=data[4*pixel]!;
+      rgb[3*pixel+1]=data[4*pixel+1]!;
+      rgb[3*pixel+2]=data[4*pixel+2]!;
+    }
+    return {width,height,bytes:deflateSync(rgb),matrix:[w,0,0,h,x,y]};
+  };
+}
 
 function appearance(value: unknown) {
   const source = typeof value === 'string' ? value : '';

@@ -1172,6 +1172,27 @@ export async function checkPdfLocalBoundaryDesktop(ctx) {
   assert.deepEqual(await formatted(),expected);
   assert.equal(full(expected).split(' ').length,3);
 }
+export {gesture,glyph,key,openText,historyStep,theme};
+export async function compactPdfEditor(ctx){
+  const {resize,toggleMax,until,evaluate,ui}=ctx;
+  await resize(1280,900);
+  await toggleMax(false);
+  await until(()=>evaluate('document.querySelector(".dock > .handle.right")!=null'),'restore side docks');
+  const pane='[data-window="editor"] .document-pane';
+  const [from,to]=await until(()=>evaluate(`(()=>{
+    const editor=${ui('[data-window="editor"]')}.getBoundingClientRect(),pane=${ui(pane)}.getBoundingClientRect();
+    const divider=[...document.querySelectorAll('.dock > .handle.right')].find(node=>{
+      const b=node.getBoundingClientRect();
+      return Math.abs(b.right-editor.left)<12 && b.top<editor.bottom && b.bottom>editor.top;
+    });
+    if(!divider)return;
+    const rect=divider.getBoundingClientRect(),p={x:rect.x+rect.width/2,y:(rect.top+rect.bottom)/2};
+    if(document.elementFromPoint(p.x,p.y)===divider)return [p,{x:p.x+pane.width-416,y:p.y}];
+  })()`),'resize real editor to 416px');
+  await gesture(ctx,from,to,true);
+  await until(()=>evaluate('Math.abs('+ui(pane)+'.getBoundingClientRect().width-416)<=25'),'compact PDF editor');
+  return pane;
+}
 export async function checkPdfLocalContextDesktop(ctx){
   const {hit,until,ui,evaluate,shot,project,call,toggleMax,resize}=ctx;
   const source=readFileSync(join(project,A));
@@ -1207,22 +1228,7 @@ export async function checkPdfLocalContextDesktop(ctx){
   assert.equal(await cursor(ctx),0);
   await shot('pdf-L003-image');
   await pointClick(ctx,'.pdf-image-quick '+action('退出'));
-  await resize(1280,900);
-  await toggleMax(false);
-  await until(()=>evaluate('document.querySelector(".dock > .handle.right")!=null'),'restore side docks');
-  const pane='[data-window="editor"] .document-pane';
-  const [from,to]=await until(()=>evaluate(`(()=>{
-    const editor=${ui('[data-window="editor"]')}.getBoundingClientRect(),pane=${ui(pane)}.getBoundingClientRect();
-    const divider=[...document.querySelectorAll('.dock > .handle.right')].find(node=>{
-      const b=node.getBoundingClientRect();
-      return Math.abs(b.right-editor.left)<12 && b.top<editor.bottom && b.bottom>editor.top;
-    });
-    if(!divider)return;
-    const rect=divider.getBoundingClientRect(),p={x:rect.x+rect.width/2,y:(rect.top+rect.bottom)/2};
-    if(document.elementFromPoint(p.x,p.y)===divider)return [p,{x:p.x+pane.width-416,y:p.y}];
-  })()`),'resize real editor to 416px');
-  await gesture(ctx,from,to,true);
-  await until(()=>evaluate('Math.abs('+ui(pane)+'.getBoundingClientRect().width-416)<=25'),'compact PDF editor');
+  const pane=await compactPdfEditor(ctx);
   const more=bar+action('更多当前工具');
   const controls=async(...items)=>{
     for(const selector of [bar+'.pdf-context-title',more,...items]){
@@ -1832,7 +1838,10 @@ export async function checkPdfLocalToolsDesktop(ctx){
     await tools(t);
   }
   await hit('switch to editable content',tab('编辑'));
+  await until(()=>evaluate('!!'+ui('.pdf-document[data-pdf-tool="content"]:not([data-pdf-pan])')),'active content mode');
   await paperMouse(ctx,224,154);
+  await until(()=>evaluate('!!'+ui('.pdf-image-quick')),'image placement controls');
+  await shot('pdf-L002-after-mode-switch');
   await hit('picture tools',tab('图片格式'));
   await tools('image');
   await closeCurrent(ctx,A);
@@ -2011,7 +2020,7 @@ with pikepdf.open(sys.argv[1]) as doc:
   await key(ctx,'Escape',27);
 }
 const menuItem=name=>'[role=menuitem][aria-label="'+name+'"]';
-export { expose as exposePdfRibbonCommand };
+export { expose as exposePdfRibbonCommand, search as searchPdfText, selectWidget, saveSettings };
 async function expose(ctx,name){
   const {evaluate,ui,until}=ctx;
   const selector=action(name);
@@ -4182,6 +4191,59 @@ export async function checkPdfLocalPlaybackDesktop(ctx) {
   }
   assert.deepEqual(readFileSync(join(project,B)),source);assert.equal(await cursor(ctx),0);
 }
+export async function checkPdfRibbonCaptionsDesktop(ctx) {
+  const {evaluate,ui,until,shot,project}=ctx;
+  const original=readFileSync(join(project,A));
+  await editReady(ctx,A,1);
+  const before=await cursor(ctx);
+  const opening=await evaluate('document.documentElement.dataset.theme');
+  const inspect=async label=>{
+    await pointClick(ctx,tab(label));
+    await until(()=>evaluate('!!'+ui(tab(label)+'[aria-selected=true]')),'activate '+label);
+    const row=await evaluate(`(async()=>{
+      await document.fonts.ready;
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      const body=document.querySelector('.document-ribbon .office-ribbon-body:not([hidden])');
+      const groups=[...body.querySelectorAll('.office-tool-group')];
+      const controls=groups.flatMap(g=>[...g.querySelectorAll('button[data-office-command]')]);
+      const rect=body.getBoundingClientRect();
+      return {
+        theme:document.documentElement.dataset.theme,width:rect.width,height:rect.height,
+        names:groups.map(g=>g.getAttribute('role')==='group'&&g.getAttribute('aria-label')),
+        captions:[...body.querySelectorAll('.office-group-caption')].map(n=>n.textContent),
+        commands:controls.length, unnamed:controls.filter(b=>!b.getAttribute('aria-label')).length,
+        insets:groups.filter(g=>!g.inert).map(g=>{
+          const box=g.querySelector('.office-group-controls').getBoundingClientRect();
+          return [box.top-rect.top,rect.bottom-box.bottom];
+        }),
+      };
+    })()`);
+    if(label==='开始'){
+      const {nodes}=await ctx.call('Accessibility.getFullAXTree');
+      const exposed=new Set(nodes.filter(n=>!n.ignored && n.role?.value==='group').map(n=>n.name?.value));
+      row.accessibleGroups=row.names.filter(name=>exposed.has(name));
+      assert.deepEqual(row.accessibleGroups,row.names);
+    }
+    console.log('PDF-UL01-009',label,JSON.stringify(row));
+    if(['开始','编辑','图片格式'].includes(label))await shot('pdf-ribbon-'+row.theme+'-'+label);
+    assert.ok(row.names.length && row.names.every(Boolean),label+' keeps accessible group names');
+    assert.deepEqual(row.captions,[],label+' omits redundant group captions');
+    assert.ok(row.commands>0 && !row.unnamed,label+' keeps named commands');
+    assert.ok(row.insets.length && row.insets.every(([top,bottom])=>top>=0 && bottom>=0 && Math.abs(top-bottom)<=2),
+      label+' leaves no empty caption row');
+  };
+  for(const mode of [opening,opening==='dark'?'light':'dark']){
+    if(mode!==opening)await theme(ctx,mode==='light');
+    for(const label of ['开始','页面','批注','工具','填写并签名','保护','转换','编辑'])await inspect(label);
+    await paperMouse(ctx,224,154);
+    await inspect('图片格式');
+    assert.equal(await evaluate(ui(bar+'.pdf-image-dimensions input[aria-label="图片宽度（pt）"]')+'.valueAsNumber'),230);
+  }
+  await theme(ctx,opening==='light');
+  assert.equal(await cursor(ctx),before);
+  assert.deepEqual(readFileSync(join(project,A)),original);
+}
+
 export const pdfLocalTabsFixtures=[A,E];
 export async function checkPdfLocalTabsDesktop(ctx) {
   const {hit,evaluate,ui,call,until,project,openOffice,shot,toggleMax}=ctx;

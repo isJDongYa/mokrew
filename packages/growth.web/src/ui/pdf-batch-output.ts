@@ -9,10 +9,12 @@ import type { Workbench } from './web.js';
 type Source = { id:string; name:string; path?:string; revision:number; format:string };
 type Decision={lineId:number;text:string;confirmed:boolean};
 type Proposal={pageNumber:number;candidateId:string;decisions:Decision[]};
-type Plan = { proposals?:Proposal[]; path:string; pages:number[]; format:string; languages?:string[]; replaceVersion?:string };
+type Plan = { proposals?:Proposal[]; path:string; pages:number[]; format:string; languages?:string[]; replaceVersion?:string; watermark?:Fields };
 type Item = {
+  container:HTMLLIElement; previous:HTMLButtonElement; next:HTMLButtonElement;
   status:HTMLElement; range:HTMLInputElement; target:HTMLInputElement; strategy:HTMLSelectElement;
   language:HTMLSelectElement; directory:HTMLInputElement; source?:Source; total:number; plan?:Plan; finished?:boolean; failed?:boolean;
+  retry:HTMLButtonElement; describe:()=>void; marks?:Fields[];
 };
 
 export function pdfRangeCaption(snapshot:Fields, pages:number[]) {
@@ -24,13 +26,15 @@ export function pdfRangeCaption(snapshot:Fields, pages:number[]) {
 }
 
 export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:string}, active:Source, initial:string,
-  editor:boolean, lifetime:AbortSignal, mode:'office'|'ocr') {
+  editor:boolean, lifetime:AbortSignal, mode:'office'|'ocr'|'watermark-add'|'watermark-remove') {
   const ocr=mode==='ocr';
-  const maxPages=ocr?200:80;
+  const removing=mode==='watermark-remove',watermark=removing||mode==='watermark-add';
+  const maxPages=ocr||watermark?200:80;
   if(lifetime.aborted)return;
   const t=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const dialog=element('dialog','pdf-compose-dialog pdf-office-batch');
-  const title=ocr?t('批量识别文字','Batch text recognition'):t('批量转换','Batch conversion');
+  const title=removing?t('批量删除水印','Batch remove watermark'):watermark?t('批量添加水印','Batch add watermark')
+    :ocr?t('批量识别文字','Batch text recognition'):t('批量转换','Batch conversion');
   dialog.setAttribute('aria-label',title);
   const heading=element('header','pdf-compose-heading');
   heading.append(element('strong','',title),button(t('关闭','Close'),()=>dialog.close(),'x'));
@@ -38,7 +42,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
   const folder=input(t('输出目录','Output folder'),active.path?.replace(/[^/\\]+$/u,'')??'');
   const format=element('select');
   format.setAttribute('aria-label',t('转换格式','Convert to'));
-  if(ocr)format.append(new Option('PDF','pdf'));
+  if(ocr||watermark)format.append(new Option('PDF','pdf'));
   else for(const [label,value] of [['Word','docx'],['Excel','xlsx'],['PowerPoint','pptx']] as const)format.append(new Option(label,value));
   const list=element('ol','pdf-office-batch-files');
   const items:Item[]=[];
@@ -46,13 +50,35 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
   info.setAttribute('role','status');
   const footer=element('footer','pdf-compose-footer');
   const check=button(t('检查输出','Review outputs'),()=>void run(false));
-  const start=button(ocr?t('生成可搜索副本','Create searchable copies'):t('开始转换','Convert'),()=>void run(true));
+  const start=button(watermark?t('生成水印副本','Create watermark copies')
+    :ocr?t('生成可搜索副本','Create searchable copies'):t('开始转换','Convert'),()=>void run(true));
   const cancel=button(t('停止','Stop'),()=>operation?.abort());
   start.disabled=true;
   cancel.hidden=true;
   footer.append(info,cancel,check,start);
   let operation:AbortController|undefined;
   const close=()=>dialog.close();
+  function updateOrder() {
+    for (const [index,item] of items.entries()) {
+      item.previous.disabled=index===0;
+      item.next.disabled=index===items.length-1;
+      item.previous.hidden=item.next.hidden=items.length<2;
+    }
+  }
+  function move(item:Item,by:-1|1) {
+    const index=items.indexOf(item);
+    const neighbour=items[index+by];
+    if(operation || index<0 || !neighbour)return;
+    items.splice(index,1);
+    items.splice(index+by,0,item);
+    if(by<0)neighbour.container.before(item.container);
+    else neighbour.container.after(item.container);
+    // The order determines which file gets the unsuffixed name on conflict.
+    clearPlans();
+    updateOrder();
+    const forward=by<0?item.previous:item.next;
+    (forward.disabled?(by<0?item.next:item.previous):forward).focus();
+  }
   function clearPlans() {
     start.disabled=true;
     for(const item of items) {
@@ -68,6 +94,36 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     cancel.hidden=!active;
   }
   const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
+  function outputFailure(error:unknown,item:Item) {
+    const message=errorText(error);
+    if(!/\b(EACCES|EPERM|EROFS)\b|permission denied|read-only file system/iu.test(message))return message;
+    const path=item.directory.value.trim()||folder.value.trim();
+    return t('无法写入输出目录“'+path+'”。请选择可写目录，或恢复该位置的写入权限后重新检查输出。',
+      'Cannot write to “'+path+'”. Select a writable folder or restore write access, then review outputs again.');
+  }
+  const parity=element('select'),selection=element('select');
+  const group=input(t('水印组名','Watermark group'),'watermark'),text=input(t('水印文字','Watermark text'),'保密');
+  parity.setAttribute('aria-label',t('应用到','Apply to'));
+  parity.append(new Option(t('全部','All'),'all'),new Option(t('奇数页','Odd pages'),'odd'),new Option(t('偶数页','Even pages'),'even'));
+  selection.setAttribute('aria-label',t('选择水印组','Watermark group'));
+  function updateGroups(){
+    const picked=selection.value;
+    const names=new Map<string,string>();
+    for(const item of items)for(const {groupId,text} of item.marks??[]){
+      names.set(JSON.stringify([groupId,text]),String(groupId)+' · '+String(text));
+    }
+    selection.replaceChildren(...[...names].map(([id,title])=>new Option(title,id)));
+    if(!names.size)selection.append(new Option(t('未找到可分离水印','No separate watermark'),''));
+    if(names.has(picked))selection.value=picked;
+  }
+  const selectedPages=(item:Item)=>pdfPageRange(item.range.value,item.total,maxPages)
+    .filter(n=>!watermark||parity.value==='all'||n%2===Number(parity.value==='odd'));
+  function watermarkChoice(){
+    if(!removing)return {action:'add',groupId:group.value.trim(),text:text.value};
+    if(!selection.value)throw new Error(t('请先选择可独立删除的水印。','Select a separate watermark.'));
+    const [groupId,caption]=JSON.parse(selection.value);
+    return {action:'remove',groupId,text:caption};
+  }
   function add(path:string, source?:Source) {
     const name=source?.name ?? path.split(/[\\/]/u).at(-1) ?? path;
     const container=element('li'),header=element('div','pdf-office-batch-caption');
@@ -82,16 +138,19 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     strategy.setAttribute('aria-label',t('遇到重名','On conflict'));
     strategy.append(new Option(t('自动改名','Rename'),'rename'),new Option(t('跳过','Skip'),'skip'));
     if(ocr)target.value+='-OCR';
+    else if(watermark)target.value+=removing?t('-已去水印','-unmarked'):t('-水印','-marked');
     else strategy.append(new Option(t('覆盖指定版本','Replace reviewed version'),'replace'));
     const detail=element('span','pdf-office-batch-pages'),status=element('span','pdf-office-batch-state');
-    const item:Item={language,directory,status,range,target,strategy,total:0};
     const remove=button(t('移除','Remove'),()=>{
       items.splice(items.indexOf(item),1);
-      container.remove();clearPlans();
+      container.remove();clearPlans();updateOrder();if(removing)updateGroups();
     },'x');
+    const previous=button(t('前移','Move earlier')+' · '+name,()=>move(item,-1),'chevron-up');
+    const next=button(t('后移','Move later')+' · '+name,()=>move(item,1),'chevron-down');
     const retry=button(t('重试此文件','Retry file'),()=>void retryItem());
+    const item:Item={language,directory,status,range,target,strategy,total:0,retry,describe,container,previous,next};
     retry.hidden=true;
-    header.append(label,element('small','',path),retry,remove);
+    header.append(label,element('small','',path),retry,previous,next,remove);
     const values=element('div','pdf-office-batch-values');
     values.append(field(t('物理页码','Page numbers'),range),field(t('输出文件名','Output name'),target),
       field(t('遇到重名','On conflict'),strategy));
@@ -105,18 +164,22 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     }
     container.append(header,values,detail,status);list.append(container);
     items.push(item);
+    updateOrder();
     let snapshot:Fields={};
     function describe() {
-      const pages=pdfPageRange(range.value,item.total,maxPages);
+      const pages=selectedPages(item);
       detail.textContent=pages.length ? pdfRangeCaption(snapshot,pages)
         : t('请输入有效页码。每份最多选择 '+maxPages+' 页。','Enter valid pages. Choose up to '+maxPages+' pages per file.');
       range.setAttribute('aria-invalid',String(!pages.length));
     }
-    values.addEventListener('input',()=>{
+    const invalidate=()=>{
       item.finished=false;status.textContent='';clearPlans();describe();
-    });
+    };
+    values.addEventListener('input',invalidate);
+    values.addEventListener('change',invalidate);
     async function retryItem() {
       if(operation || !dialog.open)return;
+      item.source=undefined;item.marks=undefined;
       clearPlans();busy(true);
       operation=new AbortController();
       try {await load(operation.signal,true)} finally {operation=undefined;busy(false)}
@@ -135,6 +198,12 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
         const result=await app.api<{document:Source;content:Fields}>('document.preview',{...scope,id:entry.id,page:1},signal);
         snapshot=result.content;
         if(object(snapshot.pdfAccess).copy===false) throw new Error(t('文档不允许复制。','Copying is restricted.'));
+        if(removing){
+          const {content}=await app.api<{content:Fields}>('document.preview',
+            {...scope,id:entry.id,revision:result.document.revision,view:'page-watermarks'},signal);
+          item.marks=records(content.targets);
+          updateGroups();
+        }
         if(ocr) {
           const {content}=await app.api<{content:{languages:string[];available:boolean}}>('document.preview',
             {...scope,id:entry.id,view:'ocr-languages'},signal);
@@ -146,7 +215,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
         item.total=numeric(snapshot.pageCount);
         if(!item.total) throw new Error(t('未找到可转换的页面。','No pages to convert.'));
         item.source=result.document;item.failed=false;retry.hidden=true;values.hidden=false;
-        range.value=source ? initial : item.total<=maxPages?'1–'+item.total:'';
+        if(!unlock||!range.value)range.value=source ? initial : item.total<=maxPages?'1–'+item.total:'';
         status.textContent='';
         describe();
       } catch(e) {
@@ -170,13 +239,27 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
   controls.append(field(t('输出目录','Output folder'),folder),button(t('选择目录','Choose folder'),()=>{
     openPathPicker(app,{...picker,kind:'directory',title:t('选择输出目录','Choose output folder'),
       async confirm([path]){ folder.value=path;clearPlans() }});
-  }),ocr?element('span','muted',t('保留原件及原生文字，仅写入新副本。','Keep original files and text. Write new copies only.')):
+  }),watermark?element('span','muted',t('仅生成新副本，原件不变。','New copies only. Originals are preserved.')):
+    ocr?element('span','muted',t('保留原件及原生文字，仅写入新副本。','Keep original files and text. Write new copies only.')):
     field(t('转换格式','Convert to'),format),button(t('添加 PDF','Add PDFs'),()=>{
     openPathPicker(app,{...picker,kind:'file',multiple:true,title:t('添加 PDF','Add PDFs'),
       async confirm(paths){await enqueue(paths)}});
   }));
   folder.addEventListener('input',clearPlans);
   folder.addEventListener('change',clearPlans);
+  if(watermark){
+    if(removing)controls.append(field(t('选择水印组','Watermark group'),selection));
+    else controls.append(field(t('水印组名','Watermark group'),group),field(t('水印文字','Watermark text'),text));
+    controls.append(field(t('应用到','Apply to'),parity));
+    const changed=()=>{
+      clearPlans();
+      for(const item of items)if(item.source){item.finished=false;item.status.textContent='';item.describe()}
+    };
+    for(const control of [group,text,parity,selection]){
+      control.addEventListener('input',changed);
+      control.addEventListener('change',changed);
+    }
+  }
   format.addEventListener('change',()=>{
     clearPlans();
     for(const item of items) if(item.finished){item.finished=false;item.status.textContent=''}
@@ -239,13 +322,13 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     plan.proposals=proposals;
   }
   function save(source:Source,plan:Plan,inspect:boolean,signal:AbortSignal) {
-    return app.api<{version?:string;size?:number;path:string;written?:number[]}>('document.save',{
-      ...scope,id:source.id,revision:source.revision,copy:ocr?'pdf-ocr-copy':'pdf-office-conversion',...plan,inspect,
-      ...(ocr?{}:plan.format==='xlsx'?{pdfCellMode:'display'}:{pdfLayout:plan.format==='docx'?'flow':'image'}),
+    return app.api<{version?:string;size?:number;path:string;written?:number[];skipped?:number[]}>('document.save',{
+      ...scope,id:source.id,revision:source.revision,copy:watermark?'pdf-watermark-copy':ocr?'pdf-ocr-copy':'pdf-office-conversion',...plan,inspect,
+      ...(ocr||watermark?{}:plan.format==='xlsx'?{pdfCellMode:'display'}:{pdfLayout:plan.format==='docx'?'flow':'image'}),
     },signal);
   }
   async function prepare(item:Item,source:Source,used:Set<string>,signal:AbortSignal) {
-    const pages=pdfPageRange(item.range.value,item.total,maxPages);
+    const pages=selectedPages(item);
     if(!pages.length) throw new Error(t('页码范围无效。','Invalid page range.'));
     const stem=item.target.value.trim();
     if(!stem || /^\.{1,2}$/u.test(stem) || /[\\/\u0000]/u.test(stem))throw new Error(t('请输入文件名，不含目录。','Enter a file name without a folder.'));
@@ -253,10 +336,17 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     for(let n=1;n<=1000;n++) {
       const name=stem+(n===1?'':' ('+n+')')+'.'+format.value;
       const path=dir+'/'+name;
-      const plan={path,pages,format:format.value,...(ocr?{languages:item.language.value?[item.language.value]:[]}:{})};
+      const plan={path,pages,format:format.value,...(watermark?{watermark:watermarkChoice()}
+        :ocr?{languages:item.language.value?[item.language.value]:[]}:{})};
       const key=path.normalize('NFC').toLowerCase();
       const reserved=used.has(key);
-      const existing=reserved?undefined:(await save(source,plan,true,signal)).version;
+      const review=reserved?undefined:await save(source,plan,true,signal);
+      if(watermark&&review&&!review.written?.length){
+        item.status.textContent=t('无匹配的独立水印，未写出。','No matching separate watermark. No file written.');
+        item.retry.hidden=false;
+        return;
+      }
+      const existing=review?.version;
       if(existing || reserved) {
         if(item.strategy.value==='rename')continue;
         if(item.strategy.value==='skip'){item.status.textContent=t('跳过重名文件 · ','Skip duplicate · ')+name;return}
@@ -264,7 +354,9 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
       }
       used.add(key);
       item.plan=existing?{...plan,replaceVersion:existing}:plan;
-      item.status.textContent=(existing?t('覆盖 · ','Replace · '):n===1?t('新建 · ','Create · '):t('改名 · ','Rename · '))+path;
+      item.retry.hidden=true;
+      item.status.textContent=(existing?t('覆盖 · ','Replace · '):n===1?t('新建 · ','Create · '):t('改名 · ','Rename · '))+path
+        +(watermark&&review?.written?t(' · 选中页 ',' · Pages ')+review.written.join(', '):'');
       return;
     }
     throw new Error(t('请另选文件名。','Choose a different name.'));
@@ -290,17 +382,21 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
           } else if(item.plan) {
             const plan=item.plan;
             item.plan=undefined;
-            item.status.textContent=(ocr?t('正在识别 · ','Recognizing · '):t('正在转换 · ','Converting · '))+plan.path;
+            item.status.textContent=(watermark?t('正在处理水印 · ','Processing watermark · '):
+              ocr?t('正在识别 · ','Recognizing · '):t('正在转换 · ','Converting · '))+plan.path;
             if(ocr)await recognize(item,item.source,plan,signal);
             const result=await save(item.source,plan,false,signal);
             item.status.textContent=t('已保存 · ','Saved · ')+result.path+' · '+result.size+' B'+
-              (result.written?t(' · 写入页 ',' · Pages written ')+result.written.join(', '):'');
+              (result.written?t(' · 写入页 ',' · Pages written ')+result.written.join(', '):'')+
+              (result.skipped?.length?t(' · 未匹配页 ',' · No match ')+result.skipped.join(', '):'');
             item.finished=true;
           }
           if(item.plan || item.finished)completed++;
         } catch(e) {
           item.plan=undefined;item.failed=true;failed++;
-          item.status.textContent=signal.aborted?t('已停止，请检查输出位置。','Stopped. Check the output folder.'):errorText(e);
+          if(watermark)item.retry.hidden=false;
+          item.status.textContent=signal.aborted?t('已停止，请检查输出位置。','Stopped. Check the output folder.'):outputFailure(e,item)+
+            (watermark?t(' · 未写入页 ',' · Not written ')+selectedPages(item).join(', '):'');
         }
       }
       info.textContent=signal.aborted?t('已停止','Stopped'):

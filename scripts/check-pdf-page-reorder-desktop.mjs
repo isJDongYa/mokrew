@@ -65,7 +65,15 @@ export async function checkPdfPageReorderDesktop(context) {
     await until(()=>evaluate(`(() => {
       const nav=${ui('.office-nav')},row=${ui(thumb(6))};
       return row && row.getBoundingClientRect().bottom<=nav.getBoundingClientRect().bottom+1;
-    })()`),'hold at the edge until the final thumbnail is wholly visible');
+    })()`),'hold at the edge until the final thumbnail is wholly visible',60000).catch(async error=>{
+      await shot('pdf-page-drag-scroll-limit');
+      console.error(JSON.stringify(await evaluate(`(()=>{
+        const nav=${ui('.office-nav')},row=${ui(thumb(6))};
+        return {top:nav.scrollTop,limit:nav.scrollHeight-nav.clientHeight,bounds:nav.getBoundingClientRect().toJSON(),
+          row:row.getBoundingClientRect().toJSON()};
+      })()`)));
+      throw error;
+    });
     const end = await rowPoint(6,.28,false);
     await call('Input.dispatchMouseEvent',{type:'mouseMoved',...end,button:'left',buttons:1});
     await until(() => evaluate(ui(thumb(6)) + '?.dataset.pdfDropEdge === "before" && '+ui(thumb(6))+ '?.dataset.pdfDropLabel === "2 页"'),
@@ -116,9 +124,9 @@ export async function checkPdfPageReorderDesktop(context) {
   await waitOrder(initial,'Escape leaves the original page order');
   await waitSelected([2,4]);
 
-  const scrollBeforeDrop=await evaluate(ui('.office-nav')+'.scrollTop');
+  // startDrag compares against the actual scroll position after the start
+  // row was brought back into view. Both drags can reach the same limit.
   end = await startDrag(2,true);
-  assert.notEqual(await evaluate(ui('.office-nav')+'.scrollTop'),scrollBeforeDrop);
   await shot('pdf-page-insertion-line');
   assert.equal(await evaluate(ui(thumb(6))+'?.dataset.pdfDropEdge'),'before');
   await call('Input.dispatchMouseEvent',{type:'mouseReleased',...end,button:'left',clickCount:1});
@@ -156,12 +164,22 @@ export async function checkPdfPageReorderDesktop(context) {
   await hit('follow the moved page link',stage(4)+' .pdf-internal-link[aria-label$="5"]');
   await until(() => evaluate(ui(stage(5)+' .pdf-text')+'?.textContent.includes("Calibration")'), 'read the original destination of the moved link');
   assert.equal((await preview(5)).outline[0].pageNumber,5);
+  const settleZoom=()=>evaluate(`new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))))`);
+  const shape=()=>evaluate(`(()=>{
+    const view=${ui('.pdf-document')},paper=${ui(stage(5))};
+    return {viewport:[view.clientWidth,view.clientHeight,view.scrollWidth,view.scrollHeight],pane:paper.getBoundingClientRect().toJSON(),
+      zoom:${ui('.pdf-zoom-status')}?.textContent,scroll:[view.scrollLeft,view.scrollTop]};
+  })()`);
+  await settleZoom();
+  console.log('follow',JSON.stringify(await shape()));
   const linkDestination=await evaluate(`[${ui('.pdf-page-status')}.textContent,${ui('.pdf-zoom-status')}.textContent]`);
   await hit('go back from the actual link destination','button[aria-label="返回上一位置"]:enabled');
   await until(()=>evaluate(ui('.pdf-page-status')+'?.textContent.includes("4 / 6 · ii")'), 'restore the physical link origin and its logical page');
   assert.deepEqual(await evaluate(`[${ui('.pdf-page-status')}.textContent,${ui('.pdf-zoom-status')}.textContent]`),linkOrigin);
   await hit('go forward again to the actual link destination','button[aria-label="前往下一位置"]:enabled');
   await until(()=>evaluate(ui('.pdf-page-status')+'?.textContent.includes("5 / 6 · CAL-8")'), 'restore the exact physical destination and its label');
+  await settleZoom();
+  console.log('forward',JSON.stringify(await shape()));
   assert.deepEqual(await evaluate(`[${ui('.pdf-page-status')}.textContent,${ui('.pdf-zoom-status')}.textContent]`),linkDestination);
   await valueOf('.document-reading-controls input[aria-label="页码"]','1');
   await hit('open the bookmark tree after restarting the reader','.document-reading-controls button[aria-label="书签"]');

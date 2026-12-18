@@ -16,8 +16,10 @@ export type PdfReviewTools = {
   repeatAction?:(action:()=>void)=>()=>void;
   draw?: (mode: PdfDrawingMode, finish: (drawing: PdfDrawing) => void, selection?: PdfDrawingSelection, calibration?:PdfDrawingCalibration) => void;
   previewRedaction: (page: number, annotationId: string) => Promise<void>;
+  redactionVersion?: () => string | undefined;
   applyRedaction: (page: number, annotationId: string) => Promise<void>;
   cleanCopy: () => Promise<void>;
+  finalize: () => Promise<void>;
   fastWebCopy: () => Promise<void>;
   conformanceCopy?: () => Promise<void>;
   resourceCleanup: () => Promise<void>;
@@ -28,7 +30,8 @@ export type PdfReviewTools = {
   readAlternatePresentation?: (id: string, signal: AbortSignal) => Promise<Fields>;
   openMedia?: () => void;
   generateContents?: (anchor:HTMLElement) => void;
-  batchOutput?: (purpose:'office'|'ocr') => void;
+  tableReview?: import('./pdf-table-review.js').TableReviewService;
+  batchOutput?: (purpose:'office'|'ocr'|'watermark-add'|'watermark-remove') => void;
   previewOffice?: (format: 'pptx'|'xlsx'|'docx', anchor:HTMLElement) => void;
   open: () => void;
   selectAnnotations?:()=>void;
@@ -38,7 +41,7 @@ export type PdfReviewTools = {
   beforeFormData?:()=>Promise<void>;
   placeFill?:(date:boolean)=>void;
   extractPicture?:(page:number,image:Fields)=>void;
-  printQueue?:()=>void;
+  printQueue?:(impose?:boolean)=>void;
   placeText?: () => void;
   cropPage?: () => void;
   deletePage?: (anchor: HTMLElement, page: number) => void;
@@ -61,6 +64,8 @@ export type PdfReviewTools = {
   flattenFormCopy?: (fieldIds:string[],pageNumber?:number,includeLinkBorder?:boolean)=>Promise<void>;
   linkTool?: () => void;
   linkToolActive?: boolean;
+  textOnly?: boolean;
+  selectTextOnly?: (enabled:boolean)=>void;
   filling?: boolean;
   placeLink?: (setup:(placement:PdfPagePlacement)=>void)=>void;
   placeAnnotation?: (area:boolean|'caret',label:Caption,setup:(placement:PdfPagePlacement)=>void,
@@ -77,7 +82,8 @@ export type PdfReviewTools = {
   previewDecoration?: {
     inspect: PdfDecorationPreview;
     signal: AbortSignal;
-    commitLabels(edit: Fields, revision: number, signal: AbortSignal): Promise<void>;
+    watermarks(signal:AbortSignal):Promise<Fields>;
+    commit(edit: Fields, revision: number, signal: AbortSignal): Promise<void>;
   };
   textBlockActions?: { style:(selection:PdfSelection,style:Fields)=>Promise<void>; remove:(anchor:HTMLElement,selection:PdfSelection)=>void };
   preserveTextSelection?: () => (() => void) | undefined;

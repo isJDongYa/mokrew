@@ -14,6 +14,7 @@ export class PdfObjectParser {
     depth = 0;
     locations;
     commentStarts;
+    duplicateKeys;
     constructor(text, index = 0, options = {}) {
         this.text = text;
         this.index = index;
@@ -113,7 +114,10 @@ export class PdfObjectParser {
             if (!isPdfName(key)) {
                 break;
             }
-            entries[key.value] = this.readValue();
+            const value = this.readValue();
+            if (key.value === '__proto__') {
+                Object.defineProperty(entries,key.value,{value,enumerable:true,configurable:true,writable:true});
+            } else entries[key.value] = value;
         }
         const idEnd = this.index;
         if (this.text[this.index] === '\r' && this.text[this.index + 1] === '\n') {
@@ -161,12 +165,14 @@ export class PdfObjectParser {
     readDict() {
         this.index += 2;
         const entries = {};
+        const positions = new Map();
         while (this.index < this.text.length) {
             this.skipTrivia();
             if (this.text[this.index] === '>' && this.text[this.index + 1] === '>') {
                 this.index += 2;
                 return { kind: 'dict', entries };
             }
+            const keyStart = this.index;
             const key = this.readValue();
             if (isPdfKeyword(key) && (key.value === 'endobj' || key.value === 'endstream')) {
                 throw new Error('PDF dictionary must terminate with >>');
@@ -174,7 +180,19 @@ export class PdfObjectParser {
             if (!isPdfName(key)) {
                 throw new Error('PDF dictionary keys must be names');
             }
-            entries[key.value] = this.readValue();
+            // Names are compared after decoding #xx escapes. Retain both
+            // offsets even when the caller did not request the full token log.
+            const previous = positions.get(key.value);
+            if (previous !== undefined) {
+                (this.duplicateKeys ??= []).push({
+                    key:key.value, firstOffset:this.baseOffset + previous,
+                    offset:this.baseOffset + keyStart,
+                });
+            } else positions.set(key.value, keyStart);
+            const value = this.readValue();
+            if (key.value === '__proto__') {
+                Object.defineProperty(entries,key.value,{value,enumerable:true,configurable:true,writable:true});
+            } else entries[key.value] = value;
         }
         throw this.syntaxError('PDF dictionary must terminate with >>', 'unexpected-end');
     }

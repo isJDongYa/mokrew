@@ -76,7 +76,8 @@ try {
   const checklist = process.env.MOKREW_DOCUMENT_CHECKLIST === '1';
   const pdfLegacyScope = process.env.MOKREW_PDF_LEGACY_CHECKLIST;
   const pdfLegacyChecklist = !checklist && ['1', 'reader', 'review', 'ocr', 'editableOcr', 'marks',
-    'redaction', 'cleanup', 'appearance', 'signing', 'timestamp', 'signatureValidation', 'unlock', 'scan', 'form', 'native'].includes(pdfLegacyScope);
+    'redaction', 'cleanup', 'appearance', 'signing', 'timestamp', 'signatureValidation', 'unlock', 'scan', 'form', 'native',
+    'pageRecovery', 'pageCompare', 'spreads'].includes(pdfLegacyScope);
   const pdfLegacyOnly = scope => checklist || pdfLegacyChecklist && ['1', scope].includes(pdfLegacyScope);
   const pdfLegacyLayerFixture = process.env.MOKREW_PDF_LEGACY_LAYER_FIXTURE;
   const checkpoint35 = process.env.MOKREW_DOCUMENT_CHECKLIST === '35';
@@ -2652,6 +2653,146 @@ try {
         session417: ['./check-pdf-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
       pdfAst: ['./check-pdf-ast-desktop.mjs', 'pdfAstFixtures', 'checkPdfAstDesktop'],
+      pdfTextToolsWide: ['./check-pdf-text-tools-desktop.mjs','fixtures','checkWide'],
+      pdfTextToolsCompact: ['./check-pdf-text-tools-desktop.mjs','fixtures','checkCompact'],
+      pdfPaperNoteWide: ['./check-pdf-paper-colors-desktop.mjs','notePaper','noteWide'],
+      pdfPaperNoteCompact: ['./check-pdf-paper-colors-desktop.mjs','notePaper','noteCompact'],
+      pdfPaperFieldWide: ['./check-pdf-paper-colors-desktop.mjs','fieldPaper','fieldWide'],
+      pdfPaperFieldCompact: ['./check-pdf-paper-colors-desktop.mjs','fieldPaper','fieldCompact'],
+      pdfPaperBaseWide: ['./check-pdf-paper-colors-desktop.mjs','basePapers','baseWide'],
+      pdfPaperBaseCompact: ['./check-pdf-paper-colors-desktop.mjs','basePapers','baseCompact'],
+      pdfPaperImageWide: ['./check-pdf-paper-colors-desktop.mjs','imagePaper','imageWide'],
+      pdfPaperImageCompact: ['./check-pdf-paper-colors-desktop.mjs','imagePaper','imageCompact'],
+      pdfPaperChromeWide: ['./check-pdf-paper-colors-desktop.mjs','imagePaper','chromeWide'],
+      pdfPaperChromeCompact: ['./check-pdf-paper-colors-desktop.mjs','imagePaper','chromeCompact'],
+      pdfBenchPagesWide: ['./check-pdf-workbench-boundaries-desktop.mjs','pageFixtures','pagesWide'],
+      pdfBenchPagesCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','pageFixtures','pagesCompact'],
+      pdfBenchFocusWide: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','focusWide'],
+      pdfBenchFocusCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','focusCompact'],
+      pdfBenchQuickWide: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','quickWide'],
+      pdfBenchQuickCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','quickCompact'],
+      pdfBenchSwitchWide: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','switchWide'],
+      pdfBenchSwitchCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','switchCompact'],
+      pdfBenchWaterWide: ['./check-pdf-workbench-boundaries-desktop.mjs','pageFixtures','waterWide'],
+      pdfBenchWaterCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','pageFixtures','waterCompact'],
+      pdfBenchRemoveWide: ['./check-pdf-workbench-boundaries-desktop.mjs','markFixtures','removeWide'],
+      pdfBenchRemoveCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','markFixtures','removeCompact'],
+      pdfBenchMarkQueueWide: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','markQueueWide'],
+      pdfBenchMarkQueueCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','markQueueCompact'],
+      pdfBenchTaggedWide: ['./check-pdf-workbench-boundaries-desktop.mjs','taggedGrid','taggedWide'],
+      pdfBenchTaggedCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','taggedGrid','taggedCompact'],
+      pdfBenchHarborWide: ['./check-pdf-workbench-boundaries-desktop.mjs','harborGrid','harborWide'],
+      pdfBenchHarborCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','harborGrid','harborCompact'],
+      pdfBenchMergedWide: ['./check-pdf-workbench-boundaries-desktop.mjs','mergedGrid','mergedWide'],
+      pdfBenchMergedCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','mergedGrid','mergedCompact'],
+      pdfBenchFinalizeDraftWide: ['./check-pdf-workbench-boundaries-desktop.mjs','draftFinalizeFixtures','finalizeDraftWide'],
+      pdfBenchFinalizeDraftCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','draftFinalizeFixtures','finalizeDraftCompact'],
+      pdfBenchFinalizeSelectedWide: ['./check-pdf-workbench-boundaries-desktop.mjs','signoffFixtures','finalizeSelectedWide'],
+      pdfBenchFinalizeSelectedCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','signoffFixtures','finalizeSelectedCompact'],
+      pdfBenchLocalWide: ['./check-pdf-workbench-boundaries-desktop.mjs','draftFinalizeFixtures','localWide'],
+      pdfBenchLocalCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','draftFinalizeFixtures','localCompact'],
+      pdfBenchReviewQuickWide: ['./check-pdf-workbench-boundaries-desktop.mjs','sideFixtures','reviewQuickWide'],
+      pdfBenchReviewQuickCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','sideFixtures','reviewQuickCompact'],
+      pdfBenchWidthWide: ['./check-pdf-workbench-boundaries-desktop.mjs','sideFixtures','widthWide'],
+      pdfBenchWidthCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','sideFixtures','widthCompact'],
+      pdfBenchPhysicalWide: ['./check-pdf-workbench-boundaries-desktop.mjs','physicalFixtures','physicalWide'],
+      pdfBenchPhysicalCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','physicalFixtures','physicalCompact'],
+      pdfBenchLinkFlowWide: ['./check-pdf-workbench-boundaries-desktop.mjs','canalFixtures','linkFlowWide'],
+      pdfBenchLinkFlowCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','canalFixtures','linkFlowCompact'],
+      pdfBenchReplaceCurrentWide: ['./check-pdf-workbench-boundaries-desktop.mjs','draftFinalizeFixtures','replaceCurrentWide'],
+      pdfBenchReplaceCurrentCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','draftFinalizeFixtures','replaceCurrentCompact'],
+      pdfBenchInspectFieldWide: ['./check-pdf-workbench-boundaries-desktop.mjs','formSamples','inspectFieldWide'],
+      pdfBenchInspectFieldCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','formSamples','inspectFieldCompact'],
+      pdfBenchLinesWide: ['./check-pdf-workbench-boundaries-desktop.mjs','formSamples','linesWide'],
+      pdfBenchLinesCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','formSamples','linesCompact'],
+      pdfBenchValidateNumberWide: ['./check-pdf-workbench-boundaries-desktop.mjs','validationSamples','validateNumberWide'],
+      pdfBenchValidateNumberCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','validationSamples','validateNumberCompact'],
+      pdfBenchPageArchiveWide: ['./check-pdf-page-output-desktop.mjs','pageFixtures','archiveWide'],
+      pdfBenchPageQualityWide: ['./check-pdf-page-output-desktop.mjs','draftFinalizeFixtures','qualityWide'],
+      pdfBenchPageArchiveCompact: ['./check-pdf-page-output-desktop.mjs','pageFixtures','archiveCompact'],
+      pdfBenchPageQualityCompact: ['./check-pdf-page-output-desktop.mjs','draftFinalizeFixtures','qualityCompact'],
+      pdfBenchLocalOcrWide: ['./check-pdf-workbench-boundaries-desktop.mjs','offlineScanFixtures','localOcrWide'],
+      pdfBenchLocalOcrCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','offlineScanFixtures','localOcrCompact'],
+      pdfBenchConvertedWord: ['./check-pdf-converted-editing-desktop.mjs','pdfDocxConversionFixtures','wordPicture'],
+      pdfBenchConvertedCells: ['./check-pdf-converted-editing-desktop.mjs','pdfXlsxConversionFixtures','computeCells'],
+      pdfBenchWordNarrow: ['./check-pdf-converted-editing-desktop.mjs','pdfDocxConversionFixtures','wordNarrow'],
+      pdfBenchCellsNarrow: ['./check-pdf-converted-editing-desktop.mjs','pdfXlsxConversionFixtures','cellsNarrow'],
+      pdfBenchSlidesWide: ['./check-pdf-converted-editing-desktop.mjs','pdfPptxConversionFixtures','slidesWide'],
+      pdfBenchSlidesNarrow: ['./check-pdf-converted-editing-desktop.mjs','pdfPptxConversionFixtures','slidesNarrow'],
+      pdfBenchPasswordWide: ['./check-pdf-owner-copy-desktop.mjs','fixtures','wide'],
+      pdfBenchPasswordCompact: ['./check-pdf-owner-copy-desktop.mjs','fixtures','compact'],
+      pdfBenchRedactWide: ['./check-pdf-redact-style-desktop.mjs','pageFixtures','wide'],
+      pdfBenchRedactCompact: ['./check-pdf-redact-style-desktop.mjs','pageFixtures','compact'],
+      pdfBenchCropWide: ['./check-pdf-object-routing-desktop.mjs','pdfPictureEditFixtures','cropWide'],
+      pdfBenchCropCompact: ['./check-pdf-object-routing-desktop.mjs','pdfPictureEditFixtures','cropCompact'],
+      pdfBenchTextFilterWide: ['./check-pdf-object-routing-desktop.mjs','imageFixtures','textWide'],
+      pdfBenchTextFilterCompact: ['./check-pdf-object-routing-desktop.mjs','imageFixtures','textCompact'],
+      pdfBenchAlphaWide: ['./check-pdf-object-routing-desktop.mjs','imageFixtures','alphaWide'],
+      pdfBenchAlphaCompact: ['./check-pdf-object-routing-desktop.mjs','imageFixtures','alphaCompact'],
+      pdfBenchOcrPendingWide: ['./check-pdf-ocr-boundaries-desktop.mjs','scans','pendingWide'],
+      pdfBenchOcrOverlapWide: ['./check-pdf-ocr-boundaries-desktop.mjs','amounts','overlapWide'],
+      pdfBenchOcrPendingCompact: ['./check-pdf-ocr-boundaries-desktop.mjs','scans','pendingCompact'],
+      pdfBenchOcrOverlapCompact: ['./check-pdf-ocr-boundaries-desktop.mjs','amounts','overlapCompact'],
+      pdfBenchQuoteWide: ['./check-pdf-review-boundaries-desktop.mjs','fixtures','quoteWide'],
+      pdfBenchHiddenWide: ['./check-pdf-review-boundaries-desktop.mjs','fixtures','hiddenWide'],
+      pdfBenchQuoteCompact: ['./check-pdf-review-boundaries-desktop.mjs','fixtures','quoteCompact'],
+      pdfBenchHiddenCompact: ['./check-pdf-review-boundaries-desktop.mjs','fixtures','hiddenCompact'],
+      pdfBenchSkewWide: ['./check-pdf-glyph-boundaries-desktop.mjs','affineFixtures','skewWide'],
+      pdfBenchClusterWide: ['./check-pdf-glyph-boundaries-desktop.mjs','clusterFixtures','clusterWide'],
+      pdfBenchMissingWide: ['./check-pdf-glyph-boundaries-desktop.mjs','missingFixtures','missingWide'],
+      pdfBenchSkewCompact: ['./check-pdf-glyph-boundaries-desktop.mjs','affineFixtures','skewCompact'],
+      pdfBenchClusterCompact: ['./check-pdf-glyph-boundaries-desktop.mjs','clusterFixtures','clusterCompact'],
+      pdfBenchMissingCompact: ['./check-pdf-glyph-boundaries-desktop.mjs','missingFixtures','missingCompact'],
+      pdfBenchRedWide: ['./check-pdf-glyph-boundaries-desktop.mjs','returnedFixtures','redWide'],
+      pdfBenchRedCompact: ['./check-pdf-glyph-boundaries-desktop.mjs','returnedFixtures','redCompact'],
+      pdfBenchLinkedWide: ['./check-pdf-glyph-boundaries-desktop.mjs','linkedFixtures','linkedWide'],
+      pdfBenchLinkedCompact: ['./check-pdf-glyph-boundaries-desktop.mjs','linkedFixtures','linkedCompact'],
+      pdfBenchImposeWide: ['./check-pdf-imposition-desktop.mjs','organization','bookWide'],
+      pdfBenchImposeCompact: ['./check-pdf-imposition-desktop.mjs','organization','bookCompact'],
+      pdfBenchImposeMixWide: ['./check-pdf-imposition-desktop.mjs','mixed','mixWide'],
+      pdfBenchImposeMixCompact: ['./check-pdf-imposition-desktop.mjs','mixed','mixCompact'],
+      pdfBenchInspectRibbonWide: ['./check-pdf-ribbon-inspection-desktop.mjs','fixtures','ribbonWide'],
+      pdfBenchInspectSearchWide: ['./check-pdf-ribbon-inspection-desktop.mjs','fixtures','searchWide'],
+      pdfBenchInspectRibbonCompact: ['./check-pdf-ribbon-inspection-desktop.mjs','fixtures','ribbonCompact'],
+      pdfBenchInspectSearchCompact: ['./check-pdf-ribbon-inspection-desktop.mjs','fixtures','searchCompact'],
+      pdfBenchConversionQueueWide: ['./check-pdf-repeat-conversion-desktop.mjs','files','queueWide'],
+      pdfBenchConversionQueueCompact: ['./check-pdf-repeat-conversion-desktop.mjs','files','queueCompact'],
+      pdfBenchRepeatConversionWide: ['./check-pdf-repeat-conversion-desktop.mjs','single','repeatWide'],
+      pdfBenchRepeatConversionCompact: ['./check-pdf-repeat-conversion-desktop.mjs','single','repeatCompact'],
+      pdfBenchSplitAfterMergeWide: ['./check-pdf-repeat-conversion-desktop.mjs','organization','splitWide'],
+      pdfBenchSplitAfterMergeCompact: ['./check-pdf-repeat-conversion-desktop.mjs','organization','splitCompact'],
+      pdfBenchPageContextWide: ['./check-pdf-ribbon-inspection-desktop.mjs','taggedGrid','pageWide'],
+      pdfBenchPageContextCompact: ['./check-pdf-ribbon-inspection-desktop.mjs','taggedGrid','pageCompact'],
+      pdfBenchImageContextWide: ['./check-pdf-ribbon-inspection-desktop.mjs','imageFixtures','imageWide'],
+      pdfBenchTextContextWide: ['./check-pdf-ribbon-inspection-desktop.mjs','textFixtures','textWide'],
+      pdfBenchImageContextCompact: ['./check-pdf-ribbon-inspection-desktop.mjs','imageFixtures','imageCompact'],
+      pdfBenchTextContextCompact: ['./check-pdf-ribbon-inspection-desktop.mjs','textFixtures','textCompact'],
+      pdfBenchValidateWide: ['./check-pdf-validation-widths-desktop.mjs','pdfFormValidationFixtures','validateWide'],
+      pdfBenchCalculateWide: ['./check-pdf-validation-widths-desktop.mjs','pdfFormCalculationFixtures','calculateWide'],
+      pdfBenchValidateCompact: ['./check-pdf-validation-widths-desktop.mjs','pdfFormValidationFixtures','validateCompact'],
+      pdfBenchCalculateCompact: ['./check-pdf-validation-widths-desktop.mjs','pdfFormCalculationFixtures','calculateCompact'],
+      pdfBenchCertificationWide: ['./check-pdf-certification-restrictions-desktop.mjs','fixtures','wide'],
+      pdfBenchCertificationCompact: ['./check-pdf-certification-restrictions-desktop.mjs','fixtures','compact'],
+      pdfBenchLanguageWide: ['./check-pdf-resource-feedback-desktop.mjs','offlineScanFixtures','ocrWide'],
+      pdfBenchLanguageCompact: ['./check-pdf-resource-feedback-desktop.mjs','offlineScanFixtures','ocrCompact'],
+      pdfBenchDependencyWide: ['./check-pdf-resource-feedback-desktop.mjs','native','resourceWide'],
+      pdfBenchDependencyCompact: ['./check-pdf-resource-feedback-desktop.mjs','native','resourceCompact'],
+      pdfBenchOrdinaryWordsWide: ['./check-pdf-resource-feedback-desktop.mjs','membershipWords','wordsWide'],
+      pdfBenchOrdinaryWordsCompact: ['./check-pdf-resource-feedback-desktop.mjs','membershipWords','wordsCompact'],
+      pdfTextHistoryWide: ['./check-pdf-text-tools-desktop.mjs','fixtures','checkHistoryWide'],
+      pdfTextHistoryCompact: ['./check-pdf-text-tools-desktop.mjs','fixtures','checkHistoryCompact'],
+      pdfTextColorWide: ['./check-pdf-text-tools-desktop.mjs','fixtures','checkColorWide'],
+      pdfTextColorCompact: ['./check-pdf-text-tools-desktop.mjs','fixtures','checkColorCompact'],
+      pdfTextSwitchWide: ['./check-pdf-text-tools-desktop.mjs','fixtures','checkSwitchWide'],
+      pdfTextSwitchCompact: ['./check-pdf-text-tools-desktop.mjs','fixtures','checkSwitchCompact'],
+      pdfHitWide: ['./check-pdf-hit-boundaries-desktop.mjs','fixtures','wide'],
+      pdfHitCompact: ['./check-pdf-hit-boundaries-desktop.mjs','fixtures','compact'],
+      pdfOverlapCopyWide: ['./check-pdf-hit-boundaries-desktop.mjs','clipboardFixtures','copyWide'],
+      pdfOverlapCopyCompact: ['./check-pdf-hit-boundaries-desktop.mjs','clipboardFixtures','copyCompact'],
+      pdfOverlapCommentsWide: ['./check-pdf-hit-boundaries-desktop.mjs','fixtures','commentsWide'],
+      pdfOverlapCommentsCompact: ['./check-pdf-hit-boundaries-desktop.mjs','fixtures','commentsCompact'],
+      pdfReplyFocusWide: ['./check-pdf-hit-boundaries-desktop.mjs','clipboardFixtures','replyWide'],
+      pdfReplyFocusCompact: ['./check-pdf-hit-boundaries-desktop.mjs','clipboardFixtures','replyCompact'],
       pdfKeepText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfKeepTextDesktop'],
       pdfFlowText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfFlowTextDesktop'],
       pdfDirectEdit: ['./check-pdf-direct-edit-desktop.mjs', 'pdfDirectEditFixtures', 'checkPdfDirectEditDesktop'],
@@ -2740,6 +2881,7 @@ try {
       pdfOfficeBatch: ['./check-pdf-local-desktop.mjs', 'pdfOfficeBatchFixtures', 'checkPdfOfficeBatchDesktop'],
       pdfLocalDeskew: ['./check-pdf-local-desktop.mjs', 'pdfLocalDeskewFixtures', 'checkPdfLocalDeskewDesktop'],
       pdfLocalPlayback: ['./check-pdf-local-desktop.mjs', 'pdfLocalHitsFixtures', 'checkPdfLocalPlaybackDesktop'],
+      pdfRibbonCaptions: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfRibbonCaptionsDesktop'],
       pdfLocalTabs: ['./check-pdf-local-desktop.mjs', 'pdfLocalTabsFixtures', 'checkPdfLocalTabsDesktop'],
       pdfLocalBoxTools: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalBoxToolsDesktop'],
       pdfLocalScale: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalScaleDesktop'],
@@ -2756,6 +2898,8 @@ try {
       pdfPrintLifetime: ['./check-pdf-view-lifetime-desktop.mjs','viewLifetimeFixtures','checkPdfPrintLifetime'],
       pdfMixedPrint: ['./check-pdf-view-lifetime-desktop.mjs','mixedPrintFixtures','checkPdfMixedPrint'],
       pdfOccludedPrint: ['./check-pdf-view-lifetime-desktop.mjs','occludedPrintFixtures','checkPdfOccludedPrint'],
+      pdfArchiveCopy: ['./check-pdf-archival-text-desktop.mjs','archivalTextFixtures','checkArchivalText'],
+      pdfChoiceIndex: ['./check-pdf-choice-index-desktop.mjs','choiceIndexFixtures','checkChoiceIndex'],
       pdfSharedWidget: ['./check-pdf-shared-widget-desktop.mjs','sharedWidgetFixtures','checkSharedWidget'],
       pdfCoreDesign: ['./check-pdf-form-validation-desktop.mjs','pdfCoreDesignFixtures','checkPdfCoreDesignDesktop'],
       pdfFormCalculations: ['./check-pdf-form-validation-desktop.mjs', 'pdfFormCalculationFixtures', 'checkPdfFormCalculationsDesktop'],
@@ -2944,6 +3088,11 @@ try {
       glyphHit: ['./check-pdf-glyph-hit-desktop.mjs', 'pdfGlyphHitFixtures', 'checkPdfGlyphHitDesktop'],
       accessibleReading: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfAccessibleReadingDesktop'],
       pdfNativeAccessibility: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfNativeAccessibilityDesktop'],
+      pdfTaggedForm: ['./check-pdf-standard-form-reading-desktop.mjs','pdfTaggedFormFiles','checkPdfTaggedFormDesktop'],
+      pdfStandardViewport: ['./check-pdf-standard-viewport-desktop.mjs','standardViewportFixtures','checkPdfStandardViewportDesktop'],
+      pdfStandardPress: ['./check-pdf-standard-press-desktop.mjs','standardPressFixtures','checkPdfStandardPressDesktop'],
+      pdfStandardPrint: ['./check-pdf-standard-print-layers-desktop.mjs','standardPrintFixtures','checkPdfStandardPrintDesktop'],
+      pdfStandardReading: ['./check-pdf-standard-reading-desktop.mjs','pdfReadingStandardFiles','checkPdfReadingStandardDesktop'],
       pdfVoiceOver: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfVoiceOverDesktop'],
       pdfLateTile: ['./check-pdf-late-tile-desktop.mjs', 'pdfLateTileFixtures', 'checkPdfLateTileDesktop'],
       pdfCoreTileSwitch: ['./check-pdf-raster-tiles-desktop.mjs', 'pdfCoreTileSwitchFixtures', 'checkPdfCoreTileSwitchDesktop'],
@@ -2959,11 +3108,15 @@ try {
       selectionHistory: ['./check-pdf-selection-history-desktop.mjs', 'pdfSelectionHistoryFixtures', 'checkPdfSelectionHistoryDesktop'],
       macIme: ['./check-pdf-ime-desktop.mjs', 'pdfImeFixtures', 'checkPdfImeDesktop'],
       macInlineIme: ['./check-pdf-ime-desktop.mjs', 'pdfImeFixtures', 'checkPdfInlineImeDesktop'],
+      pdfImeWide: ['./check-pdf-ime-desktop.mjs', 'pdfImeFixtures', 'checkPdfInlineImeDesktop'],
+      pdfImeCompact: ['./check-pdf-ime-desktop.mjs', 'pdfImeFixtures', 'checkPdfInlineImeDesktop'],
       macToolbarIme: ['./check-pdf-ime-desktop.mjs', 'pdfToolbarImeFixtures', 'checkPdfToolbarImeDesktop'],
       chromiumImeCommit: ['./check-pdf-ime-desktop.mjs', 'pdfImeFixtures', 'checkPdfImeCommitReplay'],
       pdfImeCancellationReplay: ['./check-pdf-ime-desktop.mjs', 'pdfImeFixtures', 'checkPdfImeCancellationReplay'],
     };
-    for (const scenario of new Set(process.env.MOKREW_PDF_SCENARIO.split(','))) {
+    for (const requested of new Set(process.env.MOKREW_PDF_SCENARIO.split(','))) {
+      const replay = /^pdfVisual(Wide|Compact)_(\w+)$/u.exec(requested);
+      const scenario = replay?.[2] ?? requested;
       assert.ok(Object.hasOwn(modules, scenario), 'Unknown PDF desktop scenario: ' + scenario);
       const [path, fixtureExport, checkExport] = modules[scenario];
       const module = await import(path);
@@ -2971,7 +3124,10 @@ try {
         const [name, destination] = Array.isArray(fixture) ? fixture : [fixture, basename(fixture)];
         copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', name), join(project, destination));
       }
-      pdfScenarios.push(module[checkExport]);
+      if (replay) {
+        const {replayAtWidth} = await import('./check-pdf-visual-widths-desktop.mjs');
+        pdfScenarios.push(context => replayAtWidth(context, module[checkExport], replay[1] === 'Compact'));
+      } else pdfScenarios.push(module[checkExport]);
     }
   }
   const savedReadingOrderFixture = 'pptx-27-saved-reading-order.pptx';
@@ -3290,7 +3446,8 @@ try {
     && (docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver'
       || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
-  const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').some(name => ['macIme','macInlineIme','macToolbarIme'].includes(name));
+  const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').some(name =>
+    ['macIme','macInlineIme','macToolbarIme','pdfImeWide','pdfImeCompact'].includes(name.replace(/^pdfVisual(?:Wide|Compact)_/u,'')));
   const visiblePdf = process.env.MOKREW_PDF_DESKTOP_VISIBLE === '1' && Boolean(process.env.MOKREW_PDF_SCENARIO);
   const nativePptxIme = ['macIme', 'macToolbarIme', 'macModeIme', 'macCoordinateIme', 'macListIme', 'macNoteIme'].includes(process.env.MOKREW_PPTX_SCENARIO);
   const nativeThumbnailMove = process.env.MOKREW_PPTX_SCENARIO?.split(',').some(name => name === 'thumbnailMove' || name === 'thumbnailGridEdge');
@@ -3324,6 +3481,11 @@ try {
   } else if (!bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && savedChecklistSamples) {
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.unshift(resolve('scripts/docx-menu-inspection.cjs'));
+  } else if (!bundled && !pdfWeb && process.env.MOKREW_PDF_SCENARIO_ONLY==='1' &&
+      (/^pdfBenchLocal(?:Ocr)?(?:Wide|Compact)$/.test(process.env.MOKREW_PDF_SCENARIO??'') ||
+       process.env.MOKREW_PDF_TEST_OFFLINE==='1' && process.execArgv.some(arg=>arg.endsWith('/check-pdf-local-offline.cjs')))) {
+    environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
+    args.unshift(resolve('scripts/check-pdf-local-offline.cjs'));
   } else if (pdfWeb) args.push('--no-first-run','--no-default-browser-check',host.address.url);
   else if (!bundled) args.unshift(app);
   // For unbundled PPTX benchmarks only. fileArguments treats absolute
@@ -3421,6 +3583,7 @@ try {
         'Electron CDP and workbench events, no physical keyboard or system IME',
       scenario:process.env.MOKREW_DOCX_SCENARIO, components:Object.fromEntries(built.filter(existsSync).map(p=>[p,sha256(p)]))});
   }
+  let visualPdf;
   const shot = async name => {
     if (!process.env.MOKREW_TEST_SCREENSHOTS) return;
     await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))');
@@ -3428,6 +3591,7 @@ try {
     const frame=join(process.env.MOKREW_TEST_SCREENSHOTS, 'desktop-' + name + '.png');
     writeFileSync(frame, Buffer.from(capture.data, 'base64'));
     if (docxScenarioOnly) recordDocx('screenshot',{file:basename(frame),sha256:sha256(frame)});
+    if (visualPdf && !name.startsWith('pdf-tools-')) await visualPdf.traced(name);
   };
   const directPdfEditor = process.env.MOKREW_PDF_SCENARIO === 'pdfDirectEdit'
     || process.env.MOKREW_PDF_SCENARIO_ONLY === '1' && pdfScenarios.length > 0;
@@ -3440,7 +3604,7 @@ try {
   const focusedPptx = process.env.MOKREW_PPTX_SCENARIO_ONLY === '1' && pptxScenarios.length > 0;
   try {
     if (fixedDocxScale && renderScale===2)await resize(1570,910);
-    const workbenchReady = docxScenarioOnly || focusedPptx || directPdfEditor
+    const workbenchReady = docxScenarioOnly || focusedPptx || directPdfEditor || pdfLegacyChecklist
       ? 'document.querySelector("#activity [data-rail-view=files]")'
       : focusedXlsx ? 'document.querySelectorAll(".dock").length > 0' : initialDocks;
     await until(() => evaluate(`Boolean(${expectedPreload} && (${workbenchReady}) && document.body.innerText.includes("Desktop fixture session"))`),
@@ -3483,6 +3647,7 @@ try {
     }
     await toggleMax(true);
     await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && ' + ready), 'expanded checklist surface ' + name, timeout);
+    await visualPdf?.opened(name);
   };
   const click = selector => evaluate(ui(selector) + '.click()');
   const mousePoint = selector => evaluate(`(() => {
@@ -3513,6 +3678,7 @@ try {
   const hit = async (label, selector) => {
     await until(() => evaluate('Boolean(' + ui(selector) + ')'), label);
     recordDocx('click',{label,selector});
+    if (await visualPdf?.ribbon(selector)) return;
     await click(selector);
   };
   const passed = (...ids) => {
@@ -3521,6 +3687,11 @@ try {
   };
   const waitForForm = () => until(() => evaluate('!' + ui('.form-popover')), 'the edit form closes after the fresh revision loads');
   const activeDocument = () => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
+  if(pdfLegacyChecklist && process.env.MOKREW_PDF_LEGACY_WIDTH){
+    const {legacyWidth}=await import('./check-pdf-visual-widths-desktop.mjs');
+    visualPdf=legacyWidth({activeDocument,call,evaluate,hit,host,mouseClick,project,resize,
+      savedChecklistSamples,shot,toggleMax,ui,until},Number(process.env.MOKREW_PDF_LEGACY_WIDTH));
+  }
   const referenceDraft = async (anyDraft = false) => (await host.runtime.dispatch('workbench.list'))
     .filter(item => item.kind === 'composer' && (anyDraft || item.workspaceId === workspace.id && !item.sessionId))
     .flatMap(item => item.value.references ?? []);
@@ -3644,9 +3815,12 @@ try {
     const workbenchReady = performance.timeOrigin + performance.now();
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : focusedXlsx ? xlsxScenarios : nativePptxScenario || focusedPptx ? pptxScenarios : pdfScenarios;
-    // Restart only the isolated DOCX test client. The runtime and temporary user profile stay the same.
-    const restartDocxWindow = async () => {
-      assert.ok(docxScenarioOnly && !launchServices && child?.pid);
+    // Keep the original runtime and temporary client profile across a restart.
+    const restartPdf=process.env.MOKREW_PDF_SCENARIO_ONLY==='1' && !bundled && !pdfWeb &&
+      /^pdfBench(?:ImposeMix|RepeatConversion)(?:Wide|Compact)$/.test(process.env.MOKREW_PDF_SCENARIO??'');
+    const restartTestClient = async () => {
+      assert.ok((docxScenarioOnly || restartPdf) && !launchServices && child?.pid);
+      if(restartPdf)assert.ok(profile && child.spawnargs.includes('--user-data-dir='+profile));
       const pid = child.pid;
       socket.close();
       const stopped = once(child, 'exit', { signal: AbortSignal.timeout(10000) });
@@ -3658,14 +3832,16 @@ try {
       assert.notEqual(child.pid, pid);
       await connectDesktop();
       await until(() => evaluate('Boolean(window.mokrew && document.querySelector("#activity [data-rail-view=files]"))'),
-        'isolated DOCX client restarted with the original profile');
+        'isolated client restarted with the original profile');
       if (!await evaluate('Boolean(' + ui('#activity [data-rail-view=files][aria-pressed=true]') + ')')) {
         await hit('restore fixture tree', '#activity [data-rail-view="files"]');
       }
-      await until(() => evaluate('Boolean(' + ui('.file-row') + ')'), 'restored DOCX sample list');
+      await until(() => evaluate('Boolean(' + ui('.file-row') + ')'), 'restored sample list');
+      if(restartPdf)return {priorPid:pid,currentPid:child.pid};
     };
     for (const checkNative of focused) {
-      await checkNative({openPeer, firstChat, openOffice, activeDocument, reopenSavedOffice, saveDocument, restartDocxWindow,
+      await checkNative({openPeer, firstChat, openOffice, activeDocument, reopenSavedOffice, saveDocument,
+      restartDocxWindow:docxScenarioOnly?restartTestClient:undefined,restartPdfWindow:restartPdf?restartTestClient:undefined,
       captureNativeMenu: !bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && !!savedChecklistSamples,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, mousePoint, secondChat, rail, selectChat, homeFor, ui, mediaFixture, waitForForm, readable, workspace, gridValue, tree, desktopPid, debugHttp: http,
@@ -9072,6 +9248,8 @@ try {
     passed('PDF-R062');
     await toggleMax(false);
 
+  }
+  if(pdfLegacyOnly('native') || pdfLegacyOnly('spreads')){
     const readingGuide = 'pdf-10-facing-pages.pdf';
     const pdfPages = '.pdf-reader-row .pdf-stage:not([hidden])';
     const visiblePdfPages = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(pdfPages)}), page => +page.dataset.page)`);
@@ -9104,6 +9282,8 @@ try {
     await click('button.document-mode[aria-label="编辑"]');
     await hit('document layout tools', '[role=tab][aria-label="工具"]');
     await hit('change the layout written in the PDF catalog', 'button[aria-label="打开时的页面排列"]');
+    const spreadStatus=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+    const initialSpread=(await spreadStatus()).cursor;
     await evaluate(`(() => {
       const form = ${ui('.form-popover form')};
       const layout = form.querySelector('[aria-label="页面排列"]');
@@ -9111,14 +9291,26 @@ try {
       if (layout.value !== 'TwoPageLeft' || direction.value !== 'R2L') throw new Error('The native reading preferences are missing');
       layout.value = 'TwoColumnRight'; direction.value = 'L2R'; form.requestSubmit();
     })()`);
+    await until(async()=> (await spreadStatus()).cursor===initialSpread+1,'apply both viewing choices atomically');
+    await hit('undo the viewing choices','.office-quick-actions button[aria-label="撤销"]:enabled');
+    await until(async()=> (await spreadStatus()).cursor===initialSpread,'restore the catalog entry');
+    await hit('redo the viewing choices','.office-quick-actions button[aria-label="重做"]:enabled');
+    await until(async()=> (await spreadStatus()).cursor===initialSpread+1,'restore the updated catalog entry');
     await saveDocument();
     const facingPdf = readFileSync(join(project, readingGuide));
     assert.match(facingPdf.toString('latin1'), /\/PageLayout\s*\/TwoColumnRight/u);
     assert.match(facingPdf.toString('latin1'), /\/Direction\s*\/L2R/u);
     await readable('saved facing configuration is available to the reader');
     assert.ok(await evaluate(leftOf(6) + ' < ' + leftOf(7)), 'the visible pair switches to the saved left-to-right reading order');
+    if(savedChecklistSamples)copyFileSync(join(project,readingGuide),join(savedChecklistSamples,'facing-pages-reopened.pdf'));
+    await reopenSavedOffice(readingGuide,'canvas.pdf-page');
+    await until(async()=> (await visiblePdfPages()).length===7 && await evaluate(leftOf(6)+' < '+leftOf(7)),
+      'the reopened catalog puts the last pair in left-to-right order');
+    await shot('pdf-facing-pages-reopened');
     await toggleMax(false);
 
+  }
+  if(pdfLegacyOnly('native')){
     const pdfPresentation = 'pdf-11-native-presentation.pdf';
     await openOffice(pdfPresentation, '.pdf-stage[data-page="2"] canvas.pdf-page');
     const pdfZoom = '.document-reading-controls input[data-zoom]';
@@ -9933,12 +10125,15 @@ try {
       passed('PDF-E207');
     }
 
+  }
+  if (pdfLegacyOnly('review') || pdfLegacyOnly('pageRecovery')) {
     // Exercise page-local failures and abort signals using the real four-page scan and its damaged copy.
     {
       const stage = page => '.pdf-stage[data-page="' + page + '"]';
       const bitmap = page => stage(page) + ' canvas.pdf-page';
       const retry = page => stage(page) + ' .pdf-page-error button[aria-label="重试此页"]';
       await openOffice('partially-damaged-scan.pdf', retry(1));
+      await shot('pdf-page-damaged-retry');
       if (await evaluate('Boolean(' + ui('button.document-mode[aria-label="只读"]') + ')')) {
         await readable('inspect the damaged document in the reader');
       }
@@ -9989,6 +10184,7 @@ try {
         await navigate(4);
         await until(() => evaluate(`window.pdfPageRecoveryTest.aborted && Boolean(${ui(bitmap(4))}) && !${ui(bitmap(3))}`),
           'rapid navigation aborts the superseded page draw and leaves no stale canvas');
+        await shot('pdf-page-rapid-recovery');
         passed('PDF-R029');
       } finally {
         await evaluate('window.fetch = window.fetchBeforePdfPageRecovery; delete window.fetchBeforePdfPageRecovery; delete window.pdfPageRecoveryTest');
@@ -9996,6 +10192,8 @@ try {
       await toggleMax(false);
     }
 
+  }
+  if (pdfLegacyOnly('review') || pdfLegacyOnly('pageCompare')) {
     // Compare real revisions with the native PDF renderer and position text changes on both pages.
     {
       const base = 'pdf-22-berth-intake-original.pdf';
@@ -10179,7 +10377,8 @@ try {
         const paper=${ui(canvas(1))};
         if (!paper) return;
         const rect=paper.getBoundingClientRect(),stage=paper.closest('.pdf-stage');
-        const points=[[.006,.71],[.032,.89]].map(([x,y])=>({x:rect.left+rect.width*x,y:rect.top+rect.height*y}));
+        // Keep a real drag above the pointer threshold on a fit-to-Dock page.
+        const points=[[.006,.71],[Math.max(.032,.006+7/rect.width),.89]].map(([x,y])=>({x:rect.left+rect.width*x,y:rect.top+rect.height*y}));
         return points.every(({x,y})=>stage.contains(document.elementFromPoint(x,y))) && points;
       })()`),'expose the actual blank scanned margin');
       await call('Input.dispatchMouseEvent',{type:'mousePressed',...blank[0],button:'left',buttons:1,clickCount:1});
@@ -10577,10 +10776,16 @@ try {
       await choose(3,103,433);
       await hit('arm drag-to-move for the pending mark on the rotated page', control('移动遮盖范围'));
       await drag(3, [103,433], [126,459]);
+      let actualMove;
       const moved = await until(async () => {
         const [item] = await marks(3);
+        actualMove = item?.rect;
         return item?.id === rotated.id && near(item.rect, [81,440,181,481]) ? item : undefined;
-      }, 'moving in the turned viewport changes the native page coordinates');
+      }, 'moving in the turned viewport changes the native page coordinates').catch(async error=>{
+        console.error('Rotated mark geometry', {initial:rotated.rect,actual:actualMove,expected:[81,440,181,481]});
+        await shot('pdf-turned-redaction-move-failed');
+        throw error;
+      });
       assert.deepEqual(moved.appearance, rotated.appearance);
       passed('PDF-E224');
 
@@ -10979,7 +11184,10 @@ try {
           const page=publicText.content.matches[0].page;
           const layer='.pdf-stage[data-page="'+page+'"] .pdf-text';
           if (!await evaluate(`Boolean(${ui(layer)})`)) {
-            const pager='.document-reading-controls:not([hidden]) input[aria-label="页码"]';
+            const readMode='button.document-mode[aria-label="只读"]';
+            if(await evaluate('!!'+ui(readMode)))await hit('return to reading for retained text on another page',readMode);
+            const pager='.document-reading-controls:not([hidden]) input[type=number]';
+            await until(()=>evaluate('!!'+ui(pager)),'reach the reopened reader pager');
             await valueOf(pager,String(page));
           }
           await until(()=>evaluate(`${ui(layer)}?.textContent.includes(${JSON.stringify(sample.public)})`),'draw the reopened page with retained public text');
@@ -11007,14 +11215,19 @@ try {
       const layeredBefore=readFileSync(layeredPath);
       const stage='.pdf-stage[data-page="1"]:not([hidden])';
       await openOffice(layered,stage+' canvas.pdf-page');
-      await hit('fit the layered PDF in the current desktop view','button[aria-label="适应整页"]');
+      if(await evaluate('!!'+ui('button.document-mode[aria-label="只读"]')))
+        await hit('read before fitting the layered source','button.document-mode[aria-label="只读"]');
+      await hit('fit the layered PDF in the current desktop view','.document-reading-controls:not([hidden]) button[aria-label="适应整页"]');
       await evaluate(`${ui('button.document-mode[aria-label="编辑"]')}?.click()`);
       await hit('show layered document protection','[role=tab][aria-label="保护"]');
       await hit('draw a pending region on the layered PDF','button[aria-label="标记待遮盖区域"]:enabled');
-      const [from,to]=await evaluate(`(() => {
+      await until(()=>evaluate('!!'+ui('.pdf-document[data-pdf-drawing="redaction-area"]')),'arm the real redaction gesture');
+      await shot('pdf-layered-mark-tool-ready');
+      const [from,to]=await until(()=>evaluate(`(() => {
         const rect=${ui(stage)}.getBoundingClientRect();
-        return [[.26,.32],[.56,.51]].map(([x,y])=>({x:rect.left+x*rect.width,y:rect.top+y*rect.height}));
-      })()`);
+        const ends=[[.26,.32],[.56,.51]].map(([x,y])=>({x:rect.left+x*rect.width,y:rect.top+y*rect.height}));
+        return ends.every(({x,y})=>${ui(stage)}.contains(document.elementFromPoint(x,y))) && ends;
+      })()`),'expose both physical ends of the layered redaction');
       await call('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',buttons:1,clickCount:1});
       await call('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
       await call('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',clickCount:1});
@@ -11469,6 +11682,11 @@ try {
       const close = label => hit('close protection modal', control('关闭',label));
       const before = readFileSync(join(project, master));
       await resize(1540,960);
+      await hit('inspect the protected file without committing a password', file(master));
+      await hit('cancel the password prompt', control('关闭',unlock));
+      await until(()=>evaluate('!'+ui(unlock)+' && !'+ui(tab(master))),'cancelled password keeps the protected tab closed');
+      assert.deepEqual(readFileSync(join(project,master)),before);
+      await shot('pdf-open-cancel-password');
       await hit('open encrypted PDF from the file tree', file(master));
       await enter('incorrect-credential');
       await until(() => evaluate(`${ui(unlock+' [role=status]')}?.textContent.includes('密码不正确')`), 'an incorrect password leaves the prompt open');

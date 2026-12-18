@@ -323,7 +323,7 @@ async function exercisePictureEdit(context,pdf,nested) {
 }
 
 export async function checkPdfInPlacePictureEditingDesktop({host,activeDocument,openOffice,saveDocument,reopenSavedOffice,evaluate,
-  until,shot,hit,call,ui,resize,valueOf,project,savedChecklistSamples}) {
+  until,shot,hit,call,ui,resize,valueOf,project,savedChecklistSamples},workbench) {
   const path=join(project,pdf),original=readFileSync(path);
   const squareImage='pdf-picture-fit-square.png';
   copyFileSync(join(project,'files','monalisa-500x500.png'),join(project,squareImage));
@@ -365,12 +365,15 @@ export async function checkPdfInPlacePictureEditingDesktop({host,activeDocument,
     return until(()=>evaluate(`!${ui(dialog)}?.hasAttribute('aria-busy') && ${ui(preview)}?.naturalWidth>0 && ${ui(preview)}.src`),
       'render the full PDF preview for '+value);
   }
-  await resize(1590,1020);
+  if(workbench)await resize(1460,980);
+  else await resize(1590,1020);
   await openOffice(pdf,canvas(1));
   await hit('fit the actual image page','button[aria-label="适应整页"]');
   await hit('enter native PDF editing','button.document-mode[aria-label="编辑"]');
   await hit('show the PDF editing tools',ribbon+' [role=tab][aria-label="编辑"]');
   const unaffected=await protectedImages(), baseline=await image();
+  await workbench?.checkSize();
+  await workbench?.record('before-crop',undefined,{unaffected,baseline});
   await replace();
   const keep=await evaluate(ui(preview)+'.src');
   const fit=await chooseFit('contain'),fill=await chooseFit('cover');
@@ -389,11 +392,17 @@ export async function checkPdfInPlacePictureEditingDesktop({host,activeDocument,
 
   const resizeCrop=async()=>{
     await clickPaper(287,206);
-    await hit('show the picture-format editing tools',ribbon+' [role=tab][aria-label="图片格式"]');
-    await hit('open the live image crop overlay',ribbon+' '+btn('在页上裁剪图片')+':enabled');
+    if(workbench)await workbench.crop();
+    else{
+      await hit('show the picture-format editing tools',ribbon+' [role=tab][aria-label="图片格式"]');
+      await hit('open the live image crop overlay',ribbon+' '+btn('在页上裁剪图片')+':enabled');
+    }
     const grasp=crop+' [data-pdf-crop-grip="0,0.5"]';
     await until(()=>evaluate('Boolean('+ui(grasp)+')'),'draw eight crop grips around the current visible image');
     const at=await evaluate(`(() => {const b=${ui(grasp)}.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);
+    const target=await evaluate(`document.elementFromPoint(${at.x},${at.y})?.closest('[data-pdf-crop-grip]')?.getAttribute('data-pdf-crop-grip')`);
+    if (target!=='0,0.5') console.log('crop-grip-hit',at,await evaluate(`document.elementsFromPoint(${at.x},${at.y}).slice(0,5).map(n=>n.outerHTML.slice(0,140))`));
+    assert.equal(target,'0,0.5','left crop edge is a reachable hit target');
     const moved={...at,x:at.x+20*(await stage()).width/520};
     const prior=await evaluate(ui(crop+' .pdf-image-crop-window')+'.getAttribute("points")');
     await mouse('mousePressed',at);
@@ -407,6 +416,8 @@ export async function checkPdfInPlacePictureEditingDesktop({host,activeDocument,
   await until(()=>evaluate('!'+ui(crop)),'remove the edited crop sketch on Escape');
   assert.equal(await cursor(),1);
   assert.deepEqual((await image()).editableCrop,filled.editableCrop);
+  assert.deepEqual(await protectedImages(),unaffected);
+  await workbench?.record('cancel-crop',undefined,{filled});
 
   await resizeCrop();
   const outline=crop+' .pdf-image-crop-window';
@@ -421,6 +432,7 @@ export async function checkPdfInPlacePictureEditingDesktop({host,activeDocument,
     'shift the real bitmap inside the stationary visible crop');
   assert.equal(await cursor(),1);
   await shot('pdf-image-crop-frame-mask-and-offset-on-paper');
+  await workbench?.record('move-within-crop',finish,{beforeDrag});
   await hit('apply the live crop and offset together',trim('应用图片裁剪'));
   const clipped=await until(async()=>{const candidate=await image();return (await cursor())===2 && candidate.transform[4]>filled.transform[4]+8 && candidate},
     'persist both the image offset and its crop in one transaction');
@@ -431,10 +443,13 @@ export async function checkPdfInPlacePictureEditingDesktop({host,activeDocument,
   assert.deepEqual(readFileSync(path),original);
   await saveDocument();
   if(savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'pdf-57-image-cover-and-crop-reopened.pdf'));
+  await workbench?.restore();
   await reopenSavedOffice(pdf,canvas(1));
+  await workbench?.checkSize();
   const reopened=await image();
   assert.deepEqual(reopened.transform,clipped.transform);
   assert.deepEqual(reopened.editableCrop,clipped.editableCrop);
   assert.deepEqual(await protectedImages(),unaffected);
+  await workbench?.record('reopened-crop',undefined,{reopened,unchanged:await protectedImages()});
   await shot('pdf-reopened-native-cover-and-interactive-crop');
 }

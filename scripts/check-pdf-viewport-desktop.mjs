@@ -242,13 +242,13 @@ export async function checkPdfPageJumpHistoryDesktop({activeDocument,call,evalua
   assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).dirty,false);
 }
 
-export async function checkPdfNativeQuarterTurnsDesktop({activeDocument,call,evaluate,hit,host,openOffice,project,
+export async function checkPdfNativeQuarterTurnsDesktop({activeDocument,call,evaluate,hit,host,openOffice,project,visualWidth,
   reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf}) {
   const expected=[
     {page:1,rotation:180,crop:[-56,-38,400,325],media:[-80,-65,445,350],unit:1.25,letter:'A'},
     {page:2,rotation:270,crop:[-74,-53,406,317],media:[-120,-110,465,380],unit:1.6,letter:'B'},
   ];
-  const fieldRect=[165,58,300,84], delta=[12,-9];
+  const fieldRect=[165,58,300,84], delta=visualWidth===416?[24,-18]:[12,-9];
   const checkAngle=async(sample,angle,step)=>{
     await until(()=>evaluate(ui(page(sample.page)+' .pdf-surface')+'?.style.transform.includes("rotate('+angle+'deg)")'),
       'retain the viewer rotation on page '+sample.page+' after '+step);
@@ -341,7 +341,10 @@ export async function checkPdfNativeQuarterTurnsDesktop({activeDocument,call,eva
     const at=await point(sample,90,218,70),to=await point(sample,90,218+delta[0],70+delta[1]);
     await mouse('mousePressed',at);
     await mouse('mouseMoved',to,1);
-    await until(()=>evaluate('Boolean('+ui('.pdf-widget-transform[data-pdf-image-dragging]')+')'),'preview the actual field drag');
+    await until(()=>evaluate('Boolean('+ui('.pdf-widget-transform[data-pdf-image-dragging]')+')'),'preview the actual field drag').catch(async error=>{
+      console.error(JSON.stringify({at,to,sample,target:await evaluate(`document.elementFromPoint(${at.x},${at.y})?.outerHTML.slice(0,160)`)}));
+      throw error;
+    });
     await overlay(sample,90,page(sample.page)+' .pdf-widget-transform polygon',shifted);
     await mouse('mouseReleased',to,1);
     await until(async()=>rectMatches(await field(sample),shifted),'write the expected native field change on the rotated page');
@@ -468,7 +471,8 @@ export async function checkPdfViewportDesktop(context) {
   });
   const other=resolution.ratio===1 ? 2 : 1;
   try {
-    await call('Emulation.setDeviceMetricsOverride',{width:1536,height:950,screenWidth:1536,screenHeight:950,deviceScaleFactor:other,mobile:false});
+    const [width,height]=await evaluate('[innerWidth,innerHeight]');
+    await call('Emulation.setDeviceMetricsOverride',{width,height,screenWidth:width,screenHeight:height,deviceScaleFactor:other,mobile:false});
     const scaled=await until(async()=>{
       const state=await density();
       return state?.ratio===other && Math.abs(state.raster-resolution.raster*other/resolution.ratio)<=2 && state;
@@ -502,7 +506,9 @@ export async function checkPdfViewportDesktop(context) {
   assert.ok(fittedWidths.every(paper => closeTo(paper, width - 24, 4)), JSON.stringify({ width, fittedWidths }));
   await tool('适应整页');
   const fitted = await rect(page(1));
-  assert.ok(fitted.height <= (await rect(viewport)).height && fitted.height > (await rect(viewport)).height - 36);
+  const capacity=await evaluate(`({width:${ui(viewport)}.clientWidth,height:${ui(viewport)}.clientHeight})`);
+  const fitHeight=Math.min(capacity.height-24,(capacity.width-24)*400/240);
+  assert.ok(fitted.height<=capacity.height && closeTo(fitted.height,fitHeight,4),JSON.stringify({fitted,capacity,fitHeight}));
   await tool('原始大小');
   const physical = await rect(page(1));
   assert.ok(closeTo(physical.width, 240 * 4 / 3));
@@ -743,6 +749,11 @@ export async function checkPdfViewportDesktop(context) {
 
   await mode('编辑');
   await hit('choose the intrinsically rotated second sheet', '.office-nav [data-office-pdf-page="2"]');
+  if(context.visualWidth===416){
+    await valueOf('.office-page-tools input[data-zoom]','200%');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="200%"'),'expose solid rotated glyph pixels in the narrow view');
+    await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  }
   const rotatedWitness = pageWitnesses[1];
   await hit('select the native text interaction before probing the rotated page', ribbon + ' [role=tab][aria-label="编辑"]');
   const rotatedRuns = page(2) + ' [data-office-pdf-text]';
@@ -785,7 +796,15 @@ export async function checkPdfViewportDesktop(context) {
         if (hit?.closest('.pdf-stage') === canvas.closest('.pdf-stage') && !hit.closest('button')) return {x,y};
       }
     }
-  })()`), 'find a dark interior pixel of the actual painted rotated glyph');
+  })()`), 'find a dark interior pixel of the actual painted rotated glyph').catch(async error=>{
+    await shot('pdf-rotated-ink-diagnostic');
+    const geometry=await evaluate(`(()=>{
+      const glyph=${ui(rotatedGlyph)},p=${ui(paper(2))};
+      return {glyph:glyph?.getBoundingClientRect().toJSON(),paper:p?.getBoundingClientRect().toJSON(),
+        raster:[p?.width,p?.height],zoom:${ui('.pdf-zoom-status')}?.textContent};
+    })()`);
+    throw new Error(error.message+' '+JSON.stringify(geometry));
+  });
   await call('Input.dispatchMouseEvent', {type:'mousePressed', ...ink, button:'left', buttons:1, clickCount:1});
   await call('Input.dispatchMouseEvent', {type:'mouseReleased', ...ink, button:'left', buttons:0, clickCount:1});
   await until(() => evaluate(ui(rotatedGlyph) + '?.classList.contains("office-active-object")'),

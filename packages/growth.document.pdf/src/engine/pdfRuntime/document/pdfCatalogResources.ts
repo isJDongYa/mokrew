@@ -1,4 +1,5 @@
 // @ts-nocheck
+import {pdfWrapperFiles} from './pdfFileRelationships.js';
 import { readPdfThumbnail } from './pdfAuthoredThumbnail.js';
 import { describePdfCollectionFolders, pdfCollectionFields, readPdfCollectionSchema,
     hasPdf17AdobeExtensionLevel3 } from './pdfAttachmentCollection.js';
@@ -15,30 +16,49 @@ import {
 
 const reference = value => isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
 
-export function collectPdfNumberTree(document, root) {
+export function collectPdfNumberTree(document, root, {strict=false}={}) {
+    const diagnostics=[];
+    const issue=(reason,ref,depth,detail={})=>{
+        const diagnostic={code:'pdf-number-tree.'+reason,ref,depth,...detail};
+        if (strict) throw Object.assign(new Error('Invalid PDF number tree at '+(ref??'direct dictionary')+' ('+reason+')'),
+            {code:diagnostic.code,detail:diagnostic});
+        if (diagnostics.length<256) diagnostics.push(diagnostic);
+    };
     const nodes = [];
     const entries = [];
     const visited = new Set();
     function visit(value, depth) {
-        if (value === undefined || depth > 40) return;
+        if (value === undefined) return;
         const ref = reference(value);
-        if (ref && visited.has(ref)) return;
+        if (depth>40) return issue('depth',ref,depth);
+        if (ref && visited.has(ref)) return issue('repeated-node',ref,depth);
         if (ref) visited.add(ref);
         const node = pdfStructureResolvedDict(document, value);
-        if (!node) return;
+        if (!node) return issue('invalid-node',ref,depth);
+        const start=entries.length;
         const numbers = pdfStructureResolvedArray(document, node.entries.Nums);
         const kids = pdfStructureResolvedArray(document, node.entries.Kids);
         const limits = pdfStructureResolvedArray(document, node.entries.Limits);
         nodes.push({ ref, depth, entryCount:Math.floor(numbers.length / 2), kidCount:kids.length,
             ...(limits.length === 2 && limits.every(Number.isSafeInteger) ? { limits } : {}), });
+        if (Object.hasOwn(node.entries,'Nums')===Object.hasOwn(node.entries,'Kids')) issue('node-kind',ref,depth);
+        if (numbers.length%2) issue('incomplete-pair',ref,depth,{index:numbers.length-1});
         for (let index = 0; index + 1 < numbers.length; index += 2) {
-            if (!Number.isSafeInteger(numbers[index])) continue;
+            if (!Number.isSafeInteger(numbers[index])) {
+                issue('non-integer',ref,depth,{index});
+                continue;
+            }
+            const previous=entries.at(-1);
+            if (previous && numbers[index]<=previous.key) issue('order',ref,depth,
+                {index,key:numbers[index],previous:previous.key,previousRef:previous.sourceNodeRef});
             entries.push({ key:numbers[index], value:numbers[index + 1], sourceNodeRef:ref, depth });
         }
         for (const kid of kids) visit(kid, depth + 1);
+        if (depth && entries.length>start && (limits.length!==2 || limits[0]!==entries[start].key ||
+            limits[1]!==entries.at(-1).key)) issue('limits',ref,depth,{expected:[entries[start].key,entries.at(-1).key]});
     }
     visit(root, 0);
-    return { rootRef:reference(root), nodes, entries };
+    return { rootRef:reference(root), nodes, entries, ...(diagnostics.length ? {diagnostics} : {}) };
 }
 
 function numberTreeSnapshot(document, source) {
@@ -92,7 +112,10 @@ function catalogCollection(document) {
         ? (Array.isArray(layout) ? layout : [layout]).map(item=>pdfNameValue(pdfStructureResolvedValue(document,item))).filter(Boolean) : [];
     const folders = describePdfCollectionFolders(document);
     const fields = pdfCollectionFields(document);
+    const payloads=pdfWrapperFiles(document);
     return {
+        ...(payloads.length?{encryptedWrapper:{count:payloads.length,
+            initialPayload:payloads.includes(get('D')),hidden:pdfNameValue(get('View'))==='H'}}:{}),
         ref:reference(value), view:pdfNameValue(get('View')) ?? 'D', initialDocument:pdfStructureStringValue(get('D')),
         sort:(Array.isArray(sortValues) ? sortValues : sortValues ? [sortValues] : []).flatMap((value,index) => {
             const key = pdfNameValue(value);

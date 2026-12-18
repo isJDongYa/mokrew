@@ -15,7 +15,7 @@ export function embeddedFontForDefinition(objects, resourceName, fontDict, fontR
         return null;
     }
     const descriptor = pdfFontDescriptorForFont(objects, fontDict);
-    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor);
+    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor, fontDict);
     if (!fontFile || fontFile.sourceKind === 'FontFile') {
         return null;
     }
@@ -29,7 +29,7 @@ export function embeddedFontForDefinition(objects, resourceName, fontDict, fontR
 }
 export function trueTypeFontForDefinition(objects, fontDict) {
     const descriptor = pdfFontDescriptorForFont(objects, fontDict);
-    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor);
+    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor, fontDict);
     if (!fontFile || fontFile.sourceKind !== 'FontFile2' && nameValue(fontFile.stream.dict.entries.Subtype)!=='OpenType') {
         return null;
     }
@@ -37,7 +37,7 @@ export function trueTypeFontForDefinition(objects, fontDict) {
 }
 export function type1FontForDefinition(objects, fontDict) {
     const descriptor = pdfFontDescriptorForFont(objects,fontDict);
-    const fontFile = pdfFontFileStreamForDescriptor(objects,descriptor);
+    const fontFile = pdfFontFileStreamForDescriptor(objects,descriptor,fontDict);
     if (fontFile?.sourceKind !== 'FontFile') return null;
     const stream = fontFile.stream;
     try {
@@ -50,7 +50,7 @@ export function type1FontForDefinition(objects, fontDict) {
 }
 export function cffFontForDefinition(objects, fontDict) {
     const descriptor = pdfFontDescriptorForFont(objects, fontDict);
-    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor);
+    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor, fontDict);
     if (!fontFile || fontFile.sourceKind !== 'FontFile3') {
         return null;
     }

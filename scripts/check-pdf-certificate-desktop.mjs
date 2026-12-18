@@ -63,6 +63,13 @@ export async function checkPdfCertificateDesktop(context) {
   const protectedBytes = readFileSync(join(project,output));
   assert.ok(protectedBytes.includes(Buffer.from('/Adobe.PubSec')) && protectedBytes.includes(Buffer.from('/adbe.pkcs7.s5')));
   assert.equal(protectedBytes.includes(Buffer.from(sentence)), false);
+  await hit('cancel the recipient dialog before choosing an identity',unlock+' '+button('关闭'));
+  await until(()=>evaluate('!'+ui(unlock)+' && !'+ui(expected)),'cancelled identity keeps the protected document closed');
+  assert.deepEqual(readFileSync(join(project,output)),protectedBytes);
+  await shot('pdf-open-cancel-certificate');
+  await context.toggleMax(false);
+  await hit('open the real encrypted copy from the file tree','.file-row[aria-label='+JSON.stringify(output)+']');
+  await until(()=>evaluate('!!'+ui(unlock)),'request a fresh recipient identity after cancelling');
   await submitIdentity('unrelated.p12');
   await until(()=>evaluate(`${ui(unlock+' [role=status]')}?.textContent.includes('无法用此身份解锁')`),'wrong certificate leaves protected content closed');
   await submitIdentity('bruno.p12');

@@ -28,11 +28,31 @@ function matchesOperand(type: string, value: unknown): boolean {
     }
 }
 
-export function pdfContentOperandError(operator: string, operands: readonly unknown[]): 'operand-count' | 'operand-type' | undefined {
+export function validPdfDashPattern(lengths: readonly number[]) {
+    return lengths.length === 0 || (lengths.every(value=>Number.isFinite(value) && value>=0)
+        && lengths.some(value=>value>0));
+}
+
+function inRange(operator: string, operands: readonly unknown[]) {
+    const first = operands[0] as number;
+    switch (operator) {
+        case 'w': return first>=0;
+        case 'J':
+        case 'j': return Number.isInteger(first) && first>=0 && first<=2;
+        case 'M': return first>=1;
+        case 'd': return validPdfDashPattern(operands[0] as number[]);
+        case 'i': return first>=0 && first<=100;
+        case 'Tr': return Number.isInteger(first) && first>=0 && first<=7;
+        default: return true;
+    }
+}
+
+export function pdfContentOperandError(operator: string, operands: readonly unknown[]): 'operand-count' | 'operand-type' | 'operand-range' | undefined {
     if (Object.hasOwn(exactTypes, operator)) {
         const types = exactTypes[operator]!;
         if (operands.length !== types.length) return 'operand-count';
         if (operands.some((value, index) => !matchesOperand(types[index]!, value))) return 'operand-type';
+        if (!inRange(operator, operands)) return 'operand-range';
     } else if (colorOperators.has(operator)) {
         if (operands.length === 0) return 'operand-count';
         const patternAllowed = operator.endsWith('N') || operator.endsWith('n');

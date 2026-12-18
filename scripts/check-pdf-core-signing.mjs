@@ -17,7 +17,7 @@ const hooks=registerHooks({load(url,c,next){
   return {...result,source:source.replace(call,call+'await globalThis[Symbol.for("mokrew.verify.late-signing")]?.(bytes,signed);')};
 }});
 after(()=>{delete globalThis[gate];hooks.deregister()});
-const {setup,sample,parse,engine,read,save,sha,out}=await import('./pdf-core-runtime.mjs');
+const {setup,sample,parse,engine,read,save,sha,out,compile}=await import('./pdf-core-runtime.mjs');
 const signer=process.env.MOKREW_TEST_SIGNING_DIR;
 const password='local-fixture-only-185';
 const fixture='pdf-30-signature-fields-and-appearances.pdf';
@@ -147,6 +147,66 @@ test('PDF-K-185 real signer output is bound to selected field, source hash and a
   save('approval',{original:untouched.source,first:binding.source,submitted:active.source,field:active.fields[1],report,dropped});
 }));
 
+test('PDF-KD-014 discard a complete candidate if a physical replacement races approval of 31',()=>setup(async ctx=>{
+  const name='pdf-31-control-room-signoff.pdf';
+  const {id,path}=await ctx.open(name);
+  const {previewPdfDocumentAstCommand:stage}=await engine('editing/pdfDocumentSession');
+  const original=sample(name);
+  const external=compile(stage(parse(original),{operation:'setMetadata',values:{Title:'Revised by the other editor'}}));
+  assert.notEqual(sha(original),sha(external));
+  const status=()=>ctx.send('document.status',{id});
+  const before=await status();
+  const targets=await ctx.send('document.pdfSigningTargets',{id,revision:before.revision});
+  assert.equal(targets.source.sha256,sha(original));
+  const field=targets.fields.find(n=>n.label==='Electrical approval');
+  assert.ok(field);
+  const certificate=await identity(ctx);
+  const target=join(ctx.project,'approved-31.pdf');
+  const request={id,revision:before.revision,sourceSha256:targets.source.sha256,path:target,
+    certificate:certificate.id,password,kind:'approval',field:field.id,reason:'Test approval'};
+  let rejected;
+  globalThis[gate]=async(bytes,signed)=>{
+    delete globalThis[gate];
+    assert.equal(sha(bytes),sha(original));
+    assert.ok(signed.length>bytes.length);
+    assert.equal(sha(signed.subarray(0,bytes.length)),sha(original));
+    rejected={digest:sha(signed),bytes:signed.length};
+    writeFileSync(path,external);
+  };
+  try {
+    await assert.rejects(ctx.send('document.pdfSign',request),/磁盘/);
+  } finally {
+    delete globalThis[gate];
+  }
+  assert.ok(rejected);
+  assert.equal(existsSync(target),false);
+  assert.deepEqual(readFileSync(path),external);
+  const refreshed=await status();
+  assert.equal(refreshed.version,sha(external));
+  assert.ok(refreshed.revision>before.revision);
+  assert.equal(refreshed.dirty,false);
+  assert.equal(refreshed.cursor,before.cursor);
+  await assert.rejects(ctx.send('document.pdfSign',request),/版本|变更|重新/);
+  assert.equal(existsSync(target),false);
+  writeFileSync(join(out,'external-31.pdf'),readFileSync(path));
+  const rebound=await ctx.send('document.pdfSigningTargets',{id,revision:refreshed.revision});
+  assert.equal(rebound.source.sha256,sha(external));
+  await ctx.send('document.pdfSign',{...request,revision:refreshed.revision,sourceSha256:rebound.source.sha256});
+  const delivered=readFileSync(target);
+  assert.equal(sha(delivered.subarray(0,external.length)),sha(external));
+  assert.deepEqual(readFileSync(path),external);
+  const saved=join(out,'approved-31.pdf');
+  writeFileSync(saved,delivered);
+  const receipt=check(saved)['approved-31.pdf'];
+  assert.equal(receipt.signatures.length,1);
+  const reopened=await ctx.send('document.open',{path:target,editor:true});
+  const available=await ctx.send('document.pdfSigningTargets',{id:reopened.id,
+    revision:(await ctx.send('document.status',{id:reopened.id})).revision});
+  assert.ok(!available.fields.some(n=>n.id===field.id));
+  save('KD-014',{name,field,source:targets.source,external:sha(external),rejected,
+    delivered:sha(delivered),receipt,available:available.fields});
+}));
+
 async function identity(ctx) {
   const pfx=join(ctx.project,'test-identity.p12');
   execFileSync(process.env.MOKREW_TEST_OPENSSL??'openssl',['pkcs12','-export','-in',join(signer,'fixture-signer.pem'),
@@ -234,6 +294,29 @@ test('PDF-K-187 P1 and P3 enforce different object changes, including mixed comm
   const target=read(initial,{scope:'text',page:1}).items[0].editTarget;
   const ink={operation:'addInkAnnotation',pageNumber:1,inkList:[[308,121,329,159,347,144,386,198,431,149]],width:6,
     color:[.86,.095,.16],text:'Gate review'};
+  await setup(async ctx=>{
+    const path=join(ctx.project,p1);
+    writeFileSync(path,strict);
+    const {id}=await ctx.send('document.open',{path,editor:true});
+    const status=()=>ctx.send('document.status',{id});
+    const before=await status();
+    await assert.rejects(ctx.send('document.mode',{id,edit:true}),/仅可预览/);
+    const [row]=(await ctx.query(id,'text',{page:1})).items;
+    const names=(await ctx.query(id,'fields')).items.map(f=>f.name);
+    assert.ok(names.includes('OperationsApproval'));
+    const denied=[];
+    for(const edit of [ink,{operation:'replaceText',pageNumber:1,target:row.editTarget,text:'Updated'},
+        {operation:'setFormFieldValue',fieldName:'OperationsApproval',value:'test'}]) {
+      await assert.rejects(ctx.send('document.pdfEdit',{id,revision:before.revision,edit}),e=>{
+        assert.match(e.message,/只读/);
+        denied.push({operation:edit.operation,reason:e.message});return true;
+      });
+      assert.deepEqual(await status(),before);
+      assert.deepEqual(readFileSync(path),strict);
+    }
+    await ctx.send('document.discard',{id});
+    save('certified-no-changes',{p1,names,denied,source:sha(strict),result:sha(readFileSync(path))});
+  });
   const legacy=({operation,...args})=>({kind:'pdf.'+operation,...args});
   const invalid=[{operation:'replaceText',pageNumber:1,target,text:'Changed release'},
     {operation:'setFormFieldValue',fieldName:'Inspection certification',value:'yes'},
@@ -266,3 +349,34 @@ test('PDF-K-187 P1 and P3 enforce different object changes, including mixed comm
   assert.equal(receipt.signatures[0].end,bytes.length);
   save('certified',{name,p1,allowed:row.changeScope,integrity:row.integrity,trust:row.trust,receipt,denied:12});
 });
+
+test('PDF-KD-016 30 exposes independent eligible signature fields and filters locks and mandatory seeds',()=>setup(async ctx=>{
+  const {applyPdfDocumentAstMutation:mutate}=await engine('document/pdfDocumentAst');
+  const {pdfDict:dict,pdfName:name,pdfRef:ref}=await engine('editing/pdfSessionMutationValues');
+  const source=sample(fixture),document=parse(source),target=ref(14,0);
+  const field=document.model.resolve(target);
+  const checks=[];
+  const inspect=async(file,bytes,expected)=>{
+    const path=join(ctx.project,file);
+    writeFileSync(path,bytes);
+    const {id}=await ctx.send('document.open',{path,editor:true});
+    const status=()=>ctx.send('document.status',{id});
+    const before=await status();
+    const targets=await ctx.send('document.pdfSigningTargets',{id,revision:before.revision});
+    assert.deepEqual(targets.fields.map(n=>n.id),expected);
+    assert.equal(targets.source.sha256,sha(bytes));
+    assert.deepEqual(readFileSync(path),bytes);
+    assert.deepEqual(await status(),before);
+    writeFileSync(join(out,file),bytes);
+    checks.push({file,targets});
+  };
+  await inspect('30-before.pdf',source,['field:12:0','field:14:0']);
+  for(const [file,values] of [
+    ['30-read-only.pdf',{Ff:1}],
+    ['30-required-filter.pdf',{SV:dict({Type:name('SV'),Ff:1,Filter:name('UnsupportedSigner')})}],
+  ]){
+    const candidate=mutate(document,{objects:[{ref:target,value:dict({...field.entries,...values})}]});
+    await inspect(file,compile(candidate),['field:12:0']);
+  }
+  save('KD-016',{fixture,original:sha(source),checks});
+}));

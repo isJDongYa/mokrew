@@ -46,6 +46,20 @@ export async function checkPdfExplicitSigningPolicyDesktop({ openOffice, activeD
   await until(() => evaluate(ui(signing + ' fieldset:not([hidden]) code') + '?.textContent==="1.3.6.1.4.1.32473.107.1"'),
     'show the policy OID from the signed field seed');
   assert.match(await evaluate(ui(signing + ' fieldset:not([hidden])') + '.textContent'), /SHA384 [0-9a-f]{96}/u);
+  const beforeCancel=readFileSync(join(project,file));
+  const current=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const status=await current();
+  await shot('pdf-certificate-policy-before-cancel');
+  await hit('cancel before selecting an identity',signing+' '+button('关闭'));
+  await until(()=>evaluate('!'+ui(signing)),'leave the signer without a candidate');
+  assert.deepEqual(await current(),status);
+  assert.deepEqual(readFileSync(join(project,file)),beforeCancel);
+  assert.equal(existsSync(join(project,savedName)),false);
+  const unsigned=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'signatures'});
+  assert.deepEqual(unsigned.content.entries.map(s=>[s.name,s.integrity]),[['inspection-approval','unsigned']]);
+  await shot('pdf-certificate-policy-cancelled');
+  await hit('inspect the field policy again',button('数字签名'));
+  await hit('reopen the signing plan',signatureDialog+' '+button('签署 PDF'));
   await hit('open local signing identities', signing + ' ' + button('证书管理'));
   await hit('import the fixture PKCS #12 identity', signing + ' ' + button('导入 PKCS #12'));
   await chooseProject();

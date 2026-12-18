@@ -26,6 +26,16 @@ export function pptxSelectionReply(value: unknown, views: NonNullable<ToolResult
 }
 export const takePptxSelectionReply = (result:ToolResult) => pptxSelections.delete(result);
 
+// Authorization follows the live read while it is compacted. It is never
+// serialized in the JSON returned to a tool caller.
+export type PdfDetailCheck = (context?: ToolContext) => void;
+const pdfDetails = new WeakMap<ToolResult,PdfDetailCheck>();
+export function pdfReadReply<T extends ToolResult>(reply:T,check:PdfDetailCheck):T {
+  pdfDetails.set(reply,check);
+  return reply;
+}
+export const pdfDetailCheck = (reply:ToolResult) => pdfDetails.get(reply);
+
 export interface PreparedTool {
   question?: import('./questions.js').QuestionRequest;
   canRetry: boolean;

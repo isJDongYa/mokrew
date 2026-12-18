@@ -73,12 +73,16 @@ test('PDF-K-201/202/203/204/205/207 render, extract, compare and convert a dirty
     if (origin==='active') assert.match(JSON.stringify(compared.changes),/bulletin/u);
     report.changedPixels=compared.changedPixels;
     for(const ext of ['docx','xlsx','pptx']) {
-      const office=await check({view:'pdf-'+ext+'-conversion',pages:[1]});
+      const office=await check({view:'pdf-'+ext+'-conversion',pages:[1],...(ext==='pptx'?{pdfLayout:'image'}:{})});
       output(ext,runtime.resources.bytes(office.resource));
       if(ext==='pptx') {
         const page=runtime.resources.bytes(office.slides[0].resource);
         assert.equal(sha(page),sha(origin==='active'?image:baseline));
         output('png',page);
+        const layers=await check({view:'pdf-pptx-conversion',pages:[1]});
+        assert.equal(layers.report.mode,'layers');
+        assert.ok(layers.report.text>0);
+        output('layers.pptx',runtime.resources.bytes(layers.resource));
       }
     }
     records[origin]=report;
@@ -86,9 +90,12 @@ test('PDF-K-201/202/203/204/205/207 render, extract, compare and convert a dirty
   const oracle=execFileSync(process.env.MOKREW_PDF_VERIFY_PYTHON??'python3',['-c',String.raw`import sys,zipfile,json,xml.etree.ElementTree as ET
 from pathlib import Path
 from openpyxl import load_workbook
+from PIL import Image,ImageChops
+import io
 import pypdf
 out=Path(sys.argv[1])
 proof={}
+backgrounds=[]
 for origin,expected in [('saved','Harbor manifest'),('active','Harbor bulletin')]:
     file=lambda ext:out/(origin+'.'+ext)
     pdf=pypdf.PdfReader(file('pdf'),strict=True)
@@ -102,7 +109,23 @@ for origin,expected in [('saved','Harbor manifest'),('active','Harbor bulletin')
         assert expected in doc,doc[:150]
     with zipfile.ZipFile(file('pptx')) as z:
         assert any(z.read(p)==file('png').read_bytes() for p in z.namelist() if p.startswith('ppt/media/'))
+    with zipfile.ZipFile(file('layers.pptx')) as z:
+        slide=ET.fromstring(z.read('ppt/slides/slide1.xml'))
+        labels=''.join(slide.itertext())
+        assert all(label in labels for label in ['Vessel','Depth','Tide','Tern','Author note outside the tables.'])
+        assert len(slide.findall('.//{*}pic'))==1
+        # The title under the grid drawing stays in the background. Only
+        # foreground labels can be lifted safely into editable text boxes.
+        background=Image.open(io.BytesIO(z.read('ppt/media/image1.png'))).convert('RGBA')
+        full=Image.open(file('png')).convert('RGBA')
+        assert background.size==full.size
+        bounds=ImageChops.difference(background,full).getbbox(alpha_only=False)
+        assert bounds and bounds[1]>full.height/2
+        backgrounds.append(background)
     proof[origin]=[expected,len(book.worksheets),len(pdf.pages)]
+bounds=ImageChops.difference(*backgrounds).getbbox(alpha_only=False)
+assert bounds and bounds[3]<backgrounds[0].height/4
+proof['changedTitle']=bounds
 print(json.dumps(proof))`,out],{encoding:'utf8'});
   assert.deepEqual(readFileSync(path),sample(fixture));
   const after=await status();

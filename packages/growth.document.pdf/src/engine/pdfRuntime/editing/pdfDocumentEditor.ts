@@ -4,6 +4,8 @@ import { pageLineage } from '../document/pdfChangeImpact.js';
 import { verifyPdfTextClearance } from './pdfTextClearance.js';
 import { planPdfObjectTransforms } from './pdfObjectTransform.js';
 import { planPdfTableEdit } from './pdfTableCellEditing.js';
+import { pdfSystemGlyphs } from '../font/pdfSystemGlyphs.js';
+import { validatePdfDecoration } from './pdfPageDecorations.js';
 import { resolveOcrCandidates } from '../document/pdfOcrCandidates.js';
 import { isDeepStrictEqual } from 'node:util';
 import { applyPdfDocumentAstMutation, readPdfAstContentStream, readPdfAstOperation } from '../document/pdfDocumentAst.js';
@@ -240,7 +242,15 @@ export function editPdfDocumentAst(before, edit, { clock, replay = false, enviro
       try {
         if (batch && operation.kind==='pdf.replaceTableCellText') throw new Error('推断表格修改需逐格确认。');
         const cellPlan=operation.kind==='pdf.replaceTableCellText' ? planPdfTableEdit(before,operation,environmentBonds) : undefined;
-        const resolved = normalizeAstTarget(before, after, cellPlan?.command ?? operation);
+        let resolved = normalizeAstTarget(before, after, cellPlan?.command ?? operation);
+        if(!replay&&resolved.kind==='pdf.appendText'){
+            if(resolved.watermarkGlyphs!==undefined)throw new Error('水印字形只能由编辑器生成。');
+            if(resolved.decoration?.role==='watermark'){
+                validatePdfDecoration(resolved);
+                if(/[^\x20-\xff]/u.test(resolved.text))
+                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds)};
+            }
+        }
         const prepared = replay ? resolved : preparePdfDocumentOperation(resolved, clock);
         validateCommand(after.model, prepared);
         const mutation = buildMutation(after.model, [prepared]);

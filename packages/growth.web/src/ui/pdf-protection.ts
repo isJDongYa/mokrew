@@ -319,9 +319,42 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
   const controller = new AbortController();
   const active = AbortSignal.any([signal, controller.signal]);
   const save = textButton(local(['保存受保护副本', 'Save protected copy']), saveCopy, 'save', 'primary-button');
+  if(state.encrypted){
+    const canRemove=state.access?.authenticatedAs==='owner';
+    const remove=textButton(local(['移除密码保护…','Remove password protection…']),saveWithoutPassword,'unlock');
+    remove.disabled=!canRemove;
+    const notice=element('p','muted',canRemove
+      ?local(['输入当前所有者密码后，可另存任何人都能打开的未加密副本。原件的密码和权限保留。','Enter the current owner password to save a copy anyone can open. The original keeps its password and permissions.'])
+      :local(['移除密码保护前，请使用所有者密码重新打开原 PDF。','Reopen the original PDF with its owner password to remove password protection.']));
+    notice.id='pdf-remove-password-notice';
+    remove.setAttribute('aria-describedby',notice.id);
+    current.parentElement!.after(notice,remove);
+  }
   form.append(group, checkLabel(metadata, metadataLabel), policy, status, save);
   form.addEventListener('submit', event => { event.preventDefault(); saveCopy() });
   body.append(form);
+
+  function saveWithoutPassword() {
+    if(!state.encrypted||state.access?.authenticatedAs!=='owner')return;
+    if(!current.value){
+      status.textContent=local(['请输入当前所有者密码。','Enter the current owner password.']);
+      current.focus();
+      return;
+    }
+    status.textContent='';
+    let saved:{path:string}|undefined;
+    const title=local(['保存未加密副本','Save unencrypted copy']);
+    openPathPicker(app,{
+      kind:'save',workspace,path:source.path,name:source.name.replace(/\.pdf$/iu,'')+'-unprotected.pdf',
+      title,accept:title,
+      async confirm([path]){
+        saved=await app.api('document.pdfProtect',{
+          ...scope,revision:source.revision,path,method:'remove-password',currentPassword:current.value,
+        },active);
+      },
+      async accepted(){if(saved){dialog.close();await openSaved(saved.path)}},
+    });
+  }
 
   function saveCopy() {
     const byCertificate = method.value === 'certificate';

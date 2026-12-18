@@ -1,3 +1,4 @@
+import { isPdfDocumentTimestamp } from './pdfSignatureMembers.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
 import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
@@ -34,7 +35,7 @@ function items(document: PdfDocumentModel, raw: unknown): unknown[] {
 export function locatePdfSignatureFields(document: PdfDocumentModel): Field[] {
   const fields: Field[] = [];
   const visited = new Set<string>();
-  function visit(field: unknown, parentName: string | undefined, inheritedType: string | undefined, depth: number): void {
+  function visit(field: unknown, parentName: string | undefined, inheritedType: string | undefined, depth: number, inheritedValue?:unknown): void {
     if (depth > 40) return;
     const key = refKey(field);
     if (key && visited.has(key)) return;
@@ -49,9 +50,10 @@ export function locatePdfSignatureFields(document: PdfDocumentModel): Field[] {
       return candidate && (pdfNameValue(document.resolve(candidate.Subtype)) !== 'Widget'
         || candidate.T !== undefined || candidate.FT !== undefined || candidate.V !== undefined || candidate.Kids !== undefined);
     });
+    const value=member.V??inheritedValue;
     if (type === 'Sig' && childFields.length === 0)
-      fields.push({ key, name, label: text(document, member.TU), value: member.V });
-    for (const child of childFields) visit(child, name, type, depth + 1);
+      fields.push({ key, name, label: text(document, member.TU), value });
+    for (const child of childFields) visit(child, name, type, depth + 1, value);
   }
   const acroForm = entries(document, document.catalog.entries.AcroForm);
   for (const field of items(document, acroForm?.Fields)) visit(field, undefined, undefined, 0);
@@ -82,8 +84,7 @@ export function locatePdfSignatures(document: PdfDocumentModel): ResolvedSignatu
 }
 
 export function pdfSignatureRules(document: PdfDocumentModel, key: string, signature: Entry, bound: boolean): PdfSignatureRules {
-  const type = pdfNameValue(signature.entries.Type);
-  const subFilter = pdfNameValue(signature.entries.SubFilter);
+  if (isPdfDocumentTimestamp(signature.entries)) return {kind: 'timestamp', fieldLocks: []};
   const permissions = entries(document, document.catalog.entries.Perms);
   const referencedDocMdp = refKey(permissions?.DocMDP) === key;
   const references = items(document, signature.entries.Reference)
@@ -96,8 +97,7 @@ export function pdfSignatureRules(document: PdfDocumentModel, key: string, signa
   const legacy = methods[0];
   const rights = !bound && (legacy === 'UR3' || legacy === 'UR') && refKey(permissions?.[legacy]) === key
     && references.length === 1 && entries(document, references[0]?.TransformParams);
-  const kind = type === 'DocTimeStamp' || subFilter === 'ETSI.RFC3161' ? 'timestamp'
-    : referencedDocMdp && docMdp.length === 1 ? 'certification' : rights ? 'usage-rights' : bound ? 'approval' : 'unbound';
+  const kind = referencedDocMdp && docMdp.length === 1 ? 'certification' : rights ? 'usage-rights' : bound ? 'approval' : 'unbound';
   const fieldLocks = references.flatMap((reference, index) => {
     if (methods[index] !== 'FieldMDP') return [];
     const transform = entries(document, reference.TransformParams);

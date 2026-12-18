@@ -193,6 +193,7 @@ export const documentContracts = {
       rect:{type:'array',items:{type:'number'},description:'page 可选区域，显示页左下角为原点的 [左,下,右,上]，单位为点。'},
       dpi:{type:'number',description:'placement 和 page 每英寸像素数，默认 144。'},
       background:{type:'string',enum:['transparent','white']},
+      pdfPageOutput:{type:'object',description:'PDF 整页图像输出选项，见 PDF 技能。仅用于 imageMode=page。'},
       snapshot: { type: 'string', description: 'PPTX 可回传 document_read 的 content.snapshot，防止误取其他会话或版本的图像。PDF 指定 imageMode 或 resource 时须回传同版快照。' },
     },
     required: [],

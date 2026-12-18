@@ -22,7 +22,7 @@ export function describePdfSize(value:string):string {
 
 export function openPdfTextStyleMenu(app:Workbench,anchor:HTMLElement,options:{label:string;current:string;choices:string[];
   size?:boolean;preserve?:()=>void;parse:(input:string)=>string|undefined;preview:(value:string|undefined,signal?:AbortSignal)=>Promise<void>;
-  apply:(value:string)=>Promise<void>;invalid:string}) {
+  apply:(value:string)=>Promise<void>;invalid:string|((value:string)=>string)}) {
   const panel=element('div','menu pdf-text-style-menu');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',options.label);
@@ -69,7 +69,7 @@ export function openPdfTextStyleMenu(app:Workbench,anchor:HTMLElement,options:{l
         draw();
         query.select();
       }
-      report.textContent=options.invalid;
+      report.textContent=typeof options.invalid==='function'?options.invalid(query.value):options.invalid;
       return;
     }
     app.popups.close(true);

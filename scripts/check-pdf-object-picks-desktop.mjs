@@ -113,8 +113,16 @@ export async function checkPdfObjectPicksDesktop(context) {
   await property('图片不透明度',[['不透明度（%）','0']]);
   await colors([picks.path]);
   await until(()=>evaluate(`${ui(row(imageKey))}?.textContent.includes('完全透明')`),'keep the transparent source in the object pane');
+  const underlying=await position(picks.path);
   await click(picks.path);
-  await caption('自由路径');
+  await caption('自由路径').catch(async error=>{
+    await shot('pdf-transparent-underlay-target');
+    console.error(JSON.stringify({underlying,hit:await evaluate(`(() => {
+      const el=document.elementFromPoint(${underlying.x},${underlying.y});
+      return [el?.outerHTML.slice(0,220),${ui(selection)}?.textContent];
+    })()`)}));
+    throw error;
+  });
   assert.equal(await evaluate(`${ui(selection)}.dataset.pathSource`),first);
   await hit('select the same fully transparent occurrence by its stable ID',row(imageKey));
   await caption('图片');

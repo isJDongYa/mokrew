@@ -9,7 +9,7 @@ const strokes=new Set(['S','s','B','B*','b','b*']);
 const text=new Set(['Tj','TJ',"'",'"']);
 const neutralGraphics={fill:1,stroke:1,mask:false,blend:false,mode:0,font:null,nonstrokePattern:null,strokePattern:null};
 
-export function inspectPdfPageTransparency(document,page,signal) {
+export function inspectPdfPageTransparency(document,page,signal,inspectImage,inspectPaint?: (event:any)=>void) {
     const objects=document.objects;
     const names=value=>pdfNameValue(resolvePdfValue(objects,value));
     const dict=value=>pdfDictFromValue(resolvePdfValue(objects,value));
@@ -22,9 +22,8 @@ export function inspectPdfPageTransparency(document,page,signal) {
     const resources=(pool,kind,name)=>entry(dict(entry(pool,kind)),name);
 
     function nonNormal(value) {
-        if (Array.isArray(value)) return value.length!==1 || names(value[0])!=='Normal';
-        const name=names(value);
-        return Boolean(name && name!=='Normal');
+        const name=names(Array.isArray(value) ? value[0] : value);
+        return Boolean(name && name!=='Normal' && name!=='Compatible');
     }
     function extended(graphics,value) {
         const row=dict(value);
@@ -43,7 +42,19 @@ export function inspectPdfPageTransparency(document,page,signal) {
         if (fill && graphics.fill<1) reasons.add('nonstroke-alpha');
         if (stroke && graphics.stroke<1) reasons.add('stroke-alpha');
     }
-    function image(row) {
+    function image(row,pool,reference) {
+        if (inspectImage) {
+            const space=names(entry(row,'ColorSpace')??entry(row,'CS'));
+            const device=({G:'DeviceGray',RGB:'DeviceRGB',CMYK:'DeviceCMYK'})[space]??space;
+            if (['DeviceGray','DeviceRGB','DeviceCMYK'].includes(device)) {
+                const replacement=resources(pool,'ColorSpace',device.replace('Device','Default'));
+                const family=Array.isArray(replacement)?names(replacement[0]):undefined;
+                const managed=family==='ICCBased'?isPdfStream(resolvePdfValue(objects,replacement[1])):
+                    (family==='CalGray' && device==='DeviceGray' || family==='CalRGB' && device==='DeviceRGB')
+                    && Boolean(dict(replacement[1]));
+                inspectImage(device,managed,reference);
+            }
+        }
         if (isPdfStream(entry(row,'SMask')) || entry(row,'SMaskInData')>0) reasons.add('image-soft-mask');
     }
     function stream(value,pool,graphics,depth,type='form') {
@@ -57,7 +68,7 @@ export function inspectPdfPageTransparency(document,page,signal) {
         try {
             if (!cache.has(item)) cache.set(item,parsePdfContentStreamAst(decodePdfStream(item,document.objects)).nodes);
             const state=type==='page' ? graphics : {state:{...graphics.state},saves:[]};
-            visit(cache.get(item),available,state,depth);
+            visit(cache.get(item),available,state,depth,item);
         } catch (error) {
             signal?.throwIfAborted();
             unresolved=true;
@@ -74,14 +85,19 @@ export function inspectPdfPageTransparency(document,page,signal) {
             }
         }
     }
-    function visit(nodes,pool,graphic,depth) {
-        for (const node of nodes) {
+    function visit(nodes,pool,graphic,depth,streamSource) {
+        for (const [index,node] of nodes.entries()) {
             if (--operationBudget<0) { unresolved=true; return; }
             if ((operationBudget&1023)===0) signal?.throwIfAborted();
             const {operator,operands}=node;
             const state=graphic.state;
             const first=operands[0];
             const name=names(operands.at(-1));
+            if (inspectPaint && ['CS','cs','G','g','RG','rg','K','k'].includes(operator)) {
+                const key=operator.toLowerCase();
+                const space=key==='cs' ? first : {kind:'name',value:({g:'DeviceGray',rg:'DeviceRGB',k:'DeviceCMYK'})[key]};
+                state[key===operator?'fillSpace':'strokeSpace']={space,pool};
+            }
             switch (operator) {
                 case 'q': graphic.saves.push({...state}); continue;
                 case 'Q': graphic.state=graphic.saves.pop() ?? {...neutralGraphics}; continue;
@@ -113,13 +129,34 @@ export function inspectPdfPageTransparency(document,page,signal) {
             }
             if (!fill && !stroke) continue;
             draw(state,fill,stroke);
+            if (inspectPaint) {
+                const observe=(kind,space,origin=pool,object)=>inspectPaint({node,index,stream:streamSource,kind,space,pool:origin,object});
+                const paint=(kind,selection)=>observe(kind,selection?.space ?? {kind:'name',value:'DeviceGray'},selection?.pool);
+                if (operator==='Do' || operator==='BI') {
+                    const object=operator==='BI' ? node.inlineImage : resources(pool,'XObject',name);
+                    const row=object?.dict;
+                    if (row && (operator==='BI' || names(entry(row,'Subtype'))==='Image')) {
+                        if (entry(row,'ImageMask') || entry(row,'IM')) paint('mask',state.fillSpace);
+                        else observe('image',row.entries.ColorSpace ?? row.entries.CS,pool,object);
+                    } else if (row?.entries.Ref!==undefined) observe('reference',undefined,pool,object);
+                } else if (operator==='sh') {
+                    const shading=resources(pool,'Shading',name);
+                    observe('shading',(shading?.dict ?? shading)?.entries?.ColorSpace,pool,shading);
+                } else {
+                    if (fill && !state.nonstrokePattern) paint('fill',state.fillSpace);
+                    if (stroke && !state.strokePattern) paint('stroke',state.strokeSpace);
+                }
+            }
             if (operator==='Do') {
                 const object=resources(pool,'XObject',name);
                 if (!isPdfStream(object)) { unresolved=true; continue; }
                 const subtype=names(entry(object.dict,'Subtype'));
-                if (subtype==='Image') image(object.dict);
+                if (subtype==='Image') {
+                    const raw=dict(entry(pool,'XObject'))?.entries[name];
+                    image(object.dict,pool,raw?.kind==='ref'?raw.objectNumber+':'+raw.generationNumber:name);
+                }
                 else if (subtype==='Form') stream(object,pool,graphic,depth+1);
-            } else if (operator==='BI') image(node.inlineImage?.dict);
+            } else if (operator==='BI') image(node.inlineImage?.dict,pool,'BI');
             else if (operator!=='sh') {
                 if (fill && state.nonstrokePattern) pattern(state.nonstrokePattern,pool,graphic,depth+1);
                 if (stroke && state.strokePattern) pattern(state.strokePattern,pool,graphic,depth+1);
@@ -139,9 +176,10 @@ export function inspectPdfPageTransparency(document,page,signal) {
     const annots=entry(page.dict,'Annots');
     for (const value of Array.isArray(annots) ? annots : []) {
         const annotation=dict(value);
+        if (inspectPaint && (!(entry(annotation,'F')&4) || entry(annotation,'F')&3)) continue;
         if (nonNormal(entry(annotation,'BM'))) reasons.add('annotation-blend-mode');
         const appearance=dict(entry(annotation,'AP'));
-        for (const key of ['N','R','D']) if (appearance?.entries[key]!==undefined) annotationAppearance(entry(appearance,key));
+        for (const key of inspectPaint ? ['N'] : ['N','R','D']) if (appearance?.entries[key]!==undefined) annotationAppearance(entry(appearance,key));
     }
-    return {page:page.pageNumber,containsTransparency:reasons.size ? true : unresolved ? null : false,reasons:[...reasons]};
+    return {page:page.pageNumber,...(inspectPaint && {unresolved}),containsTransparency:reasons.size ? true : unresolved ? null : false,reasons:[...reasons]};
 }

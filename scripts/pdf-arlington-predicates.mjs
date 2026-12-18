@@ -6,7 +6,7 @@ const binaryOperators = new Map([
   ['||', 1], ['&&', 2], ['==', 3], ['!=', 3], ['<', 3], ['<=', 3], ['>', 3], ['>=', 3],
   ['+', 4], ['-', 4], ['*', 5], ['/', 5], ['mod', 5],
 ]);
-const tokenPattern = /\s+|fn:[A-Za-z][A-Za-z0-9_]*|&&|\|\||==|!=|<=|>=|'[^']*'|@\*|@?[A-Za-z0-9_.]+(?:[-:][A-Za-z0-9_.]+)*(?:::(?:@?[A-Za-z0-9_.]+(?:[-:][A-Za-z0-9_.]+)*|\*))*|[<>+*/(),\[\]-]/gyu;
+const tokenPattern = /\s+|fn:[A-Za-z][A-Za-z0-9_]*|&&|\|\||==|!=|<=|>=|'[^']*'|\*::@?[A-Za-z0-9_.]+|@\*|@\d+\*(?=\s*(?:[!<>=,)]|$))|@?[A-Za-z0-9_.]+(?:[-:][A-Za-z0-9_.]+)*(?:::(?:@?[A-Za-z0-9_.]+(?:[-:][A-Za-z0-9_.]+)*|\*))*|[<>+*/(),\[\]-]/gyu;
 const nameToken = /^(?:@?[A-Za-z0-9_.:-]+)(?:::(?:@?[A-Za-z0-9_.:-]+|\*))*$/u;
 const processColorants = new Set(['Cyan','Magenta','Yellow','Black']);
 const standardHalftoneColorants = new Set([...processColorants,'Gray','Red','Green','Blue']);
@@ -55,7 +55,7 @@ function parse(source) {
         node = { literal: Number(head), token: head };
       } else if (['TRUE','FALSE','true','false','null'].includes(head)) {
         node = { literal: head === 'null' ? null : head.toLowerCase() === 'true', spelling:head };
-      } else if (head === '*' || head === '@*' || nameToken.test(head)) {
+      } else if (head === '*' || head === '@*' || head.startsWith('*::') || /^@\d+\*$/u.test(head) || nameToken.test(head)) {
         node = { name: head };
       } else {
         throw new Error('Unexpected Arlington token');
@@ -152,6 +152,13 @@ function defaultsFor(frame, key, context) {
 function lookup(path, context, useDefault = true) {
   if (typeof path !== 'string') return unknown;
   if (path==='@*' && context.wildcardEntry) return context.value;
+  if (context.repeatKey && path==='@'+context.repeatKey) return context.value;
+  if (context.wildcardEntry && path.startsWith('*::')) {
+    const entries=entriesOf(context.value);
+    if (!entries) return unknown;
+    return lookup(path.slice(3),{...context,frame:{entries,value:context.value,parent:context.frame},
+      wildcardEntry:false,repeatKey:undefined},useDefault);
+  }
   let { frame } = context;
   let entries = frame?.entries;
   const parts = path.split('::');
@@ -419,6 +426,8 @@ function evaluate(node, context) {
   if (context.mode === 'since' && node.token !== undefined) return versionCondition('SinceVersion',context.version,node.literal);
   return node.literal;
 }
+
+export { parse as parseArlingtonCondition };
 
 export function evaluateArlington(source, context) {
   const result = evaluate(parse(source),{defaultsDepth:0,...context});

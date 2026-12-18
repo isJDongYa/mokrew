@@ -9,7 +9,7 @@ const fixture='pdf-82-mixed-page-powerpoint-conversion.pdf';
 const converted=fixture.replace(/\.pdf$/u,'.pptx');
 export const pdfPptxConversionFixtures=[fixture];
 
-export async function checkPdfPptxConversionDesktop(context) {
+export async function checkPdfPptxConversionDesktop(context,openTools) {
   const {openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,waitForForm,
   shot,toggleMax,resize,passed,savedChecklistSamples,workspace}=context;
   const original=readFileSync(join(project,fixture));
@@ -33,8 +33,11 @@ export async function checkPdfPptxConversionDesktop(context) {
   await openOffice(fixture,nativePdf);
   await until(()=>evaluate(`Boolean(${ui(nativePdf)}?.width)`),'mount the real PDF page canvas');
   await hit('switch the PDF to native editing','button.document-mode[aria-label="编辑"]');
-  await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
-  await hit('open editable-slide conversion settings',ribbon+'button[aria-label="预览转 PowerPoint"]');
+  if(openTools)await openTools('预览转 PowerPoint');
+  else {
+    await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
+    await hit('open editable-slide conversion settings',ribbon+'button[aria-label="预览转 PowerPoint"]');
+  }
   await valueOf('.form-popover input[aria-label="转换页码范围"]','1-2');
   await hit('preview two converted PDF pages','.form-popover button[type=submit]');
   await waitForForm();

@@ -2,10 +2,13 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/color/pdfCieColorspaces.mjs
 import { pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromResolved, } from '../syntax/pdfValueAccessors.js';
 import { isPdfName } from '../syntax/pdfValues.js';
+import { pdfColorComponentCount } from './pdfColorComponents.js';
 import { transformPdfIccColor } from './pdfIccRuntime.js';
 const decodedProfiles = new WeakMap();
 function dictValue(context, dict, key) {
-    return dict ? context.resolveValue(dict.entries[key]) : undefined;
+    const value=dict ? context.resolveValue(dict.entries[key]) : undefined;
+    // A direct tuple may contain individually indirect components.
+    return Array.isArray(value) && value.length<=32 ? value.map(n=>context.resolveValue(n)) : value;
 }
 function numberTuple3(value, fallback) {
     const numbers = numberArray(value);
@@ -69,14 +72,24 @@ export function resolvePdfCieImageColorSpace(context, resolved, resolveAlternate
     }
     const profile = streamFromResolved(context.resolveValue(resolved[1]));
     const ref=resolved[1]?.kind==='ref'?resolved[1]:undefined;
-    const warn=(reason,alternate)=>context.environmentBonds?.pdfColorFallback?.({ref,reason,alternate:alternate?.kind});
-    const parsedComponents = numericValue(profile?.dict.entries.N);
+    const parsedComponents = numericValue(dictValue(context,profile?.dict,'N'));
+    let rejectedAlternate;
+    const warn=(reason,alternate)=>context.environmentBonds?.pdfColorFallback?.({
+        ref,reason,alternate:alternate?.kind,intent:context.renderingIntent,rejectedAlternate,
+    });
     if (![1, 3, 4].includes(parsedComponents)) {
         const alternate=profile?.dict.entries.Alternate && resolveAlternate(profile.dict.entries.Alternate);
         warn(profile?'invalid-components':'missing-profile',alternate);
         return alternate??null;
     }
-    const alternate = resolveAlternate(profile?.dict.entries.Alternate) ?? defaultIccAlternate(parsedComponents);
+    // The image samples still have N channels when its profile is unusable.
+    // A mismatched fallback would reinterpret the same bytes with the wrong stride.
+    let alternate = resolveAlternate(profile?.dict.entries.Alternate);
+    if (alternate && pdfColorComponentCount(alternate)!==parsedComponents) {
+        rejectedAlternate=alternate.kind;
+        alternate=undefined;
+    }
+    alternate ??= defaultIccAlternate(parsedComponents);
     let profileData=decodedProfiles.get(profile);
     if (profileData === undefined) {
         try {
@@ -110,6 +123,7 @@ export function resolvePdfCieImageColorSpace(context, resolved, resolveAlternate
         ? {
             kind: 'ICCBased',
             components: parsedComponents,
+            ...(reason ? {fallbackReason:reason} : {}),
             range: iccRange(profile?.dict.entries.Range, parsedComponents),
             alternate,
             ...(profileInfo ? { profile: profileInfo } : {}),

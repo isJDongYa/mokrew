@@ -42,6 +42,11 @@ export function createPdfSecurityContext(objects, trailer, options = {}): PdfSec
     const fileIdBuffers = parsePdfFileIdBuffers(trailer.entries.ID);
     const encryptDict = pdfSecurityResolvedDict(objects, encryptValue);
     if (!encryptDict) {
+        // Do not hand an unresolved security envelope to the plain stream decoder.
+        if (encryptValue!=null) {
+            const detail={code:'pdf-container.type',field:'Encrypt',objectRef:'trailer'};
+            throw Object.assign(new Error('Invalid PDF encryption dictionary'),{code:detail.code,detail});
+        }
         return {
             snapshot: {
                 encrypted: false,

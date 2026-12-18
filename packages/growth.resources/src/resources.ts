@@ -7,14 +7,14 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { readTextPage, TextFileReader, utf8Prefix } from '@mokrew/contracts/file-text';
 import type { Store } from '@mokrew/storage';
 import type { Resource, State } from '@mokrew/contracts/schema';
-import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
+import type { PdfDetailCheck, PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { inside } from '@mokrew/contracts/tool';
 import { inlineToolResultBytes, optionalString, string, toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
 
 import { documentFormat } from '@mokrew/contracts/file-format';
 import { mimeOf } from '@mokrew/contracts/mime';
 
-export interface ResourceScope { workspaceId?: string; sessionId?: string; pdfLifetime?:AbortSignal }
+export interface ResourceScope { workspaceId?: string; sessionId?: string; pdfLifetime?:AbortSignal; pdfDetail?:PdfDetailCheck }
 export interface CapturedText { text: string; bytes: number; resource?: Resource }
 export interface TextCapture {
   write(chunk: Buffer): void;
@@ -25,7 +25,7 @@ const capturedTextMime = 'text/plain; charset=utf-8';
 
 export class Resources {
   private readonly textFiles: TextFileReader;
-  private readonly pdfImages=new Map<string,{asset:Resource;bytes:Buffer;clear:()=>void}>();
+  private readonly pdfImages=new Map<string,{asset:Resource;bytes:Buffer;clear:()=>void;detail?:PdfDetailCheck}>();
   private pdfBytes=0;
   constructor(readonly store: Store, private readonly files: FileEnvironment,
     private readonly workspaces: Pick<Workspaces, 'workspace' | 'matchesRestored'>,
@@ -76,11 +76,11 @@ export class Resources {
     const media = typeof options === 'object' && !('pptxImage' in options) ? options : undefined;
     const id = randomUUID();
     if (documentFormat(name,bytes)==='pdf') mime='application/pdf';
-    const lifetime=scope.pdfLifetime;
+    const lifetime=scope.pdfLifetime ?? (scope.pdfDetail ? AbortSignal.timeout(30*60_000) : undefined);
     if(lifetime) {
       lifetime.throwIfAborted();
       const budget=64*1024*1024;
-      if(bytes.byteLength>budget) throw new Error('受保护 PDF 的图像超出临时资源上限。');
+      if(bytes.byteLength>budget) throw new Error('PDF 内容超出临时资源上限。');
       while(this.pdfImages.size>=32 || this.pdfBytes+bytes.byteLength>budget) this.pdfImages.values().next().value!.clear();
       const {workspaceId,sessionId}=scope;
       const asset:Resource={id,name:basename(name),mime,file:'memory-'+id,workspaceId,sessionId};
@@ -91,7 +91,7 @@ export class Resources {
         buffer.fill(0);
         lifetime.removeEventListener('abort',clear);
       };
-      this.pdfImages.set(id,{asset,bytes:buffer,clear});
+      this.pdfImages.set(id,{asset,bytes:buffer,clear,detail:scope.pdfDetail});
       this.pdfBytes+=buffer.length;
       lifetime.addEventListener('abort',clear,{once:true});
       return asset;
@@ -182,7 +182,7 @@ export class Resources {
     for (const asset of state.resources) asset.sourcePath = project(asset.sourcePath);
     (state.fileMoves ??= []).push({ revision: state.revision + 1, from, to });
   }
-  get(id: string, scope?: ResourceScope): Resource {
+  get(id: string, scope?: ResourceScope, context?: ToolContext): Resource {
     const transient=this.pdfImages.get(id);
     const asset = transient?.asset ?? this.store.read().resources.find(item => item.id === id);
     if (!asset) throw new Error('找不到资源 ' + id);
@@ -192,16 +192,29 @@ export class Resources {
     if ((otherWorkspace || otherSession) && (transient || !(scope?.sessionId && this.explicitlyShared(id, scope.sessionId)))) {
       throw new Error('资源不在此会话的访问范围');
     }
+    transient?.detail?.(context);
     return asset;
   }
   prepareRead(args: Record<string, unknown>, context: ToolContext): PreparedTool {
     const id = string(args.resource, '资源 ID');
     const scope = { workspaceId: context.session.workspaceId, sessionId: context.session.id };
-    const source=this.get(id, scope);
+    const source=this.get(id, scope, context);
     if(source.mime==='application/pdf' || documentFormat(source.name)==='pdf') {
       throw new Error('请通过 document_open 和 document_read 读取 PDF 附件。');
     }
-    if(this.pdfImages.has(id)) throw new Error('临时 PDF 图像没有可读取的本地路径。');
+    const transient=this.pdfImages.get(id);
+    if(transient?.detail) return {
+      canRetry:true,
+      execute:async()=>{
+        context.signal.throwIfAborted();
+        this.get(id,scope,context);
+        const result=await readTextPage(transient.bytes,transient.bytes.length,id,args,context.signal);
+        context.signal.throwIfAborted();
+        this.get(id,scope,context);
+        return {ok:true,...result,resources:[id]};
+      },
+    };
+    if(transient) throw new Error('临时 PDF 图像没有可读取的本地路径。');
     return {
       canRetry: true,
       execute: async () => {

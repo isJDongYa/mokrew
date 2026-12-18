@@ -266,11 +266,14 @@ export function validatePdfContentStreamAst(ast) {
         if (!issue) return [];
         const message = issue === 'operand-count' ? 'Incorrect PDF operand count'
             : issue === 'operand-type' ? 'Incorrect PDF operand type'
+                : issue === 'operand-range' ? 'PDF operand out of range'
                 : issue === 'inline-image-filter' ? 'BrotliDecode cannot be used for an inline image' : 'Unsupported PDF content stream operator';
         return [{
             code: `pdf-content.${issue}`,
             severity: 'error',
-            clause: issue === 'unsupported-operator' ? '7.8.2' : issue === 'inline-image-filter' ? '8.9.7' : '8.2',
+            clause: issue === 'unsupported-operator' ? '7.8.2' : issue === 'inline-image-filter' ? '8.9.7'
+                : issue === 'operand-range' ? node.operator==='Tr' ? '9.3.6' : node.operator==='i' ? '10.7.2' : '8.4.3'
+                : '8.2',
             operator: node.operator,
             message: `${message}: ${node.operator}`,
             sourceSpan: node.sourceSpan,

@@ -1,4 +1,14 @@
 // @ts-nocheck
+import { checkPdfBatesChanges } from './pdfPaginationArtifact.js';
+import { checkPdfPrintResources, type PdfPrintResource } from './pdfPrintResourceFields.js';
+import { checkPdfImageFields } from '../image/pdfImageFields.js';
+import { checkPdfFontFields } from '../font/pdfFontFields.js';
+import { checkPdfFormConstraints } from './pdfFormConstraints.js';
+import { checkPdfPageFields } from './pdfPageFields.js';
+import { inspectPdfContainerFields } from './pdfContainerFields.js';
+import { checkPdfFieldPublication, restrictedPdfFields } from './pdfRestrictedFields.js';
+import { catalogFieldDiagnostics, validatePdfAstFields, type PdfFieldRule } from './pdfAstFields.js';
+import { maxPdfObjectNumber } from '../editing/pdfSessionMutationValues.js';
 import { countPdfSignatures } from '../editing/pdfSignatureEditingPolicy.js';
 import { PdfParseBudget } from './pdfParseBudget.js';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +17,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { applyPdfMutationToDocumentModel, createAuthoredPdfModel, parsePdfDocumentModel } from './pdfDocumentModel.js';
 import { capturePdfContentHistory, createPdfPageContentSequence, readEditedPdfContentStreams, readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
-import { extractPdfSyntax } from './pdfDocumentHeader.js';
+import { effectivePdfVersion, extractPdfSyntax } from './pdfDocumentHeader.js';
 import { isPdfRef, isPdfStream, markPdfStreamDataFrozen, objectKey } from '../syntax/pdfValues.js';
 import { recoverPdfPageTree } from './pdfPageTree.js';
 
@@ -20,16 +30,31 @@ const touchedObjects = new WeakMap();
 
 export function createAuthoredPdfAst(objects, root, info?: { kind:string; objectNumber:number; generationNumber:number }) {
   const model = createAuthoredPdfModel(objects, root, info);
+  checkPdfFieldPublication(model);
   return createPdfDocumentAst(model, { documentId: 'pdf:new:' + randomUUID(), repairPageTree: false });
 }
 
 export function parsePdfDocumentAst(input, options: { documentId?: string; repairPageTree?: boolean; strictPageTree?: boolean; [key: string]: unknown } = {}) {
-  const { documentId, repairPageTree, strictPageTree, ...parserOptions } = options;
+  const { documentId, repairPageTree, strictPageTree, fieldRules, strictFields, strictLinearization, strictContainers, strictPageFields, strictFormFields, fontChecks, imageChecks, printChecks, ...parserOptions } = options;
   const parseBudget = new PdfParseBudget(input.byteLength ?? input.length, options);
   const model = parsePdfDocumentModel(Buffer.from(input), { ...parserOptions, parseBudget });
   parseBudget.check('page-tree','Root');
   if (strictPageTree) model.pageTree = recoverPdfPageTree(model.objects, model.catalog, true);
-  const ast = createPdfDocumentAst(model, { documentId, repairPageTree });
+  const ast = createPdfDocumentAst(model, { documentId, repairPageTree, fieldRules, strictPageFields, strictFormFields, fontChecks, imageChecks, printChecks });
+  if (strictContainers && ast.source.containerIssues?.length) {
+    const detail=ast.source.containerIssues[0];
+    throw Object.assign(new Error('Invalid PDF container '+JSON.stringify(detail)),{code:detail.code,detail});
+  }
+  if (strictLinearization && ast.source.linearization?.issues?.length) {
+    const detail=ast.source.linearization.issues[0];
+    throw Object.assign(new Error(detail.message),{code:'pdf-linearization.invalid',detail});
+  }
+  if (strictFields) {
+    const diagnostic=ast.diagnostics.find(d=>d.code.startsWith('pdf-field.'));
+    if (diagnostic) throw Object.assign(new Error('Invalid PDF field '+JSON.stringify(diagnostic.detail)), {
+      code:diagnostic.code, detail:diagnostic.detail,
+    });
+  }
   parseBudget.check('ast','Root');
   return ast;
 }
@@ -51,20 +76,34 @@ function pageTreeRepairObjects(model) {
   });
 }
 
-export function createPdfDocumentAst(model, { documentId, repairPageTree = true }: {documentId?: string; repairPageTree?: boolean} = {}) {
+export function createPdfDocumentAst(model, { documentId, repairPageTree = true, fieldRules, strictPageFields = false, strictFormFields = false, fontChecks, imageChecks, printChecks }: {
+  documentId?: string; repairPageTree?: boolean; strictPageFields?: boolean; strictFormFields?: boolean; fontChecks?: readonly unknown[]; imageChecks?: readonly unknown[]; printChecks?: readonly PdfPrintResource[]; fieldRules?: readonly PdfFieldRule[];
+} = {}) {
   const pageTreeRepairs = model.getPageTree().repairs;
   const repairObjects = pageTreeRepairs.length ? pageTreeRepairObjects(model) : pageTreeRepairs;
   const editable = repairPageTree && pageTreeRepairs.length
     ? applyPdfMutationToDocumentModel(model, { objects: repairObjects }) : model;
   if (editable !== model) editable.sourcePageTreeRepairs = pageTreeRepairs.map(repair => repair.diagnostic);
+  if (strictPageFields) checkPdfPageFields(editable);
+  if (strictFormFields) checkPdfFormConstraints(editable);
+  if (fontChecks?.length) checkPdfFontFields(editable,fontChecks);
+  if (imageChecks?.length) checkPdfImageFields(editable,imageChecks);
+  if (printChecks?.length) checkPdfPrintResources(editable,printChecks);
   const sourceDigest = sha256Hex(model.originalBytes);
   const ast = freezeAst({
     kind: PDF_DOCUMENT_AST_KIND,
+    ...(strictFormFields ? {strictFormFields:true} : {}),
+    ...(strictPageFields ? {strictPageFields:true} : {}),
+    ...(printChecks?.length ? {printChecks:freezePdfStructure(structuredClone(printChecks))} : {}),
+    ...(imageChecks?.length ? {imageChecks:freezePdfStructure(structuredClone(imageChecks))} : {}),
+    ...(fontChecks?.length ? {fontChecks:freezePdfStructure(structuredClone(fontChecks))} : {}),
+    ...(fieldRules?.length ? {fieldRules:freezePdfStructure(structuredClone(fieldRules))} : {}),
     documentId: documentId ?? `pdf:${sourceDigest}`,
     revision: 0,
     model: editable,
     baseModel: model,
-    source: Object.freeze({ format: 'pdf', digest: sourceDigest, ...extractPdfSyntax(model) }),
+    source: Object.freeze({ format: 'pdf', digest: sourceDigest, ...extractPdfSyntax(model),
+      containerIssues:freezePdfStructure(inspectPdfContainerFields(model)) }),
     objectNodes: createObjectNodes(editable),
     pageTreeRepairs,
     ...(repairObjects.length ? {repairObjects:freezePdfStructure(repairObjects)} : {}),
@@ -102,18 +141,92 @@ function missingPageResources(ast, replacements) {
     maintenance:'supply-inherited-empty-resources'};
 }
 
-export function applyPdfDocumentAstMutation(ast, mutation) {
+// Publication must keep a catalogue with piece information bound to dated
+// metadata. Repair an absent date on the first real edit of a legacy input.
+// Never change an untouched file or silently override an explicit deletion.
+function prepareTrailerMetadata(ast,objects,trailer) {
+  const {model}=ast;
+  const target=ref=>objects.find(item=>refKey(item.ref)===refKey(ref));
+  const resolve=value=>isPdfRef(value)?(target(value)??model.objects.get(refKey(value)))?.value:value;
+  const fail=(field,reason)=>{
+    throw Object.assign(new Error('Invalid PDF trailer /'+field+' ('+reason+')'),
+      {code:'pdf-container.'+reason,field});
+  };
+  const root=Object.hasOwn(trailer,'Root') ? trailer.Root : model.trailer.entries.Root;
+  const catalog=resolve(root);
+  if (Object.hasOwn(trailer,'Root') || isPdfRef(root) && target(root)) {
+    if (!isPdfRef(root)) fail('Root','indirect');
+    if (catalog?.kind!=='dict' || resolve(catalog.entries.Type)?.value!=='Catalog') fail('Root','catalog');
+  }
+  const explicit=Object.hasOwn(trailer,'Info');
+  const reference=explicit?trailer.Info:model.trailer.entries.Info;
+  const value=resolve(reference);
+  const version=Number(effectivePdfVersion(model));
+  if (explicit || isPdfRef(reference) && target(reference)) {
+    if (reference!=null && version<2 && !isPdfRef(reference)) fail('Info','indirect');
+    if (reference!=null && value?.kind!=='dict') fail('Info','type');
+  }
+  if (catalog?.entries?.PieceInfo==null || version<1.4 || value?.entries?.ModDate!=null) return;
+  const previous=model.resolve(model.trailer.entries.Info);
+  if (previous?.entries?.ModDate!=null || explicit && reference==null) fail('Info','missing-modification-date');
+  if (model.security.encrypted || countPdfSignatures(model)>0) return;
+  if (reference!=null && value?.kind!=='dict') fail('Info','type');
+  let ref=reference;
+  if (!isPdfRef(ref)) {
+    let largest=maxPdfObjectNumber(model);
+    for (const item of objects) largest=Math.max(largest,item.ref.objectNumber);
+    ref={kind:'ref',objectNumber:largest+1,generationNumber:0};
+    trailer.Info=ref;
+  }
+  const ModDate='D:'+new Date().toISOString().slice(0,19).replace(/\D/g,'')+'Z';
+  const change={ref,value:{kind:'dict',entries:{...value?.entries,ModDate}},maintenance:'supply-piece-date'};
+  const i=objects.findIndex(item=>refKey(item.ref)===refKey(ref));
+  if (i<0) objects.push(change);
+  else objects[i]=change;
+}
+
+export function applyPdfDocumentAstMutation(ast, mutation, constraints?: readonly PdfFieldRule[]) {
   assertPdfDocumentAst(ast);
+  const fieldRules=constraints?.length && ast.fieldRules ? [...ast.fieldRules,...constraints] : constraints?.length ? constraints : ast.fieldRules;
   const replacements = new Map((mutation.objects ?? []).map(object => [refKey(object.ref), object]));
   const objects = [...replacements.values()].filter(object => !isDeepStrictEqual(ast.model.objects.get(refKey(object.ref))?.value, object.value));
   const contentStreams = (mutation.contentStreams ?? []).filter(change => readPdfAstContentStream(ast, change.ref) !== change.ast);
   const changedTrailerEntries = Object.fromEntries(Object.entries(mutation.trailerEntries ?? {})
     .filter(([key, value]) => !isDeepStrictEqual(ast.model.trailer.entries[key], value)));
-  if (objects.length === 0 && contentStreams.length === 0 && Object.keys(changedTrailerEntries).length === 0) return ast;
+  if (objects.length === 0 && contentStreams.length === 0 && Object.keys(changedTrailerEntries).length === 0) {
+    if (fieldRules?.length) validatePdfAstFields(ast,fieldRules,true);
+    return ast;
+  }
+  // A body edit targets the member object. The compiler owns offsets,
+  // container indices and security envelopes for the entire revision.
+  const encryptionRef=ast.model.trailer.entries.Encrypt;
+  if (isPdfRef(encryptionRef) && replacements.has(refKey(encryptionRef)) && objects.some(item=>refKey(item.ref)===refKey(encryptionRef))) {
+    throw Object.assign(new Error('保护字典只能由文档保护操作生成。'),
+      {code:'pdf-container.managed',objectRef:refKey(encryptionRef),field:'Encrypt'});
+  }
+  for (const {ref,value} of objects) {
+    const key=refKey(ref);
+    for (const stream of [ast.objectNodes.get(key)?.value,value]) if (isPdfStream(stream) &&
+        ['ObjStm','XRef'].includes(ast.model.resolve(stream.dict.entries.Type)?.value))
+      throw Object.assign(new Error('不能直接编辑 PDF 物理容器 '+key),{code:'pdf-container.managed',objectRef:key});
+  }
+  for (const key of ['Size','Prev','XRefStm','Encrypt','ID','AuthCode','AdditionalStreams','DocChecksum']) {
+    if (Object.hasOwn(changedTrailerEntries,key))
+      throw Object.assign(new Error('不能直接编辑 PDF 文件尾 /'+key),{code:'pdf-container.managed',field:key});
+  }
+  const physical=ast.source.linearization?.parameterRef;
+  if (physical && objects.some(item=>refKey(item.ref)===physical.replace(':',' '))) {
+    throw Object.assign(new Error('线性化参数由编译器处理，不能在对象修订中重写。'),
+      {code:'pdf-linearization.managed',objectRef:physical});
+  }
+  prepareTrailerMetadata(ast,objects,changedTrailerEntries);
   const resources=missingPageResources(ast,replacements);
   if (resources) objects.push(resources);
   const model = applyPdfMutationToDocumentModel(ast.model, { objects, contentStreams, trailerEntries: changedTrailerEntries },
     {shareFrozenIndex:true});
+  for(const change of contentStreams) {
+    checkPdfBatesChanges(model,change.ast.nodes,()=>readPdfAstContentStream(ast,change.ref).nodes);
+  }
   const pendingObjects = new Map(ast.pendingObjects);
   const objectNodes = new Map(ast.objectNodes);
   const repairs = ast.revision === 0 ? ast.repairObjects ?? [] : [];
@@ -127,6 +240,25 @@ export function applyPdfDocumentAstMutation(ast, mutation) {
     const key = refKey(ref);
     const object = model.objects.get(key);
     objectNodes.set(key, pdfObjectNode(model, key, ref, object.value, ast.baseModel.objects.has(key) ? 'modified' : 'created'));
+  }
+  // Check the complete draft, including referenced values, before allocating
+  // a revision or publishing it to undo history.
+  if (fieldRules?.length) validatePdfAstFields({model,objectNodes},fieldRules,true,ast);
+  if (ast.strictPageFields) checkPdfPageFields(model);
+  if (ast.strictFormFields) checkPdfFormConstraints(model);
+  if (ast.fontChecks) checkPdfFontFields(model,ast.fontChecks);
+  if (ast.imageChecks) checkPdfImageFields(model,ast.imageChecks);
+  if (ast.printChecks) checkPdfPrintResources(model,ast.printChecks);
+  if (objects.length || Object.keys(changedTrailerEntries).length) {
+    checkPdfFieldPublication(model,ast.model);
+    const issues=catalogFieldDiagnostics({model,objectNodes});
+    for (const detail of issues) {
+      // Legacy sources can still be opened and repaired. Publishing a
+      // revision must not introduce invalid dates or versioned text.
+      if (detail.code!=='pdf-field.version' && detail.code!=='pdf-field.date') continue;
+      if (!ast.diagnostics.some(d=>d.code===detail.code && isDeepStrictEqual(d.detail,detail)))
+        throw Object.assign(new Error('Invalid PDF field '+JSON.stringify(detail)),{code:detail.code,detail});
+    }
   }
   const lineage = lineages.get(ast);
   const keys = new Set(touchedObjects.get(ast));
@@ -288,11 +420,26 @@ function unresolvedDiagnostics(model) {
 
 function syntaxDiagnostics(source) {
   return [
+    ...(source.containerIssues ?? []).map(detail=>Object.freeze({severity:'warning',code:detail.code,detail})),
+    ...(source.dictionaryConflicts ?? []).map(detail=>Object.freeze({severity:'error',code:'pdf-dictionary.duplicate-key',detail})),
     ...(source.crossReferenceRepairs ?? []).map(detail=>Object.freeze({severity:'warning',code:'pdf-xref.recovered',detail})),
     ...(source.pageTreeRepairs ?? []).map(detail=>Object.freeze({severity:'warning',code:'pdf-pages.recovered',detail})),
     ...(source.ending?.incompleteAt!==undefined ? [Object.freeze({severity:'error',code:'pdf-xref.incomplete-revision',
       offset:source.ending.incompleteAt,message:'最后一个完整修订后仍有未确认的数据，只允许检查已解析的修订。'})] : []),
   ];
+}
+
+function fieldDiagnostics(ast) {
+  const issues=catalogFieldDiagnostics(ast);
+  for (const observation of restrictedPdfFields(ast.model).values()) issues.push(observation.detail);
+  if (ast.fieldRules) issues.push(...validatePdfAstFields(ast,ast.fieldRules));
+  const seen=new Set();
+  return issues.flatMap(detail=>{
+    const id=JSON.stringify(detail);
+    if (seen.has(id)) return [];
+    seen.add(id);
+    return [Object.freeze({code:detail.code,severity:'warning',detail:freezePdfStructure(detail)})];
+  });
 }
 
 function freezeAst(value, sharedPages = undefined) {
@@ -309,7 +456,7 @@ function freezeAst(value, sharedPages = undefined) {
     objectNodes: readonlyMap(value.objectNodes),
     pendingObjects: readonlyMap(value.pendingObjects),
     contentStreams: readonlyMap(readEditedPdfContentStreams(value.model)),
-    diagnostics: Object.freeze([...syntaxDiagnostics(value.source),...unresolvedDiagnostics(value.model)]),
+    diagnostics: Object.freeze([...syntaxDiagnostics(value.source),...unresolvedDiagnostics(value.model),...fieldDiagnostics(value)]),
     pages: sharedPages ?? Object.freeze(value.model.getPages().map((page) => {
       const objectMeta = value.objectNodes.get(refKey(page.pageRef))?.meta;
       return Object.freeze({

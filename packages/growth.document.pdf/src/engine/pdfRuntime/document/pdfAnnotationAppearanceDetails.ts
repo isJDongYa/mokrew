@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationAppearanceDetails.mjs
+import { pdfActiveMember } from './pdfFieldUse.js';
 import { pdfNameValue, pdfNumberArray, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfRef } from '../syntax/pdfValues.js';
 import { pdfStructureRefKey, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
@@ -11,9 +12,10 @@ export function extractPdfAnnotationBorderStyle(document, value) {
     if (!borderStyle) {
         return undefined;
     }
-    const width = pdfNumericValue(borderStyle.entries.W);
-    const style = pdfNameValue(borderStyle.entries.S) ?? undefined;
-    const dashPattern = pdfNumberArray(borderStyle.entries.D) ?? undefined;
+    const raw=key=>pdfStructureResolvedValue(document,borderStyle.entries[key]);
+    const width = pdfNumericValue(raw('W'));
+    const style = pdfNameValue(raw('S')) ?? undefined;
+    const dashPattern = pdfNumberArray(pdfActiveMember('border','D',raw)) ?? undefined;
     const snapshot = {};
     if (typeof width === 'number') {
         snapshot.width = width;
@@ -31,8 +33,9 @@ export function extractPdfAnnotationBorderEffect(document, value) {
     if (!borderEffect) {
         return undefined;
     }
-    const style = pdfNameValue(borderEffect.entries.S) ?? undefined;
-    const intensity = pdfNumericValue(borderEffect.entries.I);
+    const raw=key=>pdfStructureResolvedValue(document,borderEffect.entries[key]);
+    const style = pdfNameValue(raw('S')) ?? undefined;
+    const intensity = pdfNumericValue(pdfActiveMember('effect','I',raw));
     const snapshot = {};
     if (style) {
         snapshot.style = style;

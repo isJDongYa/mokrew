@@ -2,7 +2,7 @@ import {pdfTableGrids} from './pdfTableGeometry.js';
 
 type Attributes={owner:string;values?:Record<string,unknown>};
 type Element={
-  id:string;type:string;treeParentId?:string;effectiveRole?:{role:string};classes?:string[];attributes?:Attributes[];
+  id:string;type:string;treeParentId?:string;effectiveRole?:{role:string};classes?:string[];attributes?:Attributes[];effectiveAttributes?:Attributes[];
   actualText?:string;structureId?:string;pageRef?:string;ref?:string;parentRef?:string;
   kids?:{kind:string;ref?:string}[];
 };
@@ -18,6 +18,7 @@ const unique=(values:string[])=>[...new Set(values)];
 const rowId=(r:number,c:number)=>r*128+c;
 
 function attributes(layout:Layout,element:Element) {
+  if(element.effectiveAttributes) return element.effectiveAttributes.find(attr=>attr.owner==='Table')?.values??{};
   const inherited=(element.classes??[]).flatMap(name=>layout.classMap?.find(c=>c.className===name)?.attributes??[]);
   return Object.assign({},...[...inherited,...element.attributes??[]].filter(a=>a.owner==='Table').map(a=>a.values)) as Record<string,unknown>;
 }

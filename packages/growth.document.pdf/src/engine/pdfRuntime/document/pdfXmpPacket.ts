@@ -171,9 +171,7 @@ export function writePdfXmpPacket(bytes: Uint8Array | undefined, changes: PdfXmp
       continue;
     }
     let array = elements(property, RDF, container)[0];
-    let fallback = '';
     if (!array) {
-      fallback = textContent(property);
       array = newElement('rdf', container, RDF);
       property.children = [array];
     }
@@ -182,11 +180,7 @@ export function writePdfXmpPacket(bytes: Uint8Array | undefined, changes: PdfXmp
     const item = existing ?? newElement('rdf', 'li', RDF);
     if (container === 'Alt') {
       setOoxmlAttribute(item, ooxmlName('xml', 'lang', XML), 'x-default');
-      // Update translations that were explicitly synchronized to the old default.
-      const previous = existing ? textContent(existing) : fallback;
-      if (previous) for (const alternative of items) {
-        if (alternative !== item && textContent(alternative) === previous) alternative.children = [text];
-      }
+      // Equal strings in separate locales do not imply a shared translation.
     }
     item.children = [text];
     if (!existing) array.children.unshift(item);
