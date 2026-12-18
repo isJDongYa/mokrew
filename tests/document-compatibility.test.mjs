@@ -20,12 +20,14 @@ async function fixture(t,review,policy,checkSave) {
 }
 
 test('review stages stay isolated and incomplete coverage cannot claim recipient support',async t=>{
-  const {request,engine}=await fixture(t,async(native,{stage,target,object})=>{
+  const {request,engine}=await fixture(t,async(native,{stage,target,object,viewId,origin:source})=>{
+    assert.equal(viewId,'editor');
+    assert.deepEqual(source,origin);
     assert.equal(native.ast().model,0);
     assert.equal(stage,'save');
     return {...flags,unchecked:target.version==='2'?['other-part']:[],object,privateSource:'private'};
   },()=>[{rule:'mode',basis:'document',behavior:'manual'}]);
-  const review={stage:'save',targets:[target,{...target,version:'2'}],object:'one'};
+  const review={stage:'save',targets:[target,{...target,version:'2'}],object:'one',viewId:'editor'};
   const r=await request(review);
   assert.equal(r.protocol,protocol);
   assert.deepEqual(r.results.map(item=>item.recipient),['supported','unknown']);
@@ -43,6 +45,11 @@ test('conflicting exceptions are reported, explicit settings prevail and observe
   const b={...a,evidence:'sample-b',behavior:'steps'};
   assert.throws(()=>resolveDecisions([{...a,evidence:''}]),/依据/);
   assert.deepEqual(resolveDecisions([a,b]),{decisions:[],conflicts:['fit']});
+  const base={rule:'fit',basis:'standard',behavior:'reflow'};
+  for (const list of [[base,a,b],[a,base,b],[a,b,base]]) {
+    assert.deepEqual(resolveDecisions(list),{decisions:[base],conflicts:['fit']});
+  }
+  assert.deepEqual(resolveDecisions([a,base]),{decisions:[a],conflicts:[]});
   const d={rule:'fit',basis:'document',behavior:'off'};
   for (const list of [[a,b,d],[d,a,b],[b,d,a]]) assert.deepEqual(resolveDecisions(list),{decisions:[d],conflicts:[]});
 });
