@@ -20,6 +20,7 @@ export type ReviewResult = ReviewFindings & {
   };
 export type CompatibilityAdapter = {
   readonly version: string;
+  readonly targets?: readonly Readonly<DocumentTarget>[];
   // Providers only receive their own bound session. They resolve scope,
   // effective settings, permissions and dependencies through that session's AST.
   review(native: NativeSession, request: ReviewContext): ReviewResult | Promise<ReviewResult>;
@@ -167,7 +168,9 @@ export class CompatibilitySession {
         proposal={...result.copy,changes};
       }
     }
-    const report: CompatibilityReport={protocol:compatibilityProtocol, origin, stage, object, viewId, rulesVersion, results};
+    const targets=adapter?.targets?.map(documentTarget);
+    const report: CompatibilityReport={protocol:compatibilityProtocol, origin, stage, object, viewId, rulesVersion, results,
+      ...(targets?.length && {targets})};
     if (!proposal || typeof destination!=='string') return report;
     const planId=randomUUID();
     if (this.plans.size>=16) this.plans.delete(this.plans.keys().next().value!);

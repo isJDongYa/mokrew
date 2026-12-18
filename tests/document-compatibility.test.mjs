@@ -113,3 +113,25 @@ test('ordinary local safety checks do not require a receiver or mutate an author
   await assert.rejects(engine.serialize('a',false,{saveId:'ordinary'}),/protected/);
   assert.deepEqual(await engine.serialize('a',false),new Uint8Array([0]));
 });
+
+test('receipts also identify an unchanged original, including revision zero',async t=>{
+  let revision=0;
+  const acknowledgements=[];
+  const original=new Uint8Array([9]);
+  const engine=new NativeFormat('docx',{originalIfUnchanged:true,open:async()=>({
+    apply:()=>++revision,undo:()=>false,redo:()=>false,close:()=>{},serialize:()=>new Uint8Array([1]),
+    outputReceipt(bytes){assert.equal(bytes[0],revision===0?9:1);return revision},
+    restoreCleanCursor(){},acceptSaved(value){acknowledgements.push(value)},
+  })});
+  t.after(()=>engine.release());
+  await engine.open({id:'a',name:'a.docx',bytes:original,history:[],cursor:0,cleanCursor:0});
+  const first=await engine.serialize('a',true,{saveId:'first'});
+  engine.apply('a',{});
+  await engine.serialize('a',false);
+  engine.saved('a',first.slice(),'first');
+  const second=await engine.serialize('a',false,{saveId:'second'});
+  engine.apply('a',{});
+  engine.saved('a',second.slice(),'second');
+  assert.equal(revision,2);
+  assert.deepEqual(acknowledgements,[0,1]);
+});
