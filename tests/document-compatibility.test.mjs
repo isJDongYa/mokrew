@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { NativeFormat, resolveDecisions } from '../dist/tree/node_modules/@mokrew/document/dist/native.js';
+import { NativeFormat, documentTarget, resolveDecisions } from '../dist/tree/node_modules/@mokrew/document/dist/native.js';
 import { reviewDocument, DocumentCopies } from '../dist/tree/node_modules/@mokrew/growth.documents/dist/compatibility.js';
 import { compatibilityProtocol as protocol } from '../dist/tree/node_modules/@mokrew/contracts/dist/document-engine.js';
 
@@ -41,6 +41,8 @@ test('review stages stay isolated and incomplete coverage cannot claim recipient
 });
 
 test('conflicting exceptions are reported, explicit settings prevail and observed decisions require evidence',()=>{
+  assert.throws(()=>documentTarget({...target,language:''}),TypeError);
+  assert.throws(()=>documentTarget(undefined),TypeError);
   const a={rule:'fit',basis:'observed',evidence:'sample-a',behavior:'continuous'};
   const b={...a,evidence:'sample-b',behavior:'steps'};
   assert.throws(()=>resolveDecisions([{...a,evidence:''}]),/依据/);
