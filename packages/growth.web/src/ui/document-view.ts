@@ -96,6 +96,7 @@ import { wordTableContextActions, wordTableContextMenu, wordTableMergeTarget, wo
 import { wordTableBorderPreview, type WordTablePen } from './word-table-border-panel.js';
 import { mountWordTableBorderTool, type WordTableBorderMode } from './word-table-border-tool.js';
 import { mountWordTextDrag } from './word-text-drag.js';
+import { wordDrawingGrid } from './word-drawing-grid.js';
 import { mountWordFloatingMove, wordFloatingPositionCommand } from './word-floating-move.js';
 import { wordObjectPane, type WordObjectItem } from './word-object-pane.js';
 import { wordFloatingOffset, wordFloatingPlacement } from './word/render/word-floating-layout.js';
@@ -254,7 +255,7 @@ import { renderWordChart } from './word-chart.js';
 import { placeWordDrawingConnections } from './word-shape-connections.js';
 import { bindDiagramNodes, clearDiagramNode, renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
 import { renderWordShape } from './word-shape-geometry.js';
-import { wordCanGroup, wordGroupSelection } from './word-grouping.js';
+import { wordAlignmentItems, wordCanGroup, wordGroupSelection } from './word-grouping.js';
 import { renderWordTextBox, wordTextBoxFlows, emptyWordBoxFlows } from './word-text-box.js';
 import { exportSheetPrintPdf, exportSheetSelectionImage, officeArchive, printOfficePages } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
@@ -338,7 +339,7 @@ import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
 import { renderWordWatermark } from './word-watermark.js';
 import { pictureStyleTool } from './word-picture-style.js';
-import { mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
+import { wordPictureLayers, mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
 import type { WordDrawingControls } from './word-picture.js';
 import { openWordPageNumbers, openWordPageStory, pageNumberBoundary, paperPageNumbers, wordPageStoryTarget, wordStoryTab } from './word-page-story.js';
 import type { WordPageStory, WordStorySurface } from './word-page-story.js';
@@ -4643,9 +4644,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       },storyUnavailable);
       entries.push({section,label:local(['脚注','Footnote']),run:showWordFootnote,
         disabled:storyUnavailable||!!wordStoryEdit});
-      native(['网格线','Gridlines'],host.hasAttribute('data-word-screen-grid'),()=>{
-        host.toggleAttribute('data-word-screen-grid');syncRibbon();
-      },wordWebEditing||outlineTools.enabled());
+      native(['网格线','Gridlines'],drawingGrid.visible(),drawingGrid.toggle,wordWebEditing||outlineTools.enabled());
       const markup=commands.find(item=>item.section===section&&item.label===local(['标记','Markup']));
       if(markup) entries.push({...markup,group:undefined});
       native(['全屏显示','Full screen'],window.document.fullscreenElement===host,()=>view.wordFullScreen?.());
@@ -6560,6 +6559,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       : local(['实时数据连接','Real-time data connection']) });
   }
   const stylesPane=wordStylePane(tools,workspace,wordPreferenceKey+':style-pane');
+  const drawingGrid=wordDrawingGrid(host,tools,()=>syncRibbon());
   const view: OfficeView = { wordStyles:stylesPane, tools, pageTools, show, toggle, file: chooseFile, files: chooseFiles, navigate: page => openPage?.(page),
     openWordBookmark:name=>openWordBookmark?.(name),
     wordLinkLocation:()=>({path:document?.path,workspace:scope.workspace}),
@@ -6711,6 +6711,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
     wordObjects: {
       arrangement: grouping.homeArrangement,
+      drawingGrid,
       active: () => wordObjectInspector && !properties.hidden,
       boxActive: grouping.boxActive,
       toggleBox: () => toggleWordRectangle('objects'),
@@ -14278,6 +14279,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (!story && !printing && wordEditable() && word.trackChanges !== true
           && obj(obj(word.settings).documentProtection).enforcement !== true && wordCanGroup(image)) {
           rendered.dataset.wordGroupMember = text(image.drawingId);
+          rendered.toggleAttribute('data-word-locked-aspect',image.lockAspect===true);
           rendered.dataset.wordGroupKind = text(image.drawingKind) || 'image';
           rendered.toggleAttribute('data-word-group-fixed-size', image.noResize === true);
           const anchor = obj(image.anchor);
@@ -16446,6 +16448,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       || protection.edit==='trackedChanges' && !protection.formatting;
     const clipboard = range && canEditText ? wordClipboardSelection(range) : undefined;
     const actions: MenuAction[] = [];
+    const member=target.closest<HTMLElement>('[data-word-group-member]');
+    const selected=member?.hasAttribute('data-word-group-selected') && grouping.homeArrangement();
+    const selectionCommand=selected && (selected.ungroup || selected.group);
+    if (canChange && word.trackChanges!==true && selectionCommand) {
+      return [tools.item(['组合','Group'],selected.group,'group'),tools.item(['取消组合','Ungroup'],selected.ungroup,'ungroup'),
+        {label:local(['对齐','Align']),children:wordAlignmentItems(view),run:()=>{}}];
+    }
     const contentsParagraph=target.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph;
     const contents=list(word.contentsTables);
     const index=contents.findIndex(item=>contentsParagraph && Array.isArray(item.paragraphIds) && item.paragraphIds.includes(contentsParagraph));
@@ -16620,6 +16629,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           await copyWordPicture(current,data);
           if(cut && valid())await applyCommand({command:{kind:'word.deleteDrawing',drawingId}});
         });
+        const layers=wordPictureLayers(view,current,wordTarget.floatingPeers??[],false);
+        const arrange=(direction:'forward'|'backward')=>{
+          const {boundary,step,options}=layers(direction);
+          return {...boundary,splitLabel:tools.label(options),children:[boundary,step]};
+        };
         const formats=wordPasteFormats(true);
         actions.push(
           {label:app.tr('copy'),icon:'copy',disabled:!source,run:()=>copy(false)},
@@ -16647,6 +16661,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           {label:local(['更改图片','Change picture']),icon:'image-up',run:()=>{},children:[{
             label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(view,frame,drawingId),
           }]},
+          tools.item(['组合','Group'],undefined,'group'),
+          arrange('forward'),arrange('backward'),
           {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:wordPictureWrapActions(view,current,true),run:()=>{}},
           {label:local(['设置对象格式…','Format object…']),icon:'settings',run:()=>{
             if (!frame.isConnected || wordTarget.picture?.drawingId!==drawingId) return;
@@ -20658,6 +20674,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (wordEditable()) installWordTextDrag(controller.signal);
         if (wordEditable() && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true) {
           mountWordFloatingMove(documentRoot, controller.signal, {
+            snap:drawingGrid.snap,
             enabled: () => wordEditable() && !wordStoryEdit && !wordBoxTool && !pictureCrop && !wordFormatBrush && !wordTableBorderMode,
             revision: () => document?.revision,
             select: node => selectWord(node),

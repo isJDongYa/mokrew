@@ -19,11 +19,8 @@ export type OfficeView = {
   wordObjects?: {
     active: () => boolean; toggle: () => void; boxActive: () => boolean;
     toggleBox: () => void; toggleCells: () => void;
-    arrangement: () => {
-      count:number; group?:Fields; ungroup?:Fields;
-      aligned:(axis:'x'|'y',edge:0|.5|1|'distribute')=>Fields|undefined;
-      turn:(by:number)=>Fields|undefined;
-    };
+    arrangement: ReturnType<typeof import('./word-grouping.js').wordGroupSelection>['homeArrangement'];
+    drawingGrid:ReturnType<typeof import('./word-drawing-grid.js').wordDrawingGrid>;
   };
   previewWordBackground?: (color?: string) => void;
   previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;

@@ -14,6 +14,7 @@ export function wordFloatingPositionCommand(placement: WordFloatingPlacement, po
 
 export function mountWordFloatingMove(root: HTMLElement, signal: AbortSignal, options: {
   revision: () => number | undefined;
+  snap:(placement:WordFloatingPlacement,x:number,y:number)=>{x:number;y:number}|undefined;
   select: (frame: HTMLElement) => void;
   enabled: () => boolean;
   commit: (command: Fields) => void;
@@ -86,8 +87,12 @@ export function mountWordFloatingMove(root: HTMLElement, signal: AbortSignal, op
       if (!inPage) { proposed = undefined; wrapping.clear(); return }
       const maximumX = Math.max(0, page.offsetWidth - original.width);
       const maximumY = Math.max(0, page.offsetHeight - original.height);
-      const left = Math.min(maximumX, Math.max(0, original.x + (x - start.x + geometry.left - bounds.left) / scale));
-      const top = Math.min(maximumY, Math.max(0, original.y + (y - start.y + geometry.top - bounds.top) / scale));
+      const rawX=original.x+(x-start.x+geometry.left-bounds.left)/scale;
+      const rawY=original.y+(y-start.y+geometry.top-bounds.top)/scale;
+      const snapped=options.snap(original,rawX,rawY);
+      const left=Math.min(maximumX,Math.max(0,snapped?.x??rawX));
+      const top=Math.min(maximumY,Math.max(0,snapped?.y??rawY));
+      preview.toggleAttribute('data-word-snapped',!!snapped);
       proposed = { x: left, y: top };
       if (autoScroll) wrapping.paint(object, proposed);
       const ghostLeft = bounds.left + left * scale, ghostTop = bounds.top + top * scale;

@@ -1,8 +1,42 @@
 import { object, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTab } from './office-ribbon.js';
+import type { MenuAction } from './dom.js';
 import type { OfficeView } from './office-workbench.js';
 import { button, element } from './dom.js';
 import { wordFloatingOffset, wordFloatingPlacement } from './word/render/word-floating-layout.js';
+
+const references = {
+  selection: ['相对于对象组','Align to selection'],
+  page: ['相对于页','Align to page'],
+  last: ['相对于后选对象','Align to last selected'],
+} as const;
+type AlignmentReference = keyof typeof references;
+
+export function wordAlignmentItems(view: OfficeView): MenuAction[] {
+  const {tools,wordObjects}=view;
+  const targets=wordObjects?.arrangement();
+  return [
+    {label:tools.label(references[targets?.reference ?? 'page']),run:()=>{},children:
+      (Object.keys(references) as AlignmentReference[]).map(value=>({
+        label:tools.label(references[value]),checked:targets?.reference===value,disabled:!targets?.count || value!=='page' && targets.count<2,
+        run:()=>targets?.setReference(value),
+      }))},
+    tools.item(['左对齐','Align left'],targets?.aligned('x',0)),
+    tools.item(['水平居中','Center horizontally'],targets?.aligned('x',.5)),
+    tools.item(['右对齐','Align right'],targets?.aligned('x',1)),
+    tools.item(['顶端对齐','Align top'],targets?.aligned('y',0)),
+    tools.item(['垂直居中','Center vertically'],targets?.aligned('y',.5)),
+    tools.item(['底端对齐','Align bottom'],targets?.aligned('y',1)),
+    {...tools.item(['横向分布','Distribute horizontally'],targets?.aligned('x','distribute')),separated:true},
+    tools.item(['纵向分布','Distribute vertically'],targets?.aligned('y','distribute')),
+    {...tools.item(['等高','Match height'],targets?.matchSize('height')),separated:true},
+    tools.item(['等宽','Match width'],targets?.matchSize('width')),
+    tools.item(['等尺寸','Match size'],targets?.matchSize('both')),
+    {label:tools.label(['网格线','Gridlines']),checked:wordObjects?.drawingGrid.visible(),disabled:!wordObjects,
+      separated:true,checkbox:true,run:()=>wordObjects?.drawingGrid.toggle()},
+    {label:tools.label(['绘图网格…','Drawing grid…']),disabled:!wordObjects,run:()=>wordObjects?.drawingGrid.settings()},
+  ];
+}
 
 const selector = '[data-word-group-member]';
 
@@ -320,28 +354,56 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     root.addEventListener('lostpointercapture', finish, options);
   }, { capture: true });
 
+  let preferredReference:AlignmentReference='selection';
   function arrangement(active:HTMLElement[]) {
-    const positioned = active.map(wordFloatingPlacement).filter(item => item !== undefined);
+    const positioned=active.map(wordFloatingPlacement).filter(item=>item!==undefined);
+    const reference=active.length>1?preferredReference:'page';
+    const ready=positioned.length===active.length && positioned.length>0;
+    const batch=(commands:Fields[])=>commands.length>1?{kind:'document.batch',commands}:commands[0];
     const aligned = (axis:'x'|'y',edge:0|.5|1|'distribute')=>{
-      if (positioned.length!==active.length || positioned.length < (edge==='distribute'?3:2)) return;
+      if (!ready || edge==='distribute' && positioned.length<3) return;
       const size=axis==='x'?'width':'height';
       const attr=axis==='x'?'horizontalOffset':'verticalOffset';
       const ordered=[...positioned].sort((a,b)=>a[axis]-b[axis]);
-      const first=ordered[0]![axis];
-      const last=Math.max(...ordered.map(item=>item[axis]+item[size]));
-      const gap=(last-first-ordered.reduce((sum,item)=>sum+item[size],0))/(ordered.length-1);
+      const target=positioned.at(-1)!;
+      const page=(axis==='x'?target.referenceX:target.referenceY).page!;
+      // A single object cannot be a distribution interval. For 'last'
+      // distribute between the two outer objects, leaving the extremes fixed.
+      const relativeToLast=reference==='last' && edge!=='distribute';
+      const [first,last]=reference==='page'?page:relativeToLast?[target[axis],target[axis]+target[size]]:
+        [ordered[0]![axis],Math.max(...ordered.map(item=>item[axis]+item[size]))];
+      const gap=ordered.length>1?(last-first-ordered.reduce((sum,item)=>sum+item[size],0))/(ordered.length-1):0;
       let next=first;
-      const commands=ordered.map(item=>{
+      return batch(ordered.flatMap(item=>{
         const at=edge==='distribute'?next:first+(last-first-item[size])*edge;
         next+=item[size]+gap;
-        return {kind:'word.setImageProperties',drawingId:item.id,[attr]:wordFloatingOffset(item,axis,at)};
-      });
-      return {kind:'document.batch',commands};
+        if (Math.abs(at-item[axis])<.00005) return [];
+        return [{kind:'word.setImageProperties',drawingId:item.id,[attr]:wordFloatingOffset(item,axis,at)}];
+      }));
+    };
+    const matchSize=(mode:'width'|'height'|'both')=>{
+      if(!ready || active.length<2 || active.some(node=>!node.hasAttribute('data-word-picture')))return;
+      const target=positioned.at(-1)!;
+      const others=positioned.slice(0,-1);
+      if(others.some((item,i)=>active[i]!.hasAttribute('data-word-group-fixed-size') ||
+          item.anchor.relativeWidth || item.anchor.relativeHeightSize || !(item.width>0 && item.height>0)))return;
+      return batch(others.flatMap((item,i)=>{
+        const lock=active[i]!.hasAttribute('data-word-locked-aspect');
+        const width=mode==='height'?(lock?item.width*target.height/item.height:item.width):target.width;
+        const height=mode==='width'?(lock?item.height*target.width/item.width:item.height):target.height;
+        if (Math.abs(width-item.width)<.00005 && Math.abs(height-item.height)<.00005)return [];
+        return [{kind:'word.setImageProperties',drawingId:item.id,width:width*.75,height:height*.75}];
+      }));
     };
     const turn=(by:number)=>positioned.length && positioned.length===active.length ? {kind:'document.batch',commands:positioned.map(item=>({
       kind:'word.setImageProperties',drawingId:item.id,rotation:((item.rotation*180/Math.PI+by)%360+360)%360,
     }))}:undefined;
-    return {aligned,turn};
+    return {aligned,turn,matchSize,reference,setReference(value:AlignmentReference) {
+      if (ready && active.every(node=>selected.has(node) && root.contains(node))) {
+        preferredReference=value;
+        change(true);
+      }
+    }};
   }
   function homeArrangement() {
     const active = editable() && !children.size ? [...selected].filter(node=>root.contains(node)) : [];
@@ -387,13 +449,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
           ? { kind:'word.ungroupShapes', drawingId:ids[0] } : undefined),
         tools.command(['左对齐所选对象', 'Align selected objects left'], 'align-start-vertical',
           aligned('x',0)),
-        tools.menu(['对象对齐','Align objects'],'align-center',[
-          tools.item(['水平居中所选对象','Center horizontally'],aligned('x',.5)),
-          tools.item(['右对齐所选对象','Align right'],aligned('x',1)),
-          tools.item(['顶端对齐所选对象','Align top'],aligned('y',0)),
-          tools.item(['垂直居中所选对象','Center vertically'],aligned('y',.5)),
-          tools.item(['底端对齐所选对象','Align bottom'],aligned('y',1)),
-        ]),
+        tools.menu(['对象对齐','Align objects'],'align-center',()=>wordAlignmentItems(view)),
         tools.command(['横向分布','Distribute horizontally'],'align-horizontal-distribute-center',aligned('x','distribute')),
         tools.command(['纵向分布','Distribute vertically'],'align-vertical-distribute-center',aligned('y','distribute')),
         tools.command(['向右旋转 90°','Rotate right 90°'],'rotate-cw',turn(90)),
@@ -409,8 +465,12 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
   }, ids() { return [...selected].map(node => node.dataset.wordGroupMember!) },
   restore(ids: readonly string[], nested:readonly string[]=[]) {
     if (!editable() || !ids.length) return;
-    for (const node of root.querySelectorAll<HTMLElement>(selector)) {
-      if (ids.includes(node.dataset.wordGroupMember!)) {
+    const visible=new Map([...root.querySelectorAll<HTMLElement>(selector)].map(node=>[node.dataset.wordGroupMember,node]));
+    // Layout order differs from click order. The final pick remains the
+    // size and position reference across rerenders, undo and redo.
+    for (const id of ids) {
+      const node=visible.get(id);
+      if (node) {
         selected.add(node); paint(node);
         if (ids.length===1 && nested.length) for(const item of node.querySelectorAll<HTMLElement>('[data-word-group-child]')){
           if (nested.includes(item.dataset.wordGroupChild!)) {

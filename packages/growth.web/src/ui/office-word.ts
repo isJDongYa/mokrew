@@ -1,3 +1,4 @@
+import { wordAlignmentItems } from './word-grouping.js';
 import { wordCitationTool } from './word-citations.js';
 import { wordLegacyFormTool } from './word-legacy-fields.js';
 import { pageDirectionMenu } from './word-direction.js';
@@ -47,7 +48,7 @@ import type { WordTableBorderMode } from './word-table-border-tool.js';
 import { wordMarkKinds, wordMissingReferences, type WordMarkOptions } from './word-formatting-marks.js';
 import type { WordTablePen, WordPreviewTableBorder } from './word-table-border-panel.js';
 import {wordStyleSets} from './word-style-controls.js';
-import { chooseWordPicture, wordPictureRibbon,wordPictureWrapActions,wordPictureTurns } from './word-picture.js';
+import { wordPictureLayers, chooseWordPicture, wordPictureRibbon,wordPictureWrapActions,wordPictureTurns } from './word-picture.js';
 import type { WordPictureCropActions } from './word-picture.js';
 import { wordVectorIconTool } from './word-vector-icon.js';
 import { insertWordChartTool, wordChartRibbon } from './word-chart.js';
@@ -1480,26 +1481,10 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const picture=selectedShapes && selectedShapes.count>1 ? undefined : target.picture;
   const locked=!!protection.enforcement||word.trackChanges===true;
   const peers=target.floatingPeers??[];
-  const layerBoundary=(front:boolean)=>{
-    const drawingId=stringValue(picture?.drawingId);
-    const target=front?peers.at(-1):peers[0];
-    const available=picture?.placement==='floating' && !locked && !object(picture.anchor).locked &&
-      peers.includes(drawingId) && target && target!==drawingId;
-    return tools.item(front?['置于顶层','Bring to front']:['置于底层','Send to back'],
-      available?{kind:'word.setImageProperties',drawingId,layerTarget:target,layerPosition:front?'above':'below'}:undefined);
-  };
-  const layerItem=(move:'forward'|'backward')=>{
-    const drawingId=stringValue(picture?.drawingId);
-    const at=peers.indexOf(drawingId);
-    const canMove=!locked&&picture?.placement==='floating'&&!object(picture.anchor).locked&&at>=0&&peers[at+(move==='forward'?1:-1)];
-    return tools.item(move==='forward'?['上移一层','Bring forward']:['下移一层','Send backward'],
-      canMove?{kind:'word.shiftImageLayer',drawingId,direction:move,peerIds:peers}:undefined);
-  };
-  const layerControl=(move:'forward'|'backward')=>{
-    const step=layerItem(move);
-    const front=move==='forward';
-    return {...step,splitLabel:tools.label(front?['上移选项','Bring forward options']:['下移选项','Send backward options']),
-      children:[step,layerBoundary(front)]};
+  const layers=wordPictureLayers(view,picture,peers,locked);
+  const layerControl=(direction:'forward'|'backward')=>{
+    const {step,options,children}=layers(direction);
+    return {...step,splitLabel:tools.label(options),children};
   };
   const rotateItems=picture&&!locked?wordPictureTurns(view,picture):[
     tools.item(['向右旋转 90°','Rotate right 90°'],selectedShapes?.turn(90)),
@@ -1507,16 +1492,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   ];
   const arrange=tools.menu(['排列','Arrange'],'layers',[
     {label:tools.label(['文字环绕','Wrap text']),children:picture&&!locked?wordPictureWrapActions(view,picture,false):[],disabled:!picture||locked,run:()=>{}},
-    {label:tools.label(['对齐','Align']),run:()=>{},children:[
-      tools.item(['左对齐','Align left'],selectedShapes?.aligned('x',0)),
-      tools.item(['水平居中','Center horizontally'],selectedShapes?.aligned('x',.5)),
-      tools.item(['右对齐','Align right'],selectedShapes?.aligned('x',1)),
-      tools.item(['顶端对齐','Align top'],selectedShapes?.aligned('y',0)),
-      tools.item(['垂直居中','Center vertically'],selectedShapes?.aligned('y',.5)),
-      tools.item(['底端对齐','Align bottom'],selectedShapes?.aligned('y',1)),
-      tools.item(['横向分布','Distribute horizontally'],selectedShapes?.aligned('x','distribute')),
-      tools.item(['纵向分布','Distribute vertically'],selectedShapes?.aligned('y','distribute')),
-    ]},
+    {label:tools.label(['对齐','Align']),run:()=>{},children:wordAlignmentItems(view)},
     {label:tools.label(['旋转','Rotate']),run:()=>{},children:rotateItems},
     tools.item(['组合','Group'],selectedShapes?.group),
     tools.item(['取消组合','Ungroup'],selectedShapes?.ungroup),

@@ -1,3 +1,5 @@
+import { wordSplitButton } from './word-split-button.js';
+import { wordAlignmentItems } from './word-grouping.js';
 import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js';
 import { rasterizeWordSvg } from './word-vector-icon.js';
 import { paintPictureStyle,pictureStyleTool } from './word-picture-style.js';
@@ -76,17 +78,32 @@ export function wordPictureTurns(view: OfficeView, picture: Fields) {
     view.tools.item(['垂直翻转','Flip vertically'],{kind:'word.setImageProperties',drawingId:picture.drawingId,flipV:!picture.flipV},'flip-vertical')];
 }
 
+export function wordPictureLayers(view:OfficeView,picture:Fields|undefined,peers:readonly string[],readOnly:boolean) {
+  const {tools}=view;
+  const drawingId=stringValue(picture?.drawingId);
+  const index=peers.indexOf(drawingId);
+  const movable=!readOnly && picture?.placement==='floating' && !object(picture.anchor).locked && index>=0;
+  return (direction:'forward'|'backward')=>{
+    const front=direction==='forward';
+    const stepLabel=front?['上移一层','Bring forward'] as const:['下移一层','Send backward'] as const;
+    const edgeLabel=front?['置于顶层','Bring to front'] as const:['置于底层','Send to back'] as const;
+    const options=front?['上移选项','Bring forward options'] as const:['下移选项','Send backward options'] as const;
+    const enabled=movable && !!peers[index+(front?1:-1)];
+    const command=enabled?{kind:'word.shiftImageLayer',drawingId,direction,peerIds:peers}:undefined;
+    const step=tools.item(stepLabel,command);
+    const boundary=tools.item(edgeLabel,enabled?{kind:'word.setImageProperties',drawingId,
+      layerTarget:front?peers.at(-1):peers[0],layerPosition:front?'above':'below'}:undefined);
+    return {command,stepLabel,options,step,boundary,children:[step,boundary]};
+  };
+}
+
 export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: boolean, peers: readonly string[] = [],
   cropActions?: WordPictureCropActions): OfficeTab {
   const tools = view.tools;
   const drawingId = stringValue(picture.drawingId);
   const crop = object(picture.crop);
   const update = (values: Fields) => ({ kind: 'word.setImageProperties', drawingId, ...values });
-  const move = (direction: 'forward' | 'backward') => {
-    const index = peers.indexOf(drawingId);
-    if (readOnly || picture.placement !== 'floating' || index < 0 || !peers[index + (direction === 'forward' ? 1 : -1)]) return undefined;
-    return { kind: 'word.shiftImageLayer', drawingId, direction, peerIds: peers };
-  };
+  const layers=wordPictureLayers(view,picture,peers,readOnly);
   if (cropActions?.active === drawingId && !readOnly) {
     return { ...tools.tab('picture', ['图片格式', 'Picture format'], tools.group(['裁剪', 'Crop'],
       tools.primary(tools.action(['应用裁剪', 'Apply crop'], 'check', cropActions.apply)),
@@ -165,7 +182,8 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   preview(resetStyle,{...picture,pictureStyle:undefined},tools.label(
     ['清除边框、效果与颜色调整，保留尺寸、旋转与裁剪','Clear border, effects and color changes. Keep size, rotation and crop.']));
   function layer(direction: 'forward' | 'backward') {
-    const control = tools.command(direction==='forward' ? ['上移一层','Bring forward'] : ['下移一层','Send backward'],'layers',move(direction));
+    const {stepLabel,command,options,children}=layers(direction);
+    const control = tools.command(stepLabel,'layers',command);
     if (control.disabled) {
       const reason = tools.label(readOnly ? ['文档保护或修订限制此操作','Unavailable under protection or tracking']
         : picture.placement !== 'floating' ? ['嵌入型图片随文字排列，请先切换文字环绕。','Choose floating text wrapping first.']
@@ -173,7 +191,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
       control.dataset.hint = control.title = reason;
       control.setAttribute('aria-description',reason);
     }
-    return control;
+    return wordSplitButton(control,tools.menu(options,'chevron-down',children,true));
   }
   const adjust=(key:'brightness'|'contrast',step:number)=>{
     const now=numeric(style[key]),value=Math.min(100,Math.max(-100,now+step));
@@ -204,6 +222,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
     tools.group(['排列', 'Arrange'],
       tools.primary(tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false))),
       tools.menu(['旋转','Rotate'],'rotate-cw',readOnly?[]:wordPictureTurns(view,picture)),
+      tools.menu(['图片对齐','Align pictures'],'align-center',()=>wordAlignmentItems(view)),
       layer('forward'),layer('backward'),
       view.wordObjects && tools.action(['选择窗格','Selection pane'],'list-tree',view.wordObjects.toggle,{pressed:view.wordObjects.active()}),
       view.wordObjects && tools.action(['框选对象','Select objects by rectangle'],'box-select',view.wordObjects.toggleBox,

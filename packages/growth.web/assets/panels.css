@@ -10035,9 +10035,16 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .document-pane[data-office-format="docx"][data-word-hide-panels] .office-center > .word-local-review {display:none !important}
 @media screen {
   .document-pane[data-office-format="docx"][data-word-screen-grid] .document-body .office-page[data-document-page] {
-    background-image:repeating-linear-gradient(to bottom,transparent 0 calc(var(--word-grid-pitch,24px) - 1px),color-mix(in srgb,var(--focus) 27%,transparent) calc(var(--word-grid-pitch,24px) - 1px) var(--word-grid-pitch,24px)),none;
-    background-origin:content-box,border-box;
-    background-clip:content-box,border-box;
+    --word-grid-ink:color-mix(in srgb,var(--focus) 27%,transparent);
+    background-image:linear-gradient(to right,var(--word-grid-ink) 1px,transparent 1px),
+      linear-gradient(to bottom,var(--word-grid-ink) 1px,transparent 1px);
+    background-size:var(--word-drawing-grid-x,9pt) var(--word-drawing-grid-y,9pt);
+    background-origin:content-box;
+    background-clip:content-box;
+  }
+  .word-floating-drag[data-word-snapped] :is(.word-floating-drag-horizontal,.word-floating-drag-vertical) {
+    border-style:solid;
+    border-color:var(--focus);
   }
 }
 .word-zoom-preview {display:flex; align-items:center; gap:12px; min-height:82px}
