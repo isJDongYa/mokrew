@@ -38,7 +38,16 @@ export async function checkPdfImageTransformDesktop(context) {
     if (!box?.width) return;
     const x=box.left+box.width/2,y=box.top+box.height/2;
     if(handle.contains(document.elementFromPoint(x,y))) return {x,y};
-  })()`),'reach the actual image grip '+selector);
+  })()`),'reach the actual image grip '+selector).catch(async error=>{
+    await shot('pdf-image-grip-blocked');
+    const state=await evaluate(`(()=>{
+      const grip=${ui(selector)}?.getBoundingClientRect(),viewport=${ui('.pdf-document')};
+      return {grip:grip?.toJSON(),viewport:viewport.getBoundingClientRect().toJSON(),
+        hit:grip&&document.elementFromPoint(grip.x+grip.width/2,grip.y+grip.height/2)?.outerHTML.slice(0,180),
+        scroll:[viewport.scrollLeft,viewport.scrollTop],selected:${ui('.pdf-selection-status')}?.textContent};
+    })()`);
+    throw new Error(error.message+' '+JSON.stringify(state),{cause:error});
+  });
   const ghostPlacement=()=>evaluate(`(() => {
     const points=${ui(drawing+' polygon')}?.getAttribute('points')?.split(' ').map(pair=>pair.split(',').map(Number));
     if(!points) return;

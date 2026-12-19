@@ -754,6 +754,13 @@ export async function checkPdfViewportDesktop(context) {
     await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="200%"'),'expose solid rotated glyph pixels in the narrow view');
     await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   }
+  if(context.visualWidth===416) {
+    assert.ok(await evaluate(`(()=>{
+      const results=${ui('.pdf-results:not([hidden])')}, view=${ui('.pdf-document')};
+      return results && view && results.getBoundingClientRect().top>=view.getBoundingClientRect().bottom-1;
+    })()`),'the pinned results and the editable viewport are both visible without overlap');
+    await shot('pdf-search-clear-of-page');
+  }
   const rotatedWitness = pageWitnesses[1];
   await hit('select the native text interaction before probing the rotated page', ribbon + ' [role=tab][aria-label="编辑"]');
   const rotatedRuns = page(2) + ' [data-office-pdf-text]';

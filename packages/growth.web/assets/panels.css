@@ -3712,7 +3712,7 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
 }
 .pdf-page-crop-controls {
   display: flex; flex-wrap: wrap; align-items: end; gap: 3px 6px;
-  position: absolute; inset: auto 0 0; margin: 5px auto; padding: 4px 7px; inline-size: max-content; max-inline-size: calc(100% - 10px);
+  position: fixed; padding: 4px 7px; inline-size: max-content; overflow: auto;
   z-index: 1; pointer-events: auto; color: var(--text); border: 1px solid var(--line); background: var(--raised);
   font-size: 11px;
 }
@@ -9811,7 +9811,15 @@ body:has(.sheet-table-resize-dialog) :is(.worksheet-table-boundary,.worksheet-ta
 .pdf-result-row[aria-current] { box-shadow: inset 3px 0 var(--focus) }
 .pdf-result-row span { font-size: 11px; color: var(--secondary) }
 @container (max-width: 660px) {
-  .pdf-results:not([hidden]) { position: absolute; z-index: 5; inset: 0 0 0 auto; inline-size: min(230px, 75%); box-shadow: var(--popup-shadow) }
+  .office-workspace:has(> .pdf-results:not([hidden])) {
+    --pdf-results-height: min(236px, 30vh);
+    padding-block-end: var(--pdf-results-height);
+  }
+  .office-workspace > .pdf-results:not([hidden]) {
+    position: absolute; inset: auto 0 0; block-size: var(--pdf-results-height);
+    border-inline-start: 0; border-block-start: 1px solid var(--line); overflow: auto;
+  }
+  .pdf-results .pdf-result-rows { min-block-size: 56px }
 }
 .pdf-find-replace-match[aria-current] { background: var(--accent-fill); box-shadow: inset 3px 0 var(--focus) }
 .pdf-status-zoom-slider { inline-size: clamp(50px,7cqw,95px); block-size: 12px; padding: 0; accent-color: var(--focus) }

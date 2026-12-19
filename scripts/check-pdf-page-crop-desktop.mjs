@@ -56,6 +56,11 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...points[1],button:'left',clickCount:1});
     await until(()=>evaluate(`document.querySelectorAll(${JSON.stringify(page4+' .pdf-page-crop-handle')}).length===8`),'mount the eight crop edges and corners');
     await evaluate('window.pdfCropProbe.stop()');
+    const blocked = await evaluate(`[...document.querySelectorAll(${JSON.stringify(page4+' .pdf-page-crop-handle')})]
+      .filter(h=>{const b=h.getBoundingClientRect();return !h.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})
+      .map(h=>h.dataset.pdfCropEdges)`);
+    assert.deepEqual(blocked,[],'all crop handles remain available beside wrapped margin controls');
+    await shot('pdf-crop-eight-edges-visible');
   }
   const baseline = [34,40,760,580];
   await resize(1560,1030);

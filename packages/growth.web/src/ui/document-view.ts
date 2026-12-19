@@ -1263,7 +1263,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function pdfTextCarets(selection:PdfSelection, edit:Fields) {
     const run=selection.text;
-    if (!run || typeof run.text!=='string' || selection.nativeTextRange) return;
+    // Deleting selected blocks writes several empty runs. It is an object
+    // operation, so undo must not collapse the restored group to a caret.
+    if (!run || typeof run.text!=='string' || selection.nativeTextRange || (selection.textBlocks?.length ?? 0)>1) return;
     const change=(edit.operation==='batch' ? list(edit.edits) : [edit]).find(item=>
       item.operation==='replaceText' && item.pageNumber===selection.page && samePdfEditorNode(run.editTarget,item.target));
     if (!change) return;

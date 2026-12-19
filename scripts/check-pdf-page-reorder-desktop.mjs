@@ -60,7 +60,16 @@ export async function checkPdfPageReorderDesktop(context) {
     await call('Input.dispatchMouseEvent',{type:'mousePressed',...start,button:'left',buttons:1,clickCount:1});
     const edge = await evaluate(`(() => { const b=${ui('.office-nav')}.getBoundingClientRect(); return {x:${start.x},y:b.bottom-4}; })()`);
     await call('Input.dispatchMouseEvent',{type:'mouseMoved',...edge,button:'left',buttons:1});
-    await until(() => evaluate(ui('.office-nav') + `.scrollTop > ${scroll+30}`), 'thumbnail drag autoscrolls towards later pages');
+    await until(() => evaluate(ui('.office-nav') + `.scrollTop > ${scroll+30}`), 'thumbnail drag autoscrolls towards later pages')
+      .catch(async error=>{
+        await shot('pdf-page-drag-scroll-start');
+        const bounds=await evaluate(`(()=>{
+          const nav=${ui('.office-nav')};
+          return {top:nav.scrollTop,limit:nav.scrollHeight-nav.clientHeight,height:nav.clientHeight,
+            drop:document.querySelector('[data-pdf-drop-edge]')?.dataset.officePdfPage,events:window.pdfThumbEvents.slice(-6)};
+        })()`);
+        throw new Error(error.message+' '+JSON.stringify({page,start,edge,scroll,bounds}),{cause:error});
+      });
     if (!dropOnLastPage) return edge;
     await until(()=>evaluate(`(() => {
       const nav=${ui('.office-nav')},row=${ui(thumb(6))};
@@ -115,6 +124,15 @@ export async function checkPdfPageReorderDesktop(context) {
   await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate('!'+ui('[role=menuitem][aria-label="删除 2 个选中页"]')),'dismiss the page deletion without changes');
 
+  // On compact displays the whole six-page list can fit within 19 DIP
+  // of the bottom. Use the real divider to expose a meaningful drag range.
+  const scrollRange=()=>evaluate(`${ui('.office-nav')}.scrollHeight-${ui('.office-nav')}.clientHeight`);
+  if (await scrollRange()<64) {
+    await evaluate(ui('.pdf-navigation-grip:not([hidden])')+'.focus({preventScroll:true})');
+    for(let i=0;i<3;i++) await key('ArrowRight','ArrowRight',39);
+    await until(async()=>await scrollRange()>=64,'provide enough thumbnail overflow to exercise edge scrolling');
+  }
+  console.log('thumbnail scroll range',await scrollRange());
   let end = await startDrag(2,false);
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
@@ -171,7 +189,8 @@ export async function checkPdfPageReorderDesktop(context) {
       zoom:${ui('.pdf-zoom-status')}?.textContent,scroll:[view.scrollLeft,view.scrollTop]};
   })()`);
   await settleZoom();
-  console.log('follow',JSON.stringify(await shape()));
+  const followed=await shape();
+  console.log('follow',JSON.stringify(followed));
   const linkDestination=await evaluate(`[${ui('.pdf-page-status')}.textContent,${ui('.pdf-zoom-status')}.textContent]`);
   await hit('go back from the actual link destination','button[aria-label="返回上一位置"]:enabled');
   await until(()=>evaluate(ui('.pdf-page-status')+'?.textContent.includes("4 / 6 · ii")'), 'restore the physical link origin and its logical page');
@@ -179,7 +198,10 @@ export async function checkPdfPageReorderDesktop(context) {
   await hit('go forward again to the actual link destination','button[aria-label="前往下一位置"]:enabled');
   await until(()=>evaluate(ui('.pdf-page-status')+'?.textContent.includes("5 / 6 · CAL-8")'), 'restore the exact physical destination and its label');
   await settleZoom();
-  console.log('forward',JSON.stringify(await shape()));
+  const forwarded=await shape();
+  console.log('forward',JSON.stringify(forwarded));
+  assert.deepEqual(forwarded.viewport,followed.viewport);
+  for (const key of ['x','y','width','height']) assert.ok(Math.abs(forwarded.pane[key]-followed.pane[key])<=1,key);
   assert.deepEqual(await evaluate(`[${ui('.pdf-page-status')}.textContent,${ui('.pdf-zoom-status')}.textContent]`),linkDestination);
   await valueOf('.document-reading-controls input[aria-label="页码"]','1');
   await hit('open the bookmark tree after restarting the reader','.document-reading-controls button[aria-label="书签"]');

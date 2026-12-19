@@ -916,7 +916,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     resize(scaleMode==='page' ? { page:anchor.page, offset:0, inline:.5 }
       : { ...anchor, inline: updated.x, offset: updated.y });
   }
-  function resize(anchor = readingAnchor()): void {
+  function resize(anchor = readingAnchor(), remainingPasses = 2): void {
     measuredWidth = viewport.clientWidth;
     measuredHeight = viewport.clientHeight;
     if (!measuredWidth || !measuredHeight) {
@@ -943,6 +943,14 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         page.surface.style.transform = 'translate(-50%, -50%) rotate(' + viewRotation + 'deg)';
       }
       if (row.spacer) row.spacer.style.inlineSize = sizes[0]!.width * scale + 'px';
+    }
+    // Changing from a fixed zoom to Fit can remove one scrollbar and then
+    // the other. A whole back/forward trip may run before ResizeObserver,
+    // with no net change in its observed size. Settle the fit before jump().
+    if (typeof scaleMode !== 'number' && remainingPasses > 0
+        && (measuredWidth !== viewport.clientWidth || measuredHeight !== viewport.clientHeight)) {
+      resize(anchor, remainingPasses - 1);
+      return;
     }
     const origin = viewport.getBoundingClientRect().top - viewport.scrollTop;
     for (const row of rows) {
@@ -4204,7 +4212,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const bounds = pageBox(slot);
         viewport.setAttribute('data-pdf-cropping','');
         crop = { page, ...showPdfPageCrop({
-          stage:slot.stage,bounds,initial:[Math.min(first.x,last.x),Math.min(first.y,last.y),Math.max(first.x,last.x),Math.max(first.y,last.y)],
+          viewport,stage:slot.stage,bounds,initial:[Math.min(first.x,last.x),Math.min(first.y,last.y),Math.max(first.x,last.x),Math.max(first.y,last.y)],
           unit:value(slot.info.userUnit)||1,
           orientation:page=>value(slots[page-1]?.info.rotation),
           toView: point=>screenPoint(slot,point.x,point.y), fromView:(x,y)=>pointOnPage(slot,x,y), signal, local,
