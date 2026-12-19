@@ -6,13 +6,16 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "panelStyles": "panels.css", "browserStyles": ["controls.css"], "document": { "format": "docx", "selector": "word" } },
   "exports": {
+    "./ui": { "types": "./src/ui/index.ts" },
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     }
   },
   "dependencies": {
+    "@mokrew/workbench": "0.5.0",
     "@mokrew/contracts": "0.5.0",
     "@mokrew/document": "0.5.0",
     "fflate": "0.8.2",

@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { newWordPart } from './wordNodes.js';
+import { newWordPart } from '../../ast/wordNodes.js';
 import path from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml,
   setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';

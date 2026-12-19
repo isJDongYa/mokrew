@@ -53,24 +53,44 @@ export async function checkXlsxFutureFunctions(context) {
   }
 
   await resize(1536,960);
+  const source=readFileSync(path);
+  const original=new TextDecoder().decode(unzipSync(source)['xl/worksheets/sheet1.xml']);
+  assert.match(original,/<c r="D5"[^>]*><f>SUM\(_xlfn\._xlws\.FILTER.*?<\/f><v>-444<\/v><\/c>/u);
   await openOffice(filename,grid);
   await gridValue(sheet,'A1','MICROSOFT FUTURE FUNCTION REGISTRY');
-  await gridValue(sheet,'D5','-444');
+  await gridValue(sheet,'D5','4');
   await gridValue(sheet,'D6','-444');
   await edit();
   await verify(true);
+  const id=await context.activeDocument();
+  const trace=async()=> (await context.host.runtime.dispatch('document.preview',{id,view:'xlsx-agent-ast',
+    selector:{scope:'calculation',sheetId:'workbook:sheet:1',cell:'D5'}})).content.xlsx;
+  const previous=await trace();
   await hit('open the Formula tools',ribbon+' [role=tab][aria-label="公式"]');
-  await hit('run native workbook recalculation',ribbon+' button[aria-label="重新计算"]');
+  await hit('run native workbook recalculation',ribbon+' button[aria-label="计算工作簿"]');
+  await until(async()=>(await trace()).evaluationEpoch>previous.evaluationEpoch,'recalculate D5');
+  assert.equal((await trace()).execution,'evaluated');
+  assert.equal((await context.host.runtime.dispatch('document.status',{id})).dirty,false);
+  assert.deepEqual(readFileSync(path),source);
   await gridValue(sheet,'D5','4');
   await gridValue(sheet,'D6','-444');
   await gridValue(sheet,'D7','1');
   await shot('checklist-xlsx-99-formulas-calculated-in-app');
+  await context.pressEnter('.worksheet-formula-editing > input:first-child','J3');
+  await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell==="J3"'),'select a blank cell');
+  await context.pressEnter('.worksheet-formula-editing > .worksheet-formula-input','37');
+  await gridValue(sheet,'J3','37');
+  await hit('undo marker','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await gridValue(sheet,'J3','');
+  await hit('redo marker','.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await gridValue(sheet,'J3','37');
   await saveDocument();
   const saved=new TextDecoder().decode(unzipSync(readFileSync(path))['xl/worksheets/sheet1.xml']);
   assert.match(saved,/<c r="D5"[^>]*><f>SUM\(_xlfn\._xlws\.FILTER.*?<\/f><v>4<\/v><\/c>/u);
   assert.match(saved,/<c r="D6"[^>]*><f>_xlfn\._xlws\.PY\(.*?<\/f><v>-444<\/v><\/c>/u);
 
   await reopenSavedOffice(filename,grid);
+  await gridValue(sheet,'J3','37');
   await gridValue(sheet,'D5','4');
   await gridValue(sheet,'D6','-444');
   await gridValue(sheet,'D7','1');

@@ -6,7 +6,32 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "linkedExports": true, "browserDirectory": "dist/ui", "browserBundles": ["office-print"] },
   "exports": {
+    "./ui/document-inline": { "types": "./src/ui/document-inline.ts", "default": "./dist/ui/document-inline.js" },
+    "./ui/document-pages": { "types": "./src/ui/document-pages.ts", "default": "./dist/ui/document-pages.js" },
+    "./ui/office-attachment-thumbnail": { "types": "./src/ui/office-attachment-thumbnail.ts", "default": "./dist/ui/office-attachment-thumbnail.js" },
+    "./ui/office-chart-hit": { "types": "./src/ui/office-chart-hit.ts", "default": "./dist/ui/office-chart-hit.js" },
+    "./ui/office-chart-presentation": { "types": "./src/ui/office-chart-presentation.ts", "default": "./dist/ui/office-chart-presentation.js" },
+    "./ui/office-chart-special": { "types": "./src/ui/office-chart-special.ts", "default": "./dist/ui/office-chart-special.js" },
+    "./ui/office-chart": { "types": "./src/ui/office-chart.ts", "default": "./dist/ui/office-chart.js" },
+    "./ui/office-print": { "types": "./src/ui/office-print.ts", "default": "./dist/ui/office-print.js" },
+    "./ui/office-ribbon": { "types": "./src/ui/office-ribbon.ts", "default": "./dist/ui/office-ribbon.js" },
+    "./ui/office-svg-file": { "types": "./src/ui/office-svg-file.ts", "default": "./dist/ui/office-svg-file.js" },
+    "./ui/office-workbench": { "types": "./src/ui/office-workbench.ts", "default": "./dist/ui/office-workbench.js" },
+    "./ui/page-range": { "types": "./src/ui/page-range.ts", "default": "./dist/ui/page-range.js" },
+    "./ui/document-protection": { "types": "./src/ui/document-protection.ts", "default": "./dist/ui/document-protection.js" },
+    "./ui/sheet-chart-scale": { "types": "./src/ui/sheet-chart-scale.ts", "default": "./dist/ui/sheet-chart-scale.js" },
+    "./ui/slide-chart-scene": { "types": "./src/ui/slide-chart-scene.ts", "default": "./dist/ui/slide-chart-scene.js" },
+    "./ui/slide-picture-resources": { "types": "./src/ui/slide-picture-resources.ts", "default": "./dist/ui/slide-picture-resources.js" },
+    "./ui/word-art": { "types": "./src/ui/word-art.ts", "default": "./dist/ui/word-art.js" },
+    "./ui/office-clipboard": { "types": "./src/ui/office-clipboard.ts", "default": "./dist/ui/office-clipboard.js" },
+    "./ui/word-field-profile": { "types": "./src/ui/word-field-profile.ts", "default": "./dist/ui/word-field-profile.js" },
+    "./ui/office-file-versions": { "types": "./src/ui/office-file-versions.ts", "default": "./dist/ui/office-file-versions.js" },
+    "./ui/word-ink": { "types": "./src/ui/word-ink.ts", "default": "./dist/ui/word-ink.js" },
+    "./ui/word-schema-dialog": { "types": "./src/ui/word-schema-dialog.ts", "default": "./dist/ui/word-schema-dialog.js" },
+    "./ui/word-schema-notes": { "types": "./src/ui/word-schema-notes.ts", "default": "./dist/ui/word-schema-notes.js" },
+    "./ui/office-typography": { "types": "./src/ui/office-typography.ts", "default": "./dist/ui/office-typography.js" },
     "./canvas/images": {
       "types": "./src/canvas/images.ts",
       "default": "./dist/canvas/images.js"
@@ -131,6 +156,10 @@
       "types": "./src/drawing/shapeGeometry.ts",
       "default": "./dist/drawing/shapeGeometry.js"
     },
+    "./docx/open-type": {
+      "types": "./src/docx/open-type.ts",
+      "default": "./dist/docx/open-type.js"
+    },
     "./docx/reflow": {
       "types": "./src/docx/reflow.ts",
       "default": "./dist/docx/reflow.js"
@@ -166,6 +195,10 @@
     "./docx/clipboard-paste": {
       "types": "./src/docx/clipboard-paste.ts",
       "default": "./dist/docx/clipboard-paste.js"
+    },
+    "./clipboard": {
+      "types": "./src/clipboard.ts",
+      "default": "./dist/clipboard.js"
     },
     "./docx/revision-selection": {
       "types": "./src/docx/revision-selection.ts",
@@ -277,6 +310,7 @@
     }
   },
   "dependencies": {
+    "@mokrew/workbench": "0.5.0",
     "@mokrew/contracts": "0.5.0",
     "cfb": "1.2.2",
     "fflate": "0.8.2",

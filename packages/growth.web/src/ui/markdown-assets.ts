@@ -1,6 +1,6 @@
 import type { Tab } from '@mokrew/workbench/workbench';
-import { element, icon } from './dom.js';
-import { invoke, output } from './panels.js';
+import { element, icon } from '@mokrew/workbench/ui/elements';
+import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Workbench } from './web.js';
 
 export type MarkdownFile = Pick<Tab, 'resource' | 'workspaceId' | 'sessionId' | 'homeWorkspaceId'>;

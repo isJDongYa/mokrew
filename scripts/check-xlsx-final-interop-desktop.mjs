@@ -197,7 +197,7 @@ export async function checkXlsxFinalInterop({ openOffice, reopenSavedOffice, sav
     await openOffice(wholeColumn, grid);
     await edit();
     await hit('show formula commands', enabledTab('公式'));
-    await hit('calculate the original whole-column formula', button(toolbar, '重新计算') + ':not(:disabled)');
+    await hit('calculate the original whole-column formula', button(toolbar, '计算工作簿') + ':not(:disabled)');
     await gridValue('Reference audit', 'B5', '20');
     await select('B5');
     assert.equal(await evaluate(ui(expression) + '.value'), '=' + wholeFormula);

@@ -1003,7 +1003,8 @@ export async function checkXlsxVisualDimensions({ activeDocument, call, evaluate
   const open = file => openOffice(file, grid);
   const go = async (selection, active = selection) => {
     await pressEnter(field, selection);
-    await until(() => evaluate(`${ui(field)}?.value === ${JSON.stringify(selection)} &&
+    await until(() => evaluate(`${ui(field)}?.value === ${JSON.stringify(active)} &&
+      ${ui(field)}?.getAttribute("aria-description") === ${JSON.stringify(selection)} &&
       ${ui('.worksheet-active-cell')}?.dataset.cell === ${JSON.stringify(active)}`), 'worksheet selects ' + selection);
   };
   const saveGeometry = async () => {
@@ -1039,7 +1040,7 @@ export async function checkXlsxVisualDimensions({ activeDocument, call, evaluate
   await until(() => evaluate(`Boolean(${ui(zoom)})`), 'the zoom control is available');
   await valueOf(zoom, '125%');
   await until(() => evaluate(`${ui(grid)}.style.zoom === '1.25'`), 'grid zoom is set to 125 percent');
-  await go('B5:C5', 'C5');
+  await go('B5:C5', 'B5');
   const guide = '.worksheet-resize-guide:not([hidden])';
   const handle = await evaluate(`(() => {
     const header = ${ui(col(2))};
@@ -1085,7 +1086,7 @@ export async function checkXlsxVisualDimensions({ activeDocument, call, evaluate
   await measured(col(3), 'width', 175 * 1.25);
   await measured(square('B5'), 'width', 217 * 1.25);
   assert.equal((await status()).cursor, original.cursor + 1);
-  await go('B5:C5', 'C5');
+  await go('B5:C5', 'B5');
   await hit('undo one native column resize', 'button[aria-label="撤销"]:not(:disabled)');
   await measured(col(2), 'width', 175 * 1.25);
   assert.equal((await status()).dirty, false);
@@ -1102,7 +1103,8 @@ export async function checkXlsxVisualDimensions({ activeDocument, call, evaluate
   await measured(row(5), 'height', 67 * 1.25);
   await measured(square('B5'), 'height', 67 * 1.25);
   await measured(square('B8'), 'height', 17 * 1.25);
-  assert.equal(await evaluate(`${ui(field)}.value`), 'B5:C5');
+  assert.equal(await evaluate(`${ui(field)}.value`), 'B5');
+  assert.equal(await evaluate(`${ui(field)}.getAttribute("aria-description")`), 'B5:C5');
   await saveGeometry();
   passed('XLSX-E124');
 
@@ -1148,7 +1150,7 @@ export async function checkXlsxVisualDimensions({ activeDocument, call, evaluate
   await gridValue('Measurements', 'D5', '40');
   await measured(col(4), 'width', 276 * 1.25);
   await pressEnter(field, 'A6:A7');
-  await until(() => evaluate(`${ui(field)}?.value === 'A6:A7'`), 'the hidden row range is selected by address');
+  await until(() => evaluate(`${ui(field)}?.value === 'A6' && ${ui(field)}?.getAttribute('aria-description') === 'A6:A7'`), 'the hidden row range is selected by address');
   await visibility('取消隐藏所选行');
   await gridValue('Measurements', 'D6', '135');
   await measured(row(6), 'height', 50 * 1.25);
@@ -1223,11 +1225,11 @@ export async function checkXlsxVisualDimensions({ activeDocument, call, evaluate
   await levelButton('column',1);
   await displayed('column',1);
   await visibleBands([],[]);
-  await go('A5:A10','A10');
+  await go('A5:A10','A5');
   await hit('open the current worksheet selection commands','.worksheet-display');
   await hit('show selection criteria','[role=menuitem][aria-label="定位条件"]');
   await hit('select only the outline-visible worksheet cells','[role=menuitem][aria-label="仅选可见单元格"]');
-  await until(()=>evaluate(ui('.worksheet-formula > input:first-child')+'?.value === "A5,A10"'),
+  await until(()=>evaluate(ui('.worksheet-formula > input:first-child')+'?.getAttribute("aria-description") === "A5,A10"'),
     'collapsed outline rows are excluded from the actual logical selection');
   await shot('xlsx-visual-015-collapsed-levels');
   await saveDocument();

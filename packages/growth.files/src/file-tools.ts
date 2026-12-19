@@ -6,7 +6,7 @@ import { mimeOf } from '@mokrew/contracts/mime';
 import { fileKind } from '@mokrew/contracts/file-format';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { optionalString, string } from '@mokrew/contracts/schema';
-import { inside, tool } from '@mokrew/contracts/tool';
+import { tool } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { workspaceSearch, workspaceReplace } from './workspace-search.js';
 

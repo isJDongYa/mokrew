@@ -34,6 +34,14 @@
       "types": "./src/context-window.ts",
       "default": "./dist/context-window.js"
     },
+    "./document-tools": {
+      "types": "./src/document-tools.ts",
+      "default": "./dist/document-tools.js"
+    },
+    "./document-review": {
+      "types": "./src/document-review.ts",
+      "default": "./dist/document-review.js"
+    },
     "./document-engine": {
       "types": "./src/document-engine.ts",
       "default": "./dist/document-engine.js"

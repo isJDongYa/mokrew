@@ -9,7 +9,7 @@ import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { approvalTargetLabel, canAssociateWorkspace, checkingGoal, named, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
 import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Template, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
-import { say, thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
+import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted } from '@mokrew/tree/transport';
 import { confirmSubmission, readSystemPrompt, sessionInputs, selectedSystemPrompt, systemPromptOption, terminalReply, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';

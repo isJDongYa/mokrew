@@ -12,10 +12,10 @@ import { openSkillReferencePicker, referenceTransfer } from './reference-picker.
 import { thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import type { SessionHome } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, resourceIcon, updateIconButton } from './dom.js';
-import type { Anchor, MenuAction } from './dom.js';
+import { button, cursor, element, icon, resourceIcon, updateIconButton } from '@mokrew/workbench/ui/elements';
+import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
-import { openPathPicker } from './path-picker.js';
+import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { composerReferenceMenu } from './composer-reference-menu.js';
 import { createGoalBar } from './session-goal.js';
 import { diagnosticMessage } from '@mokrew/contracts/diagnostics';

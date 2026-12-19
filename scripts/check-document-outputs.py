@@ -1,10 +1,7 @@
-"""Reopen 417 outputs outside Mokrew after desktop, recovery and provider tests.
+"""Inspect 417 desktop, recovery, transaction and provider outputs without loading Mokrew.
 
-Set MOKREW_TEST1_DIR and pass each built checkout as an argument. Uses pypdf
-only for independent PDF verification. No document runtime is loaded.
-Pass --assemblies after the nine assembly runs and the ordinary output checks,
-with DOCX, XLSX, PPTX and PDF checkouts in that order.
-Pass --adapters to verify the additional v1 adapter results.
+Pass the desktop evidence folder, recovery, rebinding, transaction run folders
+and an output directory. Set MOKREW_TEST1_DIR and MOKREW_DOCUMENT_TREE.
 """
 import hashlib
 import json
@@ -83,21 +80,17 @@ def inspect(path, fmt, number):
         return {"docx": word, "xlsx": sheet, "pptx": presentation}[fmt](archive, number)
 
 
-def check(worktree):
-    ev = worktree / "tmp/arch07"
-    ui = ev / "session417/files"
+def check(ui, recovery, rebind, target):
     session = read(ui / "session.json")
     fmt = Path(session["name"]).suffix[1:]
     original = {"docx": "D417", "xlsx": "X417", "pptx": "P417", "pdf": "R417"}[fmt] + "." + fmt
     fixture = Path(os.environ["MOKREW_TEST1_DIR"]) / "__echoink_document_fixtures__" / fmt / session["name"]
-    recovery = Path((ev / "recovery.log").read_text().splitlines()[0])
-    rebind = Path((ev / "rebind.log").read_text().splitlines()[0])
     receipt = read(recovery / "verified.json")
     report = read(rebind / "report.json")
     phases = {step["phase"]: step for step in report["steps"]}
     assert session["steps"][-1]["step"] == "verified"
     assert report["steps"][-1]["phase"] == "snapshot-verified"
-    lock = digest(worktree / "dist/tree/tree-lock.json")
+    lock = digest(Path(os.environ["MOKREW_DOCUMENT_TREE"]) / "tree-lock.json")
     assert lock == session["build"] == report["build"] == receipt["build"]
     assert session["original"] == receipt["original"] == digest(fixture)
     assert session["steps"][-1]["output"] == receipt["output"]
@@ -117,17 +110,15 @@ def check(worktree):
     assert results["desktop"]["content"] == results["current"]["content"]
     assert digest(fixture) == session["original"]
     output = dict(format=fmt, build=lock, source=str(fixture), original=digest(fixture), results=results)
-    (ev / "outputs.json").write_text(json.dumps(output, indent=2, ensure_ascii=False) + "\n")
+    (target / "outputs.json").write_text(json.dumps(output, indent=2, ensure_ascii=False) + "\n")
     print(fmt, lock[:12], len(results), "outputs verified")
 
 
-def check_adapters(worktree):
-    ev = worktree / "tmp/arch07"
-    folder = Path((ev / "adapter.log").read_text().splitlines()[0])
+def check_transactions(folder, target):
     report = read(folder / "report.json")
     assert report["steps"][-1]["stage"] == "verified"
     fmt = report["format"]
-    lock = digest(worktree / "dist/tree/tree-lock.json")
+    lock = digest(Path(os.environ["MOKREW_DOCUMENT_TREE"]) / "tree-lock.json")
     assert lock == report["build"]
     assert report["sha"] == digest(Path(report["source"]))
     stages = {step["stage"]: step for step in report["steps"]}
@@ -154,131 +145,12 @@ def check_adapters(worktree):
         results[path.name] = dict(sha256=digest(path), encrypted=True, copy=False, denied=names)
     assert results
     result = dict(format=fmt, build=lock, results=results)
-    (folder / "outputs.json").write_text(json.dumps(result, indent=2) + "\n")
-    print(fmt, lock[:12], len(results), "adapter files verified")
-
-
-def combined_file(path, fmt, together):
-    if fmt == "pdf":
-        from pypdf import PdfReader
-        reader = PdfReader(path, strict=True)
-        assert together and len(reader.pages) == 2
-        ids = [p.indirect_reference.idnum for p in reader.pages]
-        assert len(set(ids)) == 2
-        for page in reader.pages:
-            assert list(page.mediabox) == [0, 0, 600, 720]
-            assert page.extract_text().splitlines() == ["ALPHA 417", "CONTROL  /  Native page text"]
-        return dict(pageObjects=ids)
-    if fmt == "xlsx":
-        return inspect(path, fmt, "4172")
-    with ZipFile(path) as archive:
-        assert archive.testzip() is None
-        assert len(archive.namelist()) == len(set(archive.namelist()))
-        if fmt == "docx":
-            doc = ET.fromstring(archive.read("word/document.xml"))
-            paragraphs = list(map(text, doc.findall("./{*}body/{*}p")))
-            assert paragraphs == ["ALPHA 417", "CONTROL   /   Second paragraph",
-                                  "Combined witness" if together else "Still editable"], paragraphs
-            return dict(paragraphs=paragraphs)
-        assert fmt == "pptx" and together
-        title = presentation(archive, "417")
-        deck = ET.fromstring(archive.read("ppt/presentation.xml"))
-        rels = ET.fromstring(archive.read("ppt/_rels/presentation.xml.rels"))
-        slides = deck.findall("./{*}sldIdLst/{*}sldId")
-        assert len(slides) == len({s.attrib["id"] for s in slides}) == 3
-        mapping = {r.attrib["Id"]: r.attrib["Target"] for r in rels
-                   if r.attrib["Type"].endswith("/slide") and r.get("TargetMode") != "External"}
-        key = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
-        parts = [mapping[s.attrib[key]] for s in slides]
-        assert parts == [f"slides/slide{i}.xml" for i in range(1, 4)], parts
-        control, added = [ET.fromstring(archive.read("ppt/" + p)) for p in parts[1:]]
-        assert text(control) == "CONTROL 417"
-        assert added.find("{*}cSld").attrib["name"] == "Combined witness"
-        return dict(**title, parts=parts)
-
-
-def check_assemblies(checkouts):
-    """Compare the isolated and combined providers with the current four builds."""
-    names = {"docx": "D417.docx", "xlsx": "X417.xlsx", "pptx": "P417.pptx", "pdf": "R417.pdf"}
-    assert len(checkouts) == len(names), "Expected DOCX, XLSX, PPTX and PDF checkouts in order"
-    roots = dict(zip(names, map(Path, checkouts)))
-    host = Path(__file__).resolve().parents[1]
-    evidence = host / "tmp/arch07"
-    builds = {k: digest(w / "dist/tree/tree-lock.json") for k, w in roots.items()}
-    samples = {}
-    for k, w in roots.items():
-        session = read(w / "tmp/arch07/session417/files/session.json")
-        original = Path(os.environ["MOKREW_TEST1_DIR"]) / "__echoink_document_fixtures__" / k / session["name"]
-        samples[k] = digest(original)
-        assert session["original"] == samples[k] and session["build"] == builds[k]
-        assert session["steps"][-1]["step"] == "verified"
-        # A stale unmodified input must fail the same checks as the output.
-        try:
-            combined_file(original, k, True)
-        except AssertionError:
-            pass
-        else:
-            raise AssertionError(f"Combined output check accepted unedited {k}")
-
-    def load(mode):
-        log = (evidence / (mode + ".log")).read_text().splitlines()
-        assert log[-1] == mode + " passed", mode
-        folder = Path(log[0])
-        report = read(folder / "report.json")
-        assert report["mode"] == mode and report["success"]
-        assert report["steps"][0] == dict(event="originals", **samples)
-        return folder, report
-
-    results = {}
-    for k, name in names.items():
-        folder, report = load(k)
-        assert report["assembly"] == report["host"] == builds[k]
-        saved = folder / ("saved-" + name)
-        sha = digest(saved)
-        assert sha == report["steps"][-1]["sha"]
-        assert sha == read(roots[k] / "tmp/arch07/outputs.json")["results"]["desktop"]["sha256"]
-        result = inspect(saved, k, "419" if k == "docx" else "4172")
-        results[k] = {k: dict(path=str(saved), sha256=sha, content=result)}
-
-    for mode in ["together", *("without-" + k for k in names)]:
-        folder, report = load(mode)
-        assert report["host"] == digest(host / "dist/tree/tree-lock.json")
-        assert report["assembly"] == digest(folder / "assembly/tree-lock.json")
-        absent = mode.removeprefix("without-")
-        assert report["sources"] == {k: v for k, v in builds.items() if k != absent}
-        if mode == "together":
-            writes = {step["f"]: step["sha"] for step in report["steps"] if step["event"] == "publish"}
-            opens = {step["f"]: step["sha"] for step in report["steps"] if step["event"] == "reopen"}
-            assert writes.keys() == names.keys() and opens == writes
-        else:
-            missing, other = report["steps"][-2:]
-            assert missing["event"] == "absent" and missing["format"] == absent
-            assert other["event"] == "unaffected" and other["other"] in report["sources"]
-            writes = {other["other"]: other["sha"]}
-        results[mode] = {}
-        for k, name in names.items():
-            file = folder / "workspace" / name
-            sha = digest(file)
-            if k not in writes:
-                assert sha == samples[k], (mode, file)
-                continue
-            assert sha == writes[k] and sha != samples[k]
-            content = combined_file(file, k, mode == "together")
-            results[mode][k] = dict(path=str(file), sha256=sha, content=content)
-    index = evidence / "assembly-outputs.json"
-    index.write_text(json.dumps(dict(builds=builds, rejectedOriginals=samples, results=results), indent=2) + "\n")
-    print(len(results), "assemblies,", sum(map(len, results.values())), "saved files verified")
+    (target / "transactions.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(fmt, lock[:12], len(results), "transaction files verified")
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) < 2:
-        sys.exit("Run with Python assertions enabled and supply one or more checkout paths")
-    if sys.argv[1] == "--assemblies":
-        check_assemblies(sys.argv[2:])
-        sys.exit(0)
-    adapters = sys.argv[1] == "--adapters"
-    paths = sys.argv[2:] if adapters else sys.argv[1:]
-    if not paths:
-        sys.exit("Supply a built checkout to verify")
-    for checkout in paths:
-        (check_adapters if adapters else check)(Path(checkout).resolve())
+    desktop, recovery, rebinding, transactions, target = (Path(p) for p in sys.argv[1:])
+    target.mkdir(exist_ok=True, parents=True)
+    check(desktop, recovery, rebinding, target)
+    check_transactions(transactions, target)

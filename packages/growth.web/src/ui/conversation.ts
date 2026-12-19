@@ -6,8 +6,8 @@ import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, syncChildren } from './dom.js';
-import type { Anchor, MenuAction } from './dom.js';
+import { button, cursor, element, icon, syncChildren } from '@mokrew/workbench/ui/elements';
+import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 import { renderMedia, mediaStatus } from './conversation-media.js';
@@ -21,7 +21,7 @@ import { createExecution } from './conversation-execution.js';
 import { markdownPlainText } from './markdown-engine.js';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { RenderedMarkdown } from './markdown-renderer.js';
-import { openPathPicker } from './path-picker.js';
+import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { openTemplatePicker } from './template-picker.js';
 
 export function createTreeView(app: Workbench, root: HTMLElement): Panel {

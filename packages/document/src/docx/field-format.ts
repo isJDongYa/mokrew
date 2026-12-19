@@ -81,7 +81,22 @@ export function wordResultSwitch(result:string, format:string, locale='en-US'):s
       }
       return /^[A-Z]/u.test(format)?letters:letters.toLowerCase();
     }
-    case 'dbnum1': case 'chinesenum1':return chineseCount(value);
+    case 'zodiac1': case 'zodiac2': {
+      if (!Number.isSafeInteger(value)||value<1)return;
+      const cycle=format.toLowerCase()==='zodiac1'?'甲乙丙丁戊己庚辛壬癸':'子丑寅卯辰巳午未申酉戌亥';
+      return cycle[(value-1)%cycle.length];
+    }
+    case 'gb1':case 'gb2':case 'gb3':case 'gb4': {
+      if(!Number.isSafeInteger(value)||value<1)return;
+      const style=format.toLowerCase();
+      if(style==='gb4')return value<=10?String.fromCodePoint(0x321f+value):undefined;
+      if(style==='gb3')return value<=50?pageNumberText(value,'decimalEnclosedCircle'):undefined;
+      if(value<=20)return String.fromCodePoint((style==='gb1'?0x2487:0x2473)+value);
+      return;
+    }
+    case 'chinesenum2':return Number.isSafeInteger(value)?rmb(value)?.replace(/元整$/u,''):undefined;
+    case 'chinesenum4':return rmb(value);
+    case 'dbnum1': case 'chinesenum1': case 'chinesenum3':return chineseCount(value);
     case 'dbnum2':return rmb(value);
     case 'dbnum3':return Number.isFinite(value) ? pageNumberText(value,'decimalFullWidth') : undefined;
     default:return;

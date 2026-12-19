@@ -6,7 +6,7 @@ import {unzipSync} from 'fflate';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
   from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 import {annotationObjects,insertNotes,removeAnnotations,sheetAnnotationTools}
-  from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-annotation-tools.js';
+  from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-annotation-tools.js';
 
 const sheet='workbook:sheet:1',zh=(s)=>s;
 const options={preview:false};

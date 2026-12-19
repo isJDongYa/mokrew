@@ -6,7 +6,24 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "browserDirectory": "dist/ui" },
   "exports": {
+    "./ui/document-modules": { "types": "./src/ui/document-modules.ts", "default": "./dist/ui/document-modules.js" },
+    "./ui/panel-tools": { "types": "./src/ui/panel-tools.ts", "default": "./dist/ui/panel-tools.js" },
+    "./ui/path-picker": { "types": "./src/ui/path-picker.ts", "default": "./dist/ui/path-picker.js" },
+    "./ui/pointer-gesture": { "types": "./src/ui/pointer-gesture.ts", "default": "./dist/ui/pointer-gesture.js" },
+    "./ui/elements": {
+      "types": "./src/ui/elements.ts",
+      "default": "./dist/ui/elements.js"
+    },
+    "./ui/picture": {
+      "types": "./src/ui/picture.ts",
+      "default": "./dist/ui/picture.js"
+    },
+    "./ui/values": {
+      "types": "./src/ui/values.ts",
+      "default": "./dist/ui/values.js"
+    },
     "./question-ui": {
       "types": "./src/question-ui.ts",
       "default": "./dist/question-ui.js"

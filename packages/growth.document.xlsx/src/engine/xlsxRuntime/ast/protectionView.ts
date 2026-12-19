@@ -85,3 +85,21 @@ export function assertPivotWrites(ast:XlsxReadAst,sheet:Worksheet,writes:Iterabl
       throw Object.assign(new Error('工作表受保护，单元格 '+cell+' 已锁定。'),{code:'XLSX_PROTECTED'});
   }
 }
+
+type FormulaSheet={
+  protection?:{sheet?:boolean};
+  cellPresentations?:ReadonlyMap<string,{resolvedStyle?:{protection?:{hidden?:boolean}}}>;
+};
+export function formulaRestricted(sheet:FormulaSheet|undefined,address:string) {
+  return !!(sheet?.protection?.sheet&&sheet.cellPresentations?.get(address)?.resolvedStyle?.protection?.hidden);
+}
+
+// Drop formula text and derived parser details at the read boundary. Neither
+// the source AST nor the internal calculation cache is changed.
+export function authorizedPreviewCell<T extends {ref:string}>(sheet:FormulaSheet|undefined,cell:T):T{
+  if(!formulaRestricted(sheet,cell.ref))return cell;
+  const result={...cell};
+  for(const key of ['formula','formulaBarValue','formulaDiagnostic','offlineFormula','calculationIssue'])
+    Reflect.deleteProperty(result,key);
+  return result;
+}

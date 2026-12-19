@@ -1,3 +1,4 @@
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
@@ -10,7 +11,7 @@ import {build} from 'esbuild';
 import {unzipSync} from 'fflate';
 import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 
-const fixtures=resolve(process.argv[2]??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx');
+const fixtures=resolve(process.argv[2]??resolve(process.env.MOKREW_TEST1_DIR ?? '../../test_echo_code/test1', '__echoink_document_fixtures__/xlsx'));
 const source=readFileSync(join(fixtures,'xlsx-97-native-worksheet-images.xlsx'));
 const file='pictures.xlsx',sheetId='workbook:sheet:1',options={preview:false};
 const fresh=()=>open(file,source,options);
@@ -137,10 +138,10 @@ if(process.env.XLSX_TEST_CHROME)test('Worksheet compression, resize, crop, rotat
   }
 });
 async function runBrowser(payload){
-  const base='./dist/tree/node_modules/@mokrew/growth.web/dist/ui/';
-  const bundle=await build({stdin:{contents:"export * from '"+base+"sheet-picture-tools.js';export * from '"+base+"sheet-picture-effects.js';export * from '"+base+"sheet-picture-export.js'",resolveDir:process.cwd()},
+  const ui="./dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/";
+  const bundle=await build({stdin:{contents:"export * from '"+ui+"sheet-picture-tools.js';export * from '"+ui+"sheet-picture-effects.js';export * from '"+ui+"sheet-picture-export.js'",resolveDir:process.cwd()},
     globalName:'tools',format:'iife',platform:'browser',bundle:true,write:false});
-  const css=['workbench','panels'].map(k=>readFileSync('packages/growth.web/assets/'+k+'.css','utf8')).join('\n');
+  const css=await sheetDialogStyles();
   const folder=mkdtempSync(join(tmpdir(),'xlsx-picture-dialog-'));
   try{
     const page=join(folder,'picture.html');

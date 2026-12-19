@@ -1,3 +1,4 @@
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -9,17 +10,17 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {build} from 'esbuild';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 
-const web=resolve('dist/tree/node_modules/@mokrew/growth.web'),sheet='workbook:sheet:1',name='controls.xlsx';
+const worksheet=resolve('dist/tree/node_modules/@mokrew/growth.document.xlsx'),sheet='workbook:sheet:1',name='controls.xlsx';
 
 // Run both real dialogs in a private headless profile. Each read and edit
 // is handled by the Node workbook session, never by a canned preview.
 const fixtures=process.argv[2]??process.env.MOKREW_XLSX_FIXTURES??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx';
 const source='xlsx-77-harbor-readings-gb18030.csv';
 const content=readFileSync(join(fixtures,source)).toString('base64');
-const script=async(module,globalName)=>(await build({entryPoints:[join(web,'dist/ui/'+module+'.js')],
+const script=async(module,globalName)=>(await build({entryPoints:[join(worksheet,'dist/ui/'+module+'.js')],
   globalName,bundle:true,write:false})).outputFiles[0].text;
 const code=await script('sheet-csv-import','csv')+'\n'+await script('sheet-data-tools','split');
-const css=['workbench','panels'].map(n=>readFileSync(join(web,'assets',n+'.css'),'utf8')).join('\n');
+const css=await sheetDialogStyles();
 const chrome=process.env.XLSX_TEST_CHROME;
 assert.ok(chrome&&existsSync(chrome),'Set XLSX_TEST_CHROME');
 const raw=(s,cell,sheetId=sheet)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell}}).xlsx.cell;

@@ -30,7 +30,7 @@ type HeaderRun = HeaderAppearance & ({ text: string; image?: never } | { text?: 
 type NotePoint = { column:number; row:number; columnOffset:number; rowOffset:number };
 type PrintNote = { ref:string; text:string; author?:string; visible?:boolean; anchor?:{from:NotePoint;to:NotePoint} };
 type PrintSource = { notes?: PrintNote[]; name: string; maxRow: number; maxColumn: number; layout?: SheetLayout; area?: string;
-  titles?: string; fitToPage: boolean; autoPageBreaks?: boolean; rightToLeft?: boolean; printSettings?: PrintSettings };
+  titles?: string; bottomTitles?:string; fitToPage: boolean; autoPageBreaks?: boolean; rightToLeft?: boolean; printSettings?: PrintSettings };
 
 function references(formula = ''): string[] {
   // Quoted worksheet names can contain commas and escaped apostrophes.
@@ -54,7 +54,7 @@ function repetitions(formula?: string): { rows?: Band; columns?: Band } {
   const result: { rows?: Band; columns?: Band } = {};
   for (const reference of references(formula)) {
     const rows = /^\$?(\d+):\$?(\d+)$/u.exec(reference);
-    if (rows && Number(rows[1]) >= 1 && Number(rows[2]) <= sheetLimits.rows) result.rows = extent(Number(rows[1]), Number(rows[2]));
+    if (rows && [rows[1],rows[2]].every(i=>Number(i)>=1&&Number(i)<=sheetLimits.rows)) result.rows = extent(Number(rows[1]), Number(rows[2]));
     const cols = /^(\$?[A-Z]{1,3}):(\$?[A-Z]{1,3})$/iu.exec(reference);
     if (cols) {
       const a = sheetAddress(cols[1] + '1');
@@ -65,22 +65,27 @@ function repetitions(formula?: string): { rows?: Band; columns?: Band } {
   return result;
 }
 
-function lastFittingIndex(axis: Axis, first: number, budget: number, repeat?: Band) {
+function lastFittingIndex(axis: Axis, first: number, budget: number, repeat?: Band, footer?:Band) {
   const reserved = repeat && repeat.first < first ? axis.offset(Math.min(first, repeat.last + 1)) - axis.offset(repeat.first) : 0;
-  const edge = axis.offset(first) + Math.max(1, budget - reserved);
+  const trailing=footer?axis.offset(footer.last+1)-axis.offset(footer.first):0;
+  let edge=axis.offset(first)+Math.max(1,budget-reserved-trailing);
+  // A repeated bottom row consumes space once, including on its original page.
+  if(footer&&first<=footer.last&&edge>=axis.offset(footer.first)){
+    edge+=axis.offset(footer.last+1)-axis.offset(Math.max(first,footer.first));
+  }
   return edge >= axis.total ? Number.MAX_SAFE_INTEGER : axis.at(edge) - 1;
 }
 
 // A ratio based only on the total width/height can produce an extra page
 // when a repeated title takes space, or a row cannot be split. Check the
 // same boundaries as the paginator without allocating trial page lists.
-function fitScale(scale: number, range: Band, axis: Axis, space: number, limit: number, repeat?: Band) {
+function fitScale(scale: number, range: Band, axis: Axis, space: number, limit: number, repeat?: Band, footer?:Band) {
   if (!limit || scale <= .1) return scale;
   let high = Math.min(scale, space * limit / Math.max(1, axis.offset(range.last + 1) - axis.offset(range.first)));
   const fits = (candidate: number) => {
     let first = range.first;
     for (let index = 0; index < limit && first <= range.last; index++) {
-      const last = lastFittingIndex(axis, first, space / candidate, repeat);
+      const last = lastFittingIndex(axis, first, space / candidate, repeat,footer);
       if (last < first) return false;
       first = last + 1;
     }
@@ -97,24 +102,30 @@ function fitScale(scale: number, range: Band, axis: Axis, space: number, limit: 
   return low;
 }
 
-function bands(range: Band, axis: Axis, budget: number, breaks: ManualBreaks | undefined, repeat?: Band): Band[] {
+function bands(range: Band, axis: Axis, budget: number, breaks: ManualBreaks | undefined, repeat?: Band,footer?:Band): Band[] {
   const manual = (breaks?.breaks ?? []).filter(item => item.manual).map(item => item.position + 1).sort((a, b) => a - b);
   const result: Band[] = [];
   let breakIndex = 0;
   for (let first = range.first; first <= range.last;) {
     while (manual[breakIndex] !== undefined && manual[breakIndex]! <= first) breakIndex++;
-    const fit = lastFittingIndex(axis, first, budget, repeat);
+    if(footer&&result.length&&first>=footer.first&&first<=footer.last){
+      first=footer.last+1;
+      continue;
+    }
+    const fit = lastFittingIndex(axis, first, budget, repeat,footer);
     const last = Math.max(first, Math.min(range.last, fit, (manual[breakIndex] ?? Infinity) - 1));
     result.push({ first, last });
     first = last + 1;
   }
   return result;
 }
-function sizes(axis: Axis, band: Band, scale: number, repeat?: Band): { index: number; size: number }[] {
+function sizes(axis: Axis, band: Band, scale: number, repeat?: Band,footer?:Band): { index: number; size: number }[] {
   const items = [];
   const ranges = repeat && repeat.first < band.first ? [{ first: repeat.first, last: Math.min(repeat.last, band.first - 1) }, band] : [band];
+  if(footer)ranges.push(footer);
   for (const range of ranges) {
     for (let index = range.first; index <= range.last;) {
+      if(footer&&range!==footer&&index>=footer.first&&index<=footer.last){index=footer.last+1;continue}
       const distance = axis.offset(index);
       const size = axis.size(index);
       if (size > 0) {
@@ -200,7 +211,7 @@ function paginateNotes(notes: PrintNote[], width: number, height: number) {
 export function createSheetPrintLayout(source: PrintSource) {
   const settings = source.printSettings ?? {};
   const setup = settings.pageSetup ?? {};
-  const paper = sheetPaperDimensions(setup);
+  const paper = sheetPaperDimensions(settings.pageSetup??{paperSize:9});
   // Reverse the authored inch-to-mm conversion before applying the CSS
   // resolution. An exact 4-inch sheet must still be 384 CSS pixels wide.
   const width = paper.width / 25.4 * 96;
@@ -212,15 +223,19 @@ export function createSheetPrintLayout(source: PrintSource) {
   const repeat = repetitions(source.titles);
   const axes = sheetAxes(source.layout);
   const areas = regions(source);
+  const bottom=repetitions(source.bottomTitles).rows;
+  // Ignore malformed or unprintably tall repeat ranges without modifying the source name.
+  const bottomBand=bottom&&bottom.first<=bottom.last&&
+    axes.rows.offset(bottom.last+1)-axes.rows.offset(bottom.first)<availableHeight*10?bottom:undefined;
   const scaleTargets = source.fitToPage ? [setup.fitToWidth ?? 1, setup.fitToHeight ?? 1] : [0, 0];
   // Fit-to-page overrides the stored scale only when a target is active.
   let scale = scaleTargets.some(Boolean) ? 1 : Math.max(.1, Math.min(4, (setup.scale ?? 100) / 100));
   if (source.fitToPage) for (const area of areas) {
     scale = fitScale(scale, area.columns, axes.columns, availableWidth, scaleTargets[0]!, repeat.columns);
-    scale = fitScale(scale, area.rows, axes.rows, availableHeight, scaleTargets[1]!, repeat.rows);
+    scale = fitScale(scale, area.rows, axes.rows, availableHeight, scaleTargets[1]!, repeat.rows,bottomBand);
   }
   const groups = areas.map(area => {
-    const rows = bands(area.rows, axes.rows, availableHeight / scale, source.fitToPage ? undefined : settings.rowBreaks, repeat.rows);
+    const rows = bands(area.rows, axes.rows, availableHeight / scale, source.fitToPage ? undefined : settings.rowBreaks, repeat.rows,bottomBand);
     const columns = bands(area.columns, axes.columns, availableWidth / scale, source.fitToPage ? undefined : settings.columnBreaks, repeat.columns);
     return { rows, columns, count: rows.length * columns.length };
   });
@@ -320,7 +335,7 @@ export function createSheetPrintLayout(source: PrintSource) {
     }
     const rowBand = group.rows[across ? Math.floor(within / group.columns.length) : within % group.rows.length]!;
     const columnBand = group.columns[across ? within % group.columns.length : Math.floor(within / group.rows.length)]!;
-    const rows = endNotes === undefined ? sizes(axes.rows, rowBand, scale, repeat.rows) : [];
+    const rows = endNotes === undefined ? sizes(axes.rows, rowBand, scale, repeat.rows,bottomBand) : [];
     const columns = endNotes === undefined ? sizes(axes.columns, columnBand, scale, repeat.columns) : [];
     const displayNotes = setup.cellComments === 'asDisplayed' ? notes.flatMap(note => {
       if (!note.visible) return [];

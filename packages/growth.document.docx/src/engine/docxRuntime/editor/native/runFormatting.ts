@@ -1,4 +1,5 @@
 // @ts-nocheck
+import {wordLigatures} from '@mokrew/document/docx/open-type';
 import { OOXML_NAMESPACE, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import {nextDocumentIdentifierBytes} from './wordIdentifiers.js';
 import { patchWordShading } from './wordDocumentEditor.part06.js';
@@ -14,7 +15,7 @@ const highlightNames = new Set(['none', 'black', 'blue', 'cyan', 'green', 'magen
     'darkCyan', 'darkGreen', 'darkMagenta', 'darkRed', 'darkYellow', 'darkGray', 'lightGray']);
 const verticalPositions = new Set(['baseline', 'superscript', 'subscript']);
 const toggles = new Map([['bold', ['b', 'bCs']], ['italic', ['i', 'iCs']], ['strike', ['strike']], ['doubleStrike', ['dstrike']], ['hidden', ['vanish']], ['complexBold',['bCs']], ['complexItalic',['iCs']], ['snapToGrid',['snapToGrid']]]);
-const tokens = new Map([['underlineStyle', underlineStyles], ['highlightName', highlightNames], ['verticalAlign', verticalPositions], ['capitalization',new Set(['none','uppercase','small-caps'])]]);
+const tokens = new Map([['ligatures',new Set(wordLigatures.map(item=>item.value))],['underlineStyle', underlineStyles], ['highlightName', highlightNames], ['verticalAlign', verticalPositions], ['capitalization',new Set(['none','uppercase','small-caps'])]]);
 const pointRanges = new Map([['fontSize', [1, 1638]], ['complexScriptFontSize',[1,1638]], ['kerning',[0,400]], ['characterSpacing', [-1584, 1584]], ['position', [-1584, 1584]], ['scaling', [1,600]]]);
 const eastAsianBrackets = new Set(['none', 'round', 'square', 'angle', 'curly']);
 const eastAsianToggles = { combine: 'combine', vertical: 'vert', verticalCompress: 'vertCompress' };
@@ -172,6 +173,7 @@ export function patchRunProperties(context, properties, format) {
         patchToggleChild(context,properties,'caps',format.capitalization === 'uppercase');
         patchToggleChild(context,properties,'smallCaps',format.capitalization === 'small-caps');
     }
+    if (format.ligatures !== undefined) patchGlyphEffect(context,properties,'ligatures',format.ligatures);
     if (format.kerning !== undefined) patchValChild(context,properties,'kern',String(Math.round(format.kerning*2)));
     if (format.doubleStrike && directWordChild(properties,'strike')) patchToggleChild(context, properties, 'strike', false);
     if (format.strike !== undefined && !format.doubleStrike && directWordChild(properties, 'dstrike')) patchToggleChild(context, properties, 'dstrike', false);
@@ -278,7 +280,13 @@ function patchGlyphEffect(context, properties, name, effect) {
     const rgb = (color,transparency=0) => make('srgbClr',{val:normalizeColor(color)},
         transparency?[make('alpha',{val:Math.round((100-transparency)*1000)})]:[]);
     let child;
-    if (name==='shadow') child=make(name,{blurRad:38100,dist:25400,dir:2700000,algn:'ctr'},[rgb('000000',55)]);
+    if (name==='ligatures') {
+        if (existing) {
+            setOoxmlAttribute(existing,w14('val'),effect);
+            return;
+        }
+        child=make(name,{val:effect});
+    } else if (name==='shadow') child=make(name,{blurRad:38100,dist:25400,dir:2700000,algn:'ctr'},[rgb('000000',55)]);
     else if (name==='glow') child=make(name,{rad:63500},[rgb('5385D4',35)]);
     else if (name==='reflection') child=make(name,{blurRad:6350,stA:50000,stPos:0,endA:0,endPos:90000,dist:12700,dir:5400000,sy:-100000,algn:'b'});
     else if (name==='props3d') child=make(name,{extrusionH:38100,prstMaterial:'plastic'},[make('bevelT',{w:12700,h:12700,prst:'circle'})]);

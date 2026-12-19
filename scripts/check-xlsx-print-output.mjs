@@ -1,3 +1,4 @@
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import {getDocument,OPS} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {unzipSync} from 'fflate';
 import assert from 'node:assert/strict';
@@ -10,9 +11,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {build} from 'esbuild';
 import {createEmptyXlsxDocumentSession as blank} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 
-const web=resolve('dist/tree/node_modules/@mokrew/growth.web'),sheet='workbook:sheet:1',name='preview.xlsx';
-const code=(await build({entryPoints:[join(web,'dist/ui/sheet-print-output.js')],globalName:'local',bundle:true,write:false})).outputFiles[0].text;
-const css=['workbench','panels'].map(n=>readFileSync(join(web,'assets',n+'.css'),'utf8')).join('\n');
+const worksheet=resolve('dist/tree/node_modules/@mokrew/growth.document.xlsx'),sheet='workbook:sheet:1',name='preview.xlsx';
+const code=(await build({entryPoints:[join(worksheet,'dist/ui/sheet-print-output.js')],globalName:'local',bundle:true,write:false})).outputFiles[0].text;
+const css=await sheetDialogStyles();
 const chrome=process.env.MOKREW_CHROME??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
 assert.ok(existsSync(chrome),'Set MOKREW_CHROME to run the UI fixture');
 const profile=mkdtempSync(join(tmpdir(),'mokrew-print-output-'));
@@ -189,7 +190,7 @@ try {
 
   // A single image crosses both manual page breaks. Sample the middle of
   // each visible quadrant in the actual paper surface rendered by Chromium.
-  const paperCode=(await build({entryPoints:[join(web,'dist/ui/sheet-print-view.js')],globalName:'paper',bundle:true,write:false})).outputFiles[0].text;
+  const paperCode=(await build({entryPoints:[join(worksheet,'dist/ui/sheet-print-view.js')],globalName:'paper',bundle:true,write:false})).outputFiles[0].text;
   await evaluate(paperCode+';void 0');
   const image=await evaluate(`(()=>{
     const canvas=document.createElement('canvas');canvas.width=110;canvas.height=65;

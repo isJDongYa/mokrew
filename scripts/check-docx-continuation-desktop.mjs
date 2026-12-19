@@ -137,7 +137,7 @@ export async function checkPageCheckpoint(context) {
       .replace('</w:sectPr>','<w:lnNumType w:countBy="2" w:start="12" w:restart="continuous"/><w:pgNumType w:start="38"/><w:cols w:num="2" w:space="240"/></w:sectPr>');
   });
   const result={name,source:copy.hash,input:copy.check(),build:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim()};
-  const device=join(tree,'node_modules/@mokrew/growth.web/dist/ui/word/render');
+  const device=join(tree,'node_modules/@mokrew/growth.document.docx/dist/ui/word/render');
   const script=buildSync({stdin:{contents:`export {wordPages} from './word-pages.js';
     export {wordPageMetrics} from './word-page-metrics.js';`,resolveDir:device},
     platform:'browser',format:'iife',globalName:'pageDevice',write:false,target:'es2024',bundle:true}).outputFiles[0].text;

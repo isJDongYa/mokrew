@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,8 +39,13 @@ test('local previews are shared by canonical path without a durable copy, and ed
     for (const format of ['docx', 'xlsx', 'pptx', 'pdf']) {
       const path = join(project, 'original.' + format);
       await call('tool.invoke', { name: 'document_create', session: first.id, input: { path } });
-      const one = await call('document.open', { path, session: first.id, editor: true });
-      const two = await call('document.open', { path: 'original.' + format, session: second.id, editor: true });
+      const firstView = { session: first.id, editor: true, ...(format === 'pptx' && { pptxEditorClient: randomUUID() }) };
+      const secondView = { session: second.id, editor: true, ...(format === 'pptx' && { pptxEditorClient: randomUUID() }) };
+      if (format === 'pptx') {
+        await assert.rejects(call('document.open', { path, session: first.id, editor: true }), /持有者标识/);
+      }
+      const one = await call('document.open', { path, ...firstView });
+      const two = await call('document.open', { path: 'original.' + format, ...secondView });
       // PDF pins the working AST to the editor owner. Aliases within that
       // owner share the AST, an unrelated chat must use a separate draft.
       if (format === 'pdf') assert.notEqual(two.id, one.id);
@@ -49,12 +54,12 @@ test('local previews are shared by canonical path without a durable copy, and ed
       if (existsSync(caseAlias)) {
         const inspected = await call('tool.invoke', { name: 'file_inspect', session: second.id, input: { path: caseAlias } });
         assert.equal(inspected.value.path, path);
-        assert.equal((await call('document.open', { path: caseAlias, session: second.id, editor: true })).id, two.id);
+        assert.equal((await call('document.open', { path: caseAlias, ...secondView })).id, two.id);
       }
       if (process.platform !== 'win32') {
         const alias = join(project, 'alias.' + format);
         symlinkSync(path, alias);
-        assert.equal((await call('document.open', { path: alias, session: second.id, editor: true })).id, two.id);
+        assert.equal((await call('document.open', { path: alias, ...secondView })).id, two.id);
       }
       await call('document.mode', { id: two.id, session: second.id, edit: true });
       assert.equal((await call('document.status', { id: two.id, session: second.id })).mode, 'edit');

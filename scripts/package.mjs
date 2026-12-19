@@ -1,30 +1,43 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { release } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { refreshSignedTree } from './signed-tree.mjs';
 import { parseArgs } from 'node:util';
 import { transformSync } from 'esbuild';
 import { cliNames, commandFile } from './cli-registration.mjs';
 import { registerDevelopmentCommands, stageLocalLaunchers } from './local-launchers.mjs';
 import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
-import { macDocumentTypes } from './file-associations.mjs';
+import { fileAssociations } from './file-associations.mjs';
 import { qpdfVersion, stageQpdf } from './stage-qpdf.mjs';
-import { copyTerminalRuntime, runtimeDependency, verifyPlatformContents } from './package-runtime.mjs';
+import { copyTerminalRuntime, runtimeDependencies, verifyPlatformContents } from './package-runtime.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const { version } = read(join(root, 'package.json'));
-const tree = join(root, 'dist/tree');
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+  release: { type: 'boolean' }, isolated: { type: 'boolean' }, tree: { type: 'string', default: 'tree' },
+} });
+if (positionals.length > 1 || values.release && values.isolated || values.isolated && !positionals.length
+  || !/^tree(?:-[a-z][a-z0-9]*)*$/u.test(values.tree)) {
+  throw new Error('用法为 package.mjs [--tree=tree] [--release | --isolated] [输出目录]。隔离打包需要指定输出目录。');
+}
+const tree = join(root, 'dist', values.tree);
 const target = nativeTarget();
 const built = read(join(tree, 'tree-lock.json'));
 if (built.version !== version || built.target?.platform !== target.platform || built.target.arch !== target.arch) {
   throw new Error('请先构建当前平台的 Mokrew');
 }
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { release: { type: 'boolean' } } });
-if (positionals.length > 1) throw new Error('用法为 package.mjs [--release] [输出目录]');
+const headless = built.selection?.profile === 'headless';
+if (built.schema !== 3 || !built.launchers?.cli || (!headless && !built.launchers.desktop)) {
+  throw new Error('安装组合缺少可运行的入口');
+}
+if (headless && !values.isolated) throw new Error('无界面安装使用 --isolated 和独立输出目录');
+const { installation } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/tree/dist/installation.js')));
+installation(tree);
+const associations = fileAssociations(built.selection);
 const local = !values.release;
 const output = resolve(positionals[0] ?? join(root, local ? 'release' : 'dist/installers'));
 const mac = target.platform === 'darwin';
@@ -43,22 +56,6 @@ function macInfo(file, key, value) {
   run('/usr/libexec/PlistBuddy', ['-c', `Set :${key} "${value}"`, file]);
 }
 
-function checksum(value) { return createHash('sha256').update(value).digest('hex') }
-
-function refreshSignedTree(program) {
-  const manifest = join(program, 'tree-lock.json');
-  const locked = read(manifest);
-  // Distribution signing changes the bytes of native helpers inside the locked Tree.
-  for (const path of Object.keys(locked.materials)) locked.materials[path] = checksum(readFileSync(join(program, path)));
-  for (const [name, entry] of Object.entries(locked.packages)) {
-    const members = entry.files.map(file => [file, locked.materials[`node_modules/${name}/${file}`]]);
-    entry.evidence = checksum(JSON.stringify(members));
-  }
-  const payload = JSON.stringify(locked, null, 2) + '\n';
-  writeFileSync(manifest, payload);
-  writeFileSync(join(program, 'tree-lock.sha256'), checksum(payload) + '\n');
-}
-
 async function finishMacApp(app, program) {
   const info = join(app, 'Contents/Info.plist');
   macInfo(info, 'CFBundleName', 'Mokrew');
@@ -70,15 +67,17 @@ async function finishMacApp(app, program) {
   run('/usr/bin/plutil', ['-replace', 'NSMicrophoneUsageDescription', '-string', '仅在选择录制讲解声音时使用麦克风。', info]);
   const plist = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', info]));
   const associationOption = Object.hasOwn(plist, 'CFBundleDocumentTypes') ? '-replace' : '-insert';
-  run('/usr/bin/plutil', [associationOption, 'CFBundleDocumentTypes', '-json', JSON.stringify(macDocumentTypes), info]);
+  run('/usr/bin/plutil', [associationOption, 'CFBundleDocumentTypes', '-json', JSON.stringify(associations.macDocumentTypes), info]);
   if (identity) {
     const { sign } = await import('@electron/osx-sign');
     await sign({ app, identity, keychain, preAutoEntitlements: false });
-    refreshSignedTree(program);
+    refreshSignedTree(program, built);
     run('codesign', ['--force', '--sign', identity, ...(keychain ? ['--keychain', keychain] : []),
       '--timestamp', '--options', 'runtime', '--preserve-metadata=entitlements', app]);
   } else {
     run('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: ['ignore', 'inherit', 'inherit'] });
+    refreshSignedTree(program, built);
+    run('codesign', ['--force', '--sign', '-', app]);
   }
   run('codesign', ['--verify', '--deep', '--strict', app]);
 }
@@ -101,10 +100,14 @@ function addCommands(app) {
 }
 
 async function assemble(app) {
-  const electron = join(root, 'node_modules/electron/dist');
+  // The npm package provisions its platform binary on first use, including after a fresh npm ci.
+  const { default: runtime } = await import('electron');
+  const electron = fileURLToPath(new URL('./dist/', import.meta.resolve('electron')));
   const source = mac ? join(electron, 'Electron.app') : electron;
   const binary = mac ? 'Contents/MacOS/Electron' : windows ? 'electron.exe' : 'electron';
-  if (!existsSync(join(source, binary))) throw new Error('请先为本机平台安装 Electron');
+  if (resolve(runtime) !== join(source, binary) || !existsSync(runtime)) {
+    throw new Error('打包需要当前项目锁定的 Electron 平台程序');
+  }
   cpSync(source, app, { recursive: true, verbatimSymlinks: true });
   const executable = join(app, dirname(binary), windows ? 'mokrew.exe' : 'mokrew');
   renameSync(join(app, binary), executable);
@@ -113,6 +116,13 @@ async function assemble(app) {
     if (existsSync(join(electron, name))) cpSync(join(electron, name), join(resources, name));
   }
   const program = join(resources, 'app');
+  await stageProgram(program);
+  addCommands(app);
+  if (mac) await finishMacApp(app, program);
+  run(executable, [join(program, 'cli.js'), 'version', '--json'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+}
+
+async function stageProgram(program) {
   cpSync(tree, program, { recursive: true });
   // The build stages use private directories. An installed application needs traversable resources.
   chmodSync(program, 0o755);
@@ -127,15 +137,13 @@ async function assemble(app) {
 
   const dependencies = join(program, 'node_modules');
   const packages = read(join(root, 'package-lock.json')).packages;
-  for (const [path, entry] of Object.entries(packages)) {
-    const prefix = 'node_modules/';
-    if (!path.startsWith(prefix) || entry.dev || entry.link || !runtimeDependency(entry, target)) continue;
-    const directory = join(root, path);
-    if (!existsSync(directory)) continue;
-    const name = path.slice(prefix.length);
-    if (name === 'electron' || name.startsWith('electron/') || name.startsWith('@electron') || name.startsWith('@mokrew/') || name === '@types/node') continue;
-    const destination = join(dependencies, name);
-    if (existsSync(destination)) continue;
+  const selected = Object.keys(built.packages).map(name => read(join(dependencies, name, 'package.json')));
+  for (const { name, from, to, entry } of runtimeDependencies(packages, selected, target)) {
+    const directory = join(root, from);
+    if (entry.optional && !existsSync(directory)) continue;
+    const installed = read(join(directory, 'package.json'));
+    if (installed.version !== entry.version) throw new Error('本地依赖版本与锁定值不符 ' + from);
+    const destination = join(program, to);
     mkdirSync(dirname(destination), { recursive: true });
     if (name === 'node-pty') copyTerminalRuntime(directory, destination, target);
     else cpSync(directory, destination, { recursive: true,
@@ -149,9 +157,6 @@ async function assemble(app) {
       throw new Error('安装包内的 qpdf 无法运行');
     }
   }
-  addCommands(app);
-  if (mac) await finishMacApp(app, program);
-  run(executable, [join(program, 'cli.js'), 'version', '--json'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
 }
 
 mkdirSync(output, { recursive: true });
@@ -186,15 +191,24 @@ function publish(products, setup) {
 }
 
 try {
-  const app = join(stage, bundleName);
-  await assemble(app);
-  if (local) {
-    const launchers = stageLocalLaunchers(stage, bundleName, target.platform);
-    publish([app, ...launchers], () => {
-      const bin = registerDevelopmentCommands(join(output, basename(launchers[1])));
-      console.log(`开发命令已注册到 ${bin} · mokrewd / mkd`);
-    });
-  } else publish([createInstaller({ app, stage, target, version, identity, notaryProfile, keychain })]);
+  if (headless) {
+    const program = join(stage, values.tree);
+    await stageProgram(program);
+    installation(program);
+    run(process.execPath, [join(program, 'cli.js'), 'version', '--json'], { cwd: program });
+    publish([program]);
+  } else {
+    const app = join(stage, bundleName);
+    await assemble(app);
+    if (local) {
+      const launchers = stageLocalLaunchers(stage, bundleName, target.platform);
+      publish([app, ...launchers], () => {
+        if (values.isolated) return;
+        const bin = registerDevelopmentCommands(join(output, basename(launchers[1])));
+        console.log(`开发命令已注册到 ${bin} · mokrewd / mkd`);
+      });
+    } else publish([createInstaller({ app, stage, target, version, identity, notaryProfile, keychain, associations })]);
+  }
 } finally {
   if (!keepStage) rmSync(stage, { recursive: true, force: true, maxRetries: 5 });
 }

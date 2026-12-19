@@ -11,7 +11,7 @@ export function storagePaths(root = dataDirectory()) {
   const profiles = join(root, 'profiles');
   const documents = join(data, 'documents');
   return {
-    root, data, run, profiles,
+    root, data, run, profiles, recovery: join(root, 'recovery'),
     app: join(data, 'app.sqlite3'), workspaces: join(data, 'workspaces'),
     credentials: join(data, 'credentials'), connection: join(data, 'credentials', 'connection.key'),
     resources: join(data, 'resources'), documents: join(documents, 'snapshots'),

@@ -131,6 +131,66 @@ for(const strict of [true,false]){
   test('S-32 '+label+' conditional and validation host enums, ordered children and two compilation modes',()=>{
     assert.equal(rewritten().length,2);
   });
+  const helper = xml('formula','MAX(IF(ISBLANK($A$1:$A$64),&quot;&quot;,$A$1:$A$64))');
+  const withHelpers = input.replace('<dataBar>',helper+'<dataBar>')
+    .replace('<colorScale>',helper+'<colorScale>').replace('<iconSet>',helper+'<iconSet>');
+  test('S-00 '+label+' retain imported visual helper formulas without authoring new predicates',()=>{
+    const text = 'MAX(IF(ISBLANK($A$1:$A$64),"",$A$1:$A$64))';
+    const source = withHelpers.replaceAll(helper,helper.replace('<formula>','<formula xml:space="preserve">'));
+    const s=open('visual-helpers.xlsx',sample(source,strict),{preview:false});
+    const check=(doc,showValue)=>{
+      const rules=doc.ast().worksheets.get(first).conditionalFormattingRules;
+      const aux=rules.filter(r=>r.visual&&r.formulas.length);
+      assert.deepEqual(aux.map(r=>r.type),['colorScale','dataBar','iconSet']);
+      for(const r of aux){
+        assert.deepEqual(r.formulas,[text]);
+        assert.equal(r.visual.kind,r.type);
+      }
+      assert.equal(aux[1].visual.showValue,showValue);
+      return aux[1];
+    };
+    try{
+      const bar=check(s,true);
+      const edit={...bar,kind:'sheet.setConditionalFormattingRule',sheetId:first,ruleId:bar.id,
+        formulas:undefined,visual:{...bar.visual,showValue:false}};
+      assert.throws(()=>s.apply({...edit,formulas:['1+1']}),/visual payload/);
+      assert.throws(()=>s.apply({...edit,ruleId:undefined,formulas:[text]}),/visual payload/);
+      assert.equal(s.state().dirty,false);
+      s.apply(edit);
+      check(s,false);
+      assert.ok(s.undo());check(s,true);
+      assert.ok(s.redo());check(s,false);
+      for(const mode of ['incremental','full']){
+        const saved=s.compile({mode}).bytes;
+        const xml=strFromU8(unzipSync(saved)[page]);
+        assert.equal(xml.match(/<formula xml:space="preserve">/gu)?.length,3);
+        const next=open('reopened.xlsx',saved,{preview:false});
+        try{check(next,false);}finally{next.close();}
+      }
+    }finally{s.close();}
+  });
+  test('S-00 '+label+' copied visual helpers use the source range anchor',()=>{
+    const bar='<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF123456"/></dataBar>';
+    const base='<worksheet xmlns="'+ns+'"><sheetData><row r="2"><c r="A2"><v>7</v></c></row></sheetData>'+
+      '<conditionalFormatting sqref="A1:A3"><cfRule type="dataBar" priority="1">'+
+      '<formula>MAX(A1:A3)+$C$1</formula>'+bar+'</cfRule></conditionalFormatting></worksheet>';
+    const s=open('relative-helpers.xlsx',sample(base,strict),{preview:false});
+    const inspect=t=>t.ast().worksheets.get(first).conditionalFormattingRules.map(r=>[r.ranges[0],r.formulas[0]]);
+    const original=[['A1:A3','MAX(A1:A3)+$C$1']];
+    const expected=[...original,['E5','MAX(E5:E7)+$C$1']];
+    try{
+      assert.deepEqual(inspect(s),original);
+      s.apply({kind:'sheet.copyCell',sourceSheetId:first,destinationSheetId:first,
+        sourceCell:'A2',destinationCell:'E5',paste:'all'});
+      assert.deepEqual(inspect(s),expected);
+      assert.ok(s.undo());assert.deepEqual(inspect(s),original);
+      assert.ok(s.redo());assert.deepEqual(inspect(s),expected);
+      for(const mode of ['incremental','full']){
+        const next=open('reopened.xlsx',s.compile({mode}).bytes,{preview:false});
+        try{assert.deepEqual(inspect(next),expected);}finally{next.close();}
+      }
+    }finally{s.close();}
+  });
   const cases=[
     ['all',input,true,true],
     ['default collection',input.replace(' count="16"',''),true,true],
@@ -138,6 +198,8 @@ for(const strict of [true,false]){
     ['wrong count',input.replace(' count="16"',' count="17"'),true,true],
     ['empty validation',input.replace(/<dataValidations .+<\/dataValidations>/u,'<dataValidations/>')],
     ['missing validation scope',input.replace(' sqref="B1 D1"','')],
+    ['late visual formula',input.replace('</dataBar>','</dataBar>'+helper)],
+    ['too many visual formulas',input.replace('<dataBar>',helper.repeat(4)+'<dataBar>')],
     ['missing priority',input.replace(' priority="1"','')],
     ['empty formatting',input.replace(/<conditionalFormatting .+<\/conditionalFormatting>/u,'<conditionalFormatting/>')],
     ['missing threshold type',input.replace(' type="min"','')],
@@ -159,7 +221,7 @@ for(const strict of [true,false]){
   });
   for(const [schema,title,index] of [[ecma,'Ecma',2],[iso,'ISO 2026',3]])if(schema)test('S-32 '+label+' '+title+' worksheet XSD controls',()=>{
     const xsd=resolve(schema,strict?'schema1':'schema4','sml.xsd');
-    const worksheets=[...cases,...rewritten(),
+    const worksheets=[...cases,...rewritten(),['ordered visual helper formulas',withHelpers,true,true],
       ['reversed formulas',input.replace('<formula1>1</formula1><formula2>5</formula2>','<formula2>5</formula2><formula1>1</formula1>')],
       ['misplaced color',input.replace('<cfvo type="max"/><color rgb="FF123456"/>','<color rgb="FF123456"/><cfvo type="max"/>')],
       ['wrong order',input.replace('<cfvo type="percentile" val="10"/>','<color rgb="FFFFFFFF"/><cfvo type="percentile" val="10"/>')]];

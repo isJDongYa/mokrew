@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "processEntries": ["dist/command-process.js", "dist/terminal-command.js"] },
   "exports": {
     ".": {
       "types": "./src/index.ts",

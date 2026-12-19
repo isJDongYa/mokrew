@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {planSheetMatch,sheetMatchTools} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-match-tools.js';
+import {planSheetMatch,sheetMatchTools} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-match-tools.js';
 
 const name='match.xlsx',options={preview:false},sheet='workbook:sheet:1',second='workbook:sheet:2',zh=cn=>cn;
 const read=s=>fields=>s.readWorkbookView(fields);

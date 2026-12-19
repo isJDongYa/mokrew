@@ -1,4 +1,4 @@
-import { evaluateWordFormula, type WordFormulaSyntax } from '@mokrew/document/docx/table-formula';
+import { evaluateWordFormula, type WordFormulaSyntax,type FormulaDetails,type FormulaCell } from '@mokrew/document/docx/table-formula';
 import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
 
@@ -10,7 +10,7 @@ type Block = {
   id?: string; text?: string; runs?: readonly { text?: string; fieldId?: string }[];
   rows?: readonly { cells?: readonly { blocks: readonly Block[] }[] }[];
 };
-type Mark = { name:string; startParagraphId:string; endParagraphId?:string; startOffset:number; endOffset?:number };
+import { bookmarkContains, type Bookmark as Mark } from './bookmarkRange.js';
 type Projection = { blocks: readonly Block[]; fields?: readonly Field[]; bookmarks?: readonly Mark[];
   bibliography?: { sources: readonly {tag:string}[]; ambiguousTags: readonly string[] } };
 type Dependency = { type:string; key:string };
@@ -19,6 +19,7 @@ export type FieldProblem = 'field-deleted' | 'field-invalid-boundary' | 'field-c
   | 'field-cycle' | 'field-dependency-blocked' | 'field-bookmark-missing' | 'field-input-required'
   | 'field-format-unsupported' | 'field-formula-division-by-zero' | 'field-formula-invalid-reference' | 'field-formula-error';
 type Node = { sources:Dependency[]; inputs:string[]; consumers:string[]; dirty:boolean; problem?:FieldProblem;
+  tableFormula?:{summary:FormulaDetails;cells:FormulaCell[]};
   expression?:WordFormulaSyntax; resultMismatch?: boolean };
 type Plan = { nodes: Map<string, Node>; order: string[] };
 const plans = new WeakMap<Projection,Plan>();
@@ -57,7 +58,7 @@ export function fieldDependencies(word: Projection): Plan {
   const fields=word.fields ?? [];
   const nodes=new Map<string,Node>();
   for (const field of fields) nodes.set(field.id,{sources:[],inputs:[],consumers:[],dirty:!!field.dirty});
-  const marks=new Map((word.bookmarks ?? []).map(b=>[b.name.toLowerCase(),b]));
+  const marks=new Map((word.bookmarks ?? []).filter(b=>b.shadowedBy===undefined).map(b=>[b.name.toLowerCase(),b]));
   const blocks=[...paragraphs(word.blocks)];
   const positions=new Map(blocks.map((p,i)=>[p.id!,i]));
   const references=new Map<string,string[]>();
@@ -72,6 +73,7 @@ export function fieldDependencies(word: Projection): Plan {
     const first=positions.get(mark.startParagraphId), last=positions.get(mark.endParagraphId ?? '');
     const ids=new Set<string>();
     if (first!==undefined && last!==undefined) for (let n=first;n<=last;n++) {
+      if (!bookmarkContains(word.blocks,mark,blocks[n]!.id)) continue;
       for (const f of bookmarkFragments(blocks[n]!,n===first?mark.startOffset:0,n===last?mark.endOffset:undefined)) {
         if (f.fieldId) ids.add(f.fieldId);
       }
@@ -100,6 +102,7 @@ export function fieldDependencies(word: Projection): Plan {
       }
     }
     if (field.locked) continue;
+    if (['AUTONUM','AUTONUMLGL','AUTONUMOUT','BIDIOUTLINE'].includes(op)) source('numbering',op);
     if (op==='CITATION' || op==='BIBLIOGRAPHY') {
       const tags=wordBibliographicSourceTags(field.instruction!);
       if (tags) {
@@ -130,8 +133,9 @@ export function fieldDependencies(word: Projection): Plan {
             if (start!==undefined && end!==undefined && start<=end && mark.endOffset!==undefined) {
               let value=bookmarkValues.get(name);
               if (value===undefined) {
-                value=blocks.slice(start,end+1).map((block,index)=>bookmarkFragments(block,
-                  index===0?mark.startOffset:0, start+index===end?mark.endOffset:undefined)
+                value=blocks.slice(start,end+1).filter(block=>bookmarkContains(word.blocks,mark,block.id))
+                  .map(block=>bookmarkFragments(block,block.id===mark.startParagraphId?mark.startOffset:0,
+                    block.id===mark.endParagraphId?mark.endOffset:undefined)
                   .map(part=>part.text).join('')).join('\n');
                 bookmarkValues.set(name,value);
               }
@@ -144,6 +148,8 @@ export function fieldDependencies(word: Projection): Plan {
     if (field.paragraphId && field.instruction?.trimStart().startsWith('=')) {
       const formula=evaluateWordFormula(word.blocks,field.paragraphId,field.instruction,{syntax:true});
       if (formula.syntax) node.expression=formula.syntax;
+      if(formula.details?.target && formula.cells)
+        node.tableFormula={summary:formula.details,cells:formula.cells};
       for (const id of formula.paragraphs) {
         source('paragraph',id);
         const i=positions.get(id);

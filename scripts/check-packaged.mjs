@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -34,22 +34,33 @@ const cli = join(program, 'cli.js');
 const call = (...args) => execFileSync(executable, [cli, ...args], { env: cliEnv, encoding: 'utf8', timeout: 30_000, windowsHide: true });
 
 function checkFileAssociations() {
+  const { selection } = JSON.parse(readFileSync(join(program, 'tree-lock.json'),'utf8'));
+  const formats = new Set(selection.formats);
+  assert.equal(selection.browser, true);
   if (mac) {
     const info = join(bundle, 'Contents/Info.plist');
     const types = JSON.parse(execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleDocumentTypes', 'json', '-o', '-', info]));
     assert.ok(types.every(type => type.LSHandlerRank === 'Alternate'));
     const declared = types.flatMap(type => type.LSItemContentTypes);
-    for (const type of ['org.openxmlformats.wordprocessingml.document', 'org.openxmlformats.spreadsheetml.sheet',
-      'org.openxmlformats.presentationml.presentation', 'com.adobe.pdf', 'public.plain-text']) assert.ok(declared.includes(type), type);
+    assert.ok(declared.includes('public.plain-text'));
+    for (const [format, type] of Object.entries({
+      docx: 'org.openxmlformats.wordprocessingml.document', xlsx: 'org.openxmlformats.spreadsheetml.sheet',
+      pptx: 'org.openxmlformats.presentationml.presentation', pdf: 'com.adobe.pdf',
+    })) assert.equal(declared.includes(type), formats.has(format), type);
   } else if (windows && process.env.LOCALAPPDATA && bundle === join(process.env.LOCALAPPDATA, 'Programs/Mokrew/app')) {
-    for (const extension of Object.values(documentExtensions).flat()) {
+    for (const extension of [...formats].flatMap(format => documentExtensions[format])) {
       const key = 'HKCU\\Software\\Classes\\' + extension + '\\OpenWithProgids';
       assert.match(execFileSync('reg.exe', ['query', key, '/v', 'Mokrew.Document'], { encoding: 'utf8' }), /Mokrew\.Document/u);
     }
   } else if (bundle === '/opt/mokrew') {
     const entry = readFileSync('/usr/share/applications/mokrew.desktop', 'utf8');
     assert.match(entry, /^Exec=\/opt\/mokrew\/mokrew -- %F$/mu);
-    assert.match(entry, /^MimeType=.*application\/pdf;/mu);
+    for (const [format, mime] of Object.entries({
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      pdf: 'application/pdf',
+    })) assert.equal(entry.includes(mime + ';'), formats.has(format));
     assert.match(entry, /^MimeType=.*text\/plain;/mu);
   }
 }
@@ -82,9 +93,15 @@ async function checkTui(promote = false, expectedMode = 'tui') {
       assert.equal(persistent.url, start.url);
     }
     terminal.write(':');
+    // The palette can span several pages. Filter before checking the item,
+    // then verify completion and invocation independently.
+    await waitFor(() => /可用命令|Available commands|Tab.+Esc/iu.test(display.text()), '冒号命令面板');
+    terminal.write('qui');
     await waitFor(() => /退出 TUI|Quit TUI/u.test(display.text()), '冒号命令面板列出 quit')
       .catch(error => { throw new Error(display.text(), { cause: error }) });
-    terminal.write('q\t\r');
+    terminal.write('\t');
+    await waitFor(() => /:\s*quit/u.test(display.text()), 'Tab 补全 quit');
+    terminal.write('\r');
     await waitFor(() => exit, 'TUI 退出');
     assert.equal(exit.exitCode, 0, screen.slice(-2400));
     if (!windows) assert.ok(screen.includes('\x1b[?1049l'), 'TUI 应恢复终端屏幕');
@@ -372,8 +389,11 @@ async function checkDesktop(expectedMode = 'persistent') {
     const localFile = join(temp, 'local-reference.txt');
     writeFileSync(localFile, 'Local application file reference.');
     await dragFile(evaluate, request, '.composer textarea', localFile);
-    await waitFor(() => evaluate('Boolean(document.querySelector(\'.composer-attachment[data-reference-kind=file][data-hint="local-reference.txt"]\'))'),
-      '拖入会话输入框时仍保留本地路径引用');
+    await waitFor(async () => {
+      const path = await evaluate(`Array.from(document.querySelectorAll('.composer-attachment[data-reference-kind=file]'))
+        .find(chip => chip.querySelector('.attachment-name')?.textContent === 'local-reference.txt')?.dataset.hint`);
+      return path && realpathSync(path) === realpathSync(localFile);
+    }, '拖入会话输入框时仍保留本地路径引用');
     await evaluate('document.querySelector("[data-rail-view=browser]").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector(".browser-address input"))'), '桌面打开原生浏览器 Dock');
     const activeTab = '.browser-tab[data-active=true]';

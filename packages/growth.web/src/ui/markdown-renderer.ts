@@ -1,7 +1,7 @@
 import { markdownPalette, palettes } from '@mokrew/workbench/theme/theme';
 import type { Theme } from '@mokrew/workbench/theme/theme';
 import { codeLanguageName } from './code-languages.js';
-import { button, element, icon, updateIconButton } from './dom.js';
+import { button, element, icon, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { bindMarkdownAssets } from './markdown-assets.js';
 import type { MarkdownFile } from './markdown-assets.js';
 import { highlightMarkdownCode, markdownHtml } from './markdown-engine.js';

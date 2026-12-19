@@ -5,6 +5,7 @@ import type { State, ToolResult } from '@mokrew/contracts/schema';
 import { toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
 import { conversationEvidenceVersion } from '@mokrew/contracts/diagnostics';
 import { utf8Prefix } from '@mokrew/contracts/file-text';
+import { prepareProfile, type ProfileUpgrade } from './profile-upgrade.js';
 import { Persistence } from './persistence.js';
 import { collaborationReadTools, removeCopiedDiagnostics } from './conversation-content.js';
 import { dataDirectory, storagePaths } from './paths.js';
@@ -17,16 +18,11 @@ function remove(path: string): void {
   try { unlinkSync(path) } catch (error) { if (!systemError(error, 'ENOENT')) throw error }
 }
 
-type PublishGuard = ((staging: string) => void) | {
-  stagingId: string;
-  beforePublish: (identity: {dev: number; ino: number}) => void;
-};
+type PublishGuard = (staging: string, identity: Readonly<{ dev: number; ino: number }>) => void;
 
 function stageWrite(path: string, data: string | Uint8Array, mode: number,
   publish: (staging: string, target: string) => void, guard?: PublishGuard): void {
-  const id = guard && typeof guard !== 'function' ? guard.stagingId : randomUUID();
-  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(id)) throw new TypeError('Invalid staging id');
-  const temporary = join(dirname(path), '.' + id + '.tmp');
+  const temporary = join(dirname(path), '.' + randomUUID() + '.tmp');
   // O_EXCL failure must never unlink a file created by someone else.
   const handle = openSync(temporary, 'wx', mode);
   let identity: {dev: number; ino: number} | undefined;
@@ -43,8 +39,7 @@ function stageWrite(path: string, data: string | Uint8Array, mode: number,
     } finally {
       closeSync(handle);
     }
-    if (typeof guard === 'function') guard(temporary);
-    else guard?.beforePublish(identity);
+    guard?.(temporary, Object.freeze(identity));
     if (!ownsTemporary()) throw new Error('Staged file changed before publication');
     publish(temporary, path);
   } finally {
@@ -117,9 +112,10 @@ export class Store {
   private readonly release: () => void;
   private state: State;
   private closed = false;
+  private readonly upgrade?: ProfileUpgrade;
   readonly listeners = new Set<() => void>();
 
-  constructor(directory = dataDirectory()) {
+  constructor(directory = dataDirectory(), onStartup?: (complete: () => void) => void) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.directory = realpathSync.native(directory);
     this.paths = storagePaths(this.directory);
@@ -128,16 +124,28 @@ export class Store {
     this.release = acquire(this.paths.run);
     let persistence: Persistence | undefined;
     try {
+      this.upgrade = prepareProfile(this.paths, !!onStartup, atomicWrite);
       mkdirSync(this.resources, { recursive: true, mode: 0o700 });
       this.vault = new Vault(this.paths.credentials);
       this.persistence = persistence = new Persistence(this.paths);
       this.state = persistence.load();
       if (this.state.conversationEvidenceVersion !== conversationEvidenceVersion) this.migrateConversationEvidence();
+      if (this.upgrade) onStartup?.(() => {
+        if (this.closed) throw new Error('运行端已关闭');
+        this.upgrade!.commit();
+      });
     } catch (error) {
-      persistence?.close();
-      this.release();
+      try { this.finish(persistence) }
+      catch (failure) { throw new AggregateError([error, failure], '无法完成数据迁移或回退', { cause: error }) }
       throw error;
     }
+  }
+
+  private finish(persistence: Persistence | undefined) {
+    try {
+      persistence?.close();
+      this.upgrade?.abort();
+    } finally { this.release() }
   }
 
   read(): Readonly<State> { return this.state }
@@ -195,7 +203,7 @@ export class Store {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    try { this.persistence.close() } finally { this.release() }
+    this.finish(this.persistence);
   }
 
   resourceFile(id: string): string {

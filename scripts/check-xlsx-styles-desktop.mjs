@@ -609,12 +609,17 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
     await waitForForm();
   }, async () => (await paint('B10')).background === 'rgb(220, 235, 248)' && (await paint('B12')).background === 'rgb(220, 235, 248)');
   assert.notEqual((await paint('B11')).background, 'rgb(220, 235, 248)');
-  await hit('Page layout ribbon', '.document-ribbon-tabs [role=tab][aria-label="页面布局"]');
-  await pick('配色主题', '暖土', async () => (await paint('B2')).color === 'rgb(165, 83, 55)');
+  await hit('Page layout ribbon', '.document-ribbon-tabs [role=tab][data-office-tab=layout]');
+  const selectPalette=async name=>{
+    await hit('theme menu',command('主题'));
+    await hit('palette menu',menu('配色主题'));
+    await hit(name,menu(name));
+  };
+  await mutate('暖土',()=>selectPalette('暖土'), async () => (await paint('B2')).color === 'rgb(165, 83, 55)');
   assert.notEqual((await paint('B8')).background, 'rgb(70, 177, 225)');
   assert.equal((await paint('C8')).color, 'rgb(56, 107, 42)');
   await mutate('the custom palette updates inherited font and fill', async () => {
-    await hit('custom theme colors', command('自定义主题颜色'));
+    await selectPalette('自定义主题颜色');
     assert.equal(await evaluate(ui('.form-popover [aria-label="强调色 1"]') + '.value'), '#a55337');
     await valueOf('.form-popover [aria-label="颜色方案名称"]', 'Coating release');
     await valueOf('.form-popover [aria-label="强调色 1"]', '#6e397c');

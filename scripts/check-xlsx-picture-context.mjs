@@ -1,3 +1,4 @@
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -8,15 +9,15 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {build} from 'esbuild';
 import {createEmptyXlsxDocumentSession as blank} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 
-const web=resolve('dist/tree/node_modules/@mokrew/growth.web'),sheet='workbook:sheet:1',name='controls.xlsx';
+const worksheet=resolve('dist/tree/node_modules/@mokrew/growth.document.xlsx'),sheet='workbook:sheet:1',name='controls.xlsx';
 const code=(await build({stdin:{contents:`
   export * from './sheet-picture-import.js';
   export {sheetCellMenu} from './sheet-edit-controls.js';
   export {mountSheetView} from './sheet-view.js';
-  export {Popups} from './dom.js';
-  export {OfficeTools} from './office-ribbon.js';
-`,resolveDir:join(web,'dist/ui')},globalName:'local',bundle:true,write:false})).outputFiles[0].text;
-const css=['workbench','panels'].map(n=>readFileSync(join(web,'assets',n+'.css'),'utf8')).join('\n');
+  export {Popups} from '../../../growth.web/dist/ui/dom.js';
+  export {OfficeTools} from '@mokrew/document/ui/office-ribbon';
+`,resolveDir:join(worksheet,'dist/ui')},globalName:'local',bundle:true,write:false})).outputFiles[0].text;
+const css=await sheetDialogStyles();
 const chrome=process.env.MOKREW_CHROME??process.env.XLSX_TEST_CHROME??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
 assert.ok(existsSync(chrome),'Set MOKREW_CHROME to run the UI fixture');
 const profile=mkdtempSync(join(tmpdir(),'mokrew-picture-menu-'));

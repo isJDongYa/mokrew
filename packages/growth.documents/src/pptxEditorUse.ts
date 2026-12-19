@@ -1,19 +1,20 @@
 import type { State } from '@mokrew/contracts/schema';
 
-// A shared local editor can be visible in different windows and workspaces.
-// Separate ownership from document history. A caller without a client id
-// may be a legacy window, so its live entry must stay resident.
-interface Users { clients: Set<string>; busy: number; unknown: boolean; idle?: () => void }
+export function presentationClient(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(value))
+    throw new Error('演示文稿视图缺少有效的持有者标识');
+  return value;
+}
+
+interface Users { clients: Set<string>; busy: number; idle?: () => void }
 export class PptxEditorUse {
   private readonly users = new Map<string, Users>();
   private readonly opening = new Map<string, { path: string; controller: AbortController }>();
 
   // Only a new local editor request owns its parse. Once it resolves, an
   // already shared session must never be torn down by a late cancellation.
-  async open(path: string, client: unknown, signal: AbortSignal, run: (signal: AbortSignal) => Promise<void>) {
-    if (typeof client !== 'string' || !/^[0-9a-f-]{36}$/iu.test(client) || this.opening.has(client)) {
-      return run(signal);
-    }
+  async open(path: string, client: string, signal: AbortSignal, run: (signal: AbortSignal) => Promise<void>) {
+    if (this.opening.has(client)) throw new Error('此视图正在打开演示文稿');
     const controller = new AbortController();
     this.opening.set(client, { path, controller });
     try { await run(AbortSignal.any([signal, controller.signal])) }
@@ -27,15 +28,26 @@ export class PptxEditorUse {
     return { cancelled: true };
   }
 
-  attach(id: string, client: unknown) {
-    const users: Users = this.users.get(id) ?? { clients: new Set<string>(), busy: 0, unknown: false };
-    if (typeof client === 'string' && /^[0-9a-f-]{36}$/iu.test(client)) users.clients.add(client);
-    else users.unknown = true;
-    // A newly opened window supersedes the previous close request.
-    delete users.idle;
+  // A pending open holds the engine, but cannot take permanent ownership
+  // until its refresh and preview have both succeeded.
+  async acquire<T>(id: string, client: string, prepare: () => Promise<T>): Promise<T> {
+    const users: Users = this.users.get(id) ?? { clients: new Set<string>(), busy: 0 };
     this.users.set(id, users);
+    try {
+      return await this.hold({id}, async () => {
+        const result = await prepare();
+        if (this.users.get(id) !== users) throw new Error('演示文稿已经关闭');
+        users.clients.add(client);
+        delete users.idle;
+        return result;
+      });
+    } finally {
+      if (!users.busy && !users.clients.size && this.users.get(id) === users) this.users.delete(id);
+    }
   }
 
+  hold<T>(args: Record<string, unknown>, run: () => Promise<T>): Promise<T>;
+  hold(args: Record<string, unknown>, run: () => unknown): unknown;
   hold(args: Record<string, unknown>, run: () => unknown) {
     const primary = typeof args.id === 'string' ? this.users.get(args.id) : undefined;
     const assembly = args.copy === 'pptx-assembly' && Array.isArray(args.sources) ? args.sources : undefined;
@@ -69,7 +81,7 @@ export class PptxEditorUse {
   detach(id: string, client: unknown, whenIdle?: () => void) {
     const users = this.users.get(id);
     if (!users || typeof client !== 'string' || !users.clients.delete(client)) return false;
-    if (users.unknown || users.clients.size) return false;
+    if (users.clients.size) return false;
     if (!users.busy) return true;
     users.idle = whenIdle;
     return false;

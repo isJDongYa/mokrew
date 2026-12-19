@@ -446,6 +446,8 @@ function resolveSlidePlaceholders(elements, layoutElements, masterElements, sour
         ambiguous, direct: identify(element, source.directPartPath),
         layout: identify(layout, source.layoutPartPath),
         master: identify(master, source.masterPartPath),
+        autofit: element.textBody?.properties?.overflow ? 'direct' : layout?.textBody?.properties?.overflow ? 'layout'
+          : master?.textBody?.properties?.overflow ? 'master' : undefined,
         transform: element.transformExplicit ? 'direct' : layout?.transformExplicit ? 'layout' : master?.transformExplicit ? 'master' : undefined,
       })),
     });
@@ -478,6 +480,13 @@ function mergePlaceholder(base, direct) {
     ? resolveDrawingShapeGeometry(source, bounds.width, bounds.height) : source;
   // The layout can supply formatting, never the slide drawing's own identity.
   const { modificationId, drawingCreationId, ...inherited } = base;
+  const bodyProperties = { ...base.textBody?.properties };
+  // The three AutoFit elements form one choice. A local choice replaces
+  // both attributes of the inherited choice, including omitted defaults.
+  if (direct.textBody?.properties?.overflow) {
+    delete bodyProperties.fontScale;
+    delete bodyProperties.lineSpaceReduction;
+  }
   return {
     ...inherited,
     ...direct,
@@ -494,7 +503,7 @@ function mergePlaceholder(base, direct) {
     textBody: direct.textBody ? Object.freeze({
       ...base.textBody,
       ...direct.textBody,
-      properties: Object.freeze({ ...(base.textBody?.properties ?? {}), ...(direct.textBody.properties ?? {}) }),
+      properties: Object.freeze({ ...bodyProperties, ...(direct.textBody.properties ?? {}) }),
       paragraphs: direct.textBody.paragraphs,
       text: direct.textBody.text,
     }) : undefined,

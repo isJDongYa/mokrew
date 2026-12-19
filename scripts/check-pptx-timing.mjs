@@ -1,3 +1,4 @@
+import { timingReader } from './pptx-timing-inspection.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -11,7 +12,7 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-timing');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const modulePath = path => pathToFileURL(join(tree, 'node_modules/@mokrew', path));
 const { createPptxDocumentSession } = await import(modulePath('growth.document.pptx/dist/engine/pptxRuntime/session.js'));
-const { readPptxTimingAst } = await import(modulePath('growth.document.pptx/dist/engine/pptxRuntime/parser/timing.js'));
+const readPptxTimingAst = await timingReader(tree);
 const session = createPptxDocumentSession(source, readFileSync(source));
 after(() => session.close());
 const slides = session.ast().presentation.slides;

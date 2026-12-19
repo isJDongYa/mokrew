@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { formulaRestricted } from './protectionView.js';
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
 import { collectXlsxReferenceAreas, createXlsxReferenceContext, resolveXlsxName } from '../spreadsheet/formulaAreas.js';
 import { inspectXlsxFormula, xlsxFormulaDiagnostic } from '../spreadsheet/formulaLanguage.js';
@@ -30,6 +31,7 @@ export function readXlsxFormulaAudit(ast, request, formulaEnvironment) {
     if (!worksheet || worksheet.opaqueSource) throw new Error('找不到工作表');
     const point = parseXlsxCellReference(String(request.cell ?? '').replaceAll('$', ''));
     const cell = formatXlsxCellReference(point);
+    if(formulaRestricted(worksheet,cell))return {targets:[],restricted:true};
     const key = request.sheet + '!' + cell;
     let graph = graphs.get(ast);
     if (!graph) {

@@ -22,12 +22,12 @@ function supportsFrame(shape:Props) {
 
 export function createFrameProjection() {
   let key:WeakRef<Props>|undefined;
-  let generation=-1;
+  let generation=-1, environment:string|undefined;
   let measurements=new WeakMap<Props,Props>();
-  return (source:Source, presentation:Props, focus?:{slideId:string;shapeId:string})=>{
+  return (source:Source, presentation:Props, focus?:{slideId:string;shapeId:string}, options?:Props)=>{
     const current=localFontGeneration();
-    if (source.ast!==key?.deref() || generation!==current) {
-      key=new WeakRef(source.ast); generation=current;
+    if (source.ast!==key?.deref() || generation!==current || environment!==options?.renderTarget) {
+      key=new WeakRef(source.ast); generation=current; environment=options?.renderTarget;
       measurements=new WeakMap();
     }
     const slides=presentation.slides.map((slide:Props,index:number)=>{
@@ -41,7 +41,7 @@ export function createFrameProjection() {
       const typefaces=pageFonts(source,new Map());
       try {
         const context=pptxPictureCanvas(1,1);
-        const page={...presentation.slideSize,frame:pageFrame,sx:1,sy:1,
+        const page={...options,...presentation.slideSize,frame:pageFrame,sx:1,sy:1,
           theme:slide.theme ?? {},remaining:100000,typefaces};
         for (const shape of candidates) {
           const {width,height}=shape.bounds;
@@ -59,7 +59,9 @@ export function createFrameProjection() {
               !box.lines.length || box.lines.some(l=>l.start===undefined || l.end===undefined)) continue;
           const lines=box.lines.map(l=>Object.freeze({start:l.start,end:l.end,paragraph:l.paragraph,x:l.baseline[0]!.x/width,
             y:l.baseline[0]!.y/height,width:l.bounds.width/width}));
-          frames[shape.id]=Object.freeze({scale:box.scale,clipped:box.clippedRanges.length>0,
+          const font=box.fonts[0];
+          const displayScale=font && box.fitMethod==='joint-reflow' ? font.size/font.originalSize : box.scale;
+          frames[shape.id]=Object.freeze({scale:box.scale,displayScale,fitMethod:box.fitMethod,lineSpaceReduction:box.lineSpaceReduction,clipped:box.clippedRanges.length>0,
             exhausted:box.fitExhausted===true,lines:Object.freeze(lines)});
         }
       } finally { typefaces.close() }

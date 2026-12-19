@@ -18,29 +18,45 @@ export class Endpoint<T extends object> {
   readonly value: T;
   private readonly lifetime = new AbortController();
   private permit?: ActivationPermit;
+  private validating = false;
   private unsubscribe?: () => void;
   private expiry?: ReturnType<typeof setTimeout>;
 
-  constructor(provider: object, readonly requirement: Requirement, readonly expression: Expression,
+  constructor(private readonly provider: object, readonly requirement: Requirement, readonly expression: Expression,
     transport: EndpointDescription['transport']) {
     const operations = requirement.need.trait.operations;
     this.description = Object.freeze({ id: randomUUID(), transport, operations: Object.freeze([...operations]) });
-    const endpoints = operations.map(name => {
-      const method = Reflect.get(provider, name);
-      if (typeof method !== 'function') throw new Error('Trait 端点尚未就绪 ' + requirement.need.trait.id + '.' + name);
+    this.value = this.facade(() => this.permit, this.lifetime.signal);
+  }
+  private facade(authorization: () => ActivationPermit | undefined, signal: AbortSignal): T {
+    const endpoints = this.description.operations.map(name => {
+      const method = Reflect.get(this.provider, name);
+      if (typeof method !== 'function') throw new Error('Trait 端点尚未就绪 ' + this.requirement.need.trait.id + '.' + name);
       const invoke: Call = (...args) => {
-        const permit = this.permit;
-        if (!permit || this.lifetime.signal.aborted || permit.authority.expires !== null && permit.authority.expires <= performance.now()) {
-          throw new Error('Bond 已失效 ' + requirement.need.trait.id);
+        const permit = authorization();
+        if (!permit || signal.aborted || permit.authority.expires !== null && permit.authority.expires <= performance.now()) {
+          throw new Error('Bond 已失效 ' + this.requirement.need.trait.id);
         }
-        return Reflect.apply(method, provider, cancellable(args, this.lifetime.signal));
+        return Reflect.apply(method, this.provider, cancellable(args, signal));
       };
       return [name, invoke] as const;
     });
-    this.value = Object.freeze(Object.fromEntries(endpoints)) as T;
+    return Object.freeze(Object.fromEntries(endpoints)) as T;
+  }
+  async validate<R>(seed: Seed, permit: ActivationPermit, inspect: (endpoint: T) => Promise<R>): Promise<R> {
+    if (this.validating || this.lifetime.signal.aborted || this.permit || permit.endpoint !== digest(this.description)
+      || seed.checkPermit(permit).state !== 'committed') throw new Error('候选验证许可无效');
+    const trial = new AbortController();
+    this.validating = true;
+    try {
+      return await inspect(this.facade(() => permit, AbortSignal.any([this.lifetime.signal, trial.signal])));
+    } finally {
+      this.validating = false;
+      trial.abort();
+    }
   }
   activate(seed: Seed, permit: ActivationPermit): T {
-    if (this.lifetime.signal.aborted || this.permit || permit.endpoint !== digest(this.description)
+    if (this.validating || this.lifetime.signal.aborted || this.permit || permit.endpoint !== digest(this.description)
       || permit.authority.consumer !== this.requirement.consumer.instance || permit.authority.provider !== this.expression.provider.instance
       || permit.authority.isolation !== this.expression.provider.isolation || permit.boot !== this.requirement.consumer.boot
       || permit.boot !== this.expression.provider.boot || permit.authority.generation !== permit.generation
@@ -79,6 +95,9 @@ export interface StagedBond<T extends object> {
   activate(): T;
   close(): void;
 }
+export interface CandidateBond<T extends object> extends StagedBond<T> {
+  validate<R>(inspect: (endpoint: T) => Promise<R>): Promise<R>;
+}
 export function stageEndpoint<T extends object>(seed: Seed, value: object, requirement: Requirement, expression: Expression,
   receipt: CompatibilityReceipt, selection: Selection, scope: BondKind,
   options: Pick<BondProposal, 'lease' | 'peer' | 'upstream'> = {}) {
@@ -93,6 +112,7 @@ export function stageEndpoint<T extends object>(seed: Seed, value: object, requi
     let closed = false;
     return {
       record: seed.lookup(transaction)!,
+      validate: inspect => endpoint.validate(seed, permit, inspect),
       activate(): T {
         if (closed) throw new Error('Bond 已关闭');
         if (seed.lookup(transaction)?.revoked) throw new Error('Bond 已失效或租约已过期');
@@ -105,7 +125,7 @@ export function stageEndpoint<T extends object>(seed: Seed, value: object, requi
         endpoint.close();
         seed.retire(transaction);
       },
-    } satisfies StagedBond<T>;
+    } satisfies CandidateBond<T>;
   } catch (error) {
     endpoint.close();
     seed.retire(transaction, 'aborted');
@@ -117,3 +137,5 @@ export function bindEndpoint<T extends object>(seed: Seed, value: object, requir
   receipt: CompatibilityReceipt, selection: Selection, scope: BondKind) {
   return stageEndpoint<T>(seed, value, requirement, expression, receipt, selection, scope).activate();
 }
+
+export { ActivityScope, type Activities } from './activity.js';

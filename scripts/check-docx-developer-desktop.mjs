@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import {controlDriver} from './check-docx-oc-controls-desktop.mjs';
+import {book,action,ribbon,values} from './check-docx-story-paper-desktop.mjs';
+export {book};
+const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
+const query=s=>'document.querySelector('+JSON.stringify(s)+')';
+const palettes={
+  content:['富文本控件','文本控件','图片内容控件','构建基块控件','复选框控件','组合框控件','下拉控件','日期控件','重复分区内容控件'],
+  legacy:['命令按钮','复选框','列表框','组合框','选项按钮','文本框','标签','切换按钮','滚动条','数值调节按钮'].map(v=>'旧式'+v),
+};
+async function hover(c,t,name,label){
+  const scope=ribbon+' [data-word-control-set="'+name+'"]';
+  const button=scope+' button[aria-label="'+label+'"]';
+  const state=await c.evaluate(`(()=>{
+    const b=${query(button)},box=b.getBoundingClientRect(),icon=b.querySelector('.icon');
+    return {x:box.left+box.width/2,y:box.top+box.height/2,visible:box.width>0&&box.height>0,
+      disabled:b.disabled,icon:icon?.style.getPropertyValue('--icon'),hint:b.dataset.hint};
+  })()`);
+  t.log('icon',{name,label,...state});
+  assert.ok(state.visible,label);
+  assert.ok(state.icon?.includes('.svg'),label);
+  assert.ok(state.hint.includes(label));
+  if(name==='legacy'){
+    assert.ok(state.disabled);
+    assert.ok(state.hint.includes('不新建旧式控件'));
+  }
+  const {x,y}=state;
+  await c.call('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});
+  await c.until(()=>c.evaluate(query('[role=tooltip]')+'?.textContent==='+JSON.stringify(state.hint)),'hover '+label);
+  t.log('tooltip',{name,label,hint:state.hint});
+}
+export async function developer(c){
+  const t=await controlDriver(c,book[0],'control-palette'),{d}=t;
+  const first=await t.focus();
+  const changed=await t.step('initial edit',()=>d.typing('草稿'),values);
+  const title=changed.blocks.find(b=>b.id===first.id);
+  assert.ok(title.text.includes('草稿'));
+  const selector='.document-body .office-page p[data-paragraph="'+title.id+'"]';
+  const depth=(await d.status()).cursor;
+  for(const stage of ['initial','reopen']){
+    const selected=await d.select(selector,selector,1,4);
+    assert.equal(selected,title.text.slice(1,4));
+    await t.press('开发工具','tools');await d.observe(tab('developer')+'[aria-selected=true]');
+    await t.idle();
+    assert.equal(await t.read(action('控件设计模式'),'disabled'),false);
+    assert.equal(await t.read(action('控件属性'),'disabled'),true);
+    assert.equal(await c.evaluate('getSelection().toString()'),selected);
+    t.log(stage,{selected,depth});await t.shot(stage);
+    if(stage==='initial'){
+      for(const [name,labels] of Object.entries(palettes)){
+        const actual=await c.evaluate('Array.from('+query(ribbon+' [data-word-control-set="'+name+'"]')+'.querySelectorAll("button"),n=>n.ariaLabel)');
+        assert.deepEqual(actual,labels);
+        for(const label of labels)await hover(c,t,name,label);
+        await t.shot('tooltip-'+name);
+      }
+    }
+    await t.press('关闭开发工具');
+    await d.observe(tab('tools')+'[aria-selected=true]');
+    assert.ok(!await c.evaluate(query(tab('developer'))));
+    const status=await d.status();
+    const selection=await c.evaluate('getSelection().toString()');
+    await d.press('ArrowRight','ArrowRight',39);
+    await t.idle();
+    const cursor=await d.cursor();
+    t.log('closed '+stage,{cursor,selection,depth:status.cursor,dirty:status.dirty});
+    assert.equal(status.cursor,depth);assert.ok(status.dirty);
+    assert.equal(cursor.id,title.id);assert.equal(cursor.offset,4);
+    assert.equal(selection,selected);
+    assert.deepEqual(values(await d.word()),values(changed));await t.shot('returned-'+stage);
+  }
+  await t.cold('developer',values);
+  c.passed('UI-D001','UI-D013');
+}
+
+export {files} from './check-docx-control-links-desktop.mjs';
+import {form} from './docx-control-links-fixture.mjs';
+import {strFromU8} from 'fflate';
+
+export async function designer(c){
+  const prepare=xml=>xml.replace(/<w:sdt><w:sdtPr>(.*?)<\/w:sdtPr><w:sdtContent>(.*?)<\/w:sdtContent><\/w:sdt>/gs,(node,props,contents)=>
+    props.includes('fixture-700')?node.replace('<w:id','<w:lock w:val="sdtContentLocked"/><w:id'):contents);
+  const t=await controlDriver(c,form,'control-focus',prepare),{d}=t;
+  const locked=t.word.contentControls[0];
+  assert.equal(t.word.contentControls.length,1);assert.equal(locked.lock,'both');
+  const title='复核单号',prompt='555',value='7';
+  const get=w=>w.contentControls.find(x=>x.title===title);
+  const node=v=>'.document-body .office-page [data-word-control-id="'+v.contentControlId+'"]';
+  const other=node(locked);
+  await t.focus();
+  const created=await t.submit('文本控件',{'标题':title});
+  const sample=get(created),s=node(sample);
+  assert.equal(created.contentControls.length,2);
+  assert.ok(sample.showingPlaceholder);
+  await t.show(s);await d.clickGlyph(s,1);await t.press('控件设计模式');
+  const frame=async selector=>c.evaluate(`(()=>{
+    const n=${query(selector)};
+    return {label:n.dataset.wordControlDesign,stroke:getComputedStyle(n).outlineStyle,caption:getComputedStyle(n,'::before').content};
+  })()`);
+  const frames=await Promise.all([frame(s),frame(other)]);
+  t.log('frames',{frames});await t.shot('frames');
+  assert.deepEqual(frames.map(x=>x.label),[title,locked.title]);
+  for(const row of frames){assert.equal(row.stroke,'dashed');assert.ok(row.caption.includes(row.label))}
+  await t.press('编辑占位文字');
+  const popup='.form-popover form',picker=popup+' select[aria-label=内容控件]';
+  await d.observe(picker);
+  assert.deepEqual(await c.evaluate('Array.from('+query(picker)+'.options,n=>n.value)'),[sample.contentControlId]);
+  await t.fill({'占位文字':prompt});await t.shot('prompt');
+  const changed=await t.step('prompt',()=>t.click(popup+' button[type=submit]:enabled'));
+  assert.equal(get(changed).text,prompt);assert.ok(get(changed).showingPlaceholder);
+  await d.clickGlyph(s,1);await t.press('控件设计模式');
+  assert.ok(!await c.evaluate('document.querySelector("[data-word-control-design]")'));
+  const cursor=await d.cursor();t.log('ordinary mode',{cursor});await t.shot('focus');
+  assert.ok(cursor?.id);
+  const filled=await t.step('fill',()=>d.typing(value));
+  assert.equal(get(filled).text,value);assert.ok(!get(filled).showingPlaceholder);
+  assert.equal(await t.read(other,'contentEditable'),'false');
+  await t.click(other);await t.idle();await t.shot('locked');
+  const {w,zip}=await t.cold('designer');
+  assert.equal(get(w).text,value);
+  assert.ok(strFromU8(zip['word/glossary/document.xml']).includes(prompt));
+  const before=w.contentControls.find(x=>x.title===locked.title);
+  assert.equal(before.text,locked.text);assert.equal(before.lock,'both');
+  c.passed('UI-D007');
+}

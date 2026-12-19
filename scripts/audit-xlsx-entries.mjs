@@ -1,3 +1,4 @@
+import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 // Additional independent document-service replays for synthetic test books.
 // Run with --import on the XLSX check scripts only. The same test input is
 // sent to the local API, document.command, and the prepared document_edit tool.
@@ -67,12 +68,12 @@ async function run(test,actor,api){
   const path=join(root,name);
   fs.writeFileSync(path,input,{mode:0o600,flag:'wx'});
   const store=new Store(join(root,'app'));
-  const provider=create(),tools=new Map(),context={session:{id:'audit',workspaceId:'local',turns:[]},signal:new AbortController().signal};
+  const provider=create(),context={session:{id:'audit',workspaceId:'local',turns:[]},signal:new AbortController().signal};
   let access=true;
-  const docs=new Documents(store,{},{
-    register:t=>tools.set(t.name,t),plan:(_,r,execute)=>({execute}),
+  const docs=new Documents(store,{},{plan:(_,r,execute)=>({execute}),
     path:(_,authorized)=>{if(!access||authorized!==path)throw new Error('Access');return authorized;},
-  },{...fs,atomicWrite,atomicWriteNew},{},()=>provider,()=>context);
+  },fixtureFiles({...fs,atomicWrite,atomicWriteNew}),{},()=>provider,()=>context);
+  const tools = fixtureTools(docs, 'xlsx');
   try{
     const {id}=await docs.open({path},context);
     const submit=async(args,via=actor)=>via==='agent'

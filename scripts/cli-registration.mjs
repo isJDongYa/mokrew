@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,8 +43,11 @@ function write(file, value) {
   } finally { rmSync(temporary, { force: true }) }
 }
 
+function pathBlock(line) {
+  return '\n# Mokrew command path\n' + line + '\n# End Mokrew command path\n';
+}
+
 function pathRegistrations(directory) {
-  if ((process.env.PATH ?? '').split(delimiter).includes(directory)) return [];
   const shell = basename(userInfo().shell ?? process.env.SHELL ?? 'sh');
   const home = homedir();
   const exportPath = 'export PATH=' + shellQuote(directory) + ':"$PATH"';
@@ -103,13 +106,14 @@ export function registerEntries(commands) {
       : previous ? { contents: readFileSync(file), mode: previous.mode } : undefined;
     changes.push({ file, old, value });
   }
-  if (process.platform !== 'win32') for (const [profile, line] of pathRegistrations(directory)) {
+  const addPath = process.platform !== 'win32' && !(process.env.PATH ?? '').split(delimiter).includes(directory);
+  for (const [profile, line] of addPath ? pathRegistrations(directory) : []) {
     const file = existsSync(profile) ? realpathSync(profile) : profile;
     const old = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
     if (old?.includes('# Mokrew command path')) continue;
     const mode = entry(file)?.mode ?? 0o600;
     changes.push({ file, old: old === undefined ? undefined : { contents: old, mode },
-      value: { contents: (old ?? '') + '\n# Mokrew command path\n' + line + '\n# End Mokrew command path\n', mode } });
+      value: { contents: (old ?? '') + pathBlock(line), mode } });
   }
   const written = [];
   try {
@@ -129,9 +133,26 @@ export function registerEntries(commands) {
 }
 
 function unregisterCli(bundleBin) {
+  const directory = join(homedir(), '.local', 'bin');
+  let removed = false;
   for (const name of cliNames) {
-    const file = join(homedir(), '.local', 'bin', commandFile(name));
-    if (entry(file)?.isFile() && readFileSync(file, 'utf8') === launcher(resolve(bundleBin, commandFile(name)))) rmSync(file);
+    const file = join(directory, commandFile(name));
+    if (entry(file)?.isFile() && readFileSync(file, 'utf8') === launcher(resolve(bundleBin, commandFile(name)))) {
+      rmSync(file);
+      removed = true;
+    }
+  }
+  // Other commands (including a separate development installation) can share this directory.
+  if (!removed || process.platform === 'win32' || readdirSync(directory).length) return;
+  for (const [file, line] of pathRegistrations(directory)) {
+    const profile = entry(file);
+    if (!profile?.isFile() || profile.nlink !== 1) continue;
+    const original = readFileSync(file);
+    const block = Buffer.from(pathBlock(line));
+    const index = original.indexOf(block);
+    if (index < 0 || index !== original.lastIndexOf(block)) continue;
+    const contents = Buffer.concat([original.subarray(0, index), original.subarray(index + block.length)]);
+    write(file, { contents, mode: profile.mode });
   }
 }
 

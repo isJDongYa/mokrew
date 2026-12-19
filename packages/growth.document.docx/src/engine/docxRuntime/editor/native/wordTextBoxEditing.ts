@@ -3,11 +3,11 @@ import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-c
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName,
   parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { drawingGeometry, wordDrawingFrame } from './wordDrawingFrame.js';
-import { wordNodes } from './wordNodes.js';
+import { wordNodes } from '../../ast/wordNodes.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { wordArtPreset, wordArtPresets, wordArtTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
-import { escapeXml, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
+import { escapeXml, randomWordId, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange, patchRunProperties } from './runFormatting.js';
@@ -105,31 +105,52 @@ export function writeWordTextBoxCommand(context, command) {
     }
     const target = requireTextBox(context, command.targetDrawingId);
     if (wordArtPreset(box) || wordArtPreset(target)) throw new Error('WordArt is not a linked text box');
-    const contents = plainStory(context, target);
+    if (command.unlink !== undefined && typeof command.unlink !== 'boolean') throw new TypeError('Unknown text box link action');
     const source = shapeChild(box, 'txbx');
-    if (box === target || !source || !contents || /\S/u.test(textContentInEngine(contents))) {
-        throw new Error('Link a text-box story to a different empty text box');
-    }
+    if (box === target || !source || shapeChild(box,'linkedTxbx')) throw new Error('Link a text-box story to a different empty text box');
     const knownStories = findOoxmlElements(context.body, shapeNamespace, 'txbx');
     const continuations = findOoxmlElements(context.body, shapeNamespace, 'linkedTxbx');
-    const known = new Set([...knownStories, ...continuations].map(node => attribute(node, 'id')));
+    const known = new Set([...knownStories, ...continuations].map(node => String(Number(attribute(node,'id')))));
+    const startId = attribute(source, 'id');
+    const id = startId ?? nextNumericId(known, 1);
+    if (!/^\d+$/u.test(id) || Number(id) > 65_535) throw new RangeError('Invalid text-box story identifier');
+    const related = node => Number(attribute(node,'id')) === Number(id);
+    if (knownStories.some(node => node !== source && related(node))) throw new Error('The text-box story identifier is ambiguous');
+    const seq = node => Number(attribute(node,'seq'));
+    const order = continuations.filter(related).sort((a,b) => seq(a)-seq(b));
+    if (order.some((node,index) => seq(node) !== index+1 || !/^\d+$/u.test(attribute(node,'seq'))))
+        throw new Error('文本框链的顺序重复或中断，未修改原始内容');
+    if (command.unlink) {
+        // Text lives only at the head. Removing one frame reflows the same
+        // story through the remaining frames in their original order.
+        const current = shapeChild(target,'linkedTxbx');
+        const rank = order.indexOf(current);
+        if (startId === undefined || rank < 0 || shapeChild(target,'txbx') ||
+            childOoxmlElements(target,shapeNamespace,'linkedTxbx').length !== 1 ||
+            childOoxmlElements(current).length || current.attributes.some(a => !['id','seq'].includes(a.name.localName)
+                && a.name.prefix !== 'xmlns')) throw new Error('Select a continuation in this text box chain');
+        const {node,declarations} = wordNodes({w:context.wordNamespace});
+        const empty = node('w:txbxContent', declarations, [createParagraph(context, [{text:''}])]);
+        target.children[target.children.indexOf(current)] = ooxmlElement(ooxmlName(current.name.prefix,'txbx',shapeNamespace),
+            current.attributes.filter(a => a.name.prefix === 'xmlns'), [empty]);
+        for (const next of order.slice(rank+1)) setOoxmlAttribute(next,property('seq'),String(seq(next)-1));
+        return;
+    }
+    const contents = plainStory(context, target);
+    if (!contents || shapeChild(target,'linkedTxbx') || textContentInEngine(contents) ||
+        ['tab','br','cr'].some(name => findOoxmlElements(contents, context.wordNamespace,name).length)) {
+        throw new Error('Link a text-box story to a different empty text box');
+    }
     const original = shapeChild(target, 'txbx');
     const replacedStory = attribute(original, 'id');
-    if (replacedStory !== undefined && continuations.some(node => attribute(node, 'id') === replacedStory)) {
+    if (replacedStory !== undefined && continuations.some(node => Number(attribute(node,'id')) === Number(replacedStory))) {
         throw new Error('The destination text box already starts a linked story');
     }
-    const id = attribute(source, 'id') ?? nextNumericId(known, 1);
-    const order=continuations.filter(node=>attribute(node,'id')===id).map(node=>Number(attribute(node,'seq'))).sort((a,b)=>a-b);
-    if(order.some((number,i)=>number!==i+1))throw new Error('文本框链的顺序重复或中断，未修改原始内容');
     const sequence=order.length+1;
-    if (!/^\d{1,5}$/u.test(id) || Number(id) > 65_535 || !Number.isSafeInteger(sequence) || sequence > 65_535) {
-        throw new RangeError('This linked text story cannot take another text box');
-    }
-    if (knownStories.some(story => story !== source && attribute(story, 'id') === id)) {
-        throw new Error('The text-box story identifier is ambiguous');
-    }
+    if (sequence > 65_535) throw new RangeError('This linked text story cannot take another text box');
     setOoxmlAttribute(source, property('id'), id);
     target.children[target.children.indexOf(original)] = ooxmlElement(ooxmlName(original.name.prefix, 'linkedTxbx', shapeNamespace), [
+        ...original.attributes.filter(a => a.name.prefix === 'xmlns'),
         { name: property('id'), value: id }, { name: property('seq'), value: String(sequence) },
     ]);
 }
@@ -198,6 +219,20 @@ function insertTextBox(context, command) {
     const surface = art ? [node('a:noFill'),node('a:ln',{},[node('a:noFill')])]
         : [fill(shape ? 'accent1' : 'FFFFFF'), node('a:ln',{w:12700},[fill(shape ? 'accent1' : '646C73', shape)])];
     const body = art ? {wrap:'none',anchor:'ctr',lIns:0,tIns:0,rIns:0,bIns:0,fromWordArt:1} : {wrap:'square',anchor:'t'};
+    if (command.insets !== undefined) {
+        const values = command.insets;
+        const sides = {left:'lIns', top:'tIns', right:'rIns', bottom:'bIns'};
+        if (shape || art || !values || typeof values !== 'object' || Array.isArray(values)
+            || Object.keys(values).some(k => !Object.hasOwn(sides,k))) throw new TypeError('Choose text box insets in points');
+        for (const [side,key] of Object.entries(sides)) {
+            const distance = values[side];
+            if (distance === undefined) continue;
+            if (!Number.isFinite(distance) || distance < 0) throw new RangeError('Invalid text box inset');
+            body[key] = Math.round(distance*12700);
+        }
+        if ((body.lIns ?? 91440) + (body.rIns ?? 91440) >= cx || (body.tIns ?? 45720) + (body.bIns ?? 45720) >= cy)
+            throw new RangeError('Text box insets leave no room for the story');
+    }
     const wsp = node('wsh:wsp',{},[
         node('wsh:cNvSpPr',shape ? {} : {txBox:1}),
         node('wsh:spPr',{},[...drawingGeometry(node, cx, cy, geometry), ...surface]),
@@ -216,5 +251,8 @@ function insertTextBox(context, command) {
         const runProperties = findOoxmlElements(paragraph,context.wordNamespace,'rPr')[0];
         patchRunProperties(context,runProperties,{glyphOutline:{color:'#123149',width:0.75},glyphShadow:true});
     }
+    // This paragraph is new, and may precede an existing paragraph whose
+    // persisted synthetic id is the same as this insertion index.
+    setOoxmlAttribute(paragraph,ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),randomWordId());
     insertBodyBlock(context, command.afterParagraphId, paragraph);
 }

@@ -14,7 +14,7 @@ const action=label=>'.document-ribbon button[aria-label="'+label+'"]:not(:disabl
 const groupInside='.word-shape-group';
 
 export async function checkDocxNativeGrouping({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,
-  passed,hit,mouseClick,toggleMax,resize,project,savedChecklistSamples,host,ui,call}){
+  passed,hit,mouseClick,toggleMax,resize,project,savedChecklistSamples,host,ui,call,tree}){
   const file=join(project,name);
   const original=unzipSync(readFileSync(file));
   const current=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'})).content.word;
@@ -100,7 +100,18 @@ export async function checkDocxNativeGrouping({openOffice,reopenSavedOffice,save
   assert.doesNotMatch(separate,/<wpg:wgp/u);
   assert.equal(separate.match(/<wp:anchor\s/gu).length,3);
   assert.match(separate,/wp:docPr id="970"/u);assert.match(separate,/wp:docPr id="971"/u);assert.match(separate,/wp:docPr id="972"/u);
-  assert.doesNotMatch(separate,/<[\w.-]+:cNvPr/u,'stand-alone shapes store their non-visual identity on wp:docPr');
+  // Stand-alone text shapes use wp:docPr. The image must keep its own
+  // pic:nvPicPr/pic:cNvPr in addition to the non-visual anchor properties.
+  const {parseOoxmlXml,findOoxmlElements,getOoxmlAttribute}=await import(join(tree,'node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js'));
+  const {OOXML_NAMESPACE:ns}=await import(join(tree,'node_modules/@mokrew/document/dist/opc/ooxml/namespaces.js'));
+  const root=parseOoxmlXml(separate,'word/document.xml');
+  assert.equal(findOoxmlElements(root,ns.wordprocessingShape,'cNvPr').length,0);
+  assert.equal(findOoxmlElements(root,ns.wordprocessingGroup,'cNvPr').length,0);
+  const picture=findOoxmlElements(root,ns.picture,'nvPicPr');
+  assert.equal(picture.length,1);
+  const identities=findOoxmlElements(picture[0],ns.picture,'cNvPr');
+  assert.equal(identities.length,1);assert.equal(getOoxmlAttribute(identities[0],undefined,'id'),'972');
+  assert.equal(getOoxmlAttribute(identities[0],undefined,'name'),'crop-source.png');
   assert.match(separate,/Unselected body text remains independent/u);
   assert.deepEqual(assets(ungrouped),assets(original));
   await reopenSavedOffice(name,paper);

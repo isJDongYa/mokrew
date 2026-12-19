@@ -1,6 +1,6 @@
 import { approvalForSession, createApprovalReview, type ApprovalRange } from '@mokrew/workbench/approval-ui';
 import type { Session } from '@mokrew/contracts/schema';
-import { button, element, icon } from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 function detail(label: string, text: string): HTMLElement {

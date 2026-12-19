@@ -18,6 +18,8 @@ interface Lease { expires: number; paths: Map<string, WatchedPath> }
 const leaseMs = 90_000;
 const canonicalCase = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path;
 
+const watchKey = (directory: string, recursive: boolean): string => Number(recursive) + ':' + canonicalCase(directory);
+
 export class FileChanges {
   private readonly groups = new Map<string, WatchGroup>();
   private readonly clients = new Map<string, Lease>();
@@ -120,7 +122,7 @@ export class FileChanges {
   private retain(observation: FileObservation, resolved: string): WatchedPath {
     const directory = observation.kind === 'file' ? dirname(resolved) : resolved;
     const recursive = observation.kind === 'tree';
-    const groupKey = Number(recursive) + ':' + canonicalCase(directory);
+    const groupKey = watchKey(directory, recursive);
     let group = this.groups.get(groupKey);
     if (!group) {
       group = { directory, recursive, identity: '', paths: new Map() };
@@ -142,7 +144,7 @@ export class FileChanges {
     group.paths.delete(fileObservationKey({ kind: entry.kind, path: canonicalCase(entry.resolved) }));
     if (group.paths.size) return;
     group.handle?.close();
-    this.groups.delete(Number(group.recursive) + ':' + canonicalCase(group.directory));
+    this.groups.delete(watchKey(group.directory, group.recursive));
   }
 
   private drop(client: string, lease: Lease): void {
@@ -195,7 +197,19 @@ export class FileChanges {
   }
 
   private invalidate(path: WatchedPath): void {
+    if (this.dirty.has(path)) return;
     this.dirty.add(path);
+    // A recursive watcher may miss an event seen by a direct watch.
+    // Share one change revision, stopping at the private profile boundary.
+    const privateChange = this.protected(path.resolved);
+    let directory = path.kind === 'file' ? dirname(path.resolved) : path.resolved;
+    while (!privateChange || this.protected(directory)) {
+      const ancestor = this.groups.get(watchKey(directory, true));
+      if (ancestor) for (const tree of ancestor.paths.values()) this.dirty.add(tree);
+      const parent = dirname(directory);
+      if (parent === directory) break;
+      directory = parent;
+    }
     this.pending ??= setTimeout(() => {
       this.pending = undefined;
       if (!this.dirty.size) return;

@@ -49,7 +49,8 @@ export async function checkXlsxMiniCharts({openOffice,reopenSavedOffice,saveDocu
         let ink=0, hash=7;
         for(let index=0;index<pixels.length;index+=4) {
           const r=pixels[index],g=pixels[index+1],b=pixels[index+2];
-          if(r===66&&g===121&&b===181) ink++;
+          // The workbook's first theme accent is #156082.
+          if(r===21&&g===96&&b===130) ink++;
           hash=(hash*31+r+g*257+b*65537)>>>0;
         }
         return {ink,hash};
@@ -62,7 +63,7 @@ export async function checkXlsxMiniCharts({openOffice,reopenSavedOffice,saveDocu
     await ready(cell(ref)+'.worksheet-active-cell','select grid cell '+ref);
   }
   async function type(label) {
-    await hit('open current embedded chart tools',tab('迷你图'));
+    await hit('open current embedded chart tools',tab('迷你图工具'));
     await hit('change group type to '+label,button(label));
   }
 
@@ -79,7 +80,7 @@ export async function checkXlsxMiniCharts({openOffice,reopenSavedOffice,saveDocu
   await ready(submit,'open sparkline source and destination controls');
   await valueOf(form('数据区域'),"'Route data'!B11:E12");
   await valueOf(form('放置区域'),'H11:H12');
-  await valueOf(form('类型'),'line');
+  assert.equal(await evaluate('Boolean('+ui('.form-popover form[data-sparkline-type=line]')+')'),true);
   await hit('store native sparkline records',submit);
   await waitForForm();
   const line = await sparkPixels('line');
@@ -94,7 +95,7 @@ export async function checkXlsxMiniCharts({openOffice,reopenSavedOffice,saveDocu
   const column = await sparkPixels('column');
   assert.ok(column.every((value,index)=>value>line[index]*1.3 && value!==win[index]),JSON.stringify({column,win,line}));
   await hit('select the real worksheet chart object','.worksheet-drawing[aria-label="Route totals chart"]');
-  await hit('open chart tools',tab('图表格式'));
+  await hit('open chart tools',tab('绘图工具'));
   await hit('refresh chart data from the authored cells',button('刷新图表数据'));
   const refreshed = await chartPaint('Measured load');
   assert.ok(refreshed.series>100 && refreshed.gap===0 && refreshed.legend!==before.legend,JSON.stringify({before,refreshed}));

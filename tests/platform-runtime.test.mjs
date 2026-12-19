@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -125,6 +125,51 @@ test('CLI registration follows an installer reached through a symbolic link', { 
   assert.ok(existsSync(entry));
   await run(process.execPath, [installer, 'uninstall', bin], { env, timeout: 10_000 });
   assert.equal(existsSync(entry), false);
+});
+
+test('CLI removal cleans only its exact shell block when the last entry leaves', { skip: windows }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'mokrew-cli-cleanup-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const installer = fileURLToPath(new URL('../scripts/cli-registration.mjs', import.meta.url));
+  const home = join(root, "home ' 用户");
+  const directory = join(home, '.local/bin');
+  const bin = join(root, 'bundle');
+  const profile = join(home, ({ zsh: '.zshrc', bash: '.bashrc', fish: 'fish/conf.d/mokrew.fish' })[
+    basename(userInfo().shell ?? process.env.SHELL ?? 'sh')] ?? '.profile');
+  mkdirSync(join(home, 'fish/conf.d'), { recursive: true });
+  mkdirSync(bin);
+  for (const name of ['mokrew', 'mk']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const env = { ...process.env, HOME: home, ZDOTDIR: home, XDG_CONFIG_HOME: home, PATH: '/bin:/usr/bin' };
+  const apply = (action, target = bin) => run(process.execPath, [installer, action, target], {
+    env: action === 'install' ? env : { ...env, PATH: directory + ':' + env.PATH }, timeout: 10_000,
+  });
+  const prior = '# before\nexport CUSTOM=1';
+  const after = '\n# after\n';
+  writeFileSync(profile, prior);
+  await apply('install');
+  await apply('install');
+  const read = () => readFileSync(profile, 'utf8');
+  const installed = read();
+  assert.equal(installed.split('# Mokrew command path').length, 2);
+  await apply('uninstall', join(root, 'previous'));
+  assert.ok(existsSync(join(directory, 'mk')));
+  assert.equal(read(), installed);
+  writeFileSync(profile, installed + after);
+  await apply('uninstall');
+  assert.equal(read(), prior + after);
+  writeFileSync(profile, prior);
+  await apply('install');
+  const other = join(directory, 'my-command');
+  writeFileSync(other, 'other');
+  await apply('uninstall');
+  assert.equal(read(), installed);
+  assert.equal(readFileSync(other, 'utf8'), 'other');
+  rmSync(other);
+  await apply('install');
+  const modified = installed.replace('# End Mokrew', '# edited by user\n# End Mokrew');
+  writeFileSync(profile, modified);
+  await apply('uninstall');
+  assert.equal(read(), modified);
 });
 
 test('Windows veraPDF is discoverable through its batch entry point', { skip: !windows }, async t => {

@@ -1,6 +1,6 @@
 import { getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
-import type { NativeElement as Node } from '../editor/native/wordNodes.js';
+import type { NativeElement as Node } from '../ast/wordNodes.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { wordChartReferenceIssue, chartExNamespace as cx } from '../wordChartDrawing.js';
 

@@ -7,8 +7,7 @@ import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellRefe
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
 import { evaluateXlsxDataValidation, rangeContains, validationList } from '../spreadsheet/dataSemantics.js';
 import { subtractXlsxRectangle } from '../spreadsheet/rangeMoveRules.js';
-import { xlsxRangeMoveBounds } from '../spreadsheet/rangeMove.js';
-import { sparseXlsxRangeCopyCells } from '../spreadsheet/rangeCopy.js';
+import { xlsxRangeMoveBounds, sparseXlsxRangeCells } from '../spreadsheet/rangeMove.js';
 
 const unavailable = new Set(['list-source-unavailable', 'formula-not-calculated', 'constraint-unavailable']);
 
@@ -104,7 +103,7 @@ export function xlsxTransferValidationTargets(ast, command) {
     const {source,destination,sourceSheetId,axis} = transfer;
     if (axis) {
       const origin = ast.worksheets.get(sourceSheetId);
-      for (const cell of sparseXlsxRangeCopyCells(origin,sheet,transfer,false)) check(formatXlsxCellReference({
+      for (const cell of sparseXlsxRangeCells(origin,sheet,transfer,false)) check(formatXlsxCellReference({
         row:cell.row+destination.start.row-source.start.row,column:cell.column+destination.start.column-source.start.column,
       }));
     } else {
@@ -176,6 +175,11 @@ export function readXlsxValidationOptions(ast, request, options) {
   const values = calculation(ast, options);
   const choices = validationList(rule, ruleContext(values, rule, sheet.id, request.cell, request.includeBlanks===true));
   if (!choices) return { options: [], total: 0, issue: 'list-source-unavailable' };
+  if(request.pickExisting===true){
+    const names=new Set<string>();
+    for(const choice of choices)if(String(choice??'').trim())names.add(String(choice));
+    return {entries:[...names].sort(new Intl.Collator(request.english?'en':'zh-CN').compare)};
+  }
   return { options: choices.slice(offset, offset + count), total: choices.length };
 }
 

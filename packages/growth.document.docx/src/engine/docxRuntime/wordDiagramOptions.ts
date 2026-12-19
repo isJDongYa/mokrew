@@ -1,7 +1,7 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
-import type { NativeElement as Element } from './editor/native/wordNodes.js';
+import type { NativeElement as Element } from './ast/wordNodes.js';
 import { diagramContainers, diagramFields, diagramTokens, type DiagramField } from './wordDiagramFields.js';
 
 export const diagramSources = [

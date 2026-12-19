@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const {next,trial,denied,finish,apply,table,word,cell,main,hash,root,report}=await tableRoundTrip('table-reshape','TB-03',[
+  ['D008','docx-01-operations-handbook.docx','07aca519153f'],
   ['D011','docx-04-multilingual-formatting.docx','629a721c6698'],
   ['D032','docx-21-valve-handover-table-layout.docx','fc35d3f94c47'],
   ['D067','docx-43-east-canal-shift-register.docx','9d0919499897'],
@@ -225,6 +226,20 @@ const sides={left:edge('single','#A15021'),right:edge('double','#53115C'),
   const s=next('D032'),t=table(s);
   annotate(s,paragraph(t,1,0),paragraph(t,2,1));
   denied(s,'D032','transpose-cut-range',reshape(t,'transpose'),/range crosses/iu);
+  s.close();
+}
+{
+  const s=next('D008'),t=table(s),src=identity(t);
+  denied(s,'D008','split-through-span',reshape(t,'splitColumn',1,3),/横向合并/);
+  await trial(s,'D008','split-preserving-spans',reshape(t,'splitColumn',2,2),doc=>{
+    const [left,right]=tables(doc);
+    assert.equal(right.rows[4].cells[0].colSpan,2);
+    assert.equal(left.rows[2].cells[1].verticalMerge,'restart');
+    assert.equal(left.rows[3].cells[1].verticalMerge,'continue');
+    assert.deepEqual(identity(left).map((row,i)=>[...row,...identity(right)[i]]),src);
+    assert.deepEqual([...left.columnWidths,...right.columnWidths],t.columnWidths);
+    return {widths:[left.columnWidths,right.columnWidths],rows:left.rows.length};
+  });
   s.close();
 }
 for (const action of ['insertRight','insertDown','deleteLeft','deleteUp','splitColumn']){

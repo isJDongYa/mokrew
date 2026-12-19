@@ -1,10 +1,9 @@
-import { createRequire } from 'node:module';
+import { pictureDevice } from '../pictureDevice.js';
 import type { Image, SKRSContext2D } from '@napi-rs/canvas';
 import { PPTX_PICTURE_MAXIMUM_AXIS } from '../ast/pictureBatch.js';
 import type { PictureRasterMime } from '../ast/pictureBatch.js';
 import { pptxPictureMeasurements } from './pictureResources.js';
 
-const require = createRequire(import.meta.url);
 const maxAxis = PPTX_PICTURE_MAXIMUM_AXIS;
 
 export function decodePptxStaticPicture(bytes: Uint8Array, mime: string): Image {
@@ -14,7 +13,7 @@ export function decodePptxStaticPicture(bytes: Uint8Array, mime: string): Image 
     throw new Error('Processing requires a static embedded PNG or JPEG picture');
   }
   if (size.width > maxAxis || size.height > maxAxis) throw new Error('Picture processing supports dimensions up to 4096 by 4096 pixels');
-  const { Image } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
+  const { Image } = pictureDevice();
   const image = new Image();
   image.src = data;
   if (!image.complete || !image.width || !image.height) throw new Error('PPTX picture could not be decoded');
@@ -22,7 +21,7 @@ export function decodePptxStaticPicture(bytes: Uint8Array, mime: string): Image 
 }
 
 export function pptxPictureCanvas(width: number, height: number) {
-  const { createCanvas } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
+  const { createCanvas } = pictureDevice();
   return createCanvas(width, height).getContext('2d');
 }
 

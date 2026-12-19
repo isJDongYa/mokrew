@@ -33,7 +33,7 @@ function inspect(root) {
 
 // In-memory names exercise ambiguity without altering either fixture.
 async function ambiguousNames() {
-  const {wordStyleStrip} = await import(new URL('/_pkg/growth.web/dist/ui/word-paragraph-layout.js',location.href).href);
+  const {wordStyleStrip} = await import(new URL('/_ui/document-docx/word-paragraph-layout.js',location.href).href);
   const styles = [
     {id:'duplicate',name:'标题 1',customStyle:true,outlineLevel:3,basedOn:'Normal'},
     {id:'Heading1',name:'heading 1',outlineLevel:0,link:'Heading1Char'},

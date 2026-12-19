@@ -1,7 +1,7 @@
 import { devNull, homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
-import type { ShellKind, ShellLaunch } from '@mokrew/contracts/programs';
+import type { ShellLaunch } from '@mokrew/contracts/programs';
 import { checkedGit, uncheckedProgram } from './read-commands.js';
 import type { NativeCall, NativeShellSyntax } from './native-shell-syntax.js';
 import { gitDefaults, gitFlags, languageEnvironment, systemRoots } from './shell-policy.js';

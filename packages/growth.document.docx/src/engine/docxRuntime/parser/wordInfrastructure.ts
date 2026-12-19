@@ -17,6 +17,8 @@ const DOCUMENT_SETTING_FLAGS = new Map([
     ['bookFoldPrinting', 'bookFoldPrinting'],
     ['bookFoldRevPrinting', 'bookFoldRevPrinting'],
     ['embedTrueTypeFonts', 'embedTrueTypeFonts'],
+    ['evenAndOddHeaders', 'evenAndOddHeaders'],
+    ['saveInvalidXml', 'saveInvalidXml'],
     ['embedSystemFonts', 'embedSystemFonts'],
     ['saveSubsetFonts', 'saveSubsetFonts'],
     ['saveFormsData', 'saveFormsData'],
@@ -63,10 +65,11 @@ const WEB_SETTING_FLAGS = new Map([
     ['doNotOrganizeInFolder', 'doNotOrganizeInFolder'],
     ['doNotUseLongFileNames', 'doNotUseLongFileNames'],
     ['saveSmartTagsAsXml', 'saveSmartTagsAsXml'],
-    ['saveInvalidXml', 'saveInvalidXml'],
 ]);
-const legacyCompatibilityFlags = new Set(['useFELayout', 'noLeading', 'usePrinterMetrics', 'lineWrapLikeWord6', 'doNotWrapTextWithPunct',
-    'doNotUseEastAsianBreakRules', 'useWord97LineBreakRules', 'applyBreakingRules', 'adjustLineHeightInTable', 'spacingInWholePoints']);
+const sharedCompatibilityFlags = new Set(['spaceForUL', 'balanceSingleByteDoubleByteWidth', 'doNotLeaveBackslashAlone',
+    'ulTrailSpace', 'doNotExpandShiftReturn', 'adjustLineHeightInTable', 'applyBreakingRules']);
+const legacyCompatibilityFlags = new Set([...sharedCompatibilityFlags, 'useFELayout', 'noLeading', 'usePrinterMetrics', 'lineWrapLikeWord6', 'doNotWrapTextWithPunct',
+    'doNotUseEastAsianBreakRules', 'useWord97LineBreakRules', 'spacingInWholePoints']);
 const sourceViews = new Set(['none', 'print', 'outline', 'masterPages', 'normal', 'web']);
 const wordCompatibilityUri = 'http://schemas.microsoft.com/office/word';
 export function wordInfrastructureAst(element) {
@@ -91,7 +94,7 @@ export function wordInfrastructureAst(element) {
 export function parseWordDocumentSettings(partPath, root, relationships, pkg, addResource) {
     const flags = {};
     const values = {};
-    for (const child of childOoxmlElements(root)) {
+    for (const child of infrastructureChildren(root)) {
         const flag = DOCUMENT_SETTING_FLAGS.get(child.name.localName);
         if (flag)
             flags[flag] = toggle(child);
@@ -102,6 +105,22 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
     }
     const viewMode = valueAttribute(directChild(root, 'view'));
     const zoom = directChild(root, 'zoom');
+    const strict = root.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml;
+    const compatibilityFlags = strict ? sharedCompatibilityFlags : legacyCompatibilityFlags;
+    const proof = directChild(root, 'proofState');
+    const revision = directChild(root, 'revisionView');
+    const proofState = Object.fromEntries(['grammar','spelling'].flatMap(name => {
+        const value = localAttribute(proof,name);
+        return value==='clean' || value==='dirty' ? [[name,value]] : [];
+    }));
+    const revisionView = Object.fromEntries(['markup','comments','insDel','formatting','inkAnnotations'].flatMap(name => {
+        const raw = localAttribute(revision,name);
+        const value = raw===undefined ? undefined : wordBoolean(raw,root.name.namespaceUri);
+        return value===undefined ? [] : [[name,value]];
+    }));
+    const zoomToken = localAttribute(zoom,'percent');
+    const zoomValid = zoomToken!==undefined && (/^-?[0-9]+(?:[.][0-9]+)?%$/u.test(zoomToken)
+        || (!strict && /^[+-]?[0-9]+$/u.test(zoomToken.trim())));
     const protection = directChild(root, 'documentProtection');
     const writeProtection = directChild(root, 'writeProtection');
     const mailMerge = directChild(root, 'mailMerge');
@@ -134,8 +153,12 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
         },
         flags,
         values,
+        ...(proof ? {proofState} : {}),
+        ...(revision ? {revisionView} : {}),
+        ...(zoom && !zoomValid ? {diagnostics:[{part:partPath, code:zoomToken===undefined
+            ? 'missing-zoom-percent':'invalid-zoom-percent', ...optional('source',zoomToken)}]} : {}),
         ...wordOfficeSettings(root, compatibility),
-        legacyCompatibility: Object.fromEntries(compat.filter(node => legacyCompatibilityFlags.has(node.name.localName)).map(node => [node.name.localName, toggle(node)])),
+        legacyCompatibility: Object.fromEntries(compat.filter(node => compatibilityFlags.has(node.name.localName)).map(node => [node.name.localName, toggle(node)])),
         ...(mode !== undefined ? { compatibilityMode: mode } : {}),
         ...(Object.keys(lineBreaking).length ? { lineBreaking } : {}),
         ...(template ? { template } : {}),
@@ -253,7 +276,8 @@ function parseMailMergeOdso(root, relationships, pkg, settingsPart) {
 }
 export function parseWordWebSettings(partPath, root) {
     const flags = {};
-    for (const child of childOoxmlElements(root)) {
+    for (const child of infrastructureChildren(root)) {
+        if (child.name.localName==='relyOnVML' && root.name.namespaceUri===OOXML_NAMESPACE.strictWordprocessingml) continue;
         const name = WEB_SETTING_FLAGS.get(child.name.localName);
         if (name)
             flags[name] = toggle(child);
@@ -262,6 +286,8 @@ export function parseWordWebSettings(partPath, root) {
         partPath,
         ast: wordInfrastructureAst(root),
         flags,
+        ...optional('encoding',childValue(root,'encoding')),
+        ...optional('browserTarget',localAttribute(directChild(root,'optimizeForBrowser'),'target')),
         values: {
             ...optional('pixelsPerInch', childNumber(root, 'pixelsPerInch')),
             ...optional('targetScreenSize', childValue(root, 'targetScreenSz')),
@@ -342,10 +368,10 @@ export function parseWordFontTable(root, relationships, pkg, addResource, part, 
     });
 }
 function directChild(parent, localName) {
-    return parent && childOoxmlElements(parent).find(({ name }) => name.localName === localName);
+    return parent && childOoxmlElements(parent,parent.name.namespaceUri,localName)[0];
 }
 function infrastructureChildren(parent) {
-    return parent ? childOoxmlElements(parent) : [];
+    return parent ? childOoxmlElements(parent,parent.name.namespaceUri) : [];
 }
 function childValue(parent, localName) {
     return valueAttribute(directChild(parent, localName));
@@ -359,7 +385,7 @@ function valueAttribute(element) {
     return localAttribute(element, 'val');
 }
 function localAttribute(element, localName) {
-    return element?.attributes.find(({ name }) => name.localName === localName)?.value;
+    return element && getOoxmlAttribute(element,element.name.namespaceUri,localName);
 }
 function zoomPercentage(element) {
     // w:zoom is in whole percentages even when a Transitional writer omits %.

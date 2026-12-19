@@ -99,7 +99,8 @@ export async function checkXlsxWorksheetTransfer({openOffice,reopenSavedOffice,s
       await wait(book,'destination selector');
       await valueOf(book,'other');
       const copy=dialog+' input[aria-label="建立副本"]';
-      assert.ok(await evaluate(ui(copy)+'.checked&&'+ui(copy)+'.disabled'));
+      assert.ok(await evaluate('!'+ui(copy)+'.checked&&!'+ui(copy)+'.disabled'));
+      await clickReady(copy,'keep the source worksheet');
       await clickReady(dialog+' button[aria-label="确定"]','choose the second workbook');
     }else await clickReady(item('复制到其他工作簿'),'copy worksheet to a real second file');
     await wait(address,'managed destination workbook chooser is available');
@@ -217,4 +218,74 @@ export async function checkXlsxWorksheetTransfer({openOffice,reopenSavedOffice,s
 export async function checkTabTransfer(ctx){
   await checkXlsxWorksheetTransfer(ctx,true);
   console.log('Verified U-P09 transfer via destination dialog');
+}
+
+// Moving uses independent histories. Removal is deferred until the destination
+// has saved a confirmed revision, even if the workbook was opened for viewing.
+export async function checkTabMove(ctx) {
+  const {openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,resize,
+    project,savedChecklistSamples,host,call,mouseClick,mousePoint,ui,valueOf}=ctx;
+  const wait=sel=>until(()=>evaluate('!!'+ui(sel)+'?.getClientRects().length'),sel);
+  const click=async sel=>{
+    await wait(sel);
+    await until(()=>evaluate('(()=>{const n='+ui(sel)+',b=n.getBoundingClientRect();return !n.disabled&&n.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})()'),'reachable '+sel);
+    await mouseClick(sel);
+  };
+  const select=async name=>{
+    await click(tab(name));await wait(tab(name)+'[aria-selected=true]');
+  };
+  const preview=async id=>(await host.runtime.dispatch('document.preview',{id,view:'workbench'})).content.workbook.sheets;
+  const names=async id=>(await preview(id)).map(s=>s.name);
+  const history=async(label,count,id)=>{
+    await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+    await until(async()=> (await names(id)).length===count,label+' to '+count);
+    const {revision}=await host.runtime.dispatch('document.status',{id});
+    await wait(grid+'[data-document-revision="'+revision+'"]');
+  };
+  const initial=readFileSync(join(project,source));
+  const other=readFileSync(join(project,destination));
+  await resize(1740,1000);await openOffice(source,grid);
+  await click('.document-mode[aria-label="编辑"]');await wait(nameBox);
+  const first=await activeDocument();
+  await click('.worksheet-new-tab');await wait(tab('Sheet1')+'[aria-selected=true]');
+  await ctx.pressEnter(nameBox,'C4');await wait(cell('C4')+'.worksheet-active-cell');await ctx.pressEnter(formulaField,'381');
+  await until(()=>evaluate(ui(cell('C4'))+'?.textContent.trim()==="381"'),'new sheet test value');
+  await saveDocument();await wait(tab('Sheet1'));
+  const before=readFileSync(join(project,source));assert.notDeepEqual(before,initial);
+  const pointer=await mousePoint(tab('Sheet1'));
+  for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...pointer,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1});
+  await click(item('移动或复制工作表…'));
+  const dialog='.sheet-tab-dialog[open]',picker='.path-picker[open]',book=dialog+' select[aria-label="工作簿"]',copy=dialog+' input[aria-label="建立副本"]';
+  await wait(book);await valueOf(book,'other');
+  assert.ok(await evaluate('!'+ui(copy)+'.checked&&!'+ui(copy)+'.disabled'));
+  assert.match(await evaluate(ui(dialog)+'.innerText'),/先保存目标工作簿/u);
+  await shot('xlsx-move-warning');await click(dialog+' button[aria-label="确定"]');
+  const address=picker+' .path-picker-toolbar input',row=picker+' .path-picker-row[data-path='+JSON.stringify(join(project,destination))+']';
+  await wait(address);
+  await evaluate(`(()=>{const a=${ui(address)};a.value=${JSON.stringify(project)};a.form.requestSubmit()})()`);
+  await wait(row);await evaluate(ui(row)+'.scrollIntoView({block:"center"})');
+  await click(row);await click(picker+' .path-picker-accept');
+  const accept='.form-popover button[type=submit]',position='.form-popover select[aria-label="插入位置"]';
+  await wait(position);await valueOf(position,'0');assert.match(await evaluate(ui(accept)+'.innerText'),/保存目标并移动/u);
+  await shot('xlsx-move-confirm');await click(accept);
+  await wait('.tab[data-active=true] button[aria-label='+JSON.stringify(destination)+']');
+  const second=await activeDocument();
+  assert.notEqual(first,second);
+  assert.deepEqual(await names(second),['Sheet1','Local readings','Existing totals']);
+  assert.deepEqual(await names(first),['Local readings','Field notes']);
+  assert.deepEqual(readFileSync(join(project,source)),before);
+  assert.notDeepEqual(readFileSync(join(project,destination)),other);
+  const checkMoved=async()=>{
+    await select('Sheet1');await until(()=>evaluate(ui(cell('C4'))+'?.textContent.trim()==="381"'),'destination C4=381');
+  };
+  await checkMoved();await history('撤销',2,second);await history('重做',3,second);await checkMoved();
+  assert.equal((await host.runtime.dispatch('document.status',{id:second})).dirty,false);
+  await reopenSavedOffice(destination,grid);await checkMoved();await shot('xlsx-move-destination-reopened');
+  await hit('return to the original workbook','.tab button.title[aria-label='+JSON.stringify(source)+']');
+  await wait(nameBox);assert.equal(await activeDocument(),first);
+  await history('撤销',3,first);await checkMoved();await history('重做',2,first);
+  await saveDocument();await reopenSavedOffice(source,grid);
+  assert.deepEqual(await names(await activeDocument()),['Local readings','Field notes']);await shot('xlsx-move-source-reopened');
+  if(savedChecklistSamples)for(const name of [source,destination])copyFileSync(join(project,name),join(savedChecklistSamples,'moved-'+name));
+  console.log('Verified U-P09 both source and destination were saved and reopened, destination C4=381, independent undo/redo');
 }

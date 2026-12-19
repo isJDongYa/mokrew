@@ -1,6 +1,6 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import type { NativeElement as Element } from './editor/native/wordNodes.js';
+import type { NativeElement as Element } from './ast/wordNodes.js';
 
 export const selectedChartRelationship = Symbol('selected DOCX chart relationship');
 export const chartExNamespace='http://schemas.microsoft.com/office/drawing/2014/chartex';

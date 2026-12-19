@@ -2110,7 +2110,7 @@ class Tui {
     const trigger = this.completion.trigger!;
     const anchor = page.fieldAt('composer')?.caret;
     if (!anchor) return;
-    const { columns, rows } = frame;
+    const { columns } = frame;
     const status = this.completion.pending ? this.tr('referenceSearching') : this.completion.error ? this.tr('referenceSearchFailed')
       : this.completion.limited ? this.tr('referenceLimited') : !this.completion.items.length ? this.tr('noMatch') : '';
     const scope = trigger.kind === 'skill' || trigger.kind === 'directive' ? '' : this.tr(this.completion.shownScope === 'global' ? 'referenceGlobalScope' : 'referenceWorkspaceScope')

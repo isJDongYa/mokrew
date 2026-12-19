@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {test,after} from 'node:test';
 import {pathToFileURL} from 'node:url';
@@ -23,7 +23,7 @@ const info='<pr:richInfo xmlns:pr="'+rich+'" xmlns:r="'+r+'" pivotCacheGuid="'+g
 const ext=node=>'<ext uri="urn:fixture:rich-info">'+node+'</ext>';
 const sample=strFromU8(seed[part]);
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const report={inventory:{packages:0,encrypted:0,caches:[],hits:[]},file,sha256:sha(original),edits:[],rejections:[]};
+const report={inventory:{packages:0,caches:[],hits:[]},file,sha256:sha(original),edits:[],rejections:[]};
 const probes=[];
 const pack=z=>Buffer.from(zipSync(z,{mtime:new Date(2026,11,16)}));
 const validate=z=>validateXlsxPackageForSave(new Map(Object.entries(z)));
@@ -78,10 +78,23 @@ function round(s,label,z,check){
 }
 test('S-G115 find pivot caches and rich information in source packages',()=>{
   const inv=report.inventory;
-  for(const name of readdirSync(fixtures).sort().filter(name=>name.endsWith('.xlsx'))){
+  // Keep the reference cohort stable when the fixture directory grows.
+  const cases=[
+    'comparison-35-native-range-pivot','xlsx-110-strict-element-catalog',
+    'xlsx-117-shared-harbor-pivot','xlsx-119-harbor-inspection-months',
+    'xlsx-121-harbor-native-timeline','xlsx-121-harbor-pivot-linked-filter',
+    'xlsx-121-harbor-pivot-slicers','xlsx-51-intake-supplies-preset-styles',
+    'xlsx-58-pivot-report-formulas','xlsx-61-pivot-layout-groups-and-shared-cache',
+    'xlsx-63-pivot-chart-slicers-and-timeline','xlsx-71-pivot-display-state',
+    'xlsx-74-native-chart-authoring','xlsx-80-viewport-chart-rendering',
+    'xlsx-90-strict-calendar-lexicals','xlsx-90-transitional-calendar-lexicals'
+  ];
+  for(const stem of cases){
+    const name=stem+'.xlsx';
     const bytes=readFileSync(join(fixtures,name));
-    if(bytes[0]!==80||bytes[1]!==75){inv.encrypted++;continue}
+    assert.equal(bytes.subarray(0,2).toString(),'PK',name);
     inv.packages++;
+    const before=inv.caches.length;
     const z=unzipSync(bytes);
     const types=strFromU8(z['[Content_Types].xml']);
     for(const item of types.matchAll(/<Override\b[^>]*>/g)){
@@ -90,6 +103,8 @@ test('S-G115 find pivot caches and rich information in source packages',()=>{
       inv.caches.push({name,path});
       if(strFromU8(z[path]).includes(rich))inv.hits.push({name,path});
     }
+    const twoCaches=['xlsx-58-','xlsx-63-','xlsx-71-','xlsx-80-'].some(prefix=>name.startsWith(prefix));
+    assert.equal(inv.caches.length-before,twoCaches?2:1,name);
   }
   assert.equal(inv.caches.length,20);assert.deepEqual(inv.hits,[]);
 });
@@ -108,6 +123,42 @@ test('S-G115 identifiers remain distinct when the ordinary timeline cache is ref
       assert.ok(strFromU8(out[part]).includes(guid));
     });
   }finally{s.close()}
+});
+test('S-G115 compare revision UIDs without reinterpreting the numeric cache id',()=>{
+  const namespace='http://schemas.microsoft.com/office/spreadsheetml/2014/revision';
+  const other='{00000000-000A-0000-FFFF-FFFF01000000}';
+  report.revisionChecks=[];
+  for(const [uid,comparison] of [[guid,'same'],[other,'different'],['77','invalid']]){
+    const cache=change(sample,'<pivotCacheDefinition ','<pivotCacheDefinition xmlns:revision="'+namespace+'" revision:uid="'+uid+'" ');
+    const z=withInfo(info,cache),bytes=pack(z),s=open(file,bytes);
+    const check=doc=>{
+      verify(doc,false,false);
+      const name=ast(doc).extensions.pivotRich.items[0];
+      const row=read(doc,'extensions',{limit:100}).items.find(item=>item.kind==='pivot-rich-info');
+      assert.equal(row.revisionUidComparison,comparison);
+      assert.equal(name.revisionUidComparison,comparison);
+      assert.equal(name.binding,'unresolved-id-types');
+    };
+    try{
+      check(s);
+      assert.equal(sha(s.serialize()),sha(bytes));
+      set(s,'AZ99',41);check(s);
+      assert.ok(s.undo());check(s);assert.ok(s.redo());check(s);
+      const outputs=[];
+      for(const mode of ['incremental','full']){
+        const compiled=s.compile({mode}),out=unzipSync(compiled.bytes);
+        validate(out);
+        assert.deepEqual(out[part],z[part]);
+        const reopened=open(file,compiled.bytes);
+        try{
+          check(reopened);
+          assert.equal(read(reopened,'cell',{sheetId:source,cell:'AZ99'}).cell.value,41);
+          outputs.push({mode,sha256:sha(compiled.bytes)});
+        }finally{reopened.close()}
+      }
+      report.revisionChecks.push({uid,comparison,outputs});
+    }finally{s.close()}
+  }
 });
 test('S-G115 opaque secondary records survive unrelated writes and are protected from a row rewrite',()=>{
   const tagged=change(info,'/>',' r:id="rRich" pivotIgnoreInvalidCache="1"/>');

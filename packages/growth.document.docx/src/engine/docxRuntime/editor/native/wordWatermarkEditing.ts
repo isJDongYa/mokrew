@@ -1,7 +1,7 @@
 import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { addWordImage, patchWordImageProperties } from './wordDocumentEditor.part07.js';
-import { wordNodes } from './wordNodes.js';
+import { wordNodes } from '../../ast/wordNodes.js';
 import { removeRelationshipAndUnusedPart } from './wordDocumentEditor.part08.js';
 import { removeWordWatermarkNodes, wordWatermarkNodes } from '../../wordWatermarks.js';
 import type { WordWatermarkXmlElement } from '../../wordWatermarks.js';

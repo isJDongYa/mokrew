@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WorkbookPresence } from '../dist/tree/node_modules/@mokrew/growth.documents/dist/sheet-presence.js';
-import { relocateSheetSelection } from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-presence.js';
+import { relocateSheetSelection } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-presence.js';
 
 const sheet='workbook:sheet:1';
 const at=(row,column)=>({row,column});

@@ -1,5 +1,5 @@
 import type { Model, Protocol } from '@mokrew/contracts/schema';
-import { button, element, field } from './dom.js';
+import { button, element, field } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 export function modelMediaEditor(app: Workbench, host: HTMLElement, anchor: HTMLElement, providerId: string, protocol: Protocol, model: Model) {

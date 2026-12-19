@@ -1,6 +1,6 @@
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, element, icon } from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 

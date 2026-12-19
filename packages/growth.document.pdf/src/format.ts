@@ -1,6 +1,5 @@
 import { displayGeometry,displayRequest,PdfDisplayCache,pdfDisplayProfiles,type PdfDisplayProfile,type Tile } from './pdf-display.js';
 import { pdfTextImpact } from './engine/pdfRuntime/editing/pdfTextClearance.js';
-import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { record } from '@mokrew/contracts/schema';
 import type { CanvasEnvironment, FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
@@ -15,7 +14,7 @@ import { imagePlacements } from './engine/pdfRuntime/document/pdfOcrGeometry.js'
 import { attachOcrCandidates,batchOcrPages,dropOcrCandidate } from './engine/pdfRuntime/document/pdfOcrCandidates.js';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import { prepareOcrInput } from './ocr-input.js';
-import { pdfPageUserSpaceTransform, pdfPageViewportSize } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
+import { pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 import { createPdfCleanCopy, pdfCleanCopyOptions } from './engine/pdfRuntime/editing/pdfCleanCopy.js';
 import { compilePdfDocumentAst, materializePdfDocumentAst, planPdfCompilation } from './engine/pdfRuntime/document/pdfDocumentCompiler.js';
 import { inspectRedactedImageStreams, planPdfContentRedaction, verifyRedactedPage, pdfTextRedactionOptions } from './engine/pdfRuntime/editing/pdfRedactedCopy.js';
@@ -75,11 +74,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
   processes: Pick<ProcessEnvironment, 'spawn'>, fastWeb?:ReturnType<typeof pdfFastWebCopy>,
   conformance?:ReturnType<typeof pdfConformanceCopy>, profiles:readonly PdfDisplayProfile[]=[]) {
   const displayProfiles=pdfDisplayProfiles(profiles);
-  const moduleResolver = { createRequire };
   const engineOptions = { clock:{now:()=>new Date()}, environmentBonds: {
     requireById: (id: string) => {
       if (id === 'mokrew.trait.environment.filesystem') return files;
-      if (id === 'mokrew.trait.environment.module') return moduleResolver;
       return undefined;
     },
   } };

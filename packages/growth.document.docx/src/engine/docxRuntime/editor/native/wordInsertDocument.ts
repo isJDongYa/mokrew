@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { checkWordReferenceCycle } from '../wordLinkedEdits.js';
-import { newWordPart } from './wordNodes.js';
+import { newWordPart } from '../../ast/wordNodes.js';
 import {posix} from 'node:path';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';

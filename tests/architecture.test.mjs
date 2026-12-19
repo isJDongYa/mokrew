@@ -404,6 +404,13 @@ test('the actual CLI rejects invalid material or missing and duplicate Roots bef
     writeFileSync(stamp, createHash('sha256').update(payload).digest('hex'));
   }
   const root = manifest.components.findIndex(part => part.declaration.id === manifest.root);
+  lock({ ...manifest, schema: 2 });
+  check(/环境或版本/);
+  for (const selection of [undefined, { ...manifest.selection, profile: 'headless', browser: false },
+    { ...manifest.selection, formats: ['xlsx'] }, { ...manifest.selection, formats: ['xlsx', 'xlsx', 'docx', 'pptx'] }]) {
+    lock({ ...manifest, selection });
+    check(/安装选择/);
+  }
   const missing = structuredClone(manifest);
   missing.root = 'fixture.missing';
   lock(missing);
@@ -458,6 +465,9 @@ export function healthy(owner) {
   manifest.packages[alternate] = { version, files: paths, evidence: digest(files) };
   manifest.components.push({ kind: 'growth', package: alternate, declaration });
   manifest.choices.growth['mokrew.document.engine.docx'] = declaration.id;
+  const { browserMaterials } = await import('../scripts/browser-materials.mjs');
+  manifest.browser = browserMaterials(base, manifest);
+  assert.ok(manifest.browser.includes('node_modules/' + alternate + '/dist/ui/index.js'));
   save(lock, manifest);
   writeFileSync(join(base, 'tree-lock.sha256'), createHash('sha256').update(readFileSync(lock)).digest('hex'));
 
@@ -608,25 +618,42 @@ test('workbench event snapshots and scoped bytes use the selected entry with the
       assert.equal(response.status, 200);
       return (await response.json()).result;
     };
+    // The runtime can publish between the snapshot request and the SSE handshake.
+    // Observe that interval through a second surface, including background publications.
+    const history = new Map();
+    const unsubscribe = host.runtime.subscribe('web', cursor => history.set(cursor.sequence, cursor));
+    t.after(unsubscribe);
     const before = await dispatch('runtime.snapshot', {});
+    history.set(before.cursor.sequence, before.cursor);
     assertEntry('web');
     const received = [];
     const response = await fetch(host.address.url + '/api/events', {
-      headers: { ...headers, 'x-mokrew-entry': 'tui' }, signal: stop.signal,
+      headers: { ...headers, 'x-mokrew-entry': 'tui' }, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)]),
     });
     assert.equal(response.status, 200);
     const read = response.body.getReader();
     const parse = eventReader(cursor => received.push(cursor));
+    const synchronise = async expected => {
+      while (!received.length || received.at(-1).sequence < expected.sequence) {
+        const chunk = await read.read();
+        assert.equal(chunk.done, false);
+        parse(chunk.value);
+      }
+      assert.deepEqual(received.find(cursor => cursor.sequence === expected.sequence), expected);
+      for (const cursor of received) assert.deepEqual(cursor, history.get(cursor.sequence));
+    };
     parse((await read.read()).value);
-    assert.deepEqual(received.at(-1), before.cursor);
+    assert.ok(received[0].sequence >= before.cursor.sequence);
+    assert.equal(received[0].boot, before.cursor.boot);
+    assert.equal(received[0].tree, before.cursor.tree);
+    await synchronise(host.runtime.cursor('web'));
     assertEntry('tui');
     const asset = await dispatch('resource.upload', { name: 'fixture.txt', base64: Buffer.from('scoped asset').toString('base64') }, 'desktop');
     assertEntry('desktop');
-    parse((await read.read()).value);
     const after = host.runtime.snapshot();
     assert.equal(after.cursor.boot, before.cursor.boot);
-    assert.ok(after.cursor.sequence > before.cursor.sequence);
-    assert.deepEqual(received.at(-1), after.cursor);
+    assert.ok(after.cursor.sequence > received.at(-1).sequence);
+    await synchronise(after.cursor);
     const resourceUrl = host.address.url + '/api/resource/' + asset.id;
     assert.equal((await fetch(resourceUrl, { headers: { 'x-mokrew-entry': 'cli' } })).status, 401);
     assert.equal(bound('mokrew.server', 'mokrew.cli', 'mokrew.surface.entry'), false);
@@ -723,7 +750,11 @@ test('Peer activation requires two matching receipts and reconnects with new Boo
   let offer = await Host.open(join(home, 'offer'));
   let use = await Host.open(join(home, 'use'));
   const oldUrl = offer.address.url;
+  const active = host => host.runtime.tree.seed.facts().filter(fact => fact.scope === 'peer' && !fact.revoked);
+  const identity = offer.runtime.tree.seed.tree;
   try {
+    assert.notEqual(identity, use.runtime.tree.seed.tree);
+    await assert.rejects(offer.runtime.dispatch('peer.invite', { tree: identity, capabilities: ['status'] }), /独立 Tree/);
     const invitation = await offer.runtime.dispatch('peer.invite', { tree: use.runtime.tree.seed.tree, capabilities: ['status'] });
     const connection = await use.runtime.dispatch('peer.connect', { ...invitation, url: oldUrl });
     const id = connection.peers[0].id;
@@ -735,17 +766,29 @@ test('Peer activation requires two matching receipts and reconnects with new Boo
       const transcript = digest(outbound.terms);
       assert.equal(outbound.local.body.transcript, transcript);
       for (const side of [offer, use]) {
-        assert.ok(side.runtime.tree.seed.facts().some(fact => fact.scope === 'peer' && fact.state === 'active'
-          && fact.peer.transcript === transcript));
+        const current = active(side);
+        assert.equal(current.length, 1);
+        assert.equal(current[0].state, 'active');
+        assert.equal(current[0].peer.transcript, transcript);
+        assert.deepEqual(current[0].authority.operations, ['status']);
       }
       return outbound.terms;
     };
     const opening = assertPair();
     const call = () => use.runtime.dispatch('peer.call', { id, action: 'status' });
     assert.equal((await call()).tree, offer.runtime.tree.seed.tree);
+    const previous = [active(offer)[0], active(use)[0]];
     await offer.close();
+    assert.deepEqual(active(offer), []);
+    await assert.rejects(call());
     offer = await Host.open(join(home, 'offer'), { port: Number(new URL(oldUrl).port) });
-    assert.equal((await call()).tree, offer.runtime.tree.seed.tree);
+    assert.equal(offer.address.url, oldUrl);
+    assert.equal((await call()).tree, identity);
+    await assert.rejects(use.runtime.dispatch('peer.call', { id, action: 'sessions' }), /未取得有效/);
+    for (const [index, host] of [offer, use].entries()) {
+      assert.notEqual(active(host)[0].transaction, previous[index].transaction);
+      assert.ok(host.runtime.tree.seed.lookup(previous[index].transaction).revoked);
+    }
     const rejoined = assertPair();
     assert.equal(opening.id, rejoined.id);
     assert.notEqual(opening.provider.boot, rejoined.provider.boot);
@@ -758,5 +801,8 @@ test('Peer activation requires two matching receipts and reconnects with new Boo
     await offer.runtime.dispatch('peer.revoke', { id: invitation.id });
     assert.ok(offer.runtime.tree.seed.facts().filter(fact => fact.scope === 'peer').every(fact => fact.revoked));
     await assert.rejects(call(), /403/);
+    assert.deepEqual(active(use), []);
+    await use.close();
+    assert.deepEqual((await offer.runtime.dispatch('peer.list')).invitations, []);
   } finally { await Promise.all([offer.close(), use.close()]) }
 });

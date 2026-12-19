@@ -3,7 +3,8 @@
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { createBlankDocxAst } from '../../blank.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
-import { docxPaginationVersion } from './ast/layout.js';
+import { layoutConversion } from './editor/layoutCopy.js';
+import { closedDocxView, docxPaginationVersion, retireDocxLayouts } from './ast/layout.js';
 import { readDocxAgentOverview, readDocxAgentView } from './ast/agentView.js';
 import { checkTextTarget, textPositionChanges } from './ast/textPositions.js';
 import { docxFailure } from './failure.js';
@@ -116,7 +117,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   const lifetime = new AbortController();
   const childEditors=new Set<()=>void>();
   let plans = new WeakMap();
-  let layoutRequest: AbortController | undefined;
+  const layoutRequests=new Map<string,AbortController>();
   const layoutCounts={started:0,projected:0,published:0,cancelled:0};
   const yieldLayout=()=>new Promise<void>(resolve=>setImmediate(resolve));
   function activeSignal(signal) {
@@ -174,6 +175,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   // replay log. Its recovery base then differs from the on-disk document.
   let savedStateId = originalBytes && !options.recoveryBaseIsDirty ? 0 : -1;
   const outputs = new WeakMap();
+  const receipts = new WeakSet();
   let outputSequence = 0;
   let confirmedSequence = 0;
   let typing;
@@ -185,13 +187,14 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (!documentAst) throw Object.assign(new Error('DOCX session is closed'), { code:'docx-closed' });
   }
   function publish(ast) {
+    retireDocxLayouts(ast);
+    for (const projection of reviewProjections.get(ast)?.values()??[]) retireDocxLayouts(projection);
     if (!stateIds.has(ast)) stateIds.set(ast, nextStateId++);
     revision++;
     docxStage('publish', revision);
   }
   let encryptedSource = options.encryptedSource === true;
   let sourceByteLength = options.sourceByteLength ?? originalBytes?.length ?? 0;
-  let lastSerialized;
   // Keep one parsed donor for consecutive inserts in this session only.
   const importCache = new Map();
   const sessionId = `docx:${randomUUID()}`;
@@ -406,22 +409,22 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     requireOpen();
     const token = Object.freeze({ stateId, byteLength: output.length, sequence });
     outputs.set(output, token);
-    if (sequence > confirmedSequence && (!lastSerialized || lastSerialized.sequence < sequence)) lastSerialized = token;
+    receipts.add(token);
     return output;
   };
-  const acceptSaved = (output?) => {
+  const restoreCleanCursor = () => {
     requireOpen();
-    // During history replay the driver acknowledges the recorded snapshot without serializing.
-    const token = output === undefined ? lastSerialized : outputs.get(output);
-    if (output !== undefined && !token) throw new Error('Unknown DOCX output');
-    if (token && token.sequence <= confirmedSequence) return;
-    if (token) {
-      confirmedSequence = token.sequence;
-      sourceByteLength = token.byteLength;
-    }
     typing = undefined;
-    savedStateId = token ? token.stateId : stateIds.get(documentAst);
-    if (token === lastSerialized) lastSerialized = undefined;
+    savedStateId = stateIds.get(documentAst);
+  };
+  const acceptSaved = token => {
+    requireOpen();
+    if (!receipts.delete(token)) throw new Error('Unknown DOCX output');
+    if (token.sequence <= confirmedSequence) return;
+    confirmedSequence = token.sequence;
+    sourceByteLength = token.byteLength;
+    typing = undefined;
+    savedStateId = token.stateId;
   };
 
   const submit = (command, context = {}, derived = false, prepared = undefined) => {
@@ -464,8 +467,8 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     const operation = structuredClone(resolveDocxReferences(command,snapshotKey()));
     const key = {};
     const contents = (operation?.kind === 'document.batch' && Array.isArray(operation.commands) ? operation.commands : [operation]).some(item =>
-      ['word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(item?.kind));
-    const pagination = contents ? docxPaginationVersion(documentAst) : undefined;
+      ['word.refreshFields', 'word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(item?.kind));
+    const pagination = contents ? docxPaginationVersion(documentAst,context.viewId) : undefined;
     plans.set(key,{...execute(operation,signal),operation});
     let confirmed;
     const current = () => {
@@ -477,7 +480,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         plans.delete(key);
         throw conflict(expectedRevision);
       }
-      if (contents && docxPaginationVersion(documentAst) !== pagination) {
+      if (contents && docxPaginationVersion(documentAst,context.viewId) !== pagination) {
         plans.delete(key);
         throw Object.assign(new Error('目录预览的分页结果已过期，请重新分页后更新。'), {code:'docx-layout-stale',retryable:true});
       }
@@ -553,6 +556,40 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       } catch(error) {docxFailure(error)}
     },
     ast() { requireOpen(); return documentAst; },
+    encrypted() { requireOpen(); return encryptedSource; },
+    // The bridge may clone the bytes before acknowledging a write. Bind the
+    // opaque token to the exact compilation, not the latest output in time.
+    outputReceipt(bytes:Uint8Array) {
+      requireOpen();
+      const token=outputs.get(bytes);
+      if (token) return token;
+      // The host can publish its unchanged original without compiling.
+      // This includes encrypted input whose plaintext must remain private.
+      if (documentAst!==originalAst || sha256Hex(bytes)!==(options.encryptedDigest??sourceDigest))
+        throw new Error('Word 原件与当前修订不符');
+      const original=Object.freeze({stateId:stateIds.get(documentAst),byteLength:bytes.length,sequence:++outputSequence});
+      receipts.add(original);
+      return original;
+    },
+    planLayoutConversion() {
+      const {ast,sourceEntries:resources}=snapshot();
+      const operation=layoutConversion(ast);
+      if (!operation || encryptedSource || ast.container.signatureInspection.signatures.length ||
+          ast.word.settings?.documentProtection?.enforcement) return;
+      const expectedRevision=revision;
+      const valid=()=>documentAst===ast && revision===expectedRevision;
+      return {changes:operation.changes,valid,compile(signal?:AbortSignal) {
+        signal?.throwIfAborted();
+        if (!valid()) throw conflict(expectedRevision);
+        const edited=operation.commit();
+        const candidate=parseDocxDocumentAst(resources,filePath,edited,ast.sourceMissingTargets,
+          ast.embeddedWorkbooks,ast.sourceReferenceProblems,signal);
+        if (candidate.word.settings?.compatibilityMode!=='15' || !valid())
+          throw new Error('Word 兼容模式预检已失效');
+        signal?.throwIfAborted();
+        return compileDocxArchive(candidate,resources,'incremental',originals);
+      }};
+    },
     apply(command,context?) {
       try {return submit(command,context)} catch(error) {docxFailure(error)}
     },
@@ -584,7 +621,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       requireOpen();
       if (encryptedSource) throw new Error('This session came from an encrypted source; use saveEncrypted to avoid silently writing plaintext');
       const output = serializePackage();
-      acceptSaved(output);
+      acceptSaved(session.outputReceipt(output));
       return output;
     },
     serializeEncrypted(encryptionOptions = {}) {
@@ -596,7 +633,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     },
     saveEncrypted(encryptionOptions = {}) {
       const output = session.serializeEncrypted(encryptionOptions);
-      acceptSaved(output);
+      acceptSaved(session.outputReceipt(output));
       encryptedSource = true;
       return output;
     },
@@ -605,6 +642,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       if (documentAst.preview.wordPackage.expectedExtension !== extname(targetPath).toLowerCase()) throw new Error(`Cannot save Word session as ${targetPath}`);
       return session.save();
     },
+    restoreCleanCursor,
     acceptSaved,
     async convertConformance(target, publish, password, signal) {
       signal=activeSignal(signal);
@@ -656,17 +694,24 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       return projectWordMailMergeRecord(documentAst, sourceEntries, filePath, request, options.clock, resourceUrlBuilder);
     },
     layoutStatus() {
-      return {...layoutCounts,pending:layoutRequest?1:0};
+      return {...layoutCounts,pending:layoutRequests.size};
     },
-    async scheduleWordFieldLayout(command, resourceUrlBuilder, signal) {
+    closeLayoutView(viewId='') {
+      for(const id of [viewId,viewId+'/print'])layoutRequests.get(id)?.abort();
+    },
+    async scheduleWordFieldLayout(command, resourceUrlBuilder, signal,viewId='') {
+      if(typeof viewId!=='string'||viewId.length>512)throw new Error('Word 视图标识无效');
+      if (closedDocxView(documentAst,viewId) ||
+          viewId.endsWith('/print') && closedDocxView(documentAst,viewId.slice(0,-6)))
+        throw Object.assign(new Error('Word 视图已关闭'),{code:'docx-view-closed'});
       const caller=activeSignal(signal);
       caller.throwIfAborted();
       const expectedRevision=revision;
       const next=new AbortController();
       const active=AbortSignal.any([caller,next.signal]);
       const input=structuredClone(command);
-      layoutRequest?.abort();
-      layoutRequest=next;
+      layoutRequests.get(viewId)?.abort();
+      layoutRequests.set(viewId,next);
       layoutCounts.started++;
       try {
         // Multiple pagination requests in a single turn only need one draft.
@@ -684,7 +729,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         if(active.aborted)layoutCounts.cancelled++;
         throw error;
       } finally {
-        if(layoutRequest===next)layoutRequest=undefined;
+        if(layoutRequests.get(viewId)===next)layoutRequests.delete(viewId);
       }
     },
     previewWordFieldLayout(command, resourceUrlBuilder, signal) {
@@ -774,7 +819,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       lifetime.abort(Object.assign(new Error('DOCX session is closed'),{code:'docx-closed'}));
       importCache.clear();
       originalBytes = undefined; originalAst = undefined; originals = undefined; compressed.clear();
-      sourceEntries = new Map(); history = []; cursor = 0; retries.clear(); lastSerialized = undefined; typing=undefined;
+      sourceEntries = new Map(); history = []; cursor = 0; retries.clear(); typing=undefined;
     },
   };
   return Object.freeze(session);
@@ -789,7 +834,7 @@ export async function createDocxDocumentSessionWithPassword(filePath, input, opt
     ...(maxEncryptedBytes === undefined ? {} : { maxEncryptedBytes }),
     ...(maxSpinCount === undefined ? {} : { maxSpinCount }),
   });
-  return createDocxDocumentSession(filePath, decrypted, { ...rest, cryptography, encryptedSource: true, sourceByteLength: input.length });
+  return createDocxDocumentSession(filePath, decrypted, { ...rest, cryptography, encryptedSource: true, encryptedDigest:sha256Hex(input), sourceByteLength: input.length });
 }
 
 export function inspectDocxContainer(input) {

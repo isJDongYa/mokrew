@@ -1,4 +1,4 @@
-import { wordNodes, type NativeElement } from './wordNodes.js';
+import { wordNodes, type NativeElement } from '../../ast/wordNodes.js';
 
 type Builder = ReturnType<typeof wordNodes>['node'];
 type Command = Record<string, unknown>;

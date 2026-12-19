@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 const [format,folder,phase,dir]=process.argv.slice(2);
 const name={docx:'D417.docx',xlsx:'X417.xlsx',pptx:'P417.pptx',pdf:'R417.pdf'}[format];
 assert.ok(name);
+const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const root=realpathSync('tmp/arch07');
 const out=dir ?? mkdtempSync(join(root,'recovery-'));
 assert.ok(out.startsWith(root+'/recovery-') && realpathSync(out)===out);
@@ -32,10 +33,10 @@ if (!phase) {
     console.log(stage,'verified',file().sha);
   }
   assert.deepEqual(json('confirm').file,json('repeat').file);
-  write('verified',{original,output:sha(path),build:sha('dist/tree/tree-lock.json')});
+  write('verified',{original,output:sha(path),build:sha(join(tree,'tree-lock.json'))});
 } else {
   process.env.MOKREW_DEFAULT_WORKSPACE_DIR=project;
-  const {RunningTree}=await import(pathToFileURL(resolve('dist/tree/node_modules/@mokrew/tree/dist/startup.js')));
+  const {RunningTree}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/tree/dist/startup.js')));
   const app=new RunningTree(join(out,'state'));
   const workspace=(await app.dispatch('workspace.add',{path:project})).id;
   const id=phase==='draft'?(await app.dispatch('document.open',{workspace,path})).id:json('draft').id;
@@ -115,16 +116,15 @@ if (!phase) {
     // atomic writer's verifier. Check both directory cleanup and cold source.
     const atBoundary=(before,after)=>inject((target,bytes,mode,guard)=>{
       assert.equal(target,path);
-      const publish=staged=>{
+      const publish=(staged,identity)=>{
         const staging=names().filter(name=>!baseline.includes(name));
         assert.equal(staging.length,1);
         assert.equal(sha(join(project,staging[0])),createHash('sha256').update(bytes).digest('hex'));
         before();
-        if (typeof guard==='function') guard(staged);
-        else guard?.beforePublish(staged);
+        guard?.(staged, identity);
         after();
       };
-      return files.atomicWrite(target,bytes,mode,typeof guard==='object'?{...guard,beforePublish:publish}:publish);
+      return files.atomicWrite(target,bytes,mode,publish);
     });
     atBoundary(()=>{},()=>{
       throw Object.assign(new Error('Injected failure before replacement'),{code:'EIO'});
@@ -176,5 +176,9 @@ if (!phase) {
   assert.equal(owner.store.read().documents.filter(entry=>entry.id===id).length,1);
   assert.deepEqual((await inspect(marker,true)).control,live.control);
   write(phase,{file:file(),live,state});
+  if (phase==='repeat' && format==='docx' && process.env.MOKREW_RECOVERY_WORD==='1') {
+    const {checkRecoveredWord}=await import('./check-document-recovery-word.mjs');
+    await checkRecoveredWord({app,project,workspace,call,status,file,sha,write,out});
+  }
   await app.close();
 }

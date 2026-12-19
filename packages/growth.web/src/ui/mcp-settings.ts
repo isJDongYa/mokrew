@@ -1,8 +1,9 @@
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import { errorText } from '@mokrew/contracts/schema';
 import { array, obj, str, type Obj } from '@mokrew/contracts/json-values';
-import { button, element, field, input, textButton } from './dom.js';
-import { invoke, output, type Panel } from './panels.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
+import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 
 type Server = Snapshot['mcpServers'][number];

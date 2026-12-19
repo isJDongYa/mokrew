@@ -1,6 +1,6 @@
 import type { MediaBlock, MediaProgress, Session, ToolResult } from '@mokrew/contracts/schema';
-import { button, element, icon } from './dom.js';
-import { openPathPicker } from './path-picker.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
+import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from './web.js';
 
 async function copyImage(blob: Blob): Promise<void> {

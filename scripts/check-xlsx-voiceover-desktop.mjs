@@ -48,6 +48,6 @@ export async function checkXlsxVoiceOver({ openOffice, reopenSavedOffice, saveDo
   assert.equal(proof.pid, desktopPid);
   assert.equal(proof.reader, 'macOS VoiceOver');
   assert.match(proof.cell, /North pier budget/i);
-  assert.match(proof.tool, /重新计算|recalculat/i);
+  assert.match(proof.tool, /计算工作簿|recalculat/i);
   passed('XLSX-V403');
 }

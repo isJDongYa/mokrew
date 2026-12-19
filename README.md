@@ -47,6 +47,19 @@ npm run desktop
 
 `npm run build` 只生成本机平台的 `dist/tree`。源码下用 `node dist/cli.js <命令>` 调用 CLI，用 `node dist/cli.js tui` 打开终端工作台。
 
+### 选择文档组件
+
+默认构建包含所有已声明的格式。可以另外构建仅有表格的桌面工作台，或仅提供文档服务的无界面运行端。不同组合分别写入独立目录。
+
+```sh
+node scripts/build-tree.mjs --formats=xlsx
+node scripts/check-document-installation.mjs dist/tree-xlsx
+node scripts/build-tree.mjs --profile=headless --formats=docx,xlsx,pptx
+node scripts/check-document-installation.mjs dist/tree-headless-docx-pptx-xlsx
+```
+
+安装检查在临时工作区内核对可用工具、技能、组件与界面材料，并新建文档检查编辑、保存和重开。桌面回归使用 `MOKREW_TEST1_DIR` 指定本机样本根目录。运行 `npm test` 可构建默认组合并执行项目测试。
+
 ### 本地体验包
 
 运行 `npm run package`。macOS 产物是 `release/mokrew.app`，Windows 和 Linux 产物是 `release/` 下对应平台的可运行目录。本地与正式发布共用应用包的组装逻辑，包内命令是 `mokrew` 和 `mk`。

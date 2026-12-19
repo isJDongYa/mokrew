@@ -22512,7 +22512,7 @@ export async function checkDocxPaperMacIme(context) {
   const { scenario, observe, clickGlyph, text, expect, typing, cursor, status, record } = driver(context);
   const helper = process.env.MOKREW_DOCX_MACOS_IME_HELPER;
   assert.equal(process.platform, 'darwin');
-  assert.ok(helper, 'Compile scripts/check-pdf-ime-macos.swift for the isolated macOS keyboard test');
+  assert.ok(helper, 'Compile scripts/check-macos-input.swift for the isolated macOS keyboard test');
   const events = () => evaluate('window.docxNativeImeCoverage');
   const prime = selector => evaluate(`(() => {
     const editor = document.querySelector('.document-body[data-word-paper-editor]');

@@ -1350,14 +1350,26 @@ async function proofingSelection(context,language){
     assert.ok(errors.every(r=>r.width>0&&r.style==='wavy'));
     return errors;
   };
+  const localeField=form+' input[aria-label="语言标签"]';
+  const inspect=async(index,end,locale,label)=>{
+    const block=d.original.blocks[index],paragraph=line(block.id);
+    assert.equal(await d.select(paragraph,paragraph,0,end),block.text.slice(0,end));
+    await context.nativeTool('设置拼写检查语言…');await d.observe(localeField);
+    const value=await evaluate('document.querySelector('+JSON.stringify(localeField)+').value');
+    await d.step(label,{text:block.text.slice(0,end),locale:value});
+    assert.equal(value,locale);
+    await shot(tag+'-'+label);await d.close(form);
+  };
   await view('before',false);
   if(language){
     const initial=await marks('initial errors');
     assert.deepEqual(initial.map(r=>r.lang),['en-US','en-US']);
+    if(context.nativeTool)await inspect(3,9,'fr-CA','french');
     const choose=async(cancel)=>{
       assert.equal(await d.select(node,node,0,typo.length),typo);
-      await d.click(action('设置拼写检查语言'));
-      const input=form+' input[aria-label="语言标签"]';
+      if(context.nativeTool)await context.nativeTool('设置拼写检查语言…');
+      else await d.click(action('设置拼写检查语言'));
+      const input=localeField;
       await d.observe(input);
       assert.equal(await evaluate('document.querySelector('+JSON.stringify(input)+').value'),'en-US');
       await valueOf(input,'fr-CA');
@@ -1373,7 +1385,14 @@ async function proofingSelection(context,language){
     await d.clickGlyph(line(d.original.blocks[2].id),3);
     await d.press('F7','F7',118);
     await at(0);await shot(tag+'-f7');await d.close(dialog);
-    await d.click(action('拼写检查'));await at(0);
+    if(context.nativeTool){
+      const dictionary=await evaluate('window.mokrew.checkSpelling(["speling","spelling"],"en-US")');
+      await d.step('native dictionary',{dictionary});
+      assert.ok(dictionary.some(entry=>entry.word==='speling'&&entry.suggestions.includes('spelling')));
+      assert.ok(!dictionary.some(entry=>entry.word==='spelling'));
+      await context.nativeTool('拼写检查…');
+    }else await d.click(action('拼写检查'));
+    await at(0);await shot(tag+'-first');
     await d.click(dialog+' button[aria-label="忽略"]');
     await at(last);await d.count(0);
     const options=dialog+' select[aria-label="更改建议"]';
@@ -1384,6 +1403,14 @@ async function proofingSelection(context,language){
     await d.click(dialog+' button[aria-label="更改"]');
   }
   await d.count(1);await view('changed',true);
+  if(context.nativeTool){
+    if(language)await inspect(1,typo.length,'fr-CA','language-again');
+    else{
+      const selected=await evaluate('getSelection().toString()');
+      await d.step('corrected selection',{selected});
+      assert.equal(selected,'spelling');
+    }
+  }
   if(language)assert.deepEqual((await marks('errors after changing one language')).map(r=>r.lang),['fr-CA','en-US']);
   await d.back('撤销',0);await view('undone',false);
   await d.back('重做',1);await view('redone',true);
@@ -1397,7 +1424,8 @@ export const checkReviewLanguage=context=>proofingSelection(context,true);
 export const checkReviewSpelling=context=>proofingSelection(context,false);
 
 export async function checkReviewPaneLayout(context){
-  const {call,shot,evaluate,until}=context,d=await start(context,D036,'review-layout');
+  const batch=!!context.batchLayout,changeId=batch?'613':'411';
+  const {call,shot,evaluate,until}=context,d=await start(context,batch?D037:D036,'review-layout');
   const change=async label=>{
     await d.click(action('审阅窗格选项'));
     await d.click(menuItem(label));
@@ -1410,16 +1438,18 @@ export async function checkReviewPaneLayout(context){
       return {x,y,width,height,right,bottom};
     };
     return {pane:box('.word-local-review'),body:box('.document-body'),page:box('.document-body .office-page'),
-      target:box('[data-word-revision-located]'),selection:getSelection().toString()};
+      target:box('[data-word-revision-located]'),selection:getSelection().toString(),
+      rows:[...document.querySelectorAll('.word-local-review [data-change]')].map(e=>e.dataset.change)};
   }+')()');
   const initial=await measure();
   await change('垂直审阅窗格');
   await d.observe(pane+'[data-orientation=vertical]');
-  await d.click(pane+' [data-change="411"]');
-  await d.observe(rev('411')+locate);
+  await d.click(pane+' [data-change="'+changeId+'"]');
+  await d.observe(rev(changeId)+locate);
   const before=await measure();
   assert.ok(before.body.width<initial.body.width);
-  assert.equal(before.selection,'Midday window 11:45');
+  assert.equal(before.selection,batch?'the early pressure check':'Midday window 11:45');
+  if(batch)assert.deepEqual(before.rows,['610','611','612','613','614','621','632']);
   await d.step('vertical and selected',before);await shot('review-layout-vertical');
   await change('水平审阅窗格');await d.observe(pane+'[data-orientation=horizontal]');
   const horizontal=await measure();
@@ -1435,6 +1465,7 @@ export async function checkReviewPaneLayout(context){
   await d.step('horizontal resize',{horizontal,resized});
   assert.ok(resized.pane.height>=height+30);
   assert.equal(resized.selection,before.selection);
+  assert.deepEqual(resized.rows,before.rows);
   await shot('review-layout-resized');
   await change('关闭审阅窗格');
   await until(()=>evaluate('!document.querySelector(".word-local-review")'),'review pane closed');
@@ -1446,5 +1477,7 @@ export async function checkReviewPaneLayout(context){
   assert.equal(restored.page.width,initial.page.width);
   await d.count(0);assert.equal((await d.status()).dirty,false);
   await shot('review-layout-restored');
-  context.passed('UI-L114');
+  assert.deepEqual(restored.rows,[]);
+  context.passed(batch?'UI-T251':'UI-L114');
 }
+export const checkBatchLayout=c=>checkReviewPaneLayout({...c,batchLayout:true});

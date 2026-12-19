@@ -4,7 +4,7 @@ import type { Catalog } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
 import { utf8Prefix } from '@mokrew/contracts/file-text';
 import type { Resources } from '@mokrew/growth.resources/resources';
-import type { ApprovalTarget, PermissionMode, Session, ToolDescription, ToolResult, Workspace } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, PermissionMode, ToolDescription, ToolResult, Workspace } from '@mokrew/contracts/schema';
 import { inlineToolResultBytes, now, record, sessionPermissionMode, string, toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 import { digest } from '@mokrew/trait';
@@ -92,8 +92,18 @@ export class ToolKit {
   output(context: ToolContext, channel: 'stdout' | 'stderr', chunk: Buffer): void { this.onOutput?.(context, channel, chunk) }
   capture(context: ToolContext, name: string) { return this.resources.capture(name, this.scope(context)) }
   register(value: Tool): void {
-    if (this.tools.has(value.name)) throw new Error('重复的工具 ' + value.name);
-    this.tools.set(value.name, value);
+    this.publish([value]);
+  }
+  publish(values: readonly Tool[]): () => void {
+    const batch = new Map<string, Tool>();
+    for (const value of values) {
+      if (this.tools.has(value.name) || batch.has(value.name)) throw new Error('重复的工具 ' + value.name);
+      batch.set(value.name, value);
+    }
+    for (const [name, tool] of batch) this.tools.set(name, tool);
+    return () => {
+      for (const [name, tool] of batch) if (this.tools.get(name) === tool) this.tools.delete(name);
+    };
   }
   registerSource(source: ToolSource): () => void {
     this.sources.add(source);

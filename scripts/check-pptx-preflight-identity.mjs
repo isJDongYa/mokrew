@@ -121,7 +121,16 @@ for(const mode of ['explicit','changed-argument','quality-only','request','repla
     const trial=session.preflight(cmd,{checkQuality:mode==='quality-only'});
     const prior=session.state();assert.equal(prior.revision,0);assert(!prior.canUndo);
     if(mode==='changed-argument')cmd.hidden=false;
-    if(mode==='save')session.acceptSaved();
+    if(mode==='save'){
+      assert.throws(()=>session.acceptSaved(),/saved revision is stale/);
+      const bytes=session.serialize();
+      const publication=session.outputReceipt(bytes);
+      session.acceptSaved(publication);
+      assert.throws(()=>session.acceptSaved(publication),/saved revision is stale/);
+      const saved=open(b,bytes);
+      try{assert.deepEqual(saved.ast().presentation.slides.map(s=>s.id),session.ast().presentation.slides.map(s=>s.id))}
+      finally{saved.close()}
+    }
     if(mode==='intervening'||mode==='undo'){
       session.apply(transform);
       if(mode==='undo')assert(session.undo());

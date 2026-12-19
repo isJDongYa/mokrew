@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { transformSync } from 'esbuild';
 
@@ -6,9 +6,67 @@ function supports(allowed, actual) {
   return !allowed || !allowed.includes('!' + actual) && (allowed.includes(actual) || allowed.every(value => value.startsWith('!')));
 }
 
-export function runtimeDependency(entry, target) {
+function runtimeDependency(entry, target) {
   return supports(entry.os, target.platform) && supports(entry.cpu, target.arch)
     && supports(entry.libc, target.platform === 'linux' ? 'glibc' : '');
+}
+
+// Resolve the same nested/hoisted versions npm assigned to each installed
+// workspace. A package in a different build profile is not a runtime root.
+export function runtimeDependencies(packages, manifests, target) {
+  const files = new Map();
+  const pending = [];
+  for (const { name, version, dependencies } of manifests) {
+    const path = 'node_modules/' + name;
+    const owner = packages[path]?.resolved;
+    if (!packages[path]?.link || !/^packages\/[a-z][a-z0-9.]*$/u.test(owner)
+        || packages[owner]?.name !== name || packages[owner].version !== version) {
+      throw new Error('安装组件与依赖锁不一致 ' + name);
+    }
+    pending.push({ from: owner, to: path, entry: { dependencies } });
+  }
+  for (const { from, to, entry } of pending) {
+    const deps = new Set([entry.dependencies, entry.peerDependencies, entry.optionalDependencies]
+      .flatMap(fields => Object.keys(fields ?? {})));
+    for (const name of deps) {
+      if (name.startsWith('@mokrew/') || name === 'electron' || name === '@types/node') continue;
+      if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/u.test(name)) throw new Error('运行依赖名称无效 ' + name);
+      const optional = Object.hasOwn(entry.optionalDependencies ?? {}, name)
+        || (!Object.hasOwn(entry.dependencies ?? {}, name) && entry.peerDependenciesMeta?.[name]?.optional);
+      let base = from, destination = to;
+      const tail = 'node_modules/' + name;
+      while (base && !Object.hasOwn(packages, base + '/' + tail)) {
+        base = base.slice(0, Math.max(0, base.lastIndexOf('/node_modules/')));
+        destination = base ? destination.slice(0, destination.lastIndexOf('/node_modules/')) : '';
+      }
+      const source = base ? base + '/' + tail : tail;
+      const output = destination ? destination + '/' + tail : tail;
+      const dependency = packages[source];
+      if (!dependency || !runtimeDependency(dependency, target)) {
+        if (optional) continue;
+        throw new Error('缺少当前平台的运行依赖 ' + from + ' → ' + name);
+      }
+      if (dependency.dev || dependency.link) throw new Error('运行依赖指向开发包或链接 ' + source);
+      if (files.has(output)) continue;
+      const item = { from: source, to: output, name, entry: dependency };
+      files.set(output, item);
+      pending.push(item);
+    }
+  }
+  return [...files.values()];
+}
+
+// Local builds and packaged apps launch the same native child. Some
+// package managers unpack the prebuilt macOS helper without its execute bit.
+export function prepareTerminalRuntime(directory, target) {
+  if (target.platform !== 'darwin') return;
+  for (const folder of ['prebuilds/' + target.platform + '-' + target.arch, 'build/Release', 'build/Debug']) {
+    const helper = join(directory, folder, 'spawn-helper');
+    const info = lstatSync(helper, { throwIfNoEntry: false });
+    if (!info) continue;
+    if (!info.isFile()) throw new Error('终端启动程序必须为普通文件 ' + helper);
+    if (!(info.mode & 0o100)) chmodSync(helper, (info.mode & 0o777) | 0o100);
+  }
 }
 
 export function copyTerminalRuntime(source, destination, target) {
@@ -33,10 +91,7 @@ export function copyTerminalRuntime(source, destination, target) {
       && (rest.length === 0 || binaries.includes(rest[0]));
     return false;
   } });
-  for (const directory of ['prebuilds/' + active, 'build/Release', 'build/Debug']) {
-    const helper = join(destination, directory, 'spawn-helper');
-    if (existsSync(helper)) chmodSync(helper, 0o755);
-  }
+  prepareTerminalRuntime(destination, target);
   for (const name of windows ? ['index.js'] : ['index.js', 'unixTerminal.js']) {
     const file = join(destination, 'lib', name);
     const source = readFileSync(file, 'utf8').replace(/\n\/\/# sourceMappingURL=.*$/u, '');
@@ -47,6 +102,8 @@ export function copyTerminalRuntime(source, destination, target) {
 
 const helpers = {
   'growth.computer/dist/computer-macos': 'darwin',
+  'growth.desktop/dist/word-grammar': 'darwin',
+  'growth.desktop/dist/print-slides-macos': 'darwin',
   'growth.computer/dist/computer-windows.ps1': 'win32',
   'growth.computer/dist/computer-linux.py': 'linux',
   'growth.computer/dist/computer-wayland.py': 'linux',
@@ -60,10 +117,23 @@ const helpers = {
   'sand.process/qpdf/lib/libjpeg.so.8': 'linux',
 };
 
+const documentHelpers = new Map([
+  ['growth.desktop/dist/word-grammar', 'docx'],
+  ['growth.desktop/dist/print-slides-macos', 'pptx'],
+]);
+
+export function includeHelper(path, target, selection) {
+  const format = documentHelpers.get(path);
+  return helpers[path] === target.platform && (!format || selection.browser && selection.formats.includes(format));
+}
+
 export function verifyPlatformContents(program, target) {
   const modules = join(program, 'node_modules');
-  for (const [path, platform] of Object.entries(helpers)) {
-    if (existsSync(join(modules, '@mokrew', path)) !== (target.platform === platform)) {
+  const { packages, selection } = JSON.parse(readFileSync(join(program, 'tree-lock.json'), 'utf8'));
+  for (const path of Object.keys(helpers)) {
+    const owner = '@mokrew/' + path.split('/')[0];
+    const expected = Object.hasOwn(packages, owner) && includeHelper(path, target, selection);
+    if (existsSync(join(modules, '@mokrew', path)) !== expected) {
       throw new Error('安装包原生程序与当前平台不符 ' + path);
     }
   }

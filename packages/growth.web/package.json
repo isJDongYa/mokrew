@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "browserBundles": ["markdown-engine", "tiff-engine"] },
   "exports": {
     ".": {
       "types": "./src/index.ts",
@@ -18,7 +19,6 @@
   },
   "dependencies": {
     "@mokrew/contracts": "0.5.0",
-    "@mokrew/document": "0.5.0",
     "@mokrew/workbench": "0.5.0",
     "@xterm/addon-fit": "0.10.0",
     "@xterm/xterm": "5.5.0",
@@ -26,10 +26,7 @@
     "fflate": "0.8.2",
     "katex": "0.16.46",
     "lucide-static": "1.83.0",
-    "monaco-editor": "0.52.2",
-    "opencc-js": "1.4.2",
-    "pdfjs-dist": "6.1.200",
-    "qrcode": "1.5.4"
+    "monaco-editor": "0.52.2"
   },
   "devDependencies": {
     "@mokrew/growth": "0.5.0",

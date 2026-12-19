@@ -121,8 +121,8 @@ export function resolveXlsxReference(node, current, cell, context, names = new S
         ? { ...end, sheet: start.sheet, sheetEnd: start.sheetEnd, workbook: start.workbook } : end;
     const left = resolveXlsxReference(start, current, cell, context, names, resolveCall);
     const right = resolveXlsxReference(inherited, current, cell, context, names, resolveCall);
-    if (typeof left === 'string') return left;
-    if (typeof right === 'string') return right;
+    if (typeof left === 'string' || left?.kind === 'error') return left;
+    if (typeof right === 'string' || right?.kind === 'error') return right;
     if (!left || !right) return undefined;
     if (node.kind === 'union') return [...left, ...right];
     const areas = [];

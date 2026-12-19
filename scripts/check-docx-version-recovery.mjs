@@ -308,8 +308,18 @@ if(!child)for(const name of protectedFiles)test('SV-07 private history and prote
     assert.equal(existsSync(destination),false);
     assert.deepEqual(await status(),before);
     await env.restart();
-    assert.deepEqual(JSON.parse(JSON.stringify(await status())),JSON.parse(JSON.stringify(before)));
+    // The native binding is ephemeral. Persisting its authority would let
+    // pre-restart requests act on a newly restored document.
+    const restored=await status();
+    assert.ok(before.binding);
+    assert.notEqual(restored.binding,before.binding);
+    const durable=value=>JSON.parse(JSON.stringify({...value,binding:undefined}));
+    assert.deepEqual(durable(restored),durable(before));
     await act('preview');
+    const rebound=await status();
+    assert.ok(rebound.binding);
+    assert.notEqual(rebound.binding,before.binding);
+    assert.deepEqual(durable(rebound),durable(before));
     const contains=()=>native().ast().word.blocks.some(p=>p.text===secret);
     assert.equal(contains(),true);
     assert.throws(()=>native().serialize(),/encrypted source/u);
@@ -463,12 +473,15 @@ if(!child)test('SV-09 SV-11 bounded history keeps the correct published revision
   try{
     s.apply(pair(id,1));
     const old=s.serialize();
+    const oldReceipt=s.outputReceipt(old);
     s.apply(pair(id,2));
     const current=s.serialize();
+    const currentReceipt=s.outputReceipt(current);
     s.apply(pair(id,3));
-    s.acceptSaved(current);
+    assert.throws(()=>s.acceptSaved(current),/Unknown DOCX output/);
+    s.acceptSaved(currentReceipt);
     assert.equal(s.state().dirty,true);
-    s.acceptSaved(old);
+    s.acceptSaved(oldReceipt);
     assertPair(s,3);
     assert.equal(s.historyUsage().undo,2);
     s.undo();assertPair(s,2);
@@ -478,7 +491,7 @@ if(!child)test('SV-09 SV-11 bounded history keeps the correct published revision
     s.redo();s.redo();
     s.apply(pair(id,4));assertPair(s,4);
     s.apply(pair(id,5));assertPair(s,5);
-    s.acceptSaved(current);
+    assert.throws(()=>s.acceptSaved(currentReceipt),/Unknown DOCX output/);
     assert.equal(s.state().dirty,true);
     const depth=s.historyUsage().undo;
     assert.equal(depth,2);

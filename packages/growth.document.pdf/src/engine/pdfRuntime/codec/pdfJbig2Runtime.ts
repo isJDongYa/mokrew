@@ -1,9 +1,9 @@
-// @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/pdfJbig2Runtime.mjs
-import { pathToFileURL } from 'node:url';
-const moduleInstances = new WeakMap();
-export function decodePdfJbig2Raster(data, width, height, globals, environmentBonds) {
-    const module = loadJbig2Module(environmentBonds);
+import initialize, { type Decoder } from 'pdfjs-dist/wasm/jbig2_nowasm_fallback.js';
+
+const instances = new WeakMap<object, Decoder>();
+
+export function decodePdfJbig2Raster(data: Uint8Array, width: number, height: number, globals: Uint8Array | undefined, environment: object) {
+    const module = decoder(environment);
     let dataPointer = 0;
     let globalsPointer = 0;
     try {
@@ -30,24 +30,22 @@ export function decodePdfJbig2Raster(data, width, height, globals, environmentBo
             module._free(globalsPointer);
     }
 }
-function loadJbig2Module(environmentBonds) {
-    if (!environmentBonds?.requireById('mokrew.trait.environment.module') || !environmentBonds.requireById('mokrew.trait.environment.filesystem')) {
-        throw new TypeError('PDF JBIG2 decoder requires explicit Module and Filesystem Environment Bonds');
+
+function decoder(environment: object): Decoder {
+    const active = instances.get(environment);
+    if (active) return active;
+    // The pinned no-Wasm build completes initialization before returning its
+    // promise. The raster interface is synchronous, so fail closed if this changes.
+    let initialized = false;
+    const instance: Partial<Decoder> = { onRuntimeInitialized() { initialized = true } };
+    void initialize(instance).catch(() => {
+        if (instances.get(environment) === instance) instances.delete(environment);
+    });
+    if (!initialized || typeof instance._jbig2_decode !== 'function' || typeof instance._malloc !== 'function'
+        || typeof instance._free !== 'function' || typeof instance.writeArrayToMemory !== 'function') {
+        throw new Error('The JBIG2 decoder did not initialize synchronously');
     }
-    if (moduleInstances.has(environmentBonds))
-        return moduleInstances.get(environmentBonds);
-    const require = environmentBonds.requireById('mokrew.trait.environment.module').createRequire(import.meta.url);
-    const modulePath = require.resolve('pdfjs-dist/wasm/jbig2_nowasm_fallback.js');
-    const original = environmentBonds.requireById('mokrew.trait.environment.filesystem').readFileSync(modulePath, 'utf8');
-    const transformed = original
-        .replace('async function JBig2(', 'function JBig2(')
-        .replaceAll('import.meta.url', JSON.stringify(pathToFileURL(modulePath).href))
-        .replace(/export default JBig2;?\s*$/u, 'return JBig2;');
-    if (transformed === original || !transformed.endsWith('return JBig2;')) {
-        throw new Error('Unsupported pdf.js JBIG2 fallback module format');
-    }
-    const evaluate = new Function(transformed);
-    const moduleInstance = evaluate()();
-    moduleInstances.set(environmentBonds, moduleInstance);
-    return moduleInstance;
+    const result = instance as Decoder;
+    instances.set(environment, result);
+    return result;
 }

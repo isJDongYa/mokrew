@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module';
+import { pictureDevice } from '../pictureDevice.js';
 import type { Path2D as NativePath } from '@napi-rs/canvas';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
@@ -23,7 +23,6 @@ type Shape = Readonly<{
   meta?: ReturnType<typeof createNodeMeta>;
 }>;
 type Contour = { kind: 'moveTo' | 'lnTo' | 'quadBezTo' | 'cubicBezTo' | 'close'; values: number[] };
-const require = createRequire(import.meta.url);
 const emuPerPoint = 12_700;
 const locks = ['noMove', 'noResize', 'noEditPoints', 'noChangeShapeType'];
 const superseded = new Set(['transform', 'resetPlaceholderTransform', 'geometryAdjustments', 'geometryPathPoints', 'geometryPreset']);
@@ -175,7 +174,7 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
     }
     return shape;
   });
-  const canvas = require('@napi-rs/canvas') as Canvas;
+  const canvas = pictureDevice();
   const ops = { union:canvas.PathOp.Union, intersect:canvas.PathOp.Intersect, subtract:canvas.PathOp.Difference,
     combine:canvas.PathOp.Xor };
   const paths = models.map(shape => shapeArea(canvas,shape));

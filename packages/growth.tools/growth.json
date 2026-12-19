@@ -29,6 +29,7 @@
         "scope",
         "setOutput",
         "register",
+        "publish",
         "path",
         "plan",
         "output",

@@ -16,7 +16,9 @@ const spreadsheetExtensions = new Set(['xlsx', 'xlsm', 'xltx', 'xltm']);
 const presentationExtensions = new Set(['pptx', 'pptm', 'potx', 'potm', 'ppsx', 'ppsm']);
 const extensions = new Set([...wordExtensions, ...spreadsheetExtensions, ...presentationExtensions, 'pdf']);
 const revisionText = 'mokrew document regression';
-const documentRoot = resolve(process.argv[2] ?? '../../test_echo_code');
+const sourceRoot = process.argv[2] ?? process.env.MOKREW_TEST1_DIR;
+assert.ok(sourceRoot, '请指定样本目录或设置 MOKREW_TEST1_DIR');
+const documentRoot = resolve(sourceRoot);
 const output = resolve(process.argv[3] ?? 'dist/test-results/documents.json');
 const encryptedFixtures = new Set([
   'pdf-34-calibration-packet-protection.pdf',
@@ -225,7 +227,16 @@ try {
       }
       stage = 'edit';
       const command = editFor(format, content);
-      if (command) await assert.rejects(runtime.dispatch('document.command', { id, command }), /只读/);
+      const change = async args => {
+        const { revision } = await runtime.dispatch('document.status', { id });
+        return runtime.dispatch('document.command', { id, revision, ...args });
+      };
+      if (format === 'pptx' && command) {
+        const before = await runtime.dispatch('document.status', { id });
+        await assert.rejects(runtime.dispatch('document.command', { id, command }), /请先读取当前演示文稿版本/u);
+        assert.deepEqual(await runtime.dispatch('document.status', { id }), before);
+      }
+      if (command) await assert.rejects(change({ command }), /只读/u);
       const signatureReport = format === 'pdf'
         ? (await runtime.dispatch('document.preview', { id, view: 'signatures' })).content : undefined;
       const hasSignedRevision = signatureReport?.entries.some(item => item.reference && item.integrity !== 'unsigned');
@@ -238,7 +249,7 @@ try {
         stage = 'inspect-signatures';
         assert.ok(opcSignatures.some(item => item.status === 'integrity-valid'));
         await runtime.dispatch('document.mode', { id, edit: true });
-        await assert.rejects(runtime.dispatch('document.command', { id, command }), /digitally signed/u);
+        await assert.rejects(change({ command }), /digitally signed/u);
         await runtime.dispatch('document.save', { id });
         assert.deepEqual(readFileSync(target), original);
         assert.deepEqual(readFileSync(source), original);
@@ -248,7 +259,7 @@ try {
         const locked = content.workbook.sheets.find(item => item.protection?.sheet);
         assert.ok(locked, '工作簿缺少可编辑工作表和明确的工作表保护');
         await runtime.dispatch('document.mode', { id, edit: true });
-        await assert.rejects(runtime.dispatch('document.command', { id,
+        await assert.rejects(change({
           command: { kind: 'sheet.setCell', sheet: locked.id, cell: 'A1', value: revisionText },
         }), /工作表受保护/u);
         await runtime.dispatch('document.save', { id });
@@ -264,7 +275,7 @@ try {
         stage = 'inspect-word-edit-restriction';
         const protectionMode = content.word.settings.documentProtection.edit;
         await runtime.dispatch('document.mode', { id, edit: true });
-        await assert.rejects(runtime.dispatch('document.command', { id, command }), protectionMode === 'forms' ? /窗体保护/u : /只读保护/u);
+        await assert.rejects(change({ command }), protectionMode === 'forms' ? /窗体保护/u : /只读保护/u);
         await runtime.dispatch('document.save', { id });
         assert.deepEqual(readFileSync(target), original);
         await runtime.dispatch('document.discard', { id });
@@ -294,10 +305,10 @@ try {
         if (writable) {
           assert.equal(content.pdfAccess.authenticatedAs,'owner');
           await runtime.dispatch('document.mode',{id,edit:true});
-          if (legacyPageReorderSample) await assert.rejects(runtime.dispatch('document.command',{id,command}),/只允许移动页面/u);
+          if (legacyPageReorderSample) await assert.rejects(change({command}),/只允许移动页面/u);
           const allowed = legacyPageReorderSample ? {kind:'pdf.movePage',pageNumber:1,position:2} : command;
-          assert.equal((await runtime.dispatch('document.command',{id,command:allowed})).dirty,true);
-          assert.equal((await runtime.dispatch('document.command',{id,direction:'undo'})).dirty,false);
+          assert.equal((await change({command:allowed})).dirty,true);
+          assert.equal((await change({direction:'undo'})).dirty,false);
           await runtime.dispatch('document.mode',{id,edit:false});
         } else {
           await assert.rejects(runtime.dispatch('document.mode', { id, edit: true }), /仅可预览，原生编辑不可用/u);
@@ -307,11 +318,11 @@ try {
         result.steps.push(stage);
       } else {
         await runtime.dispatch('document.mode', { id, edit: true });
-        assert.equal((await runtime.dispatch('document.command', { id, command })).dirty, true);
+        assert.equal((await change({ command })).dirty, true);
         result.steps.push(stage);
         stage = 'undo/redo';
-        assert.equal((await runtime.dispatch('document.command', { id, direction: 'undo' })).dirty, false);
-        assert.equal((await runtime.dispatch('document.command', { id, direction: 'redo' })).dirty, true);
+        assert.equal((await change({ direction: 'undo' })).dirty, false);
+        assert.equal((await change({ direction: 'redo' })).dirty, true);
         result.steps.push(stage);
         stage = 'read/edit';
         assert.equal((await runtime.dispatch('document.mode', { id, edit: false })).dirty, true);
@@ -328,8 +339,8 @@ try {
           await runtime.close();
           runtime = new RunningTree(data);
           assert.equal((await runtime.dispatch('document.status', { id })).dirty, true);
-          assert.equal((await runtime.dispatch('document.command', { id, direction: 'undo' })).dirty, false);
-          assert.equal((await runtime.dispatch('document.command', { id, direction: 'redo' })).dirty, true);
+          assert.equal((await change({ direction: 'undo' })).dirty, false);
+          assert.equal((await change({ direction: 'redo' })).dirty, true);
           restarted.add(format);
           result.steps.push(stage);
         }

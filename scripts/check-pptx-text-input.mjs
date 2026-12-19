@@ -57,3 +57,19 @@ export async function commitSlideText({ call }) {
     await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 });
   }
 }
+
+// Exercise the same keyboard route used by an author entering text on canvas.
+export async function typeInSlideShape(ctx, surface, shapeId, start, text, end = start) {
+  const { call, ui, until, evaluate } = ctx;
+  const owner = surface + ' [data-slide-shape="' + shapeId + '"]';
+  const editor = ui(owner + ' ' + slideTextEditor);
+  await until(() => evaluate('!!' + ui(owner)), 'slide shape ready');
+  await evaluate(ui(owner) + '.focus({preventScroll:true})');
+  for (const type of ['keyDown', 'keyUp']) {
+    await call('Input.dispatchKeyEvent', {type, key: 'F2', code: 'F2', windowsVirtualKeyCode: 113});
+  }
+  await until(() => evaluate('document.activeElement===' + editor), 'editing slide shape');
+  await evaluate(selectSlideText(editor, start, end));
+  await call('Input.insertText', {text});
+  await commitSlideText(ctx);
+}

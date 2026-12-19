@@ -165,7 +165,35 @@ test('MC-05 inventory and original-byte saves of the clear OOXML fixtures',()=>{
     assert.equal(hash(saved),hash(bytes),name);
     report.inventory.push({name,...status,saved:hash(saved)});
   }
-  assert.deepEqual([S,T].map(b=>report.inventory.filter(i=>i.family===b.family).length),[6,144]);
+  // Check the original corpus separately from later additions. Prefixes only
+  // identify candidates. The final hash covers every full digest, family and
+  // duplicate, including distinct copies with identical bytes.
+  const prefixes=new Set(`
+    00c391bd9ca3 0442cf3878e6 07aca519153f 0a4fafbbbbe3 0b1dc1172e55 11bf27de1764 11de8aee09a6 179fe56d3182
+    19bcc28450df 19cc3799b5fd 1a992ae90dcf 1bc40bcbcb26 1ec461eccb7f 20d6721f2d34 214022a1ec49 2361c6e59194
+    24059e6b9efd 2743e4e95937 2bc95f277d97 2eef563838e1 2fd461846742 340ccba955dd 346cde852c5e 34c29098396e
+    371e17e94df1 3802ca01a370 393f1ff85150 3f61bde2b971 46e6c9e4df5a 47e00f93372f 4803838814b8 489d199aacc6
+    493b109eebf1 497597f0fffb 4a0ee85e4089 4c98b1101952 4e16423d222e 50e9e8a4c63d 50f31cb3ebdc 518e41906a90
+    523f7d8b353b 54c56b269531 552e77b3db3b 5552e6d4d9b3 57e35981316d 5a423ac5b47f 61b42412d548 6219391855de
+    629a721c6698 65aa9f687c30 670e30226c96 6c4a8ae5e8f7 6ddb1280d9d1 6eab190416ac 7146108a9ab8 7323da9462db
+    7332288cdcb9 7410b8be7c5d 77b4e20b02b8 78909bf3d4d2 7979e6e6903c 7b0c144c9690 7c5f4966f4b8 8012866143ff
+    8129b1bedcfb 81fc6a4b6367 83c0e1323e2f 84b2852c8046 84b98925c5cc 8647cf1b27f4 878d53aece09 88f5ba936608
+    8bfec9c385fb 90c80c10f125 92c675b63567 92f877c8e79b 93e236ef58bf 94443539c57e 95e667bf59c5 9655682dd98a
+    96f46cd486a8 9722dbc0a1e5 9976a8f82288 9a3a82329f85 9cdca40f2b63 9d0919499897 9d52ea333e1d 9df6eed58cbf
+    9f3da2f52af2 a18d9fd34184 a33d9d31fef7 a41e96ae161d a49c12be6ebe a4bedf390d7d a5f1b118614e a87c042b7a22
+    a92ae6f55859 ab1ff2750739 ab6442379d61 ad0fc0b68ed6 aea340e3d9b0 aec09aa38df4 b11f061587ca b15e98481325
+    b2d67feba834 b56221e92fcf b903798485ec b9643d2f56f4 ba21a2ff9e70 ba444a1b4f00 bbe7a7fff9b3 bc9511d0ab71
+    bd0262fa9ac9 beb8f1737d1a bf4a879503a6 c05a1691cfbf c4a73598cc29 c755eb38cba6 c9c113ba436d cc9d05511e03
+    d08889c4ae2a d0e7a34e23b6 d13eed1bd614 d2de73a475a8 d35f1ef6580a d49119f76aea d614d845c8e0 d72aa2e4470e
+    db76e0e6e9f1 de00a6ecb519 e02f62ef4a7f e1800ae62d00 e2d430391b0c e7df7e523214 e815feda2543 e96b89768d87
+    ec198d55cbdf ee68b3982cab eec74a4c46b3 f12ca4428346 fc35d3f94c47 fd5a3a1e6307 fd9122f61300 fe5ea3fba69c
+    ff0ed5624987
+  `.trim().split(/\s+/u));
+  const original=report.inventory.filter(item=>prefixes.has(item.saved.slice(0,12)));
+  assert.deepEqual([S,T].map(b=>original.filter(i=>i.family===b.family).length),[6,144]);
+  assert.equal(hash(original.map(i=>i.family+':'+i.saved).sort().join('\n')),
+    '60bc4aa69926011254d4ca93f45cfaedfb94342c41af162190f1ab7b0de7f0d5');
+  report.additional=report.inventory.filter(item=>!prefixes.has(item.saved.slice(0,12)));
 });
 const math=m=>'<w:p><m:oMath xmlns:m="'+m+'"><m:r><m:t>x</m:t></m:r></m:oMath></w:p>';
 const insert=(p,xml)=>patch(p,brief,'<w:body>','<w:body>'+xml);

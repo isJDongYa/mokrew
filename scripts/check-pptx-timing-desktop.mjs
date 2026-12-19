@@ -1,7 +1,7 @@
+import { timingReader } from './pptx-timing-inspection.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 import { timingClauses } from './pptx-timing-cases.mjs';
 
@@ -16,8 +16,7 @@ const slidePart = number => 'ppt/slides/slide' + number + '.xml';
 export async function checkPptxTimingDesktop(context) {
   const { openOffice, saveDocument, reopenSavedOffice, evaluate, until, hit, valueOf, resize, waitForForm,
     ui, shot, toggleMax, mouseClick, project, savedChecklistSamples, tree, passed } = context;
-  const { readPptxTimingAst } = await import(pathToFileURL(join(tree,
-    'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/parser/timing.js')));
+  const readPptxTimingAst = await timingReader(tree);
   const timingPart = slidePart(5);
   const parse = (pkg, part = timingPart) => readPptxTimingAst(new Map(Object.entries(pkg)), part);
   const rowType = { name: '原生类型', path: '结构位置', value: '值' };

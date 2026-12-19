@@ -13,7 +13,7 @@ export async function checkXlsxChartFormat({ openOffice, reopenSavedOffice, save
   const object = title => '.worksheet-drawing[aria-label=' + JSON.stringify(title) + ']';
   const form = label => '.form-popover [aria-label=' + JSON.stringify(label) + ']';
   const submit = '.form-popover button[type=submit]';
-  const tab = '.document-ribbon [role=tab][aria-label="图表格式"]';
+  const tab = '.document-ribbon [role=tab][data-office-tab="drawing"]';
 
   async function chartControl(title, label, values) {
     await hit('select the editable chart object ' + title, object(title));

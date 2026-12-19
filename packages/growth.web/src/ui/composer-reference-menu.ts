@@ -1,6 +1,6 @@
 import { ComposerReferences } from '@mokrew/workbench/composer-references';
 import type { ReferenceCandidate, ReferenceContext } from '@mokrew/workbench/composer-references';
-import { button, element, icon, resourceIcon } from './dom.js';
+import { button, element, icon, resourceIcon } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 let nextList = 0;

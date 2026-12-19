@@ -6,6 +6,8 @@ type Node=Element|{kind:'text'|'cdata'|'comment'|'processing-instruction'};
 const fields=['layoutTarget','xMode','yMode','wMode','hMode','x','y','w','h'];
 const child=(e:Element|undefined,ns:string,field:string)=>e&&firstOoxmlElement(e,ns,field) as Element|undefined;
 const numeric=(field:string)=>field.length===1;
+// Number() also accepts JavaScript integer prefixes and non-XML whitespace.
+const layoutDouble=/^[ \t\r\n]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[ \t\r\n]*$/u;
 const valid=(field:string,value:unknown)=>numeric(field)
   ? typeof value==='number' && Number.isFinite(value) && value>=(field==='x'||field==='y'?-1:0) && value<=1
   : field==='layoutTarget' ? value==='inner'||value==='outer' : value==='edge'||value==='factor';
@@ -23,7 +25,7 @@ export function readChartLayout(owner:Element|undefined){
     const entry=child(manual,ns,field);
     if(!entry)continue;
     const val=getOoxmlAttribute(entry,'','val');
-    const value=numeric(field)?(val?.trim()?Number(val):NaN):val??(field==='layoutTarget'?'outer':'factor');
+    const value=numeric(field)?(val!==undefined&&layoutDouble.test(val)?Number(val):NaN):val??(field==='layoutTarget'?'outer':'factor');
     if(!valid(field,value))invalid.push(field);
     result[field]=typeof value==='number'&&!Number.isFinite(value)?val??'':value;
   }

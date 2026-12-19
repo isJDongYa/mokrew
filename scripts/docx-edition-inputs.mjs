@@ -1,6 +1,4 @@
-// IS-01. The stored fragments and E/I expectations are the 54 paired
-// rows in design2/docx_list/assets/01/属性与版本对照.json. No external files
-// are required except the test1 D133 fixture for normal core runs.
+// Each input is packaged in memory, leaving the blank document unchanged.
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';

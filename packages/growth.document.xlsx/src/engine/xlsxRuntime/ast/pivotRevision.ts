@@ -441,7 +441,7 @@ export function planXlsxPivotRevision(ast,command,scope) {
     if(updated===undefined)throw new Error('原'+label+'已不存在，请先更改选择再刷新。');
     return updated;
   };
-  const isolated=!!(refresh&&command.isolate&&command.sourceRange&&reference!==cache.source.reference&&reports.length>1);
+  const isolated=!!(refresh&&command.isolate&&command.sourceRange&&(reference!==cache.source.reference||command.separateCache===true)&&reports.length>1);
   const plans=reports.filter(report=>!isolated||report.table.id===table.id).map(report=>{
     const pivot=report.table;
     const changed=!scope&&!refresh&&pivot.id===table.id;

@@ -2,13 +2,13 @@ import type { FileReplaceReport, FileSearchReport, Workspace } from '@mokrew/con
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, input, syncChildren, updateIconButton } from './dom.js';
-import type { Anchor } from './dom.js';
+import { button, cursor, element, icon, input, syncChildren, updateIconButton } from '@mokrew/workbench/ui/elements';
+import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { loadFileIcons } from './explorer-icons.js';
 import { highlightSearch, searchHitRow, workspacePathLabel } from './file-search-hit.js';
-import { officeLabel } from './office-ribbon.js';
-import { openPdfScanComposer } from './pdf-scan-composer.js';
-import { invoke, output } from './panels.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { hasDocumentEditor, loadDocumentClient } from '@mokrew/workbench/ui/document-modules';
+import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 import { referenceTransfer } from './reference-picker.js';
@@ -87,6 +87,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
       if (!name) throw new Error(app.tr('path'));
       const path = format && !name.toLowerCase().endsWith('.' + format) ? name + '.' + format : name;
       const native = !folder && /\.(docx|xlsx|pptx|pdf)$/iu.exec(path)?.[1]?.toLowerCase();
+      if (native && !hasDocumentEditor(native)) throw new Error('未安装文档编辑器 ' + native);
       const report = await invoke(app, folder ? 'file_mkdir' : native ? 'document_create' : 'file_write',
         folder || native ? { path } : { path, content: '', mode: 'create' }, workspace.id);
       if (!folder) await app.openPath(output<{ path: string }>(report).path, workspace.id, undefined, owner);
@@ -94,15 +95,21 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
   function treeActions(anchor: Anchor, workspace: Workspace, at?: string) {
     return [
       { label: app.tr('createFile'), icon: 'file-plus', run: () => create(anchor, workspace, false, at) },
-      { label: officeLabel(app, ['新建 Word 文档', 'New Word document']), icon: 'file-text', run: () => create(anchor, workspace, false, at, 'docx') },
-      { label: officeLabel(app, ['新建 Excel 工作簿', 'New Excel workbook']), icon: 'table-2', run: () => create(anchor, workspace, false, at, 'xlsx') },
-      { label: officeLabel(app, ['新建演示文稿', 'New presentation']), icon: 'presentation', run: () => create(anchor, workspace, false, at, 'pptx') },
-      { label: officeLabel(app, ['新建 PDF', 'New PDF']), icon: 'file-text', run: () => create(anchor, workspace, false, at, 'pdf') },
+      { format: 'docx', label: officeLabel(app, ['新建 Word 文档', 'New Word document']), icon: 'file-text', run: () => create(anchor, workspace, false, at, 'docx') },
+      { format: 'xlsx', label: officeLabel(app, ['新建 Excel 工作簿', 'New Excel workbook']), icon: 'table-2', run: () => create(anchor, workspace, false, at, 'xlsx') },
+      { format: 'pptx', label: officeLabel(app, ['新建演示文稿', 'New presentation']), icon: 'presentation', run: () => create(anchor, workspace, false, at, 'pptx') },
+      { format: 'pdf', label: officeLabel(app, ['新建 PDF', 'New PDF']), icon: 'file-text', run: () => create(anchor, workspace, false, at, 'pdf') },
       { label: app.tr('createFolder'), icon: 'folder-plus', run: () => create(anchor, workspace, true, at) },
-      { label: officeLabel(app, ['图像转 PDF', 'Images to PDF']), icon: 'file-image',
-        run: () => openPdfScanComposer(app, workspace.id, app.toolOwner) },
+      { format: 'pdf', label: officeLabel(app, ['图像转 PDF', 'Images to PDF']), icon: 'file-image',
+        run: () => {
+          const owner = app.toolOwner;
+          app.act(async () => {
+            const { openPdfScanComposer } = await loadDocumentClient('pdf');
+            if (current?.id === workspace.id) openPdfScanComposer(app, workspace.id, owner);
+          });
+        } },
       { label: app.tr('reload'), icon: 'refresh-cw', run: () => app.act(load) },
-    ];
+    ].filter(item => !item.format || hasDocumentEditor(item.format));
   }
   list.addEventListener('contextmenu', event => {
     if (!current?.path || (event.target as HTMLElement).closest('.file-row')) return;

@@ -1,6 +1,6 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import type { NativeElement as Element } from './editor/native/wordNodes.js';
+import type { NativeElement as Element } from './ast/wordNodes.js';
 import { docxSharedValue } from './ast/sharedValues.js';
 import { drawingTypes, drawingKeywords, type DrawingField } from './wordDrawingTypes.js';
 

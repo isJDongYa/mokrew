@@ -1,7 +1,7 @@
 import { documentToolView, isTerminalRun, toolSession } from '@mokrew/workbench/tool-ui';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { workspacePathLabel } from './file-search-hit.js';
 import type { Workbench } from './web.js';
 

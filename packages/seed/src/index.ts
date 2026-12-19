@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { allowsImport, digest } from '@mokrew/trait';
+import { allowsImport, composition, digest, visible } from '@mokrew/trait';
 export { SeedJournal } from './seed-journal.js';
 import type {
-  BondKind, CompatibilityReceipt, Component, Declaration, Expression, ReceiptIssuer, Requirement, Selection,
+  BondKind, CompatibilityReceipt, Component, Declaration, Expression, Placement, ReceiptIssuer, Requirement, Selection,
 } from '@mokrew/trait';
 
 type State = 'prepared' | 'committed' | 'active' | 'revoked' | 'aborted' | 'expired';
@@ -42,6 +42,9 @@ export interface BondRecord {
   readonly epoch: number;
   readonly revocation: number;
   readonly peer?: { id: string; transcript: string; remote: string };
+  // Written in the active record, never in a prepared proposal or a permit.
+  // Terminal records keep the selection for the next boot, not its authority.
+  readonly selectedFor?: string;
   readonly state: State;
   readonly revoked: boolean;
 }
@@ -93,8 +96,10 @@ export class Seed {
   readonly runGeneration: number;
   readonly installation: string;
   readonly revision: string;
+  private readonly positions = new Map<string, Placement>();
   private readonly declarations = new Map<string, { component: Component; declaration: Declaration }>();
   private readonly bindings = new Map<string, BondRecord>();
+  private readonly chosen = new Map<string, BondRecord>();
   private readonly permits = new Map<string, ActivationPermit>();
   private readonly listeners = new Map<string, Set<Listener>>();
   private generation = 0;
@@ -115,11 +120,29 @@ export class Seed {
     this.generation = saved?.generation ?? 0;
     this.epoch = (saved?.epoch ?? 0) + 1;
     for (const entry of saved?.records ?? []) {
+      this.remember(entry);
       this.bindings.set(entry.transaction, terminal(entry.state) ? entry : {
         ...entry, state: entry.state === 'prepared' ? 'aborted' : 'revoked', revoked: true, revocation: (entry.revocation ?? 0) + 1,
       });
     }
     this.persist();
+  }
+  private remember(entry: BondRecord) {
+    if (entry.selectedFor !== this.evidence || entry.scope !== 'intra-tree'
+      || entry.selection.reason !== 'replacement' || entry.selection.provider !== entry.provider
+      || entry.state === 'prepared' || entry.state === 'committed' || entry.state === 'aborted') return;
+    const key = digest([entry.consumer, entry.requirement.consumer.evidence, entry.requirement.need]);
+    const prior = this.chosen.get(key);
+    if (!prior || prior.generation < entry.generation) this.chosen.set(key, entry);
+  }
+  selected(requirement: Requirement): string | undefined {
+    const { consumer, need } = requirement;
+    const entry = this.chosen.get(digest([consumer.id, consumer.evidence, need]));
+    if (!entry || this.declarations.get(consumer.id)?.component.instance !== consumer.instance) return;
+    const target = this.positions.get(entry.provider);
+    if (!target || (target.declaration.evidence ?? digest(target.declaration)) !== entry.expression.provider.evidence
+      || !visible(this.positions.get(consumer.id), target, need.trait)) return;
+    return target.position;
   }
   private snapshot(): SeedState {
     return { ...this.identity(), records: this.facts() };
@@ -137,11 +160,23 @@ export class Seed {
     const entry = this.bindings.get(transaction);
     return entry ? structuredClone(entry) : undefined;
   }
-  enroll(declaration: Declaration, kind: Component['kind']): Component {
-    if (this.closed || this.declarations.has(declaration.id)) throw new Error('组件已登记或 Tree 正在退出 ' + declaration.id);
-    if (kind === 'growth' && this.rootId && !this.root && declaration.id !== this.rootId) throw new Error('必须由已锁定的首个 Growth 引导装配');
+  register(declaration: Declaration): void {
+    const plan = composition(declaration);
+    if (this.closed || plan.some(item => this.positions.has(item.position) || this.declarations.has(item.position))) {
+      throw new Error('组成位置已登记或 Tree 正在退出 ' + declaration.id);
+    }
+    for (const item of plan) this.positions.set(item.position, item);
+  }
+  enroll(declaration: Declaration, kind: Component['kind'], position = declaration.id): Component {
+    if (this.closed || this.declarations.has(position)) throw new Error('组件已登记或 Tree 正在退出 ' + position);
+    const slot = this.positions.get(position);
+    if (slot ? kind !== 'growth' || digest(slot.declaration) !== digest(declaration)
+      : position !== declaration.id || position.includes('/') || declaration.children?.length) {
+      throw new Error('组件与登记的组成位置不符 ' + position);
+    }
+    if (kind === 'growth' && this.rootId && !this.root && position !== this.rootId) throw new Error('必须由已锁定的首个 Growth 引导装配');
     const component = Object.freeze({
-      id: declaration.id, instance: randomUUID(), kind, isolation: declaration.isolation ?? 'local',
+      id: position, definition: declaration.id, parent: slot?.parent, instance: randomUUID(), kind, isolation: declaration.isolation ?? 'local',
       evidence: declaration.evidence ?? digest(declaration), boot: this.incarnation,
     });
     this.declarations.set(component.id, { declaration: structuredClone(declaration), component });
@@ -171,6 +206,10 @@ export class Seed {
     const provider = this.declarations.get(expression.provider.id);
     if (!consumer || !provider || digest(consumer.component) !== digest(requirement.consumer)
       || digest(provider.component) !== digest(expression.provider) || !transaction) throw new Error('Seed 未授权组件参与绑定');
+    const offering = this.positions.get(provider.component.id);
+    if (offering && !visible(this.positions.get(consumer.component.id), offering, requirement.need.trait)) {
+      throw new Error('绑定超出组成开放范围 ' + requirement.need.trait.id);
+    }
     const needs = scope === 'environment' ? consumer.declaration.environment : consumer.declaration.needs;
     if (!(needs.some(item => digest(item) === digest(requirement.need))
       || scope === 'intra-tree' && allowsImport(consumer.declaration, requirement.need, provider.component))
@@ -243,12 +282,21 @@ export class Seed {
     this.permits.set(transaction, permit);
     return permit;
   }
-  activate(permit: ActivationPermit): void {
+  checkPermit(permit: ActivationPermit): BondRecord {
     const entry = this.bindings.get(permit.transaction);
     if (!entry || !['committed', 'active'].includes(entry.state) || this.permits.get(permit.transaction) !== permit
       || permit.boot !== this.incarnation || permit.generation !== entry.generation || permit.epoch !== entry.epoch || permit.revocation !== entry.revocation
       || permit.authority.expires !== null && performance.now() >= permit.authority.expires) throw new Error('Bond 激活许可无效或已过期');
-    if (entry.state === 'committed') this.save({ ...entry, state: 'active' });
+    return structuredClone(entry);
+  }
+  activate(permit: ActivationPermit): void {
+    const entry = this.checkPermit(permit);
+    if (entry.state === 'committed') {
+      const active: BondRecord = { ...entry, state: 'active',
+        ...(entry.scope === 'intra-tree' && entry.selection.reason === 'replacement' && { selectedFor: this.evidence }) };
+      this.save(active);
+      this.remember(active);
+    }
   }
   observe(transaction: string, listener: Listener): () => void {
     const subscribed = this.listeners.get(transaction) ?? new Set<Listener>();
@@ -273,8 +321,9 @@ export class Seed {
     }
     this.revokeMatching(candidate => candidate.authority.upstream === transaction);
   }
-  revoke(component: string): void {
-    this.revokeMatching(entry => entry.consumer === component || entry.provider === component);
+  revoke(component: Component): void {
+    this.revokeMatching(entry => entry.boot === component.boot
+      && (entry.authority.consumer === component.instance || entry.authority.provider === component.instance));
   }
   private revokeMatching(matches: (entry: BondRecord) => boolean): void {
     const errors: unknown[] = [];
@@ -288,6 +337,6 @@ export class Seed {
     if (this.closed) return;
     this.closed = true;
     try { this.revokeMatching(() => true) }
-    finally { this.declarations.clear() }
+    finally { this.declarations.clear(); this.positions.clear() }
   }
 }

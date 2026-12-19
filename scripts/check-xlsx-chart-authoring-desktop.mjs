@@ -7,7 +7,7 @@ import { assertChartAuthoringArchive, categorySource, chartAuthoringFixture, piv
 
 export const chartAuthoringFixtures = [chartAuthoringFixture];
 
-export async function checkXlsxChartParts({activeDocument,call,evaluate,gridValue,hit,host,mousePoint,openOffice,pressEnter,
+export async function checkXlsxChartParts({activeDocument,call,evaluate,gridValue,hit,host,mouseClick,mousePoint,openOffice,pressEnter,
   project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf,waitForForm}) {
   const grid='.worksheet-grid:not([hidden])';
   const field='.worksheet-formula-editing > input:first-child';
@@ -47,14 +47,19 @@ export async function checkXlsxChartParts({activeDocument,call,evaluate,gridValu
   const frame=()=>until(()=>evaluate('Boolean('+ui(node+'.office-active-object')+') && !'+ui(node+'[data-chart-part]')),
     'the active chart is at the outer selection level');
   const history=label=>hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
-  await resize(1670,975);
+  await resize(2240,975);
   await openOffice(chartAuthoringFixture,grid);
   await gridValue(sheet,'B4');
   await hit('enable native chart editing','.document-mode[aria-label="编辑"]');
   await wait(field,'editable grid ready');
   await pressEnter(field,'E3');
   await hit('open the Insert ribbon','.document-ribbon [data-office-tab=insert]');
-  await hit('insert a genuine source chart',command('按公式插入图表'));
+  const insert=command('按公式插入图表');
+  await until(()=>evaluate('new Promise(resolve=>{const b='+ui(insert)+';requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(!!b?.isConnected&&b.getClientRects().length>0)))})'),
+    'insert chart by formula button ready');
+  await evaluate(ui(insert)+'.scrollIntoView({block:"nearest",inline:"nearest"})');
+  await mouseClick(insert);
+  await wait('.form-popover [aria-label="图表类型"]','chart dialog');
   for (const [label,value] of [['图表类型','bar'],['标题',title],['类别区域',categorySource(sheet,'bar')],['数值区域',valueSource(sheet)],
     ['系列名称','Observed shipments'],['显示图例','yes']]) {
     await valueOf('.form-popover [aria-label='+JSON.stringify(label)+']',value);
@@ -326,7 +331,7 @@ export async function checkXlsxChartAuthoring(context) {
   }
   async function openSeries(title) {
     await hit('select the real chart object ' + title, chartNode(title));
-    await hit('open Chart Format', '.document-ribbon [role=tab][aria-label="图表格式"]');
+    await hit('open Chart Format', '.document-ribbon [role=tab][data-office-tab="drawing"]');
     await chartCommand('编辑系列');
     await until(() => evaluate('Boolean(' + ui(form('系列名称')) + ')'), 'show current chart series property values');
   }

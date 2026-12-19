@@ -222,7 +222,7 @@ const metadata='xl/metadata/rich-values.xml';
 const bad=[
   [metadata,' i="1"/>',' i="99"/>',/rich value .*out of range/],
   [metadata,' i="1"/>','/>',/binding index is required/],
-  [metadata,'3E2802C4','3E2802C3',/one rich value binding/],
+  [metadata,'3e2802c4','3e2802c3',/one rich value binding/],
   [metadata,'xlrd:rvb ','xlrd:other ',/one rich value binding/],
   [metadata,' i="1"/>',' i="1"><xlrd:v/></xlrd:rvb>',/rich value binding/],
   [rv,' s="1"',' s="9"',/structure/,true],

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import {homeTools} from './check-xlsx-home-tools-desktop.mjs';
 const name = 'xlsx-38-intake-compatibility.xlsx';
 const negative = 'xlsx-38-negative-compatibility.zip';
 const sheet = 'xl/worksheets/sheet1.xml';
@@ -126,4 +127,52 @@ export async function checkXlsxCompatibility(context) {
   await toggleMax(false);
   passed('XLSX-P015','XLSX-P016','XLSX-P017','XLSX-P018','XLSX-P019','XLSX-P020','XLSX-P021','XLSX-P022','XLSX-P023',
     'XLSX-P024','XLSX-P025','XLSX-P052','XLSX-P053','XLSX-P059','XLSX-P060','XLSX-P061','XLSX-P062','XLSX-P063','XLSX-V005');
+}
+
+export const xlsxChoiceFixtures=['xlsx-d2-mce-20261218-110236.xlsx'];
+export async function checkXlsxChoice(context) {
+  const [source]=xlsxChoiceFixtures;
+  const t=await homeTools(context,'mce-choice',source);
+  const path=join(context.project,source);
+  const xml=()=>Buffer.from(unzipSync(readFileSync(path))[sheet]).toString('utf8');
+  const passive=text=>[...text.matchAll(/<mc:(Choice|Fallback)\b[^>]*>[\s\S]+?<\/mc:\1>/gu)]
+    .map(match=>match[0]).filter(value=>/CHOICE REQUIRING SURVEY|LATE SUPPORTED CHOICE|FALLBACK INACTIVE|UNSUPPORTED FIELD NOTES/u.test(value));
+  const original=passive(xml());
+  const observed=async()=>(await t.read()).A1.value;
+  const inspect=async()=>{
+    const choices=dialog+' [data-compatibility-category="alternate"]';
+    await context.hit('open file actions','.document-ribbon:not([hidden]) .office-file-menu');
+    await context.hit('inspect markup','[role=menuitem][aria-label="源 XML 和兼容性"]');
+    await t.wait(dialog+' select');
+    await context.valueOf(dialog+' select',sheet);
+    await t.until(()=>t.evaluate('document.querySelectorAll('+JSON.stringify(choices)+').length===2'),'two valid alternate containers');
+    const result=await t.evaluate('Array.from(document.querySelectorAll('+JSON.stringify(choices)+'),card=>card.innerText)');
+    assert.ok(result[0].includes('Choice 2')&&result[0].includes('已选')&&result[1].includes('Fallback'),result.join(' '));
+    await t.shot('mce-choice-branches');
+    await context.hit('close markup',dialog+' button[aria-label="关闭"]');
+    return result;
+  };
+  try {
+    assert.equal(original.length,4);
+    const before=branchDisplay[0],after='更新已选分支';
+    assert.equal(await observed(),before);
+    const parts=await inspect();
+    await t.select('A1');
+    await context.pressEnter(t.bar,after);
+    await t.roundtrip(before,after,observed);
+    assert.equal((await t.read()).A2.value,branchDisplay[1]);
+    await t.prove('S-00',{parts,before,after});
+    await t.finish(async()=>{
+      assert.equal(await observed(),after);
+      const text=xml();
+      assert.deepEqual(passive(text),original);
+      assert.ok(text.includes('survey:Requires="survey" Requires="x"'));
+      for(const key of ['begin','middle','end'])assert.ok(text.includes('<survey:meta key="'+key+'"/>'));
+      await t.shot('mce-choice-reopened');
+      return {value:after,unchanged:original.length};
+    });
+  } catch(error) {
+    await t.shot('mce-choice-failed').catch(()=>{});
+    throw error;
+  }
 }

@@ -5,6 +5,8 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
+import { prepareTargetFit } from './editor/targetFit.js';
+import { reviewPresentation } from './compatibility.js';
 import { pptxPreflightKey } from './editor/preflightIdentity.js';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { pptxCopyIdentity } from './ast/packageIdentity.js';
@@ -20,7 +22,7 @@ import { agentPageReview } from './ast/agentPageReview.js';
 import { projectPptxDeliveryFormat } from './ast/deliveryFormat.js';
 import { deliveryReport } from './render/delivery.js';
 import { createPptxExportQueue } from './render/exportQueue.js';
-import { localSlideRules, slideRenderOptions } from './render/fitPolicy.js';
+import { localSlideRules, slideRenderOptions, slideTargets } from './render/fitPolicy.js';
 import { createPptxPageCache } from './render/pageCache.js';
 import { resetPptxFontIndex } from './render/localFonts.js';
 import { createFrameProjection } from './render/authorFrames.js';
@@ -91,6 +93,20 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   // A host may withhold review text. A selector is supplied by the reader
   // and must never be able to raise the host's access level.
   const readComments = options.agentAccess?.comments !== false;
+  const readHidden = options.agentAccess?.hiddenSlides !== false;
+  const readNotes = options.agentAccess?.notes !== false;
+  const restricted = !readComments || !readHidden || !readNotes;
+  function checkAgentScope(ast, request) {
+    if (readNotes && readHidden) return;
+    const selector=request.selector ?? {};
+    const scope=request.view==='pptx-agent-page' ? 'page' : selector.scope ?? defaultPptxAgentScope(selector,request.page);
+    const deny=()=>{ throw new Error('当前授权范围不包含所选内容或其派生结果。') };
+    if(request.view==='pptx-agent-resource' || !['page','layout','region','slide','shape','text','math','table','chart',
+      'playback','diagram','comments','notes'].includes(scope) || !readNotes && scope==='notes' ||
+      selector.compareSaved || scope==='slide' && selector.detail) deny();
+    const {slide}=selectPptxPage(ast.presentation,selector,request.page);
+    if(slide.hidden && !readHidden) deny();
+  }
   const modificationGate = createPptxModificationGate(initialAst.modifyVerifier);
   const assertEditable = password => {
     if (!initialAst) throw new Error('PPTX session is closed');
@@ -161,7 +177,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   const convertedCopy = targetPath => {
     const packageIdentity = pptxCopyIdentity(targetPath,documentAst.source.format);
     if (!packageIdentity) return;
-    if (encryptedSource || sourceSigned || !readComments || documentAst.identityConflicts?.length)
+    if (encryptedSource || sourceSigned || restricted || documentAst.identityConflicts?.length)
       throw new Error('受保护或有标识冲突的演示文稿不能直接更改副本类型。');
     if (!packageIdentity.format.endsWith('m') && documentAst.presentation.package.specialParts.macros.length)
       throw new Error('此文稿包含宏部件，请保留原格式。');
@@ -228,9 +244,11 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     };
     // A later edit may refer to a newly allocated row or column by its stable key.
     // Recovery must reproduce those native IDs before replaying the next edit.
+    const fitted=command.fitTarget===undefined ? undefined : prepareTargetFit(working,command,rules,signal);
+    const resolved=fitted?.combined ?? command;
     const tracks = tableTrackJournal(replayTrackIds);
     const modifications = drawingRevisionJournal(replayModificationIds);
-    const candidate = prepared?.plan ?? applyPptxTransaction(working, command, {
+    const candidate = prepared?.plan ?? applyPptxTransaction(working, resolved, {
       ...options, signal, derived, dryRun, resolveClipboard, recovering, allocateTableTrack: tracks.allocate,
       allocateModification: modifications.allocate,
     }, baseRevision);
@@ -268,8 +286,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       ...(captured.size ? { snapshots: [...captured] } : {}),
       ...(trackIds.length ? { trackIds } : {}),
       ...(modificationIds.length ? { modificationIds } : {}),
-      command: structuredClone(command),
-    }) : undefined;
+      command: structuredClone(resolved),
+    }) : fitted && !derived ? freezePptxSnapshot(structuredClone(resolved)) : undefined;
     lastPreflight.delete(documentAst);
     documentAst = candidate.ast;
     branchIdentityAst = undefined;
@@ -315,6 +333,12 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   const preview = (previewOptions = {}) => {
     previewOptions.signal?.throwIfAborted();
     if (!documentAst) throw new Error('PPTX session is closed');
+    // A reduced session exposes only slide-bounded projections. Whole-deck
+    // projections and playback handles would otherwise disclose assets from
+    // slides or speaker notes outside the granted scope.
+    if ((!readHidden || !readNotes) && !['pptx-agent-ast','pptx-agent-page','pptx-agent-resource',
+        'presentation-revision','presentation-print-page'].includes(previewOptions.view))
+      throw new Error('当前授权范围不包含整稿投影或资源。');
     if (documentAst.identityConflicts?.length && ['shape-clipboard', 'slide-clipboard'].includes(previewOptions.view)) {
       throw new Error(documentAst.identityConflicts[0].message);
     }
@@ -327,7 +351,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         throw new TypeError('请选择一个文字框。');
       const candidate=applyPptxTransaction(snapshot(),command,{...options,signal,dryRun:true},revision);
       const source={ast:candidate.ast,entries:candidate.sourceEntries,snapshot:sessionId+'@'+revision};
-      const page=createFrameProjection()(source,candidate.ast.presentation,command)
+      const page=createFrameProjection()(source,candidate.ast.presentation,command,slideRenderOptions(previewOptions.target??command.fitTarget,rules))
         .slides.find(slide=>slide.id===command.slideId);
       signal?.throwIfAborted();
       return {revision,frame:page?.textFrames?.[command.shapeId]};
@@ -338,12 +362,14 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (!['presentation.setShapeTextCharacters','presentation.setShapeText','presentation.replaceTextRange'].includes(command?.kind))
         throw new Error('请选择单个文本框的文字修改。');
       const before=snapshot();
+      if (previewOptions.target!==undefined || command.fitTarget!==undefined) return {revision,targets:slideTargets,
+        ...prepareTargetFit(before,{...command,fitTarget:previewOptions.target??command.fitTarget},rules,signal)};
       const tryEdit=edit=>applyPptxTransaction(before,edit,{...options,signal,dryRun:true},revision);
       const draft=tryEdit(command);
       const measure=candidate=>candidateTextFit({ast:candidate.ast,entries:candidate.sourceEntries,
         snapshot:sessionId+'@'+revision},command,signal);
       const proposed=draft.result.changed && measure(draft);
-      if (!proposed?.resize) return {revision,proposed};
+      if (!proposed?.resize) return {revision,targets:slideTargets,proposed};
       // Re-run from the committed snapshot, including all normal transform,
       // group, connection and lock checks. Neither candidate is published.
       const combined={kind:'document.batch',commands:[command,proposed.resize]};
@@ -351,8 +377,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       signal?.throwIfAborted();
       if (!verified || verified.temporary || verified.clipped.length || verified.overflow.x || verified.overflow.y ||
           verified.lineCount!==proposed.lineCount || verified.lines.some((line,i)=>line.end!==proposed.lines[i]?.end) ||
-          verified.fontIds.some((digest,i)=>digest!==proposed.fontIds[i])) return {revision,proposed};
-      return {revision,proposed,verified,combined};
+          verified.fontIds.some((digest,i)=>digest!==proposed.fontIds[i])) return {revision,targets:slideTargets,proposed};
+      return {revision,targets:slideTargets,proposed,verified,combined};
     }
     if (previewOptions.view === 'presentation-playback') {
       const { action, token, resource, snapshot: requested } = previewOptions;
@@ -487,7 +513,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (!requestedSelector || typeof requestedSelector !== 'object' || Array.isArray(requestedSelector)) throw new TypeError('PPTX 选择器无效。');
       if (requestedSelector.scope!=='playback' && ['timeMs','history'].some(key=>Object.hasOwn(requestedSelector,key)))
         throw new TypeError('时刻和触发历史只能用于放映状态查询。');
-      if (Object.hasOwn(requestedSelector,'omitMasterDecoration') || Object.hasOwn(requestedSelector,'fitSteps') || Object.hasOwn(requestedSelector,'renderTarget'))
+      if (Object.hasOwn(requestedSelector,'omitMasterDecoration') || Object.hasOwn(requestedSelector,'fitSteps') || Object.hasOwn(requestedSelector,'fitJoint') || Object.hasOwn(requestedSelector,'measuredFace') || Object.hasOwn(requestedSelector,'renderTarget'))
         throw new TypeError('请选择渲染目标，不能直接设置内部排版参数。');
       const selector = previewOptions.target === undefined ? requestedSelector :
         { ...requestedSelector, ...slideRenderOptions(previewOptions.target, rules) };
@@ -496,6 +522,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (['view','password','access','agentAccess','part','partPath','rawXml','includeBytes'].some(key=>Object.hasOwn(selector,key))) {
         throw new Error('PPTX 选择器不能指定内部视图、授权或源部件。');
       }
+      checkAgentScope(documentAst,previewOptions);
       if (selector.scope === 'comments' && !readComments) throw new Error('当前会话未授权读取批注正文。');
       if (selector.customShowId !== undefined && (selector.scope !== 'slides' || previewOptions.view !== 'pptx-agent-ast')) {
         throw new TypeError('customShowId 仅用于读取 slides 的放映方案详情。');
@@ -604,13 +631,13 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       return { converted: !!converted };
     }
     if (previewOptions.view==='presentation-handoff') {
-      if(!/\.pptx$/iu.test(filePath)||encryptedSource||sourceSigned||!readComments){
+      if(!/\.pptx$/iu.test(filePath)||encryptedSource||sourceSigned||restricted){
         throw new Error('仅支持有完整读取权限的未签名、未加密 PPTX。');
       }
       return previewPresentationHandoff(documentAst, serializePackage, previewOptions.publish);
     }
     if (previewOptions.view === 'presentation-assembly' && typeof previewOptions.publish === 'function') {
-      if (!/\.pptx$/iu.test(filePath) || encryptedSource || sourceSigned || !readComments) {
+      if (!/\.pptx$/iu.test(filePath) || encryptedSource || sourceSigned || restricted) {
         throw new Error('拆分与合并仅支持有完整读取权限的未签名、未加密 PPTX。');
       }
       assertEditable();
@@ -622,7 +649,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       return { revision };
     }
     if (previewOptions.view === 'presentation-compression') {
-      if (!/\.pptx$/iu.test(filePath) || encryptedSource || sourceSigned || !readComments) {
+      if (!/\.pptx$/iu.test(filePath) || encryptedSource || sourceSigned || restricted) {
         throw new Error('仅支持有完整读取权限的未签名、未加密 PPTX。');
       }
       assertEditable();
@@ -642,7 +669,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         name:filePath.split(/[\\/]/u).pop().replace(/\.pptx$/iu,'-压缩副本.pptx') };
     }
     if (previewOptions.view === 'presentation-delivery-plan' || previewOptions.view === 'presentation-export-copy') {
-      if (!/\.pptx$/iu.test(filePath) || encryptedSource || sourceSigned || !readComments) {
+      if (!/\.pptx$/iu.test(filePath) || encryptedSource || sourceSigned || restricted) {
         throw new Error('仅支持有完整读取权限的未签名、未加密 PPTX。');
       }
       assertEditable();
@@ -663,6 +690,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (previewOptions.snapshot !== version) throw new Error('打印快照已变化，请重新打开打印预览。');
       const slideId = previewOptions.slideId;
       if (typeof slideId !== 'string' || !slideId) throw new Error('打印请求缺少页面标识。');
+      checkAgentScope(documentAst,{view:'pptx-agent-page',selector:{slideId}});
       const source = { ast: documentAst, entries: sourceEntries, snapshot: version };
       const { width, height } = documentAst.presentation.slideSize;
       const pixels = Math.max(1, Math.round(1920 * Math.min(1, width / height)));
@@ -699,32 +727,51 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     const verifier = documentAst.modifyVerifier?.kind;
     const projected=projectPptxPresentationAst({ ast: documentAst, filePath, revision, resourceUrlBuilder: previewOptions.resourceUrlBuilder });
     const presentation=previewOptions.authorFrames ? authorFrames({ast:documentAst,entries:sourceEntries,
-      snapshot:sessionId+'@'+revision},projected.presentation) : projected.presentation;
+      snapshot:sessionId+'@'+revision},projected.presentation,undefined,slideRenderOptions(previewOptions.target,rules)) : projected.presentation;
     return { ...projected, presentation,
       ...(verifier === 'hash' || verifier === 'unsupported' ? { modificationProtection: verifier } : {}),
       snapshot: sessionId + '@' + revision };
   };
-  const acceptSaved = (expectedRevision = revision) => {
-    if (!documentAst) throw new Error('PPTX session is closed');
-    if (revision !== expectedRevision) throw new Error('PPTX saved revision is stale');
+  // The private token retains the frozen root while an ordinary write is
+  // in flight. An intervening edit or undo cannot acknowledge a newer root.
+  const pendingOutputs=new WeakMap();
+  const outputReceipt=()=>{
+    const token=Object.freeze({revision});
+    pendingOutputs.set(token,{ast:documentAst,cursor,revision});
+    return token;
+  };
+  const markSaved = (ast, position, version) => {
     lastPreflight.delete(documentAst);
-    cleanCursor = cursor;
-    savedAst = documentAst;
-    savedRevision = revision;
-    savedSigned = digitalSignatureParts.length > 0;
+    savedAst = ast;
+    savedRevision = version;
+    cleanCursor = (position===0 ? initialAst : history[position-1]?.after.ast)===savedAst ? position : -1;
+    savedSigned = savedAst.presentation.package.specialParts.signatures.length > 0;
+  };
+  const restoreCleanCursor = () => {
+    if (!documentAst) throw new Error('PPTX session is closed');
+    markSaved(documentAst,cursor,revision);
+  };
+  const acceptSaved = receipt => {
+    if (!documentAst) throw new Error('PPTX session is closed');
+    const pending=pendingOutputs.get(receipt);
+    if (!pending) throw new Error('PPTX saved revision is stale');
+    pendingOutputs.delete(receipt);
+    markSaved(pending.ast,pending.cursor,pending.revision);
   };
 
   const comparisonSource = savedSource => {
     if (!documentAst) throw new Error('PPTX session is closed');
-    return { ast: documentAst, entries: sourceEntries, sourceDigest, initialSlides: initialAst.presentation.slides, revision, readComments, origin: savedSource ? 'path' : 'id',
+    return { ast: documentAst, entries: sourceEntries, sourceDigest, initialSlides: initialAst.presentation.slides, revision, readComments, restricted, origin: savedSource ? 'path' : 'id',
       snapshot: savedSource && revision === 0 ? 'source@' + sourceDigest : sessionId + '@' + revision };
   };
   const compare = (selector, savedSource, other, signal) => {
     signal?.throwIfAborted();
+    if (!readHidden || !readNotes) throw new Error('当前授权范围不包含整稿比较。');
     const live = comparisonSource(savedSource);
     const base = other ? comparisonSources.get(other)?.(selector.against.path !== undefined) : {
       ast: savedAst, entries: sourceEntries, origin: 'saved', snapshot: savedRevision ? sessionId + '@' + savedRevision : 'source@' + sourceDigest,
     };
+    if (base?.restricted && !other?.canComparePresentation?.()) throw new Error('对照稿禁止整稿比较。');
     if (!base) throw new Error('无法读取另一份演示文稿的快照。');
     const pptx = compareVersions(live, base, selector, !other || other === session || base.sourceDigest === sourceDigest && (!revision || base.revision === 0), signal);
     for (const item of pptx.differences.items) {
@@ -772,12 +819,30 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     state,
     compare,
     projectionGuard,
+    canComparePresentation: () => readHidden && readNotes,
+    compatibility(request,canvas) {
+      const draft=snapshot();
+      let writable=true;
+      try { assertEditable() } catch { writable=false }
+      return reviewPresentation({draft,version:sessionId+'@'+revision,rules,canvas,restricted,hidden:readHidden,writable,
+        protectedCopy:encryptedSource || sourceSigned || !/\.pptx$/iu.test(filePath),
+        current:()=>documentAst===draft.ast && revision===draft.revision && sourceEntries===draft.sourceEntries,
+        compile:copy=>compilePptxArchive(copy.ast,copy.sourceEntries,initialEntries).bytes,
+      },request);
+    },
+    checkSave() {
+      assertEditable();
+      if(documentAst!==initialAst && digitalSignatureParts.length)
+        throw new Error('签名演示文稿需要先明确移除数字签名。');
+    },
     lastCompilation: () => lastCompilation,
     pageCacheStats: pageCache.stats,
     activeExports: exports.size,
     async exportPages(request, write) {
       if (!documentAst) throw new Error('PPTX session is closed');
       const source = { ast: documentAst, entries: sourceEntries, snapshot: sessionId + '@' + revision };
+      if(!readHidden && Array.isArray(request.slideIds)) for(const slideId of request.slideIds)
+        checkAgentScope(documentAst,{view:'pptx-agent-page',selector:{slideId}});
       return exports.stream(source, revision, request, write);
     },
     retainedState: () => ({ history:history.length, receipts:receipts.size, pages:pageCache.stats().count,
@@ -819,6 +884,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       revision += 1;
       return true;
     },
+    encrypted() { return encryptedSource; },
     serialize({ archiveMode } = {}) {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use serializeEncrypted to avoid exposing plaintext');
       return serializePackage(archiveMode);
@@ -826,7 +892,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     save() {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use saveEncrypted to avoid silently writing plaintext');
       const output = serializePackage();
-      acceptSaved();
+      acceptSaved(outputReceipt());
       return output;
     },
     serializeEncrypted(encryptionOptions = {}) {
@@ -838,7 +904,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     },
     saveEncrypted(encryptionOptions = {}) {
       const output = session.serializeEncrypted(encryptionOptions);
-      acceptSaved();
+      acceptSaved(outputReceipt());
       encryptedSource = true;
       return output;
     },
@@ -846,7 +912,9 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (!/\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(targetPath)) throw new Error(`Cannot save PPTX session as ${targetPath}`);
       return convertedCopy(targetPath) ?? session.save();
     },
+    restoreCleanCursor,
     acceptSaved,
+    outputReceipt,
     preview,
     inspectPackage(request, signal) {
       signal?.throwIfAborted();

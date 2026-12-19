@@ -6,13 +6,16 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "panelStyles": "panels.css", "browserStyles": ["controls.css"], "document": { "format": "pdf", "selector": "pdf" } },
   "exports": {
+    "./ui": { "types": "./src/ui/index.ts" },
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     }
   },
   "dependencies": {
+    "@mokrew/workbench": "0.5.0",
     "@mokrew/contracts": "0.5.0",
     "@mokrew/document": "0.5.0",
     "asn1js": "4.1.0",
@@ -20,6 +23,7 @@
     "fflate": "0.8.2",
     "harfbuzzjs": "1.6.4",
     "jpeg2000": "1.1.1",
+    "pdfjs-dist": "6.1.200",
     "pkijs": "4.0.1",
     "utif": "3.1.0"
   },

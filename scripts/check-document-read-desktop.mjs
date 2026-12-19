@@ -1,5 +1,4 @@
-// This module is a read-only variant of the session417 test helper. The
-// launcher stages only the desktop test scripts, leaving dist/tree untouched.
+// Check read-only requests on the mounted document and its live AST.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync, readFileSync, statSync, writeFileSync} from 'node:fs';

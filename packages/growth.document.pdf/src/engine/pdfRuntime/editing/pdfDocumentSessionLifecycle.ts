@@ -205,7 +205,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     save() {
       const output = this.serialize();
-      this.acceptSaved();
+      this.acceptSaved(this.outputReceipt());
       return output;
     }
 
@@ -225,7 +225,9 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       if (resourceId.startsWith('embedded-media:')) return readPdfEmbeddedMediaResource(this.documentAst.model,resourceId);
       return readPdfAttachmentResource(this.documentAst.model, resourceId, this.filePath);
     }
-    acceptSaved(cursor = this.cursor) {
+    outputReceipt() { return this.cursor; }
+    restoreCleanCursor() { this.cleanCursor = this.cursor; }
+    acceptSaved(cursor) {
       if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > this.history.length) throw new Error('Invalid saved PDF cursor');
       this.cleanCursor = cursor;
     }

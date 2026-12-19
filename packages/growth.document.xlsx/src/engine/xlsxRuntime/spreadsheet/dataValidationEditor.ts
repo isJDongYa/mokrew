@@ -13,6 +13,42 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
+// The extension host only declares formula1, formula2 and sqref. Keep
+// incoming non-standard children readable but never author one. Both the
+// AST planner and internal transfers use this decision before constructing
+// a rule, so the saved rule and the active revision have the same identity.
+function validationTarget(sheet, edit, existing) {
+    if (edit.listText == null) return edit;
+    if (edit.source === 'x14' && (edit.type === 'custom' || !edit.listText.includes('"'))) {
+        const formula = { ...edit, formula1: edit.listText, listText: undefined };
+        validateXlsxDataValidationRule(formula);
+        return formula;
+    }
+    const moving = existing?.source === 'x14';
+    for (const state of [edit.referenceState, existing?.referenceState]) {
+        if (state && ['edited', 'split', 'adjusted', 'adjust'].some(key => state[key]))
+            throw new Error('XLSX quoted validation cannot discard extension reference flags');
+    }
+    if (edit.source === 'base' && !moving) return edit;
+    const { base, x14 } = sheet.dataValidationCollections;
+    let collection = edit.collection;
+    if (moving || (edit.source === 'x14' && !existing)) {
+        const requested = editedCollection(x14 ?? base, edit);
+        if (base && ['disablePrompts', 'xWindow', 'yWindow'].some(key => base[key] !== requested[key]))
+            throw new Error('XLSX quoted validation would change the prompt settings of other rules');
+        // Pin the target's attribute presence as well as its values. The
+        // compiler may see both containers again while replaying this edit.
+        const target = base ?? requested;
+        collection = {
+            disablePrompts: target.disablePrompts,
+            xWindow: target.explicitXWindow ? target.xWindow : null,
+            yWindow: target.explicitYWindow ? target.yWindow : null,
+        };
+    }
+    if (moving && sheet.dataValidations.some(rule => rule.source === 'base' && rule.uid === existing.uid))
+        throw new Error('XLSX quoted validation would duplicate a base rule UID');
+    return { ...edit, source: 'base', collection, referenceState: undefined };
+}
 export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
     const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
@@ -24,6 +60,7 @@ export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
     if (edit.validationId !== undefined && !existing) {
         throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
     }
+    edit = validationTarget(context.model, edit, existing);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
     retainXlsxValidationIdentities(worksheet.root, context.spreadsheetNamespace, context.model.dataValidations);
     const replace = existing?.source === edit.source;
@@ -77,6 +114,7 @@ export function planXlsxDataValidationEdit(sheet, edit, allocateObjectIdentity =
     }
     validateXlsxDataValidationRule(edit);
     validateCollectionEdit(edit.collection);
+    edit = validationTarget(sheet, edit, existing);
     if (edit.type === 'custom' && edit.formula1 !== existing?.formula1) parseXlsxFormula(edit.formula1);
     const uid = existing?.uid ?? allocateObjectIdentity();
     const ns = OOXML_NAMESPACE.spreadsheetml;
@@ -98,7 +136,7 @@ export function planXlsxDataValidationEdit(sheet, edit, allocateObjectIdentity =
     }
     collections[edit.source] = editedCollection(collections[edit.source], edit,
         validations.filter(item => item.source === edit.source).length);
-    return { validations, collections: Object.freeze(collections), uid, existing,
+    return { validations, collections: Object.freeze(collections), uid, existing, edit,
         rule: validations.find(item => item.source === rule.source && item.index === (sameCollection
             ? existing.index : validations.filter(item => item.source === rule.source).length - 1)) };
 }
@@ -185,10 +223,6 @@ function createValidationElement(root, container, spreadsheetNamespace, edit, ui
             element.children.push(x14FormulaElement(prefix, xmPrefix, 'formula1', formula1));
         if (formula2 !== undefined)
             element.children.push(x14FormulaElement(prefix, xmPrefix, 'formula2', formula2));
-        if (listText !== undefined) {
-            const listPrefix = ensureNamespace(root, 'x12ac', XLSX_DATA_VALIDATION_LIST_NAMESPACE);
-            element.children.push(textElement(listPrefix, 'list', XLSX_DATA_VALIDATION_LIST_NAMESPACE, encodeSpreadsheetText(listText)));
-        }
         const sqref = textElement(xmPrefix, 'sqref', XLSX_DATA_VALIDATION_XM_NAMESPACE, edit.ranges.join(' '));
         for (const name of ['edited', 'split', 'adjusted', 'adjust']) {
             if (edit.referenceState?.[name] === true)

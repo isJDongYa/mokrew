@@ -35,6 +35,24 @@
       "operations": ["createBlankXlsx"]
     }
   ],
+  "children": [
+    {
+      "name": "ui",
+      "when": "browser",
+      "expose": [{"id": "mokrew.web.module", "key": "document-xlsx", "version": 1, "interaction": "call", "operations": ["script"]}],
+      "declaration": {
+        "id": "mokrew.document.xlsx.ui",
+        "version": "0.5.0",
+        "entry": "./dist/ui/index.js",
+        "browser": { "clientOnly": true, "entries": ["dist/ui/index.js"], "assets": [] },
+        "provides": [{"id": "mokrew.web.module", "key": "document-xlsx", "version": 1, "interaction": "call", "operations": ["script"]}],
+        "needs": [],
+        "environment": [],
+        "dependencies": [],
+        "optionalDependencies": []
+      }
+    }
+  ],
   "needs": [],
   "environment": [
     { "trait": { "id": "sand.process", "version": 1, "interaction": "mixed", "operations": ["spawn"] } },

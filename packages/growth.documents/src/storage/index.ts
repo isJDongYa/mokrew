@@ -1,0 +1,79 @@
+import { basename, dirname, join } from 'node:path';
+import type { FileEnvironment } from '@mokrew/contracts/environment';
+import { trait, type Wiring } from '@mokrew/growth';
+import { FileBackups, readFileVersion, type StorageFiles } from './versions.js';
+
+type Identity = Readonly<{ dev: number; ino: number }>;
+type Stage = Identity & { id: string };
+interface Publication {
+  path: string;
+  hash: string;
+  staging?: Stage;
+  // Persisted journals from earlier releases contain a DOCX filename here.
+  docxStage?: Identity & { name: string };
+}
+
+const stageName = /^\.([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.tmp$/u;
+const storageFiles = trait<StorageFiles>('sand.file', 'call', 'statSync', 'lstatSync', 'existsSync', 'readFileSync',
+  'readdirSync', 'renameSync', 'mkdirSync', 'unlinkSync', 'atomicWrite', 'atomicWriteNew');
+
+export function createStorage(files: StorageFiles) {
+  let backups: FileBackups | undefined;
+  const history = () => {
+    if (!backups) throw new Error('备份目录尚未就绪');
+    return backups;
+  };
+  const readVersion = (path: string) => readFileVersion(path, files);
+  const matches = (path: string, identity: Identity) => {
+    try {
+      const stat = files.lstatSync(path);
+      return stat.isFile() && stat.dev === identity.dev && stat.ino === identity.ino;
+    } catch { return false }
+  };
+  return {
+    readVersion,
+    initializeBackups(folder: string) {
+      if (backups) throw new Error('不能更换活动文档的备份目录');
+      backups = new FileBackups(folder, files);
+    },
+    cleanBackups: () => history().clean(),
+    stageBackup: (bytes: Buffer) => history().stage(bytes),
+    settleBackup: (source: string, id: string, accepted: boolean) => history().settle(source, id, accepted),
+    readBackup: (source: string) => history().read(source),
+    atomicWrite: (...args: Parameters<FileEnvironment['atomicWrite']>) => files.atomicWrite(...args),
+    atomicWriteNew: (...args: Parameters<FileEnvironment['atomicWriteNew']>) => files.atomicWriteNew(...args),
+    verifyStaging(staging: string, identity: Identity, target: string, hash: string, format: string): Stage {
+      const id = stageName.exec(basename(staging))?.[1];
+      const staged = readVersion(staging);
+      if (!id || !identity || dirname(target) !== dirname(staging) || staging === target || !matches(staging, identity)
+        || staged.state !== 'available' || staged.file.version !== hash) {
+        throw Object.assign(new Error('临时文件校验失败，未写入目标文件。'), {
+          code: format === 'docx' ? 'docx-save-verification' : 'DOCUMENT_SAVE_VERIFICATION',
+        });
+      }
+      return { id, dev: identity.dev, ino: identity.ino };
+    },
+    reconcile(pending: Publication): boolean {
+      const { path, hash } = pending;
+      const stage = pending.staging ? { ...pending.staging, name: '.' + pending.staging.id + '.tmp' } : pending.docxStage;
+      const target = readVersion(path);
+      // Two writers may produce identical bytes. Only our staged file may advance our history.
+      const saved = target.state === 'available' && target.file.version === hash && (!stage || matches(path, stage));
+      if (stage && stageName.test(stage.name)) {
+        const temporary = join(dirname(path), stage.name);
+        if (temporary !== path && matches(temporary, stage)) {
+          const leftover = readVersion(temporary);
+          if (leftover.state === 'available' && leftover.file.version === hash && matches(temporary, stage)) files.unlinkSync(temporary);
+        }
+      }
+      return saved;
+    },
+  };
+}
+export type DocumentStorage = ReturnType<typeof createStorage>;
+export type DocumentFiles = DocumentStorage & Pick<FileEnvironment, 'mkdirSync' | 'readdirSync' | 'existsSync' | 'statSync'
+  | 'lstatSync' | 'realpathSync' | 'readFileSync' | 'unlinkSync' | 'rmdirSync'>;
+
+export function start(wiring: Wiring): DocumentStorage {
+  return createStorage(wiring.use(storageFiles));
+}

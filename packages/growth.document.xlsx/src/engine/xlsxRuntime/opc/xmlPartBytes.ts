@@ -13,5 +13,5 @@ export function serializeXlsxXmlTree(tree: XlsxXmlTree): Uint8Array {
 export function serializeXlsxXmlText(tree: XlsxXmlTree): string {
   const { declaration } = tree as XlsxXmlTree & { declaration?: { encoding?: string } };
   const utf8 = declaration?.encoding ? { ...tree, declaration: { ...declaration, encoding: 'UTF-8' } } : tree;
-  return serializeOoxmlXml(utf8);
+  return serializeOoxmlXml(utf8, { preserveTextCarriageReturns: true });
 }

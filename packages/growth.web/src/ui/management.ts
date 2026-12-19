@@ -7,8 +7,7 @@ import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew
 import { browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
-import { button, element, field, icon, input, textButton } from './dom.js';
-import type { Anchor } from './dom.js';
+import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { modelMediaEditor } from './model-media.js';
 import { createEnvironmentPanel } from './environment-panel.js';
 import { createLayoutSettings } from './layout-settings.js';

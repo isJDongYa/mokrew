@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
+import { reviewWorkbook,checkWorkbookSave } from './ast/workbookReview.js';
 import { relocatedCommands, workbookRelocation } from './ast/relocation.js';
 import { calculateTrial } from './spreadsheet/calculationTrial.js';
 import { WorkbookDisplayWindow } from './render/workbookTarget.js';
@@ -27,7 +28,7 @@ import { checkXlsxProtocol, summarizeXlsxChange, xlsxCommands, xlsxProtocol } fr
 import { lookupCell, advanceHandles } from './editor/handles.js';
 import { scalarFailure, validateScalarInput } from './editor/workbook.js';
 import { projectWorksheetBranches } from './ast/worksheetBranches.js';
-import { checkDisplayImageDependencies,checkPortableBranches,compatibilityPage,planCompatibility,sameCopyResult } from './ast/compatibility.js';
+import { verifyFormulaProjection,checkDisplayImageDependencies,checkPortableBranches,compatibilityPage,planCompatibility,sameCopyResult } from './ast/compatibility.js';
 import { analyzeFormulaCompatibility,formulaProfile } from './spreadsheet/formulaCompatibility.js';
 import { historyBudget, historyCharge } from './ast/historyBudget.js';
 import { createCalculationRecord, changeLog } from './ast/sessionRecords.js';
@@ -135,6 +136,9 @@ function openSession(filePath,originalBytes,options) {
   let pending, observationConflict;
   let verified;
   let evaluationEpoch=0;
+  // A destination or recipient change replaces the prior dialog's proposal.
+  // Keep windows independent and never leave a dormant plan alive after eviction.
+  const reviewWindows=new Map<string,symbol>();
   const publications=changeLog();
   const audit = [];
   const historyLimit = options.historyLimit ?? 1024;
@@ -177,13 +181,13 @@ function openSession(filePath,originalBytes,options) {
     return createHash('sha256').update(formulaContextKey(options.formulaEnvironment)).digest('base64url');
   };
   let publication = {direction:'initial',result:{}};
-  let receipt, saveCandidate, savedParts, savedGeneration=0;
+  let receipt, saveCandidate, pendingCalculation, savedParts, savedGeneration=0;
   let saveEpoch=0;
   const publish = (result,direction) => {
     publication = {direction,result};
     publications.append(validationGeneration,direction,result);
     verified = undefined;
-    saveCandidate = receipt = undefined;
+    pendingCalculation = saveCandidate = receipt = undefined;
   };
   const approvalKey = randomBytes(32);
   const approvalProof = command => createHmac('sha256',approvalKey)
@@ -274,18 +278,33 @@ function openSession(filePath,originalBytes,options) {
     ? documentAst : reserveXlsxWorkbookSheetIds(documentAst, issuedSheetIdCeiling);
   // Serialization, encrypted serialization and the explicit compiler all run
   // the same plan check. Only the caller responsible for writing confirms it.
-  const serializePackage = context => compileSnapshot({},false,context?.purpose==='save').bytes;
+  const serializePackage = context => compileSnapshot({saveSignal:context?.signal},false,context?.purpose==='save').bytes;
+  // A retry of one unchanged draft may reuse its private calculation. An
+  // observation or a failed compiler cannot publish that result to the AST.
+  function calculationForOutput(ast,signal) {
+    signal?.throwIfAborted();
+    const previous=pendingCalculation;
+    const context=readContext();
+    if (previous && previous.root===documentAst && previous.generation===validationGeneration &&
+        previous.environment===environmentRevision && previous.epoch===evaluationEpoch &&
+        previous.context===context && previous.provider===providerRevision)
+      return previous.value;
+    const value=calculateBeforeSave(ast,signal);
+    pendingCalculation=value && {root:documentAst,generation:validationGeneration,
+      environment:environmentRevision,epoch:evaluationEpoch,context,provider:providerRevision,value};
+    return value;
+  }
   // Reuse the explicit command's binding, diagnostics and completion rules.
   // Only the output being persisted sees this candidate until acknowledgement.
-  function calculateBeforeSave(ast) {
+  function calculateBeforeSave(ast,signal=options.signal) {
     const settings=ast.workbook.calculation;
     if (settings?.mode!=='manual' || !settings.calculateOnSave ||
         settings.calculationCompleted!==false || ast.source.signatureParts.length) return;
     const calculation=createCalculationRecord();
     const {working,result}=applyXlsxTransaction({...snapshot(),ast},{kind:'workbook.recalculate'},{
-      filePath,options:{...options,cellLocator,traceCalculation:calculation.record},validationGeneration,
+      filePath,options:{...options,signal,cellLocator,traceCalculation:calculation.record},validationGeneration,
       calculateFeed,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
-    options.signal?.throwIfAborted();
+    signal?.throwIfAborted();
     return {working,result,calculation};
   }
   function adoptSavedCalculation(candidate) {
@@ -311,7 +330,7 @@ function openSession(filePath,originalBytes,options) {
   };
   const markClean = () => {
     saveEpoch++;
-    saveCandidate = receipt = undefined;
+    pendingCalculation = saveCandidate = receipt = undefined;
     pending = undefined;
     const ast = serializableAst();
     if (ast !== documentAst) {
@@ -491,20 +510,33 @@ function openSession(filePath,originalBytes,options) {
     return Object.freeze({...state(),receiptVersion:1,outputHash,token});
   }
 
+  function changedPaths(){
+    const planned = new Set(retainedParts);
+    for (let i=0; i<cursor; i++) for (const part of history[i].result.changedParts) planned.add(part);
+    return planned;
+  }
+  function preflightSave(rewrite=false){
+    checkRevision();
+    const unchanged=originalBytes && documentAst===originalAst && sourceEntries===originalEntries;
+    checkWorkbookSave(documentAst,unchanged?new Set():changedPaths(),rewrite);
+  }
+
   // An explicit compatibility export is an isolated AST transaction. It cannot
   // mark the editable workbook saved or replace an existing save receipt.
-  function compileSnapshot({mode='incremental',strict=true,target,relocation,inspectCompatibility=false,
-      acceptFormulaTextChange=false,acceptCellImageConversion=false,acceptSheetDataProjection=false}={},detached=false,ordinary=false) {
+  function compileSnapshot({mode='incremental',strict=true,target,relocation,inspectCompatibility=false,saveSignal,
+      acceptFormulaTextChange=false,acceptCellImageConversion=false,acceptSheetDataProjection=false}={},detached=false,ordinary=false,approvedPlan) {
+      const signal=saveSignal && options.signal ? AbortSignal.any([options.signal,saveSignal]) : saveSignal ?? options.signal;
+      signal?.throwIfAborted();
       const copy=target==='compatible-copy';
       if(target!==undefined && !copy)throw new TypeError('Unknown XLSX compilation target');
       checkRevision();
       if (!['incremental','full'].includes(mode)) throw new TypeError('Invalid XLSX compilation mode');
-      const planned = new Set(retainedParts);
-      for (let i=0; i<cursor; i++) for (const part of history[i].result.changedParts) planned.add(part);
+      preflightSave(mode==='full'||copy||!!relocation?.length);
+      const planned=changedPaths();
       let ast = serializableAst();
       let inputs=sourceEntries;
       if (ast !== documentAst) planned.add(ast.source.workbookPart);
-      const calculated=ordinary && cursor!==cleanCursor ? calculateBeforeSave(ast) : undefined;
+      const calculated=ordinary && cursor!==cleanCursor ? calculationForOutput(ast,signal) : undefined;
       if (calculated) {
         ast=calculated.working.ast;
         inputs=calculated.working.sourceEntries;
@@ -515,7 +547,9 @@ function openSession(filePath,originalBytes,options) {
         ast=Object.freeze({...ast,relocation});
         for (const link of relocation) planned.add(link.part);
       }
-      const compatibility=(copy||inspectCompatibility) ? planCompatibility(ast,options.formulaEnvironment?.locale,options.signal):undefined;
+      if(calculated||relocation?.length)checkWorkbookSave(ast,planned);
+      const compatibility=approvedPlan??((copy||inspectCompatibility) ? planCompatibility(ast,options.formulaEnvironment?.locale,options.signal):undefined);
+      let comparison;
       if(copy){
         const {commands,images,report}=compatibility;
         if (ast.source.signatureParts.length)throw Object.assign(new Error('Signed XLSX'),{code:'XLSX_SIGNED'});
@@ -544,6 +578,7 @@ function openSession(filePath,originalBytes,options) {
           if(plan.validationIssues.length) throw Object.assign(new Error('兼容转换需要重新验证输入'),{code:'XLSX_VALIDATION'});
           // An independent evaluation of both ASTs is required even if the original
           // cached value happens to agree with the proposed replacement.
+          comparison=verifyFormulaProjection(ast,plan.working.ast,compatibility,acceptFormulaTextChange,options);
           const base=recalculateXlsxAst(ast,{},options).ast;
           const variant=recalculateXlsxAst(plan.working.ast,{},options).ast;
           for(const command of commands){
@@ -601,7 +636,7 @@ function openSession(filePath,originalBytes,options) {
           .filter(path=>parts.get(path)!==savedParts.get(path)).sort() : report.changed;
         report=Object.freeze({...report,baseline:'opened',savedGeneration,
           changedSinceSaved:Object.freeze(sinceSaved)});
-        if(compatibility)report=Object.freeze({...report,compatibility:{...compatibility.report,
+        if(compatibility)report=Object.freeze({...report,compatibility:{...compatibility.report,...(comparison&&{comparison}),
           ...(copy && compatibility.worksheetBranches.length && {projectedSheetData:compatibility.worksheetBranches.map(
             ({sheetId,partPath,cellCount,selected,requires})=>({sheetId,partPath,cellCount,selected,requires}))}),
           ...(copy && compatibility.images.length && {convertedCellImages:compatibility.images}),
@@ -617,7 +652,8 @@ function openSession(filePath,originalBytes,options) {
         if(projected!==ast)planned.add(ast.source.workbookPart);
         ast=projected;
       }
-      const bytes = compileXlsxArchive(ast,inputs,options,{mode,preserveCompatibility,inspect});
+      const bytes = compileXlsxArchive(ast,inputs,{...options,signal},{mode,preserveCompatibility,inspect});
+      signal?.throwIfAborted();
       return finish(bytes);
     }
 
@@ -732,6 +768,45 @@ function openSession(filePath,originalBytes,options) {
   }
   const session = {
     state,
+    checkWorkbookSave:()=>preflightSave(),
+    async reviewWorkbook(request) {
+      checkRevision();
+      const {signal}=request;
+      signal?.throwIfAborted();
+      const ast=documentAst,generation=validationGeneration,epoch=evaluationEpoch,context=readContext();
+      const env=environmentRevision,provider=providerRevision;
+      const key=request.stage==='copy'||request.stage==='calculate'&&request.viewId
+        ? JSON.stringify([request.stage,request.viewId??'']) : undefined;
+      const ticket=Symbol();
+      if(key){
+        reviewWindows.delete(key);
+        if(reviewWindows.size>=32)reviewWindows.delete(reviewWindows.keys().next().value);
+        reviewWindows.set(key,ticket);
+      }
+      const valid=()=>(!key||reviewWindows.get(key)===ticket) &&
+        ast===documentAst && generation===validationGeneration && epoch===evaluationEpoch &&
+        env===environmentRevision && context===readContext() && provider===providerRevision;
+      // Yield before binding an expensive target calculation. A cancelled
+      // window must never promote its result into the official cache.
+      await new Promise(resolve=>setImmediate(resolve));
+      signal?.throwIfAborted();
+      checkRevision({id:sessionId,generation,environmentRevision:env});
+      const result=reviewWorkbook(ast,request,{generation,epoch,environmentRevision:env,providerRevision:provider,
+        encrypted:encryptedSource,device:!!options.layoutMetrics,locale:options.formulaEnvironment?.locale,
+        changed:ast===originalAst?new Set():changedPaths(),valid,
+        compile(plan,compileSignal){
+          compileSignal?.throwIfAborted();
+          if(!valid())throw Object.assign(new Error('工作簿或试算环境已变更。'),{code:'DOCUMENT_STALE_REVIEW'});
+          const out=compileSnapshot({target:'compatible-copy',acceptCellImageConversion:!!plan.images.length,
+            acceptFormulaTextChange:plan.report.readsFormula,acceptSheetDataProjection:!!plan.worksheetBranches.length},
+            true,false,plan);
+          compileSignal?.throwIfAborted();
+          return out.bytes;
+        }});
+      signal?.throwIfAborted();
+      if(!valid())throw Object.assign(new Error('工作簿或计算环境已变更。'),{code:'DOCUMENT_STALE_REVIEW'});
+      return result;
+    },
     visibleWorksheetCount: () => documentAst.workbook.sheets.filter(sheet =>
       sheet.kind === 'worksheet' && !['hidden','veryHidden'].includes(sheet.state)).length,
     ast: () => exposeXlsxSnapshot(documentAst),
@@ -863,10 +938,11 @@ function openSession(filePath,originalBytes,options) {
       if (cursor>0) adoptSavedCalculation(calculateBeforeSave(serializableAst()));
       markClean();
     },
-    serializeForSave(password) {
-      if (password !== undefined) return session.serializeEncrypted({password,purpose:'save'});
+    encrypted() { return encryptedSource; },
+    serializeForSave(password,signal) {
+      if (password !== undefined) return session.serializeEncrypted({password,purpose:'save',signal});
       if (encryptedSource) throw new Error('Encrypted workbooks require an output password');
-      return serializePackage({purpose:'save'});
+      return serializePackage({purpose:'save',signal});
     },
     serialize() {
       checkRevision();
@@ -880,9 +956,9 @@ function openSession(filePath,originalBytes,options) {
       return output;
     },
     serializeEncrypted(encryptionOptions = {}) {
-      const {purpose,...encryption}=encryptionOptions;
+      const {purpose,signal,...encryption}=encryptionOptions;
       const previous=saveCandidate;
-      const input=serializePackage({purpose});
+      const input=serializePackage({purpose,signal});
       const {parts,calculated}=receipt;
       saveCandidate=previous;
       receipt=undefined;
@@ -891,6 +967,7 @@ function openSession(filePath,originalBytes,options) {
         cryptography: encryptionOptions.cryptography ?? options.cryptography ?? officeCryptography,
         entropy: encryptionOptions.entropy ?? options.entropy ?? officeEntropy,
       });
+      signal?.throwIfAborted();
       bindOutput(output,parts,purpose==='save',calculated);
       return output;
     },
@@ -954,6 +1031,7 @@ function openSession(filePath,originalBytes,options) {
     readWorkbookView(request) {
       checkRevision(request.expected);
       if (request.view === 'workbook-relocation') {
+        preflightSave();
         const before=options.formulaEnvironment?.documentPath;
         if(!before) return;
         const relocation=workbookRelocation(documentAst,before,request.destination);
@@ -1337,7 +1415,7 @@ function openSession(filePath,originalBytes,options) {
       rtdProjection = undefined;
       publication = {direction:'closed',result:{}};
       printCache = undefined;
-      saveCandidate = receipt = savedParts = undefined;
+      pendingCalculation = saveCandidate = receipt = savedParts = undefined;
       documentAst = undefined;
       history = [];
       cursor = 0;

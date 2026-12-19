@@ -2,7 +2,7 @@ import type { Session, WorkbenchRecord } from '@mokrew/contracts/schema';
 import { pendingMessages, queueCommand, queueOrder, type PendingAction, type PendingItem } from '@mokrew/contracts/pending';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { activeTurn, editQueuedDraft, pendingLabels as kinds } from '@mokrew/workbench/session-ui';
-import { button, element, icon, textButton, type MenuAction } from './dom.js';
+import { button, element, icon, textButton, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 import type { ComposerDraft } from './composer.js';
 

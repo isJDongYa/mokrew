@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetPrint.mjs
 import { isSheetPaperSize, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { readXlsxXmlSpace } from './xmlSpace.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -100,9 +100,7 @@ export function parseXlsxHeaderFooter(element, namespaceUri) {
         if (childOoxmlElements(child).length > 0)
             throw new Error(`XLSX ${field} must contain text only`);
         const raw = child.children.flatMap((node) => node.kind === 'text' || node.kind === 'cdata' ? [node.value] : []).join('');
-        const xmlSpace = getOoxmlAttribute(child, OOXML_NAMESPACE.xml, 'space');
-        if (xmlSpace !== undefined && xmlSpace !== 'default' && xmlSpace !== 'preserve')
-            throw new Error('XLSX header/footer xml:space is invalid: ' + xmlSpace);
+        const xmlSpace = readXlsxXmlSpace(child, 'header/footer');
         const parsed = parseXlsxHeaderFooterContent(raw);
         contents[field] = xmlSpace === undefined ? parsed : Object.freeze({ ...parsed, xmlSpace });
     }

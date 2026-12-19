@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
   from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {worksheetPlan,outputPlan,outputPaths,writeOutput} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-book-output.js';
+import {worksheetPlan,outputPlan,outputPaths,writeOutput} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-book-output.js';
 const sheet='workbook:sheet:1',zh=s=>s,options={preview:false};
 function source(id,names,width,height){
   const native=blank(id+'.xlsx',options);

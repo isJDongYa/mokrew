@@ -1,7 +1,7 @@
 import type { EnvironmentGroup, EnvironmentReport, ProgramKind, ProgramSource } from '@mokrew/contracts/programs';
 import type { Label } from '@mokrew/workbench/workbench-ui';
-import { button, element, textButton } from './dom.js';
-import { openPathPicker } from './path-picker.js';
+import { button, element, textButton } from '@mokrew/workbench/ui/elements';
+import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 

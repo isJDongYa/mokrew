@@ -29,6 +29,44 @@
       "operations": ["createBlankDocx"]
     }
   ],
+  "children": [
+    {
+      "name": "ui",
+      "when": "browser",
+      "expose": [{"id": "mokrew.web.module", "key": "document-docx", "version": 1, "interaction": "call", "operations": ["script"]}],
+      "declaration": {
+        "id": "mokrew.document.docx.ui",
+        "version": "0.5.0",
+        "entry": "./dist/ui/index.js",
+        "browser": { "clientOnly": true, "entries": ["dist/ui/index.js"], "assets": [] },
+        "provides": [{"id": "mokrew.web.module", "key": "document-docx", "version": 1, "interaction": "call", "operations": ["script"]}],
+        "needs": [],
+        "environment": [],
+        "dependencies": [],
+        "optionalDependencies": []
+      }
+    },
+    {
+      "name": "borders",
+      "when": "browser",
+      "expose": [
+        { "id": "mokrew.web.images", "version": 1, "interaction": "call", "operations": ["image"] }
+      ],
+      "declaration": {
+        "id": "mokrew.document.docx.borders",
+        "version": "0.5.0",
+        "entry": "./dist/borders/index.js",
+        "provides": [
+          { "id": "mokrew.web.images", "key": "office-art-borders", "version": 1, "interaction": "call", "operations": ["image"] }
+        ],
+        "resources": ["assets/ooxml-art-borders/OfficeOpenXML-WordprocessingMLArtBorders.zip"],
+        "needs": [],
+        "environment": [],
+        "dependencies": [],
+        "optionalDependencies": []
+      }
+    }
+  ],
   "needs": [],
   "environment": [
     { "optional": true, "trait": { "id": "sand.canvas", "version": 1, "interaction": "call", "operations": ["context"] } }

@@ -2,7 +2,7 @@
 import { addWordImage } from './wordDocumentEditor.part07.js';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
-import { newWordPart } from './wordNodes.js';
+import { newWordPart } from '../../ast/wordNodes.js';
 import { posix } from 'node:path';
 import {
   OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, setOoxmlAttribute,
@@ -451,6 +451,21 @@ function decorateStory(root,context,command) {
     }
   } else if (command.paragraphFormat) {
     patchParagraphFormat(context,paragraph,command.paragraphFormat);
+  } else if (command.ruleColor!==undefined && command.rule===undefined) {
+    if (typeof command.ruleColor!=='string' || !/^#[a-f0-9]{6}$/iu.test(command.ruleColor)) throw new Error('Invalid header line color');
+    // A color-only change keeps the complete border, including spacing,
+    // width, shadow, the other edges and attributes owned by extensions.
+    let edge=paragraph;
+    for (const name of ['pPr','pBdr',command.story==='header'?'bottom':'top']) {
+      const nodes=childOoxmlElements(edge).filter(child=>isWord(child,name));
+      if (nodes.length!==1) throw new Error('Missing or ambiguous page story border: '+name);
+      edge=nodes[0];
+    }
+    const style=getOoxmlAttribute(edge,context.wordNamespace,'val');
+    if (!style || style==='none' || style==='nil') throw new Error('No page story border to recolor');
+    edge.attributes=edge.attributes.filter(attr=>attr.name.namespaceUri!==context.wordNamespace||
+      !['themeColor','themeShade','themeTint'].includes(attr.name.localName));
+    setOoxmlAttribute(edge,wordAttribute(context,'color','').name,command.ruleColor.slice(1).toUpperCase());
   } else if (['single','double','dotted','dashed','dotDash','triple','thinThickMediumGap','thickThinMediumGap',
     'wave','doubleWave','dashDotStroked','threeDEmboss','none'].includes(command.rule)) {
     const pPr=ensureWordChild(context,paragraph,'pPr',0);

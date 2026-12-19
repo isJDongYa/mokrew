@@ -2,7 +2,7 @@ import type { GoalCheck, Session } from '@mokrew/contracts/schema';
 import { goalCheckLabel, goalStateLabel } from '@mokrew/workbench/session-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { goalCheckLog } from '@mokrew/workbench/tool-ui';
-import { button, element, icon } from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 export function createGoalBar(app: Workbench, id: string | undefined, focusMessage: () => void) {

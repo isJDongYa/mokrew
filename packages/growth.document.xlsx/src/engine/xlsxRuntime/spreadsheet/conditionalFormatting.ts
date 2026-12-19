@@ -90,7 +90,7 @@ export function missingConditionalType(rule, sheet) {
     };
 }
 
-export function validateXlsxConditionalFormattingRule(rule) {
+export function validateXlsxConditionalFormattingRule(rule, retainedFormulas = undefined) {
     parseSqrefFromArray(rule.ranges);
     if (!TYPES.includes(rule.type))
         throw new TypeError(`XLSX conditional formatting type is invalid: ${rule.type}`);
@@ -118,6 +118,12 @@ export function validateXlsxConditionalFormattingRule(rule) {
         throw new RangeError('XLSX conditional formatting permits at most three formulas');
     formulas.forEach((formula, index) => validateFormula(formula, index));
     validateRuleSemantics(rule.type, rule.operator ?? undefined, rule.text ?? undefined, rule.timePeriod ?? undefined, formulas);
+    // Some imported visual rules retain helper formulas. They are not
+    // thresholds and must not be authored as executable predicates.
+    if (VISUAL_TYPES.includes(rule.type) && formulas.length &&
+        (retainedFormulas?.length !== formulas.length || formulas.some((value, i) => value !== retainedFormulas[i]))) {
+        throw new Error(`XLSX ${rule.type} conditional formatting must use its visual payload instead of formulas`);
+    }
     validateVisualPayload(rule.type, rule.visual);
 }
 function parseRule(element, context) {
@@ -148,6 +154,11 @@ function parseRule(element, context) {
     if (childOoxmlElements(element).some((child) => child.name.namespaceUri !== context.spreadsheetNamespace || !allowed.has(child.name.localName))) {
         throw new Error('XLSX conditional formatting rule contains an unsupported child');
     }
+    // CT_CfRule permits zero to three formula children before the
+    // visual payload. Preserve those children for round-trips and shifts.
+    if (visualChildren.length && formulas.length &&
+        childOoxmlElements(element)[formulas.length] !== visualChildren[0].child)
+        throw new Error('XLSX conditional formatting formulas must precede the visual payload');
     const visualRuleKind = visualChildren[0]?.kind;
     const visual = visualChildren[0]
         ? parseVisualPayload(visualChildren[0].kind, visualChildren[0].child, context.spreadsheetNamespace)
@@ -359,9 +370,6 @@ function validateRuleSemantics(type, operator, text, timePeriod, formulas) {
     }
     if (type === 'timePeriod' && timePeriod === undefined) {
         throw new Error('XLSX timePeriod conditional formatting requires a time period');
-    }
-    if (VISUAL_TYPES.includes(type) && formulas.length > 0) {
-        throw new Error(`XLSX ${type} conditional formatting must use its visual payload instead of formulas`);
     }
 }
 function parseSqref(raw) {

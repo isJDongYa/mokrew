@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import { type as operatingSystem } from 'node:os';
 import type { NetworkEnvironment } from '@mokrew/contracts/environment';
 import { extractPdfSyntax } from '../document/pdfDocumentHeader.js';
@@ -15,8 +14,6 @@ import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from './pdfSessionMutati
 import { preparePdfSigningDraft, signingByteRangePlaceholders } from './pdfSigningDraft.js';
 import { signingTrailerEntries } from './pdfSigningPolicy.js';
 import { requestPdfTimestamp } from './pdfTimestampAuthority.js';
-
-const pdfEnginePackage = createRequire(import.meta.url)('../../../../package.json') as { version: string };
 
 function timestampPlan(source: Uint8Array) {
   const model = parsePdfDocumentModel(Buffer.from(source));
@@ -61,7 +58,7 @@ export function canAppendPdfDocumentTimestamp(source: Uint8Array) {
 }
 
 export async function appendPdfDocumentTimestamp(source: Uint8Array, authority: string, request: NetworkEnvironment['request'],
-  signal?: AbortSignal): Promise<Uint8Array> {
+  version: string, signal?: AbortSignal): Promise<Uint8Array> {
   signal?.throwIfAborted();
   const plan = timestampPlan(source);
   if (!plan) throw new Error('此文档需要完整、未加密的 PDF 2.0 或已声明 PAdES 的 PDF 1.7。');
@@ -80,7 +77,7 @@ export async function appendPdfDocumentTimestamp(source: Uint8Array, authority: 
   const objects = [
     { ref: signatureRef, value: pdfDict({
       Type: pdfName('DocTimeStamp'), Filter: pdfName('Adobe.PPKLite'), SubFilter: pdfName('ETSI.RFC3161'),
-      Prop_Build: pdfDict({ App: pdfDict({ Name: pdfName('Mokrew.PDF'), REx: pdfEnginePackage.version, OS: [operatingSystem()] }) }),
+      Prop_Build: pdfDict({ App: pdfDict({ Name: pdfName('Mokrew.PDF'), REx: version, OS: [operatingSystem()] }) }),
       V: 0, ByteRange: signingByteRangePlaceholders, Contents: { kind: 'hex-bytes', data: Buffer.alloc(maxTimestampReply) },
     }) },
     { ref: fieldRef, value: pdfDict({ FT: pdfName('Sig'), T: fieldName, V: signatureRef }) },

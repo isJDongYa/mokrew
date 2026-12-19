@@ -862,7 +862,11 @@ export async function checkPptxOutputDesktop(context) {
     },tag+' publication',60000);
     assert.equal(result,'已输出 '+count,tag+' '+result);
     const paths=await evaluate('Array.from(document.querySelectorAll(".pptx-publish .pptx-assembly-results .text-button"),n=>n.title)');
-    assert.equal(paths.length,count);
+    const windows=await evaluate(`Array.from(document.querySelectorAll('dialog.pptx-publish'), dialog => ({
+      open:dialog.open, names:[...dialog.querySelectorAll('.pptx-assembly-results .text-button')].map(node=>node.title)
+    }))`);
+    assert.deepEqual(windows,[{open:true,names:paths}],tag+' '+JSON.stringify(windows));
+    assert.equal(paths.length,count,tag+' '+JSON.stringify(windows));
     for(const source of [name,photos]){
       assert.equal(hash(join(project,source)),originals[source].sha256);
       assert.equal((await status(originals[source].id)).revision,originals[source].revision);
@@ -1032,6 +1036,9 @@ export async function checkPptxOutputDesktop(context) {
   await hit('add the third deck',picker+' .path-picker-accept:not(:disabled)');
   await until(async()=>(await list()).length===2,'two of three selected');
   assert.deepEqual(await list(),[photos,extraDeck]);
+  const documents=host.runtime.tree.startById('mokrew.documents');
+  const borrowed=documents.store.read().documents.find(entry=>entry.path===join(project,extraDeck));
+  assert.ok(borrowed && documents.engines.has(borrowed.id));
   assert.deepEqual(await evaluate('Array.from('+ui(ctl('输出类型'))+'.options,o=>o.value)'),['pdf','scan','png','jpg','pictures']);
   await press('清空选择');assert.deepEqual(await list(),[]);
   await press(photos);await set(label(photos),'1');
@@ -1047,6 +1054,9 @@ export async function checkPptxOutputDesktop(context) {
   assert.notEqual(first,repeated);
   await hit('open the actual result',dialog+' .pptx-assembly-results .text-button');
   await until(()=>evaluate('Boolean('+ui('.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page')+')'),'open the exported PDF in the real workbench');
-  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'output-report.json'),JSON.stringify({originals,log},null,2)+'\n');
+  await until(async()=>!documents.engines.has(borrowed.id),'output view released temporary presentation');
+  for(const owner of Object.values(originals)) assert.ok(documents.engines.has(owner.id),'open tab lost its presentation');
+  const lifetime={file:extraDeck,released:!documents.engines.has(borrowed.id),retained:Object.keys(originals)};
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'output-report.json'),JSON.stringify({originals,log,lifetime},null,2)+'\n');
   passed('PPTX multi-presentation PDFs, protected copy, watermarks, scan quality, flat PPTX, batch images');
 }

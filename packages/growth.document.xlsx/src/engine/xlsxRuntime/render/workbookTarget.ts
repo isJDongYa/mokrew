@@ -1,7 +1,7 @@
-import { formulaProfile, measuredFunctions } from '../spreadsheet/formulaProfile.js';
+import { formulaProfile, measuredFunctions, measuredStorage, lexicalProfile } from '../spreadsheet/formulaProfile.js';
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
 import type { TargetDecision } from '@mokrew/document/native';
-import { documentTarget } from '@mokrew/document/native';
+import { documentTarget } from '@mokrew/contracts/document-review';
 import { sheetAddress, sheetSplitPanes, type SheetView, type sheetAxes } from '@mokrew/document/sheet-layout';
 
 type Profile=Readonly<DocumentTarget>;
@@ -20,7 +20,9 @@ export function workbookPolicy(target:Profile):readonly TargetDecision[] {
     {rule:'result-cache',behavior:'respect-calcMode-and-pending-calculation',basis:'document'},
     measuredFunctions(target)
       ? {rule:'functions',behavior:formulaProfile,basis:'observed',evidence:'formula-corpus/F146,F183,E056-E060,E128-E130'}
-      : {rule:'functions',behavior:'standard',basis:'standard'},
+      : measuredStorage(target)
+        ? {rule:'functions',behavior:lexicalProfile,basis:'observed',evidence:'prefix/B1:D1,B3:E4;edge/P10:Q17'}
+        : {rule:'functions',behavior:'standard',basis:'standard'},
   ];
 }
 
@@ -57,7 +59,7 @@ export class WorkbookDisplayWindow {
     const cached=this.last?.axes===axes && this.last.key===key;
     if(!cached)this.last={key,axes,area:displayArea(axes,view,bounds)};
     return {target,cacheHit:cached,position:structuredClone(this.last!.area),
-      functions:measuredFunctions(target)?formulaProfile:'standard',
+      functions:measuredFunctions(target)?formulaProfile:measuredStorage(target)?lexicalProfile:'standard',
       references:calc?.referenceMode??'A1',calculation:calc?.mode??'auto',
       pending:calc?.calculationCompleted===false,calculateOnSave:calc?.calculateOnSave!==false};
   }

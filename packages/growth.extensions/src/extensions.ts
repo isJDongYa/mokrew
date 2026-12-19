@@ -207,7 +207,8 @@ class ExtensionProcess {
 export class Extensions {
   private readonly services = new Map<string, External>();
   private readonly errors: string[] = [];
-  constructor(readonly tree: Tree, readonly tools: Pick<ToolKit, 'register'>, directory: string,
+  private withdraw?: () => void;
+  constructor(tree: Pick<Tree, 'register'>, tools: Pick<ToolKit, 'publish'>, directory: string,
     readonly files: FileEnvironment, readonly processes: ProcessEnvironment, readonly environment: Pick<Environment, 'resolveProgram' | 'track'>,
     private readonly importTrait: Wiring['import']) {
     let external: External[];
@@ -232,20 +233,21 @@ export class Extensions {
       });
       this.services.set(entry.declaration.id, entry);
     }
-    for (const entry of this.services.values()) {
-      for (const value of entry.tools) {
-        tools.register({
-          ...tool(value.name, value.description, {}, [], (params, context) => ({
-            canRetry: value.readOnly,
-            execute: async () => {
-              const response = await this.call(entry, value.operation, params, context.signal);
-              return { ok: true, text: typeof response === 'string' ? response : JSON.stringify(response ?? null), value: response };
-            },
-          }), value.readOnly),
-          parameters: value.parameters,
-        });
-      }
-    }
+    this.withdraw = tools.publish([...this.services.values()].flatMap(entry => entry.tools.map(value => ({
+      ...tool(value.name, value.description, {}, [], (params, context) => ({
+        canRetry: value.readOnly,
+        execute: async () => {
+          const response = await this.call(entry, value.operation, params, context.signal);
+          return { ok: true, text: typeof response === 'string' ? response : JSON.stringify(response ?? null), value: response };
+        },
+      }), value.readOnly),
+      parameters: value.parameters,
+    }))));
+  }
+  close() {
+    this.services.clear();
+    this.withdraw?.();
+    this.withdraw = undefined;
   }
   display() {
     return {
@@ -265,6 +267,7 @@ export class Extensions {
     return this.call(service, operation, args.input ?? {}, signal);
   }
   private call(entry: External, operation: string, input: unknown, signal: AbortSignal): Promise<unknown> {
+    if (this.services.get(entry.declaration.id) !== entry) throw new Error('扩展已退出');
     const contract = entry.declaration.provides.find(trait => trait.operations.includes(operation)) as Trait<Interface> | undefined;
     if (!contract) throw new Error('Growth 动作不可用 ' + operation);
     return this.importTrait(contract, entry.declaration.id)[operation]!(input, signal);

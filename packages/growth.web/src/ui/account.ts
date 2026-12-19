@@ -1,7 +1,7 @@
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountAvatar, AccountIssue, AccountProfile, AccountStatus } from '@mokrew/contracts/account';
 import type { Label } from '@mokrew/workbench/workbench-ui';
-import { button, element, icon } from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 

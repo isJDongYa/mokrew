@@ -128,7 +128,7 @@ const failures = {
   'duplicate-relationship-id': /Duplicate relationship Id rSurveyCore in _rels\/\.rels/u,
   'reserved-rels-path': /Invalid OPC relationship part name: invalid\/rels\.xml\.rels/u,
   crc: /ZIP checksum.*xl\/worksheets\/sheet1\.xml/u,
-  'missing-last-piece': /misplaced last piece.*xl\/worksheets\/sheet1\.xml/u,
+  'missing-last-piece': /OOXML interleaved sequence is incomplete for xl\/worksheets\/sheet1\.xml: missing last piece after index 1$/u,
   'part-size': /OOXML part size limit exceeded for xl\/worksheets\/sheet1\.xml/u,
   'deep-sheet-xml': /OOXML XML depth limit exceeded in xl\/worksheets\/sheet1\.xml/u,
 };

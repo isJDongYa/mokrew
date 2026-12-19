@@ -241,7 +241,7 @@ function reshapeTable(context,table,{action,cellId,repeatHeader}) {
     const affected = action==='insertRight'||action==='deleteLeft' ? i===r :
       action==='insertDown'||action==='deleteUp' ? i>=r : true;
     if (!nc || shape.before || shape.after || shape.cells.reduce((n,cell)=>n+wordTableCellSpan(cell),0)!==nc ||
-        affected && shape.cells.some(c=>wordTableCellSpan(c)!==1 || tableCellVerticalMerge(c)!=='none') ||
+        action!=='splitColumn' && affected && shape.cells.some(cell=>wordTableCellSpan(cell)!==1 || tableCellVerticalMerge(cell)!=='none') ||
         childOoxmlElements(row).some(n=>!['tc','trPr','tblPrEx'].some(k=>isWord(n,k)))) {
       throw new Error('请先拆开合并单元格或补齐不规则的网格。');
     }
@@ -288,11 +288,22 @@ function reshapeTable(context,table,{action,cellId,repeatHeader}) {
     if (c===0) throw new Error('请选择第二列或后续列。');
     const props=directWordChild(table,'tblPr');
     if (props && directWordChild(props,'tblpPr')) throw new Error('请先将浮动表格改为嵌入型。');
+    // A grid boundary can have a different cell index in each row.
+    // Keep complete horizontal and vertical merges together. Resolve every
+    // cut before changing the grid so a crossing span aborts the operation.
+    const cuts=matrix.map(cells=>{
+      let at=0;
+      for(const [index,cell] of cells.entries()){
+        if(at===c)return index;
+        at+=wordTableCellSpan(cell);
+      }
+      throw new Error('拆分位置穿过横向合并单元格，请选择其他列。');
+    });
     const right=columns.splice(c);
     for (const column of right) removeNode(grid,column);
     const next=wordElement(context,'tbl',[],[...(props?[orderTableProperties(context,cloneOoxmlNode(props))]:[]),wordElement(context,'tblGrid',[],right)]);
     for (const [i,row] of rows.entries()) {
-      const rest=matrix[i].splice(c);
+      const rest=matrix[i].splice(cuts[i]);
       put(row,matrix[i]);
       next.children.push(newRow(row,rest));
     }

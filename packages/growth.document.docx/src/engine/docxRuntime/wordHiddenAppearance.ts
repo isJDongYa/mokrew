@@ -1,5 +1,5 @@
 import { cloneOoxmlNode, getOoxmlAttribute, OOXML_NAMESPACE, ooxmlName } from '@mokrew/document/opc/ooxml/index';
-import type { NativeElement as Node } from './editor/native/wordNodes.js';
+import type { NativeElement as Node } from './ast/wordNodes.js';
 
 // Existing MS-ODRAWXML §2.3.1.4–8 slots. The source owns the extension
 // URI and the dormant values. Do not synthesize a second private format.

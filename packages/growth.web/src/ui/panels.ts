@@ -1,11 +1,11 @@
+import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Template, TemplateSummary, ToolResult } from '@mokrew/contracts/schema';
 import type { FileKind } from '@mokrew/contracts/file-format';
 import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { archivedSessionTreeRows, tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
-import { button, element, icon, input } from './dom.js';
-import type { Anchor } from './dom.js';
-import { createDocumentView } from './document-view.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
+import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { createEditorPanel } from './editor.js';
 import { createFilePanel, createSearchPanel } from './explorer.js';
 import { createApprovalsPanel } from './approvals-panel.js';
@@ -31,20 +31,10 @@ export interface Panel {
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;
   selectPage?: (id: string) => void;
-  runSheetAction?: (action: import('./sheet-file-menu.js').SheetTabAction) => Promise<void>;
-  presentationFiles?: () => import('./dom.js').MenuAction[];
+  runSheetAction?: (action: import('@mokrew/growth.document.xlsx/ui').SheetTabAction) => Promise<void>;
+  presentationFiles?: () => import('@mokrew/workbench/ui/elements').MenuAction[];
 }
-export const documentFormats = /\.(doc|docx|docm|dotx|dotm|xlsx|ppt|pptx|pptm|potx|potm|ppsx|ppsm|pdf)$/i;
 
-export async function invoke(app: Workbench, name: string, params: Record<string, unknown>, workspace?: string,
-  signal?: AbortSignal): Promise<ToolResult> {
-  const report = await app.api<ToolResult>('tool.invoke', { name, input: params, workspace }, signal);
-  if (!report.ok) throw new Error(report.text);
-  return report.detailResource ? app.resultDetails<ToolResult>(report.detailResource, workspace, signal) : report;
-}
-export function output<T>(report: ToolResult): T {
-  return report.value as T;
-}
 function script(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const entry = element('script');
@@ -413,7 +403,10 @@ export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel 
       host.append(body);
       return { key: '' };
     }
-    case 'document': return createDocumentView(app, tab, host);
+    case 'document':
+      if (app.documents) return app.documents.createDocumentView(app, tab, host);
+      host.append(unsupportedFile(app, tab.name));
+      return { key: tabKey(tab) };
     case 'image': return createImageView(app, tab, host, signal => app.resourceBlob(tab.resource!, signal));
     default: host.textContent = tab.name; return { key: '' };
   }

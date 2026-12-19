@@ -1512,7 +1512,7 @@ test('K030/246/252 | local PNGs bind the selected page, assets and baseline, no 
     assert.ok(renderPage(d, { page: 1, compareSaved: true }).metadata.comparison.outsidePixels > 0);
     d.undo();
     assert.equal(renderPage(d, { page: 1 }).metadata.sha256, first);
-    d.acceptSaved();
+    d.acceptSaved(d.outputReceipt());
     assert.equal(renderPage(d, selector).metadata.comparison.changedPixels, 0);
     const resource = shape(pictures, '5').resourceId;
     const image = renderPage(pictures, { slideId: '256', height: 360 });
@@ -1638,7 +1638,7 @@ test('K008/018/267–272 | ordered AST comparison, anchored detection and guarde
     assert.throws(apply, /stale/u);
     d.undo();
     assert.equal(text(d), detail.after);
-    d.acceptSaved();
+    d.acceptSaved(d.outputReceipt());
     assert.equal(compare(d).pptx.differences.total, 0);
     d.undo();
     assert.equal(compare(d).pptx.counts.text, 1);
@@ -1657,7 +1657,7 @@ test('K270/271 | image geometry, notes, chart workbook and timing differences ar
     notes.apply({ kind: 'presentation.setNotesText', slideId: '256', paragraphs: [{ runs: [{ text: 'Check delivery time' }] }] });
     assert.equal(compare(notes).pptx.differences.items.find(x => x.kind === 'notes').after, 'Check delivery time');
     deck.apply({ kind: 'presentation.addAnimation', slideId: '256', shapeId: '2', preset: 'fly-in', trigger: 'onClick' });
-    deck.acceptSaved();
+    deck.acceptSaved(deck.outputReceipt());
     const effect = deck.ast().presentation.slides[0].animations[0];
     deck.apply({ kind: 'presentation.updateAnimation', slideId: '256', animationId: effect.id, delayMs: 200, durationMs: 750 });
     assert.ok(compare(deck).pptx.differences.items.some(row => row.kind === 'timing' && row.path && row.after?.attributes?.dur === '750'));
@@ -2239,7 +2239,7 @@ test('K018/252/273 | stale group paths fail, expected page pixels do not excuse 
     assert.ok(both.issues.items[0].outsidePixels > 0);
     assert.throws(() => report({ expectedChanges: [...expectedChanges, ...expectedChanges] }));
     const pin = { baselineSnapshot: both.baselineSnapshot, snapshot: read(d, {}).snapshot };
-    d.acceptSaved();
+    d.acceptSaved(d.outputReceipt());
     assert.throws(() => report(pin), /快照/u);
     assert.deepEqual(report().visualChanges, []);
   });
@@ -3237,8 +3237,8 @@ async function exitDuringSave(startup, area, point) {
   writeFileSync(join(area, 'evidence.json'), JSON.stringify({ id, key }));
   const docs = engine.tree.startById('mokrew.documents'), files = docs.files;
   docs.files = { ...files, atomicWrite(target, bytes, mode, before) {
-    files.atomicWrite(target, bytes, mode, () => {
-      before?.();
+    files.atomicWrite(target, bytes, mode, (...args) => {
+      before?.(...args);
       if (point === 'staged') process.exit(71);
     });
     process.exit(72);
@@ -3316,8 +3316,8 @@ test('K215/216 | disk full after partial staging, failed rename, lost publicatio
             };
             syncBuiltinESMExports();
           }
-          io.atomicWrite(file, payload, mode, () => {
-            verify();
+          io.atomicWrite(file, payload, mode, (...args) => {
+            verify(...args);
             if (stage === 'pre-rename') fail();
           });
           if (stage === 'after') fail();
@@ -7204,10 +7204,10 @@ if (process.env.MOKREW_PPTX_EXTERNAL_EDIT) test('AB-06 | External S1 wins before
       if (stage === 'before-save') competingWrite();
       else files.files = { ...io, atomicWrite(target, payload, mode, check) {
         if (target !== path) return io.atomicWrite(target, payload, mode, check);
-        io.atomicWrite(target, payload, mode, () => {
+        io.atomicWrite(target, payload, mode, (...args) => {
           assert.equal(typeof check, 'function');
           competingWrite();
-          check();
+          check(...args);
         });
       } };
       try { await assert.rejects(() => call('save'), { code:'pptx-save-conflict' }); }

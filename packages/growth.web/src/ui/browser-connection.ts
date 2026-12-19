@@ -1,4 +1,4 @@
-import { button, element, field, input } from './dom.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 

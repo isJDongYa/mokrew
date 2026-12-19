@@ -109,7 +109,7 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
   assert.notEqual(await evaluate('getComputedStyle(' + ui(cell('L4')) + ').backgroundColor'), 'rgb(33, 71, 92)');
   await hit('formulas controls', tab('公式'));
   assert.equal(await evaluate(ui(ribbon('计算方式')) + '.value'), 'manual');
-  await mutate(() => hit('recalculate workbook through normal entry point', ribbon('重新计算')), 'native recalculation writes the new formula cache');
+  await mutate(() => hit('recalculate workbook through normal entry point', ribbon('计算工作簿')), 'native recalculation writes the new formula cache');
   await select('I4');
   await gridValue('Calibration Log','I4','254');
   await select('J4');

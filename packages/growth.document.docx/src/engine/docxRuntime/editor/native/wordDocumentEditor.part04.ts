@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part04.mjs
-import { newWordPart } from './wordNodes.js';
+import { newWordPart } from '../../ast/wordNodes.js';
 import { collectWordMoveRanges as collectMoveRanges, completeWordMovePairs } from '../../wordMoveRanges.js';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import * as path from 'node:path';

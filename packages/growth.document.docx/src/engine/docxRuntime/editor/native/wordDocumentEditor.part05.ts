@@ -1,7 +1,8 @@
 // @ts-nocheck
+import { extendedSymbol } from '../../wordExtendedSymbol.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part05.mjs
 import { wordPicture } from './wordDrawingFrame.js';
-import { newWordPart, wordNodes } from './wordNodes.js';
+import { newWordPart, wordNodes } from '../../ast/wordNodes.js';
 import { patchWordParagraphBorders, patchWordParagraphDirection } from './paragraphSurface.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
@@ -185,6 +186,8 @@ function wordVisibleTextValue(node) {
     if (wordDynamicBlockKindFromElementName(node.name.localName)
         && wordNamespaces.has(node.name.namespaceUri))
         return '\uFFFC';
+    const extended=extendedSymbol(node);
+    if (extended) return extended.character;
     if (isWord(node, 'sym'))
         return wordSymbolCharacter(getOoxmlAttribute(node, node.name.namespaceUri, 'char'));
     if (isWord(node, 'commentReference'))
@@ -992,6 +995,10 @@ function createEditableRunNode(context, edit) {
         return run;
     const href = validatedWordHyperlink(edit.href);
     const tip = typeof edit.linkTip === 'string' && edit.linkTip ? [wordAttribute(context, 'tooltip', edit.linkTip)] : [];
+    if (edit.linkHistory !== undefined) {
+        if (typeof edit.linkHistory !== 'boolean') throw new TypeError('Expected a boolean link history flag');
+        tip.push(wordAttribute(context,'history',edit.linkHistory ? '1' : '0'));
+    }
     if (href.startsWith('#')) {
         return wordElement(context, 'hyperlink', [
             wordAttribute(context, 'anchor', href.slice(1)), ...tip,

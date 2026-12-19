@@ -3,8 +3,8 @@ import { operationsFor } from '@mokrew/contracts/operations';
 import { workspace, toolResources, context, promptEditor, skillEditor } from '@mokrew/contracts/domain';
 import { file } from '@mokrew/contracts/environment-traits';
 import type { Wiring } from '@mokrew/growth';
-import type { GrowthContext } from '@mokrew/growth/module';
-export function start(wiring: Wiring, { store }: GrowthContext) {
+import type { StorageContext } from '@mokrew/growth/module';
+export function start(wiring: Wiring, { store }: StorageContext) {
   const editSkill = wiring.use(skillEditor).editorRoot;
   const editPrompt = wiring.use(promptEditor).editorRoot;
   const owner = new ToolKit(store, wiring.use(workspace), wiring.use(toolResources), wiring.use(file),

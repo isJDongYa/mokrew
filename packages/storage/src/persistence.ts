@@ -16,7 +16,6 @@ type Databases = Map<string, Rows>;
 const global = '';
 const workspaceIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
 const localFields = ['sessions', 'receipts', 'effects', 'drafts', 'approvals', 'documents', 'workbench'] as const;
-type LocalField = typeof localFields[number];
 const rowKey = (row: Pick<Row, 'collection' | 'id'>) => row.collection + '\0' + row.id;
 
 type ContentRef = { contentId: string };

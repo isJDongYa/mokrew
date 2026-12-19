@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/mce.mjs
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from './namespaces.js';
-import { cloneOoxmlNode, getOoxmlAttribute, } from './xmlAst.js';
+import { cloneOoxmlNode, getOoxmlAttribute, isXmlNcName } from './xmlAst.js';
 const emptyContext = {
     namespaces: new Map(),
     ignorable: new Set(),
@@ -15,7 +15,9 @@ export function processMarkupCompatibility(source, supportedNamespaces, options 
         ...(source.declaration ? { declaration: { ...source.declaration } } : {}),
         children: [],
     };
-    output.children = processNodes(source.children, emptyContext, supportedNamespaces, options);
+    const initial = options.validateDirectives
+        ? { ...emptyContext, namespaces: new Map([['xml', OOXML_NAMESPACE.xml]]) } : emptyContext;
+    output.children = processNodes(source.children, initial, supportedNamespaces, options);
     return output;
 }
 function processNodes(nodes, inherited, supportedNamespaces, options) {
@@ -36,10 +38,12 @@ function processNodes(nodes, inherited, supportedNamespaces, options) {
             output.push(copy);
             continue;
         }
-        const context = contextFor(node, inherited);
+        if (options.validateDirectives && (isMce(node, 'Choice') || isMce(node, 'Fallback')))
+            throw new Error('MCE ' + node.name.localName + ' must be a child of AlternateContent');
+        const context = contextFor(node, inherited, options.validateDirectives);
         options.onScope?.(node, context.namespaces);
         if (isMce(node, 'AlternateContent')) {
-            assertMustUnderstand(node, context, supportedNamespaces);
+            assertMustUnderstand(node, context, supportedNamespaces, options.validateDirectives);
             output.push(...selectAlternateContent(node, context, supportedNamespaces, options));
             continue;
         }
@@ -49,7 +53,7 @@ function processNodes(nodes, inherited, supportedNamespaces, options) {
         // An unwrapped node still participates, even though only its children survive.
         const unwrap = unsupportedIgnorable && matchesQualifiedName(context.processContent, node);
         if (!unsupportedIgnorable || unwrap || supportedNamespaces !== SUPPORTED_XLSX_NAMESPACES)
-            assertMustUnderstand(node, context, supportedNamespaces);
+            assertMustUnderstand(node, context, supportedNamespaces, options.validateDirectives);
         if (unsupportedIgnorable) {
             if (!options.ignorePreservation && matchesQualifiedName(context.preserveElements, node)) {
                 options.onPreserve?.(node);
@@ -89,16 +93,29 @@ function compatibleElement(node, context, supportedNamespaces, options) {
     return projected;
 }
 function selectAlternateContent(alternateContent, context, supportedNamespaces, options) {
-    const elements = alternateContent.children.filter((node) => node.kind === 'element');
+    const strict = options.validateDirectives;
+    const elements = alternateContent.children.filter(node => {
+        if (node.kind !== 'element') return false;
+        if (!strict || node.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility) return true;
+        // ECMA-376-3 §7.5 permits ignorable extension elements before,
+        // between and after branches. They do not affect the choice index.
+        return !contextFor(node, context, strict).ignorable.has(node.name.namespaceUri);
+    });
     const choices = elements.filter(element => isMce(element, 'Choice'));
     const fallback = elements.find(element => isMce(element, 'Fallback'));
-    if (options.validateOrder && (!choices.length || elements.length !== choices.length + Number(Boolean(fallback))
+    if ((options.validateOrder || strict) && (!choices.length || elements.length !== choices.length + Number(Boolean(fallback))
         || fallback && fallback !== elements.at(-1))) throw new Error('MCE AlternateContent must have Choice elements followed by at most one Fallback');
     const branches = choices.map((element) => {
-        const branch = contextFor(element, context);
-        const required = whitespaceList(getOoxmlAttribute(element, undefined, 'Requires'));
+        const branch = contextFor(element, context, strict);
+        // An ignorable extension attribute can share this local name.
+        // Preserve legacy fallback for older callers on malformed inputs.
+        const value = getOoxmlAttribute(element, '', 'Requires')
+            ?? (strict ? undefined : getOoxmlAttribute(element, undefined, 'Requires'));
+        const required = whitespaceList(value, strict);
         const requires = required.map(prefix => ({ prefix, namespace: branch.namespaces.get(prefix) }));
-        if (options.validateOrder && (!requires.length || requires.some(value => !value.namespace))) {
+        if (strict && requires.some(r => r.namespace === OOXML_NAMESPACE.markupCompatibility))
+            throw new Error('MCE Choice Requires must not name the markup compatibility namespace');
+        if ((options.validateOrder || strict) && (!requires.length || requires.some(value => !value.namespace))) {
             throw new Error('MCE Choice Requires must name declared namespace prefixes');
         }
         return { element, context: branch, requires, supported: requires.length > 0 && requires.every(({ namespace }) => supportedNamespaces.has(namespace))
@@ -107,12 +124,14 @@ function selectAlternateContent(alternateContent, context, supportedNamespaces, 
     const chosen = branches.findIndex(branch => branch.supported);
     options.onAlternate?.({ choices: branches.map(({ requires, supported }) => ({ requires, supported })),
         selected: chosen >= 0 ? chosen : fallback ? 'fallback' : null }, alternateContent);
-    const selected = chosen >= 0 ? branches[chosen] : fallback && { element: fallback, context: contextFor(fallback, context) };
+    const fallbackBranch = fallback && (strict || chosen < 0)
+        ? { element: fallback, context: contextFor(fallback, context, strict) } : undefined;
+    const selected = chosen >= 0 ? branches[chosen] : fallbackBranch;
     if (!selected) return [];
-    assertMustUnderstand(selected.element, selected.context, supportedNamespaces);
+    assertMustUnderstand(selected.element, selected.context, supportedNamespaces, strict);
     return processNodes(selected.element.children, selected.context, supportedNamespaces, options);
 }
-function contextFor(element, inherited) {
+function contextFor(element, inherited, strict = false) {
     const namespaces = new Map(inherited.namespaces);
     for (const attribute of element.attributes) {
         if (attribute.name.namespaceUri !== OOXML_NAMESPACE.xmlns)
@@ -121,23 +140,39 @@ function contextFor(element, inherited) {
         namespaces.set(prefix, attribute.value);
     }
     const ignorable = new Set(inherited.ignorable);
-    for (const prefix of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'Ignorable'))) {
+    for (const prefix of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'Ignorable'), strict)) {
         const namespace = namespaces.get(prefix);
         if (!namespace)
             throw new Error(`MCE Ignorable prefix is not declared: ${prefix}`);
+        if (strict && namespace === OOXML_NAMESPACE.markupCompatibility)
+            throw new Error('MCE Ignorable must not name the markup compatibility namespace');
         ignorable.add(namespace);
     }
     const processContent = new Set(inherited.processContent);
-    for (const name of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'ProcessContent'))) {
-        processContent.add(expandedName(name, namespaces, 'ProcessContent'));
+    for (const name of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'ProcessContent'), strict)) {
+        const pair = expandedName(name, namespaces, 'ProcessContent');
+        if (strict) {
+            const [uri, local] = pair.split('\u0000');
+            if (local !== '*' && !isXmlNcName(local)) throw new Error('MCE ProcessContent invalid local name: ' + name);
+            if (!ignorable.has(uri)) throw new Error('MCE ProcessContent requires an ignorable namespace: ' + name);
+        }
+        processContent.add(pair);
     }
     const preserveElements = new Set(inherited.preserveElements);
-    for (const name of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'PreserveElements'))) {
+    for (const name of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'PreserveElements'), strict)) {
         preserveElements.add(expandedName(name, namespaces, 'PreserveElements'));
     }
     const preserveAttributes = new Set(inherited.preserveAttributes);
-    for (const name of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'PreserveAttributes'))) {
+    for (const name of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'PreserveAttributes'), strict)) {
         preserveAttributes.add(expandedName(name, namespaces, 'PreserveAttributes'));
+    }
+    if (strict && (isMce(element, 'AlternateContent') || isMce(element, 'Choice') || isMce(element, 'Fallback'))) {
+        for (const { name } of element.attributes) {
+            if (name.namespaceUri === OOXML_NAMESPACE.xmlns || name.namespaceUri === OOXML_NAMESPACE.markupCompatibility
+                || ignorable.has(name.namespaceUri)) continue;
+            if (!name.namespaceUri && name.localName === 'Requires' && isMce(element, 'Choice')) continue;
+            throw new Error('MCE ' + element.name.localName + ' invalid attribute: ' + name.qualifiedName);
+        }
     }
     return { namespaces, ignorable, processContent, preserveElements, preserveAttributes };
 }
@@ -165,11 +200,13 @@ function expandedName(value, namespaces, attribute) {
     }
     return `${namespace}\u0000${localName}`;
 }
-function assertMustUnderstand(element, context, supportedNamespaces) {
-    for (const prefix of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'MustUnderstand'))) {
+function assertMustUnderstand(element, context, supportedNamespaces, strict) {
+    for (const prefix of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'MustUnderstand'), strict)) {
         const namespace = context.namespaces.get(prefix);
         if (!namespace)
             throw new Error(`MCE MustUnderstand prefix is not declared: ${prefix}`);
+        if (strict && namespace === OOXML_NAMESPACE.markupCompatibility)
+            throw new Error('MCE MustUnderstand must not name the markup compatibility namespace');
         if (!supportedNamespaces.has(namespace)) {
             throw new Error(`MCE MustUnderstand namespace is unavailable: ${namespace}`);
         }
@@ -179,6 +216,6 @@ function isMce(element, localName) {
     return element.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility
         && element.name.localName === localName;
 }
-function whitespaceList(value) {
-    return value?.trim().split(/\s+/u).filter(Boolean) ?? [];
+function whitespaceList(value, strict) {
+    return value?.split(strict ? /[ \t\r\n]+/u : /\s+/u).filter(Boolean) ?? [];
 }

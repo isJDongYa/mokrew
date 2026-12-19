@@ -127,7 +127,7 @@ export async function checkXlsxFormulaGroups({openOffice,reopenSavedOffice,saveD
   await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "B25"'), 'select the literal array sample cell');
   await pressEnter('.worksheet-formula-editing > .worksheet-formula-input', '=' + mixed);
   await until(async () => (await audit('B25')).formula === mixed, 'commit the literal array source to the native AST');
-  const recalculate = ribbon + ' button[aria-label="重新计算"]:not(:disabled)';
+  const recalculate = ribbon + ' button[aria-label="计算工作簿"]:not(:disabled)';
   await until(() => evaluate('Boolean(' + ui(recalculate) + ')'), 'the workbook recalculation button is ready');
   const trace = async () => (await host.runtime.dispatch('document.preview', {
     id: await activeDocument(),view:'xlsx-agent-ast',selector:{scope:'calculation',sheetId:auditId,cell:'B25'},

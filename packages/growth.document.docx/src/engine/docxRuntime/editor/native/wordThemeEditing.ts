@@ -1,5 +1,5 @@
 import { editThemeDrawingOptions } from '../../wordDrawingOptions.js';
-import { wordNodes } from './wordNodes.js';
+import { wordNodes } from '../../ast/wordNodes.js';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
   setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';

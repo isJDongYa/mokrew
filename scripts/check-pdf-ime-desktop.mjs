@@ -22,7 +22,7 @@ function worktreeIdentity(){
   const root=process.env.MOKREW_DOCUMENT_TREE??'dist/tree';
   const tree=sha256(readFileSync(join(root,'tree-lock.json')));
   assert.equal(tree,readFileSync(join(root,'tree-lock.sha256'),'utf8').trim());
-  const module=sha256(readFileSync(join(root,'node_modules/@mokrew/growth.web/dist/ui/pdf-embedded-font.js')));
+  const module=sha256(readFileSync(join(root,'node_modules/@mokrew/growth.document.pdf/dist/ui/pdf-embedded-font.js')));
   return {tree,module};
 }
 
@@ -561,7 +561,7 @@ export async function checkPdfImeCancellationReplay(context) {
     assert.equal(readFileSync(join(path,'../build.sha256'),'utf8').trim(),witness.tree);
   }else{
     assert.ok(originals && candidate);
-    const modules='Contents/Resources/app/node_modules/@mokrew/growth.web/dist/ui/pdf-embedded-font.js';
+    const modules='Contents/Resources/app/node_modules/@mokrew/growth.document.pdf/dist/ui/pdf-embedded-font.js';
     assert.equal(sha256(readFileSync(join(originals,'Contents/_CodeSignature/CodeResources'))),witness.bundleCodeResourcesSha256);
     assert.deepEqual(readFileSync(join(originals,modules)),readFileSync(join(candidate,modules)));
   }

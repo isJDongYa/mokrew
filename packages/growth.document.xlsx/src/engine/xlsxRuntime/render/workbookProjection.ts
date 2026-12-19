@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { authorizedPreviewCell,formulaRestricted } from '../ast/protectionView.js';
 import { cellOffset } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookProjection.mjs
 import { assertXlsxWorkbookAst, freezeXlsxTree } from '../ast/workbookAst.js';
@@ -32,7 +33,7 @@ export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defau
         showDataTypeIcons,
         merges,
         rows: projectPreviewRows(projectXlsxConditionalRows(ast, worksheet,
-          projectXlsxNumberFormatRows(ast, worksheet, previewSheet.rows)), showDataTypeIcons, mergeByStart),
+          projectXlsxNumberFormatRows(ast, worksheet, previewSheet.rows)), showDataTypeIcons, mergeByStart,worksheet),
         conditionalFormattingRules: worksheet.conditionalFormattingRules,
         properties: worksheet.properties,
         autoFilter: worksheet.autoFilter,
@@ -103,7 +104,7 @@ export function readXlsxWorkbookAstPage(ast, request) {
       row: item.row,
       column: item.column,
       value: cellValue(item, ast.sharedStrings),
-      ...(item.formula ? { formula: item.formula.text ?? '' } : {}),
+      ...(item.formula && !formulaRestricted(worksheet,item.reference) ? { formula: item.formula.text ?? '' } : {}),
       ...(item.styleIndex !== undefined ? { styleIndex: item.styleIndex } : {}),
     }));
     byRow.set(item.row, cells);
@@ -131,7 +132,7 @@ function projectWorksheetRowLayout(row, format) {
   };
 }
 
-function projectPreviewRows(rows, showDataTypeIcons, mergeByStart) {
+function projectPreviewRows(rows, showDataTypeIcons, mergeByStart,worksheet) {
   return rows.map(row => ({
     ...row,
     cells: row.cells.map(cell => {
@@ -144,7 +145,7 @@ function projectPreviewRows(rows, showDataTypeIcons, mergeByStart) {
       if (cell.dataType?.icon) {
         base.dataType = { ...cell.dataType, icon: { ...cell.dataType.icon, visible: showDataTypeIcons } };
       }
-      return base;
+      return authorizedPreviewCell(worksheet,base);
     }),
   }));
 }

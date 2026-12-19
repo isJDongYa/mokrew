@@ -4,6 +4,16 @@ import type { Readable } from 'node:stream';
 import { trait } from '@mokrew/trait';
 import type { EntryName } from './entries.js';
 
+export interface BrowserModule {
+  script(file: string): Uint8Array | undefined;
+}
+export const browserModule = trait<BrowserModule>('mokrew.web.module', 'call', 'script');
+
+export interface ImageCollection {
+  image(name: string): Uint8Array | undefined;
+}
+export const imageCollection = trait<ImageCollection>('mokrew.web.images', 'call', 'image');
+
 export interface ServerOptions {
   host?: string;
   port?: number;

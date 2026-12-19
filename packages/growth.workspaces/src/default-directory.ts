@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { isAbsolute, join, posix, win32 } from 'node:path';
+import { isAbsolute, posix, win32 } from 'node:path';
 import { userLocations } from './user-locations.js';
 
 export function defaultWorkspaceDirectory(platform: NodeJS.Platform, home: string,

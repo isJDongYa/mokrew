@@ -1,0 +1,147 @@
+import { button, element, field, type MenuAction } from '@mokrew/workbench/ui/elements';
+import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+export type WordQuickAction = {
+  id:string; control:HTMLButtonElement; label?:string; standard?:boolean; unavailable?:boolean;
+};
+type Preferences = {order:string[]; names:boolean; center:boolean; auto:boolean};
+
+export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTMLElement,
+  buttons:WordQuickAction[], folded:()=>boolean, fold:(value:boolean)=>void,
+  fit:()=>void, hold?:()=>()=>void) {
+  const l=(zh:string,en:string)=>app.language==='en'?en:zh;
+  const storage=app.storage(':word-quick-toolbar');
+  const usable=buttons.filter(b=>!b.unavailable);
+  const defaults=usable.filter(b=>b.standard).map(b=>b.id);
+  const known=(id:string)=>usable.some(b=>b.id===id);
+  const name=(b:WordQuickAction)=>b.label??b.control.getAttribute('aria-label')!;
+  const fresh=():Preferences=>({order:[...defaults],names:false,center:true,auto:true});
+  let state=fresh();
+  const lastPositions=new Map<string,number>();
+  function read() {
+    state=fresh();
+    lastPositions.clear();
+    try {
+      const data:Partial<Preferences>=JSON.parse(localStorage.getItem(storage)??'{}');
+      if(Array.isArray(data.order))state.order=[...new Set(data.order.filter(known))];
+      for(const key of ['names','center','auto'] as const)
+        if(typeof data[key]==='boolean')state[key]=data[key];
+    } catch { /* Keep the default toolbar when the saved preference is invalid. */ }
+  }
+  function apply(save=true) {
+    if(save)localStorage.setItem(storage,JSON.stringify(state));
+    ribbon.toggleAttribute('data-word-group-names',state.names);
+    ribbon.toggleAttribute('data-word-start',!state.center);
+    for(const b of buttons) {
+      b.control.hidden=!state.order.includes(b.id);
+      b.control.dataset.wordQuick=b.id;
+    }
+    for(const id of state.order)firstPin.before(usable.find(b=>b.id===id)!.control);
+    fit();
+  }
+  function reset() {
+    state=fresh();
+    lastPositions.clear();
+    apply();
+  }
+  function toggle(id:string) {
+    const old=state.order.indexOf(id);
+    if (old>=0) {
+      lastPositions.set(id,old);
+      state.order.splice(old,1);
+    } else {
+      const later=usable.slice(usable.findIndex(b=>b.id===id)+1);
+      const next=state.order.findIndex(value=>later.some(b=>b.id===value));
+      const position=lastPositions.get(id)??(next<0?state.order.length:next);
+      state.order.splice(position,0,id);
+    }
+    apply();
+  }
+  function edit(anchor:HTMLButtonElement) {
+    const restore=hold?.();
+    const order=[...state.order];
+    const title=l('自定义快捷工具栏','Customize Quick Access Toolbar');
+    const dialog=element('dialog','word-quick-editor');
+    dialog.setAttribute('aria-label',title);
+    const source=element('select'), chosen=element('select');
+    const sourceLabel=l('可选命令','Available commands'), chosenLabel=l('当前按钮','Current buttons');
+    for(const [list,label] of [[source,sourceLabel],[chosen,chosenLabel]] as const){
+      list.size=10;
+      list.setAttribute('aria-label',label);
+    }
+    const add=button(l('添加','Add'),()=>{
+      if(source.value) {order.push(source.value);refresh(order.length-1)}
+    });
+    const remove=button(l('移除','Remove'),()=>{
+      const i=chosen.selectedIndex;
+      if(i>=0){order.splice(i,1);refresh(i)}
+    });
+    function move(by:number){
+      const at=chosen.selectedIndex;
+      if(at<0||!order[at+by])return;
+      const item=order.splice(at,1)[0]!;
+      order.splice(at+by,0,item);
+      refresh(at+by);
+    }
+    const up=button(l('上移','Move up'),()=>move(-1));
+    const down=button(l('下移','Move down'),()=>move(1));
+    function enable(){
+      add.disabled=!source.value;
+      remove.disabled=!chosen.value;
+      up.disabled=chosen.selectedIndex<=0;
+      down.disabled=!chosen.value||chosen.selectedIndex===order.length-1;
+    }
+    function refresh(index=0) {
+      const option=(b:WordQuickAction)=>new Option(name(b),b.id);
+      source.replaceChildren(...usable.filter(b=>!order.includes(b.id)).map(option));
+      chosen.replaceChildren(...order.map(id=>option(usable.find(b=>b.id===id)!)));
+      source.selectedIndex=0;
+      chosen.selectedIndex=Math.min(index,order.length-1);
+      enable();
+    }
+    const body=element('div','word-quick-lists'), tools=element('div','word-quick-moves');
+    tools.append(add,remove,up,down);
+    body.append(field(sourceLabel,source),tools,field(chosenLabel,chosen));
+    const end=element('div','word-quick-end');
+    end.append(button(l('取消','Cancel'),()=>dialog.close()),button(l('确定','OK'),()=>{
+      state.order=order;lastPositions.clear();apply();dialog.close();
+    },undefined,'primary'));
+    dialog.append(element('h2','',title),body,end);
+    source.addEventListener('change',enable);
+    chosen.addEventListener('change',enable);
+    source.addEventListener('dblclick',()=>add.click());
+    chosen.addEventListener('dblclick',()=>remove.click());
+    dialog.addEventListener('close',()=>{
+      dialog.remove();
+      if(anchor.isConnected) {anchor.focus({preventScroll:true});restore?.()}
+    },{once:true});
+    refresh();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  function menu(anchor:HTMLButtonElement,pins:MenuAction[],resetPins:()=>void) {
+    const restore=hold?.();
+    const flags:MenuAction[]=([
+      ['names',l('显示功能区分组名','Show group names')],
+      ['center',l('功能区按钮居中','Center ribbon buttons')],
+      ['auto',l('功能区自动折叠','Auto-collapse ribbon')],
+    ] as const).map(([key,label])=>({label,checkbox:true,checked:state[key],run:()=>{
+      state[key]=!state[key];apply();
+    }}));
+    const commands:MenuAction[]=usable.filter(b=>b.id!=='save-as').map(b=>({
+      label:name(b),checkbox:true,checked:state.order.includes(b.id),run:()=>toggle(b.id),
+    }));
+    commands.push({label:l('其他命令…','More commands…'),separated:true,run:()=>edit(anchor)});
+    const entries:MenuAction[]=[
+      {label:l('显示功能区','Show ribbon'),checkbox:true,checked:!folded(),run:()=>fold(!folded())},...flags,
+      {label:l('自定义命令','Customize commands'),separated:true,children:commands,run:()=>{}},
+      {label:l('固定常用命令','Pin common commands'),children:pins.map(b=>({...b,checkbox:true})),disabled:!pins.length,run:()=>{}},
+      {label:l('恢复默认快捷工具栏','Reset Quick Access Toolbar'),separated:true,run:()=>{resetPins();reset()}},
+    ];
+    anchor.setAttribute('aria-expanded','true');
+    app.popups.menu(anchor,entries,{caption:l('功能区','Ribbon'),onClose:()=>{
+      anchor.setAttribute('aria-expanded','false');restore?.();
+    }});
+  }
+  return {menu,load:()=>{read();apply(false)},auto:()=>state.auto};
+}

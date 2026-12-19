@@ -6,17 +6,28 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "panelStyles": "panels.css", "developmentExports": ["./document-commands"], "browserStyles": ["controls.css"], "browserBundles": ["slide-chinese-engine", "slide-qr-engine"], "document": { "format": "pptx", "selector": "pptx" } },
   "exports": {
+    "./ui": { "types": "./src/ui/index.ts" },
+    "./document-commands": {
+      "types": "./src/document-commands.ts",
+      "default": "./dist/document-commands.js"
+    },
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     }
   },
   "dependencies": {
+    "@mokrew/workbench": "0.5.0",
     "@mokrew/contracts": "0.5.0",
     "@mokrew/document": "0.5.0",
     "@napi-rs/canvas": "1.2.1",
     "mtx-decompressor": "1.9.0"
+  },
+  "devDependencies": {
+    "opencc-js": "1.4.2",
+    "qrcode": "1.5.4"
   },
   "files": [
     "dist",

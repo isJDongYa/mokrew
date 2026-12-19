@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {unzipSync,strFromU8,zipSync} from 'fflate';
+import {unzipSync,strFromU8,strToU8,zipSync} from 'fflate';
 
 const runtime=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
 const load=name=>import(pathToFileURL(resolve(runtime,name+'.js')).href);
@@ -233,6 +233,61 @@ for data in json.load(sys.stdin):
   }
 }
 for(const conformance of ['strict','transitional']){
+  for(const space of ['preserve','default',undefined])test('S-00 '+conformance+' consolidation xml:space '+(space??'absent')+' through source edits and Agent reads',()=>{
+    const base=blank(file,{preview:false});
+    try{
+      base.apply(twoSheets);
+      base.apply({kind:'document.setConformance',conformance});
+      base.apply(byPosition);
+      const path='xl/worksheets/sheet1.xml',parts=unzipSync(base.serialize());
+      if(space){
+        const xml=strFromU8(parts[path]);
+        const text=xml.replace(/<(?:\w+:)?dataConsolidate\b/u,tag=>tag+' xml:space="'+space+'"');
+        assert.notEqual(text,xml);
+        parts[path]=strToU8(text);
+      }
+      const verify=(doc,xml)=>{
+        const record=model(doc).dataConsolidate;
+        const projected=agent(doc,{scope:'sheet',offset:1,limit:1}).dataConsolidate;
+        assert.equal(record.xmlSpace,space);assert.equal(projected.xmlSpace,space);
+        assert.equal(Object.hasOwn(record,'xmlSpace'),space!==undefined);
+        assert.equal(Object.hasOwn(projected,'xmlSpace'),space!==undefined);
+        assert.deepEqual(projected.items,[record.refs[1]]);
+        assert.equal(record.refs.length,2);
+        if(xml){
+          const tag=xml.match(/<(?:\w+:)?dataConsolidate\b[^>]*>/u)[0];
+          assert.equal(tag.match(/xml:space="([^"]+)"/u)?.[1],space);
+        }
+      };
+      const copy=open(file,zipSync(parts),{preview:false});
+      try{
+        verify(copy);
+        copy.apply({...byLabel,allowOverwrite:true});
+        assert.equal(model(copy).dataConsolidate.topLabels,true);
+        verify(copy);
+        assert.ok(copy.undo());assert.equal(model(copy).dataConsolidate.topLabels,false);verify(copy);
+        assert.ok(copy.redo());assert.equal(model(copy).dataConsolidate.topLabels,true);
+        inspect(copy,false,verify);
+      }finally{copy.close()}
+    }finally{base.close()}
+  });
+  test('S-00 '+conformance+' invalid consolidation xml:space is reported and retained',()=>{
+    const base=blank(file,{preview:false});
+    try{
+      base.apply(twoSheets);
+      base.apply({kind:'document.setConformance',conformance});
+      base.apply(byPosition);
+      const path='xl/worksheets/sheet1.xml',parts=unzipSync(base.serialize());
+      const xml=strFromU8(parts[path]);
+      parts[path]=strToU8(xml.replace(/<(?:\w+:)?dataConsolidate\b/u,tag=>tag+' xml:space="trim"'));
+      const source=Buffer.from(zipSync(parts)),doc=open(file,source,{preview:false});
+      try{
+        const issues=doc.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'diagnostics'}}).xlsx.items;
+        assert.ok(issues.some(e=>e.partPath===path&&e.message.includes('dataConsolidate xml:space')),JSON.stringify(issues));
+        assert.deepEqual(Buffer.from(doc.serialize()),source);
+      }finally{doc.close()}
+    }finally{base.close()}
+  });
   test('C-086 position, reordered labels, duplicates, sparse intersections, overwrite and save in '+conformance,()=>{
     const s=blank(file,{preview:false});
     try{

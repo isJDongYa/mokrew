@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createXlsxDocumentSession as open,createEmptyXlsxDocumentSession as blank} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {planAdvancedSplit} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-advanced-split.js';
-import {sheetFormulaTools} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-formula-tools.js';
-import {planFormulaTool,lookupHeaders} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-formula-plan.js';
+import {planAdvancedSplit} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-advanced-split.js';
+import {sheetFormulaTools} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-formula-tools.js';
+import {planFormulaTool,lookupHeaders} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-formula-plan.js';
 const t=zh=>zh,name='local-tools.xlsx',sheet='workbook:sheet:1',options={preview:false};
 const set=(startCell,values)=>({kind:'sheet.setRange',sheet,startCell,values});
 const read=s=>r=>s.readWorkbookView(r);

@@ -72,6 +72,40 @@ export function xlsxPainterTargets(rows:readonly Row[],request:DocumentFields):{
   return {ranges:result.map(({column,start,end})=>sheetColumn(column)+start+(start===end?'':':'+sheetColumn(column)+end))};
 }
 
+/** Distinct existing text for the cell menu. This is independent of a validation rule. */
+export function xlsxColumnEntries(rows:readonly Row[], request:DocumentFields, tables:readonly unknown[]) {
+  const cell=typeof request.cell==='string'?sheetAddress(request.cell):undefined;
+  if(!cell)throw new RangeError('Invalid cell address');
+  const {row,column}=cell;
+  const entries=new Map<number,string>();
+  let first=1,last:number=sheetLimits.rows;
+  let contained=false;
+  for(const item of tables){
+    const table=item as {range?:string;headerRowCount?:number;totalsRowCount?:number;totalsRowShown?:boolean};
+    const area=table.range&&sheetRange(table.range);
+    if(!area || row<area.start.row || row>area.end.row || column<area.start.column || column>area.end.column)continue;
+    first=area.start.row+(table.headerRowCount??1);
+    last=area.end.row-(table.totalsRowShown?table.totalsRowCount??1:0);
+    contained=true;
+    break;
+  }
+  for(const source of rows) {
+    if(source.index<first)continue;
+    if(source.index>last)break;
+    const item=source.cells.find(c=>c.column===column);
+    if(!item||!occupied(item))continue;
+    entries.set(source.index,!item.formula&&item.textKind==='text'?String(item.rawValue??item.value??''):'');
+  }
+  if(!contained){
+    first=last=row;
+    while(entries.has(first-1))first--;
+    while(entries.has(last+1))last++;
+  }
+  const names=new Set<string>();
+  for(const [index,value] of entries)if(index>=first&&index<=last&&value.trim())names.add(value);
+  return {entries:[...names].sort(new Intl.Collator(request.english?'en':'zh-CN').compare)};
+}
+
 export function suggestXlsxSelectionRange(rows: readonly Row[], request: DocumentFields, authoredRanges: readonly unknown[]): {
   range?: string; expanded?: string;
 } {

@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
   from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 import {browsePaths} from '../dist/tree/node_modules/@mokrew/growth.workspaces/dist/paths.js';
-import {fileLinksPlan} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-file-links.js';
+import {fileLinksPlan} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-file-links.js';
 
 const sheet='workbook:sheet:1',name='links.xlsx',opts={preview:false};
 test('V027 selected directory, recursion, escaped characters, symlink boundary, saved links and history',async()=>{

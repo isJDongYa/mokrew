@@ -3,10 +3,10 @@ import { operationsFor } from '@mokrew/contracts/operations';
 import { dynamicTools, toolkit, resources } from '@mokrew/contracts/domain';
 import { fileReader, managedCredential, net, processPipe } from '@mokrew/contracts/environment-traits';
 import type { Wiring } from '@mokrew/growth';
-import type { GrowthContext } from '@mokrew/growth/module';
+import type { StorageContext } from '@mokrew/growth/module';
 import { installTools, McpToolSource } from './tools.js';
 
-export function start(wiring: Wiring, { store, version }: GrowthContext) {
+export function start(wiring: Wiring, { store, version }: StorageContext) {
   const owner = new Mcp(store, {
     tools: wiring.use(toolkit), resources: wiring.use(resources), credentials: wiring.use(managedCredential),
     network: wiring.use(net), processes: wiring.use(processPipe), files: wiring.use(fileReader), version,

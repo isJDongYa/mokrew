@@ -1,11 +1,11 @@
 ---
 name: document
-description: 使用 Mokrew 本机文档工具创建、读取、编辑、渲染和保存 DOCX、XLSX、PPTX、PDF。用于处理正文、公式、幻灯片、表单、批注及文件核验。
+description: 使用 Mokrew 本机文档工具创建、读取、编辑、渲染和保存 {{formats}}。用于处理正文、公式、幻灯片、表单、批注及文件核验。
 ---
 
 # 文档操作
 
-目标格式已知时可直接读该格式的指南，不必重复加载入口。用 `skill_read({"id":"document","path":"docx/guide.md"})` 读取，path 从技能根目录算起，链接相对于当前文件。示例里的 ID、版本、路径和数据都换成实际返回值。
+目标格式已知时可直接读该格式的指南，不必重复加载入口。用 `skill_read({"id":"document","path":"{{first}}/guide.md"})` 读取，path 从技能根目录算起，链接相对于当前文件。示例里的 ID、版本、路径和数据都换成实际返回值。
 
 <!-- formats -->
 

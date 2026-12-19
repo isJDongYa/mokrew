@@ -39,6 +39,7 @@ export const modelSelection = trait<Pick<Models, 'validateSelection' | 'prepareR
 export const draftModels = trait<Pick<Models, 'setProvider' | 'validateSelection'>>(
   'mokrew.model', 'mixed', 'setProvider', 'validateSelection');
 export const modelRequests = trait<Pick<Models, 'prepareRequest' | 'request'>>('mokrew.model', 'mixed', 'prepareRequest', 'request');
+export const toolPublisher = trait<Pick<ToolKit, 'publish'>>('mokrew.tools', 'mixed', 'publish');
 export const toolkit = trait<Pick<ToolKit, 'available' | 'prepare' | 'compactResult' | 'scope' | 'setOutput' | 'register'
   | 'path' | 'plan' | 'output'>>(
   'mokrew.tools', 'mixed', 'available', 'prepare', 'compactResult', 'scope', 'setOutput', 'register',

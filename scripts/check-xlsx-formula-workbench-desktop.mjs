@@ -196,7 +196,7 @@ async function checkFormulaEntry({openOffice,reopenSavedOffice,saveDocument,acti
   await wait(chosen('ROUND'),'the formula bar offers the same candidate');
   await shot('xlsx-visual-046-formula-caret-completion');
   await press('Tab',9);
-  await until(()=>evaluate(ui(input)+'?.value === "=ROUND(" && !'+ui(list)),'Tab inserts a function opening without committing a cell');
+  await until(()=>evaluate(ui(input)+'?.value === "=ROUND()" && '+ui(input)+'.selectionStart===7 && !'+ui(list)),'Tab places the caret inside paired parentheses without committing a cell');
   await wait(cell('C2')+'.worksheet-active-cell','function completion keeps the original cell active');
   assert.equal(await revision(),beforeCompletion);
   await call('Input.insertText',{text:'14/3,3)'});
@@ -215,7 +215,7 @@ async function checkFormulaEntry({openOffice,reopenSavedOffice,saveDocument,acti
   console.log('XLSX-035 XLSX-046: caret-anchored completions follow the shared draft, and navigation, Escape, Tab and Enter have been checked.');
   await select('C2');
   await edit(formula,formula.indexOf(',3')+1);
-  await argument('ROUND','num_digits');
+  await argument('ROUND','小数位数');
   await wait(syntax,'formula reference colors are displayed in the input overlay');
   const paints=await evaluate(`[...${ui(syntax)}.querySelectorAll('[data-sheet-reference-color]')].map(node=>[
     node.textContent,node.dataset.sheetReferenceColor,getComputedStyle(node).color,
@@ -257,7 +257,7 @@ async function checkFormulaEntry({openOffice,reopenSavedOffice,saveDocument,acti
   await value(names,'R3C3');
   const editedR1C1='=ROUND((RC[-2]+RC[-1])/4,2)+R2C1';
   await edit(editedR1C1,editedR1C1.indexOf(',2')+1);
-  await argument('ROUND','num_digits');
+  await argument('ROUND','小数位数');
   await wait(syntax,'R1C1 also paints reference tokens');
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:980,y:350});
   await shot('xlsx-79-r1c1-formula-addresses-and-editor');
@@ -371,7 +371,7 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   await edited('B5','50');
   await result('55');
   await calcState('pending');
-  await hit('recalculate only the visible worksheet',control('重算当前工作表'));
+  await hit('recalculate only the visible worksheet',control('计算工作表'));
   await result('77');
   // The active sheet is fresh after an explicit pass even while other sheets remain pending.
   await summary(101);
@@ -386,7 +386,7 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   await pressEnter(input,'=1/(B5-25)');
   await result('77');
   await summary(101,'cached');
-  await hit('recalculate all worksheets',control('重新计算'));
+  await hit('recalculate all worksheets',control('计算工作簿'));
   await result('88');
   await summary(112);
   await calcState('manual');

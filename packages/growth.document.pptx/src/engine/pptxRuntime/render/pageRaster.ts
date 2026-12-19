@@ -8,7 +8,7 @@ import type { DrawingFrame } from '@mokrew/document/drawing/drawing-frame';
 import { resolvePptxTable, pptxLineDash, pptxBayer, pptxHatchPaths } from '@mokrew/document/drawing/pptx-table-style';
 import { childDrawingFrame, pageFrame, shapeDrawingFrame } from '@mokrew/document/drawing/drawing-frame';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
+import { pictureDevice } from '../pictureDevice.js';
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { pptxPreviewResource } from './presentationProjection.js';
@@ -19,7 +19,6 @@ import { pageFonts } from './pageFonts.js';
 import { EMU, localToPage, paintText } from './textLayout.js';
 import type { Frame, Props, Point } from './textLayout.js';
 
-const require = createRequire(import.meta.url);
 export const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
 export type Source = { ast: Props; entries: ReadonlyMap<string, Uint8Array>; snapshot: string };
 type Target = { shapeId: string; groupPath: string[]; layer: number; inherited: boolean; cellId?: string };
@@ -91,7 +90,7 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
 
 export function* renderPageSteps(source: Source, slide: Props, options: Props, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const { Path2D } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
+  const { Path2D } = pictureDevice();
   const { ast, entries } = source;
   const size = ast.presentation.slideSize;
   const { width, height } = pptxPagePixels(size, options);
@@ -100,7 +99,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
   const visualExtents:Props[]=[];
   const models = new Map((slide.models3d as readonly PptxModel3d[] | undefined)?.map(model=>[model.drawingId, model]));
   const resources = new Map<string, string>();
-  const page = { fitSteps: options.fitSteps === true, frame:pageFrame, typefaces: pageFonts(source, resources), ...size, sx: width / size.width, sy: height / size.height, theme: slide.theme ?? {}, remaining: 100_000 };
+  const page = { fitJoint: options.fitJoint === true, measuredFace: options.measuredFace === true, fitSteps: options.fitSteps === true, frame:pageFrame, typefaces: pageFonts(source, resources), ...size, sx: width / size.width, sy: height / size.height, theme: slide.theme ?? {}, remaining: 100_000 };
   const charts: ChartFrame[] = [];
   const diagramFonts = new Set<string>();
   const boxes: TextBox[] = [], surfaces: Surface[] = [], tables: Props[] = [];

@@ -1,5 +1,5 @@
 import { nextDocumentGuid as uid } from './wordIdentifiers.js';
-import { wordNodes, type NativeElement } from './wordNodes.js';
+import { wordNodes, type NativeElement } from '../../ast/wordNodes.js';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
 
 type Entry={text:string;depth:number;shape:string};

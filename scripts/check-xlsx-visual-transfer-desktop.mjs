@@ -566,16 +566,16 @@ export async function checkXlsxAxisReorder({activeDocument,call,evaluate,hit,hos
       const rect=${ui(cell(drop))}.getBoundingClientRect();
       return {x:rect.left+rect.width*${axis==='column' ? .25 : .5},y:rect.top+rect.height*${axis==='row' ? .25 : .5}};
     })()`);
-    await call('Input.dispatchMouseEvent',{type:'mousePressed',...start,button:'left',buttons:1,clickCount:1});
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...start,button:'left',modifiers:8,buttons:1,clickCount:1});
     assert.equal(await evaluate('Boolean('+ui(grid+'[data-range-dragging]')+')'),false);
-    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...end,button:'left',buttons:1});
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...end,button:'left',modifiers:8,buttons:1});
     const line='.worksheet-axis-insertion:not([hidden])[data-axis='+JSON.stringify(axis)+']';
     await wait(line+(blocked?'[data-blocked]':':not([data-blocked])'),'the worksheet displays the '+axis+' insertion line');
     await until(()=>evaluate(ui('.worksheet-entry-status')+'?.textContent.includes('+JSON.stringify(caption)+')'),caption);
     assert.equal(await evaluate('Boolean('+ui(grid+' .worksheet-resize-guide:not([hidden])')+')'),false);
     return async(cancel=false)=>{
       if (cancel) await key('Escape',27);
-      await call('Input.dispatchMouseEvent',{type:'mouseReleased',...end,button:'left',buttons:0,clickCount:1});
+      await call('Input.dispatchMouseEvent',{type:'mouseReleased',...end,button:'left',modifiers:8,buttons:0,clickCount:1});
       await until(()=>evaluate('!'+ui(line)),'the insertion line clears on release');
     };
   }

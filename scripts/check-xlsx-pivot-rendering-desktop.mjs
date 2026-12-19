@@ -135,7 +135,7 @@ export async function checkXlsxPivotRendering({ openOffice, reopenSavedOffice, s
   await hit('edit the anchored native chart', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'mount the native editing surface');
   await hit('select the editable chart object', '.worksheet-drawing[aria-label="ShipmentPivotChart"]');
-  await hit('open Chart Format', '.document-ribbon [role=tab][aria-label="图表格式"]');
+  await hit('open Chart Format', '.document-ribbon [role=tab][data-office-tab="drawing"]');
   await hit('open the real chart position form', '.document-ribbon button[aria-label="位置与尺寸"]');
   await valueOf('.form-popover input[aria-label="起始行"]', '4');
   await valueOf('.form-popover input[aria-label="起始列"]', '6');

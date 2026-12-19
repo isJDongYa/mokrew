@@ -1,12 +1,11 @@
 import { localFont } from './localFonts.js';
 import { embeddedCoverage } from './fontCoverage.js';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
+import { pictureDevice } from '../pictureDevice.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { readPptxEmbeddedFont } from '../presentation/embeddedFonts.js';
 import type { Source } from './pageRaster.js';
 
-const require = createRequire(import.meta.url);
 type Font = typeof import('@napi-rs/canvas')['GlobalFonts'];
 type FontKey = NonNullable<ReturnType<Font['register']>>;
 type Access = ReturnType<typeof access>;
@@ -33,7 +32,7 @@ function access(bytes: Buffer) {
 // Canvas font registration is process-wide. Scope aliases to the exact bytes,
 // register only demanded variants and always release the keys before returning.
 export function pageFonts(source: Source, resources: Map<string, string>) {
-  const { GlobalFonts } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
+  const { GlobalFonts } = pictureDevice();
   const names = new Map<string, Record<string, { resourceId?: string; status?: string }> | null>();
   for (const family of source.ast.presentation.embeddedFonts ?? []) {
     if (!family.typeface) continue;

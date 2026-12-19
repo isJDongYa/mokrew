@@ -407,7 +407,7 @@ function conditionalStyle(input) {
 function applyDataValidationMutation(ast, command, allocateObjectIdentity) {
   const sheet = ast.worksheets.get(command.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
-  const { validations, collections, existing, rule, uid } = planXlsxDataValidationEdit(sheet, command, allocateObjectIdentity);
+  const { validations, collections, existing, rule, uid, edit = command } = planXlsxDataValidationEdit(sheet, command, allocateObjectIdentity);
   if (JSON.stringify(validations) === JSON.stringify(sheet.dataValidations)
       && JSON.stringify(collections) === JSON.stringify(sheet.dataValidationCollections)) {
     return Object.freeze({ ...noChange(ast), validateMaterialization: true });
@@ -419,7 +419,7 @@ function applyDataValidationMutation(ast, command, allocateObjectIdentity) {
     dataValidations: validations, dataValidationCollections: collections }));
   return Object.freeze({
     ast: Object.freeze({ ...ast, meta, workbook: Object.freeze({ ...ast.workbook, meta }), worksheets,
-      validationEdits: Object.freeze([...ast.validationEdits, Object.freeze({ edit: freezeXlsxTree(structuredClone(command)), uid })]),
+      validationEdits: Object.freeze([...ast.validationEdits, Object.freeze({ edit: freezeXlsxTree(structuredClone(edit)), uid })]),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
     }),
     changed: true, validateMaterialization: true, changedNodeIds: Object.freeze([nodeId]),
@@ -469,7 +469,11 @@ function applyGeometryFit(ast, command, options) {
   if (!worksheet || worksheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
   const column = command.kind === 'sheet.autoFitColumns';
   const rows = geometryRows(ast, worksheet, command, column);
-  const plan = planXlsxAutoFit(worksheet, rows, command, column ? 'column' : 'row', ast.columnDigitWidth, options);
+  // When desktop and paper use different font substitutions, fit both.
+  // Keep the command in workbook character units, never in screen pixels.
+  const ruler = options.layoutMetrics?.gridRuler?.(worksheet.layout?.normalFont);
+  const digitWidth = ruler ? Math.min(ast.columnDigitWidth, ruler.digitWidth / ruler.scale) : ast.columnDigitWidth;
+  const plan = planXlsxAutoFit(worksheet, rows, command, column ? 'column' : 'row', digitWidth, options);
   let next = ast;
   const results = [];
   for (const edit of plan) {

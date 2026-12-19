@@ -75,7 +75,7 @@ test('the installed document skill links every format, selector and command refe
     await runtime.close();
     rmSync(root, { recursive: true, force: true });
   });
-  const { documentContracts } = await import('../dist/tree/node_modules/@mokrew/growth.documents/dist/document-tools.js');
+  const { documentContracts } = await import('../dist/tree/node_modules/@mokrew/growth.documents/dist/tools/contracts.js');
   const skill = (await runtime.dispatch('skill.list')).find(item => item.id === 'document');
   assert.equal(skill.scope, 'bundled');
   const read = file => runtime.dispatch('tool.invoke', {

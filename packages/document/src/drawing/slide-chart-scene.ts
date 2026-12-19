@@ -1,5 +1,4 @@
 import { object } from './chart-values.js';
-import type { Fields } from './chart-values.js';
 
 export const chartSize = { width: 640, height: 320 } as const;
 export type ChartBox = { x: number; y: number; width: number; height: number };

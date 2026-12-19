@@ -108,7 +108,7 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
   if (!field || field.args.length || !switchesSupported(field, [...values, ...optional], flags)) return undefined;
 
   const positions = new Map(options.paragraphs.map((paragraph, index) => [paragraph.id, index]));
-  const byBookmark = new Map(options.bookmarks.map(bookmark => [lower(bookmark.name), bookmark]));
+  const byBookmark = new Map([...options.bookmarks].reverse().map(bookmark => [lower(bookmark.name), bookmark]));
   const scopeName = value(field, 'b');
   const scope = scopeName && byBookmark.get(lower(scopeName));
   const start = scope ? positions.get(scope.startParagraphId) : 0;

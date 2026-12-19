@@ -94,17 +94,36 @@ export async function checkPptxAssemblyDesktop(ctx) {
   assert.equal(await get('开始处理','disabled'),true);
   await press('移除 '+extras[2]);
   assert.equal((await labels()).length,4);
-  await press('添加演示文稿');
   const picker='.path-picker[open]';
   const address=ui(picker+' .path-picker-toolbar input');
-  const entry=ui(picker+' .path-picker-row[data-path='+JSON.stringify(join(project,extras[2]))+']');
-  await until(()=>evaluate('Boolean('+address+')'),'open native file selector');
-  await evaluate('(()=>{const input='+address+';input.value='+JSON.stringify(project)+';input.form.requestSubmit()})()');
-  await until(()=>evaluate('Boolean('+entry+' && '+address+'.value==='+JSON.stringify(project)+' && '+ui(picker+' .path-picker-list[aria-busy=false]')+')'),'local presentation ready to add');
-  await evaluate(entry+'.click()');
-  await hit('accept the selected presentation',picker+' .path-picker-accept:not(:disabled)');
-  try {await until(async()=>(await labels()).length===5,'add back removed deck')}
-  catch(error){throw new Error(error.message+' '+await evaluate(ui(picker)+'?.innerText.slice(-350)'))}
+  async function pick(name){
+    await press('添加演示文稿');
+    const entry=ui(picker+' .path-picker-row[data-path='+JSON.stringify(join(project,name))+']');
+    await until(()=>evaluate('Boolean('+address+')'),'open native file selector');
+    await evaluate('(()=>{const input='+address+';input.value='+JSON.stringify(project)+';input.form.requestSubmit()})()');
+    await until(()=>evaluate('Boolean('+entry+' && '+address+'.value==='+JSON.stringify(project)+' && '+ui(picker+' .path-picker-list[aria-busy=false]')+')'),'local presentation ready to add');
+    await evaluate(entry+'.click()');
+    await hit('accept the selected presentation',picker+' .path-picker-accept:not(:disabled)');
+    try {await until(async()=>!(await evaluate('Boolean('+ui(picker)+')')) && (await labels()).includes(name),'select source '+name)}
+    catch(error){throw new Error(error.message+' '+await evaluate(ui(picker)+'?.innerText.slice(-350)'))}
+  }
+  const sources=host.runtime.tree.startById('mokrew.documents');
+  const entryFor=name=>sources.store.read().documents.find(entry=>entry.path===join(project,name));
+  const original=entryFor(extras[2]);
+  await pick(extras[2]);
+  assert.equal((await labels()).length,5);
+  assert.ok(sources.engines.has(original.id));
+  const temporary='additional-source.pptx';
+  copyFileSync(join(project,extras[2]),join(project,temporary));
+  await pick(temporary);
+  const borrowed=entryFor(temporary);
+  assert.ok(borrowed && sources.engines.has(borrowed.id));
+  await pick(temporary);
+  assert.equal((await labels()).length,6);
+  await press('移除 '+temporary);
+  await until(()=>!sources.engines.has(borrowed.id),'removed deck released after duplicate selection');
+  assert.ok(sources.engines.has(original.id));
+  const retained={file:extras[2],removed:temporary,releaseAfterDuplicate:true};
   await press('仅当前文档');
   assert.deepEqual(await checked(),[photos]);
   await set('拆分方式','equal');
@@ -160,7 +179,12 @@ export async function checkPptxAssemblyDesktop(ctx) {
   await hit('leave the output folder',picker+' .path-picker-action[aria-label="取消"]');
   checkFile(operations.replace('.pptx','-01.pptx'),references[operations].slice(0,1),[['Review',1]],ranges);
   checkFile(operations.replace('.pptx','-02.pptx'),references[operations].slice(3,5),[['Review',2]],ranges);
+  await pick(temporary);
+  assert.ok(sources.engines.has(borrowed.id));
   await hit('close split output',dialog+' header button');
+  await until(()=>!sources.engines.has(borrowed.id),'closing the assembly window returns the source');
+  assert.ok(sources.engines.has(original.id));
+  retained.releaseOnClose=true;
   await start('合并演示文稿');
   await press('仅当前文档');
   await press(operations);
@@ -193,6 +217,6 @@ export async function checkPptxAssemblyDesktop(ctx) {
   assert.equal(sha(readFileSync(join(project,'merged.pptx'))),records.at(-1).sha256);
   for(const name of [operations,photos])assert.equal(sha(readFileSync(join(project,name))),inputHashes[name]);
   assert.equal((await status()).revision,revision);
-  writeFileSync(join(output,'presentation-assembly.json'),JSON.stringify({inputHashes,records},null,2)+'\n');
+  writeFileSync(join(output,'presentation-assembly.json'),JSON.stringify({inputHashes,records,retained},null,2)+'\n');
   passed('PPTX-U-S07 S08 S09 S10 S11 S12 current AST split and merge');
 }

@@ -1,6 +1,7 @@
 import { unchangedImageTile } from './engine/pdfRuntime/document/pdfImageImpact.js';
 import type { DocumentTarget,DocumentFields } from '@mokrew/contracts/document-engine';
-import { documentTarget,type TargetDecision } from '@mokrew/document/native';
+import { documentTarget } from '@mokrew/contracts/document-review';
+import { type TargetDecision } from '@mokrew/document/native';
 import { pdfPageSurfaceTransforms } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 
 // Unknown targets follow the file. A target name alone cannot override a

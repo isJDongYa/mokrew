@@ -1,5 +1,4 @@
-// IS-01. The ECMA test is part of the core suite; the downloaded ISO
-// attachments are checked in their own process by docx-edition-iso.mjs.
+// Exercise the native AST and compiler with both OOXML families in memory.
 import assert from 'node:assert/strict';
 import {test,after} from 'node:test';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
@@ -11,7 +10,9 @@ import {readOoxmlArchive} from '../dist/tree/node_modules/@mokrew/document/dist/
 import {parseOoxmlXml} from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
 import {editionInputs,readSource,main,settings,sha} from './docx-edition-inputs.mjs';
 
-const root=resolve(process.argv[2]??process.env.MOKREW_TEST1_DIR??'../../test_echo_code/test1'),out=process.argv[3];
+const samples = process.argv[2] ?? process.env.MOKREW_TEST1_DIR;
+assert.ok(samples, 'Set MOKREW_TEST1_DIR or pass a sample directory');
+const root = resolve(samples), out = process.argv[3];
 const source=readSource(root);
 const report={tree:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),source:sha(source),rows:[]};
 const rules={'hint-cs':'hint-cs','fmt-decimalFullWidth2':'strict-number-format','math-empty':'math-empty-delete','pict-office':'picture-office-lock'};

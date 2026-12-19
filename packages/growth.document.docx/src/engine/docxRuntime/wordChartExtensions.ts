@@ -1,6 +1,7 @@
+import { categorySlot, chartDisplayOption, formatExtensions, pointExtensions, type ValueLookup } from './wordChartPointExtensions.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import type { NativeElement as Element } from './editor/native/wordNodes.js';
+import type { NativeElement as Element } from './ast/wordNodes.js';
 
 // MS-ODRAWXML §2.2.1. Keys are bounded to the active ChartML context. A
 // caller can only address the declared local extensions listed below.
@@ -31,7 +32,7 @@ bind('{E218EAE0-A670-482B-9A64-EF95B99D9540}','strLit','autoCat');
 const children=(node: Element): Element[] => node.children.filter((child):child is Element=>child.kind==='element');
 const child=(node: Element, key: string)=>children(node).find(item=>item.name.namespaceUri===node.name.namespaceUri && item.name.localName===key);
 type Slot={key:string; host:string; name:string; signature:string; value?:string; fallback?:number};
-type Entry={slot:Slot; parent:Element; list:Element; ext:Element; fallback?:Element};
+type Entry={slot:Slot; parent:Element; list:Element; ext:Element; fallback?:Element} | {slot:Slot;remove:()=>void;restore?:(get:ValueLookup)=>void};
 
 // MS-ODRAWXML §2.7.3.5 and §3.1.1. Only allow removing a simple,
 // self-contained pair. Retain the legacy style at the same position.
@@ -96,6 +97,10 @@ function collect(root: Element) {
         if (host.endsWith('Chart')) plot=host;
         if (host==='ser') filtered=hasCategoryFilter(node);
         if (host==='extLst') return;
+        if (host==='ser') matches.push(...pointExtensions(node,key,ns));
+        if (host==='cat') matches.push(...categorySlot(node,key));
+        if (host==='chart') matches.push(...chartDisplayOption(node,key));
+        if (['numFmt','numCache','numLit'].includes(host))matches.push(...formatExtensions(node,key));
         const list=child(node,'extLst');
         if (list) for (const ext of children(list)) {
             if (ext.name.namespaceUri!==ns || ext.name.localName!=='ext') continue;
@@ -110,15 +115,15 @@ function collect(root: Element) {
             const value=extensionValue(data,ns);
             matches.push({slot:{key:key+'/'+name,name,host,signature,...(value!==undefined?{value}:{})},parent:node,list,ext});
         }
-        // No point/cache traversal. The only legal sources for these
-        // extensions are axes, series, label groups and their references.
+        // Keep the walk bounded to known chart containers. Never descend
+        // into cached points, fills, foreign extensions or inactive choices.
         const counts=new Map<string,number>();
         for (const item of children(node)) {
             if (item.name.namespaceUri!==ns) continue;
             const tag=item.name.localName;
             if (!tag.endsWith('Chart') && !tag.endsWith('Ax') && ![
                 'chart','plotArea','ser','dLbls','dLbl','cat','val','tx','xVal','yVal',
-                'bubbleSize','numRef','strRef','multiLvlStrRef','strLit',
+                'bubbleSize','numRef','strRef','multiLvlStrRef','strLit','numFmt','numCache','numLit',
             ].includes(tag)) continue;
             const seq=counts.get(tag)??0;
             counts.set(tag,seq+1);
@@ -137,11 +142,22 @@ export function officeChartExtensions(root: Element) {
     return collect(root).map(entry=>entry.slot);
 }
 
-export function removeOfficeChartExtension(root:Element, target:Pick<Slot,'key'|'signature'>) {
+function selectedExtension(root:Element, target:Pick<Slot,'key'|'signature'>) {
     const matches=collect(root).filter(entry=>entry.slot.key===target?.key);
     const item=matches[0];
     if (matches.length!==1 || !item || target.signature!==item.slot.signature)
         throw new Error('Missing, stale or ambiguous DOCX chart extension');
+    return item;
+}
+export function restoreChartPoint(root:Element, target:Pick<Slot,'key'|'signature'>, get:ValueLookup){
+    const item=selectedExtension(root,target);
+    if (!('restore' in item) || !item.restore) throw new Error('Select a filtered chart point');
+    item.restore(get);
+    item.remove();
+}
+export function removeOfficeChartExtension(root:Element, target:Pick<Slot,'key'|'signature'>) {
+    const item=selectedExtension(root,target);
+    if ('remove' in item) return item.remove();
     const {list,ext,parent}=item;
     if (item.fallback) {
         parent.children.splice(parent.children.indexOf(list),1,item.fallback);

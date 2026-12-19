@@ -1,7 +1,7 @@
 import type { Session, Turn } from '@mokrew/contracts/schema';
 import { executionElapsed, toolOutcome, turnActivity } from '@mokrew/workbench/tool-ui';
 import { renderToolExecution, type ToolExecution } from './conversation-tools.js';
-import { element, icon, syncChildren } from './dom.js';
+import { element, icon, syncChildren } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 // A single disclosure owns the chronological list. Text is readable immediately;

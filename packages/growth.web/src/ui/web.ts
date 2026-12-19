@@ -1,4 +1,4 @@
-import type {SheetWindowInfo,SheetWindowMessage} from './sheet-window-state.js';
+import type { SheetWindowInfo, SheetWindowMessage } from '@mokrew/growth.document.xlsx/ui';
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
 import type { FileKind } from '@mokrew/contracts/file-format';
@@ -10,8 +10,7 @@ import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
-import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
-import { offerPresentationRecovery } from './pptx-recovery.js';
+import { canOpenDocument, hasDocumentEditor, loadDocumentClient, loadDocumentWorkspace } from '@mokrew/workbench/ui/document-modules';
 import { pptxDirectoryErrorCode, pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import { extent, followEvents, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
@@ -28,11 +27,13 @@ import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
-import { Popups, button, cursor, element, field, icon, input, resourceIcon } from './dom.js';
-import type { Anchor, MenuAction } from './dom.js';
+import { Popups } from './dom.js';
+import { button, cursor, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
+import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';
-import { createPanel, documentFormats, invoke, output } from './panels.js';
+import { createPanel } from './panels.js';
+import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
 import type { EditorLocation, EditorState } from './editor.js';
 import { editorStateForStorage, restoreEditorState } from './editor.js';
@@ -41,11 +42,9 @@ import { AccountControl } from './account.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
-import { keepPathPickerOpen, openPathPicker } from './path-picker.js';
-import { rememberWordDocument } from './word-open-document.js';
-import { rememberWorkbook, showSheetTabMenu, workbookTab } from './sheet-file-menu.js';
-import { failedSlideTexts, slideTextDraftsFor } from './slide-text-drafts.js';
-import type { WordPrintSettings } from './office-print.js';
+import { keepPathPickerOpen, openPathPicker } from '@mokrew/workbench/ui/path-picker';
+export type { Panel } from './panels.js';
+import type { WordPrintSettings } from '@mokrew/document/ui/office-print';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
@@ -55,6 +54,7 @@ declare global {
     onSheetScroll?(move:(p:SheetWindowMessage)=>void,link:(state:SheetWindowInfo[])=>void):()=>void;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
+    revealWorkbook?(scope:{id:string;workspace?:string;session?:string;homeWorkspace?:string}):Promise<boolean>;
     prepareFileWindow?(local: boolean): Promise<void>;
     fileWindowReady?(local: boolean): Promise<void>;
     setPresentationMenu?(value:string|null):Promise<void>;
@@ -74,7 +74,7 @@ declare global {
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string, activate: boolean): Promise<void>;
-    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null][]):Promise<void>;
+    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null,boolean?,string?][]):Promise<void>;
     onWordMenu?(handler:(token:string,version:number,index:number)=>void):()=>void;
     wordDictionaries?(): Promise<string[]>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
@@ -121,6 +121,10 @@ function retained<T>(key: string, fallback: T): T {
   try { const text = localStorage.getItem(key); return text ? JSON.parse(text) as T : fallback }
   catch { return fallback }
 }
+function workbookTab(tab: Tab): boolean {
+  return tab.type === 'document' && hasDocumentEditor('xlsx') && /\.xlsx$/iu.test(tab.name);
+}
+
 const wordTab = (tab:Tab) => tab.type==='document' && /\.do[ct][xm]$/iu.test(tab.name);
 type WordFileTab = Tab & {wordPinned?:boolean; wordDraftOrigin?:string};
 const pinnedWordTab = (tab:WordFileTab) => wordTab(tab) && tab.wordPinned === true;
@@ -160,7 +164,24 @@ function revealActiveTab(strip: HTMLElement): void {
   else if (tab.left < visible.left) strip.scrollLeft += tab.left - visible.left;
 }
 
+export type { SheetSelection, OfficeView } from '@mokrew/document/ui/office-workbench';
+export type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+export type { RangePicker } from '@mokrew/growth.document.xlsx/ui';
+export type { SlideInkBrush, SlideStroke } from '@mokrew/growth.document.pptx/ui';
+export type { SheetViewAnchor } from '@mokrew/growth.document.xlsx/ui';
+
+export type { OfficeField } from '@mokrew/document/ui/office-ribbon';
+export type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
+export type { Popups } from './dom.js';
+export type { SlideDrawingTool } from '@mokrew/growth.document.pptx/ui';
 export class Workbench {
+  documents?: typeof import('@mokrew/growth.documents/ui');
+
+  private rememberWorkbook(tab: Tab) {
+    if (workbookTab(tab) && tab.localFile && !tab.readOnly) {
+      this.act(async () => (await loadDocumentClient('xlsx')).rememberWorkbook(this, tab));
+    }
+  }
   private token = '';
   private timer?: number;
   private noticeError?: Error;
@@ -747,6 +768,9 @@ export class Workbench {
       if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
     }
     this.restoreWorkspace();
+    if (Object.values(this.content.editors).some(editor => editor.files.some(file => file.type === 'document'))) {
+      this.documents ??= await loadDocumentWorkspace();
+    }
     if(this.sheetWindow){
       const tab=this.sheetWindow.tab;
       this.content.session=tab.sessionId;
@@ -982,6 +1006,7 @@ export class Workbench {
   }
   private async openEditorTab(tab: Tab, currentRequest?: () => boolean): Promise<void> {
     if (!currentRequest) this.nextNavigation();
+    if (tab.type === 'document') this.documents ??= await loadDocumentWorkspace();
     const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
     const ownerKey = toolOwnerKey(owner)!;
     const file = { ...tab, ...owner };
@@ -992,7 +1017,7 @@ export class Workbench {
     const editor = this.content.editors[ownerKey] ??= { files: [] };
     if (!editor.files.some(item => tabKey(item) === key)) editor.files.push(file);
     editor.activeFile = key;
-    rememberWorkbook(this, file);
+    this.rememberWorkbook(file);
     this.saveContent();
     if (toolOwnerKey(this.toolOwner) !== ownerKey) return;
     this.mutate({ type: 'show', window: 'editor' });
@@ -1130,11 +1155,14 @@ export class Workbench {
         throw new Error(this.tr('pdfExternalXrefEncrypted'));
       }
       if (error.code === pdfCertificateRequiredCode) {
+        const { requestPdfCertificate } = await loadDocumentClient('pdf');
         return requestPdfCertificate(this, name, workspace, (recipientIdentityPath, recipientIdentityPassword, signal) =>
           open({ ...args, recipientIdentityPath, recipientIdentityPassword }, signal));
       }
       if (error.code !== pdfPasswordRequiredCode && error.code !== officePasswordRequiredCode) throw error;
-      return requestDocumentPassword(this, name, error.code, (password, signal) => open({ ...args, password }, signal));
+      this.documents ??= await loadDocumentWorkspace();
+      if (!this.documents) throw error;
+      return this.documents.requestDocumentPassword(this, name, error.code, (password, signal) => open({ ...args, password }, signal));
     }
   }
 
@@ -1145,7 +1173,8 @@ export class Workbench {
     workspaceId ??= owner.sessionId ? this.session(owner.sessionId)?.workspaceId : owner.homeWorkspaceId;
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
-    const presentation = /\.pptx$/iu.test(file.name);
+    if (file.kind === 'document' && !hasDocumentEditor(file.format)) throw new Error('未安装文档编辑器 ' + file.format);
+    const presentation = file.kind === 'document' && file.format === 'pptx';
     const current = () => !presentation || request === this.pptxNavigation && tree === this.state?.tree;
     if (!current()) return;
     const localFile = file.path;
@@ -1190,9 +1219,11 @@ export class Workbench {
       };
       const value = await this.requestDocument(file.name, { ...args, path: localFile, editor: true, pptxEditorClient }).finally(() => {
         if (request === this.pptxNavigation) this.cancelPptxOpen = undefined;
-      }).catch(error => {
+      }).catch(async error => {
         if (!current()) return;
         if (!recovery && tree === this.state?.tree && error?.code === pptxDirectoryErrorCode && /\.pptx$/iu.test(file.name)) {
+          const { offerPresentationRecovery } = await loadDocumentClient('pptx');
+          if (!current() || tree !== this.state?.tree) return;
           return offerPresentationRecovery(this, file.name, localFile, error.message, scope,
             path => this.openPath(path, workspaceId, undefined, owner));
         }
@@ -1249,7 +1280,8 @@ export class Workbench {
     await this.openEditorTab(tab, current);
     if (!current()) { releaseUnused?.(); return }
     if (file.kind === 'document' && file.format === 'docx' && tree === this.state?.tree) {
-      rememberWordDocument(this, workspaceId, localFile, file);
+      const { rememberWordDocument } = await loadDocumentClient('docx');
+      if (current() && tree === this.state?.tree) rememberWordDocument(this, workspaceId, localFile, file);
     }
     this.windows.get('editor')?.panel.update?.();
     for (const key of retired) if (this.editors.has(key)) await this.saveEditor(key, null);
@@ -1271,7 +1303,7 @@ export class Workbench {
       const address={...scope,id:value.id};
       const edit=await this.api<{revision:number}>('document.mode',{...address,edit:true});
       if(initialText){
-        const {wordPasteCommands}=await import('./word-clipboard.js');
+        const { wordPasteCommands } = await loadDocumentClient('docx');
         const preview=await this.api<{content:{word:{blocks:{id:string}[]}}}>('document.preview',{...address,view:'workbench'});
         const paragraphId=preview.content.word.blocks[0]!.id;
         const commands=await wordPasteCommands({plain:initialText},'plain',{paragraphId,startOffset:0,endOffset:0},[]);
@@ -1442,7 +1474,7 @@ export class Workbench {
   async openResource(id: string, session?: Session): Promise<void> {
     const requestedOwner = session ? { sessionId: session.id } : this.toolOwner;
     const resource = await this.api<Resource>('resource.describe', { id });
-    if (documentFormats.test(resource.name)) {
+    if (canOpenDocument(resource.name)) {
       const owner = this.requireToolOwner(requestedOwner);
       const value = await this.requestDocument(resource.name, {
         resource: id, workspace: session?.workspaceId, ...toolOwnerArgs(owner),
@@ -1509,7 +1541,7 @@ export class Workbench {
             if (editor.activeFile === tabKey(tab)) editor.activeFile = tabKey(next);
             this.dirtyDocuments.delete(tabKey(tab));
             moved = true;
-            rememberWorkbook(this, next);
+            this.rememberWorkbook(next);
             return next;
           });
         }
@@ -1854,7 +1886,7 @@ export class Workbench {
       if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
       if (this.editorTabs() !== editor || !editor.files.includes(file)) return;
       editor.activeFile = key;
-      rememberWorkbook(this,file);
+      this.rememberWorkbook(file);
       this.saveContent();
       this.popups.closeAll();
       this.render();
@@ -1890,8 +1922,10 @@ export class Workbench {
         const scope = this.documentScope(tab);
         const document = tab.type === 'document' ? await this.api<OpenDocument & { revision: number; docxRecovery?:{source?:string} }>('document.status', scope) : undefined;
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
-        const slideDrafts = tab.type === 'document' && tab.resource ? slideTextDraftsFor(this, tab.resource) : [];
-        return { tab, scope, document, draft, slideDrafts };
+        const drafts = document?.format === 'pptx' && tab.resource
+          ? (await loadDocumentClient('pptx')).slideDraftsFor(this) : undefined;
+        const slideDrafts = drafts && tab.resource ? drafts.list(tab.resource) : [];
+        return { tab, scope, document, draft, drafts, slideDrafts };
       }));
       const dirty = items.filter(({ document, draft, slideDrafts }) => document?.dirty || draft && draft.text !== draft.original || slideDrafts.length);
       if (!dirty.length) {
@@ -1906,7 +1940,7 @@ export class Workbench {
           const writes = Object.keys(this.content.editors).map(key => this.writes.get('editors:' + key));
           void Promise.all(writes).then(() => this.api('document.releasePptxEditor', {
             ...scope, client, revision: status.revision,
-          })).catch(() => undefined); // An older host keeps its presentation cache.
+          })).catch(() => undefined);
         }
         return;
       }
@@ -1931,7 +1965,7 @@ export class Workbench {
         this.act(async () => {
           for (const item of dirty) {
             if (item.document?.dirty) await this.api('document.discard', { ...item.scope, revision: item.document.revision });
-            for (const draft of item.slideDrafts) failedSlideTexts.get(this)?.delete(draft.key);
+            for (const draft of item.slideDrafts) item.drafts?.discard(draft);
           }
           finish(true);
         });
@@ -2141,30 +2175,34 @@ export class Workbench {
     const others = closable.filter(file => tabKey(file) !== tabKey(tab) && !this.pinnedPresentations.has(tabKey(file)));
     if (workbookTab(tab)) {
       const right = files.slice(files.indexOf(tab) + 1);
-      showSheetTabMenu(this, tab, anchor, {
-        pinned: !!tab.pinned, others: !!others.length, right: !!right.length,
-        togglePin: () => {
-          const index = files.indexOf(tab);
-          if (index < 0) return;
-          files.splice(index, 1);
-          tab.pinned = !tab.pinned;
-          const firstFree = files.findIndex(file => !file.pinned);
-          files.splice(firstFree < 0 ? files.length : firstFree, 0, tab);
-          this.saveContent();
-          this.render();
-        },
-        run: action => this.act(async () => {
-          if (!files.includes(tab)) return;
-          if (this.activeEditorFile() !== tab) await this.openEditorTab(tab);
-          const panel = this.windows.get('editor')?.panel;
-          if (panel?.key === tabKey(tab)) await panel.runSheetAction?.(action);
-        }),
-        openWindow: () => this.act(async () => {
-          const panel = this.windows.get('editor')?.panel;
-          if (panel?.key === tabKey(tab)) await panel.flushEdits?.();
-          if (files.includes(tab)) await window.mokrew?.sheetWindow?.('open', tab);
-        }),
-        close: which => this.closeTabs(which === 'self' ? [tab] : which === 'others' ? others : which === 'right' ? right.filter(file=>!pinnedWordTab(file)) : [...closable]),
+      this.act(async () => {
+        const { showSheetTabMenu } = await loadDocumentClient('xlsx');
+        if (!files.includes(tab)) return;
+        showSheetTabMenu(this, tab, anchor, {
+          pinned: !!tab.pinned, others: !!others.length, right: !!right.length,
+          togglePin: () => {
+            const index = files.indexOf(tab);
+            if (index < 0) return;
+            files.splice(index, 1);
+            tab.pinned = !tab.pinned;
+            const firstFree = files.findIndex(file => !file.pinned);
+            files.splice(firstFree < 0 ? files.length : firstFree, 0, tab);
+            this.saveContent();
+            this.render();
+          },
+          run: action => this.act(async () => {
+            if (!files.includes(tab)) return;
+            if (this.activeEditorFile() !== tab) await this.openEditorTab(tab);
+            const panel = this.windows.get('editor')?.panel;
+            if (panel?.key === tabKey(tab)) await panel.runSheetAction?.(action);
+          }),
+          openWindow: () => this.act(async () => {
+            const panel = this.windows.get('editor')?.panel;
+            if (panel?.key === tabKey(tab)) await panel.flushEdits?.();
+            if (files.includes(tab)) await window.mokrew?.sheetWindow?.('open', tab);
+          }),
+          close: which => this.closeTabs(which === 'self' ? [tab] : which === 'others' ? others : which === 'right' ? right.filter(file=>!pinnedWordTab(file)) : [...closable]),
+        });
       });
       return;
     }

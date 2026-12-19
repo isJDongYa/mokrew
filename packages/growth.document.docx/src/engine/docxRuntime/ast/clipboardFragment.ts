@@ -9,9 +9,11 @@ export function docxClipboardFragment(ast:Data,range:Data,resource:(name:string)
   if(settings?.documentProtection?.enforcement||ast.word.trackChanges)return;
   const a=findParagraphLocation(blocks,start?.paragraphId),b=findParagraphLocation(blocks,end?.paragraphId);
   if(!a||!b||a.container!==b.container||a.index>b.index||b.index-a.index>128)return;
-  // Keep the single body paragraph HTML path. A cell has its own paragraph
+  // Ordinary single paragraphs can use HTML. A symbol needs its source
+  // code point and font even if the drawn glyph differs from the stored text.
+  // A cell has its own paragraph
   // list, so it must never be expanded into adjacent cells or its owner table.
-  if(a.index===b.index&&!a.cellId)return;
+  if(a.index===b.index&&!a.cellId&&!a.paragraph.runs.some((r:Data)=>r.symbol))return;
   const selection=a.container.slice(a.index,b.index+1);
   const indices=new Map<string,number>();
   const paragraphs:Data[]=[],tables:Data[]=[],images:Data[]=[];
@@ -68,7 +70,10 @@ export function docxClipboardFragment(ast:Data,range:Data,resource:(name:string)
           direct:Object.fromEntries(Object.keys(format).filter(key=>r.directFormat?.[key]!==undefined)
             .map(key=>[key,r.directFormat[key]]))}
         : undefined;
-      runs.push({text,format,href:r.href,...(named?{named}:{})});
+      if(r.symbol && text!==r.symbol.character)return;
+      const symbol=r.symbol && {codePoint:r.symbol.codePoint,fontFamily:r.symbol.fontFamily,
+        ...(r.symbol.extended?{extended:true}:{})};
+      runs.push({text,format,href:r.href,...(named?{named}:{}),...(symbol?{symbol}:{})});
     }
     indices.set(block.id,paragraphs.length);
     const style=styles.get(block.styleId);

@@ -39,7 +39,8 @@ export async function checkXlsxTableResize({openOffice,reopenSavedOffice,saveDoc
     await hit('create a structured table',command('表格'));
     const form = label=>'.form-popover [aria-label='+JSON.stringify(label)+']';
     await until(()=>evaluate('Boolean('+ui(form('区域'))+')'),'the current-region request has populated the table dialog');
-    for (const [label,value] of [['区域',range],['表名',name],['首行是表头','no']]) await valueOf(form(label),value);
+    for (const [label,value] of [['区域',range],['表名',name]]) await valueOf(form(label),value);
+    for(const label of ['首行是表头','筛选按钮'])if(await evaluate(ui(form(label))+'.checked'))await hit('create without '+label,form(label));
     await hit('commit '+name,'.form-popover button[type=submit]');
     await waitForForm();
   };
@@ -145,7 +146,12 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   const form = async (label, inputs) => {
     await hit('open ' + label, command(label));
     await until(()=>evaluate('Boolean('+ui(fields(Object.keys(inputs)[0]))+')'),'display fields for '+label);
-    for (const [field,value] of Object.entries(inputs)) await valueOf(fields(field),value);
+    for (const [field,value] of Object.entries(inputs)) {
+      const selector=fields(field);
+      if(await evaluate(ui(selector)+'.type==="checkbox"')){
+        if(await evaluate(ui(selector)+'.checked')!==(value==='yes'))await hit('set '+field,selector);
+      }else await valueOf(selector,value);
+    }
     await change(label, () => hit('submit ' + label,'.form-popover button[type=submit]'));
     await waitForForm();
   };
@@ -166,7 +172,7 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   await editMode();
   await select('A4');
   await hit('open Insert tab',ribbon + ' [role=tab][aria-label="插入"]');
-  await form('表格',{ '区域':'A4:C7','表名':'InventoryIntake','首行是表头':'no','自定义列名（逗号分隔）':'Station,Reading,Doubled' });
+  await form('表格',{ '区域':'A4:C7','表名':'InventoryIntake','首行是表头':'no','筛选按钮':'no','自定义列名（逗号分隔）':'Station,Reading,Doubled' });
   await tabState(true);
   await tableTools();
   await form('调整表格大小',{ '表格范围':'A4:C8' });

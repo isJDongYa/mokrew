@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
 import type { FileEnvironment, ManagedCredentialEnvironment, NetworkEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { Operations } from '@mokrew/contracts/operations';
 import { obj, str, type Obj } from '@mokrew/contracts/json-values';
 import { digest } from '@mokrew/trait';
-import { errorText, optionalString, record, string, type State, type ToolResult } from '@mokrew/contracts/schema';
+import { errorText, record, string, type State, type ToolResult } from '@mokrew/contracts/schema';
 import { StaleToolError, UncertainToolError, type ToolContext } from '@mokrew/contracts/tool';
 import type { Store } from '@mokrew/storage';
 import type { Resources } from '@mokrew/growth.resources/resources';

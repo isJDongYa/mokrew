@@ -1,3 +1,4 @@
+import {typeInSlideShape} from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
@@ -190,7 +191,7 @@ export async function checkShowRevision(ctx){
 // so independent runs can be compared at the same time within the last cue.
 export async function checkShowClicks(ctx){
   const {activeDocument,host,until,evaluate,ui}=ctx;
-  const {g,invoke,change,read,history,reopen,append,shot,start,end}=await setup(ctx,'clicks');
+  const {g,invoke,change,read,history,reopen,append,shot,start,end,frame}=await setup(ctx,'clicks');
   const commands=[['2','fade'],['4','fade'],['3','spin']].map(([shapeId,preset])=>({
     kind:'presentation.addAnimation',slideId:'256',shapeId,preset,durationMs:4000,trigger:'onClick',
   }));
@@ -274,7 +275,21 @@ export async function checkShowClicks(ctx){
   const active=await read();
   assert.equal(active.snapshot,base.snapshot);
   assert.equal(active.cursor,base.cursor);
-  await host.runtime.dispatch('document.save',{id:await activeDocument(),revision:active.revision});
+  const editAtMidpoint=process.env.MOKREW_PPTX_417_EDIT==='live-motion';
+  const title='Midpoint inspection';
+  let written=active;
+  if(editAtMidpoint){
+    await invoke('document_edit',{revision:active.revision,requestId:'edit-at-spin',command:{
+      kind:'presentation.replaceText',slideId:'256',search:'Pressure gauge inspection',replacement:title}});
+    written=await read();
+    assert.notEqual(written.snapshot,active.snapshot);
+    assert.equal(written.cursor,active.cursor+1);
+    assert.equal(written.shapes.find(s=>s.shapeId==='10').text,title);
+    const retained=await frame('256',active.snapshot);
+    assert.ok(retained.content.includes('Pressure gauge inspection')&&!retained.content.includes(title));
+    append('live-edit',{written,retained});
+  }
+  await host.runtime.dispatch('document.save',{id:await activeDocument(),revision:written.revision});
   await until(async()=>!(await g.status()).dirty,'save the active author revision during the show');
   assert.deepEqual(await author(),initial);
   const during=await sample(undefined);
@@ -285,4 +300,21 @@ export async function checkShowClicks(ctx){
   const cold=await author();
   assert.deepEqual(cold,initial);
   append('verified',{cold});
+  if(editAtMidpoint){
+    const reopened=await read();
+    assert.equal(reopened.shapes.find(s=>s.shapeId==='10').text,title);
+    await g.edit();
+    await typeInSlideShape(ctx,screen,'10',title.length,'2');
+    await until(async()=>(await g.status()).dirty,'continue after midpoint save');
+    const continued=await read();
+    assert.equal(continued.shapes.find(s=>s.shapeId==='10').text,title+'2');
+    await g.history('撤销');
+    await until(async()=>!(await g.status()).dirty,'undo title');
+    assert.equal((await read()).shapes.find(s=>s.shapeId==='10').text,title);
+    await g.history('重做');
+    await until(async()=>(await g.status()).dirty,'redo title');
+    assert.deepEqual(await author(),initial);
+    append('continued',{reopened,continued});
+    await shot('continued');
+  }
 }
