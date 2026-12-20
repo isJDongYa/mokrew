@@ -39,7 +39,7 @@ import { stagePdfAuthoredContentDrafts } from './pdfAuthoredContentDraft.js';
 import { appendPdfPageContent, maxPdfObjectNumber as maxObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream, resolvePdfArray as resolveArray, resolvedPdfDict as resolvedDict, samePdfRef as sameRef } from './pdfSessionMutationValues.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
 import { validatePdfNamedDestinationCommand, writePdfNamedDestinations } from './pdfNamedDestinationEditing.js';
-import { applyPdfPageImageCommand, appendPdfPageImageContent } from './pdfImageReplacement.js';
+import { addPdfImageObjects, pdfImportedImage, applyPdfPageImageCommand, appendPdfPageImageContent } from './pdfImageReplacement.js';
 import { validatePdfPageSurfaceCommand, writePdfPageSurfaces } from './pdfPageSurfaceEditing.js';
 import { planPdfDeleteVectorPath, planPdfVectorGroup, planPdfVectorMove, planPdfTransformVectorShape, planPdfVectorOrder, planPdfVectorOutline, planPdfVectorVertices, validatePdfVectorShape, writePdfPageVectors } from './pdfPageVectorEditing.js';
 import { planPdfImageDefinition } from './pdfImageDefinition.js';
@@ -1146,9 +1146,12 @@ function planPdfMutation(model, commands, environmentBonds) {
                 else if (addition.kind === 'pdf.addStampAnnotation') {
                     const style = pdfStampAnnotationStyle(addition);
                     const appearanceRef = ref(nextObjectNumber++);
-                    addObject(appearanceRef, createPdfStampAnnotationAppearanceStream(style));
+                    const artwork = style.stampName === 'Custom'
+                        ? addPdfImageObjects(pdfImportedImage(addition), () => ref(nextObjectNumber++), addObject)
+                        : undefined;
+                    addObject(appearanceRef, createPdfStampAnnotationAppearanceStream(style, artwork));
                     addObject(annotationRef, dict({ Type: name('Annot'), Subtype: name('Stamp'), Rect: style.rect, Name: name(style.stampName),
-                        ...(style.text ? { Contents: style.text } : {}), ...(addition.authorName ? { T: addition.authorName.trim() } : {}),
+                        ...(style.text ? { Contents: encodeTextValue(style.text) } : {}), ...(addition.authorName ? { T: encodeTextValue(addition.authorName.trim()) } : {}),
                         F: 4, C: style.color, CA: style.opacity, P: page.pageRef, AP: dict({ N: appearanceRef }), ...pdfAnnotationTimestampEntries(addition) }));
                 }
                 else if (addition.kind === 'pdf.addCaretAnnotation') {
@@ -1348,7 +1351,14 @@ function planPdfMutation(model, commands, environmentBonds) {
         if (command.kind === 'pdf.updateStampAnnotation') {
             const style = pdfStampAnnotationStyle(command, entries);
             Object.assign(entries, { Rect: style.rect, Name: name(style.stampName), C: style.color, CA: style.opacity });
-            if (style.text) entries.Contents = style.text; else delete entries.Contents;
+            if (command.text !== undefined) {
+                if (style.text) entries.Contents = encodeTextValue(style.text); else delete entries.Contents;
+            }
+            if (style.stampName === 'Custom') {
+                // The existing appearance is mapped from its BBox to the new annotation Rect.
+                addObject(update.ref, dict(entries));
+                continue;
+            }
             const appearanceRef = ref(nextObjectNumber++);
             addObject(appearanceRef, createPdfStampAnnotationAppearanceStream(style));
             entries.AP = dict({ N: appearanceRef }); addObject(update.ref, dict(entries)); continue;

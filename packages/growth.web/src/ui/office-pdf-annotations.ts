@@ -318,13 +318,14 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     openPdfStampGallery(tools, anchor, choice => review?.placeAnnotation?.(false, choice.caption, placement => {
       const [x,y,right,top] = placement.box;
       const edit = { operation:'addStampAnnotation', pageNumber:placement.page, x,y,width:right-x,height:top-y,
+        ...(choice.png?{mimeType:'image/png', dataBase64:choice.png.slice(choice.png.indexOf(',')+1)}:{}),
         stampName:choice.name, text:choice.description, createdAt:choice.createdAt, modifiedAt:choice.createdAt,
         ...(choice.author ? { authorName:choice.author } : {}) };
       tools.app.act(async () => {
         try { await (review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit)) }
         finally { placement.anchor.remove() }
       });
-    }, {width:150,height:40,element:choice.sample}));
+    }, {width:choice.width,height:choice.height,element:choice.sample}));
   }, { disabled:!review?.placeAnnotation });
   const caretLabel:Caption=['插字符号','Caret'];
   const insertSuggestion=(text='')=>{

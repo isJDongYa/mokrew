@@ -35,7 +35,7 @@ export async function checkPdfStampGalleryDesktop({activeDocument,call,host,eval
   await hit('open the comment ribbon','.document-ribbon [role=tab][aria-label="批注"]');
   await open();
   const previewSizes=await evaluate(`Array.from(document.querySelectorAll('.pdf-stamp-choice .pdf-stamp-sample'),node=>node.offsetHeight)`);
-  assert.equal(previewSizes.length,14);
+  assert.equal(previewSizes.length,27);
   assert.ok(previewSizes.every(value=>value===previewSizes[0] && value>20),JSON.stringify(previewSizes));
   const scroller=gallery+' .pdf-stamp-list',over=gallery+' [data-pdf-stamp="NotApproved"]';
   const hovered=await until(()=>evaluate(`(() => {const item=${ui(over)},b=item?.getBoundingClientRect();if(!b?.width)return;
