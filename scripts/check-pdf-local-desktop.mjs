@@ -685,6 +685,7 @@ export async function checkPdfLocalPictureDesktop(ctx){
   await selected(230,60);
   assert.deepEqual(await white(),textBeforeCrop);
   assert.equal(await cursor(ctx),0);
+  await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   await pointClick(ctx,quick+' '+action('退出'));
   await until(()=>evaluate('!'+ui(quick)+' && !'+ui(width)),'exit image tools');
   await pick();
@@ -697,6 +698,11 @@ export async function checkPdfLocalPictureDesktop(ctx){
   await selected(230,60);
   const lock=size+action('锁定比例');
   assert.equal(await evaluate(ui(lock)+'.getAttribute("aria-pressed")'),'true');
+  const dimensions=async()=>{
+    const more=bar+action('更多当前工具');
+    if(ctx.visualWidth===416 && await evaluate(ui(more)+'?.getAttribute("aria-expanded")==="false"'))await pointClick(ctx,more);
+  };
+  await dimensions();
   await enterNumber(ctx,width,115);await selected(115,30);
   await shot('pdf-L063-locked');
   await pointClick(ctx,size+action('应用尺寸')+':enabled');
@@ -704,6 +710,7 @@ export async function checkPdfLocalPictureDesktop(ctx){
   const revision=(await preview(ctx)).astRevision.revision;
   await until(()=>evaluate(ui(stage(1)+' .pdf-surface')+'?.dataset.pdfRevision==="'+revision+'"'),'refresh the selected image after applying its width');
   await selected(115,30);
+  await dimensions();
   await pointClick(ctx,lock);
   assert.equal(await evaluate(ui(lock)+'.getAttribute("aria-pressed")'),'false');
   await enterNumber(ctx,height,48);await selected(115,48);
@@ -2383,9 +2390,11 @@ export async function checkPdfLocalSuggestDesktop(ctx){
   const {hit,ui,evaluate,until,shot,project}=ctx;
   await openReview(ctx);
   const actual=readFileSync(join(project,C)),original=await joinedPageText(ctx),old=await annotations(ctx);
+  await hit('restore selectable text scale','.pdf-zoom-status');
+  await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="100%"'),'unscaled suggestion glyphs');
   assert.ok(original.includes('gate'));
   await dragLine(ctx,1,'gate');
-  console.log('PDF-L081 chosen',await evaluate('window.getSelection().toString()'));
+  assert.equal(await evaluate('window.getSelection().toString()'),'gate');
   await hit('mark word as a replacement',ribbon('替换符')+':enabled');
   await annotationText(ctx,'dock');
   await readyStep(ctx,1);
@@ -2483,10 +2492,18 @@ export async function checkPdfLocalCalloutDesktop(ctx){
   const {ui,evaluate,hit,until,shot,project}=ctx;
   await openReview(ctx);
   const actual=readFileSync(join(project,C)),initial=await annotations(ctx),original=await joinedPageText(ctx);
+  if(ctx.visualWidth===416)await hit('hide the list to expose the callout area',ribbon('批注列表'));
   await hit('start callout',ribbon('指示批注'));
   const drawing=async mode=>until(()=>evaluate('!!document.querySelector("[data-pdf-drawing=annotation-'+mode+']")'),'placement of '+mode);
-  await drawing('point');await paperMouse(ctx,400,395,1,612,792);
-  await drawing('area');await paperDrag(ctx,200,330,330,288,612,792);
+  await drawing('point');
+  await evaluate(ui(stage(1)+' .pdf-surface')+'.scrollIntoView({block:"center",inline:"center"})');
+  await until(()=>evaluate('(()=>{const p='+ui(stage(1)+' .pdf-surface')+',r=p?.getBoundingClientRect(); return r&&p.contains(document.elementFromPoint(r.x+r.width*400/612,r.y+r.height*(1-395/792)))})()'),'reachable callout point');
+  await paperMouse(ctx,400,395,1,612,792);
+  await drawing('area');
+  await until(()=>evaluate('(()=>{const p='+ui(stage(1)+' .pdf-surface')+',r=p?.getBoundingClientRect();return r&&p.contains(document.elementFromPoint(r.x+r.width*200/612,r.y+r.height*(1-330/792)))})()'),'reachable callout box');
+  await shot('pdf-callout-area-start');
+  await paperDrag(ctx,200,330,330,288,612,792);
+  await shot('pdf-callout-area-end');
   await annotationText(ctx,'Handoff here','.form-popover textarea');await readyStep(ctx,1);
   const verify=async()=>{
     const items=await annotations(ctx),item=items.find(i=>i.intent==='FreeTextCallout');
@@ -2506,10 +2523,21 @@ export async function checkPdfLocalCalloutDesktop(ctx){
     return {box:item.calloutBox,line:item.callout};
   };
   const before=await verify();await shot('pdf-L083-callout');
+  if(!await evaluate('!!'+ui(cardFor('Handoff here'))))await hit('review the new callout',ribbon('批注列表'));
   await hit('select callout text',cardFor('Handoff here'));
+  if(ctx.visualWidth===416)await hit('expose the callout box for dragging',ribbon('批注列表'));
   const frame='.pdf-annotation-transform[data-pdf-free-text] polygon';
-  const b=await until(()=>evaluate(ui(frame)+'?.getBoundingClientRect().toJSON()'),'move callout box');
-  const start={x:b.left+b.width*.3,y:b.top+1};
+  if(ctx.visualWidth===416) {
+    await hit('separate callout edges from resize handles','.pdf-zoom-status');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="100%"'),'actual size callout');
+  }
+  await evaluate(ui(frame)+'.scrollIntoView({block:"center",inline:"center"})');
+  const start=await until(()=>evaluate(`(()=>{
+    const frame=${ui(frame)}, b=frame?.getBoundingClientRect();
+    if(!b?.width)return;
+    const x=b.left+b.width*.3,y=b.top+1;
+    return document.elementFromPoint(x,y)?.matches(".pdf-annotation-transform-hit")&&{x,y};
+  })()`),'move the box edge without resizing');
   console.log('PDF-L083 drag',await evaluate('document.elementFromPoint('+start.x+','+start.y+')?.outerHTML.slice(0,155)'));
   await gesture(ctx,start,{x:start.x-28,y:start.y+39},true);
   await readyStep(ctx,2);
@@ -2710,6 +2738,15 @@ async function testSizes(ctx,file) {
     assert.equal(await evaluate(ui(sizePopup+'input')+'.value'),'23');
     await shot('pdf-L048-size-limit');
     await enter('17 pt');await readyStep(ctx,1);await expected(17);
+    await change('2',2,2);
+    await hit('down to the size limit',ribbon('减小字号 1 pt')+':enabled');await readyStep(ctx,3);await expected(1);
+    assert.ok(await evaluate('!!'+ui(ribbon('减小字号 1 pt')+':disabled')));
+    assert.equal((await textItems(ctx)).find(i=>i.text==='BOLD').fontSize,1);
+    await shot('pdf-size-1pt-lower-limit');
+    await historyStep(ctx,'撤销',2);await expected(2);
+    await historyStep(ctx,'重做',3);await expected(1);
+    await historyStep(ctx,'撤销',2);await expected(2);
+    await historyStep(ctx,'撤销',1);await expected(17);
     await hit('plus one',ribbon('增大字号 1 pt'));await readyStep(ctx,2);await expected(18);
     await hit('minus one',ribbon('减小字号 1 pt'));await readyStep(ctx,3);await expected(17);
     await historyStep(ctx,'撤销',2);await expected(18);
@@ -2779,6 +2816,9 @@ export async function checkPdfLocalDecorationDesktop(ctx){
     assert.ok(current && !current.editorAppearance.risePoints && !current.editorAppearance.underline && !current.editorAppearance.strike);
   };
   await baseline();
+  await paperMouse(ctx,360,130);
+  await dragLine(ctx,1,'RE');
+  assert.equal(await cursor(ctx),7);
   await hit('explain body fill limit',ribbon('正文文字底色')+':enabled');
   await until(()=>evaluate('document.querySelector("#notice").textContent.includes("可靠保留底色")'),'inform of non-persistent fill');
   await shot('pdf-L050-unsupported-fill');
