@@ -1017,6 +1017,14 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         ? frames.get(floatingTable) : undefined;
       const tableAnchor = object(frame?.picture.anchor);
       const y = object(tableAnchor.vertical);
+      // Keep the logical anchor with the first usable row. A grip drag
+      // changes the coordinate system to page-relative. It must not move
+      // that anchor back onto the preceding column or sheet.
+      while (frame && (used > 0 || offset > 0 || page.reserved > 0)
+        && used + (measurement.tableStart ?? 0) + page.reserved > capacity + .05) {
+        advance();
+        measurement = measure(index);
+      }
       const startY = pixels(points(y.offset, 0)) - (y.relativeFrom === 'page' ? page.margin.top : 0);
       const deltaY = y.relativeFrom === 'paragraph' ? startY : startY - used - offset;
       if (floatingTable && frame && measurement.height + Math.max(0, used + deltaY) <= capacity - page.reserved) {
