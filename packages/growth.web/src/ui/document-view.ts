@@ -3412,7 +3412,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return list(obj(word.styleSheet).styles).filter(item => typeof item.id === 'string' && typeof item.name === 'string') as WordClipboardStyle[];
   }
   type ClipboardTarget = { paragraphId: string; startOffset: number; endOffset: number;
-    range?: WordHistorySelection; joins?: Fields[]; plain?: string; expectedLength?:number; hasSuffix?:boolean };
+    range?: WordHistorySelection; joins?: Fields[]; plain?: string; expectedLength?:number; hasSuffix?:boolean; numberedTarget?:boolean };
   const clipboardText = (item: Fields | undefined) =>
     isWordTextEditable(list(item?.runs).map(({ href: _href, ...run }) => run));
   function wordClipboardSelection(range: WordHistorySelection | undefined = wordTarget.revisionRange &&
@@ -3456,7 +3456,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const { paragraphId, startOffset, endOffset } = selected;
     const local = wordLocalPaste(wordParagraphSelection(paragraphId,startOffset,endOffset));
     let edits = await wordPasteCommands(source, mode, { paragraphId, startOffset, endOffset }, styles, selected.hasSuffix,
-      local && !wordNoteParagraphs.has(paragraphId) ? undefined : list(obj(snapshot.word).bookmarks).map(mark=>text(mark.name)));
+      local && !wordNoteParagraphs.has(paragraphId) ? undefined : list(obj(snapshot.word).bookmarks).map(mark=>text(mark.name)),
+      !local && selected.numberedTarget);
     // A note has a different relationship owner. The note editor applies
     // these objects on its own paragraph, in the same transaction as text.
     const attached=wordNoteParagraphs.has(paragraphId) && source.html?.includes('data-mokrew-clip=') && !edits.some(edit=>edit.kind==='word.splitAtSelection')
@@ -3517,7 +3518,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const styles = wordClipboardStyles();
     const last=selected.range?.end ?? {paragraphId:selected.paragraphId,offset:selected.endOffset};
-    selected={...selected,hasSuffix:last.offset<text(wordNodes.get(last.paragraphId)?.text).length};
+    selected={...selected,hasSuffix:last.offset<text(wordNodes.get(last.paragraphId)?.text).length,
+      numberedTarget:!selected.joins?.length && Boolean(wordNodes.get(selected.paragraphId)?.numberingId)};
     const result = await prepareWordPaste(source, mode, selected, styles);
     if (!result || revision !== document?.revision) return;
     const { native, end, after, tailId } = result;

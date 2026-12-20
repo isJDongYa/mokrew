@@ -47,8 +47,10 @@ export function serializeList(block:Fields | undefined) {
   if (!block?.numberingId || !block.numberingDefinition) return;
   const level = object(block.numberingDefinition);
   const format = object(level.paragraphFormat);
+  const counters = object(block.listMarker).fieldCounters;
+  const visible = block.listValue ?? (Array.isArray(counters)?counters[Number(block.numberingLevel??0)]:undefined);
   return JSON.stringify({group:block.numberingId, level:block.numberingLevel ?? 0,
-    format:level.format, pattern:level.levelText, start:level.start, suffix:level.suffix,
+    format:level.format, pattern:level.levelText, start:visible??level.start, suffix:level.suffix,
     restart:level.restartAfterLevel === null ? 0 : typeof level.restartAfterLevel === 'number' ? level.restartAfterLevel+1 : undefined,
     indent:format.leftIndent, hanging:format.hangingIndent, font:object(level.textStyle).fontFamily});
 }
@@ -62,7 +64,7 @@ export function clipboardList(value:string|null):ClipboardList | undefined {
   const indent=within(data.indent,720,(level+1)*24);
   const format=stringValue(data.format), suffix=stringValue(data.suffix);
   const clean=(v:unknown,max:number)=>stringValue(v).replace(/[\u0000-\u001f\u007f]/gu,'').slice(0,max);
-  if (!['decimal','bullet','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'].includes(format)) return;
+  if (!['decimal','bullet','decimalEnclosedCircle','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'].includes(format)) return;
   const pattern=clean(data.pattern,80);
   if (!pattern) return;
   return {group,level,definition:{format,pattern,indent,hanging:within(data.hanging,indent,Math.min(18,indent)),
@@ -82,7 +84,8 @@ export function pasteLists(commands:Fields[],ids:string[],lists:(ClipboardList|u
       hanging:18,start:1,restart:k,suffix:'tab'}));
     while (i<end && lists[i]?.group===first.group) {
       const item=lists[i++]!;
-      levels[item.level]=item.definition;
+      // The first copied item can be a continuation, e.g. 7/8 out of 1…10.
+      if (!paragraphLevels.includes(item.level)) levels[item.level]=item.definition;
       paragraphLevels.push(item.level);
     }
     commands.push({kind:'word.editList',action:'set',scope:'selected',startParagraphId:ids[start],endParagraphId:ids[i-1],
@@ -155,13 +158,14 @@ export function importedRuns(runs:ClipboardRun[],styles:WordClipboardStyle[],com
 
 export type WordClipboardStyle = { id: string; type: string; name: string; runFormat?: Fields; paragraphFormat?: Fields };
 export type Fragment = {
+  completeList?:boolean;
   paragraphs:(Fields & {runs:ClipboardRun[]; paragraphStyle?: {name:string;runFormat?:Fields;paragraphFormat?:Fields}})[];
   tables:{after:number;rows:string[][]}[];
   images:{index:number;offset:number;mimeType:string;base64:string;width:number;height:number;alt?:string}[];
   marks:{begin:number;finish:number;start:number;end:number;name:string}[];
 };
 export function planWordFragment(fragment:Fragment,mode:'source'|'destination',selection:SelectedWordRange,
-  styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[],paragraphId:()=>string){
+  styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[],paragraphId:()=>string,numberedTarget=false){
   const {paragraphs,tables,images,marks}=fragment;
   if(!Array.isArray(paragraphs)||!paragraphs.length||paragraphs.length>129||!Array.isArray(images)||!Array.isArray(marks)
       ||!Array.isArray(tables)||images.length+marks.length+tables.length>1000) throw new TypeError('Invalid DOCX clipboard fragment');
@@ -186,8 +190,20 @@ export function planWordFragment(fragment:Fragment,mode:'source'|'destination',s
     names.set(name.toLowerCase(),next);
   }
   const splits:Fields[]=[];
+  let prefix=selection.startOffset;
+  const lists=paragraphs.map(p=>clipboardList(serializeList(p)??null));
+  // Pasting entire list items at a numbered paragraph's end creates siblings.
+  // Partial text selections still join the two endpoint paragraphs.
+  if (numberedTarget && fragment.completeList===true && paragraphs.length>1 && lists.every(Boolean)
+      && prefix>0 && prefix===selection.endOffset && !hasSuffix) {
+    ids[0]=paragraphId();
+    items.push({text:'\n'});
+    splits.push({kind:'word.splitAtSelection',paragraphId:selection.paragraphId,
+      startOffset:prefix,endOffset:prefix+1,newParagraphId:ids[0]});
+    prefix=0;
+  }
   for(const [i,block] of paragraphs.entries()){
-    let length=i?0:selection.startOffset;
+    let length=i?0:prefix;
     for(const run of block.runs){
       let href=clipboardHref(run.href??null);
       if(href?.startsWith('#'))href='#'+(names.get(href.slice(1).toLowerCase())??href.slice(1));
@@ -216,11 +232,13 @@ export function planWordFragment(fragment:Fragment,mode:'source'|'destination',s
   commands.push({kind:'word.editTextSelection',...selection,styleMode:mode,runs},...splits);
   // Preserve the destination paragraph style around partially replaced text.
   if(mode==='source') for (const [i,{paragraphStyle:style}] of paragraphs.entries()) {
-    if(!style?.name || i===0 && selection.startOffset>0 || i===paragraphs.length-1 && hasSuffix) continue;
+    if(!style?.name || i===0 && prefix>0 || i===paragraphs.length-1 && hasSuffix) continue;
     const styleId=importStyle('paragraph',style.name,allowedFormat(style.runFormat??{}),paragraphProperties(style.paragraphFormat));
     commands.push({kind:'word.setParagraphFormat',paragraphId:ids[i],paragraphFormat:{styleId}});
   }
-  pasteLists(commands,ids,paragraphs.map(p=>clipboardList(serializeList(p)??null)),selection.startOffset>0,hasSuffix);
+  // Split paragraphs inherit the destination list. Only source formatting
+  // should allocate a new instance and map the copied levels into it.
+  if(mode==='source')pasteLists(commands,ids,lists,prefix>0,hasSuffix);
   for(const {after,rows} of tables){
     if(!position(after,0)) throw new TypeError('Invalid DOCX clipboard table');
     commands.push({kind:'word.pasteTable',afterParagraphId:ids[after],
@@ -233,11 +251,11 @@ export function planWordFragment(fragment:Fragment,mode:'source'|'destination',s
       throw new TypeError('Invalid DOCX clipboard picture');
     }
     const ext=mimeType==='image/jpeg'?'jpg':mimeType.slice(6);
-    commands.push({kind:'word.insertImage',paragraphId:ids[index],offset:offset+(index===0?selection.startOffset:0),
+    commands.push({kind:'word.insertImage',paragraphId:ids[index],offset:offset+(index===0?prefix:0),
       fileName:'Clipboard image '+(i+1)+'.'+ext,mimeType,base64,width,height,alt});
   }
   for(const mark of marks)commands.push({kind:'word.insertBookmark',name:names.get(mark.name.toLowerCase()),
     startParagraphId:ids[mark.begin],endParagraphId:ids[mark.finish],
-    startOffset:mark.start+(mark.begin===0?selection.startOffset:0),endOffset:mark.end+(mark.finish===0?selection.startOffset:0)});
+    startOffset:mark.start+(mark.begin===0?prefix:0),endOffset:mark.end+(mark.finish===0?prefix:0)});
   return commands;
 }

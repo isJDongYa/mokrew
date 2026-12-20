@@ -243,7 +243,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       checkTextTarget(word, { kind: 'word.editTextSelection', ...selection });
       const commands = planWordFragment(fragment, styleMode, selection, word.styleSheet?.styles ?? [],
         endOffset < host.text.length, word.bookmarks.map(mark => mark.name),
-        () => 'word:para:' + nextDocumentIdentifierBytes(4).toString('hex').toUpperCase());
+        () => 'word:para:' + nextDocumentIdentifierBytes(4).toString('hex').toUpperCase(), Boolean(host.numberingId));
       // Run only the typed edits produced by the planner. Keep the draft private
       // until every imported reference has been validated against its new owner.
       const batch = { kind: 'document.batch', commands };

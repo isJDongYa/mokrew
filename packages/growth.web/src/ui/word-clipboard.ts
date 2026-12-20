@@ -431,20 +431,20 @@ export function rememberWordFragment(html:string, read?:()=>Promise<unknown>):st
 }
 
 async function fragmentCommands(clipboard:WordClipboardData,mode:WordPasteMode,selection:SelectedWordRange,
-  styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[]){
+  styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[],numberedTarget:boolean){
   const current=()=>copies.find(entry=>entry.value===clipboard)?.fragment ?? transfer;
   const item=current();
   if(mode==='plain'||!item||!clipboard.html?.includes('data-mokrew-clip="'+item.key+'"'))return;
   const fragment=await item.data;
   if(!fragment||item!==current())return;
   return planWordFragment(fragment,mode,selection,styles,hasSuffix,bookmarkNames,()=>
-    'word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase());
+    'word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase(),numberedTarget);
 }
 
 export async function wordPasteCommands(clipboard: WordClipboardData, mode: WordPasteMode, selection: SelectedWordRange,
-  styles: WordClipboardStyle[], hasSuffix=false, bookmarkNames?:string[]): Promise<Fields[]> {
+  styles: WordClipboardStyle[], hasSuffix=false, bookmarkNames?:string[], numberedTarget=false): Promise<Fields[]> {
   if(bookmarkNames){
-    const batch=await fragmentCommands(clipboard,mode,selection,styles,hasSuffix,bookmarkNames);
+    const batch=await fragmentCommands(clipboard,mode,selection,styles,hasSuffix,bookmarkNames,numberedTarget);
     if(batch)return batch;
   }
   const commands: Fields[] = [];
