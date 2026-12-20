@@ -1,8 +1,6 @@
-import { tree } from './document-check.mjs';
-import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import { installed } from './document-check.mjs';
 
-const engine=module=>import(pathToFileURL(resolve(tree,'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime',module+'.js')));
+const engine = module => installed('growth.document.pdf/dist/engine/pdfRuntime/' + module + '.js');
 const {parsePdfDocumentAst:parse,applyPdfDocumentAstMutation,compilePdfDocumentAst}=await engine('document/pdfDocumentAst');
 const {pdfDict,pdfRef}=await engine('editing/pdfSessionMutationValues');
 

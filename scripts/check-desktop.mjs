@@ -3944,6 +3944,9 @@ try {
         await until(() => evaluate(`Boolean(${ui('.office-quick-actions button[aria-label="撤销"]:not(:disabled)')})`), 'native PDF edit is undoable');
         await evaluate(ui('.office-quick-actions button[aria-label="撤销"]') + '.click()');
         await until(async () => (await read()).formFields.find(field => field.name === 'shift').value === 'AM', 'native PDF radio group restores its prior state');
+        const canRedo = ui('.office-quick-actions button[aria-label="重做"]:enabled');
+        await until(() => evaluate(`Boolean(${canRedo}) && ${shift}?.value === 'AM'`),
+          'PDF controls show the restored radio value and redo action');
         await evaluate(ui('[role=tab][aria-label="开始"]') + '.click()');
       }
       let target = { docx: '.document-pane [data-paragraph]', xlsx: '.document-pane td.worksheet-active-cell',

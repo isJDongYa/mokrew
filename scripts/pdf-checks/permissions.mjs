@@ -61,6 +61,10 @@ test('PDF-K-033/181 separate local assistive reading, printing and agent extract
       for(const scope of ['overview','page','text','objects','annotations','fields','attachments','signatures','layers','paragraphs','tables','search','outline','diagnostics','compilation']) {
         await deny(scope,()=>query(id,scope,scope==='page'?{page:1}:scope==='search'?{query:'BAY'}:{}));
       }
+      for (const materialize of [false, true]) {
+        await deny('selection-reference', () => project({ view: 'selection-reference', materialize,
+          anchor: {format: 'pdf', page: 1} }));
+      }
       await deny('default',()=>tool('document_read',{id}));
       await deny('render',()=>tool('document_render',{id,page:1}));
       for (const view of ['text','page-copy','page-image','form-data','annotation-data','scan-export','pdf-image-export','pdf-docx-conversion'])

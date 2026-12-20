@@ -193,9 +193,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
             {code:'pdf-signature-rewrite',signatureImpact:'invalidated'});
         }
       }
-      if (request.view === 'pdf-agent-ast') {
+      if (request.view === 'pdf-agent-ast' || request.view === 'selection-reference') {
         signal?.throwIfAborted();
-        const selector=record(request.selector,'PDF 读取范围'),scope=selector.scope;
+        const reference = request.view === 'selection-reference';
+        const selector = reference ? { scope: 'selection' } : record(request.selector, 'PDF 读取范围');
+        const scope = selector.scope;
         if (!policy.actions.agentRead && !(scope==='capabilities' && access?.copy===false))
           throw new Error('当前 PDF 的用户权限不允许读取文档内容。');
         const { readPdfAgentAst,readPdfAgentSignatures } = await import('./engine/pdfRuntime/document/pdfAgentAst.js');
@@ -205,12 +207,18 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           return readPdfAgentSignatures(snapshot,request.selector,{access,signal});
         const hitContext=scope==='objects' && selector.point!==undefined
           ? (await drawing.context()).createCanvas(1,1).getContext('2d') : undefined;
-        return readPdfAgentAst(snapshot, selector, {
+        const options: Parameters<typeof readPdfAgentAst>[2] = {
           hitContext,
           bindAttachment:resource=>attachmentResources.bind(snapshot,resource),
           filePath:source.name, ...engineOptions, signal, access, readOnly:!native || request.readOnly === true
             || Boolean(certification) || legacyPageReorderOnly || access?.modify === false,
-        });
+        };
+        if (reference) {
+          const { readPdfReferenceSelection } = await import('./engine/pdfRuntime/document/pdfReferenceSelection.js');
+          const text = readPdfReferenceSelection(snapshot, request.anchor, options);
+          return { text: request.materialize === true ? text : '' };
+        }
+        return readPdfAgentAst(snapshot, selector, options);
       }
       if (request.view==='ocr-drop-candidate') {
         if (!policy.actions.extract) throw new Error('当前 PDF 的用户权限不允许识别。');
