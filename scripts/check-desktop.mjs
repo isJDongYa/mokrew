@@ -892,6 +892,7 @@ try {
       outputControls: ['./check-docx-document-output-desktop.mjs','files','outputControls'],
       nativeViewNoteRules: ['./check-docx-menu-views-desktop.mjs','noteRuleFiles','checkNativeViews'],
       themeIdentity: ['./check-docx-theme-identity-desktop.mjs','book','identity'],
+      diagramExtensions: ['./check-docx-diagram-extensions-desktop.mjs','book','branches'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],

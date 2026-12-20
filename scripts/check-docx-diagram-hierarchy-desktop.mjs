@@ -5,8 +5,13 @@ import { unzipSync } from 'fflate';
 
 export const diagramHierarchyFixtures = ['docx-94-canal-shift-smartart-hierarchy.docx'];
 
-export async function checkDocxDiagramHierarchy({ openOffice, reopenSavedOffice, saveDocument, activeDocument, host,
-  evaluate, until, shot, passed, hit, click, mouseClick, valueOf, waitForForm, toggleMax, resize, project, savedChecklistSamples, ui }) {
+export async function checkDocxDiagramHierarchy(context) {
+  await exerciseDiagramHierarchy(context);
+  context.passed('DOCX-E191');
+}
+
+export async function exerciseDiagramHierarchy({ openOffice, reopenSavedOffice, saveDocument, activeDocument, host,
+  evaluate, until, shot, hit, click, mouseClick, valueOf, waitForForm, toggleMax, resize, project, savedChecklistSamples, ui }) {
   const [name] = diagramHierarchyFixtures;
   const paper = '.document-body .office-page';
   const graphic = paper + ' .word-diagram[role="img"]';
@@ -90,8 +95,9 @@ export async function checkDocxDiagramHierarchy({ openOffice, reopenSavedOffice,
   assert.deepEqual(restored[targets[0]],artifacts[targets[0]]);
   await reopenSavedOffice(name, paper);
   await painted('The original reporting structure renders again from the demoted native file', demotePaint);
-  assert.deepEqual((await diagram()).hierarchy, initial.hierarchy);
+  const demoted = await diagram();
+  assert.deepEqual(demoted.hierarchy, initial.hierarchy);
   await shot('docx-94-demoted-hierarchy-reopened');
   await toggleMax(false);
-  passed('DOCX-E191');
+  return {initial,promoted,demoted};
 }
