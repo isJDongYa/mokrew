@@ -4801,6 +4801,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       },storyUnavailable);
       entries.push({section,label:local(['脚注','Footnote']),run:showWordFootnote,
         disabled:storyUnavailable||!!wordStoryEdit});
+      native(['显示脚注和尾注分隔线','Show footnote and endnote separators'],!documentRoot.hasAttribute('data-word-hide-note-rules'),()=>{
+        documentRoot.toggleAttribute('data-word-hide-note-rules');
+        syncRibbon();
+      },wordWebEditing||outlineTools.enabled());
       native(['网格线','Gridlines'],drawingGrid.visible(),drawingGrid.toggle,wordWebEditing||outlineTools.enabled());
       const markup=commands.find(item=>item.section===section&&item.label===local(['标记','Markup']));
       if(markup) entries.push({...markup,group:undefined});

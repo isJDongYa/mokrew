@@ -2961,6 +2961,9 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
 .word-page-notes { position: absolute; inset-inline: var(--page-left, 32px) var(--page-right, 32px); inset-block-end: var(--page-bottom, 26px) }
 .word-note-separator { display: flow-root; padding-block-end: 6px }
 .word-note-rule { display: block; inline-size: 30%; border-block-start: 1px solid #929292 }
+@media screen {
+  .document-body[data-word-hide-note-rules] .word-note-rule { visibility: hidden }
+}
 .word-note-rule[data-note-separator-mark="continuation-separator"] { inline-size: 100% }
 .word-note-entry { display: flex; align-items: baseline; gap: .55em; font-size: .86em }
 .word-note-content { display: flow-root; min-inline-size: 0 }

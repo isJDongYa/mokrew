@@ -4,6 +4,8 @@ import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
 import {setup,viewState,statusScreen} from './check-docx-status-reading-desktop.mjs';
 import {book,mixed} from './check-docx-story-paper-desktop.mjs';
 import {viewWeb,webObjects} from './check-docx-view-ribbon-desktop.mjs';
+import {wordStoryFixtures} from './check-docx-stories-desktop.mjs';
+export const noteRuleFiles=[...book,...wordStoryFixtures];
 export {book,mixed,webObjects};
 export const changes=['docx-25-relief-valve-review.docx'];
 
@@ -13,6 +15,10 @@ export async function checkNativeViews(c){
   const key=process.env.MOKREW_DOCX_SCENARIO;
   await runNativeMenu(c,key,async (press,rows)=>{
     const issue=(name,expected)=>press('视图',name,expected);
+    const verify=async(name,value)=>{
+      await c.until(()=>rows('视图').some(r=>r.route[1]===name&&r.checked===value),name+' '+value);
+    };
+    if(key==='nativeViewNoteRules')return noteRules(c,issue,verify);
     if(key==='nativeViewFlow')return viewWeb(c,issue);
     if(key==='nativeViewScreen')return statusScreen(c,issue);
     const changed=key==='nativeViewReview'||key==='nativeViewMarkup';
@@ -21,9 +27,6 @@ export async function checkNativeViews(c){
       await issue(name,expected);
       if(typeof expected?.[name]==='boolean')await verify(name,!expected[name]);
       await t.idle();
-    };
-    const verify=async(name,value)=>{
-      await c.until(()=>rows('视图').some(r=>r.route[1]===name&&r.checked===value),name+' '+value);
     };
     const run={nativeViewStory:story,nativeViewNote:note,nativeViewNoNote:emptyNote,nativeViewModes:modes,nativeViewPanels:panels,nativeViewRuler:ruler,nativeViewGrid:grid,nativeViewZoom:zoom,nativeViewReview:review,nativeViewMarkup:markup}[key];
     assert.ok(run,key);
@@ -365,6 +368,79 @@ async function note(c,t,act){
   await go(true,'from-marker');assert.deepEqual(await go(false,'back-marker'),back);
   c.passed('UI-N056');
 }
+function readNoteRules(selector){
+  const pages=[...document.querySelectorAll(selector)];
+  return pages.flatMap((p,i)=>Array.from(p.querySelectorAll('[data-word-note-key]'),entry=>{
+    const key=entry.dataset.wordNoteKey;
+    const bar=entry.previousElementSibling?.querySelector('.word-note-rule[data-note-separator-mark="separator"]');
+    const ref=pages.map(page=>page.querySelector('[data-word-note-ref="'+key+'"]')).find(Boolean);
+    const style=bar&&getComputedStyle(bar);
+    return {key,page:i+1,text:entry.querySelector('.word-note-content').textContent.trim(),
+      ref:ref?.textContent,back:entry.querySelector('.word-note-back').textContent,
+      bounds:[entry.offsetTop,entry.offsetHeight,bar?.offsetTop,bar?.offsetWidth],
+      border:style?.borderTopStyle,visibility:style?.visibility};
+  }));
+}
+async function noteRules(c,issue,verify){
+  const {collectWordPrint,checkPrintedSheets}=await import('./check-docx-print-parity-desktop.mjs');
+  const label='显示脚注和尾注分隔线';
+  await c.evaluate('('+collectWordPrint.toString()+')()');
+  for(const [index,file] of noteRuleFiles.entries()){
+    if(index)await c.toggleMax(false);
+    const key='nativeViewNoteRules-'+index;
+    const t=await setup(c,file,key);
+    const notes=w=>[w.footnotes,w.endnotes,w.noteSpecialStories];
+    const expected=Object.fromEntries(['footnote','endnote'].flatMap(type=>
+      t.word[type+'s'].map(n=>[type+':'+n.id,n.text.trim()])));
+    assert.deepEqual(Object.keys(expected),index?['footnote:9','endnote:11']:['footnote:1']);
+    const read=async(stage,visible,printing=false)=>{
+      const query=printing?'.word-print-sheets .word-print-paper':paper+'[data-document-page]';
+      const result=await c.evaluate('('+readNoteRules.toString()+')('+JSON.stringify(query)+')');
+      t.log(stage,{result});
+      assert.equal(result.length,Object.keys(expected).length);
+      assert.deepEqual(Object.fromEntries(result.map(n=>[n.key,n.text])),expected);
+      for(const n of result){
+        assert.ok(n.ref);assert.equal(n.back,n.ref);
+        assert.equal(n.border,'solid');assert.ok(n.bounds[1]>0&&n.bounds[3]>0);
+        assert.equal(n.visibility,visible?'visible':'hidden');
+      }
+      return result.map(({visibility,...rest})=>rest);
+    };
+    const print=async stage=>{
+      await t.click('button.word-preview-button:enabled');
+      const sheets='.word-print-sheets .word-print-paper';
+      await t.d.observe('.word-print-preview[open] '+sheets);
+      const preview=await read(stage,true,true);
+      const count=await c.evaluate('document.querySelectorAll("'+sheets+'").length');
+      const {items,hash}=await checkPrintedSheets(c,key+'-'+stage,t.report,Array.from({length:count},(_,i)=>[i+1]));
+      const compact=text=>text.replace(/\s+/gu,'');
+      for(const n of preview){
+        const text=items[n.page-1].text.map(part=>part.s).join('');
+        assert.ok(compact(text).includes(compact(n.text)),n.key);
+      }
+      t.log(stage+'-printed',{hash});
+      await t.d.press('Escape','Escape',27);await t.idle();
+      return {preview,items};
+    };
+    await t.focus();await verify(label,true);
+    const initial=await read('initial',true);
+    await issue(label,{[label]:true});await verify(label,false);
+    await issue('脚注');
+    const target='word:'+Object.keys(expected)[0]+'/paragraph/0';
+    await c.until(async()=>(await t.d.cursor())?.id===target,'enter footnote with separator hidden');
+    await t.idle();await t.shot('hidden');
+    assert.deepEqual(await read('hidden',false),initial);
+    const hidden=await print('print-hidden');
+    await issue(label,{[label]:false});await verify(label,true);
+    await t.idle();await t.shot('restored');
+    assert.deepEqual(await read('restored',true),initial);
+    assert.deepEqual(await print('print-restored'),hidden);
+    assert.deepEqual(notes(await t.d.word()),notes(t.word));
+    await t.finish();
+  }
+  c.passed('UI-N057');
+}
+
 async function emptyNote(c,t,act){
   await t.focus();const before=await t.d.cursor();
   assert.equal(await c.evaluate("document.querySelectorAll('.document-body [data-word-note-ref]').length"),0);
