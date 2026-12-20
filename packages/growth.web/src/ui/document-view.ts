@@ -63,7 +63,7 @@ import { wordGoTo, wordGoToPanel, type WordLocation } from './word-go-to.js';
 import { createWordOutlineTools } from './word-outline-tools.js';
 import { wordNavigationFind } from './word-navigation-find.js';
 import type { WordFindGroup, WordFindHit, WordFindState } from './word-advanced-find.js';
-import { fitWordText,scaleWordText, paintWordDropCaps, paintWordEastAsianLayout, wordVerticalParagraph } from './word/render/word-typography-layout.js';
+import { fitWordText,scaleWordText, paintWordDropCaps, paintWordEastAsianLayout, paintWordCombinedRuns, type WordCombinedRun, wordVerticalParagraph } from './word/render/word-typography-layout.js';
 import { createWordPairedView } from './word-paired-view.js';
 import { createWordComments } from './word-comments.js';
 import { wordReadingOrder } from './word-reading-order.js';
@@ -13913,6 +13913,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         paragraph.style.setProperty('hanging-punctuation','none');
       prepareWordParagraphSurface(paragraph, style);
       const runs = list(block.runs);
+      const combinedRuns:WordCombinedRun[]=[];
       const parentControl = !story && block.parentContentControlId
         ? list(word.contentControls).find(control => control.contentControlId === block.parentContentControlId) : undefined;
       const blockWidget = parentControl && ['dropdown', 'combo-box', 'date', 'checkbox'].includes(text(parentControl.type))
@@ -14104,9 +14105,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             paragraph.dataset.wordEastAsianCellLine='';
           }
         }
+        const contentControl = obj(run.contentControl);
+        const controlRun = text(contentControl.id) || blockWidget;
         const ruby = obj(run.ruby);
         if (!list(ruby.annotationRuns).length) {
-          paintWordEastAsianLayout(span, obj(appearance.eastAsianLayout), Boolean(vertical), ['lrTbV', 'tbV'].includes(direction));
+          const east=obj(appearance.eastAsianLayout);
+          if(east.combine===true && Number.isSafeInteger(east.id) && size>0 && !span.hidden && !span.childElementCount
+            && !run.href && !run.fieldId && !run.image && !run.math && !controlRun && !run.revision
+            && !appearance.fitWidth && !appearance.scaling && span.textContent && !/[\t\r\n]/u.test(span.textContent))
+            combinedRuns.push({node:span,layout:east,size});
+          else paintWordEastAsianLayout(span, east, Boolean(vertical), ['lrTbV', 'tbV'].includes(direction));
           if(!vertical && typeof appearance.fitWidth==='number' && !fieldCodeVisible && !run.image && !run.math) {
             fitWordText(span,appearance.fitWidth,text(appearance.fitGroup));
           } else if(!vertical && typeof appearance.scaling==='number' && !fieldCodeVisible && !run.image && !run.math)
@@ -14337,8 +14345,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           rendered.tabIndex = 0;
           wordGraphics.set(graphicId, image);
         }
-        const contentControl = obj(run.contentControl);
-        const controlRun = text(contentControl.id) || blockWidget;
         if (!printing && controlRun) {
           rendered.dataset.wordControlRun = controlRun;
         }
@@ -14396,6 +14402,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           paragraph.append(rendered);
         }
       }
+      if (combinedRuns.length) paintWordCombinedRuns(combinedRuns);
       if (!runs.length) paragraph.textContent = text(block.text);
       if (typeof style.autoSpaceEastAsianLatin === 'boolean' || typeof style.autoSpaceEastAsianNumber === 'boolean') {
         paintWordAutospace(paragraph,style.autoSpaceEastAsianLatin===true,style.autoSpaceEastAsianNumber===true);

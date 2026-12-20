@@ -72,7 +72,7 @@ function validEastAsianLayout(value) {
     return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length
         && Object.entries(value).every(([property, setting]) => Object.hasOwn(eastAsianToggles, property) && typeof setting === 'boolean'
             || property === 'combineBrackets' && eastAsianBrackets.has(setting)
-            || property === 'id' && Number.isSafeInteger(setting) && setting >= 0 && setting <= 255);
+            || property === 'id' && Number.isSafeInteger(setting));
 }
 
 function validLanguage(value) {
@@ -109,6 +109,10 @@ export function formatWordRunRange(context, paragraph, command, trackChanges) {
     const { startOffset, endOffset, format } = command;
     const fitId = format?.fitWidth>0 ? String(nextDocumentIdentifierBytes(4).readUInt32BE()) : undefined;
     validateWordRunFormat(format, true);
+    // §17.3.2.10 links runs in one two-line span by w:id, including
+    // fragments separated by a change of font, weight, or language.
+    const combineId = format.eastAsianLayout?.combine === true && format.eastAsianLayout.id === undefined
+        ? String(nextDocumentIdentifierBytes(4).readUInt32BE()) : undefined;
     if (!Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset) || startOffset < 0
         || endOffset <= startOffset || endOffset > wordVisibleTextLength(paragraph)) {
         throw new RangeError('DOCX character format range is outside the paragraph');
@@ -139,6 +143,7 @@ export function formatWordRunRange(context, paragraph, command, trackChanges) {
                 if (format.styleId !== null) ensureWordChild(context, updated, 'rStyle', 0);
                 patchValChild(context, updated, 'rStyle', format.styleId);
             }
+            if(combineId)setOoxmlAttribute(directWordChild(updated,'eastAsianLayout'),wordName(context,'id'),combineId);
             if(fitId)setOoxmlAttribute(directWordChild(updated,'fitText'),wordName(context,'id'),fitId);
             if (JSON.stringify(direct?.children ?? []) === JSON.stringify(updated.children)) return [child];
             const { before, after: tail } = splitWordNodeAtOffset(context, child, from);

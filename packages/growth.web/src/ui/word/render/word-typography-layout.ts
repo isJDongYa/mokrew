@@ -107,6 +107,45 @@ export function paintWordEastAsianLayout(node: HTMLElement, layout: Fields, vert
   }
 }
 
+export type WordCombinedRun={node:HTMLElement;layout:Fields;size:number};
+
+// Split at the grapheme midpoint of the whole group, never at a change
+// of style. Move the original spans so selections still use real text.
+export function paintWordCombinedRuns(runs:WordCombinedRun[]):void {
+  for(let i=0;i<runs.length;){
+    const first=runs[i]!;
+    let end=i+1;
+    while(end<runs.length && runs[end]!.layout.id===first.layout.id
+      && runs[end-1]!.node.nextSibling===runs[end]!.node)end++;
+    const group=runs.slice(i,end);
+    i=end;
+    if(group.length===1){
+      paintWordEastAsianLayout(first.node,first.layout,false,false);
+      continue;
+    }
+    const parts=group.map(run=>run.node.textContent??'');
+    const content=parts.join('');
+    const container=element('span','word-east-group',content);
+    paintWordEastAsianLayout(container,first.layout,false,false);
+    const [top,bottom]=container.querySelectorAll<HTMLElement>('.word-east-combined-lines > span');
+    if(!top || !bottom)continue;
+    let remaining=top.textContent?.length??0;
+    top.replaceChildren();bottom.replaceChildren();
+    container.style.fontSize=group.reduce((size,run)=>Math.max(size,run.size),0)+'pt';
+    first.node.before(container);
+    for(const [index,{node}] of group.entries()){
+      const value=parts[index]!;
+      if(remaining>0 && remaining<value.length){
+        const tail=node.cloneNode(false) as HTMLElement;
+        node.textContent=value.slice(0,remaining);
+        tail.textContent=value.slice(remaining);
+        top.append(node);bottom.append(tail);
+      }else (remaining>0?top:bottom).append(node);
+      remaining-=value.length;
+    }
+  }
+}
+
 export function paintWordDropCaps(nodes: readonly HTMLElement[]): Set<HTMLElement> {
   const attached = new Set<HTMLElement>();
   for (const [index, paragraph] of nodes.entries()) {

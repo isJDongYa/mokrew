@@ -231,8 +231,8 @@ function createRun(context, edit) {
             : wordValElement(context, 'cs', '0'));
     if (edit.eastAsianLayout) {
         const layout = edit.eastAsianLayout;
-        if (layout.id !== undefined && (!Number.isSafeInteger(layout.id) || layout.id < 0 || layout.id > 255)) {
-            throw new TypeError('DOCX East Asian layout ID must be an integer from 0 to 255');
+        if (layout.id !== undefined && !Number.isSafeInteger(layout.id)) {
+            throw new TypeError('DOCX East Asian layout ID must be an exact integer');
         }
         const attributes = [
             ...(layout.id === undefined ? [] : [wordAttribute(context, 'id', String(layout.id))]),

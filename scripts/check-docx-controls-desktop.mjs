@@ -288,9 +288,9 @@ export async function topShade(context){
   }
   assert.deepEqual(samples.map(x=>x.selected),['','记录竖','记']);
   await target();await click(action('拼音指南选项'));
-  await click(item('带圈字符'));
+  await click(item('带圈字符…'));
   assert.equal(await read(settings+' [name=action]','value'),'enclose');await shot('t035-enclosure');await exit(settings);
-  await target();await click(action('中文版式选项'));await click(item('合并字符'));
+  await target();await click(action('中文版式选项'));await click(item('合并字符…'));
   assert.equal(await read(settings+' [name=action]','value'),'combine');await shot('t070-combine');await exit(settings);
   await select(line,line,0,3,true);
   const firstThree=w=>shade(w)&&run(w).text==='记录竖'&&!w.blocks[1].runs[1].shading;
@@ -936,7 +936,7 @@ export async function topFitWidth(context){
   await idle();await clickGlyph(p,2);
   const target=()=>select(p,p,0,3,true);
   await target();await click(tab('home'));
-  await topCommand(context,'中文版式选项');await click(item('调整宽度')+':enabled');
+  await topCommand(context,'中文版式选项');await click(item('调整宽度…')+':enabled');
   await observe(settings+' [name=chars]');
   await valueOf(settings+' [name=chars]','4');await shot('t070-fit');await submit();
   const changed=w=>first(w).fitWidth===4*(first(initial).fontSize||11);

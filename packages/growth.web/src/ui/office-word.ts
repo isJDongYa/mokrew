@@ -295,17 +295,12 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     if (simple && value) await tools.dispatch({ kind: 'word.setParagraph', paragraphId,
       runs: replaceRunText(runs, original.slice(0, start) + value + original.slice(end)) });
   });
-  const textTools=()=>wordTextTools(tools,word,parts,aligned,permitted && !protection.enforcement && word.trackChanges !== true,patch);
+  const textTools=()=>wordTextTools(tools,word,parts,aligned,permitted && !protection.enforcement && word.trackChanges !== true,patch,numeric(format.fontSize)||11);
   const homeText=textTools();
   const typography = [
     tools.command(['竖排文字', 'Vertical characters'], 'text-cursor',
       patch({ eastAsianLayout: { vertical: true, combine: false, verticalCompress: false } })),
-    tools.form(['双行合一', 'Two lines in one'], 'between-horizontal-start', [
-      { id: 'brackets', label: ['括号样式', 'Brackets'], value: 'none', options: [
-        ['none', ['无', 'None']], ['round', ['圆括号', 'Round']], ['square', ['方括号', 'Square']],
-        ['angle', ['尖括号', 'Angle']], ['curly', ['花括号', 'Curly']],
-      ] },
-    ], canFormat ? values => patch({ eastAsianLayout: { vertical: false, combine: true, combineBrackets: values.brackets } })! : undefined),
+    homeText.twoLines,
     phoneticGuideTool(tools,paragraphId,runs,original,start,end,numeric(format.fontSize)||11,
       permitted && !across && !protection.enforcement && word.trackChanges!==true),
     tools.command(['恢复横排', 'Restore horizontal characters'], 'text-align-start',
@@ -466,13 +461,18 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   phonetic.classList.add('word-phonetic','office-compact');
   phonetic.querySelector('.office-action-label')?.remove();
   phonetic.disabled ||= end<=start || !!across || !/\p{Script=Han}/u.test(original.slice(start,end));
+  const characterIcon=(text:string)=>()=>{
+    const sample=element('span','word-character-icon',text);
+    sample.setAttribute('aria-hidden','true');
+    return sample;
+  };
   const readingMenu = tools.menu(['拼音指南选项','Phonetic options'],'chevron-down',[
-    {label:tools.label(['拼音指南','Phonetic guide']),disabled:phonetic.disabled,run:()=>phonetic.click()},
-    {label:tools.label(['更改大小写','Change case']),disabled:!permitted || !paragraphId || !!protection.enforcement || word.trackChanges===true,
+    {label:tools.label(['拼音指南…','Phonetic guide…']),leadingSample:characterIcon('wén\n文'),disabled:phonetic.disabled,run:()=>phonetic.click()},
+    {label:tools.label(['更改大小写…','Change case…']),leadingSample:characterIcon('Aa'),disabled:!permitted || !paragraphId || !!protection.enforcement || word.trackChanges===true,
       run:()=>homeText.changeCase(readingMenu)},
-    {label:tools.label(['带圈字符','Enclose characters']),disabled:homeText.disabledTypography,
+    {label:tools.label(['带圈字符…','Enclose characters…']),leadingSample:characterIcon('ⓐ'),disabled:homeText.disabledTypography,
       run:()=>homeText.openTypography(readingMenu,'enclose',['带圈字符','Enclose characters'])},
-    {...tools.item(['字符边框','Character border'],patch({border:bordered?null:{style:'single',width:.5,space:0}})),checked:bordered},
+    {...tools.item(['字符边框','Character border'],patch({border:bordered?null:{style:'single',width:.5,space:0}})),leadingSample:characterIcon('🄰'),checked:bordered},
   ],true);
   const font = tools.font(family, size, switches[0]!, switches[1]!, lines, split(strike,detail(strikeStyles)),
     detail(split(mainScript,positions)), detail(mainScript===upper?lower:upper),
@@ -498,10 +498,10 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   ];
   const scaleText=tools.menu(['字符缩放','Character scale'],'letter-text',canFormat?scaleItems:[],true);
   const eastAsian=tools.menu(['中文版式选项','East Asian layout'],'letter-text',[
-    {label:tools.label(['合并字符','Combine characters']),disabled:homeText.disabledTypography,
+    {label:tools.label(['合并字符…','Combine characters…']),leadingSample:characterIcon('ab\ncd'),disabled:homeText.disabledTypography,
       run:()=>homeText.openTypography(eastAsian,'combine',['合并字符','Combine characters'])},
-    {label:tools.label(['双行合一','Two lines in one']),disabled:typography[1]!.disabled,run:()=>typography[1]!.click()},
-    {label:tools.label(['调整宽度','Fit text']),disabled:!canFormat || !fontSample || !!across || /[\t\n\r]/u.test(fontSample),run:()=>{
+    {label:tools.label(['双行合一…','Two lines in one…']),leadingSample:characterIcon('[=]'),disabled:typography[1]!.disabled,run:()=>typography[1]!.click()},
+    {label:tools.label(['调整宽度…','Fit text…']),leadingSample:characterIcon('↔'),disabled:!canFormat || !fontSample || !!across || /[\t\n\r]/u.test(fontSample),run:()=>{
       const size=numeric(format.fontSize)||11;
       const units=[...fontSample].reduce((total,c)=>total+(c.codePointAt(0)!>255?1:0.5),0);
       const current=numeric(format.fitWidth)||size*units;

@@ -9,6 +9,8 @@
 - `{"kind":"word.setParagraphFormat","paragraphId":"P","paragraphFormat":{"alignment":"right"}}` 修改段落对齐。先查 `styles` 区分修改局部段落与整个样式，主题或样式变更后核对所有使用者。
 - `{"kind":"word.insertParagraph","afterParagraphId":"P","text":"下一段"}` 插入正文。用 body 定位新段。分页符、分节、页眉继承和段落分页属性分别处理，不能靠重复换行模拟。
 - `{"kind":"word.setPhoneticGuide","paragraphId":"P","startOffset":0,"endOffset":2,"guide":"yín háng","alignment":"distributeSpace","fontSize":9,"language":"zh-CN"}` 为“银行”添加或修改注音。范围按基字计算。先读 `paragraph` 的 `runs[].ruby.annotation`，修改时选全一组基字。仅清除该组注音时使用相同范围与 `"remove":true`，省略读音字段。向注音前后插入正文时，用刚读取的段落文本长度填写 `word.editTextSelection` 的 `expectedLength`。
+- 用 `word.transformText` 的 `action:"enclose"`、`symbol:"◇"`、`fontSize:17.5` 给一至两个汉字、字母或数字加外圈。字号为可选项，外圈可选 ○、□、△、◇。每次提交带段落 id、起止偏移和当前段落全文 `expected`。去圈使用 `action:"uncover"`，基字仍可编辑。
+- 在 `word.setRunFormat` 中使用 `"format":{"eastAsianLayout":{"combine":true,"combineBrackets":"square"}}` 将同一段落的选区排成两行。一次提交覆盖整组选区，自动生成同一 `id` 以便保留不同字号。用 `runs[].eastAsianLayout` 和 `search` 检查基字。恢复单行时使用 `combine:false`、`combineBrackets:"none"`。
 
 ## 表格和批处理
 

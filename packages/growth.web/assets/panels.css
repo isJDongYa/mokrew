@@ -5084,6 +5084,7 @@ button.worksheet-pivot-group { z-index: 2; inline-size: 14px; block-size: 14px; 
 [data-word-east-combine]::after { content: var(--word-east-bracket-right) }
 .word-east-combined-lines { display: inline-grid; grid-template-rows: repeat(2,.52em); justify-items: center }
 .word-east-combined-lines > span { font-size: .53em; line-height: 1; white-space: pre }
+.word-east-group .word-east-combined-lines > span > .word-run { font-size: calc(var(--run-size) * .53); line-height: 1 }
 [data-word-east-vertical] { display: inline-block; writing-mode: sideways-lr; line-height: 1; vertical-align: middle }
 [data-word-east-vertical-in-column] { writing-mode: horizontal-tb; white-space: nowrap }
 [data-word-east-vertical="compress"] { position: relative; inline-size: 1.06em; block-size: 1em }
@@ -10119,8 +10120,12 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .word-zoom-preview output {max-width:44%; font-variant-numeric:tabular-nums}
 .word-color-sample { position: fixed; z-index: 2050; inset: auto auto 16px 16px; inline-size: max-content; block-size: fit-content; padding: 6px 9px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px #0002; pointer-events: none }
 .word-color-sample::before { content: ''; display: inline-block; inline-size: 14px; block-size: 14px; margin-inline-end: 6px; border: 1px solid var(--line); vertical-align: text-bottom; background-color: var(--word-picked, transparent) }
-.word-phonetic-preview {
+.word-phonetic-preview, .word-two-lines-preview {
   grid-column: 1 / -1; text-align: center; padding: 14px 8px; line-height: 1.4;
   border: 1px solid var(--border); border-radius: 4px; max-block-size: 155px; overflow: auto;
 }
 :is(.word-phonetic-preview, .word-run) ruby[dir=rtl] > :is(rt, span) { direction: ltr; unicode-bidi: isolate }
+.word-character-icon {
+  display: inline-grid; place-content: center; flex: 0 0 20px; white-space: pre;
+  line-height: 10px; font-size: 11px; font-weight: 550; text-align: center;
+}

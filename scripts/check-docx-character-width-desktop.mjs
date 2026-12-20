@@ -55,7 +55,7 @@ export async function characters(c,key,name=handbook[0],paragraph=0){
       return {text:r.textContent,border:s.border,outline:s.outline,rects:[...r.getClientRects()].map(q=>q.toJSON())};
     });
     const b=n.getBoundingClientRect();
-    return {runs,marks,width:b.width,bottom:getComputedStyle(n).borderBottom,lines:new Set(marks.map(a=>Math.round(a[2]))).size};
+    return {runs,marks,top:b.top,width:b.width,bottom:getComputedStyle(n).borderBottom,lines:new Set(marks.map(a=>Math.round(a[2]))).size};
   })()`);
   const wait=depth=>c.until(async()=>(await d.status()).cursor===depth,'character action depth '+depth);
   const action=async(label,run)=>{
@@ -78,7 +78,25 @@ export async function characters(c,key,name=handbook[0],paragraph=0){
     const paper=await measure();
     note('reopened',{cold,paper});await c.shot(key+'-reopened');return {cold,paper};
   };
-  const menu=async(button,label)=>{await d.tool(button);await d.click(menuItem(label)+':enabled')};
+  const menus=new Set();
+  const menu=async(button,label)=>{
+    await d.tool(button);
+    if(!menus.has(button)){
+      const reading=button==='拼音指南选项';
+      const items=await d.node(menuItem(label),`[...n.closest('.menu').querySelectorAll('[role^=menuitem]')].slice(0,3)
+        .map(item=>[item.ariaLabel,item.querySelector('.word-character-icon')?.textContent])`);
+      assert.deepEqual(items,reading?[['拼音指南…','wén\n文'],['更改大小写…','Aa'],['带圈字符…','ⓐ']]
+        :[['合并字符…','ab\ncd'],['双行合一…','[=]'],['调整宽度…','↔']]);
+      note('menu',{button,items});await c.shot(key+'-menu-'+(reading?'reading':'typography'));
+      // The initial font inventory can refresh the ribbon while the
+      // screenshot is being encoded. Open the same menu again if it closed.
+      if(!await d.node(menuItem(label),'!!n')){
+        await d.tool(button);await c.shot(key+'-menu-repeat');
+      }
+      menus.add(button);
+    }
+    await d.click(menuItem(label)+':enabled');
+  };
   note('original',{original,paper:await measure()});
   return {d,t,note,select,action,reopen,read,measure,menu,original,id,selector,relax,body};
 }
@@ -127,7 +145,7 @@ export async function titleFit(c){
   });
   same(prepare.after);
   const apply=async remove=>{
-    await focus();await menu('中文版式选项','调整宽度');
+    await focus();await menu('中文版式选项','调整宽度…');
     await d.observe(d.modal+' [name=chars]');
     if(remove)await d.fill('remove',true);
     else await d.fill('chars',4);
@@ -198,7 +216,7 @@ async function reading(c,mixed){
   const open=async(existing=false)=>{
     if(existing)await selectRuby();
     else assert.equal(await select(0,2),base);
-    await menu('拼音指南选项','拼音指南');
+    await menu('拼音指南选项','拼音指南…');
     await d.observe(preview);
     assert.equal(await d.node(preview+' ruby span','n.textContent'),base);
     assert.equal(await d.node(field('读音'),'n.value'),existing?a:'');
@@ -245,7 +263,7 @@ async function reading(c,mixed){
     assert.equal(moved.after.runs.find(r=>r.ruby).startOffset,2);
     assert.equal(moved.after.runs.find(r=>r.ruby).ruby.annotation,b);
     await action('remove',async()=>{
-      await selectRuby();await menu('拼音指南选项','拼音指南');
+      await selectRuby();await menu('拼音指南选项','拼音指南…');
       assert.equal(await d.node(field('读音'),'n.value'),b);
       await d.change(field('操作'),'remove');assert.equal(await d.node(preview+' rt','n.hidden'),true);
       await c.shot(key+'-remove-preview');await submit();
@@ -288,7 +306,7 @@ async function convert(c,mixed) {
     const {after}=await action(kind,async()=>{
       assert.equal(await select(0,prefix.length),prior);
       if(mixed)await d.command('文字转换');
-      else await menu('拼音指南选项','更改大小写');
+      else await menu('拼音指南选项','更改大小写…');
       await d.observe(d.modal+' [name=scope]');
       assert.equal(await d.node(d.modal+' [name=scope]','n.value'),'selection');
       await d.fill('action',kind);

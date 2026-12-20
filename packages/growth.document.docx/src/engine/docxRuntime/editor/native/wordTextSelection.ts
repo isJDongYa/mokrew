@@ -534,6 +534,15 @@ function transformText(context, source, props, command) {
     }
     const range = split(context,source,startOffset,endOffset,true,text.length);
     if (range.annotations.length) throw new Error('带书签或批注的段落不支持带圈字符。');
+    if (command.fontSize !== undefined) {
+      const format={fontSize:command.fontSize};
+      validateWordRunFormat(format);
+      for (const run of range.selection.filter(plainRun)) {
+        const properties=directWordChild(run,'rPr') ?? wordElement(context,'rPr');
+        if (!run.children.includes(properties)) run.children.unshift(properties);
+        patchRunProperties(context,properties,format);
+      }
+    }
     const field = wordElement(context,'fldSimple',[
       wordAttribute(context,'instr', ' EQ \\o\\ac(' + symbol + ',' + selected + ') '),
     ],range.selection);

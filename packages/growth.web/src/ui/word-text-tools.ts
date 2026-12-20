@@ -1,4 +1,6 @@
 import { type Caption, type Fields, type OfficeTools, numeric, object, records, stringValue } from './office-ribbon.js';
+import { element } from './dom.js';
+import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { changes, openWordSettings, opt } from './word-settings.js';
 
 import { wordMenuBranch, type WordMenuEntry } from './word-native-menu.js';
@@ -8,7 +10,7 @@ const full = (paragraph:Fields): Part => ({paragraph,start:0,end:stringValue(par
 const newId = () => 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase();
 
 export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], aligned:Fields[], enabled:boolean,
-  patch:(props:Fields)=>Fields|undefined) {
+  patch:(props:Fields)=>Fields|undefined,glyphSize:number) {
   const body = records(word.blocks);
   const selectedBody=aligned.map(p=>body.find(current=>current.id===p.id)).filter((p):p is Fields=>p?.type==='paragraph');
   const selected = parts.filter(p=>p.paragraph && p.start < p.end);
@@ -18,29 +20,60 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
   const transform = (p:Part,action:string) => ({kind:'word.transformText',action,paragraphId:p.paragraph?.id,
     expected:stringValue(p.paragraph?.text),startOffset:p.start,endOffset:p.end});
   const disabledTypography=!enabled || !first?.paragraph || parts.length!==1;
+  const count=Array.from(value).length;
+  const canSet=(action:string)=>action!=='enclose'&&action!=='combine'
+    || count<=(action==='combine'?6:2) && /^[\p{L}\p{N}]+$/u.test(value);
   const openTypography = (anchor:HTMLElement,mode='enclose',title=caption)=>{
-    openWordSettings(tools,anchor,title,[{name:['字符','Characters'],fields:[
+    openWordSettings(tools,anchor,title,[{name:['字符','Characters'],submitDisabled:d=>!canSet(d.action!),fields:[
       {key:'action',title:['版式','Layout'],value:mode,options:opt(['enclose','带圈字符','Enclose characters'],
         ['combine','合并字符','Combine characters'],['uncover','还原带圈字符','Remove enclosure'],['restore','取消合并字符','Separate characters'])},
       {key:'symbol',title:['外圈','Enclosure'],value:'○',options:['○','□','△','◇'].map(c=>[c,[c,c]] as const),disabled:d=>d.action!=='enclose'},
+      {key:'glyphSize',title:['字形大小（磅）','Character size (pt)'],value:glyphSize,type:'number',
+        min:1,max:1638,step:.5,required:true,disabled:d=>d.action!=='enclose'},
     ]}],d=>{
-      if (!first?.paragraph) return;
+      if (!first?.paragraph || !canSet(d.action!)) return;
       if (d.action === 'uncover') return transform(first,'uncover');
       if (d.action === 'restore') return patch({eastAsianLayout:{vertical:false,combine:false,combineBrackets:'none'}});
       const combine = d.action === 'combine';
-      if (!value || Array.from(value).length > (combine ? 6 : 2) || !/^[\p{L}\p{N}]+$/u.test(value))
-        throw new Error(tools.label(combine ? ['请选择一至六个字母、汉字或数字','Select 1–6 letters or digits'] :
-          ['请选择一至两个字母、汉字或数字','Select 1–2 letters or digits']));
       return combine ? patch({eastAsianLayout:{vertical:false,combine:true,combineBrackets:'none'}})
-        : {...transform(first,'enclose'),symbol:d.symbol};
+        : {...transform(first,'enclose'),symbol:d.symbol,...(Number(d.glyphSize)!==glyphSize?{fontSize:Number(d.glyphSize)}:{})};
     },(node,d)=>{
-      const span = document.createElement('span');
-      span.textContent = value || '文';
+      if (!canSet(d.action!)) {
+        node.textContent=tools.label(d.action==='combine'?['请选择一至六个字母、汉字或数字','Select 1–6 letters or digits']
+          :['请选择一至两个字母、汉字或数字','Select 1–2 letters or digits']);
+        return;
+      }
+      const span=element('span','',value);
+      const size=d.action==='enclose'?Number(d.glyphSize):glyphSize;
+      if(size>0)span.style.fontSize=Math.round(size*2)/2+'pt';
       if (d.action === 'enclose') span.dataset.wordEnclosure = d.symbol;
-      if (d.action === 'combine') span.style.cssText = 'display:inline-block;font-size:.65em;max-width:3em;word-break:break-all;line-height:1.1';
+      if (d.action === 'combine') paintWordEastAsianLayout(span,{combine:true,combineBrackets:'none'},false,false);
       node.replaceChildren(span);
     });
   };
+  const twoLines=tools.form(['双行合一','Two lines in one'],'between-horizontal-start',[
+    {id:'brackets',label:['括号样式','Brackets'],value:'none',options:[
+      ['none',['无','None']],['round',['圆括号','Round']],['square',['方括号','Square']],
+      ['angle',['尖括号','Angle']],['curly',['花括号','Curly']],
+    ]},
+    {id:'action',label:['操作','Action'],value:'apply',options:[
+      ['apply',['双行合一','Combine']],['restore',['恢复单行','Restore single line']],
+    ]},
+  ], !disabledTypography && count>=2 && !/[\t\r\n]/u.test(value) && patch({eastAsianLayout:{combine:true}})
+    ? values=>patch({eastAsianLayout:{vertical:false,combine:values.action!=='restore',
+      combineBrackets:values.action==='restore'?'none':values.brackets}})!:undefined,'position',(form,read)=>{
+    const preview=element('div','word-two-lines-preview');
+    preview.setAttribute('aria-label',tools.label(['双行预览','Two-line preview']));
+    form.insertBefore(preview,form.querySelector('button[type=submit]'));
+    const update=()=>{
+      const values=read(),span=element('span','',value);
+      span.style.fontSize=glyphSize+'pt';
+      if(values.action!=='restore')paintWordEastAsianLayout(span,{combine:true,combineBrackets:values.brackets},false,false);
+      preview.replaceChildren(span);
+    };
+    update();form.addEventListener('change',update);
+    return undefined;
+  });
   const typography = tools.action(caption,'circle',anchor=>openTypography(anchor),{disabled:disabledTypography});
   const convert:Caption = ['文字转换','Convert text'];
   function conversion(source:Part[],action:string,unit?:string){
@@ -211,6 +244,6 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
     return rows;
   });
   return {group:tools.group(['文字处理','Text tools'],typography,tools.rows([conversions],[cleanup])),
-    cleanup,paragraphItems,openTypography,disabledTypography,quick,changeCase:(anchor:HTMLElement)=>openConversion(anchor,false,true),
+    cleanup,paragraphItems,openTypography,disabledTypography,twoLines,quick,changeCase:(anchor:HTMLElement)=>openConversion(anchor,false,true),
     openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
 }
