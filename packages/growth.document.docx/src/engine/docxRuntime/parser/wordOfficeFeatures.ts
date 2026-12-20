@@ -96,7 +96,7 @@ export function wordOfficeSettings(root: Node, compatibility: Compatibility[]) {
     const flags = new Map(compatibility.filter(item => item.uri === 'http://schemas.microsoft.com/office/word')
         .map(({ name, value }) => [name, wordBoolean(value, OOXML_NAMESPACE.wordprocessingml)]));
     for (const flag of ['enableOpenTypeFeatures','overrideTableStyleFontSizeAndJustification',
-        'differentiateMultirowTableHeaders','doNotFlipMirrorIndents']) {
+        'differentiateMultirowTableHeaders','doNotFlipMirrorIndents','allowTextAfterFloatingTableBreak']) {
         const value = flags.get(flag);
         if (value !== undefined) properties[flag] = value;
     }
