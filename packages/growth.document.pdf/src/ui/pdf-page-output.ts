@@ -44,26 +44,40 @@ export function exportPdfPageRanges(source: PageSource, anchor: HTMLElement, spl
   const { signal, selected, page } = source;
   const local = (label: Caption) => officeLabel(source.app, label);
   const total = number(source.snapshot.pageCount);
-  const groupsOf = (value: string) => (split ? value.split(/[;；]/u) : [value]).map(part => pdfPageRange(part, total, total));
-  const validGroups = (groups: number[][]) => groups.every(group => group.length > 0) && (!split || groups.length > 1);
   const initial = split ? selected.length>1 ? selected.join('；') : total>1 ? '1；2–'+total : '1'
     : selected.join('，') || String(page);
   const caption: Caption = split ? ['拆分范围（用分号分组）', 'Split ranges (separate groups with semicolons)'] : ['抽取页码范围', 'Pages to extract'];
-  pageForm(source, anchor, [{ id:'ranges', label:local(caption), value:initial }], async values => {
-    const ranges = groupsOf(values.ranges ?? '');
-    if (!validGroups(ranges)) {
-      throw new Error(local(['请输入有效的页码范围', 'Enter a valid page range']));
-    }
-    const prefix = safeFilename(source.name.replace(/\.pdf$/iu,''),'document');
+  const prefix = safeFilename(source.name.replace(/\.pdf$/iu,''),'document');
+  const namesLabel=local(['分组文件名（分号分隔，留空自动编号）','File names (semicolon separated, blank for automatic numbers)']);
+  const plan=(raw:string,titles:string)=>{
+    const groups=(split ? raw.split(/[;；]/u) : [raw]).map(part=>pdfPageRange(part,total,total));
+    const requested=titles.trim()?titles.split(/[;；]/u).map(n=>n.trim().replace(/\.pdf$/iu,'')):[];
+    const names=groups.map((_,i)=>(requested[i]||prefix+'-part-'+String(i+1).padStart(2,'0'))+'.pdf');
+    const error=groups.some(group=>!group.length) || split && groups.length<2
+      ? local(['请核对页码和分组。','Check page numbers and groups.'])
+      : requested.length && (requested.length!==groups.length || requested.some(n=>!n || n.includes('\\') || safeFilename(n,'')!==n))
+        ? local(['请为每组填写一个有效文件名，不含路径。','Enter one valid file name per group without paths.'])
+        : new Set(names.map(n=>n.normalize('NFC').toLowerCase())).size!==names.length
+          ? local(['文件名重复，请为每组使用不同的名称。','Duplicate file names. Choose a unique name for each group.']) : '';
+    return {groups,names,error};
+  };
+  pageForm(source, anchor, [{ id:'ranges', label:local(caption), value:initial },
+    ...(split?[{id:'names',label:namesLabel,value:''}]:[]),
+    {id:'bookmarks',label:local(['指向未选页的书签','Bookmarks to excluded pages']),value:'stop',options:[
+      {value:'stop',label:local(['停止并提示','Stop and report'])},
+      {value:'omit',label:local(['从导出副本中移除','Omit from exported copies'])},
+    ]}], async values => {
+    const {groups:ranges,names,error}=plan(values.ranges??'',values.names??'');
+    if(error)throw new Error(error);
     const files: Record<string, Uint8Array<ArrayBuffer>> = {};
     for (const [index, pageNumbers] of ranges.entries()) {
       signal.throwIfAborted();
-      const result = await source.read({ view:'page-copy', pageNumbers }, signal);
+      const result = await source.read({ view:'page-copy', pageNumbers, omitUnselectedBookmarks: values.bookmarks === 'omit' }, signal);
       signal.throwIfAborted();
       if (result.document.revision !== source.revision || source.current() !== source.revision) {
         throw new Error(local(['PDF 已修改，请重新选择页码', 'The PDF changed. Select the page range again.']));
       }
-      const name = split ? prefix + '-part-' + String(index + 1).padStart(2,'0') + '.pdf' : prefix + '-pages.pdf';
+      const name = split ? names[index]! : prefix + '-pages.pdf';
       const bytes = decodeBase64(text(result.content.base64));
       files[name] = bytes;
       if (!split) downloadFile(new Blob([bytes],{type:'application/pdf'}),name);
@@ -72,17 +86,17 @@ export function exportPdfPageRanges(source: PageSource, anchor: HTMLElement, spl
   },form=>{
     const description=element('div','pdf-range-summary');
     description.setAttribute('aria-live','polite');
-    const range=form.querySelector('input')!;
+    const [range,names]=form.querySelectorAll('input');
     const display=()=>{
-      const groups = groupsOf(range.value);
-      const valid = validGroups(groups);
-      description.textContent=valid
-        ? groups.map((group,i)=>(split ? local(['文件 ','File '])+(i+1)+' · ' : '')+group.map(pdfPageCaption).join('、')).join('\n')
-        : local(['请核对页码和分组。','Check page numbers and groups.']);
-      form.querySelector('button')!.disabled=!valid;
+      const result=plan(range!.value,names?.value??'');
+      const rows=result.groups.map((group,i)=>(split ? result.names[i]+' · ' : '')+group.map(pdfPageCaption).join('、'));
+      if (split) rows.unshift(local(['组内重复页只取一次，跨组重复页分别保留。','Repeated pages appear once per group and separately in different files.']));
+      description.textContent=result.error || rows.join('\n');
+      form.querySelector('button')!.disabled=!!result.error;
     };
-    range.after(description);
-    range.addEventListener('input',display);range.addEventListener('change',display);display();
+    range!.after(description);
+    for (const input of [range,names]) for (const event of ['input','change']) input?.addEventListener(event,display);
+    display();
   });
 }
 
@@ -96,9 +110,13 @@ export function openPdfConversion(source: PageSource, format: 'docx' | 'pptx' | 
     {value:'source',label:local(['全部按原文','All as text'])},
     {value:'calculate',label:local(['可计算数值并附原文表','Numeric values with source sheets'])},
   ]}]:[];
-  const layoutOptions=format==='docx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'flow',options:[
+  const layoutOptions=format==='xlsx'?[{id:'pdfLayout',label:local(['工作表组织','Worksheet layout']),value:'tables',options:[
+    {value:'tables',label:local(['每张表单独输出','One sheet per table'])},
+    {value:'pages',label:local(['按页分表，跳过无表页','One sheet per page, skipping pages without tables'])},
+    {value:'continuous',label:local(['合并相邻续表，省略重复表头','Join adjacent continuations and omit repeated headers'])},
+  ]}]:format==='docx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'flow',options:[
     {value:'flow',label:local(['流式排版，可编辑文字和表格','Reflow with editable text and tables'])},
-    {value:'fixed',label:local(['固定版面，每页转成一张图片','Fixed layout with one image per page'])},
+    {value:'fixed',label:local(['固定版面，保留原纸张大小，每页转成一张图片','Fixed layout with one image at the original page size'])},
   ]}]:format==='pptx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'layers',options:[
     {value:'layers',label:local(['可编辑文字与页面背景','Editable text over page background'])},
     {value:'image',label:local(['整页图片，保留外观','Page images with fixed appearance'])},
@@ -107,7 +125,7 @@ export function openPdfConversion(source: PageSource, format: 'docx' | 'pptx' | 
   pageForm(source, anchor,[{id:'pages',label:local(['转换页码范围','Pages to convert']),value:initial},...numberOptions,...layoutOptions],async ({pages='',pdfCellMode,pdfLayout})=>{
     const pagesToConvert=pdfPageRange(pages,total,80);
     if(!pagesToConvert.length) throw new RangeError(local(['请选择 1 至 80 个有效 PDF 页码。','Choose 1 to 80 valid PDF pages.']));
-    const converted=await source.read({view:'pdf-'+format+'-conversion',pages:pagesToConvert,...(format==='xlsx'?{pdfCellMode}:{pdfLayout})},signal);
+    const converted=await source.read({view:'pdf-'+format+'-conversion',pages:pagesToConvert,pdfLayout,...(format==='xlsx'?{pdfCellMode}:{})},signal);
     signal.throwIfAborted();
     if(converted.document.revision!==source.revision || source.current()!==source.revision) {
       throw new Error(local(['PDF 已修改，请重新预览转换。','The PDF changed. Preview the conversion again.']));

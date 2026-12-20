@@ -9,6 +9,7 @@ export type PdfCropScope = typeof scopes[number];
 
 export function showPdfPageCrop(options: {
   stage: HTMLElement;
+  viewport: HTMLElement;
   bounds: PdfCropBox;
   initial: PdfCropBox;
   unit: number;
@@ -21,7 +22,7 @@ export function showPdfPageCrop(options: {
   signal: AbortSignal;
   closed: () => void;
 }) {
-  const { stage, bounds, local, unit } = options;
+  const { stage, viewport, bounds, local, unit } = options;
   const owner = new AbortController();
   const signal = AbortSignal.any([owner.signal,options.signal]);
   const draft = element('div','pdf-page-crop');
@@ -81,6 +82,36 @@ export function showPdfPageCrop(options: {
   draft.append(toolbar);
   stage.append(draft);
 
+  // Keep the form in the page's DOM for keyboard routing, but use the
+  // visible reader area. A rotated, fitted sheet can be shorter than the
+  // wrapped margins and the crop rectangle together.
+  function placeToolbar(): void {
+    const view = viewport.getBoundingClientRect();
+    const left = view.left + 5, top = view.top + 5;
+    const width = viewport.clientWidth - 10, bottom = view.top + viewport.clientHeight - 5;
+    if (width <= 0 || top >= bottom) return;
+    toolbar.style.maxWidth = width+'px';
+    toolbar.style.left = left + (width-toolbar.offsetWidth)/2+'px';
+    const occupied = handles.map(({handle})=>handle.getBoundingClientRect())
+      .filter(rect=>rect.bottom>top && rect.top<bottom && rect.right>left && rect.left<left+width)
+      .sort((a,b)=>a.top-b.top);
+    let end = bottom, space = 0, start = top;
+    for (const rect of occupied) {
+      if (rect.top-start-4 > space) { end=rect.top-4; space=end-start }
+      start = Math.max(start, rect.bottom+4);
+    }
+    if (bottom-start >= space || bottom-start >= toolbar.scrollHeight+2) {
+      end = bottom;
+      space = bottom-start;
+    }
+    toolbar.style.maxHeight = Math.max(0,space)+'px';
+    toolbar.style.top = end-toolbar.offsetHeight+'px';
+  }
+  const layout = new ResizeObserver(placeToolbar);
+  for (const node of [stage,viewport,toolbar]) layout.observe(node);
+  viewport.addEventListener('scroll',placeToolbar,{signal,passive:true});
+  signal.addEventListener('abort',()=>layout.disconnect(),{once:true});
+
   function pages(): number[] { return options.pages(scope.value as PdfCropScope) }
   function notice(): void {
     const active=pages(),total=active.length;
@@ -91,6 +122,10 @@ export function showPdfPageCrop(options: {
     }
     status.textContent = total + local([' 页 · 裁剪只改变可见范围，框外内容仍可能保留。移除内容请使用保护工具。',
       ' pages · Cropping changes visibility. Content outside the box may remain. Use protection tools for removal.']);
+    const targets = total <= 12 || scope.value === 'selected' ? active.join(', ')
+      : active[0]+'–'+active[total-1]+' '+(scope.selectedOptions[0]?.textContent??'');
+    status.textContent += local([' 页码 '+targets+'。关闭前可用「撤销」恢复各页原裁剪框。',
+      ' Pages '+targets+'. Use Undo before closing to restore each previous crop box.']);
     status.textContent+=' '+[...orientations].map(([a,count])=>a+'° × '+count).join(' · ');
     if (total > 1) status.textContent += ' ' + local(['各页按原裁剪边界的相同比例调整。','Applies the same proportions to each page’s current crop box.']);
   }
@@ -117,6 +152,7 @@ export function showPdfPageCrop(options: {
     }
     apply.disabled = applying || !pages().length;
     notice();
+    placeToolbar();
   }
   function readMargins(): void {
     const offsets = inputs.map(input=>input.valueAsNumber/unit);

@@ -25,11 +25,31 @@ export function showPdfXlsxConversion(app:Workbench,result:Fields,lifetime:Abort
   save.append(element('span','',local('下载 XLSX','Download XLSX')));
   tools.append(choose,save);
   const layout=element('div','pdf-xlsx-conversion-layout');
+  const skipped=records(result.warnings);
+  if(skipped.length) {
+    const notices=element('ul','pdf-xlsx-source-warnings');
+    notices.setAttribute('aria-label',local('待复核的原文位置','Source regions to review'));
+    for(const issue of skipped) {
+      const page=String(numeric(issue.page));
+      const region=Array.isArray(issue.rect)?' ['+issue.rect.join(', ')+']':'';
+      notices.append(element('li','',local('第 '+page+' 页'+region+' 未识别出可靠表格，已跳过。',
+        'Page '+page+region+' skipped. No reliable table detected.')));
+    }
+    layout.append(notices);
+  }
+  const report=element('p','pdf-xlsx-continuation');
+  report.setAttribute('role','status');
+  layout.append(report);
   const table=element('table','pdf-xlsx-conversion-grid');
   layout.append(table);
   function show() {
     const sheet=sheets[Number(choose.value)];
     if(!sheet) return;
+    const skippedRows=numeric(sheet.omittedHeaders);
+    report.hidden=!skippedRows;
+    report.textContent=skippedRows?local(
+      '已合并第 '+sheet.page+' 至 '+sheet.lastPage+' 页续表，省略 '+skippedRows+' 行重复表头。',
+      'Joined tables on pages '+sheet.page+' to '+sheet.lastPage+'. Omitted '+skippedRows+' repeated header rows.'):'';
     table.setAttribute('aria-label',stringValue(sheet.name));
     const cells=new Map(records(sheet.data).map(cell=>[
       numeric(cell.row)+':'+numeric(cell.column),cell,

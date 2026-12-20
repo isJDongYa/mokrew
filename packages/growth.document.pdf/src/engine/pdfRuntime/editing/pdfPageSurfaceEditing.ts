@@ -5,6 +5,10 @@ import { addPdfImageObjects, pdfImportedImage } from './pdfImageReplacement.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
+export function isPdfPageBackground(stream) {
+    return isPdfStream(stream) && stream.dict.entries.EchoInkPageBackground === true;
+}
+
 const backgroundKey = 'EchoInkBackground';
 const watermarkKey = 'EchoInkWatermark';
 
@@ -18,12 +22,20 @@ export function validatePdfPageSurfaceCommand(command) {
         throw new RangeError('PDF watermark opacity must be greater than zero and at most one');
     }
     if (command.kind==='pdf.addImageWatermark') {
+        if (command.layer!==undefined && !['front','back'].includes(command.layer)) {
+            throw new RangeError('PDF watermark must be above or below the page content');
+        }
         if ([command.positionX,command.positionY].some(value=>value!==undefined && (!Number.isFinite(value)||value<0||value>1))) {
             throw new RangeError('PDF watermark page position must be from zero through one');
         }
         if (command.rotationDegrees!==undefined && (!Number.isFinite(command.rotationDegrees)||Math.abs(command.rotationDegrees)>180)) {
             throw new RangeError('PDF watermark rotation must be within ±180 degrees');
         }
+    } else {
+        if (command.scale!==undefined && (!Number.isFinite(command.scale)||command.scale<=0||command.scale>10))
+            throw new RangeError('PDF background scale must be above zero and at most 1000%');
+        if ([command.offsetX,command.offsetY].some(v=>v!==undefined&&(!Number.isFinite(v)||Math.abs(v)>14400)))
+            throw new RangeError('PDF background offsets must be within ±14400 pt');
     }
     pdfImportedImage(command);
 }
@@ -45,6 +57,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
     const box = resolveValue(entries.CropBox) ?? page.cropBox;
     const [left, bottom, right, top] = box;
     const width = right - left, height = top - bottom;
+    const rotation=resolveValue(entries.Rotate) ?? page.rotation;
     const resourceEntries = resolveDictionary(entries.Resources)?.entries ?? page.resources.entries;
     const xObjects = { ...resolveDictionary(resourceEntries.XObject)?.entries };
     const makeStream = (program, metadata) => {
@@ -63,7 +76,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
     };
     if (background) {
         const first = resolveValue(contents[0]);
-        const previous = isPdfStream(first) && first.dict.entries.EchoInkPageBackground === true ? first : undefined;
+        const previous = isPdfPageBackground(first) ? first : undefined;
         if (previous) {
             contents.shift();
             const binding = previous.dict.entries.EchoInkDecorationResource;
@@ -78,14 +91,21 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
             } else {
                 resource = reserveName(xObjects, backgroundKey);
                 xObjects[resource] = imageFrom(background).ref;
-                program = draw(resource, matrix([width, 0, 0, height, left, bottom]));
+                const unit=resolveValue(entries.UserUnit) ?? page.userUnit ?? 1;
+                const dx=(background.offsetX??0)/unit,dy=(background.offsetY??0)/unit;
+                const [ox,oy]=rotation===90?[dy,dx]:rotation===180?[-dx,dy]:rotation===270?[-dy,-dx]:[dx,-dy];
+                const w=width*(background.scale??1),h=height*(background.scale??1);
+                const x=left+(width-w)/2+ox,y=bottom+(height-h)/2+oy;
+                if(x>=right || y>=top || x+w<=left || y+h<=bottom)
+                    throw new RangeError('背景图片完全在可见页面之外，请调整缩放或偏移。');
+                program = draw(resource, matrix([w,0,0,h,x,y]));
             }
             contents.unshift(makeStream(program, { EchoInkPageBackground: true,
                 ...(resource ? { EchoInkDecorationResource: pdfName(resource) } : {}) }));
         }
     }
     if (watermarks.length) {
-        const programs = [];
+        const behind=[],above=[];
         for (const command of watermarks) {
             const image = imageFrom(command);
             const scale = Math.min(width * .58 / image.width, height * .58 / image.height);
@@ -100,21 +120,22 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
             }));
             xObjects[key] = form;
             const px=command.positionX ?? .5, py=command.positionY ?? .5;
-            const rotation=resolveValue(entries.Rotate) ?? page.rotation;
             const [nx,ny]=rotation===90 ? [py,px] : rotation===180 ? [1-px,py] : rotation===270 ? [1-py,1-px] : [px,1-py];
             const angle=command.rotationDegrees===undefined ? 0 : (rotation+command.rotationDegrees)*Math.PI/180;
             const cos=Math.cos(angle),sin=Math.sin(angle);
             const x=left+width*nx-(w*cos-h*sin)/2, y=bottom+height*ny-(w*sin+h*cos)/2;
-            programs.push(draw(key,matrix([cos,sin,-sin,cos,x,y])));
+            const layer=command.layer==='back'?behind:above;
+            layer.push(draw(key,matrix([cos,sin,-sin,cos,x,y])));
         }
-        if (contents.length) {
+        const first=resolveValue(contents[0]);
+        const index=isPdfPageBackground(first) ? 1 : 0;
+        if (above.length && contents.length>index) {
             // Page contents form a single graphics program. Restore its entry state before drawing the overlay.
-            const previous = resolveValue(contents[0]);
-            const index = isPdfStream(previous) && previous.dict.entries.EchoInkPageBackground === true ? 1 : 0;
             contents.splice(index, 0, makeStream('q'));
             contents.push(makeStream('n\nQ'));
         }
-        contents.push(makeStream(programs.join('\n')));
+        if(behind.length)contents.splice(index,0,makeStream(behind.join('\n')));
+        if(above.length)contents.push(makeStream(above.join('\n')));
     }
     if (contents.length) entries.Contents = contents.length === 1 ? contents[0] : contents;
     else delete entries.Contents;

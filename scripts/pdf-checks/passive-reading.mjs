@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { openSync, writeFileSync } from 'node:fs';
+import { openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -42,7 +42,8 @@ function intercept(mock, events, watched) {
 }
 
 test('Passive actions, attachments and links stay inert during AST reads and page rendering', async ({ mock }) => {
-  const sources = cases.map(file => sample(file));
+  const inputs = [...cases, ...process.argv.slice(2)];
+  const sources = inputs.map((file, i) => i < cases.length ? sample(file) : readFileSync(file));
   const broken = sample('comparison-35-pages-inner-count-mismatch.pdf');
   const watched = [], events = [], frames = [], reports = [];
   let control;
@@ -53,7 +54,7 @@ test('Passive actions, attachments and links stay inert during AST reads and pag
     assert.throws(() => openSync(), /Unexpected host call while reading PDF fs\.openSync/u);
     control = events.splice(0);
     assert.deepEqual(control, ['fs.openSync']);
-    for (const [i, name] of cases.entries()) {
+    for (const [i, name] of inputs.entries()) {
       if (i === cases.length - 1) assert.throws(() => parse(broken), /Count at object 7 0/u);
       const ast = parse(sources[i], { documentId: 'passive-' + i });
       const registry = extractPdfActionRegistry(ast.model);
@@ -91,5 +92,5 @@ test('Passive actions, attachments and links stay inert during AST reads and pag
     frames.forEach((bytes, i) => writeFileSync(join(out, 'page-' + i + '.png'), bytes));
   }
   assert.deepEqual(events, []);
-  assert.equal(reports.length, cases.length);
+  assert.equal(reports.length, inputs.length);
 });

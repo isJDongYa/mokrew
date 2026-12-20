@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { usePdfBorderStyle } from '../document/pdfAnnotationSemantics.js';
 import { rgbColor } from '../content/pdfAnnotationAppearanceCommands.js';
 import { normalPdfAnnotationAppearanceValue, pdfAnnotationBorderWidth, pdfAnnotationIsVisible, pdfAnnotationRequiresPaintedAppearance } from '../document/pdfAnnotationAppearanceResolver.js';
 import { pdfAppearancePlacement } from '../geometry/pdfAnnotationGeometry.js';
@@ -12,7 +13,7 @@ import { pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues'
 
 function linkFrame(model,annotation,rect){
     const read=v=>model.resolve(v);
-    const style=read(annotation.entries.BS)?.entries;
+    const style=usePdfBorderStyle(model,annotation.entries)?read(annotation.entries.BS).entries:undefined;
     const border=read(annotation.entries.Border);
     const width=pdfAnnotationBorderWidth(model,annotation);
     if(!(width>0)||rect.length!==4)return [];

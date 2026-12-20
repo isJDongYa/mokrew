@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfImagePixelInfo.mjs
-import { pdfColorComponentCount, resolvePdfImageColorSpace, resolvePdfPaintingColorSpace } from '../color/pdfColorspaces.js';
+import { resolvePdfImageColorSpace, resolvePdfPaintingColorSpace } from '../color/pdfColorspaces.js';
+import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
 import { decodePdfJpxImage } from '../codec/pdfJpx.js';
 import { canonicalPdfStreamFilterName, getPdfStreamFilters, } from '../filters/pdfFilters.js';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';

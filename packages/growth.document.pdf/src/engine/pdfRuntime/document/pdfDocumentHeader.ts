@@ -3,18 +3,18 @@ import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { inspectPdfLinearization } from './pdfLinearization.js';
-import { pdfVersionDeclarations, versionParts, versionIsHigher } from '@mokrew/document/pdf/document/pdfVersion';
+import { effectivePdfVersion, pdfVersionDeclarations, versionParts, versionIsHigher } from '@mokrew/document/pdf/document/pdfVersion';
 
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentHeader.mjs
 
 // PDF Association, publicly documented developer extensions as of December 2026.
 const publishedExtensions = {
-    'ISO_/2.0/32001': { name: 'ISO/TS 32001', revision: ':2022' },
-    'ISO_/2.0/32002': { name: 'ISO/TS 32002', revision: ':2022' },
-    'ISO_/2.0/32003': { name: 'ISO/TS 32003', revision: ':2023', support: 'read-supported' },
-    'ISO_/2.0/32004': { name: 'ISO/TS 32004', revision: ':2024', support: 'standalone-read-supported' },
-    'ISO_/2.0/24064': { name: 'ISO/TS 24064', revision: '1:2023' },
-    'ISO_/2.0/32007': { name: 'ISO/TS 32007', revision: '1:2024' },
+    'ISO_/2.0/32001': { name: 'ISO/TS 32001', publication: 45874, revision: ':2022' },
+    'ISO_/2.0/32002': { name: 'ISO/TS 32002', publication: 45875, revision: ':2022' },
+    'ISO_/2.0/32003': { name: 'ISO/TS 32003', publication: 45876, revision: ':2023', support: 'read-supported' },
+    'ISO_/2.0/32004': { name: 'ISO/TS 32004', publication: 45877, revision: ':2024', support: 'standalone-read-supported' },
+    'ISO_/2.0/24064': { name: 'ISO/TS 24064', publication: 77686, revision: '1:2023' },
+    'ISO_/2.0/32007': { name: 'ISO/TS 32007', publication: 45880, revision: '1:2024' },
     'ESIC/1.7/1': { name: 'PAdES Document Security Store and Document Time-stamp' },
     'ESIC/1.7/2': { name: 'PAdES baseline signature' },
     'ESIX/1.7/1': { name: 'PAdES additional and XML signature profiles' },
@@ -25,10 +25,20 @@ const publishedExtensions = {
     'ADBE/1.7/8': { name: 'PAdES Document Security Store and Document Time-stamp' },
 };
 
-
-export function extractPdfSyntax(document) {
-    const versions = pdfVersionDeclarations(document);
-    const { effectiveVersion } = versions;
+// Strict ISO_ field checks are opt-in. Unknown declarations are retained by
+// the general parser and never imply support for an extension.
+export function validPdfIsoDeclaration(entry,version) {
+    if (!isPdfDict(entry)) return false;
+    const {Type, BaseVersion, ExtensionLevel, URL, ExtensionRevision} = entry.entries;
+    if (pdfNameValue(Type)!=='DeveloperExtensions' || pdfNameValue(BaseVersion)!=='2.0' ||
+        !Number.isSafeInteger(ExtensionLevel)) return false;
+    const spec=publishedExtensions['ISO_/2.0/'+ExtensionLevel];
+    if (!spec) return false;
+    if (version<2) return URL==null && ExtensionRevision==null;
+    return URL==='https://www.iso.org/standard/'+spec.publication+'.html' &&
+        typeof ExtensionRevision==='string' && decodePdfTextString(ExtensionRevision)===spec.revision;
+}
+export function pdfExtensionDeclarations(document, effectiveVersion = effectivePdfVersion(document)) {
     const declarations = document.catalog.entries.Extensions;
     const extensions = [];
     if (isPdfDict(declarations)) {
@@ -55,11 +65,17 @@ export function extractPdfSyntax(document) {
             }
         }
     }
+    return extensions;
+}
+export function extractPdfSyntax(document) {
+    const versions = pdfVersionDeclarations(document);
+    const extensions = pdfExtensionDeclarations(document, versions.effectiveVersion);
     return {
         ...versions,
         headerSpan: document.header.span,
         ending:document.xref.ending,
         extensions,
+        ...(document.dictionaryConflicts?.length ? {dictionaryConflicts:document.dictionaryConflicts} : {}),
         crossReferenceRepairs: document.xref.repairs,
         pageTreeRepairs: document.sourcePageTreeRepairs ?? document.getPageTree().repairs.map(repair => repair.diagnostic),
         linearization: inspectPdfLinearization(document),

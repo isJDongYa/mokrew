@@ -1,8 +1,10 @@
 // @ts-nocheck
 // ISO 32000-2 clause 12.7.8. Import field values from the FDF root only.
+import { inspectPdfSignatureReference } from './pdfSignatureReferences.js';
 import { parsePdfObjectGraphFromXref } from '@mokrew/document/pdf/document/pdfObjectGraph';
 import { parsePdfCrossReference } from './pdfXref.js';
-import { PdfObjectParser, parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfIndirectObjectParser';
 import { matchesPdfKeyword, skipPdfTrivia } from '@mokrew/document/pdf/syntax/objectParser/pdfStreamBoundaries';
 import { isPdfDict, isPdfKeyword, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -51,6 +53,10 @@ function graphWithoutXref(bytes) {
 }
 
 export function parsePdfFdfFields(bytes,model) {
+    return readPdfFdfDocument(bytes,model).fields;
+}
+
+export function readPdfFdfDocument(bytes,model) {
     if (!isPdfFdfFormData(bytes) || bytes.length > maxBytes) throw new TypeError('A valid FDF form-data file is required');
     const xref = parsePdfCrossReference(bytes);
     const {objects,trailer} = xref.sections.length
@@ -104,5 +110,19 @@ export function parsePdfFdfFields(bytes,model) {
     const roots = resolve(fdf.entries.Fields);
     if (roots !== undefined && !Array.isArray(roots)) throw new TypeError('Invalid FDF root field array');
     for (const root of roots ?? []) visit(root,'',0);
-    return fields;
+    const declared=Number(pdfNameValue(resolve(catalog.entries.Version)));
+    const header=Number(bytes.toString('latin1',5,8));
+    const version=Number.isFinite(declared)?Math.max(declared,header):header;
+    let signature;
+    if (catalog.entries.Sig!=null) {
+        const dictionary=resolve(catalog.entries.Sig);
+        const references=isPdfDict(dictionary)?resolve(dictionary.entries.Reference):undefined;
+        const context={resolve,root:trailer.entries.Root,bytes,version,fdf:true};
+        const entries=Array.isArray(references)?references.slice(0,maxFields).map(pointer=>
+            inspectPdfSignatureReference(context,resolve(pointer))):[];
+        const issues=entries.flatMap((item,index)=>item.issues.map(problem=>({...problem,index})));
+        if (!entries.length || references?.length>maxFields) issues.push({field:'Reference',reason:'count'});
+        signature={state:issues.length?'malformed':'unverified',entries,issues};
+    }
+    return {fields,version,signature};
 }

@@ -1,7 +1,7 @@
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export type PdfPagePlacement = { widgetId?:string; page:number; box:[number,number,number,number]; anchor:HTMLElement; signal:AbortSignal };
-export type PdfPointPlacementPreview = { width:number; height:number; element:HTMLElement };
+export type PdfPointPlacementPreview = { width:number; height:number; element:HTMLElement; resizable?:boolean };
 
 export function openPdfPlacementForm(app:Workbench, placement:PdfPagePlacement, fields:Parameters<Workbench['form']>[1],
   apply:Parameters<Workbench['form']>[2]): void {

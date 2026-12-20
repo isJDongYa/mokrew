@@ -1,3 +1,5 @@
+import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
+import { showPdfPageSources } from './pdf-page-sources.js';
 import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { captureDocumentRevision } from '@mokrew/document/ui/document-output';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
@@ -8,10 +10,11 @@ import { showPdfFormImport, type PdfFormImportPreview } from './pdf-form-import-
 import type { PdfOutputHost } from './pdf-output.js';
 import { showPdfPageImportPreview, type PdfPageImportPreview } from './pdf-page-import-preview.js';
 
-type Transfers = Pick<PdfReviewTools, 'previewPageImport' | 'importFormData' | 'importAnnotations' | 'flattenFormCopy'>;
+type Transfers = Pick<PdfReviewTools, 'sourcePages' | 'previewPageImport' | 'importFormData' | 'importAnnotations' | 'flattenFormCopy'>;
 type Version = { id: string; revision: number; astRevision?: number; mode?: 'read' | 'edit' };
 type TransferHost = PdfOutputHost & {
   readonly document?: Version;
+  officePages(file: OfficeFile, signal: AbortSignal): Promise<{ input: Fields; details: string }>;
   status(signal: AbortSignal): Promise<Version>;
   pageCaption(page: number): string;
   apply(edit: Fields, page?: number): Promise<void>;
@@ -37,11 +40,35 @@ export function createPdfTransfers(host: TransferHost) {
   function controls(): Transfers {
     const access = object(host.snapshot.pdfAccess);
     return {
-      previewPageImport(sources) {
+      sourcePages: access.assemble === false ? undefined : (files, after, preview, batch) => {
+        const source = editing(['PDF 已变化，请重新开始。','The PDF has changed. Start again.']);
+        if (!source) return;
+        showPdfPageSources(app, {
+          files, after, preview, download: batch ? downloadFile : undefined,
+          total: numeric(host.snapshot.pageCount), signal: source.signal,
+          async prepare(file, signal) {
+            const office = /\.(?:docx|xlsx|pptx)$/iu.test(file.name) ? await host.officePages(file, signal) : undefined;
+            const kind = /\.txt$/iu.test(file.name) ? 'text' : 'image';
+            const input = office?.input ?? { name: file.name, kind, files: [{ base64: file.base64 }] };
+            source.check();
+            const result = await host.read({ view:'page-source-copy', input }, signal);
+            signal.throwIfAborted();
+            source.check(result.document);
+            return { name: file.name, pages: numeric(result.content.pages),
+              dataBase64: stringValue(result.content.dataBase64), details: office?.details };
+          },
+        });
+      },
+      previewPageImport(sources, add) {
         const source = editing(['PDF 已修改，请重新预览插页。', 'The PDF changed. Preview the page insertion again.']);
         if (!source || !sources.length) return;
         showPdfPageImportPreview(app, source.name, source.signal, async (offset, cancel) => {
-          const result = await host.read({ view: 'page-import-preview', sources, offset }, cancel);
+          const display = sources.map(({ name, path, edit }, index) => {
+            const duplicate = sources.some((item, i) => i !== index && item.name === name);
+            const parent = path?.split(/[\\/]/u).at(-2);
+            return { name: duplicate ? (index + 1) + ' · ' + (parent ? parent + '/' : '') + name : name, edit };
+          });
+          const result = await host.read({ view: 'page-import-preview', sources: display, offset }, cancel);
           cancel.throwIfAborted();
           source.check(result.document);
           return result.content as PdfPageImportPreview;
@@ -58,7 +85,7 @@ export function createPdfTransfers(host: TransferHost) {
             ? local(['原页 ', 'Page ']) + host.pageCaption(position) + local([' 之前', ' before']) : '';
           const caption = sources.length > 1 ? local(['合并为连续多页', 'Append separate pages']) : local(['插入点', 'Insertion point']);
           return caption + ' · ' + [before, after].filter(Boolean).join(' / ');
-        });
+        }, add ? { items: sources, add } : undefined);
       },
 
       importFormData: access.form === false ? undefined : async (file, retry) => {

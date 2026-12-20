@@ -150,7 +150,10 @@ export function openPdfScanComposer(app: Workbench, workspace: string | undefine
         const document = await app.api<{ id: string; name: string }>('document.open', { ...scope, resource: asset }, current.signal);
         current.signal.throwIfAborted();
         dialog.close();
-        app.open({ type: 'document', name: document.name, resource: document.id, workspaceId: workspace, ...owner });
+        // A ribbon invocation passes the source tab as owner. Inherit only its
+        // session scope so the new resource cannot be replaced by the source.
+        app.open({ type: 'document', name: document.name, resource: document.id, workspaceId: workspace,
+          sessionId: owner.sessionId, homeWorkspaceId: owner.homeWorkspaceId });
       } catch (error) {
         if (!current.signal.aborted) {
           request = undefined;

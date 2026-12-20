@@ -2,6 +2,7 @@
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfStampAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
+import { pdfImportedImage } from './pdfImageReplacement.js';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 
@@ -22,7 +23,14 @@ export function validatePdfStampAnnotationCommand(command, { update = false } = 
             throw new RangeError('PDF Stamp annotation size must be positive');
         }
     }
-    if (!update || command.stampName !== undefined) validateStampName(command.stampName);
+    if (command.stampName === 'Custom' && !update) {
+        if (command.mimeType !== 'image/png') throw new TypeError('A custom stamp requires a PNG image');
+        pdfImportedImage(command);
+    } else {
+        if (!update || command.stampName !== undefined) validateStampName(command.stampName);
+        if (command.dataBase64 !== undefined || command.mimeType !== undefined)
+            throw new TypeError('A stamp image can only be supplied on creation of a custom stamp');
+    }
     if (command.text !== undefined && typeof command.text !== 'string') {
         throw new TypeError('PDF Stamp annotation text must be a string');
     }
@@ -49,7 +57,9 @@ export function pdfStampAnnotationStyle(command, entries = {}) {
         ? normalizedRect(entries.Rect)
         : [command.x, command.y, command.x + command.width, command.y + command.height];
     const stampName = command.stampName ?? (isPdfName(entries.Name) ? entries.Name.value : 'Draft');
-    validateStampName(stampName);
+    if (stampName !== 'Custom') validateStampName(stampName);
+    else if (!command.dataBase64 && (!entries.AP || command.color !== undefined || command.opacity !== undefined))
+        throw new Error('Custom stamps require their saved appearance. Change the template for a different color or opacity.');
     return Object.freeze({
         rect,
         stampName,
@@ -59,9 +69,21 @@ export function pdfStampAnnotationStyle(command, entries = {}) {
     });
 }
 
-export function createPdfStampAnnotationAppearanceStream(style) {
+export function createPdfStampAnnotationAppearanceStream(style, imageRef = undefined) {
     const width = style.rect[2] - style.rect[0];
     const height = style.rect[3] - style.rect[1];
+    if (style.stampName === 'Custom') {
+        if (!imageRef) throw new TypeError('Cannot reconstruct a custom stamp without its image');
+        return pdfAuthoredContentDraft([
+            'q', '/GS0 gs', `${formatNumber(width)} 0 0 ${formatNumber(height)} 0 0 cm`, '/Mark Do', 'Q',
+        ].join('\n'), {
+            Type: name('XObject'), Subtype: name('Form'), FormType: 1, BBox: [0, 0, width, height],
+            Resources: dict({
+                XObject: dict({ Mark: imageRef }),
+                ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.opacity }) }),
+            }),
+        });
+    }
     const label = stampLabel(style.stampName);
     const fontSize = Math.max(6, Math.min(height * 0.46, width / Math.max(1, label.length * 0.62)));
     const textWidth = label.length * fontSize * 0.56;

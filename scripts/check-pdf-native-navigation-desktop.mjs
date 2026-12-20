@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {exposePdfRibbonCommand} from './check-pdf-local-desktop.mjs';
 
 const source = 'pdf-47-viewport-physical-scale.pdf';
 const navigationFixture = 'pdf-47-native-navigation-input.pdf';
@@ -167,6 +168,8 @@ export async function checkPdfLayerPanelDesktop({activeDocument,workspace,firstC
     const layerVisibility={[overlay.id]:await checked('Print overlay')};
     const projected=await query({scope:'text',page:1,layerMode:'visible',layerVisibility});
     const all=await query({scope:'text',page:1,layerMode:'all',layerVisibility});
+    await until(()=>evaluate('!!'+ui(page(1)+' .pdf-text')+'?.textContent'),
+      'wait for the visible text layer before comparing it with the AST');
     for(const term of ['PRINT LAYER','SCREEN LAYER','NEGATED GROUP','SINGLE GROUP']) {
       const shown=await matches(term);
       assert.equal(projected.items.some(i=>i.text===term),shown,term);
@@ -283,6 +286,11 @@ export async function checkPdfBookmarkEditingDesktop({activeDocument,call,evalua
   await valueOf('.office-page-tools input[data-zoom]','175%');
   await until(()=>evaluate(`${ui('.pdf-page-status')}?.textContent.startsWith('3 /') && ${ui('.pdf-zoom-status')}?.textContent==='175%'`),
     'set the real paper position to capture as a bookmark');
+  const leftEdge=await until(()=>evaluate(`(()=>{
+    const c=${ui(canvas(3))}?.getBoundingClientRect(),v=${ui('.document-body.pdf-document')}.getBoundingClientRect();
+    if(!c || Math.abs(c.width-420*4/3*1.75)>1)return;
+    return {x:Math.max(0,v.left-c.left)*420/c.width};
+  })()`),'measure the left visible paper position at the final zoom');
   await shot('pdf-bookmark-xyz-capture-before');
   await evaluate('window.pdfTreeBefore='+ui(tree));
   await menu(renamed,'使用当前页和缩放');
@@ -294,7 +302,8 @@ export async function checkPdfBookmarkEditingDesktop({activeDocument,call,evalua
       page:await evaluate(ui('.pdf-page-status')+'?.textContent'),zoom:await evaluate(ui('.pdf-zoom-status')+'?.textContent')}),{cause:error});
   });
   assert.equal(moved.pageNumber,3);
-  assert.deepEqual(moved.parameters.slice(0,2),[0,540]);
+  assert.ok(Math.abs(moved.parameters[0]-leftEdge.x)<.01);
+  assert.equal(moved.parameters[1],540);
   await until(()=>evaluate(`${ui(tree)} && ${ui(tree)}!==window.pdfTreeBefore`),'mount the revised native bookmark branch before creating the child');
   // The status bar survives an outline revision. Require the newly mounted page
   // itself to have the expected scale before capturing another destination.
@@ -306,10 +315,17 @@ export async function checkPdfBookmarkEditingDesktop({activeDocument,call,evalua
   await until(async()=> (await root()).items[0].items.some(item=>item.title===child && item.pageNumber===3),'append a second native child at the current destination');
   await hit('undo addition of the bookmark','.office-quick-actions button[aria-label="撤销"]:enabled');
   await until(async()=>!(await root()).items[0].items.some(item=>item.title===child),'undo only the native child creation');
+  await until(()=>evaluate(`${ui(tree)} && !${ui(tree)}.textContent.includes(${JSON.stringify(child)})`),
+    'wait for the rendered tree to lose the child before redo');
   await hit('redo addition of the bookmark','.office-quick-actions button[aria-label="重做"]:enabled');
   await until(async()=> (await root()).items[0].items.some(item=>item.title===child),'restore the same child');
+  await until(()=>evaluate(`${ui(tree)}?.textContent.includes(${JSON.stringify(child)})`),
+    'wait for the redone branch before opening its destination menu');
   async function destination(caption,target,name) {
-    await hit('show the named destination manager','.office-page-tools '+btn('命名目标'));
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+    await hit('show navigation commands','.document-ribbon [role=tab][aria-label="开始"]');
+    await hit('show the named destination manager','.document-ribbon '+btn('命名目标'));
+    await shot('pdf-bookmark-destination-'+caption);
     await hit(caption,'[role=menuitem][aria-label='+JSON.stringify(caption)+']:enabled');
     await until(()=>evaluate('Boolean('+ui('.form-popover form')+')'),'open destination settings for '+caption);
     if (target) await valueOf('.form-popover select[aria-label="命名目标"]',target);
@@ -437,7 +453,7 @@ export async function checkPdfNativeNavigationDesktop(context) {
   await openOffice(navigationFixture,canvas(1));
   await hit('enter the PDF editor',mode);
   await hit('show editing commands in the wide PDF ribbon',tab('编辑'));
-  const insert = `${ribbon} ${btn('添加文字')}:not(:disabled)`;
+  const insert = (await exposePdfRibbonCommand(context,'添加文字'))+':enabled';
   await until(()=>evaluate(`Boolean(${ui(insert)}) && !${ui(insert)}.closest('[inert]') && ${ui(canvas(1))}?.getBoundingClientRect().width>200`),
     'the canvas finishes repainting beside the usable wide editing ribbon');
   await shot('checklist-pdf-wide-ribbon-and-page');

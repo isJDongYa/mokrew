@@ -17,7 +17,7 @@ function textForGlyph(name) {
     return Object.hasOwn(pdfPredefinedGlyphUnicode, name) ? pdfPredefinedGlyphUnicode[name] : glyphNameToUnicode(name);
 }
 
-export function buildPdfEncodingMaps(objects, fontDict) {
+export function buildPdfEncodingMaps(objects, fontDict, type1Encoding=undefined) {
     const encoding = new Map();
     const glyphNames = new Map();
     const encodingValue = dictValue(objects, fontDict, 'Encoding');
@@ -27,6 +27,13 @@ export function buildPdfEncodingMaps(objects, fontDict) {
     for (const [code, glyph] of pdfPredefinedEncodingNames[base].entries()) {
         encoding.set(code, glyph ? textForGlyph(glyph) ?? '' : '');
         glyphNames.set(code, glyph || '.notdef');
+    }
+    // Differences modify the embedded encoding when the dictionary omits BaseEncoding.
+    if (!declared && type1Encoding?.size) {
+        for (const [code,glyph] of type1Encoding) {
+            encoding.set(code, textForGlyph(glyph) ?? '\uFFFD');
+            glyphNames.set(code,glyph);
+        }
     }
     if (!encodingDict) {
         return { unicode: encoding, glyphNames };
@@ -38,7 +45,7 @@ export function buildPdfEncodingMaps(objects, fontDict) {
             continue;
         }
         if (isPdfName(entry) && currentCode !== null && currentCode <= 255) {
-            encoding.set(currentCode, textForGlyph(entry.value) ?? encoding.get(currentCode));
+            encoding.set(currentCode, textForGlyph(entry.value) ?? (type1Encoding ? '\uFFFD' : encoding.get(currentCode)));
             glyphNames.set(currentCode, entry.value);
             currentCode += 1;
         }

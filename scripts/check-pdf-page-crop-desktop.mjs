@@ -56,6 +56,11 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...points[1],button:'left',clickCount:1});
     await until(()=>evaluate(`document.querySelectorAll(${JSON.stringify(page4+' .pdf-page-crop-handle')}).length===8`),'mount the eight crop edges and corners');
     await evaluate('window.pdfCropProbe.stop()');
+    const blocked = await evaluate(`[...document.querySelectorAll(${JSON.stringify(page4+' .pdf-page-crop-handle')})]
+      .filter(h=>{const b=h.getBoundingClientRect();return !h.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})
+      .map(h=>h.dataset.pdfCropEdges)`);
+    assert.deepEqual(blocked,[],'all crop handles remain available beside wrapped margin controls');
+    await shot('pdf-crop-eight-edges-visible');
   }
   const baseline = [34,40,760,580];
   await resize(1560,1030);
@@ -77,7 +82,18 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
   assert.match(await evaluate(ui(controls+' [role=status]')+'.textContent'),/裁剪只改变可见范围/u);
   assert.equal(await evaluate(`getComputedStyle(${ui(page4+' .pdf-page-crop path')}).fill`),'rgba(16, 12, 9, 0.48)');
   const handle = page4+' [data-pdf-crop-edges="2"]';
-  const point = await evaluate(`(() => { const b=${ui(handle)}.getBoundingClientRect(); return {x:b.left+b.width/2,y:b.top+b.height/2}; })()`);
+  const point = await until(()=>evaluate(`(() => {
+    const h=${ui(handle)},b=h.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+    return h.contains(document.elementFromPoint(x,y))&&{x,y};
+  })()`),'target the actual rotated crop edge').catch(async error=>{
+    await shot('pdf-crop-edge-blocked');
+    console.error('Crop controls',await evaluate(`(()=>{
+      const h=${ui(handle)},b=h.getBoundingClientRect();
+      return JSON.stringify({edge:b.toJSON(),hit:document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.outerHTML.slice(0,140),
+        bounds:${ui(page4)}?.getBoundingClientRect().toJSON(),controls:${ui(controls)}?.getBoundingClientRect().toJSON()});
+    })()`));
+    throw error;
+  });
   await evaluate(`(() => {
     const grip=${ui(handle)};
     grip.addEventListener('pointerdown',event=>{ window.pdfCropPointer=event.pointerId },{once:true});
@@ -91,7 +107,11 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y+22,button:'left',buttons:1});
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y+23,button:'left',buttons:1});
   await until(async()=>await evaluate(`window.pdfCropCaptureStarted && ${capture}`) && (await margins())[2]<geometry[2]-1,
-    'a real crop handle drag gains capture and previews native geometry only after the threshold');
+    'a real crop handle drag gains capture and previews native geometry only after the threshold').catch(async error=>{
+      await shot('pdf-crop-margin-check');
+      console.error(JSON.stringify({point,geometry,margins:await margins(),captured:await evaluate(capture)}));
+      throw error;
+    });
   await evaluate(`${ui(handle)}.releasePointerCapture(window.pdfCropPointer)`);
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y+27,button:'left',buttons:1});
   await until(async()=>await evaluate(capture)===false && matches(await margins(),geometry),
@@ -173,11 +193,20 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
   await hit('activate selection from the thumbnail organizer','.office-nav button[aria-label="组织页面"]');
   await evaluate(`${ui('.office-nav [data-office-pdf-page="2"]')}.dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}))`);
   await draw();
+  const boundary=await evaluate(`(() => { const b=${ui(handle)}.getBoundingClientRect(); return {x:b.left+b.width/2,y:b.top+b.height/2}; })()`);
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...boundary,button:'left',buttons:1,clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:boundary.x,y:boundary.y+16,button:'left',buttons:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:boundary.x,y:boundary.y+16,button:'left',clickCount:1});
+  await until(async()=>(await margins())[2]<geometry[2]-1,'move just the right edge before expanding page scope');
+  const dragged=await margins();
   for(const [scope,count] of [['current',1],['selected',2],['odd',3],['all',6]]){
     await valueOf(range,scope);
     const summary=await evaluate(ui(controls+' [role=status]')+'.textContent');
     assert.ok(summary.startsWith(count+' 页') && summary.includes('框外内容仍可能保留'));
     assert.equal(summary.includes('90° × 1'),scope!=='odd');
+    assert.match(summary,/关闭前可用「撤销」恢复各页原裁剪框/u);
+    assert.ok(summary.includes('页码 '+{current:'4',selected:'2, 4',odd:'1, 3, 5',all:'1, 2, 3, 4, 5, 6'}[scope]+'。'));
+    assert.deepEqual(await margins(),dragged);
     console.log('PDF-L105',scope,summary);
   }
   await shot('pdf-L105-range-check');
@@ -192,7 +221,7 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
     for (const number of [1,2,3,4,5,6]) await checkCrop(number,numbers.includes(number)?relative(number):origins.get(number).cropBox,
       'apply the '+scope+' scope on physical page '+number);
     await undo();
-    await checkCrop(4,baseline,'undo the entire '+scope+' range in one transaction');
+    for(const [n,before] of origins)await checkCrop(n,before.cropBox,'undo '+scope+' and restore original for page '+n);
     await until(()=>evaluate('Boolean('+ui(page4+' canvas.pdf-page')+')'),'repaint the original crop before selecting the next scope');
   }
   await draw();

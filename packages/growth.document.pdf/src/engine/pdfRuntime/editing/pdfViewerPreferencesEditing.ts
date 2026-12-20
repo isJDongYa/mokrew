@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfViewerPreferencesEditing.mjs
+import { pdfExtensionDeclarations } from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
@@ -84,7 +86,7 @@ export function validatePdfViewerPreferencesCommand(command) {
   if (command.printPageRange !== undefined) {
     if (!Array.isArray(command.printPageRange) || command.printPageRange.length === 0
       || command.printPageRange.length % 2 !== 0
-      || command.printPageRange.some((entry) => !Number.isInteger(entry) || entry < 1)) {
+      || command.printPageRange.some((entry) => !Number.isSafeInteger(entry) || entry < 1)) {
       throw new TypeError('PDF ViewerPreferences PrintPageRange must contain positive integer pairs');
     }
     for (let index = 0; index < command.printPageRange.length; index += 2) {
@@ -93,7 +95,7 @@ export function validatePdfViewerPreferencesCommand(command) {
       }
     }
   }
-  if (command.numCopies !== undefined && (!Number.isInteger(command.numCopies) || command.numCopies < 1)) {
+  if (command.numCopies !== undefined && (!Number.isSafeInteger(command.numCopies) || command.numCopies < 1)) {
     throw new RangeError('PDF ViewerPreferences NumCopies must be a positive integer');
   }
   if (command.enforce !== undefined && (!Array.isArray(command.enforce)
@@ -109,6 +111,20 @@ export function writePdfViewerPreferences({ model, pendingDict, replaceEntries }
   const catalog = pendingDict(catalogRef);
   if (!catalog) throw new Error('PDF Catalog is not an editable indirect dictionary');
   const catalogEntries = { ...catalog.entries };
+  const pending=model.resolve(catalogEntries.Version);
+  const current=Math.max(Number(effectivePdfVersion(model)),Number(pending?.value)||0);
+  const extended=preferences.enforce!==undefined && pdfExtensionDeclarations(model)
+    .some(entry=>entry.prefix==='ADBE' && entry.baseVersion==='1.7' && entry.level>=3 && entry.versionMatches);
+  let required=PDF_VIEWER_PREFERENCE_FIELDS.some(field=>!['pageLayout','pageMode'].includes(field)
+    && preferences[field]!==undefined) ? 1.2 : 1;
+  if (preferences.nonFullScreenPageMode==='UseAttachments' || preferences.enforce!==undefined && !extended) required=2;
+  else if (['duplex','pickTrayByPDFSize','printPageRange','numCopies'].some(k=>preferences[k]!==undefined)) required=1.7;
+  else if (preferences.printScaling!==undefined || preferences.pageMode==='UseAttachments') required=1.6;
+  else if (preferences.pageMode==='UseOC' || preferences.nonFullScreenPageMode==='UseOC'
+    || ['TwoPageLeft','TwoPageRight'].includes(preferences.pageLayout)) required=1.5;
+  else if (['viewArea','viewClip','printArea','printClip','displayDocTitle'].some(k=>preferences[k]!==undefined)) required=1.4;
+  else if (preferences.direction!==undefined) required=1.3;
+  if (required>current) catalogEntries.Version=name(required.toFixed(1));
   if (preferences.pageLayout !== undefined) {
     catalogEntries.PageLayout = name(preferences.pageLayout);
   }

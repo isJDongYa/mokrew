@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -92,7 +92,8 @@ try {
   const checklist = process.env.MOKREW_DOCUMENT_CHECKLIST === '1';
   const pdfLegacyScope = process.env.MOKREW_PDF_LEGACY_CHECKLIST;
   const pdfLegacyChecklist = !checklist && ['1', 'reader', 'review', 'ocr', 'editableOcr', 'marks',
-    'redaction', 'cleanup', 'appearance', 'signing', 'timestamp', 'signatureValidation', 'unlock', 'scan', 'form', 'native'].includes(pdfLegacyScope);
+    'redaction', 'cleanup', 'appearance', 'signing', 'timestamp', 'signatureValidation', 'unlock', 'scan', 'form', 'native',
+    'pageRecovery', 'pageCompare', 'spreads'].includes(pdfLegacyScope);
   const pdfLegacyOnly = scope => checklist || pdfLegacyChecklist && ['1', scope].includes(pdfLegacyScope);
   const pdfLegacyLayerFixture = process.env.MOKREW_PDF_LEGACY_LAYER_FIXTURE;
   const checkpoint35 = process.env.MOKREW_DOCUMENT_CHECKLIST === '35';
@@ -2824,49 +2825,23 @@ try {
   }
   const pdfScenarios = [];
   if (process.env.MOKREW_PDF_SCENARIO) {
+    const { pdfDesktopScenarios } = await import('./pdf-desktop-scenarios.mjs');
     const modules = {
-      ...(process.env.MOKREW_PDF_SCENARIO==='releasedCopy' ? {
-        releasedCopy: ['./check-pdf-release-desktop.mjs','releaseFixtures','checkRelease'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='copyChoices' ? {
-        copyChoices: ['./check-pdf-copy-choices-desktop.mjs','copyChoicesFixtures','checkCopyChoices'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='certifiedFill' ? {
-        certifiedFill: ['./check-pdf-certified-fill-desktop.mjs','certifiedFillFiles','checkCertifiedFill'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='regionReports' ? {
-        regionReports: ['./check-pdf-region-desktop.mjs','areaFixtures','checkRegionReports'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='printSave' ? {
-        printSave: ['./check-pdf-print-save-desktop.mjs','printSaveFixtures','checkPrintSave'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='copyOrigin' ? {
-        copyOrigin: ['./check-pdf-copy-source-desktop.mjs','copyOriginFixtures','checkCopyOrigin'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='organizedCopy' ? {
-        organizedCopy: ['./check-pdf-organized-copy-desktop.mjs','organizedFixtures','checkOrganizedCopy'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='linkedHighlight' ? {
-        linkedHighlight: ['./check-pdf-markup-pairs-desktop.mjs','linkedSample','checkLinkedHighlight'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='rotatedHighlight' ? {
-        rotatedHighlight: ['./check-pdf-markup-pairs-desktop.mjs','rotatedSample','checkRotatedHighlight'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='graphicsRevisions' ? {
-        graphicsRevisions: ['./check-pdf-graphics-desktop.mjs','graphicsSamples','checkGraphics'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='rotatedInstance' ? {
-        rotatedInstance: ['./check-pdf-rotated-instance-desktop.mjs','rotatedInstances','checkRotatedInstance'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='formTextRevision' ? {
-        formTextRevision: ['./check-pdf-form-text-desktop.mjs','formTextSamples','checkFormText'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='sourceRevision' ? {
-        sourceRevision: ['./check-pdf-revision-desktop.mjs','samples','verifyRevision'],
-      } : {}),
-      ...(process.env.MOKREW_PDF_SCENARIO==='session417' ? {
-        session417: ['./check-pdf-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
-      } : {}),
+      ...pdfDesktopScenarios,
+      releasedCopy: ['./check-pdf-release-desktop.mjs','releaseFixtures','checkRelease'],
+      copyChoices: ['./check-pdf-copy-choices-desktop.mjs','copyChoicesFixtures','checkCopyChoices'],
+      certifiedFill: ['./check-pdf-certified-fill-desktop.mjs','certifiedFillFiles','checkCertifiedFill'],
+      regionReports: ['./check-pdf-region-desktop.mjs','areaFixtures','checkRegionReports'],
+      printSave: ['./check-pdf-print-save-desktop.mjs','printSaveFixtures','checkPrintSave'],
+      copyOrigin: ['./check-pdf-copy-source-desktop.mjs','copyOriginFixtures','checkCopyOrigin'],
+      organizedCopy: ['./check-pdf-organized-copy-desktop.mjs','organizedFixtures','checkOrganizedCopy'],
+      linkedHighlight: ['./check-pdf-markup-pairs-desktop.mjs','linkedSample','checkLinkedHighlight'],
+      rotatedHighlight: ['./check-pdf-markup-pairs-desktop.mjs','rotatedSample','checkRotatedHighlight'],
+      graphicsRevisions: ['./check-pdf-graphics-desktop.mjs','graphicsSamples','checkGraphics'],
+      rotatedInstance: ['./check-pdf-rotated-instance-desktop.mjs','rotatedInstances','checkRotatedInstance'],
+      formTextRevision: ['./check-pdf-form-text-desktop.mjs','formTextSamples','checkFormText'],
+      sourceRevision: ['./check-pdf-revision-desktop.mjs','samples','verifyRevision'],
+      session417: ['./check-pdf-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       pdfAst: ['./check-pdf-ast-desktop.mjs', 'pdfAstFixtures', 'checkPdfAstDesktop'],
       pdfKeepText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfKeepTextDesktop'],
       pdfFlowText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfFlowTextDesktop'],
@@ -3179,15 +3154,26 @@ try {
       chromiumImeCommit: ['./check-pdf-ime-desktop.mjs', 'pdfImeFixtures', 'checkPdfImeCommitReplay'],
       pdfImeCancellationReplay: ['./check-pdf-ime-desktop.mjs', 'pdfImeFixtures', 'checkPdfImeCancellationReplay'],
     };
-    for (const scenario of new Set(process.env.MOKREW_PDF_SCENARIO.split(','))) {
+    for (const requested of new Set(process.env.MOKREW_PDF_SCENARIO.split(','))) {
+      const replay = /^pdfVisual(Wide|Compact)_(\w+)$/u.exec(requested);
+      const scenario = replay?.[2] ?? requested;
       assert.ok(Object.hasOwn(modules, scenario), 'Unknown PDF desktop scenario: ' + scenario);
       const [path, fixtureExport, checkExport] = modules[scenario];
       const module = await import(path);
+      assert.ok(Array.isArray(module[fixtureExport]), scenario + ' fixture list');
+      assert.equal(typeof module[checkExport], 'function', scenario + ' desktop check');
+      const corpus = join(mediaFixture, '__echoink_document_fixtures__', 'pdf');
       for (const fixture of module[fixtureExport]) {
         const [name, destination] = Array.isArray(fixture) ? fixture : [fixture, basename(fixture)];
-        copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', name), join(project, destination));
+        assert.ok(destination && basename(destination) === destination && !['.', '..'].includes(destination), scenario + ' fixture name');
+        const source = resolve(corpus, name);
+        assert.ok(source.startsWith(corpus + sep), scenario + ' fixture path');
+        copyFileSync(source, join(project, destination));
       }
-      pdfScenarios.push(module[checkExport]);
+      if (replay) {
+        const {replayAtWidth} = await import('./check-pdf-visual-widths-desktop.mjs');
+        pdfScenarios.push(context => replayAtWidth(context, module[checkExport], replay[1] === 'Compact'));
+      } else pdfScenarios.push(module[checkExport]);
     }
   }
   const savedReadingOrderFixture = 'pptx-27-saved-reading-order.pptx';
@@ -3506,7 +3492,8 @@ try {
     && (docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver'
       || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
-  const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').some(name => ['macIme','macInlineIme','macToolbarIme'].includes(name));
+  const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').some(name =>
+    ['macIme','macInlineIme','macToolbarIme','pdfImeWide','pdfImeCompact'].includes(name.replace(/^pdfVisual(?:Wide|Compact)_/u,'')));
   const visiblePdf = process.env.MOKREW_PDF_DESKTOP_VISIBLE === '1' && Boolean(process.env.MOKREW_PDF_SCENARIO);
   const nativePptxIme = ['macIme', 'macToolbarIme', 'macModeIme', 'macCoordinateIme', 'macListIme', 'macNoteIme'].includes(process.env.MOKREW_PPTX_SCENARIO);
   const nativeThumbnailMove = process.env.MOKREW_PPTX_SCENARIO?.split(',').some(name => name === 'thumbnailMove' || name === 'thumbnailGridEdge');
@@ -3542,6 +3529,16 @@ try {
   } else if (!bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && savedChecklistSamples) {
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.unshift(resolve('scripts/docx-menu-inspection.cjs'));
+  } else if (!bundled && !pdfWeb && isolatedFormat === 'PDF' &&
+      (/^pdfBenchLocal(?:Ocr)?(?:Wide|Compact)$/.test(process.env.MOKREW_PDF_SCENARIO??'') ||
+       process.env.MOKREW_PDF_TEST_OFFLINE==='1' && process.execArgv.some(arg=>arg.endsWith('/check-pdf-local-offline.cjs')))) {
+    environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
+    args.unshift(resolve('scripts/check-pdf-local-offline.cjs'));
+  } else if (!bundled && !pdfWeb && isolatedFormat === 'PDF' &&
+      process.env.MOKREW_PDF_TEST_SCREEN_DENIED==='1' &&
+      /^pdfVisual(?:Wide|Compact)_pdf(?:RestrictedRegion|PageCapture)$/.test(process.env.MOKREW_PDF_SCENARIO??'')) {
+    environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
+    args.unshift(resolve('scripts/check-pdf-local-capture.cjs'));
   } else if (pdfWeb) args.push('--no-first-run','--no-default-browser-check',host.address.url);
   else if (!bundled) args.unshift(app);
   // For unbundled PPTX benchmarks only. fileArguments treats absolute
@@ -3642,6 +3639,7 @@ try {
         'Electron CDP and workbench events, no physical keyboard or system IME',
       scenario:process.env.MOKREW_DOCX_SCENARIO, components:Object.fromEntries(built.filter(existsSync).map(p=>[p,sha256(p)]))});
   }
+  let visualPdf;
   const shot = async name => {
     if (!process.env.MOKREW_TEST_SCREENSHOTS) return;
     await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))');
@@ -3651,6 +3649,7 @@ try {
     const frame=join(process.env.MOKREW_TEST_SCREENSHOTS, 'desktop-' + name + '.png');
     writeFileSync(frame, Buffer.from(capture.data, 'base64'));
     if (docxScenarioOnly) recordDocx('screenshot',{file:basename(frame),sha256:sha256(frame)});
+    if (visualPdf && !name.startsWith('pdf-tools-')) await visualPdf.traced(name);
   };
   const directPdfEditor = process.env.MOKREW_PDF_SCENARIO === 'pdfDirectEdit'
     || isolatedFormat === 'PDF';
@@ -3703,6 +3702,7 @@ try {
     }
     await toggleMax(true);
     await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && ' + ready), 'expanded checklist surface ' + name, timeout);
+    await visualPdf?.opened(name);
   };
   const click = selector => evaluate(ui(selector) + '.click()');
   const mousePoint = selector => evaluate(`(() => {
@@ -3733,6 +3733,7 @@ try {
   const hit = async (label, selector) => {
     await until(() => evaluate('Boolean(' + ui(selector) + ')'), label);
     recordDocx('click',{label,selector});
+    if (await visualPdf?.ribbon(selector)) return;
     await click(selector);
   };
   const passed = (...ids) => {
@@ -3741,6 +3742,11 @@ try {
   };
   const waitForForm = () => until(() => evaluate('!' + ui('.form-popover')), 'the edit form closes after the fresh revision loads');
   const activeDocument = () => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
+  if(pdfLegacyChecklist && process.env.MOKREW_PDF_LEGACY_WIDTH){
+    const {legacyWidth}=await import('./check-pdf-visual-widths-desktop.mjs');
+    visualPdf=legacyWidth({activeDocument,call,evaluate,hit,host,mouseClick,project,resize,
+      savedChecklistSamples,shot,toggleMax,ui,until},Number(process.env.MOKREW_PDF_LEGACY_WIDTH));
+  }
   const referenceDraft = async (anyDraft = false) => (await host.runtime.dispatch('workbench.list'))
     .filter(item => item.kind === 'composer' && (anyDraft || item.workspaceId === workspace.id && !item.sessionId))
     .flatMap(item => item.value.references ?? []);
@@ -3866,9 +3872,12 @@ try {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : focusedXlsx ? xlsxScenarios : nativePptxScenario || focusedPptx ? pptxScenarios : pdfScenarios;
     assert.ok(focused.length, 'No desktop scenario was selected for the focused run');
-    // Restart only the isolated DOCX test client. The runtime and temporary user profile stay the same.
-    const restartDocxWindow = async () => {
-      assert.ok(docxScenarioOnly && !launchServices && child?.pid);
+    // Keep the original runtime and temporary client profile across a restart.
+    const restartPdf = isolatedFormat === 'PDF' && !bundled && !pdfWeb &&
+      /^pdfBench(?:ImposeMix|RepeatConversion|SaveWater)(?:Wide|Compact)$/.test(process.env.MOKREW_PDF_SCENARIO??'');
+    const restartTestClient = async () => {
+      assert.ok((docxScenarioOnly || restartPdf) && !launchServices && child?.pid);
+      if (restartPdf) assert.ok(profile && child.spawnargs.includes('--user-data-dir=' + profile));
       const pid = child.pid;
       socket.close();
       const stopped = once(child, 'exit', { signal: AbortSignal.timeout(10000) });
@@ -3880,14 +3889,16 @@ try {
       assert.notEqual(child.pid, pid);
       await connectDesktop();
       await until(() => evaluate('Boolean(window.mokrew && document.querySelector("#activity [data-rail-view=files]"))'),
-        'isolated DOCX client restarted with the original profile');
+        'isolated client restarted with the original profile');
       if (!await evaluate('Boolean(' + ui('#activity [data-rail-view=files][aria-pressed=true]') + ')')) {
         await hit('restore fixture tree', '#activity [data-rail-view="files"]');
       }
-      await until(() => evaluate('Boolean(' + ui('.file-row') + ')'), 'restored DOCX sample list');
+      await until(() => evaluate('Boolean(' + ui('.file-row') + ')'), 'restored sample list');
+      if (restartPdf) return { priorPid:pid, currentPid:child.pid };
     };
     for (const checkNative of focused) {
-      await checkNative({openPeer, firstChat, openOffice, activeDocument, reopenSavedOffice, saveDocument, restartDocxWindow,
+      await checkNative({openPeer, firstChat, openOffice, activeDocument, reopenSavedOffice, saveDocument,
+        restartDocxWindow: docxScenarioOnly ? restartTestClient : undefined, restartPdfWindow: restartPdf ? restartTestClient : undefined,
       captureNativeMenu: !bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && !!savedChecklistSamples,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, mousePoint, secondChat, rail, selectChat, homeFor, ui, mediaFixture, waitForForm, readable, workspace, gridValue, tree, desktopPid, debugHttp: http,
@@ -9381,6 +9392,8 @@ try {
     passed('PDF-R062');
     await toggleMax(false);
 
+  }
+  if(pdfLegacyOnly('native') || pdfLegacyOnly('spreads')){
     const readingGuide = 'pdf-10-facing-pages.pdf';
     const pdfPages = '.pdf-reader-row .pdf-stage:not([hidden])';
     const visiblePdfPages = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(pdfPages)}), page => +page.dataset.page)`);
@@ -9413,6 +9426,8 @@ try {
     await click('button.document-mode[aria-label="编辑"]');
     await hit('document layout tools', '[role=tab][aria-label="工具"]');
     await hit('change the layout written in the PDF catalog', 'button[aria-label="打开时的页面排列"]');
+    const spreadStatus=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+    const initialSpread=(await spreadStatus()).cursor;
     await evaluate(`(() => {
       const form = ${ui('.form-popover form')};
       const layout = form.querySelector('[aria-label="页面排列"]');
@@ -9420,14 +9435,26 @@ try {
       if (layout.value !== 'TwoPageLeft' || direction.value !== 'R2L') throw new Error('The native reading preferences are missing');
       layout.value = 'TwoColumnRight'; direction.value = 'L2R'; form.requestSubmit();
     })()`);
+    await until(async()=> (await spreadStatus()).cursor===initialSpread+1,'apply both viewing choices atomically');
+    await hit('undo the viewing choices','.office-quick-actions button[aria-label="撤销"]:enabled');
+    await until(async()=> (await spreadStatus()).cursor===initialSpread,'restore the catalog entry');
+    await hit('redo the viewing choices','.office-quick-actions button[aria-label="重做"]:enabled');
+    await until(async()=> (await spreadStatus()).cursor===initialSpread+1,'restore the updated catalog entry');
     await saveDocument();
     const facingPdf = readFileSync(join(project, readingGuide));
     assert.match(facingPdf.toString('latin1'), /\/PageLayout\s*\/TwoColumnRight/u);
     assert.match(facingPdf.toString('latin1'), /\/Direction\s*\/L2R/u);
     await readable('saved facing configuration is available to the reader');
     assert.ok(await evaluate(leftOf(6) + ' < ' + leftOf(7)), 'the visible pair switches to the saved left-to-right reading order');
+    if(savedChecklistSamples)copyFileSync(join(project,readingGuide),join(savedChecklistSamples,'facing-pages-reopened.pdf'));
+    await reopenSavedOffice(readingGuide,'canvas.pdf-page');
+    await until(async()=> (await visiblePdfPages()).length===7 && await evaluate(leftOf(6)+' < '+leftOf(7)),
+      'the reopened catalog puts the last pair in left-to-right order');
+    await shot('pdf-facing-pages-reopened');
     await toggleMax(false);
 
+  }
+  if(pdfLegacyOnly('native')){
     const pdfPresentation = 'pdf-11-native-presentation.pdf';
     await openOffice(pdfPresentation, '.pdf-stage[data-page="2"] canvas.pdf-page');
     const pdfZoom = '.document-reading-controls input[data-zoom]';
@@ -9828,10 +9855,15 @@ try {
             const control = form.querySelector('[aria-label="' + label + '"]');
             if (!control) throw new Error('Missing PDF annotation form field ' + label);
             control.value = value;
+            control.dispatchEvent(new Event('input',{bubbles:true}));
+            control.dispatchEvent(new Event('change',{bubbles:true}));
           }
           form.requestSubmit();
         })()`);
-        await waitForForm();
+        await waitForForm().catch(async error=>{
+          await shot('pdf-annotation-form-rejected');
+          throw new Error(error.message+' '+await evaluate(ui('.form-popover')+'?.innerText'),{cause:error});
+        });
         await settle();
       };
       const gesture = async events => {
@@ -10242,12 +10274,15 @@ try {
       passed('PDF-E207');
     }
 
+  }
+  if (pdfLegacyOnly('review') || pdfLegacyOnly('pageRecovery')) {
     // Exercise page-local failures and abort signals using the real four-page scan and its damaged copy.
     {
       const stage = page => '.pdf-stage[data-page="' + page + '"]';
       const bitmap = page => stage(page) + ' canvas.pdf-page';
       const retry = page => stage(page) + ' .pdf-page-error button[aria-label="重试此页"]';
       await openOffice('partially-damaged-scan.pdf', retry(1));
+      await shot('pdf-page-damaged-retry');
       if (await evaluate('Boolean(' + ui('button.document-mode[aria-label="只读"]') + ')')) {
         await readable('inspect the damaged document in the reader');
       }
@@ -10298,6 +10333,7 @@ try {
         await navigate(4);
         await until(() => evaluate(`window.pdfPageRecoveryTest.aborted && Boolean(${ui(bitmap(4))}) && !${ui(bitmap(3))}`),
           'rapid navigation aborts the superseded page draw and leaves no stale canvas');
+        await shot('pdf-page-rapid-recovery');
         passed('PDF-R029');
       } finally {
         await evaluate('window.fetch = window.fetchBeforePdfPageRecovery; delete window.fetchBeforePdfPageRecovery; delete window.pdfPageRecoveryTest');
@@ -10305,6 +10341,8 @@ try {
       await toggleMax(false);
     }
 
+  }
+  if (pdfLegacyOnly('review') || pdfLegacyOnly('pageCompare')) {
     // Compare real revisions with the native PDF renderer and position text changes on both pages.
     {
       const base = 'pdf-22-berth-intake-original.pdf';
@@ -10488,7 +10526,8 @@ try {
         const paper=${ui(canvas(1))};
         if (!paper) return;
         const rect=paper.getBoundingClientRect(),stage=paper.closest('.pdf-stage');
-        const points=[[.006,.71],[.032,.89]].map(([x,y])=>({x:rect.left+rect.width*x,y:rect.top+rect.height*y}));
+        // Keep a real drag above the pointer threshold on a fit-to-Dock page.
+        const points=[[.006,.71],[Math.max(.032,.006+7/rect.width),.89]].map(([x,y])=>({x:rect.left+rect.width*x,y:rect.top+rect.height*y}));
         return points.every(({x,y})=>stage.contains(document.elementFromPoint(x,y))) && points;
       })()`),'expose the actual blank scanned margin');
       await call('Input.dispatchMouseEvent',{type:'mousePressed',...blank[0],button:'left',buttons:1,clickCount:1});
@@ -10886,10 +10925,16 @@ try {
       await choose(3,103,433);
       await hit('arm drag-to-move for the pending mark on the rotated page', control('移动遮盖范围'));
       await drag(3, [103,433], [126,459]);
+      let actualMove;
       const moved = await until(async () => {
         const [item] = await marks(3);
+        actualMove = item?.rect;
         return item?.id === rotated.id && near(item.rect, [81,440,181,481]) ? item : undefined;
-      }, 'moving in the turned viewport changes the native page coordinates');
+      }, 'moving in the turned viewport changes the native page coordinates').catch(async error=>{
+        console.error('Rotated mark geometry', {initial:rotated.rect,actual:actualMove,expected:[81,440,181,481]});
+        await shot('pdf-turned-redaction-move-failed');
+        throw error;
+      });
       assert.deepEqual(moved.appearance, rotated.appearance);
       passed('PDF-E224');
 
@@ -11288,7 +11333,10 @@ try {
           const page=publicText.content.matches[0].page;
           const layer='.pdf-stage[data-page="'+page+'"] .pdf-text';
           if (!await evaluate(`Boolean(${ui(layer)})`)) {
-            const pager='.document-reading-controls:not([hidden]) input[aria-label="页码"]';
+            const readMode='button.document-mode[aria-label="只读"]';
+            if(await evaluate('!!'+ui(readMode)))await hit('return to reading for retained text on another page',readMode);
+            const pager='.document-reading-controls:not([hidden]) input[type=number]';
+            await until(()=>evaluate('!!'+ui(pager)),'reach the reopened reader pager');
             await valueOf(pager,String(page));
           }
           await until(()=>evaluate(`${ui(layer)}?.textContent.includes(${JSON.stringify(sample.public)})`),'draw the reopened page with retained public text');
@@ -11316,14 +11364,19 @@ try {
       const layeredBefore=readFileSync(layeredPath);
       const stage='.pdf-stage[data-page="1"]:not([hidden])';
       await openOffice(layered,stage+' canvas.pdf-page');
-      await hit('fit the layered PDF in the current desktop view','button[aria-label="适应整页"]');
+      if(await evaluate('!!'+ui('button.document-mode[aria-label="只读"]')))
+        await hit('read before fitting the layered source','button.document-mode[aria-label="只读"]');
+      await hit('fit the layered PDF in the current desktop view','.document-reading-controls:not([hidden]) button[aria-label="适应整页"]');
       await evaluate(`${ui('button.document-mode[aria-label="编辑"]')}?.click()`);
       await hit('show layered document protection','[role=tab][aria-label="保护"]');
       await hit('draw a pending region on the layered PDF','button[aria-label="标记待遮盖区域"]:enabled');
-      const [from,to]=await evaluate(`(() => {
+      await until(()=>evaluate('!!'+ui('.pdf-document[data-pdf-drawing="redaction-area"]')),'arm the real redaction gesture');
+      await shot('pdf-layered-mark-tool-ready');
+      const [from,to]=await until(()=>evaluate(`(() => {
         const rect=${ui(stage)}.getBoundingClientRect();
-        return [[.26,.32],[.56,.51]].map(([x,y])=>({x:rect.left+x*rect.width,y:rect.top+y*rect.height}));
-      })()`);
+        const ends=[[.26,.32],[.56,.51]].map(([x,y])=>({x:rect.left+x*rect.width,y:rect.top+y*rect.height}));
+        return ends.every(({x,y})=>${ui(stage)}.contains(document.elementFromPoint(x,y))) && ends;
+      })()`),'expose both physical ends of the layered redaction');
       await call('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',buttons:1,clickCount:1});
       await call('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
       await call('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',clickCount:1});
@@ -11552,13 +11605,29 @@ try {
       await until(() => evaluate('Boolean(' + pickerAddress + ')'), 'initial signing identity picker opens');
       await evaluate(`${pickerButton('关闭')}.click()`);
       await until(() => evaluate('!' + pathPicker), 'the unused picker closes');
+      const identities=()=>host.runtime.dispatch('document.pdfSigningCertificates',{workspace:workspace.id});
+      assert.deepEqual(await identities(),[]);
+      await assert.rejects(host.runtime.dispatch('document.pdfSigningImport',{workspace:workspace.id,
+        path:join(project,'rsa-test-identity.p12'),password:'incorrect-fixture-passphrase'}),/密码|身份|PKCS|password/iu);
+      assert.deepEqual(await identities(),[]);
       await importIdentity('rsa-test-identity.p12', 'fixture-30-only');
+      const [rsa]=await identities();
+      assert.ok(rsa.id&&rsa.fingerprint);
+      await importIdentity('rsa-test-identity.p12', 'fixture-30-only');
+      assert.deepEqual(await identities(),[rsa]);
       await importIdentity('ec-test-identity.p12', 'fixture-31-only');
+      const registry=await identities();
+      assert.equal(registry.length,2);
+      for(const key of ['id','fingerprint'])assert.equal(new Set(registry.map(row=>row[key])).size,2);
+      for(const identity of registry)assert.deepEqual(Object.keys(identity).sort(),
+        ['algorithm','fingerprint','id','issuer','label','subject','validFrom','validUntil'].sort());
       await selectLabel(field('select','已导入的证书'), 'Echo Ink Secondary Fixture Signer');
       await setField(field('input','证书名称'), 'Electrical commissioning EC');
       await hit('rename selected EC identity', signing + ' ' + action('保存证书名称'));
       await until(() => evaluate(`[...${ui(field('select','已导入的证书'))}.options].some(item => item.label === 'Electrical commissioning EC')`),
         'certificate public metadata updates');
+      const renamed=await identities();
+      assert.deepEqual(renamed,[rsa,{...registry[1],label:'Electrical commissioning EC'}]);
       await shot('checklist-pdf-31-certificate-manager');
       await hit('switch to signing setup', signing + ' ' + action('签名设置'));
       await selectLabel(field('select','签名证书'), 'Echo Ink Fixture Signer');
@@ -11616,6 +11685,11 @@ try {
       await hit('request local identity removal', signing + ' ' + action('移除证书'));
       await hit('commit local identity removal', signing + ' ' + action('确认移除'));
       await until(() => evaluate(`${ui(field('select','已导入的证书'))}.options.length === 1`), 'registry removes only selected identity');
+      assert.deepEqual(await identities(),[rsa]);
+      assert.deepEqual(readFileSync(join(project,signedName)),certified);
+      assert.deepEqual(readFileSync(join(project,cosignedName)),joined);
+      assert.deepEqual(readFileSync(join(project,name)),base);
+      console.log('Verified isolated import failure, duplicate import, two public fingerprints, rename and independent removal');
       await hit('close signing tools', signing + ' ' + action('关闭'));
       if (process.env.MOKREW_CHECKLIST_SAVED) {
         writeFileSync(join(process.env.MOKREW_CHECKLIST_SAVED, signedName), certified);
@@ -11648,6 +11722,21 @@ try {
         ['comparison-32-indexed-dss.pdf',[trust]], ['comparison-32-malformed-dss.pdf',[trust]],
       ]) {
         await openOffice(name,canvas);
+        if(name===title){
+          const id=await activeDocument();
+          const status=()=>host.runtime.dispatch('document.status',{id});
+          const before=await status(),original=readFileSync(join(project,name));
+          const path=join(project,'cancelled-document-timestamp.pdf');
+          const abort=new AbortController();
+          const request=host.runtime.dispatch('document.pdfTimestamp',{workspace:workspace.id,id,revision:before.revision,
+            timestampAuthority:'https://127.0.0.1:1/timestamp',path},abort.signal);
+          abort.abort();
+          await assert.rejects(request,{name:'AbortError'});
+          assert.equal(existsSync(path),false);
+          assert.deepEqual(await status(),before);
+          assert.deepEqual(readFileSync(join(project,name)),original);
+          console.log('Cancelled document.pdfTimestamp before network access. No revision or target file created.');
+        }
         await inspect();
         await until(() => evaluate('Boolean(' + ui(dialog) + ')'),'native signature inspection opens');
         assert.deepEqual(await details('timestamp-status'),statuses);
@@ -11778,6 +11867,11 @@ try {
       const close = label => hit('close protection modal', control('关闭',label));
       const before = readFileSync(join(project, master));
       await resize(1540,960);
+      await hit('inspect the protected file without committing a password', file(master));
+      await hit('cancel the password prompt', control('关闭',unlock));
+      await until(()=>evaluate('!'+ui(unlock)+' && !'+ui(tab(master))),'cancelled password keeps the protected tab closed');
+      assert.deepEqual(readFileSync(join(project,master)),before);
+      await shot('pdf-open-cancel-password');
       await hit('open encrypted PDF from the file tree', file(master));
       await enter('incorrect-credential');
       await until(() => evaluate(`${ui(unlock+' [role=status]')}?.textContent.includes('密码不正确')`), 'an incorrect password leaves the prompt open');
@@ -12265,7 +12359,9 @@ try {
         control => control.getAttribute('aria-label').split('_').at(-1)).join('') === ${JSON.stringify(suffixes)}`),
         'PDF page ' + page + ' widget order is ' + suffixes);
       await order(1, 'dbca');
-      await order(5, 'bdac');
+      // The original 1.3 header cannot activate page five's declared /S.
+      // It becomes effective when writing /Tabs upgrades the catalog.
+      await order(5, 'dbca');
       await hit('configure the current PDF page annotation order', 'button[aria-label="字段制表顺序"]:not(:disabled)');
       await evaluate(`(() => {
         const choice = ${ui('.form-popover select[aria-label="顺序"]')};
@@ -12316,13 +12412,12 @@ try {
     await click('button.document-mode[aria-label="编辑"]');
     await hit('PDF pages ribbon', '[role=tab][aria-label="页面"]');
     await hit('PDF native page label editor', 'button[aria-label="设置页标签"]');
-    await evaluate(`(() => {
-      const form = ${ui('.form-popover form')};
-      form.querySelector('select').value = 'A';
-      form.querySelector('input[aria-label="前缀"]').value = 'QA-';
-      form.querySelector('input[type=number]').value = '3';
-      form.requestSubmit();
-    })()`);
+    await valueOf('.form-popover select[aria-label="编号方式"]','A');
+    await valueOf('.form-popover input[aria-label="前缀"]','QA-');
+    await valueOf('.form-popover input[aria-label="此页的起始编号"]','3');
+    await until(()=>evaluate(ui('.form-popover .pdf-range-summary')+'?.textContent.includes("QA-C")'),
+      'preview the new logical label before applying');
+    await hit('apply the page label preview','.form-popover form button:not(:disabled)');
     const labelId = await activeDocument();
     await until(async () => (await host.runtime.dispatch('document.preview', { id: labelId, page: 1 })).content.pageLabels[1].label === 'QA-C',
       'PDF labels are updated in the native AST');
@@ -12375,13 +12470,16 @@ try {
     const rotated = (await organizationSnapshot(5)).pages[0];
     assert.equal(rotated.rotation, 90);
     await until(async () => (await rasterRatio()) < 1, '90-degree Rotate renders a tall canvas on the wide original PDF sheet');
-    await hit('PDF page settings tab', '[role=tab][aria-label="页面"]');
-    const rotate = 'select[aria-label="旋转页面"]';
-    await until(() => evaluate(ui(rotate) + '?.value === "90"'), 'the native page rotation is displayed');
-    await valueOf(rotate, '180');
+    await hit('organize the relocated sheet',organize);
+    await hit('select only the rotated physical page',thumb(5));
+    await hit('display the rotation choices','.office-nav button[aria-label="旋转选中页"]:enabled');
+    assert.equal(await evaluate(ui('.pdf-delete-pages-summary')+'.textContent'),'永久旋转 5 · CAL-8');
+    await hit('rotate the original 90-degree sheet to 180 degrees','[role=menuitem][aria-label="顺时针旋转 90°"]');
     await until(async () => (await organizationSnapshot(5)).pages[0].rotation === 180, 'the new rotation is written in the document');
     await until(async () => (await rasterRatio()) > 1, '180-degree Rotate restores a wide horizontal raster');
     passed('PDF-R035');
+    await hit('leave page organization',organize);
+    await hit('PDF page settings tab', '[role=tab][aria-label="页面"]');
     await hit('edit the PDF media size without altering its crop', 'button[aria-label="页面尺寸"]');
     await evaluate(`(() => {
       const form = ${ui('.form-popover form')};

@@ -71,3 +71,37 @@ export async function checkPdfIccIntentsDesktop(context) {
   await shot('checklist-pdf-58-native-icc-intents-reopened');
   passed(...pdfIccIntentIds);
 }
+
+export async function checkSourceProfiles(ctx){
+  const {editReady,action}=await import('./check-pdf-core-metrics-desktop.mjs');
+  const {host,hit,valueOf,shot,ui,evaluate,until,savedChecklistSamples,project}=ctx;
+  const original=readFileSync(join(project,iccFixture));
+  const id=await editReady(ctx,iccFixture,1);
+  const status=()=>host.runtime.dispatch('document.status',{id});
+  const before=await status();
+  const dialog='.pdf-profile-inspection[open] ',report=dialog+'.pdf-profile-inspection-results[aria-busy=false]';
+  await hit('inspect the current document profile','.document-ribbon '+action('检查 PDF 配置')+':enabled');
+  await until(()=>evaluate('Boolean('+ui(dialog+'select[aria-label="配置"]')+')'),'show available PDF profiles');
+  await valueOf(dialog+'select[aria-label="配置"]','source-icc');
+  const rows=await until(()=>evaluate(ui(report)+'?.textContent.includes("ICC 6:0")&&Array.from('+ui(report)+'.children,item=>item.innerText)'),'paint-level source ICC inspection');
+  console.log('Source ICC',rows);
+  const {content:reply}=await host.runtime.dispatch('document.preview',{id,view:'profile-inspection',profile:'source-icc'});
+  assert.equal(rows.length,reply.sources.length);
+  assert.deepEqual(reply.incomplete,[]);
+  const objects=reply.sources;
+  assert.ok(objects.every(r=>r.nodeId&&r.stream==='4:0'&&r.page===1&&r.declaredChannels===3));
+  const match=(key,object,ref)=>objects.find(r=>r.resource===key&&r.object===object&&r.profile.ref===ref);
+  for(const r of [match('Patch','9:0','6:0'),match('Ramp','10:0','6:0'),match('IntentProfile',undefined,'6:0'),match('MatrixProfile',undefined,'7:0')]){
+    assert.ok(r?.profile.valid&&r.profile.color==='RGB'&&r.profile.components===3);
+  }
+  const invalid=match('Broken',undefined,'8:0');
+  assert.equal(invalid.profile.valid,false);
+  assert.equal(invalid.index,42);
+  assert.equal(invalid.alternate,'DeviceRGB');
+  assert.ok(rows.some(row=>row.includes('/Broken')&&row.includes('无效或缺失')&&row.includes('DeviceRGB')));
+  await shot('pdf-58-source-icc-bindings');
+  await hit('close the report',dialog+action('关闭'));
+  assert.deepEqual(await status(),before);
+  assert.deepEqual(readFileSync(join(project,iccFixture)),original);
+  writeFileSync(join(savedChecklistSamples,'pdf-58-icc.json'),JSON.stringify({rows,reply}));
+}

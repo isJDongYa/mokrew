@@ -1,6 +1,7 @@
+import { describePdfDate } from '../syntax/pdfDate.js';
 import { createHash } from 'node:crypto';
 import { fromBER } from 'asn1js';
-import { BasicOCSPResponse, Certificate, CertificateRevocationList, ContentInfo, OCSPResponse } from 'pkijs';
+import { BasicOCSPResponse, Certificate, CertificateRevocationList, ContentInfo, OCSPResponse, SignedData, TSTInfo } from 'pkijs';
 import { canonicalPdfStreamFilterName, decodePdfStreamData, getPdfStreamFilters } from '../filters/pdfFilters.js';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -38,6 +39,13 @@ function parseMaterial(kind: MaterialKind, input: Buffer) {
   }
   const timestamp = ContentInfo.fromBER(bytes);
   if (timestamp.contentType !== ContentInfo.SIGNED_DATA) throw new Error('Invalid DSS timestamp');
+  const cms=new SignedData({schema:timestamp.content});
+  const token=cms.encapContentInfo;
+  if (cms.signerInfos.length!==1 || token.eContentType!=='1.2.840.113549.1.9.16.1.4' || !token.eContent)
+    throw new Error('Missing timestamp information in DSS');
+  const encoded=token.eContent.getValue();
+  if (fromBER(encoded).offset!==encoded.byteLength) throw new Error('Invalid timestamp information in DSS');
+  TSTInfo.fromBER(encoded);
   return { timestamp };
 }
 
@@ -114,8 +122,9 @@ export function readPdfValidationStore(document: PdfDocumentModel, signal?: Pick
     if (!/^[0-9a-f]{40}$/iu.test(key) || !isPdfDict(entry)) { faults.malformed++; return [] }
     const { TU, TS } = entry.entries;
     const timestamp = TS === undefined ? undefined : readItem('timestamp', TS);
-    const updated = pdfStructureStringValue(document.resolve(TU));
-    if (TU !== undefined && typeof updated !== 'string') faults.malformed++;
+    const date = pdfStructureStringValue(document.resolve(TU));
+    const updated = describePdfDate(date).state==='valid' ? date : undefined;
+    if (TU !== undefined && updated===undefined) faults.malformed++;
     return [{ key, ...entries(entry.entries, true), ...(updated ? { updated } : {}), ...(timestamp ? { timestamp } : {}),
       ...(TS !== undefined && TU !== undefined ? { timeConflict: true } : {}) }];
   });

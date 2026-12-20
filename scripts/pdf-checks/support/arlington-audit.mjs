@@ -89,16 +89,19 @@ function writeReport(label, state) {
 }
 
 // Each input is a path under test1, or an explicit path to a separately generated file.
-export async function auditFiles(label, sources) {
+export async function auditFiles(label, sources, trials) {
   const credentialFile = process.env.MOKREW_ARLINGTON_CREDENTIALS;
   const credentials = credentialFile ? JSON.parse(readFileSync(credentialFile, 'utf8')) : {};
   const state = { ...readGrammar(), samples: [], requiredAbsences: new Map(), unmatched: new Map() };
+  const observer = await trials?.start((ast, entry, observe) =>
+    inspectTree(state, ast, { ...entry }, ast.model, { observe, containers: trials.containers, verifying: true }));
   const names = new Set();
-  for (const { name, file, path } of sources) {
+  for (const { name, file, path, sha256 } of sources) {
     assert.ok(name && !names.has(name), 'Ambiguous witness name ' + name);
     names.add(name);
     const bytes = file ? sample(file) : readFileSync(path);
     const entry = { path: name, sha256: sha(bytes), parsed: false };
+    if (sha256) assert.equal(entry.sha256, sha256, name);
     state.samples.push(entry);
     try {
       const credential = credentials[entry.sha256];
@@ -111,9 +114,12 @@ export async function auditFiles(label, sources) {
       entry.ast = { documentId: tree.documentId, revision: tree.revision, objects: tree.objectNodes.size, pages: tree.pages.length };
       if (tree.model.security.decryption.status === 'authenticated') entry.authenticated = true;
       const original = entry.authenticated ? parse(bytes, { repairPageTree: false }).model : tree.model;
-      inspectTree(state, tree, entry, original);
+      const trial = observer?.open(tree, entry, bytes);
+      inspectTree(state, tree, entry, original, { observe: trial?.observe, containers: trials?.containers });
       entry.parsed = true;
+      trial?.exercise();
     } catch (error) {
+      if (entry.parsed) throw error;
       entry.failure = error instanceof Error ? error.message : String(error);
     }
   }
@@ -122,5 +128,6 @@ export async function auditFiles(label, sources) {
   const failures = state.samples.filter(item => !item.parsed);
   assert.deepEqual(failures, [], 'Native AST audit failed for ' + failures.map(item => item.path + ' ' + item.failure).join(', '));
   assert.equal(summary.astInputs, names.size);
+  if (observer) summary.trials = observer.finish();
   return summary;
 }

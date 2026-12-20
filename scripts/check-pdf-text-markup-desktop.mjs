@@ -134,11 +134,20 @@ export async function checkPdfTextMarkupDesktop({activeDocument,call,evaluate,hi
   await until(()=>evaluate('document.activeElement==='+ui(inline)),'activate native in-page text editing from the selected native line');
   await evaluate(ui(inline)+'.select()');
   await call('Input.insertText',{text:'A'});
+  await until(()=>evaluate(ui(inline)+'?.value==="A"'),'replace exactly one native line');
   await hit('switch back to the annotation tool and commit the text edit','.document-ribbon [role=tab][aria-label="批注"]');
+  await hit('confirm the pending replacement before reviewing its anchor','.pdf-draft-switch[open] button[aria-label="应用改字并切换"]');
   const shortened=await until(async()=>{
     const {content}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1});
     return content.pages[0].textItems.some(item=>item.text==='A') && content;
-  },'write the shorter native text to the same line');
+  },'write the shorter native text to the same line').catch(async error=>{
+    await shot('pdf-markup-shortening-error');
+    const {content}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1});
+    const view=await evaluate(`({input:${ui(inline)}?.value,focus:document.activeElement?.className,
+      tool:document.querySelector('.pdf-document')?.dataset.pdfTool,
+      errors:[...document.querySelectorAll('.toast,[role=alert],.pdf-inline-text-error,dialog[open]')].map(n=>n.innerText)})`);
+    throw new Error(error.message+' '+JSON.stringify({lines:content.pages[0].textItems.map(x=>x.text).slice(0,8),view,status:await status()}));
+  });
   assert.deepEqual((await find('Squiggly')).quadPoints,wave.quadPoints);
   await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(String(shortened.astRevision.revision))),
     'settle the actual shorter native line in the canvas');

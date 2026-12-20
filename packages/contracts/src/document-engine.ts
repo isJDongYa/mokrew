@@ -159,7 +159,12 @@ export interface PdfCertificateProtectionSettings extends PdfProtectionBase {
   certificates: readonly Uint8Array[];
 }
 
-export type PdfProtectionSettings = PdfPasswordProtectionSettings | PdfCertificateProtectionSettings;
+export interface PdfRemovePasswordSettings {
+  method: 'remove-password';
+  currentPassword: string;
+}
+
+export type PdfProtectionSettings = PdfPasswordProtectionSettings | PdfCertificateProtectionSettings | PdfRemovePasswordSettings;
 
 export interface PdfProtectionEngine {
   protectPdf(documentId: string, settings: PdfProtectionSettings): Uint8Array | Promise<Uint8Array>;

@@ -25,7 +25,7 @@ import { appendPdfTilingPatternCommand } from './pdfTilingPatternCommands.js';
 import { appendPdfType3Glyphs } from './pdfType3Glyphs.js';
 import { appendPdfInlineImage, applyPdfXObjectOperator } from './pdfXobjectOperations.js';
 import { pdfImageEditContext } from './pdfImageCommands.js';
-import { IDENTITY_PDF_MATRIX, isIdentityPdfMatrix as isIdentityMatrix } from '../geometry/pdfGeometry.js';
+import { invertPdfMatrix, multiplyPdfMatrix, IDENTITY_PDF_MATRIX, isIdentityPdfMatrix as isIdentityMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform as pageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
 import { isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -74,6 +74,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
     const resourceStack = [page.resources];
     const initialCtm = pageUserSpaceTransform(page);
     const graphicsState = createInitialPdfGraphicsState(initialCtm);
+    const defaultSpace=invertPdfMatrix(initialCtm);
     const textOperationState = initialPdfTextOperationState();
     const pathState = initialPdfPathState();
     const optionalContent = createPdfOptionalContentVisibilityContext(document, layerOptions, analysis?.includeHidden === true || document.agentReading && layerOptions?.mode==='all');
@@ -135,6 +136,17 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             resources: resourceScope,
             ...(source ? { contentReference: [source.objectNumber, source.generationNumber] } : {}),
         }, resources, document.objects);
+        if (Number.isSafeInteger(record.markedContent?.properties?.MCID) && defaultSpace) {
+            // Capture the state at BDC, before a nested q or colour change.
+            const [a,b,c,d]=multiplyPdfMatrix(defaultSpace,graphicsState.ctm);
+            const area=Math.abs(a*d-b*c);
+            const width=graphicsState.lineWidth*area;
+            record.markedContent.initialStyle={
+                ...(graphicsState.fillColorSpace!=='Pattern' && Array.isArray(graphicsState.fillColor)
+                    ? {fillColor:[...graphicsState.fillColor]}:{}),
+                ...(area>0 ? {horizontal:width/Math.hypot(a,b),vertical:width/Math.hypot(c,d)}:{}),
+            };
+        }
         operations.push(record);
         return record;
     };
@@ -284,6 +296,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             currentFont: fontResolver.currentFont,
             agentReading: document.agentReading,
             fontDiagnostics: document.fontDiagnostics,
+            diagnostics, pageNumber: page.pageNumber,
             glyphDetails: document.glyphDetails,
             inspectGlyphs: document.inspectGlyphs,
             slideObjects: document.slideObjects,
@@ -310,6 +323,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                 span: operation.sourceSpan,
                 operatorIndex: activeOperatorIndex,
                 reference: activeContentSource ?? activeResourceScope.at(-1),
+                ...(inForm && formCalls.length===activeResourceScope.length && formCalls.every(call=>call?.edge)
+                    ? {formPath:{calls:formCalls.map(call=>call.edge)}} : {}),
                 appearance: activeResourceScope.find(scope=>scope.kind==='annotation-appearance' ||
                     scope.kind==='generated-annotation-appearance')?.kind,
                 astSelection,
@@ -411,7 +426,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             return;
         }
     };
-    const processContent = (content, source, nestedScope, resourceRef, invocation) => {
+    const stencilGlyphs = new WeakSet();
+    const processContent = (content, source, nestedScope, resourceRef, invocation, glyphWidth) => {
         document.querySignal?.throwIfAborted();
         const ref = source ?? resourceRef;
         const at = ref?.objectNumber != null ? ref.objectNumber+' '+ref.generationNumber+' R' : 'page '+page.pageNumber;
@@ -462,12 +478,52 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         analysis?.content?.(ast);
         activeContentNodes = ast.nodes;
         appendPdfContentDiagnostics(diagnostics, ast, page.pageNumber);
+        const glyphProgram=nestedScope?.kind==='type3-glyph';
+        const metrics=glyphProgram ? ast.nodes[0] : undefined;
+        const glyphIssue=(code,operation,message)=>diagnostics.push({
+            severity:'error',code:'pdf-content.type3-'+code,message,clause:'9.6.4',
+            pageNumber:page.pageNumber,operator:operation?.operator,sourceSpan:operation?.sourceSpan,at,
+        });
+        if (glyphProgram) {
+            if (metrics?.operator!=='d0' && metrics?.operator!=='d1') {
+                glyphIssue('metrics',metrics,'Type 3 glyph must start with d0 or d1');
+            } else if (!metrics.operandError) {
+                const [wx,wy,left,bottom,right,top]=metrics.operands;
+                if (wy!==0 || Number.isFinite(glyphWidth) && wx!==glyphWidth)
+                    glyphIssue('width',metrics,'Glyph displacement does not match its declared horizontal width');
+                if (metrics.operator==='d1') {
+                    stencilGlyphs.add(nestedScope);
+                    if (left>right || bottom>top) glyphIssue('bounds',metrics,'Invalid Type 3 glyph bounding box');
+                }
+            }
+        }
+        // The inherited color applies to nested forms as well. Do not let
+        // an invalid color operator in one character change adjacent ink.
+        const stencil=activeResourceScope.some(scope=>stencilGlyphs.has(scope));
         for (const [operatorIndex, operation] of ast.nodes.entries()) {
             if ((operatorIndex & 255) === 0) document.querySignal?.throwIfAborted();
             activeOperatorIndex = operatorIndex;
             const record = recordOperation(operation, currentResources(), activeResourceScope, source);
             analysis?.operator?.(operation, source, operatorIndex, currentResources(), graphicsState, pathState);
             if (operation.operandError || !operation.supported) continue;
+            if (operation.category==='type3-glyph' && operation!==metrics) {
+                glyphIssue('metrics',operation,'Glyph metrics must be the first instruction of a Type 3 character');
+                continue;
+            }
+            if (stencil && (operation.category==='color' || operation.operator==='sh'
+                || operation.operator==='BI' && operation.inlineImage?.dict.entries.ImageMask!==true)) {
+                glyphIssue('color',operation,'A d1 glyph must use the caller’s color');
+                continue;
+            }
+            if (stencil && operation.operator==='Do') {
+                const xobjects=resolvePdfValue(document.objects,currentResources()?.entries.XObject);
+                const target=resolvePdfValue(document.objects,xobjects?.entries?.[operation.operands[0].value]);
+                if (isPdfStream(target) && resolvePdfValue(document.objects,target.dict.entries.Subtype)?.value==='Image'
+                    && resolvePdfValue(document.objects,target.dict.entries.ImageMask)!==true) {
+                    glyphIssue('color',operation,'Only a masked image may paint a d1 glyph');
+                    continue;
+                }
+            }
             if (operation.operator === 'BI' && operation.inlineImage) {
                 if (optionalContent.isVisible() && operation.inlineImage.spans.ei) {
                     markedText.observe('BI',[],graphicsState.ctm);

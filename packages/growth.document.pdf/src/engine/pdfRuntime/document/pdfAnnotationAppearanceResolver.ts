@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationAppearanceResolver.mjs
 import { pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { usePdfBorderStyle } from './pdfAnnotationSemantics.js';
 import { isStandardPdfAnnotationSubtype } from './pdfAnnotationTypes.js';
 export function pdfAnnotationIsVisible(annotation, usage = 'View', objects) {
     const flags = pdfNumericValue(objects ? pdfDictValue(objects, annotation, 'F') : annotation.entries.F) ?? 0;
@@ -17,9 +18,7 @@ export function pdfAnnotationIsWidget(annotation) {
 export function pdfAnnotationBorderWidth(document, annotation) {
     const borderStyle = pdfDictFromValue(resolvePdfValue(document.objects, annotation.entries.BS));
     const styleWidth = pdfNumericValue(pdfDictValue(document.objects, borderStyle, 'W'));
-    if (typeof styleWidth === 'number') {
-        return Math.max(0, styleWidth);
-    }
+    if (usePdfBorderStyle(document,annotation.entries)) return Math.max(0, styleWidth ?? 1);
     const border = pdfDictValue(document.objects, annotation, 'Border');
     return Math.max(0, Array.isArray(border) ? pdfNumericValue(resolvePdfValue(document.objects, border[2])) ?? 1 : 1);
 }

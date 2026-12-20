@@ -20,6 +20,9 @@ export function createPdfSearchPane(local:(value:Caption)=>string,actions:{
   const total=element('strong','',title);
   total.setAttribute('role','status');
   const list=element('div','pdf-result-rows');
+  const changed=element('output','pdf-result-change');
+  changed.hidden=true;
+  changed.setAttribute('aria-live','polite');
   const field=input(local(['在 PDF 中查找','Find in PDF']),'','search');
   const controls=element('div','pdf-query');
   const close=()=>{
@@ -58,7 +61,7 @@ export function createPdfSearchPane(local:(value:Caption)=>string,actions:{
   };
   const exactCase=condition(['区分大小写','Match case']),wholeWord=condition(['全词匹配','Whole words']);
   flags.append(exactCase,wholeWord,replace);
-  root.append(header,controls,flags,list);
+  root.append(header,controls,flags,changed,list);
   field.addEventListener('input',()=>actions.changed(field.value));
   root.addEventListener('keydown',event=>{
     if(event.isComposing || event.defaultPrevented) return;
@@ -79,6 +82,8 @@ export function createPdfSearchPane(local:(value:Caption)=>string,actions:{
   }
   function render(result?:PdfSearchResults) {
     if(result && displayed===result) { mark(result);return }
+    changed.hidden=true;
+    changed.textContent='';
     list.replaceChildren();
     total.textContent=title;
     displayed=result;
@@ -104,6 +109,7 @@ export function createPdfSearchPane(local:(value:Caption)=>string,actions:{
     mark(result);
   }
   return {root,render,mark,close,
+    replaced:(summary:string)=>{changed.textContent=summary;changed.hidden=false},
     state:()=>({query:field.value,hidden:root.hidden,pin:pin.getAttribute('aria-pressed')==='true',
       exact:exactCase.getAttribute('aria-pressed')==='true',whole:wholeWord.getAttribute('aria-pressed')==='true'}),
     restore:(state:{query:string;hidden:boolean;pin:boolean;exact:boolean;whole:boolean},result?:PdfSearchResults)=>{

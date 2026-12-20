@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { parsePdfXfdfFields } from '../document/pdfXfdf.js';
-import { isPdfFdfFormData, parsePdfFdfFields } from '../document/pdfFdfFormData.js';
+import { isPdfFdfFormData, readPdfFdfDocument } from '../document/pdfFdfFormData.js';
 import { applyPdfStandardCalculations, validatePdfFormCommand } from './pdfFormEditing.js';
 import { isPdfMultiSelectChoiceField } from './pdfChoiceFieldEditing.js';
 import { isPdfPushbuttonField } from './pdfButtonFieldEditing.js';
@@ -13,7 +13,12 @@ function inspectPdfFormImport(model, command) {
     if(!/^[A-Za-z0-9+/]+={0,2}$/u.test(source) || bytes.toString('base64').replace(/=+$/u,'')!==source.replace(/=+$/u,''))
         throw new TypeError('Invalid PDF form data encoding');
     const format = isPdfFdfFormData(bytes) ? 'FDF' : 'XFDF';
-    const data = format === 'FDF' ? parsePdfFdfFields(bytes,model) : parsePdfXfdfFields(bytes,model);
+    const fdf = format === 'FDF' ? readPdfFdfDocument(bytes,model) : undefined;
+    if (fdf?.signature?.state==='malformed') {
+        const detail=fdf.signature.issues[0];
+        throw Object.assign(new Error('FDF 签名引用无效，未导入表单。'),{code:'pdf-fdf.signature-reference',detail});
+    }
+    const data = fdf?.fields ?? parsePdfXfdfFields(bytes,model);
     const selected=command.fieldNames;
     if(selected!==undefined && (!Array.isArray(selected)||!selected.length||new Set(selected).size!==selected.length
         ||selected.some(name=>typeof name!=='string'||!data.has(name))))throw new Error('待导入字段为空、重复或已从交换文件中移除。');
@@ -42,15 +47,15 @@ function inspectPdfFormImport(model, command) {
         }
     }
     if(selected)for(const row of rows)if(!row.edit && !row.problem)row.problem=new Error('选定的字段不存在或不可编辑。'+row.name);
-    return {format,rows};
+    return {format,rows,signature:fdf?.signature};
 }
 
 export function previewPdfFormImport(model, command) {
-    const {format,rows}=inspectPdfFormImport(model,command);
+    const {format,rows,signature}=inspectPdfFormImport(model,command);
     const proposed=new Map(rows.filter(row=>row.edit).map(row=>[row.name,row.edit.value]));
     let error;
     if(proposed.size)try {applyPdfStandardCalculations(model,proposed)}catch(cause){error=cause.message}
-    return {format,error,ready:!error&&rows.some(row=>row.edit) && !rows.some(row=>row.problem),
+    return {format,error,...(signature?{signature}:{}),ready:!error&&rows.some(row=>row.edit) && !rows.some(row=>row.problem),
         rows:rows.map(({edit,problem,result,...row})=>({...row,result:problem ? 'invalid' : result,
             ...(problem ? {reason:problem.message} : {})}))};
 }

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { validPdfPageTabs } from './pdfPageFields.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey, pdfStructureResolvedValue } from './pdfDocumentStructureHelpers.js';
@@ -72,7 +73,7 @@ export function extractPdfAnnotationTabOrders(document, pageAnnotations, rightTo
         const source = pdfNameValue(pdfStructureResolvedValue(document, dict.entries.Tabs));
         const items = pageAnnotations.get(pageNumber) ?? [];
         if (!source && !items.length) continue;
-        const mode = pdfAnnotationTabModes.has(source) ? source : undefined;
+        const mode = source && validPdfPageTabs(document,source) ? source : undefined;
         let ordered = items;
         if (mode === 'R' || mode === 'C') ordered = geometricOrder(items, rotation, mode === 'R', rightToLeft);
         if (mode === 'S') {

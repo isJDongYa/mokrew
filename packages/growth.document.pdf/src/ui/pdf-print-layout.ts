@@ -1,6 +1,7 @@
 import { choosePdfPrintFiles, pdfPrintPaperSizes, type PdfPaper, type PdfPrintSource, type PrintBatch } from './pdf-print-sources.js';
 import type { PrintPreviews } from '@mokrew/document/ui/office-print';
 import { printSheet } from './pdf-print-regions.js';
+import { pdfImposition,pdfSheetSlot } from './pdf-imposition.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { downloadPrintedFile, printOfficePages, printWithDevice, withPrintPages } from '@mokrew/document/ui/office-print';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -122,7 +123,9 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
   queue.setAttribute('aria-label',local(['批量打印文件','Batch print files']));
   queue.hidden=true;
   const reload=button(local(['应用打印范围和设置','Apply print range and settings']),()=>void load(),'refresh-cw');
-  const held: (HTMLButtonElement|HTMLInputElement|HTMLSelectElement)[]=[range,rangeMode,area,paper,orientation,scale,margin,comments,forms,reload,print];
+  const layout=pdfImposition(app,{paper,orientation,margin,scale},batch?.impose===true,()=>void load());
+  dialog.insertBefore(layout.panel,sheets);
+  const held: (HTMLButtonElement|HTMLInputElement|HTMLSelectElement)[]=[range,rangeMode,area,paper,orientation,scale,margin,comments,forms,reload,print,layout.mode];
   const printer = element('select', 'office-select pdf-print-device');
   printer.setAttribute('aria-label', local(['打印机', 'Printer']));
   printer.add(new Option(local(['系统打印对话框', 'System print dialog']), ''));
@@ -155,6 +158,7 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
     if (print.disabled || queue.inert) return;
     exportCopy.disabled=true;
     queue.inert=true;
+    layout.panel.inert=true;
     for(const control of held) control.disabled=true;
     const job={detached:false};
     publish(job);
@@ -168,13 +172,14 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
         if(dialog.open)dialog.close();
       } else if (!signal.aborted) {
         queue.inert=false;
+        layout.panel.inert=false;
         for(const control of held) control.disabled=false;
         updateActions();
       }
     }
   }
   exportCopy.disabled=!window.mokrew?.wordPrintPdf;
-  for(const control of [rangeMode,range,area,paper,orientation,geometry,commentsField,formsField,reload]) toolbar.insertBefore(control,progress);
+  for(const control of [rangeMode,range,area,paper,orientation,layout.mode,geometry,commentsField,formsField,reload]) toolbar.insertBefore(control,progress);
   const add=button(local(['添加打印文件…','Add PDF files…']),()=>choosePdfPrintFiles(app, batch, addFiles, signal),'file-plus');
   toolbar.insertBefore(add,progress);
   held.push(add);
@@ -303,7 +308,11 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
       progress.textContent=local(['边距须为非负数，缩放须在 1% 至 400% 之间。','Use a nonnegative margin and a scale from 1% to 400%.']);
       return;
     }
-    const total=ordered.reduce((sum,item)=>sum+item.selected.length,0);
+    let grid:ReturnType<typeof layout.grid>;
+    try {grid=layout.grid()}
+    catch(error) { progress.textContent=error instanceof Error?error.message:String(error);return }
+    const capacity=grid?grid.rows*grid.columns:1;
+    const total=ordered.reduce((sum,item)=>sum+Math.ceil(item.selected.length/capacity),0);
     const chosen=paper.value==='a4' ? pagePaper.a4 : paper.value==='letter' ? pagePaper.letter : undefined;
     const printComments=comments.checked,printForms=forms.checked,box=area.value;
     const grouped=ordered.length>1;
@@ -328,19 +337,27 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
           label.append(element('strong','',file.name),element('span','muted',selected.join(', ')));
           sheets.append(label);
         }
-        for(const page of selected) {
+        let imposed:{sheet:HTMLElement;output:HTMLElement;caption:HTMLElement;width:number;height:number}|undefined;
+        for(const [index,page] of selected.entries()) {
           const entry=file.sizes[page-1]!;
           const size=box==='cropBox'?entry:entry.boxes?.[box];
           if(!size || !(size.width>0 && size.height>0)) throw new Error(local(['当前页的打印框无效','Invalid print box on this page']));
           const sourceWidth=size.width*pointsToCss, sourceHeight=size.height*pointsToCss;
           const sizes=chosen ?? [sourceWidth,sourceHeight];
           const wide=direction==='auto' ? sourceWidth>sourceHeight : direction==='landscape';
-          const width=wide ? Math.max(...sizes) : Math.min(...sizes);
-          const height=wide ? Math.min(...sizes) : Math.max(...sizes);
-          const paintWidth=width-2*inset,paintHeight=height-2*inset;
-          if (paintWidth<1 || paintHeight<1) throw new RangeError(local(['边距过大，纸张没有可用打印区域。','The margin leaves no printable area.']));
+          if(index%capacity===0)imposed=undefined;
+          const width=imposed?.width ?? (wide ? Math.max(...sizes) : Math.min(...sizes));
+          const height=imposed?.height ?? (wide ? Math.min(...sizes) : Math.max(...sizes));
+          const slot=grid?pdfSheetSlot(grid,index%capacity,width,height,inset):undefined;
+          const paintWidth=slot?.width ?? width-2*inset,paintHeight=slot?.height ?? height-2*inset;
+          const position=slot ? file.name+' · '+local(['第 '+page+' 页，行 '+(slot.row+1)+' 列 '+(slot.col+1),'Page '+page+', row '+(slot.row+1)+', column '+(slot.col+1)])+' · ' : '';
+          if (paintWidth<1 || paintHeight<1) throw new RangeError(position+(slot
+            ? local(['边距或间距过大，请减小间距或行列数。','Reduce the margins, gap or grid dimensions.'])
+            : local(['边距过大，纸张没有可用打印区域。','The margin leaves no printable area.'])));
           const fit=Math.min(paintWidth/sourceWidth,paintHeight/sourceHeight);
           const zoomFactor=zoom || fit;
+          if (slot && zoomFactor>fit+.000001) throw new RangeError(position+
+            local(['页面超出拼版单元，请减小缩放或清空缩放值。','Page exceeds its cell. Reduce the scale or clear it to fit.']));
           if (zoomFactor>fit+.001) clipped++;
           const key=[file.key,page,printComments,printForms,box].join('|');
           const cached=cache.get(key);
@@ -366,6 +383,28 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
           image.src=url;
           image.style.cssText=`position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:${sourceWidth*zoomFactor}px;height:${sourceHeight*zoomFactor}px;max-width:none`;
           artwork.append(image);
+          if (slot) {
+            if (!imposed) {
+              sheet.style.position='relative';
+              const figure=element('figure','pdf-print-sheet');
+              const caption=element('figcaption','muted',file.name+' · '+local(['第 '+(pages.length+1)+' 张','Sheet '+(pages.length+1)]));
+              figure.append(caption,sheet);
+              sheets.append(figure);
+              const output=sheet.cloneNode(false) as HTMLElement;
+              pages.push({node:output,width,height});
+              imposed={sheet,output,caption,width,height};
+            }
+            artwork.style.position='absolute';
+            artwork.style.left=slot.left+'px';
+            artwork.style.top=slot.top+'px';
+            artwork.dataset.pdfCellPage=String(page);
+            artwork.dataset.pdfCellPosition=[slot.row+1,slot.col+1].join(',');
+            imposed.sheet.append(artwork);
+            imposed.output.append(printSheet(artwork,image,blob).cloneNode(true));
+            imposed.caption.append(' · '+pageLabel+' ('+Number((zoomFactor*100).toFixed(2))+'%)');
+            progress.textContent=pages.length+' / '+total;
+            continue;
+          }
           sheet.append(artwork);
           pages.push({node:printSheet(sheet,image,blob),width,height});
           if (grouped || entry.label && entry.label!==String(page)) {

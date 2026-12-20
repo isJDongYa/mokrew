@@ -107,3 +107,4 @@ export { beginWordPlacement, wordAnchorParagraphAt } from './word-placement.js';
 export { planWordPaperEdit } from './word-paper-edit.js';
 export { newWordParagraphId, wordNoteParagraphId, wordBoxParagraphId, wordClipboardText, wordBodySiblings,
   wordParagraphSelection, type WordParagraphIndex } from './word-paragraphs.js';
+export { renderOfficePageImages } from './page-images.js';

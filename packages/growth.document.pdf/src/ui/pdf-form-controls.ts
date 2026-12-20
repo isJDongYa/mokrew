@@ -8,7 +8,7 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type FormValue = string | string[] | null;
 type TextControl = HTMLInputElement | HTMLTextAreaElement;
-type SetValue = (name: string, value: FormValue) => Promise<void>;
+type SetValue = (name: string, value: FormValue, selectedIndexes?: number[]) => Promise<void>;
 
 export function pdfFieldTypeCaption(field:Fields): Caption {
   const flags=numeric(field.flags);
@@ -85,6 +85,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   const checkValue = checkbox ? options.find(([value]) => value !== 'Off')![0] : '';
   const editable = editablePdfField(item);
   const choice = item.type === 'Ch';
+  const duplicates = choice && new Set(options.map(([id]) => id)).size < options.length;
   const radio = item.type === 'Btn' && Boolean(flags & (1 << 15));
   const radioValue = widget && radio
     ? pdfFieldOptions({ ...item, widgets: [widget] }).find(([value]) => value !== 'Off')?.[0] : undefined;
@@ -118,12 +119,21 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   control.setAttribute('aria-describedby',issue.id);
   if (flags & 2) control.setAttribute('aria-required', 'true');
   if (dateFormat) control.dataset.pdfDateFormat=dateFormat;
-  function showValue(next: FormValue) {
+  function selectedIndexes(): number[] | undefined {
+    if (!duplicates || !(control instanceof HTMLSelectElement) || selected() === null) return;
+    return [...control.selectedOptions].map(option => option.index - (blank ? 1 : 0));
+  }
+  const selectionKey = () => JSON.stringify([selected(), selectedIndexes()]);
+  function showValue(next: FormValue, indexes?: number[]) {
     if (checkbox || radioValue) (control as HTMLInputElement).checked = next === (radioValue ?? checkValue);
     else if (control instanceof HTMLSelectElement) {
       const values = new Set(Array.isArray(next) ? next : next === null ? [] : [next]);
       control.selectedIndex = -1;
-      for (const option of control.options) option.selected = option === blank ? next === null : values.has(option.value);
+      const chosen = indexes && new Set(indexes);
+      for (const option of control.options) {
+        option.selected = option === blank ? next === null :
+          chosen ? chosen.has(option.index - (blank ? 1 : 0)) : values.delete(option.value);
+      }
     } else control.value = typeof next === 'string' ? dateInput ? isoDate(next,dateFormat) : next : '';
     report(next);
   }
@@ -171,25 +181,28 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
     }
     return dateInput ? pdfDate(control.value,dateFormat) : control.value;
   }
-  function change(next: FormValue): Promise<void> {
-    if (!editable || JSON.stringify(value) === JSON.stringify(next)) return pending ?? Promise.resolve();
+  function change(next: FormValue, indexes = selectedIndexes()): Promise<void> {
+    if (!editable || JSON.stringify([value, valueIndexes]) === JSON.stringify([next, indexes])) return pending ?? Promise.resolve();
     const generation = ++revision;
     value = next;
-    showValue(next);
-    const sent = JSON.stringify(selected());
+    valueIndexes = indexes;
+    showValue(next, indexes);
+    const sent = selectionKey();
     const update = (async () => {
       try {
-        await set(name, next);
+        await set(name, next, indexes);
         confirmed = next;
+        confirmedIndexes = indexes;
         if (generation === revision) displayed = sent;
       }
       catch (error) {
         if (generation === revision) {
           value = confirmed;
+          valueIndexes = confirmedIndexes;
           if (widget) {
             report(next,error instanceof Error ? error.message : String(error));
             keepDraftFocus();
-          } else showValue(confirmed);
+          } else showValue(confirmed, confirmedIndexes);
         }
         throw error;
       }
@@ -203,12 +216,14 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
     if (!validateDraft()) throw new Error(issue.textContent ?? 'Invalid PDF form value');
     await change(selected());
   }
-  showValue(value);
+  showValue(value, duplicates && Array.isArray(item.selectedIndexes) ? item.selectedIndexes.map(Number) : undefined);
+  let valueIndexes = selectedIndexes();
+  let confirmedIndexes = valueIndexes;
   // The DOM can represent an unset value as an empty string and unselected
   // radio buttons as Off. Compare against the value actually shown at mount.
-  let displayed = JSON.stringify(selected());
+  let displayed = selectionKey();
   const hasDraft = () => Boolean(composition || pending || control.validity.badInput ||
-    JSON.stringify(selected()) !== displayed);
+    selectionKey() !== displayed);
   if (widget && editable && choice && (flags&(1<<17)) && control instanceof HTMLSelectElement && !control.multiple) {
     const dropdown=control;
     const open=(step=0)=>{
@@ -223,6 +238,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
         const next=option===blank ? null : option.value;
         const issue=issueFor(next);
         if (issue) {report(next,issue);return}
+        dropdown.selectedIndex = option.index;
         app.act(()=>change(next));
       }})),{initialFocus,onClose:()=>dropdown.setAttribute('aria-expanded','false')});
     };
@@ -255,10 +271,10 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   control.addEventListener('input', () => report(selected()));
   control.addEventListener('keydown',event=>{
     if (!(event instanceof KeyboardEvent) || event.isComposing || event.key!=='Escape' || pending
-      || JSON.stringify(selected())===JSON.stringify(confirmed) && !control.validity.badInput) return;
+      || selectionKey()===JSON.stringify([confirmed, confirmedIndexes]) && !control.validity.badInput) return;
     event.preventDefault();
     event.stopPropagation();
-    showValue(confirmed);
+    showValue(confirmed, confirmedIndexes);
   });
   const clear = clearable && !widget ? button(local('清空 ' + name, 'Clear ' + name), () => {
     const next = item.type === 'Btn' ? 'Off' : choice ? flags & (1 << 21) ? [] : null : '';

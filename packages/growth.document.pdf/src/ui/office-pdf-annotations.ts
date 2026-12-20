@@ -19,8 +19,10 @@ export type PdfReviewTools = {
   repeatAction?:(action:()=>void)=>()=>void;
   draw?: (mode: PdfDrawingMode, finish: (drawing: PdfDrawing) => void, selection?: PdfDrawingSelection, calibration?:PdfDrawingCalibration) => void;
   previewRedaction: (page: number, annotationId: string) => Promise<void>;
+  redactionVersion?: () => string | undefined;
   applyRedaction: (page: number, annotationId: string) => Promise<void>;
   cleanCopy: () => Promise<void>;
+  finalize: () => Promise<void>;
   fastWebCopy: () => Promise<void>;
   conformanceCopy?: () => Promise<void>;
   resourceCleanup: () => Promise<void>;
@@ -31,7 +33,8 @@ export type PdfReviewTools = {
   readAlternatePresentation?: (id: string, signal: AbortSignal) => Promise<Fields>;
   openMedia?: () => void;
   generateContents?: (anchor:HTMLElement) => void;
-  batchOutput?: (purpose:'office'|'ocr') => void;
+  tableReview?: import('./pdf-table-review.js').TableReviewService;
+  batchOutput?: (purpose:'office'|'ocr'|'compress'|'watermark-add'|'watermark-remove') => void;
   previewOffice?: (format: 'pptx'|'xlsx'|'docx', anchor:HTMLElement) => void;
   open: () => void;
   selectAnnotations?:()=>void;
@@ -41,19 +44,22 @@ export type PdfReviewTools = {
   beforeFormData?:()=>Promise<void>;
   placeFill?:(date:boolean)=>void;
   extractPicture?:(page:number,image:Fields)=>void;
-  printQueue?:()=>void;
+  printQueue?:(impose?:boolean)=>void;
   placeText?: () => void;
   cropPage?: () => void;
+  eraseArea?: () => void;
   deletePage?: (anchor: HTMLElement, page: number) => void;
   duplicatePage?: (page:number)=>Promise<void>;
   hideReview?:boolean;
   toggleReview?:()=>Promise<void>;
   runCommand?:(tab:string,id:string)=>void;
+  insertAnnotation?:(launch:()=>void)=>void;
   organizePages?:()=>void;
   selectedPages?:()=>number[];
   pageSample?:(page:number,cancel:AbortSignal)=>Promise<HTMLCanvasElement|undefined>|undefined;
   reversePages?:(anchor:HTMLElement)=>void;
-  previewPageImport?: (sources:PdfPageImportSource[])=>void;
+  sourcePages?: (files:OfficeFile[],after:number,preview:(sources:PdfPageImportSource[])=>void,batch?:boolean)=>void;
+  previewPageImport?: (sources:PdfPageImportSource[],add?:(receive:(next:PdfPageImportSource[])=>void)=>void)=>void;
   markupText?: (kind:PdfTextMarkup) => void;
   markupMode?: () => PdfTextMarkup | undefined;
   drawingMode?: () => string | undefined;
@@ -64,6 +70,8 @@ export type PdfReviewTools = {
   flattenFormCopy?: (fieldIds:string[],pageNumber?:number,includeLinkBorder?:boolean)=>Promise<void>;
   linkTool?: () => void;
   linkToolActive?: boolean;
+  textOnly?: boolean;
+  selectTextOnly?: (enabled:boolean)=>void;
   filling?: boolean;
   placeLink?: (setup:(placement:PdfPagePlacement)=>void)=>void;
   placeAnnotation?: (area:boolean|'caret',label:Caption,setup:(placement:PdfPagePlacement)=>void,
@@ -80,7 +88,8 @@ export type PdfReviewTools = {
   previewDecoration?: {
     inspect: PdfDecorationPreview;
     signal: AbortSignal;
-    commitLabels(edit: Fields, revision: number, signal: AbortSignal): Promise<void>;
+    decorations(role:string,signal:AbortSignal):Promise<Fields>;
+    commit(edit: Fields, revision: number, signal: AbortSignal): Promise<void>;
   };
   textBlockActions?: { style:(selection:PdfSelection,style:Fields)=>Promise<void>; remove:(anchor:HTMLElement,selection:PdfSelection)=>void };
   preserveTextSelection?: () => (() => void) | undefined;
@@ -91,12 +100,15 @@ export type PdfReviewTools = {
   signatures: () => Promise<void>;
   protection: () => Promise<void>;
   openOcr: () => void;
-  regionText?: () => void;
+  regionText?: (anchor:HTMLElement) => void;
+  capturePage?: () => void;
   editOcr: (page: number, blockRef: string, text: string) => Promise<Fields>;
   openScan: () => void;
   compare: () => void;
   composeScan: () => void;
+  scanCopy?: () => void;
   exportPageText: () => Promise<void>;
+  extractText?: () => Promise<void>;
   translateSelection?: () => void;
   cutSelection?: () => void;
   pasteText?: () => void;
@@ -109,7 +121,8 @@ export type PdfReviewTools = {
   next: () => void;
   hasNext: boolean;
   importAnnotations?: (file:OfficeFile)=>Promise<void>;
-  export: (scope:boolean|'all') => Promise<void>;
+  filteredAuthor?:string;
+  export: (scope:boolean|'all'|'filtered') => Promise<void>;
 };
 const markups = new Set(['Highlight', 'Underline', 'StrikeOut', 'Squiggly']);
 const shapes = new Set(['Line', 'Square', 'Circle', 'Polygon', 'PolyLine']);
@@ -233,14 +246,16 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   repeatAnnotation.title=tools.label(repeatLabel(lastLabel))+' · '+(canPlace(lastKind)?
     review?.continuous && (lastKind==='Square'||lastKind==='Circle')?repeating:once :unavailable);
   repeatAnnotation.dataset.pdfRepeatAnnotation='';
-  const moreAnnotations=tools.action(['在页上添加批注','Add annotation on page'],'chevron-down',anchor=>{
+  const chooseAnnotation=(anchor:HTMLElement,insert=false)=>{
     const release=review?.holdRibbonMenu?.();
-    moreAnnotations.focus({preventScroll:true});
-    moreAnnotations.setAttribute('aria-expanded','true');
+    anchor.focus({preventScroll:true});
+    anchor.setAttribute('aria-expanded','true');
     tools.app.popups.menu(anchor,directAnnotations.map(([label,glyph,kind],index)=>({label:tools.label(label),icon:glyph,disabled:!canPlace(kind),
-      checked:(previousPlacement.get(tools.app) ?? 0)===index,run:()=>launch(index),
-    })),{onClose:()=>{ moreAnnotations.setAttribute('aria-expanded','false');release?.() }});
-  },{compact:true,disabled:!directAnnotations.some(([, ,kind])=>canPlace(kind))});
+      checked:(previousPlacement.get(tools.app) ?? 0)===index,run:()=>insert?review?.insertAnnotation?.(()=>launch(index)):launch(index),
+    })),{onClose:()=>{ anchor.setAttribute('aria-expanded','false');release?.() }});
+  };
+  const moreAnnotations=tools.action(['在页上添加批注','Add annotation on page'],'chevron-down',anchor=>chooseAnnotation(anchor),
+    {compact:true,disabled:!directAnnotations.some(([, ,kind])=>canPlace(kind))});
   if (moreAnnotations.disabled) moreAnnotations.title=unavailable;
   moreAnnotations.setAttribute('aria-haspopup','menu');
   moreAnnotations.setAttribute('aria-expanded','false');
@@ -312,13 +327,14 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     openPdfStampGallery(tools, anchor, choice => review?.placeAnnotation?.(false, choice.caption, placement => {
       const [x,y,right,top] = placement.box;
       const edit = { operation:'addStampAnnotation', pageNumber:placement.page, x,y,width:right-x,height:top-y,
+        ...(choice.png?{mimeType:'image/png', dataBase64:choice.png.slice(choice.png.indexOf(',')+1)}:{}),
         stampName:choice.name, text:choice.description, createdAt:choice.createdAt, modifiedAt:choice.createdAt,
         ...(choice.author ? { authorName:choice.author } : {}) };
       tools.app.act(async () => {
         try { await (review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit)) }
         finally { placement.anchor.remove() }
       });
-    }, {width:150,height:40,element:choice.sample}));
+    }, {width:choice.width,height:choice.height,element:choice.sample}));
   }, { disabled:!review?.placeAnnotation });
   const caretLabel:Caption=['插字符号','Caret'];
   const insertSuggestion=(text='')=>{
@@ -443,9 +459,11 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     { label: tools.label(['导出所选批注', 'Export selected annotation']), disabled: !annotation.id,
       run: () => tools.app.act(() => review.export(true)) },
     { label: tools.label(['导出所选页面的批注', 'Export annotations on selected pages']), run: () => tools.app.act(() => review.export(false)) },
+    { label: tools.label(['导出筛选作者的讨论','Export filtered author threads']),disabled:!review.filteredAuthor,
+      run:()=>tools.app.act(()=>review.export('filtered')) },
     { label: tools.label(['导出全部批注','Export all annotations']),run:()=>tools.app.act(()=>review.export('all')) },
   ] : []);
-  return { addNote, addTextBox, continuous, placeAnnotation, shapeStyle, stamp, stampGallery, caret, replaceSuggestion, callout, attachment, appearance, move, deletion, eraseInk,inkEraser,
+  return { addNote, addTextBox, continuous, placeAnnotation, chooseAnnotation, moreAnnotations, shapeStyle, stamp, stampGallery, caret, replaceSuggestion, callout, attachment, appearance, move, deletion, eraseInk,inkEraser,
     importData, exportData,
     ink: draw(['墨迹批注', 'Ink annotation'], 'pen-tool', 'ink'), arrow: draw(['箭头批注', 'Arrow annotation'], 'arrow-up-right', 'arrow'),
     line:draw(['直线批注','Line annotation'],'slash','line'),

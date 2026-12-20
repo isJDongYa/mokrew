@@ -43,32 +43,39 @@ function normalizedDestinationView(command, current) {
     return { fit, parameters: [...parameters] };
 }
 
+// Resolve only the scalar at the use site. Another entry may share this string
+// without referring to a local destination (for example a remote GoToR action).
+function localDestinationKeys(entries, target, resolve) {
+    const keys = ['Dest', 'OpenAction'];
+    const subtype = resolve(entries.S);
+    if (isPdfName(subtype) && subtype.value === 'GoTo') keys.push('D');
+    return keys.filter(key => valueMatchesName(resolve(entries[key]), target));
+}
+
 function valueMatchesName(value, target) {
     return typeof value === 'string' ? decodePdfTextString(value) === target : isPdfName(value) && value.value === target;
 }
 
-function valueReferencesName(value, target, path, references, visited) {
+function valueReferencesName(resolve, value, target, path, references, visited) {
     if (!value || typeof value !== 'object' || isPdfRef(value) || visited.has(value)) return;
     visited.add(value);
     if (Array.isArray(value)) {
-        value.forEach((entry, index) => valueReferencesName(entry, target, `${path}[${index}]`, references, visited));
+        value.forEach((entry, index) => valueReferencesName(resolve, entry, target, `${path}[${index}]`, references, visited));
         return;
     }
     const dictionary = isPdfStream(value) ? value.dict : isPdfDict(value) ? value : null;
     if (!dictionary) return;
-    if (valueMatchesName(dictionary.entries.Dest, target)) references.push(`${path}/Dest`);
-    if (valueMatchesName(dictionary.entries.OpenAction, target)) references.push(`${path}/OpenAction`);
-    if (isPdfName(dictionary.entries.S) && dictionary.entries.S.value === 'GoTo'
-        && valueMatchesName(dictionary.entries.D, target)) references.push(`${path}/D`);
+    for (const key of localDestinationKeys(dictionary.entries, target, resolve)) references.push(`${path}/${key}`);
     for (const [key, entry] of Object.entries(dictionary.entries)) {
-        valueReferencesName(entry, target, `${path}/${key}`, references, visited);
+        valueReferencesName(resolve, entry, target, `${path}/${key}`, references, visited);
     }
 }
 
 export function collectPdfNamedDestinationReferences(model, target) {
     const references = [];
+    const resolve = value => isPdfRef(value) ? model.objects.get(objectKey(value.objectNumber, value.generationNumber))?.value : value;
     for (const [key, object] of model.objects) {
-        valueReferencesName(object.value, target, `${key}`, references, new Set());
+        valueReferencesName(resolve, object.value, target, `${key}`, references, new Set());
     }
     return references;
 }
@@ -127,7 +134,7 @@ function destinationArray(entry, pages, name) {
     return [page.pageRef, { kind: 'name', value: entry.fit }, ...entry.parameters];
 }
 
-function rewriteValue(value, from, to, visited = new Map()) {
+function rewriteValue(resolve, value, from, to, visited = new Map()) {
     if (!value || typeof value !== 'object' || isPdfRef(value)) return { value, changed: false };
     if (visited.has(value)) return visited.get(value);
     if (Array.isArray(value)) {
@@ -135,7 +142,7 @@ function rewriteValue(value, from, to, visited = new Map()) {
         const result = { value: output, changed: false };
         visited.set(value, result);
         for (const entry of value) {
-            const next = rewriteValue(entry, from, to, visited);
+            const next = rewriteValue(resolve, entry, from, to, visited);
             output.push(next.value);
             result.changed ||= next.changed;
         }
@@ -146,16 +153,14 @@ function rewriteValue(value, from, to, visited = new Map()) {
     if (!dictionary) return { value, changed: false };
     const entries = { ...dictionary.entries };
     let changed = false;
-    if (valueMatchesName(entries.Dest, from)) { entries.Dest = to; changed = true; }
-    if (valueMatchesName(entries.OpenAction, from)) { entries.OpenAction = to; changed = true; }
-    if (isPdfName(entries.S) && entries.S.value === 'GoTo' && valueMatchesName(entries.D, from)) {
-        entries.D = to;
+    for (const key of localDestinationKeys(entries, from, resolve)) {
+        entries[key] = to;
         changed = true;
     }
     const result = { value, changed };
     visited.set(value, result);
     for (const [key, entry] of Object.entries(entries)) {
-        const next = rewriteValue(entry, from, to, visited);
+        const next = rewriteValue(resolve, entry, from, to, visited);
         if (next.changed) { entries[key] = next.value; changed = true; }
     }
     result.changed = changed;
@@ -169,8 +174,9 @@ function rewriteValue(value, from, to, visited = new Map()) {
 function rewriteReferences({ model, objects, addObject }, from, to) {
     const sources = new Map(model.objects);
     for (const [key, object] of objects) sources.set(key, { objectNumber: object.ref.objectNumber, generationNumber: object.ref.generationNumber, value: object.value });
+    const resolve = value => pendingValue(model, objects, value);
     for (const object of sources.values()) {
-        const rewritten = rewriteValue(object.value, from, to);
+        const rewritten = rewriteValue(resolve, object.value, from, to);
         if (rewritten.changed) {
             addObject({ kind: 'ref', objectNumber: object.objectNumber, generationNumber: object.generationNumber }, rewritten.value);
         }

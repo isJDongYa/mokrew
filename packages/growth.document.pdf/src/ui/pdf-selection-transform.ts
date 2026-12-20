@@ -15,6 +15,7 @@ type Band = {
   fromScreen: (x:number,y:number) => Point;
   viewport: HTMLElement;
   page: HTMLElement;
+  pageWidth?: number;
   unit: number;
   signal: AbortSignal;
   preview?: string;
@@ -170,6 +171,19 @@ function placementTransform(position: Placement, painted: DOMMatrix, crop: Retur
     const angle = Math.atan2(-y,x) * 180 / Math.PI + band.viewRotation();
     const direction = ((Math.round(angle / 45) % 4) + 4) % 4;
     handle.style.cursor = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][direction]!;
+  }
+  if (className==='pdf-image-transform' && band.pageWidth && handles.length) {
+    // A fitted spread can make eight fixed-size hit areas cover a whole
+    // image. Limit them by the distance between projected grips and the
+    // center. Page-relative CSS units follow scale changes before first paint.
+    const points=grips.map(grip=>painted.transformPoint(localGrip(grip)));
+    points.push(painted.transformPoint(localGrip([.5,.5])));
+    let gap=Infinity;
+    for (const [index,point] of points.entries()) for (let i=0;i<index;i++) {
+      const other=points[i]!;
+      gap=Math.min(gap,Math.max(Math.abs(point.x-other.x),Math.abs(point.y-other.y)));
+    }
+    root.style.setProperty('--pdf-image-grip-gap',gap*100/band.pageWidth+'cqw');
   }
   function paint(matrix: DOMMatrix, dragging = false) {
     root.toggleAttribute('data-pdf-image-dragging',dragging);

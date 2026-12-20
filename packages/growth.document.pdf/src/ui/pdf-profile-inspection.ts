@@ -7,7 +7,8 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 const profiles = ['PDF/A-1a', 'PDF/A-1b', 'PDF/A-2a', 'PDF/A-2b', 'PDF/A-2u', 'PDF/A-3a', 'PDF/A-3b', 'PDF/A-3u',
   'PDF/A-4', 'PDF/A-4e', 'PDF/A-4f', 'PDF/UA-1', 'PDF/UA-2', 'PDF/X-1', 'PDF/X-1a', 'PDF/X-2', 'PDF/X-3',
-  'PDF/X-4', 'PDF/X-4p', 'PDF/X-5g', 'PDF/X-5pg', 'PDF/X-5n', 'PDF/X-6', 'PDF/X-6p', 'PDF/X-6n'];
+  'PDF/X-4', 'PDF/X-4p', 'PDF/X-5g', 'PDF/X-5pg', 'PDF/X-5n', 'PDF/X-6', 'PDF/X-6p', 'PDF/X-6n',
+  'PDF/X-1a:2001','PDF/X-1a:2003','PDF/X-3:2002','PDF/X-3:2003','PDF/X-4:2010','PDF/X-6:2020'];
 
 export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
   signal: AbortSignal, read: (profile: string, signal: AbortSignal) => Promise<Fields>): void {
@@ -22,7 +23,11 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
   const selected = element('select', 'office-select');
   selected.setAttribute('aria-label', local('配置', 'Profile'));
   for (const profile of profiles) selected.append(new Option(profile, profile));
-  selected.value = declarations.map(item => stringValue(item.label).split(':')[0] ?? '').find(label => profiles.includes(label)) ?? 'PDF/A-4';
+  selected.append(new Option(local('源 ICC 配置与使用对象','Source ICC profiles and usage'),'source-icc'));
+  selected.value = declarations.map(item => {
+    const name=stringValue(item.label);
+    return profiles.includes(name)?name:name.split(':')[0] ?? '';
+  }).find(label => profiles.includes(label)) ?? 'PDF/A-4';
   const results = element('div', 'pdf-profile-inspection-results');
   results.setAttribute('aria-live', 'polite');
   let current: AbortController | undefined;
@@ -40,7 +45,27 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
       const model = await read(selected.value, pending);
       if (pending.aborted || !popup.open) return;
       const batch = document.createDocumentFragment();
-      for (const issue of records(model.checks)) {
+      if(selected.value==='source-icc'){
+        const sources=records(model.sources);
+        if(!sources.length)batch.append(element('p','muted',local('未发现使用 ICC 配置的绘制对象。','No ICC-based paint operations found.')));
+        const kinds:Record<string,string>={image:local('图片','Image'),shading:local('渐变','Shading'),
+          fill:local('填充','Fill'),stroke:local('描边','Stroke'),mask:local('蒙版','Mask')};
+        for(const item of sources){
+          const icc=object(item.profile);
+          const channels=icc.components??item.declaredChannels;
+          const target=[item.page+local(' 页',' page'),kinds[stringValue(item.kind)],item.resource?'/'+item.resource:'',
+            item.object,local('流 ','Stream ')+item.stream+' #'+item.index+' '+item.operator].filter(Boolean).join(' · ');
+          const source=['ICC '+(icc.ref??'—'),icc.color,channels?channels+local(' 通道',' channels'):'',
+            icc.valid?local('已嵌入','Embedded'):local('无效或缺失','Invalid or missing'),
+            item.alternate?local('替代色 ','Alternate ')+item.alternate:''].filter(Boolean).join(' · ');
+          const row=element('p','',target);
+          row.append(element('small','muted',' · '+source));
+          batch.append(row);
+        }
+        if(Array.isArray(model.incomplete)&&model.incomplete.length)
+          batch.append(element('p','',local('未能完整检查的页 ','Incomplete pages ')+model.incomplete.join(', ')));
+      }
+      for (const issue of [...records(model.checks),...records(model.pressChecks)]) {
         const caption = pdfProfileCheckCaptions[stringValue(issue.code)];
         if (!caption) continue;
         const status = issue.passed === true ? local('通过', 'Passed')
@@ -53,7 +78,7 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
       for (const font of records(model.fonts)) {
         const status = font.embedded ? local('已嵌入', 'Embedded') : local('未嵌入', 'Not embedded');
         const pages = Array.isArray(font.pages) ? local('页', 'Pages') + ' ' + font.pages.join(', ') : '';
-        batch.append(element('p', '', [stringValue(font.name), status, pages].filter(Boolean).join(' · ')));
+        batch.append(element('p', '', [stringValue(font.name), stringValue(font.ref), status, pages].filter(Boolean).join(' · ')));
       }
       const hierarchy = object(model.hierarchy);
       const hierarchyReasons = new Map([

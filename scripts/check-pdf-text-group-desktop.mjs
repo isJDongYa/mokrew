@@ -133,6 +133,12 @@ export async function checkPdfTextGroupDesktop({activeDocument,call,evaluate,hit
   await hit('recover the deleted group',toolbar('撤销'));
   await until(async()=> (await read()).length===3,'restore the whole group before saving');
   await group();
+  await hit('redo group deletion',toolbar('重做'));
+  await until(async()=> (await read()).length===1,'remove the same blocks on redo');
+  await hit('restore the selected objects again',toolbar('撤销'));
+  await until(async()=> (await read()).length===3,'restore the original blocks after redo');
+  await group();
+  await shot('pdf-native-text-group-after-undo');
   await choose(names[0],false,2);
   const input=stage+' .pdf-inline-text-input';
   await until(()=>evaluate(ui(input)+'?.value.includes('+JSON.stringify(names[0])+') && document.activeElement==='+ui(input)),

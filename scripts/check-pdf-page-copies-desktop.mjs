@@ -104,7 +104,10 @@ export async function checkPdfCoreFlattenDesktop(ctx) {
   const cursor=await status();
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
   const flatten = await exposePdfRibbonCommand(ctx, '导出批注扁平化副本');
-  await hit('open flattened annotations export', flatten + ':enabled');
+  const exportCopy = flatten + ':enabled';
+  await until(() => evaluate('Boolean(' + ui(exportCopy) + ')'), 'flattened annotation export is available');
+  await evaluate(ui(exportCopy) + ".scrollIntoView({block:'nearest',inline:'center',behavior:'instant'})");
+  await hit('open flattened annotations export', exportCopy);
   for (const type of ['Line', 'Square', 'Link']) {
     const matching = initial.filter(item => item.subtype === type);
     assert.equal(matching.length, 1, type);

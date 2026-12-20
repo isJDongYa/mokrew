@@ -68,7 +68,7 @@ export function appendPdfType3Glyphs(context, font, decoded, glyphHits) {
                     name: glyph.glyphName,
                     ownsResources: Boolean(font.type3Resources),
                     ...(reference ? { objectNumber: reference.objectNumber, generationNumber: reference.generationNumber } : {}),
-                }, reference);
+                }, reference, undefined, font.widths?.[glyph.code-font.firstChar]);
                 const commands=context.renderOps.slice(firstGlyphCommand);
                 const paints=commands.some(paintsGlyph);
                 painted ||= paints;

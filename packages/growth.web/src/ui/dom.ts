@@ -75,19 +75,20 @@ export class Popups {
   }
   private scheduleHint(target: EventTarget | null, wait: number): void {
     const anchor = target instanceof Element ? target.closest<HTMLElement>('[data-hint]') : undefined;
-    if (!anchor || anchor === this.hintAnchor || anchor.matches(':disabled')
+    const suppress=':disabled:not([data-explain-disabled])';
+    if (!anchor || anchor === this.hintAnchor || anchor.matches(suppress)
       || this.layers.some(layer => !layer.passive)) return;
     this.hideHint();
     this.hintAnchor = anchor;
     this.hintTimer = window.setTimeout(() => {
       const label = anchor.dataset.hint;
-      if (!anchor.isConnected || !label) return;
+      if (!anchor.isConnected || !label || anchor.matches(suppress)) return;
       const hint = element('div', 'workbench-hint', label);
       hint.setAttribute('role', 'tooltip');
       const observation = new MutationObserver(() => {
-        if (anchor.dataset.hint !== label || anchor.matches(':disabled')) this.hideHint();
+        if (anchor.dataset.hint !== label || anchor.matches(suppress)) this.hideHint();
       });
-      observation.observe(anchor, { attributes: true, attributeFilter: ['data-hint', 'disabled'] });
+      observation.observe(anchor, { attributes: true, attributeFilter: ['data-hint', 'disabled', 'data-explain-disabled'] });
       this.open(anchor, hint, false, false, anchor.closest('#activity') ? 'right' : 'bottom',
         () => { observation.disconnect(); this.hintAnchor = undefined }, true);
     }, wait);

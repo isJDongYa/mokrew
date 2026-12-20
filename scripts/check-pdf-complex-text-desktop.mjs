@@ -26,6 +26,7 @@ export async function checkPdfComplexTextDesktop({activeDocument,call,evaluate,h
     await hit('open native text tools','[role=tab][aria-label="编辑"]');
   };
   async function pointer(page,index) {
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
     const run=checkedRun(page,index);
     return until(()=>evaluate('(() => {const span='+ui(run)+';if(!span)return;const b=span.getBoundingClientRect();'
       +'const x=b.left+b.width*.36,y=b.top+b.height*.59;return span.contains(document.elementFromPoint(x,y)) && {x,y};})()'),
@@ -140,12 +141,36 @@ export async function checkPdfComplexTextDesktop({activeDocument,call,evaluate,h
   assert.equal(insets.length,2);
   assert.notDeepEqual(insets.map(index=>[chartText[index].x,chartText[index].y])[0],
     insets.map(index=>[chartText[index].x,chartText[index].y])[1]);
-  for(const index of insets) {
-    await notice(1,index,'Form XObject');
-    await doubleClick(await pointer(1,index));
-    assert.equal(await evaluate('Boolean('+ui(input)+')'),false);
-    assert.equal(await cursor(),0);
-  }
+  const [first,second]=insets;
+  const values=async()=> (await preview(1)).textItems.map(item=>item.text);
+  const originalChart=chartText.map(item=>item.text);
+  const changedChart=originalChart.with(first,'Dock chart inset');
+  await doubleClick(await pointer(1,first));
+  await until(()=>evaluate(ui(input)+'?.value==="Harbor chart inset"'),'open the first chart instance only');
+  await set(changedChart[first]);
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2});
+  await until(async()=>await cursor()===1,'commit the first chart instance');
+  assert.deepEqual(await values(),changedChart);
+  await undo();
+  await until(async()=>await cursor()===0,'undo the first instance');
+  assert.deepEqual(await values(),originalChart);
+  await redo();
+  await until(async()=>await cursor()===1,'redo the first instance');
+  assert.deepEqual(await values(),changedChart);
+  await saveDocument();
+  if(savedChecklistSamples)copyFileSync(join(project,chart),join(savedChecklistSamples,'chart-instance.pdf'));
+  await reopenSavedOffice(chart,canvas(1));
+  assert.deepEqual(await values(),changedChart);
+  await hit('fit both copies after saving','button[aria-label="适应整页"]');
+  await begin();
+  const secondPoint=await pointer(1,second);
+  await doubleClick(secondPoint);
+  await until(()=>evaluate(ui(input)+'?.value==="Harbor chart inset"'),'open the unchanged second chart instance').catch(async e=>{
+    console.log('second chart editor',await evaluate(ui(input)+'?.value'));
+    await shot('pdf-chart-focus-diagnostic');
+    throw e;
+  });
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await shot('pdf-shared-native-chart-positions-keep-independent-hit-scope');
   await doubleClick(await pointer(1,chartText.findIndex(item=>item.text==='Rotated chart and print boxes')));
   await until(()=>evaluate(ui(input)+'?.value==="Rotated chart and print boxes"'),'allow editing the adjacent locally owned title');

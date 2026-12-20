@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import samples from './pdf-checks/support/public.json' with {type:'json'};
 import {tool,owner,page,reader} from './check-pdf-core-metrics-desktop.mjs';
 
-const samples=JSON.parse(readFileSync(new URL('./pdf-core-public.json',import.meta.url)));
 const names=group=>samples.filter(entry=>entry.group===group).map(entry=>entry.name);
 export const pdfCorePublicFixtures=names('public');
 export const pdfCorePublicHoldoutFixtures=names('holdout');

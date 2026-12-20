@@ -54,6 +54,10 @@ function backEdge(owner,kids,index,target,empty = false) {
         + (empty ? ' without any readable pages' : '') + ' at ' + details),
         {code:'pdf-pages.back-edge',objectRef,index,targetRef,...(kidsRef ? {kidsRef} : {})});
 }
+function pageTreeFieldError(ref,key,message) {
+    return Object.assign(new Error(message),{code:'pdf-pages.invalid-field',
+        objectRef:ref?refKey(ref).replace(' ',':'):'Catalog',key});
+}
 export function recoverPdfPageTree(objects, catalog, strict = false) {
     const repairs = [];
     const pages = collectPdfPages(objects, catalog, strict ? undefined : repairs);
@@ -68,11 +72,15 @@ export function recoverPdfPageTree(objects, catalog, strict = false) {
 export function collectPdfPages(objects, catalog, repairs) {
     const pagesRootRef = catalog?.entries?.Pages;
     if (pagesRootRef === undefined) {
+        if (!repairs) throw pageTreeFieldError(null,'Pages','PDF Catalog Pages is missing');
         return [];
     }
-    if (!isPdfRef(pagesRootRef)) throw new Error('PDF Catalog Pages must be an indirect reference');
+    if (!isPdfRef(pagesRootRef)) throw pageTreeFieldError(null,'Pages','PDF Catalog Pages must be an indirect reference');
     const pagesRoot = referencedDict(objects, pagesRootRef);
-    if (!pagesRoot) return [];
+    if (!pagesRoot) {
+        if (!repairs) throw pageTreeFieldError(null,'Pages','PDF Catalog Pages reference is unresolved');
+        return [];
+    }
     const pages = [];
     const visiting = new Set();
     const visited = new Set();
@@ -87,10 +95,10 @@ export function collectPdfPages(objects, catalog, repairs) {
         visitedCount += 1;
         if (visitedCount > PAGE_TREE_NODE_LIMIT) throw new Error(`PDF Page Tree exceeds node limit ${PAGE_TREE_NODE_LIMIT}`);
         const type = isPdfName(node.entries.Type) ? node.entries.Type.value : undefined;
-        if (type !== 'Page' && type !== 'Pages') throw new Error(`PDF Page Tree node has invalid Type: ${type ?? 'missing'}`);
+        if (type !== 'Page' && type !== 'Pages') throw pageTreeFieldError(nodeRef,'Type',`PDF Page Tree node has invalid Type: ${type ?? 'missing'}`);
         if (parentRef ? !sameRef(node.entries.Parent, parentRef) : pdfDictValue(objects, node, 'Parent') !== undefined) {
             assertAcyclicParents(objects, nodeRef);
-            throw new Error(parentRef ? 'PDF Page Tree Parent does not match its containing Kids array'
+            throw pageTreeFieldError(nodeRef,'Parent',parentRef ? 'PDF Page Tree Parent does not match its containing Kids array'
                 : 'PDF Page Tree root must not have a Parent');
         }
         const objectType = type === 'Page' ? 'Page' : 'Pages';
@@ -132,7 +140,7 @@ export function collectPdfPages(objects, catalog, repairs) {
             const unit = pdfDictValue(objects, node, 'UserUnit');
             const directUserUnit = pdfNumericValue(unit);
             if (unit !== undefined && (directUserUnit === null || directUserUnit <= 0)) {
-                throw new Error('PDF Page UserUnit must be a positive number');
+                throw pageTreeFieldError(nodeRef,'UserUnit','PDF Page UserUnit must be a positive number');
             }
             const pageRotation = {
                 value: normalizePdfRotation(rotation?.value ?? 0),
@@ -159,7 +167,8 @@ export function collectPdfPages(objects, catalog, repairs) {
             return 1;
         }
         const kids = pdfDictValue(objects, node, 'Kids');
-        if (!Array.isArray(kids)) throw new Error('PDF Pages node requires a Kids array');
+        if (!Array.isArray(kids)) throw pageTreeFieldError(nodeRef,'Kids','PDF Pages node requires a Kids array');
+        if (parentRef && !kids.length) throw pageTreeFieldError(nodeRef,'Kids','PDF non-root Pages node has no children');
         const ancestors = nodeRef ? [...inherited.ancestors, nodeRef] : inherited.ancestors;
         const includedKids = [];
         const omitted = [];
@@ -180,7 +189,7 @@ export function collectPdfPages(objects, catalog, repairs) {
         const declaredCount = pdfNumericValue(pdfDictValue(objects, node, 'Count'));
         const affected = omitted.length > 0 || repairs?.length > repairStart;
         if (!Number.isSafeInteger(declaredCount) || declaredCount < 0 || (declaredCount !== count && !affected)) {
-            throw new Error('PDF Pages Count at object ' + key + ' does not match descendant pages'
+            throw pageTreeFieldError(nodeRef,'Count','PDF Pages Count at object ' + key + ' does not match descendant pages'
                 + ' (' + (declaredCount ?? 'missing') + ' declared, ' + count + ' found)');
         }
         if (repairs && (omitted.length || declaredCount !== count)) {

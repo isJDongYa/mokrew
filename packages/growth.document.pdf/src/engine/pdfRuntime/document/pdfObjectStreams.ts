@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfObjectStreams.mjs
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
-import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { pdfIntegerValue, pdfNameValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 function groupCompressedEntriesByStream(xref) {
     const entriesByStream = new Map();
@@ -24,7 +24,7 @@ function objectStreamValue(objects, objectStreamNumber) {
     if (!object) {
         throw new Error(`Object stream ${objectStreamNumber} referenced by compressed xref entries was not found`);
     }
-    if (!isPdfStream(object.value) || pdfNameValue(object.value.dict.entries.Type) !== 'ObjStm') {
+    if (!isPdfStream(object.value) || pdfNameValue(resolvePdfValue(objects,object.value.dict.entries.Type)) !== 'ObjStm') {
         throw new Error(`Object ${objectStreamNumber} 0 is not an object stream`);
     }
     return object.value;
@@ -84,8 +84,8 @@ function validateCompressedXrefEntries(objectStreamNumber, headerEntries, compre
 }
 function expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries, budget) {
     const stream = objectStreamValue(objects, objectStreamNumber);
-    const count = pdfIntegerValue(stream.dict.entries.N);
-    const first = pdfIntegerValue(stream.dict.entries.First);
+    const count = pdfIntegerValue(resolvePdfValue(objects,stream.dict.entries.N));
+    const first = pdfIntegerValue(resolvePdfValue(objects,stream.dict.entries.First));
     if (count === null || count <= 0) {
         throw new Error(`Object stream ${objectStreamNumber} has an invalid /N value`);
     }
@@ -129,6 +129,7 @@ function expandObjectStream(objects, objectSources, objectStreamNumber, compress
         });
         objectSources.set(key, {
             kind: 'compressed',
+            ...(parser.duplicateKeys ? {duplicateKeys:parser.duplicateKeys} : {}),
             objectNumber: headerEntry.objectNumber,
             generationNumber: 0,
             revisionIndex: entry.source.revisionIndex,
@@ -151,6 +152,14 @@ function expandObjectStream(objects, objectSources, objectStreamNumber, compress
 export function expandPdfObjectStreams(objects, xref, objectSources, budget = undefined) {
     const entriesByStream = groupCompressedEntriesByStream(xref);
     for (const [objectStreamNumber, compressedEntries] of entriesByStream) {
-        expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries, budget);
+        try {
+            expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries, budget);
+        } catch (error) {
+            const source=objectSources.get(objectKey(objectStreamNumber,0));
+            if (error instanceof Error && Object.isExtensible(error)) {
+                Object.assign(error,{objectStreamNumber,containerOffset:source?.offset});
+            }
+            throw error;
+        }
     }
 }

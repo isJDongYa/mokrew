@@ -31,11 +31,22 @@ function trueTypeGlyphIndexForText(font, decoded, code) {
     if (font.fontSource==='embedded' && font.cidToGid) {
         return font.cidToGid==='identity' ? code : font.cidToGid.get(code) ?? 0;
     }
-    if (!decoded) return null;
-    if (font.subtype === 'TrueType' && (font.symbolic || !font.hasEncoding) && font.fontSource === 'embedded') {
-        const encoded = font.trueTypeFont.glyphIndexForEncodedCode(code);
-        if (encoded !== null) return encoded;
+    if (font.subtype === 'TrueType' && font.fontSource === 'embedded') {
+        // ToUnicode describes the text represented by a glyph, potentially
+        // several Unicode scalars. Paint the glyph selected by the font's
+        // own PDF encoding even when extraction maps it to a different word.
+        if (font.symbolic || !font.hasEncoding) {
+            const encoded = font.trueTypeFont.glyphIndexForEncodedCode(code);
+            if (encoded !== null) return encoded;
+        } else {
+            const mapped = font.encoding.get(code);
+            if (mapped && Array.from(mapped).length===1) {
+                const glyph = font.trueTypeFont.glyphIndexForCodePoint(mapped.codePointAt(0));
+                if (glyph !== null) return glyph;
+            }
+        }
     }
+    if (!decoded) return null;
     const codePoint = decoded.codePointAt(0);
     if (typeof codePoint !== 'number') {
         return null;
@@ -62,7 +73,7 @@ function cffGlyphIndexForText(font, glyphName, decoded, code) {
 }
 function glyphNameForDecodedText(font, code, firstByte, decoded) {
     const encodedGlyphName = font.encodingGlyphNames.get(code) ?? winAnsiGlyphName(firstByte);
-    if (encodedGlyphName !== '.notdef') {
+    if (font.type1Font || encodedGlyphName !== '.notdef') {
         return encodedGlyphName;
     }
     return glyphNameCandidatesForUnicode(decoded)[0] ?? encodedGlyphName;
@@ -147,10 +158,12 @@ export function decodeAndMeasurePdfText(value, font, state) {
         const spacing=state.charSpacing+(consumed===1 && code===32 ? state.wordSpacing : 0);
         const glyphAdvance=vertical ? verticalWidth*state.fontSize/1000+spacing : glyphWidth+spacing*horizontal;
         const glyphName=glyphNameForDecodedText(font,code,codeBytes[0]??0,decoded);
+        const type1Index=font.type1Font?.glyphIndexForGlyphName(glyphName);
         advance+=glyphAdvance;
         text+=decoded;
         glyphs.push({
             text:decoded,code,codeBytes,cid,sourceHex,unicodeMapped:reliable,mapping,conflict,
+            ...(font.type1Font ? {type1Index,missingGlyph:glyphName==='.notdef' || type1Index==null} : {}),
             glyphName,glyphIndex:trueTypeGlyphIndexForText(font,decoded,glyphCode),
             cffGlyphIndex:cffGlyphIndexCandidatesForText(font,glyphName,decoded,glyphCode),
             advance:glyphAdvance,width:glyphWidth,
@@ -184,6 +197,7 @@ export function pdfNativeTextEditRestriction(font, decoded, mode) {
     if (font.subtype === 'Type3') return 'type3';
     if (decoded.glyphs.some(glyph => glyph.conflict)) return 'conflicting-map';
     if (decoded.glyphs.some(glyph => !glyph.unicodeMapped)) return 'unmapped';
+    if (decoded.glyphs.some(glyph=>glyph.missingGlyph)) return 'missing-glyph';
     if (decoded.glyphs.some(isPdfLigature)) {
         return 'ligature';
     }

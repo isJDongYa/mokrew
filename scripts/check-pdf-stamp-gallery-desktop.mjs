@@ -35,7 +35,7 @@ export async function checkPdfStampGalleryDesktop({activeDocument,call,host,eval
   await hit('open the comment ribbon','.document-ribbon [role=tab][aria-label="批注"]');
   await open();
   const previewSizes=await evaluate(`Array.from(document.querySelectorAll('.pdf-stamp-choice .pdf-stamp-sample'),node=>node.offsetHeight)`);
-  assert.equal(previewSizes.length,14);
+  assert.equal(previewSizes.length,27);
   assert.ok(previewSizes.every(value=>value===previewSizes[0] && value>20),JSON.stringify(previewSizes));
   const scroller=gallery+' .pdf-stamp-list',over=gallery+' [data-pdf-stamp="NotApproved"]';
   const hovered=await until(()=>evaluate(`(() => {const item=${ui(over)},b=item?.getBoundingClientRect();if(!b?.width)return;
@@ -69,6 +69,10 @@ export async function checkPdfStampGalleryDesktop({activeDocument,call,host,eval
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate('!'+ui(ghost)+' && !'+ui('.pdf-document[data-pdf-drawing]')),'cancel the stamp placement and clear its overlay');
+  await until(()=>evaluate(`(async()=>{
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    return !${ui('.office-group-popup')} && !${ui(gallery)};
+  })()`),'cancel the gallery without leaving an obsolete folded group behind');
   assert.equal((await status()).cursor,0);
   await open();
   await until(()=>evaluate(`Boolean(${ui('.pdf-stamp-choice[data-pdf-stamp="TopSecret"][aria-pressed="true"]')})`),'remember the selected standard style');

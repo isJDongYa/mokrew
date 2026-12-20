@@ -1,4 +1,6 @@
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
+import { extractPdfNamedDestinations } from '../document/pdfDestinationStructure.js';
+import { extractPdfOutline } from '../document/pdfOutlineStructure.js';
 import { applyPdfDocumentAstMutation, type createPdfDocumentAst } from '../document/pdfDocumentAst.js';
 import { inspectReachablePdfValues } from '../document/pdfFullRewrite.js';
 import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -13,7 +15,7 @@ type Ref = {kind:'ref'; objectNumber:number;generationNumber:number};
 const keyOf = (ref:Ref) => objectKey(ref.objectNumber,ref.generationNumber);
 
 /** Derive a full-copy AST without making ordinary page deletion less strict. */
-export function selectPdfCopyPages(source:Ast, pageNumbers:unknown) {
+export function selectPdfCopyPages(source:Ast, pageNumbers:unknown, omitUnselectedBookmarks=false) {
     const pages=source.model.getPages();
     validatePdfPageSelection(pageNumbers,pages.length);
     const selection=new Set(pageNumbers as number[]);
@@ -22,7 +24,7 @@ export function selectPdfCopyPages(source:Ast, pageNumbers:unknown) {
 
     const omitted=new Set<string>();
     const retainedAnnotations=new Set<string>();
-    const owned=new Map<string,{ref:Ref;page:string}>();
+    const owned=new Set<string>();
     for (const page of pages) {
         const key=pdfPageObjectKey(page);
         const retain=selection.has(page.pageNumber);
@@ -31,10 +33,10 @@ export function selectPdfCopyPages(source:Ast, pageNumbers:unknown) {
             if (!isPdfRef(ref)) continue;
             const annotation=keyOf(ref);
             if (retain) retainedAnnotations.add(annotation);
-            else owned.set(annotation,{ref,page:key});
+            else owned.add(annotation);
         }
     }
-    for (const key of owned.keys()) {
+    for (const key of owned) {
         if (retainedAnnotations.has(key)) throw new Error('选中页和未选页共享批注，无法安全抽取。');
     }
 
@@ -52,17 +54,44 @@ export function selectPdfCopyPages(source:Ast, pageNumbers:unknown) {
     let draft=fieldIds.length
         ? previewPdfDocumentAstCommand(source,{kind:'pdf.deleteFormFields',fieldIds}) : source;
 
+    // The caller must explicitly choose omission in a derived copy. Keep
+    // retained bookmarks and their ancestors intact. A retained child below
+    // an excluded parent still requires an explicit navigation edit.
+    if (omitUnselectedBookmarks===true) {
+        type Bookmark={id?:string;pageNumber?:number;items?:Bookmark[]};
+        const remove:string[]=[];
+        function disposable(item:Bookmark):boolean {
+            return !!item.id && !!item.pageNumber && !selection.has(item.pageNumber)
+                && (item.items ?? []).every(disposable);
+        }
+        function visit(items:Bookmark[]) {
+            for (const item of items) {
+                if (disposable(item)) remove.push(item.id!);
+                else if (item.items?.length) visit(item.items);
+            }
+        }
+        visit(extractPdfOutline(draft.model,extractPdfNamedDestinations(draft.model)));
+        if (remove.length) draft=previewPdfDocumentAstCommand(draft,{operation:'batch',
+            edits:remove.map(outlineId=>({operation:'deleteOutlineItem',outlineId}))});
+    }
+
     // Stop traversal at excluded pages. Never clear a back-pointer from an
     // annotation still accessible via the catalog, a reply or a retained page.
     const reachable=new Set(omitted);
     inspectReachablePdfValues(draft.model,reachable);
     const objects=[];
-    for (const [key,{ref,page}] of owned) {
+    for (const key of owned) {
         if (reachable.has(key)) throw new Error('未选页的批注仍被引用，无法安全抽取。');
-        const value=draft.model.resolve(ref);
-        if (!isPdfDict(value) || !isPdfRef(value.entries.P) || keyOf(value.entries.P)!==page) continue;
-        const {P,...entries}=value.entries;
-        objects.push({ref,value:pdfDict(entries)});
+    }
+    // A link on a discarded page can point into another discarded page.
+    // Detach its owner only after checking retained references. Changing just
+    // the annotation's P entry would leave Dest live until keepPages runs.
+    for (const page of draft.model.getPages()) {
+        if (!omitted.has(pdfPageObjectKey(page))) continue;
+        const value=draft.model.resolve(page.pageRef);
+        if (!isPdfDict(value) || value.entries.Annots===undefined) continue;
+        const {Annots,...entries}=value.entries;
+        objects.push({ref:page.pageRef,value:pdfDict(entries)});
     }
     if (objects.length) draft=applyPdfDocumentAstMutation(draft,{objects});
     return previewPdfDocumentAstCommand(draft,keep);

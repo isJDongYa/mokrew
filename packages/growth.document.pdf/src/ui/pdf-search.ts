@@ -9,6 +9,10 @@ import type { mountPdfReader } from './pdf-reader.js';
 import { createPdfSearchPane, type PdfSearchResults } from './pdf-search-pane.js';
 
 type Position = {query:string;index:number};
+type Replacement = Position & {
+  id:string; revision:number; page:number; run:number; start:number;
+  end:number; original:string; after:string;
+};
 export type PdfSearchState = {
   search?: PdfSearchResults;
   pendingMatch?: Position;
@@ -36,6 +40,7 @@ export function createPdfSearch(context: SearchContext) {
   let pdfFindAnchor: HTMLElement | undefined;
   let pdfMatchSelection: Range | undefined;
   let pdfSearch: PdfSearchResults | undefined;
+  let replacingMatch: Replacement | undefined;
   let pendingPdfMatch: Position | undefined;
   let pdfSearchController: AbortController | undefined;
   const pdfSearchSource = element('span', 'document-search-source muted');
@@ -184,9 +189,19 @@ export function createPdfSearch(context: SearchContext) {
           throw new Error(local(['无法核对字形变化，请重新预览。','Cannot verify glyph positions. Preview the changes again.']));
         return obj(content.textImpact);
       },
-      async apply(revision,commands) {
+      async apply(revision,commands,current) {
         if (context.document?.revision!==revision || context.document.mode!=='edit') throw new Error(local(['PDF 已变动，请重新预览','The PDF changed. Preview the replacements again.']));
-        await context.apply(replacement(commands));
+        const hit = active !== undefined && active === pdfSearch?.index ? pdfSearch.matches[active] : undefined;
+        const range = hit?.range;
+        const match = current?.match;
+        const replaced = current && match && pdfSearch && hit && hit.page === match.page && Array.isArray(range)
+          && range[0] === range[2] && range[1] === match.start && range[3] === match.end
+          ? {id:context.document.id,revision,query:pdfSearch.query,index:pdfSearch.index,
+            page:match.page,run:number(range[0]),start:match.start,end:match.end,
+            original:match.text.slice(match.start,match.end),after:current.after} : undefined;
+        replacingMatch = replaced;
+        try { await context.apply(replacement(commands)); }
+        finally { if (replacingMatch === replaced) replacingMatch = undefined; }
       },
     });
   }
@@ -219,12 +234,25 @@ export function createPdfSearch(context: SearchContext) {
     if(result.index>=0)labelPdfMatch(result,result.index);
     else pdfFindCount.textContent=String(result.matches.length)+(result.truncated?'+':'');
   }
-  async function rerun(position:Position,signal:AbortSignal):Promise<boolean> {
+  async function rerun(position:Position,signal:AbortSignal,replaced?:Replacement):Promise<boolean> {
     const serial=++searchTick;
     const result=await readPdfMatches(position.query,serial,signal);
     if (lifetime.aborted || signal.aborted || serial!==searchTick) return false;
     pendingPdfMatch=undefined;
-    if (result) {
+    if (result && replaced) {
+      const {page,run,start,end,original,after}=replaced;
+      const summary=local(['已替换 · 第 '+page+' 页 · 片段 '+(run+1)+' · 字符 '+(start+1)+'–'+end,
+        'Replaced · Page '+page+' · Run '+(run+1)+' · Characters '+(start+1)+'–'+end]);
+      pdfResults.replaced(summary+'\n'+original+' → '+(after || local(['已删除','Removed'])));
+      // The inserted string can itself contain the query. Skip its whole
+      // span before considering the next hit, then wrap at the end.
+      const next=result.matches.findIndex(hit=>{
+        if(hit.page!==page)return number(hit.page)>page;
+        const range=hit.range;
+        return Array.isArray(range)&&(range[0]>run||range[0]===run&&range[1]>=start+after.length);
+      });
+      if(result.matches.length)await locatePdfMatch(result,Math.max(0,next),serial,signal);
+    } else if (result) {
       result.index=Math.min(result.matches.length-1,position.index);
       show(result);
     }
@@ -235,12 +263,15 @@ export function createPdfSearch(context: SearchContext) {
   function refresh(signal:AbortSignal) {
     const position=pdfResults.root.hidden ? undefined :
       pdfSearch ? {query:pdfSearch.query,index:pdfSearch.index} : pendingPdfMatch;
+    const replaced = replacingMatch && context.document?.id === replacingMatch.id &&
+      context.document.revision === replacingMatch.revision + 1 && position?.query === replacingMatch.query &&
+      position.index === replacingMatch.index ? replacingMatch : undefined;
     if (pdfSearch || !pdfFindNavigation.hidden) clearPdfSearch();
     pendingPdfMatch=position;
     if(position) queueMicrotask(()=>{
       if(lifetime.aborted || signal.aborted || position!==pendingPdfMatch ||
          pdfResults.root.hidden || find.value.trim()!==position.query) return;
-      app.act(async()=>{ await rerun(position,signal) });
+      app.act(async()=>{ await rerun(position,signal,replaced) });
     });
   }
   async function restore(state:PdfSearchState,sameRevision:boolean,signal:AbortSignal) {

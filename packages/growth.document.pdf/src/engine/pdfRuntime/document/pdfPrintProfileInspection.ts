@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { inspectPdfPrintContent } from './pdfPrintContent.js';
 import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
 
 // ISO 15930 Parts 1 and 3–9. Page-level print intents apply in PDF/X-6.
@@ -17,8 +18,13 @@ const rules = new Map([
   ['PDF/X-6n', { placement:'embedded-or-external', device:'mixed-multi', pageIntents:true }],
 ]);
 
+const editions = new Map([
+  ['PDF/X-1a:2001','PDF/X-1a'], ['PDF/X-1a:2003','PDF/X-1a'],
+  ['PDF/X-3:2002','PDF/X-3'], ['PDF/X-3:2003','PDF/X-3'],
+  ['PDF/X-4:2010','PDF/X-4'], ['PDF/X-6:2020','PDF/X-6'],
+]);
 export function supportsPdfPrintProfile(label) {
-  return rules.has(label);
+  return rules.has(label) || editions.has(label);
 }
 
 function components(space) {
@@ -59,8 +65,9 @@ function wrongColor(result, rule) {
   return !common;
 }
 
-export function inspectPdfPrintProfile(document, label) {
-  const rule = rules.get(label);
+export function inspectPdfPrintProfile(document, label, signal) {
+  const base=editions.get(label) ?? label;
+  const rule = rules.get(base);
   const intents = extractPdfOutputIntents(document).filter(item=>item.subtype === 'GTS_PDFX');
   const global = intents.filter(item=>!item.pageNumber);
   const pages = document.getPages();
@@ -92,7 +99,7 @@ export function inspectPdfPrintProfile(document, label) {
     result.source === 'external' && /^[2-9A-F]CLR$/u.test(result.color ?? ''));
   const references = profiles.filter(profile=>['registry','external'].includes(profile.source));
   return {
-    label, checks: [
+    label, ...inspectPdfPrintContent(document,label,base,profiles,intents,signal), checks: [
       { code:'pdfx-output-coverage', passed:!missingCoverage.length && !wrongLocation.length, objects:[...new Set([...missingCoverage,...wrongLocation])] },
       { code:'pdfx-output-profile-source', passed:profiles.length > 0 && !badStorage.length, objects:badStorage },
       { code:'pdfx-output-profile-colors', passed:profiles.length > 0 && !badColor.length && !missingMulti

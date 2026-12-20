@@ -75,6 +75,7 @@ function objectSourceFromParsedObject(parsed, entry) {
             startOffset: parsed.startOffset,
             endOffset: parsed.endOffset,
         },
+        ...(parsed.duplicateKeys ? {duplicateKeys:parsed.duplicateKeys} : {}),
         valueSpan: parsed.valueSpan,
         syntaxSpan: parsed.syntaxSpan,
     };

@@ -53,6 +53,8 @@ export async function checkPdfNativeControlsDesktop(context) {
     const x = ((link.rect[0]+link.rect[2])/2-left)/(right-left), y = (top-(link.rect[1]+link.rect[3])/2)/(top-bottom);
     await hit('return to the editable first page', '.office-nav [data-office-pdf-page="1"]');
     await until(() => evaluate('Boolean(' + ui(paper(1)) + ')'), 'render the first editable page for link selection');
+    await hit('use the native link tool for overlapping content',command('链接编辑模式'));
+    await until(()=>evaluate('Boolean('+ui('.pdf-document[data-pdf-tool="link"]')+')'),'switch to editing link targets');
     const anchor = await evaluate(`(() => {
       const rect = ${ui(paper(1))}.getBoundingClientRect();
       return { x:rect.left + rect.width * ${x}, y:rect.top + rect.height * ${y} };
@@ -66,7 +68,12 @@ export async function checkPdfNativeControlsDesktop(context) {
   await resize(1490,950);
   await openOffice(file,paper(1));
   await hit('fit first physical page',reader+' button[aria-label="适应整页"]');
-  assert.equal(await evaluate('document.querySelectorAll("[data-pdf-link]").length'),0);
+  // The source includes an unsupported URI. Preserve its unavailable marker
+  // and separately count the actual navigation targets authored below.
+  const links=async()=>evaluate(`Array.from(document.querySelectorAll('.pdf-stage[data-page="1"] button[data-pdf-link]'),
+    node=>({id:node.dataset.pdfLink,unavailable:node.hasAttribute('data-pdf-link-unavailable'),name:node.getAttribute('aria-label')}))`);
+  const blocked={id:'annot:11:0',unavailable:true,name:'链接不可用'};
+  assert.deepEqual(await links(),[blocked]);
   assert.ok(await nativeText(originalLine));
   await hit('enter the native PDF editor',edit);
   await editTab();
@@ -114,7 +121,8 @@ export async function checkPdfNativeControlsDesktop(context) {
   assert.equal((await state()).outline[0].items[0].id,secondId);
   assert.equal((await state()).outline[0].items[0].pageNumber,3);
   assert.ok((await state()).pages[0].annotations.some(item => item.id === authored.id));
-  assert.equal(await evaluate('document.querySelectorAll("[data-pdf-link]").length'),1);
+  assert.deepEqual((await links()).sort((a,b)=>a.id.localeCompare(b.id)),
+    [blocked,{id:authored.id,unavailable:false,name:'跳到 PDF 第 3'}].sort((a,b)=>a.id.localeCompare(b.id)));
   await shot('checklist-pdf-50-native-controls-reopened');
   await mouseClick('.pdf-stage[data-page="1"] [role=link][aria-label="跳到 PDF 第 3"]');
   await until(() => evaluate(ui('.pdf-page-status')+'?.textContent === "3 / 3 · SHEET-9"'),'follow the persisted link to the new physical destination');

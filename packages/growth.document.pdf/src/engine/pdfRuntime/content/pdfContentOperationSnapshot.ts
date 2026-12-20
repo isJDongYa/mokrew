@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfContentOperationSnapshot.mjs
+import { pdfBatesPropertyList } from '../document/pdfPaginationArtifact.js';
 import { serializePdfOperand } from './pdfOperatorHelpers.js';
 import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -23,9 +24,11 @@ function snapshotMarkedContent(operation, resourceDictionary, objects) {
     const [tag, property] = operation.operands;
     const named = isPdfName(property);
     const dictionary=markedProperties(property,resourceDictionary,objects);
+    const bates=tag.value==='Artifact' && operation.operator==='BDC' && pdfBatesPropertyList(dictionary,objects);
     const rawActualText=isPdfDict(dictionary) ? resolvePdfValue(objects,dictionary.entries.ActualText) : undefined;
     return {
         tag: tag.value,
+        ...(bates?{bates}:{}),
         ...(typeof rawActualText==='string' ? { actualText: decodePdfTextString(rawActualText) } : {}),
         ...(named ? { propertyName: property.value } : {}),
         ...(isPdfDict(dictionary) ? {

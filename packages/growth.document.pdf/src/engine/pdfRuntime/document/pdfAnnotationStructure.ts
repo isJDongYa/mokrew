@@ -1,9 +1,12 @@
 // @ts-nocheck
+import { pdfMarkupData, pdfReviewState, usePdfBorderStyle } from './pdfAnnotationSemantics.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { describePdfDate } from '../syntax/pdfDate.js';
 import { readPdfAnnotationPath, supportsPdfAnnotationPath } from './pdfAnnotationPath.js';
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationStructure.mjs
 import { pdfBooleanValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
+import { missingAnnotationEntries } from './pdfAnnotationRequirements.js';
 import { extractPdfAnnotationAppearanceCharacteristics, extractPdfAnnotationBorderEffect, extractPdfAnnotationBorderStyle, } from './pdfAnnotationAppearanceDetails.js';
 import { pdfAnnotationCanHavePopup, isStandardPdfAnnotationSubtype } from './pdfAnnotationTypes.js';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';
@@ -100,7 +103,9 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     const explicitPageRef = isPdfRef(annotation.entries.P) ? annotation.entries.P : null;
     const pageRef = context.pageRef ?? explicitPageRef;
     const popup = subtype === 'Popup';
+    const missingRequiredEntries = missingAnnotationEntries(document, annotation.entries);
     const annotationSnapshot = {
+        ...(missingRequiredEntries.length ? { missingRequiredEntries } : {}),
         id: `annot:${pdfStructureRefKey(annotationRef) ?? context.fallbackIdIndex}`,
         ...(annotationRef ? { ref: refSnapshot(annotationRef) } : {}),
         ...(typeof context.pageNumber === 'number' ? { pageNumber: context.pageNumber } : {}),
@@ -120,13 +125,18 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     const flags = pdfNumericValue(get('F'));
     const flagNames = annotationFlagNames(flags);
     const color = pdfNumberArray(get('C'));
-    const borderValue = get('Border');
+    const styled=usePdfBorderStyle(document,annotation.entries);
+    const borderValue = styled ? undefined : get('Border');
     const border = Array.isArray(borderValue) ? pdfNumberArray(borderValue.slice(0, 3)) : undefined;
     const borderDash = Array.isArray(borderValue) ? pdfNumberArray(pdfStructureResolvedValue(document, borderValue[3])) : undefined;
-    const borderStyle = extractPdfAnnotationBorderStyle(document, annotation.entries.BS);
-    const borderEffect = extractPdfAnnotationBorderEffect(document, annotation.entries.BE);
+    const borderStyle = styled ? {width:1,...extractPdfAnnotationBorderStyle(document, annotation.entries.BS)} : undefined;
+    const borderEffect = subtype === 'PolyLine' ? undefined : extractPdfAnnotationBorderEffect(document, annotation.entries.BE);
     const opacity = pdfNumericValue(get('CA'));
-    const iconName = pdfNameValue(get('Name')) ?? undefined;
+    const fillOpacity = pdfNumericValue(get('ca')) ?? opacity;
+    const intent = pdfNameValue(get('IT')) ?? undefined;
+    const stamp = subtype==='Stamp';
+    const iconName = stamp && Number(effectivePdfVersion(document))>=2 && intent && intent!=='Stamp'
+        ? undefined : pdfNameValue(get('Name')) ?? (stamp?'Draft':undefined);
     const caretSymbol = pdfNameValue(get('Sy')) ?? undefined;
     const open = pdfBooleanValue(get('Open'));
     const appearanceState = popup ? undefined : pdfNameValue(get('AS')) ?? undefined;
@@ -141,9 +151,8 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     const defaultAppearance = boxText ? pdfStructureStringValue(get('DA')) : undefined;
     const defaultStyle = subtype === 'FreeText' ? pdfStructureStringValue(get('DS')) : undefined;
     const justification = boxText ? pdfNumericValue(get('Q')) : null;
-    const callout = subtype === 'FreeText' ? pdfNumberArray(get('CL')) : null;
+    const callout = subtype === 'FreeText' && intent==='FreeTextCallout' ? pdfNumberArray(get('CL')) : null;
     const padding = ['FreeText', 'Square', 'Circle', 'Caret'].includes(subtype) ? pdfNumberArray(get('RD')) : null;
-    const intent = pdfNameValue(get('IT')) ?? undefined;
     const richText = pdfStructureStringValue(get('RC'));
     const path = supportsPdfAnnotationPath(document,subtype)
         ? readPdfAnnotationPath(annotation.entries.Path,value => pdfStructureResolvedValue(document,value))
@@ -153,8 +162,11 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
         ? ink.map((path) => pdfNumberArray(pdfStructureResolvedValue(document, path))).filter(Boolean)
         : undefined;
     const linePoints = pdfNumberArray(get('L'));
-    const vertices = path ? undefined : pdfNumberArray(get('Vertices'));
-    const endings = get('LE');
+    const points = path ? undefined : pdfNumberArray(get('Vertices'));
+    const vertices = points && points.length%2===0 && points.length>=(subtype==='Polygon'?6:4) ? points : undefined;
+    if (!path && get('Vertices')!=null && !vertices && ['Polygon','PolyLine'].includes(subtype))
+        annotationSnapshot.invalidVertices=true;
+    const endings = subtype === 'Polygon' ? undefined : get('LE');
     const lineEndings = Array.isArray(endings) ? endings.map(item => pdfNameValue(pdfStructureResolvedValue(document, item))) : undefined;
     const resolveMeasure=value=>pdfStructureResolvedValue(document,value);
     const measurementScale=readPdfMeasurementDefinition(annotation.entries.Measure,resolveMeasure);
@@ -167,9 +179,11 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     const parentRef = isPdfRef(annotation.entries.Parent) ? refSnapshot(annotation.entries.Parent) : undefined;
     const popupRef = isPdfRef(annotation.entries.Popup) ? refSnapshot(annotation.entries.Popup) : undefined;
     const inReplyToRef = isPdfRef(annotation.entries.IRT) ? refSnapshot(annotation.entries.IRT) : undefined;
-    const replyType = pdfNameValue(annotation.entries.RT) ?? undefined;
-    const state = pdfStructureStringValue(annotation.entries.State);
-    const stateModel = pdfStructureStringValue(annotation.entries.StateModel);
+    const replyType = inReplyToRef && isPdfDict(get('IRT')) ? pdfNameValue(get('RT')) ?? 'R' : undefined;
+    const stateModel = pdfStructureStringValue(get('StateModel'));
+    const rawState = pdfStructureStringValue(get('State'));
+    const {state,invalidState} = subtype==='Text' ? pdfReviewState(rawState,stateModel) : {state:rawState};
+    if (invalidState || get('State')!=null && rawState===undefined) annotationSnapshot.invalidState=true;
     const appearanceCharacteristics = extractPdfAnnotationAppearanceCharacteristics(document, annotation.entries.MK);
     const appearance = popup ? undefined : extractAppearance(document, annotation.entries.AP);
     if (popup) {
@@ -190,7 +204,9 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
         if (prior?.type === 'URI') annotationSnapshot.priorAction = prior;
     }
     if (annotation.entries.ExData) {
-        const modelMarkup = pdfModelExternalMarkup(document,annotation.entries.ExData,context.page);
+        const external=pdfMarkupData(document,annotation.entries.ExData);
+        if (external) annotationSnapshot.externalData=external;
+        const modelMarkup = external?.valid && pdfModelExternalMarkup(document,annotation.entries.ExData,context.page);
         if (modelMarkup) annotationSnapshot.modelMarkup = modelMarkup;
     }
     const fileAttachment = subtype === 'FileAttachment'
@@ -244,6 +260,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     if (typeof opacity === 'number') {
         annotationSnapshot.opacity = opacity;
     }
+    if (typeof fillOpacity === 'number') annotationSnapshot.fillOpacity = fillOpacity;
     if (iconName) {
         annotationSnapshot.iconName = iconName;
     }
@@ -283,6 +300,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     if (defaultStyle) annotationSnapshot.defaultStyle = defaultStyle;
     if (callout) {
         annotationSnapshot.callout = callout;
+        annotationSnapshot.calloutEnding = pdfNameValue(get('LE')) ?? 'None';
         const differences = pdfNumberArray(get('RD'));
         if (rect && differences?.length===4 && differences.every(value=>value>=0)) {
             const box = rect.map((value,index)=>value+(index<2 ? differences[index] : -differences[index]));
@@ -300,6 +318,10 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     }
     if (path) annotationSnapshot.path = path;
     if (linePoints) annotationSnapshot.linePoints = linePoints;
+    if (subtype==='Line' && get('Cap')===true) {
+        const offset=pdfNumberArray(get('CO'));
+        annotationSnapshot.caption={position:pdfNameValue(get('CP'))??'Inline',offset:offset?.length===2?offset:[0,0]};
+    }
     if (vertices) annotationSnapshot.vertices = vertices;
     if (lineEndings?.length === 2 && lineEndings.every(Boolean)) annotationSnapshot.lineEndings = lineEndings;
     if (measurement) annotationSnapshot.measurement = measurement;
@@ -325,7 +347,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     if (replyType) {
         annotationSnapshot.replyType = replyType;
     }
-    if (state) {
+    if (state && !annotationSnapshot.invalidState) {
         annotationSnapshot.state = state;
     }
     if (stateModel) {

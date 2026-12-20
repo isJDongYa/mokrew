@@ -3,10 +3,12 @@
 function isPdfWhitespace(char) {
     return char === '\u0000' || char === '\t' || char === '\n' || char === '\f' || char === '\r' || char === ' ';
 }
-export function decodePdfAsciiHex(data) {
+export function decodePdfAsciiHex(data, report) {
+    let ended=false;
     let hex = '';
     for (const char of data.toString('latin1')) {
         if (char === '>') {
+            ended=true;
             break;
         }
         if (!isPdfWhitespace(char)) {
@@ -14,12 +16,15 @@ export function decodePdfAsciiHex(data) {
             hex += char;
         }
     }
+    if (!ended) report?.('missing-eod',data.length);
     if (hex.length % 2 === 1) {
         hex += '0';
     }
     return Buffer.from(hex, 'hex');
 }
-export function decodePdfAscii85(data, maxOutputLength = Number.POSITIVE_INFINITY) {
+export function decodePdfAscii85(data, maxOutputLength = Number.POSITIVE_INFINITY, report) {
+    let ended=false;
+    if (data[0]===60 && data[1]===126) report?.('unexpected-prefix',0);
     const bytes = [];
     let group = [];
     const text = data.toString('latin1').replace(/^<~/, '');
@@ -29,6 +34,7 @@ export function decodePdfAscii85(data, maxOutputLength = Number.POSITIVE_INFINIT
             continue;
         }
         if (char === '~' && text[index + 1] === '>') {
+            ended=true;
             break;
         }
         if (char === 'z' && group.length === 0) {
@@ -52,6 +58,7 @@ export function decodePdfAscii85(data, maxOutputLength = Number.POSITIVE_INFINIT
             group = [];
         }
     }
+    if (!ended) report?.('missing-eod',data.length);
     if (group.length > 0) {
         if (group.length === 1) throw new Error('PDF ASCII85Decode final group requires at least two digits');
         const outputLength = group.length - 1;
@@ -68,11 +75,13 @@ export function decodePdfAscii85(data, maxOutputLength = Number.POSITIVE_INFINIT
     }
     return Buffer.from(bytes);
 }
-export function decodePdfRunLength(data, maxOutputLength = Number.POSITIVE_INFINITY) {
+export function decodePdfRunLength(data, maxOutputLength = Number.POSITIVE_INFINITY, report) {
+    let ended=false;
     const output = [];
     for (let index = 0; index < data.length; index += 1) {
         const length = data[index] ?? 128;
         if (length === 128) {
+            ended=true;
             break;
         }
         if (length <= 127) {
@@ -94,6 +103,7 @@ export function decodePdfRunLength(data, maxOutputLength = Number.POSITIVE_INFIN
         }
         index += 1;
     }
+    if (!ended) report?.('missing-eod',data.length);
     return Buffer.from(output);
 }
 

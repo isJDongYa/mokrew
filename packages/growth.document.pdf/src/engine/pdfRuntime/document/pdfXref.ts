@@ -5,7 +5,7 @@ import { findLatestXrefMarker, parseClassicXrefSection, pdfOffsetFromValue } fro
 import { buildPdfXrefRevisions, mergePdfXrefEntries } from '@mokrew/document/pdf/document/xref/revisions';
 import { PdfSyntaxError } from '@mokrew/document/pdf/syntax/pdfSyntaxError';
 import { skipPdfTrivia } from '@mokrew/document/pdf/syntax/objectParser/pdfStreamBoundaries';
-import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfIndirectObjectParser';
 import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfXrefOptions } from './xref/parser.js';

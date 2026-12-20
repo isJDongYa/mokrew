@@ -5,12 +5,13 @@ import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { appendPdfPageContent, samePdfRef } from './pdfSessionMutationValues.js';
 import { pdfDict, pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
-import { decodePdfImportedPng } from './pdfPngImport.js';
-import { deflateSync,inflateSync } from 'node:zlib';
+import { compressPdfImageSamples, decodePdfImportedPng } from './pdfPngImport.js';
+import { inflateSync } from 'node:zlib';
 import { createPdfImageEncodingContext } from '../content/pdfStreamContexts.js';
 import { pdfImageAlphaMask,pdfImageSamplesAreColorKeyed } from '../image/pdfImageAlpha.js';
 import { pdfImageDimensions,readPdfImageRawSamples } from '../image/pdfImageSamples.js';
-import { pdfColorComponentCount,resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
+import { resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
+import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
 import { pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
 
 const MAX_PDF_REPLACEMENT_IMAGE_BYTES = 50 * 1024 * 1024;
@@ -215,7 +216,7 @@ function retainedMask(source,model,image){
     if(!opacity)throw new Error('无法合成原图和新图的透明度。');
     const combined=alpha??Buffer.alloc(pixels,255);
     for(let i=0;i<pixels;i++)combined[i]=Math.round(combined[i]*opacity(i%image.width,Math.floor(i/image.width)));
-    return {alpha:deflateSync(combined)};
+    return {alpha:compressPdfImageSamples(combined)};
 }
 
 export function addPdfImageObjects(image, nextRef, addObject, source?:unknown,model?:import('../document/pdfDocumentModel.js').PdfDocumentModel) {

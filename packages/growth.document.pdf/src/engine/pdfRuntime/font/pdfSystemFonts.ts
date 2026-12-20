@@ -290,6 +290,14 @@ function loadSystemOutlineFont(fontPath, filesystem, fontName) {
     cache.set(key, font);
     return font;
 }
+/** Only bundled programs can serve as a fallback in authored field appearances. */
+export function packagedPdfStandardFace(fontName:string, filesystem:unknown) {
+    const candidate=listPdfSystemFontCandidates(fontName,{},true).find(item=>item.packaged);
+    if (!candidate) return null;
+    const face=loadSystemOutlineFont(candidate.path,filesystem,fontName);
+    return face?.cffFont ? {path:candidate.path,sha256:face.sha256,cffFont:face.cffFont} : null;
+}
+
 export function resolvePdfSystemFont(fontName, environmentBonds, accepts = (_font) => true, substitute = undefined) {
     const environment = environmentBonds?.requireById('mokrew.trait.environment.process')?.environment([
         'ECHO_PDF_SYSTEM_FONT_PATHS',

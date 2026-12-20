@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {copyFileSync,readFileSync,existsSync} from 'node:fs';
+import {copyFileSync,readFileSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -201,6 +201,12 @@ export async function checkPdfLocalSearchDesktop(ctx) {
   for(const name of ['首页','上一页'])assert.equal(await evaluate(ui(top+action(name))+'.disabled'),true);
   await shot('pdf-U01-018-first');
   await valueOf(field,'3');await verify(3,'DIVIDER');
+  if(ctx.visualWidth===416){
+    // Keep the final page taller than the viewport so its top can be placed
+    // below the leading part of page five on a narrow pane.
+    await valueOf(top+'input[data-zoom]','125%');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="125%"'),'prepare a scrollable last sheet');
+  }
   await hit('jump to the final page',top+action('末页'));
   await verify(6,'CAL-10');
   const boundary=()=>evaluate(`(()=>{
@@ -230,8 +236,8 @@ export async function checkPdfLocalSearchDesktop(ctx) {
   await valueOf('select[aria-label=按页标签跳转]','3');
   await evaluate('document.querySelector("select[aria-label=按页标签跳转]").closest("form").requestSubmit()');
   await verify(3,'DIVIDER');
-  const width=()=>evaluate(ui('.pdf-document')+'.clientWidth');
-  const initial=await width();
+  const extent=()=>evaluate(ui('.pdf-document')+(ctx.visualWidth===416?'.clientHeight':'.clientWidth'));
+  const initial=await extent();
   await search(ctx,'page',3);
   await hit('direct to the Appendix',row(3));
   assert.match(await checkHit(ctx,3,6,'CAL-10',3,'page'),/independent page/u);
@@ -241,12 +247,13 @@ export async function checkPdfLocalSearchDesktop(ctx) {
   await shot('pdf-L019-divider');
   await paperMouse(ctx,364,102,1,612,792,3);
   assert.equal(await evaluate('document.querySelectorAll(".pdf-result-row").length'),3);
-  assert.ok(await width()<initial);
+  assert.ok(await extent()<initial);
   await hit('edit while retaining results','button.document-mode[aria-label="编辑"]');
   await hit('show content actions',tab('编辑'));
   await until(()=>evaluate('Boolean('+ui(row(2)+'[aria-current]')+')'),'retain result on mode switch');
   await pointClick(ctx,queryField);
   assert.ok(await evaluate('document.activeElement==='+ui(queryField)));
+  await evaluate(ui(row(3))+'.scrollIntoView({block:"nearest"})');
   await pointClick(ctx,row(3));
   await checkHit(ctx,3,6,'CAL-10',3,'page');
   await hit('carry the query to replace',panel+action('预览文字替换'));
@@ -260,8 +267,9 @@ export async function checkPdfLocalSearchDesktop(ctx) {
   await until(()=>evaluate('document.querySelectorAll(".pdf-find-replace-match").length===3 && !document.querySelector(".pdf-find-replace-match input:checked")'),'drop stale confirmation');
   await hit('dismiss replacement review',dialog+action('关闭'));
   assert.equal(await cursor(ctx),0);
+  const occupied=await extent();
   await hit('dismiss side pane',panel+action('关闭查找结果'));
-  await until(async()=>await width()>=initial-1,'restore available paper width');
+  await until(async()=>ctx.visualWidth===416 ? await extent()>occupied : await extent()>=initial-1,'restore available paper area');
   assert.deepEqual(readFileSync(join(project,E)),before);
   await shot('pdf-L018-pane-closed');
 }
@@ -285,7 +293,7 @@ export async function checkPdfLocalGridDesktop(ctx) {
   await openOffice(E,page(1));
   await hit('edit the six-page file',action('编辑')+'.document-mode');
   await hit('open the page tab',tab('页面'));
-  await hit('enter the page grid',action('多列组织页面'));
+  await hit('enter the page grid',ribbon('多列组织页面'));
   await until(()=>evaluate('document.querySelectorAll("[data-pdf-grid] .office-pdf-thumbnail canvas").length===6'),'six thumbnails in the page grid');
   const input=grid+'input[aria-label="选择物理页码"]';
   const read=()=>evaluate(`[...document.querySelectorAll("[data-pdf-grid] [data-office-pdf-page][aria-pressed=true]")].map(row=>+row.dataset.officePdfPage)`);
@@ -685,6 +693,7 @@ export async function checkPdfLocalPictureDesktop(ctx){
   await selected(230,60);
   assert.deepEqual(await white(),textBeforeCrop);
   assert.equal(await cursor(ctx),0);
+  await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   await pointClick(ctx,quick+' '+action('退出'));
   await until(()=>evaluate('!'+ui(quick)+' && !'+ui(width)),'exit image tools');
   await pick();
@@ -697,6 +706,11 @@ export async function checkPdfLocalPictureDesktop(ctx){
   await selected(230,60);
   const lock=size+action('锁定比例');
   assert.equal(await evaluate(ui(lock)+'.getAttribute("aria-pressed")'),'true');
+  const dimensions=async()=>{
+    const more=bar+action('更多当前工具');
+    if(ctx.visualWidth===416 && await evaluate(ui(more)+'?.getAttribute("aria-expanded")==="false"'))await pointClick(ctx,more);
+  };
+  await dimensions();
   await enterNumber(ctx,width,115);await selected(115,30);
   await shot('pdf-L063-locked');
   await pointClick(ctx,size+action('应用尺寸')+':enabled');
@@ -704,6 +718,7 @@ export async function checkPdfLocalPictureDesktop(ctx){
   const revision=(await preview(ctx)).astRevision.revision;
   await until(()=>evaluate(ui(stage(1)+' .pdf-surface')+'?.dataset.pdfRevision==="'+revision+'"'),'refresh the selected image after applying its width');
   await selected(115,30);
+  await dimensions();
   await pointClick(ctx,lock);
   assert.equal(await evaluate(ui(lock)+'.getAttribute("aria-pressed")'),'false');
   await enterNumber(ctx,height,48);await selected(115,48);
@@ -1030,12 +1045,9 @@ export async function checkPdfLocalMarkedDesktop(ctx){
   console.log('PDF-L134',file,raw.length,'bytes, one revision, 4 absent, RIGHT SURVIVES');
   await shot('pdf-L134-reopened');
 }
-export async function checkPdfLocalCloseDesktop(ctx){
-  const {hit,call,ui,until,evaluate,project,shot,openOffice,savedChecklistSamples,valueOf}=ctx;
-  await editReady(ctx,A,1);
-  const original=readFileSync(join(project,A));
-  const text=async()=> (await read(ctx)).map(t=>t.text).join('');
-  const change=async()=>{
+async function changeLocalWord(ctx,initial=0){
+    const {evaluate,ui,call,until}=ctx;
+    const text=async()=> (await read(ctx)).map(t=>t.text).join('');
     await openText(ctx,'BOLD ',1);
     const body=await evaluate(ui(input)+'.value');
     const offset=body.indexOf('BOLD');
@@ -1048,11 +1060,17 @@ export async function checkPdfLocalCloseDesktop(ctx){
     assert.equal(await evaluate(ui(input)+'.value'),body.replace('BOLD','RED'));
     await pointClick(ctx,bar+action('应用改字')+':enabled');
     await until(async()=> (await text()).includes('Plain RED Italic'),'apply the new word');
-    await historyStep(ctx,'撤销',0);
+    await historyStep(ctx,'撤销',initial);
     assert.ok((await text()).includes('Plain BOLD Italic'));
-    await historyStep(ctx,'重做',1);
+    await historyStep(ctx,'重做',initial+1);
     assert.ok((await text()).includes('Plain RED Italic'));
-  };
+}
+export async function checkPdfLocalCloseDesktop(ctx){
+  const {hit,ui,until,evaluate,project,shot,openOffice,savedChecklistSamples,valueOf}=ctx;
+  await editReady(ctx,A,1);
+  const original=readFileSync(join(project,A));
+  const text=async()=> (await read(ctx)).map(t=>t.text).join('');
+  const change=()=>changeLocalWord(ctx);
   const prompt=async()=>{
     await hit('close the modified page',tabClose);
     await until(()=>evaluate(ui(closeDialog.trim())+'?.textContent.includes('+JSON.stringify(A)+')'),'identify the edited file');
@@ -1172,6 +1190,28 @@ export async function checkPdfLocalBoundaryDesktop(ctx) {
   assert.deepEqual(await formatted(),expected);
   assert.equal(full(expected).split(' ').length,3);
 }
+export {gesture,glyph,key,openText,historyStep,theme,waitPage};
+export async function compactPdfEditor(ctx){
+  const {resize,toggleMax,until,evaluate,ui}=ctx;
+  const pane='[data-window="editor"] .document-pane';
+  if(await evaluate('Math.abs('+ui(pane)+'?.getBoundingClientRect().width-416)<2'))return pane;
+  await resize(1280,900);
+  await toggleMax(false);
+  await until(()=>evaluate('document.querySelector(".dock > .handle.right")!=null'),'restore side docks');
+  const [from,to]=await until(()=>evaluate(`(()=>{
+    const editor=${ui('[data-window="editor"]')}.getBoundingClientRect(),pane=${ui(pane)}.getBoundingClientRect();
+    const divider=[...document.querySelectorAll('.dock > .handle.right')].find(node=>{
+      const b=node.getBoundingClientRect();
+      return Math.abs(b.right-editor.left)<12 && b.top<editor.bottom && b.bottom>editor.top;
+    });
+    if(!divider)return;
+    const rect=divider.getBoundingClientRect(),p={x:rect.x+rect.width/2,y:(rect.top+rect.bottom)/2};
+    if(document.elementFromPoint(p.x,p.y)===divider)return [p,{x:p.x+pane.width-416,y:p.y}];
+  })()`),'resize real editor to 416px');
+  await gesture(ctx,from,to,true);
+  await until(()=>evaluate('Math.abs('+ui(pane)+'.getBoundingClientRect().width-416)<=25'),'compact PDF editor');
+  return pane;
+}
 export async function checkPdfLocalContextDesktop(ctx){
   const {hit,until,ui,evaluate,shot,project,call,toggleMax,resize}=ctx;
   const source=readFileSync(join(project,A));
@@ -1207,22 +1247,8 @@ export async function checkPdfLocalContextDesktop(ctx){
   assert.equal(await cursor(ctx),0);
   await shot('pdf-L003-image');
   await pointClick(ctx,'.pdf-image-quick '+action('退出'));
-  await resize(1280,900);
-  await toggleMax(false);
-  await until(()=>evaluate('document.querySelector(".dock > .handle.right")!=null'),'restore side docks');
-  const pane='[data-window="editor"] .document-pane';
-  const [from,to]=await until(()=>evaluate(`(()=>{
-    const editor=${ui('[data-window="editor"]')}.getBoundingClientRect(),pane=${ui(pane)}.getBoundingClientRect();
-    const divider=[...document.querySelectorAll('.dock > .handle.right')].find(node=>{
-      const b=node.getBoundingClientRect();
-      return Math.abs(b.right-editor.left)<12 && b.top<editor.bottom && b.bottom>editor.top;
-    });
-    if(!divider)return;
-    const rect=divider.getBoundingClientRect(),p={x:rect.x+rect.width/2,y:(rect.top+rect.bottom)/2};
-    if(document.elementFromPoint(p.x,p.y)===divider)return [p,{x:p.x+pane.width-416,y:p.y}];
-  })()`),'resize real editor to 416px');
-  await gesture(ctx,from,to,true);
-  await until(()=>evaluate('Math.abs('+ui(pane)+'.getBoundingClientRect().width-416)<=25'),'compact PDF editor');
+  const pane=await compactPdfEditor(ctx);
+  await evaluate(`[...document.querySelectorAll('${selector}')].find(node=>node.textContent==='BOLD ')?.scrollIntoView({block:'center',inline:'center'})`);
   const more=bar+action('更多当前工具');
   const controls=async(...items)=>{
     for(const selector of [bar+'.pdf-context-title',more,...items]){
@@ -1703,10 +1729,16 @@ export async function checkPdfLocalReadingDesktop(ctx){
   await resize(1282,750);
   await until(async()=>await percent()!==scale,'fit to the new window');
   await resize(1536,958);await zoom(scale);
-  await pointClick(ctx,action('减小 PDF 显示比例'));await zoom(scale-10);
+  const compact=ctx.visualWidth===416;
   const slider='.pdf-status-zoom-slider';
-  const box=await evaluate(ui(slider)+'.getBoundingClientRect().toJSON()');
-  await gesture(ctx,{x:box.left+box.width*.21,y:box.top+box.height/2},{x:box.left+box.width*.41,y:box.top+box.height/2},true);
+  assert.equal(await evaluate(ui(slider)+'.getBoundingClientRect().width>0'),!compact);
+  await pointClick(ctx,compact?button('缩小'):action('减小 PDF 显示比例'));await zoom(Math.max(25,scale-10));
+  if(compact){
+    await valueOf(meter,'179%');await zoom(179);
+  }else{
+    const box=await evaluate(ui(slider)+'.getBoundingClientRect().toJSON()');
+    await gesture(ctx,{x:box.left+box.width*.21,y:box.top+box.height/2},{x:box.left+box.width*.41,y:box.top+box.height/2},true);
+  }
   const dragged=await percent();
   assert.ok(dragged>140 && dragged<220);
   await zoom(dragged);
@@ -1724,7 +1756,7 @@ export async function checkPdfLocalReadingDesktop(ctx){
   const hitAfter=await glyph(ctx,'Divider',2,divider);
   await shot('pdf-reading-keyboard-anchor');
   console.log('PDF-U01-011/020',JSON.stringify({dragged,initialWidth,afterWidth,hitAfter,invalidPages:[7,0,1.5],retainedPage:3}));
-  await pointClick(ctx,action('增大 PDF 显示比例'));await zoom(147.5);
+  await pointClick(ctx,compact?button('放大'):action('增大 PDF 显示比例'));await zoom(147.5);
   await pointClick(ctx,'.pdf-zoom-status');await zoom(100);
   await valueOf(meter,'135%');await zoom(135);
   await pressed('适应整页',false);
@@ -1832,7 +1864,10 @@ export async function checkPdfLocalToolsDesktop(ctx){
     await tools(t);
   }
   await hit('switch to editable content',tab('编辑'));
+  await until(()=>evaluate('!!'+ui('.pdf-document[data-pdf-tool="content"]:not([data-pdf-pan])')),'active content mode');
   await paperMouse(ctx,224,154);
+  await until(()=>evaluate('!!'+ui('.pdf-image-quick')),'image placement controls');
+  await shot('pdf-L002-after-mode-switch');
   await hit('picture tools',tab('图片格式'));
   await tools('image');
   await closeCurrent(ctx,A);
@@ -2011,7 +2046,7 @@ with pikepdf.open(sys.argv[1]) as doc:
   await key(ctx,'Escape',27);
 }
 const menuItem=name=>'[role=menuitem][aria-label="'+name+'"]';
-export { expose as exposePdfRibbonCommand };
+export { expose as exposePdfRibbonCommand, search as searchPdfText, selectWidget, saveSettings };
 async function expose(ctx,name){
   const {evaluate,ui,until}=ctx;
   const selector=action(name);
@@ -2374,9 +2409,11 @@ export async function checkPdfLocalSuggestDesktop(ctx){
   const {hit,ui,evaluate,until,shot,project}=ctx;
   await openReview(ctx);
   const actual=readFileSync(join(project,C)),original=await joinedPageText(ctx),old=await annotations(ctx);
+  await hit('restore selectable text scale','.pdf-zoom-status');
+  await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="100%"'),'unscaled suggestion glyphs');
   assert.ok(original.includes('gate'));
   await dragLine(ctx,1,'gate');
-  console.log('PDF-L081 chosen',await evaluate('window.getSelection().toString()'));
+  assert.equal(await evaluate('window.getSelection().toString()'),'gate');
   await hit('mark word as a replacement',ribbon('替换符')+':enabled');
   await annotationText(ctx,'dock');
   await readyStep(ctx,1);
@@ -2474,10 +2511,18 @@ export async function checkPdfLocalCalloutDesktop(ctx){
   const {ui,evaluate,hit,until,shot,project}=ctx;
   await openReview(ctx);
   const actual=readFileSync(join(project,C)),initial=await annotations(ctx),original=await joinedPageText(ctx);
+  if(ctx.visualWidth===416)await hit('hide the list to expose the callout area',ribbon('批注列表'));
   await hit('start callout',ribbon('指示批注'));
   const drawing=async mode=>until(()=>evaluate('!!document.querySelector("[data-pdf-drawing=annotation-'+mode+']")'),'placement of '+mode);
-  await drawing('point');await paperMouse(ctx,400,395,1,612,792);
-  await drawing('area');await paperDrag(ctx,200,330,330,288,612,792);
+  await drawing('point');
+  await evaluate(ui(stage(1)+' .pdf-surface')+'.scrollIntoView({block:"center",inline:"center"})');
+  await until(()=>evaluate('(()=>{const p='+ui(stage(1)+' .pdf-surface')+',r=p?.getBoundingClientRect(); return r&&p.contains(document.elementFromPoint(r.x+r.width*400/612,r.y+r.height*(1-395/792)))})()'),'reachable callout point');
+  await paperMouse(ctx,400,395,1,612,792);
+  await drawing('area');
+  await until(()=>evaluate('(()=>{const p='+ui(stage(1)+' .pdf-surface')+',r=p?.getBoundingClientRect();return r&&p.contains(document.elementFromPoint(r.x+r.width*200/612,r.y+r.height*(1-330/792)))})()'),'reachable callout box');
+  await shot('pdf-callout-area-start');
+  await paperDrag(ctx,200,330,330,288,612,792);
+  await shot('pdf-callout-area-end');
   await annotationText(ctx,'Handoff here','.form-popover textarea');await readyStep(ctx,1);
   const verify=async()=>{
     const items=await annotations(ctx),item=items.find(i=>i.intent==='FreeTextCallout');
@@ -2497,10 +2542,21 @@ export async function checkPdfLocalCalloutDesktop(ctx){
     return {box:item.calloutBox,line:item.callout};
   };
   const before=await verify();await shot('pdf-L083-callout');
+  if(!await evaluate('!!'+ui(cardFor('Handoff here'))))await hit('review the new callout',ribbon('批注列表'));
   await hit('select callout text',cardFor('Handoff here'));
+  if(ctx.visualWidth===416)await hit('expose the callout box for dragging',ribbon('批注列表'));
   const frame='.pdf-annotation-transform[data-pdf-free-text] polygon';
-  const b=await until(()=>evaluate(ui(frame)+'?.getBoundingClientRect().toJSON()'),'move callout box');
-  const start={x:b.left+b.width*.3,y:b.top+1};
+  if(ctx.visualWidth===416) {
+    await hit('separate callout edges from resize handles','.pdf-zoom-status');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="100%"'),'actual size callout');
+  }
+  await evaluate(ui(frame)+'.scrollIntoView({block:"center",inline:"center"})');
+  const start=await until(()=>evaluate(`(()=>{
+    const frame=${ui(frame)}, b=frame?.getBoundingClientRect();
+    if(!b?.width)return;
+    const x=b.left+b.width*.3,y=b.top+1;
+    return document.elementFromPoint(x,y)?.matches(".pdf-annotation-transform-hit")&&{x,y};
+  })()`),'move the box edge without resizing');
   console.log('PDF-L083 drag',await evaluate('document.elementFromPoint('+start.x+','+start.y+')?.outerHTML.slice(0,155)'));
   await gesture(ctx,start,{x:start.x-28,y:start.y+39},true);
   await readyStep(ctx,2);
@@ -2508,11 +2564,37 @@ export async function checkPdfLocalCalloutDesktop(ctx){
   assert.deepEqual(after.line.slice(0,2),before.line.slice(0,2));
   assert.ok(after.box[0]<before.box[0]-10 && after.box[1]<before.box[1]-10);
   await shot('pdf-L083-moved');
+  const dragHandle=async(selector,dx,dy,n)=>{
+    const grip='.pdf-annotation-transform[data-pdf-free-text] '+selector;
+    await until(()=>evaluate('!!'+ui(grip)),'show '+selector);
+    await evaluate(ui(grip)+'.scrollIntoView({block:"center",inline:"center"})');
+    const from=await until(()=>evaluate(`(()=>{
+      const g=${ui(grip)},r=g?.getBoundingClientRect();if(!r?.width)return;
+      const x=r.left+r.width/2,y=r.top+r.height/2;
+      return g.contains(document.elementFromPoint(x,y))&&{x,y};
+    })()`),'reach '+selector);
+    await gesture(ctx,from,{x:from.x+dx,y:from.y+dy},true);
+    await readyStep(ctx,n);
+    return verify();
+  };
+  const angled=await dragHandle(action('移动引线折点'),19,-31,3);
+  assert.deepEqual(angled.box,after.box);
+  assert.deepEqual(angled.line.slice(0,2),after.line.slice(0,2));
+  assert.ok(angled.line[2]>after.line[2]+4 && angled.line[3]>after.line[3]+8);
+  await shot('pdf-callout-elbow');
+  const resized=await dragHandle('[data-pdf-image-corner="0,0"]',-30,24,4);
+  assert.deepEqual(resized.line.slice(0,4),angled.line.slice(0,4));
+  assert.ok(resized.box[0]<angled.box[0]-5 && resized.box[1]<angled.box[1]-5);
+  await shot('pdf-callout-separate-resize');
+  await historyStep(ctx,'撤销',3);assert.deepEqual(await verify(),angled);
+  await historyStep(ctx,'撤销',2);assert.deepEqual(await verify(),after);
   await historyStep(ctx,'撤销',1);assert.deepEqual(await verify(),before);
   await historyStep(ctx,'撤销',0);assert.deepEqual(await annotations(ctx),initial);
   await historyStep(ctx,'重做',1);await historyStep(ctx,'重做',2);assert.deepEqual(await verify(),after);
   assert.deepEqual(readFileSync(join(project,C)),actual);
-  await saveCopy(ctx,C,'pdf-L083-callout');assert.deepEqual(await verify(),after);
+  await historyStep(ctx,'重做',3);assert.deepEqual(await verify(),angled);
+  await historyStep(ctx,'重做',4);assert.deepEqual(await verify(),resized);
+  await saveCopy(ctx,C,'pdf-L083-callout');assert.deepEqual(await verify(),resized);
   await shot('pdf-L083-reopened');
   console.log(execFileSync(process.env.MOKREW_PDF_PYTHON,['-c',`
 import pikepdf as pdf,sys
@@ -2701,6 +2783,15 @@ async function testSizes(ctx,file) {
     assert.equal(await evaluate(ui(sizePopup+'input')+'.value'),'23');
     await shot('pdf-L048-size-limit');
     await enter('17 pt');await readyStep(ctx,1);await expected(17);
+    await change('2',2,2);
+    await hit('down to the size limit',ribbon('减小字号 1 pt')+':enabled');await readyStep(ctx,3);await expected(1);
+    assert.ok(await evaluate('!!'+ui(ribbon('减小字号 1 pt')+':disabled')));
+    assert.equal((await textItems(ctx)).find(i=>i.text==='BOLD').fontSize,1);
+    await shot('pdf-size-1pt-lower-limit');
+    await historyStep(ctx,'撤销',2);await expected(2);
+    await historyStep(ctx,'重做',3);await expected(1);
+    await historyStep(ctx,'撤销',2);await expected(2);
+    await historyStep(ctx,'撤销',1);await expected(17);
     await hit('plus one',ribbon('增大字号 1 pt'));await readyStep(ctx,2);await expected(18);
     await hit('minus one',ribbon('减小字号 1 pt'));await readyStep(ctx,3);await expected(17);
     await historyStep(ctx,'撤销',2);await expected(18);
@@ -2770,6 +2861,9 @@ export async function checkPdfLocalDecorationDesktop(ctx){
     assert.ok(current && !current.editorAppearance.risePoints && !current.editorAppearance.underline && !current.editorAppearance.strike);
   };
   await baseline();
+  await paperMouse(ctx,360,130);
+  await dragLine(ctx,1,'RE');
+  assert.equal(await cursor(ctx),7);
   await hit('explain body fill limit',ribbon('正文文字底色')+':enabled');
   await until(()=>evaluate('document.querySelector("#notice").textContent.includes("可靠保留底色")'),'inform of non-persistent fill');
   await shot('pdf-L050-unsupported-fill');
@@ -2816,6 +2910,7 @@ export async function checkPdfLocalBrushDesktop(ctx){
   };
   await dragLine(ctx,1,'Plain',0,1);await readyStep(ctx,1);
   await active();await painted(1);
+  assert.equal(await evaluate('Boolean('+ui('.pdf-text-block-transform')+'?.offsetWidth)'),false);
   await dragLine(ctx,1,'lain',0,1);await readyStep(ctx,2);
   await active();await painted(2);
   await shot('pdf-L051-two-brush-strokes');await key(ctx,'Escape',27);
@@ -3321,8 +3416,11 @@ export async function checkPdfLocalRectangleDesktop(ctx){
   await paperMouse(ctx,167,245,1,612,792);
   await hit('select native border',ribbon('设置对象边框')+':enabled');
   await valueOf(prop('边框宽度（pt）'),'5');await valueOf(prop('边框色'),'#167f45');
+  await valueOf(prop('线端','select'),'round');await valueOf(prop('线型','select'),'dashed');
   await submitProperty(ctx);await readyStep(ctx,2);
   const drawn=await shapes();
+  const border=drawn.at(-1).stroke;
+  assert.deepEqual([border.width,border.cap,border.dash],[5,'round',[6,3]]);
   await hit('switch to review',tab('批注'));
   await placeReview(ctx,'矩形标注');
   await paperDrag(ctx,298,286,395,224,612,792);await readyStep(ctx,3);
@@ -3356,6 +3454,7 @@ export async function checkPdfLocalRectangleDesktop(ctx){
   assert.deepEqual(readFileSync(join(project,C)),source);
   await saveCopy(ctx,C,'pdf-L073-vectors');assert.deepEqual(await annotations(ctx),comments);
   assert.equal((await shapes()).length,final.length);
+  assert.deepEqual((await shapes()).find(row=>row.stroke?.width===5)?.stroke,border);
 }
 async function dismissPageForm(ctx){
   await key(ctx,'Escape',27);
@@ -4182,6 +4281,59 @@ export async function checkPdfLocalPlaybackDesktop(ctx) {
   }
   assert.deepEqual(readFileSync(join(project,B)),source);assert.equal(await cursor(ctx),0);
 }
+export async function checkPdfRibbonCaptionsDesktop(ctx) {
+  const {evaluate,ui,until,shot,project}=ctx;
+  const original=readFileSync(join(project,A));
+  await editReady(ctx,A,1);
+  const before=await cursor(ctx);
+  const opening=await evaluate('document.documentElement.dataset.theme');
+  const inspect=async label=>{
+    await pointClick(ctx,tab(label));
+    await until(()=>evaluate('!!'+ui(tab(label)+'[aria-selected=true]')),'activate '+label);
+    const row=await evaluate(`(async()=>{
+      await document.fonts.ready;
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      const body=document.querySelector('.document-ribbon .office-ribbon-body:not([hidden])');
+      const groups=[...body.querySelectorAll('.office-tool-group')];
+      const controls=groups.flatMap(g=>[...g.querySelectorAll('button[data-office-command]')]);
+      const rect=body.getBoundingClientRect();
+      return {
+        theme:document.documentElement.dataset.theme,width:rect.width,height:rect.height,
+        names:groups.map(g=>g.getAttribute('role')==='group'&&g.getAttribute('aria-label')),
+        captions:[...body.querySelectorAll('.office-group-caption')].map(n=>n.textContent),
+        commands:controls.length, unnamed:controls.filter(b=>!b.getAttribute('aria-label')).length,
+        insets:groups.filter(g=>!g.inert).map(g=>{
+          const box=g.querySelector('.office-group-controls').getBoundingClientRect();
+          return [box.top-rect.top,rect.bottom-box.bottom];
+        }),
+      };
+    })()`);
+    if(label==='开始'){
+      const {nodes}=await ctx.call('Accessibility.getFullAXTree');
+      const exposed=new Set(nodes.filter(n=>!n.ignored && n.role?.value==='group').map(n=>n.name?.value));
+      row.accessibleGroups=row.names.filter(name=>exposed.has(name));
+      assert.deepEqual(row.accessibleGroups,row.names);
+    }
+    console.log('PDF-UL01-009',label,JSON.stringify(row));
+    if(['开始','编辑','图片格式'].includes(label))await shot('pdf-ribbon-'+row.theme+'-'+label);
+    assert.ok(row.names.length && row.names.every(Boolean),label+' keeps accessible group names');
+    assert.deepEqual(row.captions,[],label+' omits redundant group captions');
+    assert.ok(row.commands>0 && !row.unnamed,label+' keeps named commands');
+    assert.ok(row.insets.length && row.insets.every(([top,bottom])=>top>=0 && bottom>=0 && Math.abs(top-bottom)<=2),
+      label+' leaves no empty caption row');
+  };
+  for(const mode of [opening,opening==='dark'?'light':'dark']){
+    if(mode!==opening)await theme(ctx,mode==='light');
+    for(const label of ['开始','页面','批注','工具','填写并签名','保护','转换','编辑'])await inspect(label);
+    await paperMouse(ctx,224,154);
+    await inspect('图片格式');
+    assert.equal(await evaluate(ui(bar+'.pdf-image-dimensions input[aria-label="图片宽度（pt）"]')+'.valueAsNumber'),230);
+  }
+  await theme(ctx,opening==='light');
+  assert.equal(await cursor(ctx),before);
+  assert.deepEqual(readFileSync(join(project,A)),original);
+}
+
 export const pdfLocalTabsFixtures=[A,E];
 export async function checkPdfLocalTabsDesktop(ctx) {
   const {hit,evaluate,ui,call,until,project,openOffice,shot,toggleMax}=ctx;
@@ -4648,7 +4800,9 @@ export async function checkPdfOfficeBatchDesktop(ctx) {
 }
 
 export const pdfRegionTextFixtures=[mixedScan,scanOnly];
-export async function checkPdfRegionTextDesktop(ctx) {
+export const checkPdfRegionTextDesktop=ctx=>regionReading(ctx,true);
+export const checkPdfRestrictedRegionDesktop=ctx=>regionReading(ctx,false);
+async function regionReading(ctx,checkClipboard) {
   const {evaluate,hit,ui,shot,project,until,host}=ctx;
   const pop='.pdf-region-text[open] ';
   const select=async (file,rect,dimensions)=>{
@@ -4659,6 +4813,8 @@ export async function checkPdfRegionTextDesktop(ctx) {
     await hit('open local tools',tab('工具'));
     await pointClick(ctx,await expose(ctx,'区域取字'));
     await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfDrawing==="ocr-area"'),'arm the region picker');
+    const focus=()=>evaluate('({tag:document.activeElement.tagName,label:document.activeElement.getAttribute("aria-label"),cls:document.activeElement.className})');
+    const trigger=await focus();
     await paperDrag(ctx,...rect,...dimensions);
     const ready=await until(()=>evaluate(ui(pop+'textarea:enabled')+'?.value || '+ui(pop+'[role=status]')+'?.innerText?.replace("正在读取选区…","")'),
       'read native characters and recognize only the selected scan',45000);
@@ -4667,6 +4823,12 @@ export async function checkPdfRegionTextDesktop(ctx) {
     return {text:ready,async close(){
       await key(ctx,'Escape',27);
       await until(()=>evaluate('!'+ui(pop.trim())+' && !'+ui('.pdf-ocr-region')),'remove selection preview');
+      if(!checkClipboard){
+        const after=await focus();
+        console.log('Region focus',trigger,after);
+        assert.equal(after.tag,'BUTTON');
+        assert.equal(after.label,trigger.label);
+      }
       assert.deepEqual(await state(),before);
       assert.deepEqual(await read(ctx),tree);
       assert.deepEqual(readFileSync(join(project,file)),original);
@@ -4676,20 +4838,22 @@ export async function checkPdfRegionTextDesktop(ctx) {
   const mixed=await select(mixedScan,[16,257,423,190],[430,280]);
   assert.equal(mixed.text,'NATIVE ALPHA SCANNED BRAVO');
   await shot('pdf-extract-mixed');
-  const corrected='NATIVE ALPHA CORRECTED BRAVO';
-  const pasteboard=spawn(process.env.MOKREW_PDF_MACOS_IME_HELPER,['--test-clipboard',corrected],{stdio:['pipe','pipe','inherit']});
-  const done=once(pasteboard,'close'),lines=createInterface({input:pasteboard.stdout})[Symbol.asyncIterator]();
-  try {
-    assert.equal((await lines.next()).value,'ready clipboard');
-    await evaluate(ui(pop+'textarea')+'.value='+JSON.stringify(corrected)+';'+ui(pop+'textarea')+'.dispatchEvent(new Event("input",{bubbles:true}))');
-    await hit('copy corrected region',pop+action('复制文字'));
-    await until(()=>evaluate(ui(pop+'[role=status]')+'?.innerText.includes("已复制")'),'copy on actual desktop');
-    pasteboard.stdin.write(corrected+'\n');
-    assert.equal((await lines.next()).value,'matched clipboard');
-    await shot('pdf-extract-corrected');
-  } finally {
-    pasteboard.stdin.end('stop\n');
-    assert.equal((await done)[0],0);
+  if(checkClipboard){
+    const corrected='NATIVE ALPHA CORRECTED BRAVO';
+    const pasteboard=spawn(process.env.MOKREW_PDF_MACOS_IME_HELPER,['--test-clipboard',corrected],{stdio:['pipe','pipe','inherit']});
+    const done=once(pasteboard,'close'),lines=createInterface({input:pasteboard.stdout})[Symbol.asyncIterator]();
+    try {
+      assert.equal((await lines.next()).value,'ready clipboard');
+      await evaluate(ui(pop+'textarea')+'.value='+JSON.stringify(corrected)+';'+ui(pop+'textarea')+'.dispatchEvent(new Event("input",{bubbles:true}))');
+      await hit('copy corrected region',pop+action('复制文字'));
+      await until(()=>evaluate(ui(pop+'[role=status]')+'?.innerText.includes("已复制")'),'copy on actual desktop');
+      pasteboard.stdin.write(corrected+'\n');
+      assert.equal((await lines.next()).value,'matched clipboard');
+      await shot('pdf-extract-corrected');
+    } finally {
+      pasteboard.stdin.end('stop\n');
+      assert.equal((await done)[0],0);
+    }
   }
   await mixed.close();
   await closeCurrent(ctx,mixedScan);await ctx.openOffice(scanOnly,page(1));
@@ -4911,4 +5075,792 @@ async function checkOcrConfirmation(ctx,editable){
     assert.equal(copied,text);await shot(code+'-selected');
   }
   console.log(code,'verified',text,saved.length);
+}
+
+const ticket1='pdf-core-mokrew-k222-public-invoice-122543cc1bad.pdf';
+const ticket2='pdf-core-mokrew-k222-public-invoice2-beed7e9e2ebb.pdf';
+const lowAmount='pdf-core-mokrew-k170-vision-anchors-20261214-9bd3.pdf';
+export const publicSamples=[ticket1,ticket2];
+export const confidenceSamples=[lowAmount];
+export const checkPublicSamples=ctx=>checkRegionSources(ctx,false);
+export const checkConfidence=ctx=>checkRegionSources(ctx,true);
+async function checkRegionSources(ctx,amount){
+  const {activeDocument,evaluate,hit,host,openOffice,project,resize,savedChecklistSamples:out,shot,ui,until,valueOf}=ctx;
+  const {writeFileSync}=await import('node:fs');
+  const dialog='.pdf-region-text[open] ';
+  const note=dialog+'[data-low-confidence]';
+  const native=process.env.MOKREW_PDF_NATIVE_REGION_COPY==='1';
+  const seen=[];
+  await resize(1460,980);
+  await owner(ctx);
+  for(const [i,file] of (amount?confidenceSamples:publicSamples).entries()){
+    const n=amount?4:1;
+    const data=readFileSync(join(project,file));
+    await openOffice(file,page(1));
+    if(n>1)await valueOf('.document-reading-controls:not([hidden]) input[type=number]',String(n));
+    await hit('fit page',action('适应整页'));
+    if(await evaluate('!!'+ui('button.document-mode[aria-label="编辑"]')))await hit('edit','button.document-mode[aria-label="编辑"]');
+    await waitPage(ctx,n);
+    const id=await activeDocument();
+    const state=()=>host.runtime.dispatch('document.status',{id});
+    const before=await state();
+    if(!amount){
+      await search(ctx,'增值税',1);
+      assert.match(await evaluate(ui(row(1))+'.innerText'),/增值税/);
+      await shot('public-search-'+i);
+      await hit('dismiss results',panel+action('关闭查找结果'));
+    }
+    await hit('local tools',tab('工具'));
+    await pointClick(ctx,await expose(ctx,'区域取字'));
+    await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfDrawing==="ocr-area"'),'select part of the current PDF');
+    const coordinates=amount?[3,213,357,3,360,216,4]:[80,656,513,347,595.3,841.9,1];
+    await paperDrag(ctx,...coordinates);
+    const text=await until(()=>evaluate(ui(dialog+'textarea:enabled')+'?.value'),'recognize selected image',45000)
+      .catch(async e=>{throw new Error(e.message+' '+await evaluate(ui(dialog+'[role=status]')+'?.innerText'))});
+    const warning=await evaluate(ui(note)+'?.textContent');
+    const summary=await evaluate(ui(dialog+'[role=status]')+'.innerText');
+    const item={file,coordinates,text,summary,warning,native};
+    console.log(JSON.stringify(item));
+    assert.match(summary,/图像识别 [1-9]/);
+    seen.push(item);
+    writeFileSync(join(out,'selected-regions.json'),JSON.stringify(seen,null,2));
+    await shot('pdf-region-original-'+i);
+    if(amount)assert.match(warning??'',/低置信度/);
+    const copy=dialog+action('复制文字');
+    if(native){
+      const sample=text.split('\n').map(line=>line.trim()).find(line=>line.length>=4);
+      assert.ok(sample);
+      const keeper=spawn(process.env.MOKREW_PDF_MACOS_IME_HELPER,['--test-clipboard',sample],{stdio:['pipe','pipe','inherit']});
+      const done=once(keeper,'close'),lines=createInterface({input:keeper.stdout})[Symbol.asyncIterator]();
+      try{
+        assert.equal((await lines.next()).value,'ready clipboard');
+        await evaluate(ui(dialog+'textarea')+'.value='+JSON.stringify(sample)+';'+ui(dialog+'textarea')+'.dispatchEvent(new Event("input",{bubbles:true}))');
+        await hit('copy one public sample line to the macOS pasteboard',copy);
+        await until(()=>evaluate(ui(dialog+'[role=status]')+'?.innerText.includes("已复制")'),'copy region to macOS');
+        keeper.stdin.write(sample+'\n');
+        assert.equal((await lines.next()).value,'matched clipboard');
+        console.log('matched clipboard',sample);
+      }finally{
+        keeper.stdin.end('stop\n');
+        assert.equal((await done)[0],0);
+      }
+    }else{
+      await evaluate('Object.defineProperty(navigator.clipboard,"writeText",{configurable:true,value:async value=>{window.regionTextCopy=value}})');
+      try{
+        await hit('copy entire text to isolated text sink',copy);
+        await until(()=>evaluate('window.regionTextCopy==='+JSON.stringify(text)),'match complete PDF OCR text');
+      }finally{await evaluate('delete navigator.clipboard.writeText;delete window.regionTextCopy')}
+    }
+    assert.equal(await evaluate(ui(note)+'?.textContent'),warning);
+    await shot('pdf-region-copy-'+i);
+    await key(ctx,'Escape',27);
+    await until(()=>evaluate('!'+ui(dialog.trim())),'close region');
+    assert.deepEqual(await state(),before);
+    assert.deepEqual(readFileSync(join(project,file)),data);
+    await closeCurrent(ctx,file);
+    if(!amount&&!native&&i===0){
+      const other='independent-sample-copy.pdf';
+      copyFileSync(join(project,file),join(project,other));
+      await refreshFiles(ctx);
+      await openOffice(other,page(1));
+      const otherId=await activeDocument();
+      assert.notEqual(otherId,id);
+      const rows=await read(ctx);
+      assert.match(rows.map(r=>r.text).join(''),/增值税/);
+      const initial=await host.runtime.dispatch('document.status',{id:otherId});
+      await shot('pdf-duplicate-public-sample');
+      await closeCurrent(ctx,other);
+      assert.equal(initial.dirty,false);
+      for(const f of [file,other])assert.deepEqual(readFileSync(join(project,f)),data);
+    }
+  }
+}
+export const pdfRevisionFiles=[A,E];
+export async function checkRevisionCopy(ctx){
+  const {activeDocument,host,hit,until,evaluate,ui,shot,valueOf,project,savedChecklistSamples}=ctx;
+  const other=join(project,'other'),out='pdf-revision-copy.pdf',stale=join(project,'stale.pdf');
+  mkdirSync(other,{recursive:true});
+  copyFileSync(join(project,E),join(other,A));
+  const original=readFileSync(join(project,A)),second=readFileSync(join(other,A));
+  await editReady(ctx,A,1);
+  const source=await activeDocument(),status=id=>host.runtime.dispatch('document.status',{id});
+  const before=await status(source);
+  await changeLocalWord(ctx);
+  const edited=await status(source);
+  assert.ok(edited.dirty&&edited.revision!==before.revision);
+  await assert.rejects(host.runtime.dispatch('document.save',{id:source,path:stale,copy:'pdf-revision',revision:before.revision}),/修订/);
+  assert.equal(existsSync(stale),false);
+  await hit('file menu','.office-file-menu');
+  await hit('copy current revision','[role=menuitem][aria-label="新建副本"]');
+  const picker='.path-picker[open] ',notice=picker+'.path-picker-notice';
+  const label=await until(()=>evaluate(ui(notice)+'?.textContent'),'copy source and revision are visible');
+  assert.ok(label.includes(A)&&label.includes('当前修订 '+edited.revision+'（含未保存修改）'),label);
+  async function save(path,name) {
+    const field=picker+'.path-picker-toolbar input';
+    const listing=ui(picker+'.path-picker-list[aria-busy=false]');
+    // The first directory response sets the address. Type only after it has arrived.
+    await until(()=>evaluate('Boolean('+listing+'&&'+ui(field)+'?.title)'),'initial copy directory');
+    await valueOf(field,path);
+    await evaluate(ui(field)+'.form.requestSubmit()');
+    const value=JSON.stringify(path);
+    await until(()=>evaluate('Boolean('+listing+'&&'+ui(field)+'?.title==='+value+'&&'+ui(field)+'?.value==='+value+')'),'choose destination')
+      .catch(async error=>{
+        console.log('destination',path,await evaluate('['+ui(field)+'?.value,'+ui(field)+'?.title,'+ui(picker+'.path-picker-error')+'?.textContent]'));
+        throw error;
+      });
+    await valueOf(picker+'.path-picker-details input',name);
+    await hit('save PDF copy',picker+'.path-picker-accept:not(:disabled)');
+  }
+  await save(other,A);
+  await until(()=>evaluate(ui(picker+'.path-picker-error:not([hidden])')+'?.textContent.includes("另存目标已存在")'),'same name conflict');
+  await shot('pdf-revision-conflict');
+  assert.deepEqual(readFileSync(join(other,A)),second);
+  await save(project,out);
+  const title=name=>'.tab button.title[aria-label='+JSON.stringify(name)+']';
+  await until(()=>evaluate('Boolean('+ui('.tab[data-active=true] '+title(out).slice(5))+'&&'+ui(title(A))+'&&'+ui(page(1))+')'),'both original and copy have a tab');
+  const copy=await activeDocument();
+  assert.notEqual(copy,source);
+  assert.equal((await status(copy)).dirty,false);
+  assert.equal((await status(source)).dirty,true);
+  assert.equal((await status(source)).revision,edited.revision);
+  await ctx.toggleMax(false);
+  await shot('pdf-revision-tabs');
+  copyFileSync(join(project,out),join(savedChecklistSamples,out));
+  await refreshFiles(ctx);
+  await ctx.reopenSavedOffice(out,page(1));
+  assert.ok((await read(ctx)).map(t=>t.text).join('').includes('Plain RED Italic'));
+  assert.deepEqual(readFileSync(join(project,A)),original);
+  assert.deepEqual(readFileSync(join(other,A)),second);
+  console.log('PDF revision copy',label,'stale rejected, independent tabs, reopened',out);
+  await shot('pdf-revision-reopen');
+}
+export async function checkBrushItalic(ctx){
+  const {hit,until,evaluate,ui,shot}=ctx;
+  await editReady(ctx,A,1);
+  const line=async()=>(await textItems(ctx)).filter(r=>Math.abs(r.y-264)<.01).map(r=>({
+    text:r.text,x:r.x,y:r.y,size:r.fontSize,font:r.fontName,color:r.editorAppearance.color,italic:r.editorAppearance.italic,
+  }));
+  const before=await line();
+  const verify=async()=>{
+    const rows=await line(),first=rows[0];
+    console.log('Italic to Plain',rows);
+    assert.equal(rows.map(r=>r.text).join(''),'Plain BOLD Italic');
+    assert.equal(first.text,'Plain');
+    assert.equal(first.x,before[0].x);
+    assert.deepEqual(rows.slice(-2),before.slice(-2));
+    for(const k of ['italic','color','font','size'])assert.deepEqual(first[k],before.at(-1)[k]);
+  };
+  await dragLine(ctx,1,'Italic');
+  await hit('pick up Italic',ribbon('吸取文字格式')+':enabled');
+  await until(()=>evaluate(ui(ribbon('吸取文字格式'))+'?.getAttribute("aria-pressed")==="true"'),'capture Italic');
+  await dragLine(ctx,1,'Plain');
+  await hit('apply to Plain only',ribbon('刷入所选文字')+':enabled');
+  await readyStep(ctx,1);
+  await verify();
+  await shot('pdf-style-italic-to-plain');
+  await historyStep(ctx,'撤销',0);
+  assert.deepEqual(await line(),before);
+  await historyStep(ctx,'重做',1);
+  await verify();
+  await saveCopy(ctx,A,'pdf-style-italic-to-plain');
+  await verify();
+}
+const blueprint49='surface-49-canal-blueprint.png',clearMark='signature-30-blue-review.png';
+export const layerSamples=[importSource,blueprint49,clearMark],backgroundSamples=[A,blueprint49];
+async function placeLayer(ctx,{name='背景图片',file=blueprint49,first=1,last=1,settings={},step,tag}){
+  const {ui,evaluate,hit,until,project,valueOf,waitForForm,shot,savedChecklistSamples}=ctx;
+  const panel='.form-popover ',picker='.path-picker[open] ';
+  const field=label=>panel+'[aria-label="'+label+'"]';
+  const submit=async()=>{
+    await evaluate(ui(panel+'form')+'.requestSubmit()');
+    await waitForForm();
+  };
+  await hit(name,ribbon(name)+':enabled');
+  for(const [key,value] of Object.entries({'起始页':first,'结束页':last,...settings}))
+    await valueOf(field(key),String(value));
+  if(name!=='移除背景'){
+    await submit();
+    await hit('choose '+file,picker+'.path-picker-row[data-path='+JSON.stringify(join(project,file))+']');
+    await hit('read source image',picker+action('确认')+':enabled');
+    const draft=await until(()=>evaluate(ui('.pdf-decoration-draft:not([hidden])')+'?.naturalWidth && '+ui('.pdf-decoration-draft')+'.src'),'render actual page draft '+tag);
+    const label=await evaluate(ui('.pdf-decoration-status')+'.textContent');
+    assert.ok(label.includes(settings['图片层次']==='front'?'正文上方':'正文下方'),label);
+    writeFileSync(join(savedChecklistSamples,tag+'.png'),Buffer.from(draft.split(',')[1],'base64'));
+    await shot('pdf-'+tag+'-preview');
+  }
+  await submit();
+  await readyStep(ctx,step);
+  await historyStep(ctx,'撤销',step-1);
+  await historyStep(ctx,'重做',step);
+  await waitPage(ctx);
+}
+export async function backgroundSource(ctx){
+  await editReady(ctx,A,1);
+  await ctx.hit('page commands',tab('页面'));
+  await placeLayer(ctx,{step:1,tag:'A-image-background'});
+  await ctx.hit('edit original text',tab('编辑'));
+  await changeLocalWord(ctx,1);
+  await saveCopy(ctx,A,'pdf-A-background-red');
+  assert.ok((await joinedPageText(ctx)).includes('Plain RED Italic'));
+  await ctx.shot('pdf-A-background-edited');
+}
+async function surfaceLayer(ctx,layer){
+  const tag='49-'+layer;
+  await editReady(ctx,importSource,1);
+  const old=await joinedPageText(ctx);
+  await ctx.hit('page commands',tab('页面'));
+  await placeLayer(ctx,{step:1,tag:tag+'-full',last:2});
+  await placeLayer(ctx,{step:2,tag:tag+'-scaled',last:2,settings:{'缩放（%）':70,'水平偏移（pt）':12,'垂直偏移（pt）':-8}});
+  await placeLayer(ctx,{step:3,tag,name:'图片水印',file:clearMark,settings:{'图片层次':layer,'水平位置（%）':30,'不透明度（%）':90,'垂直位置（%）':31}});
+  await placeLayer(ctx,{step:4,tag:tag+'-remove',name:'移除背景',first:2,last:2});
+  await saveCopy(ctx,importSource,'pdf-'+tag);
+  assert.equal(await joinedPageText(ctx),old);
+  await ctx.shot('pdf-'+tag+'-reopen');
+}
+export const surfaceFront=ctx=>surfaceLayer(ctx,'front');
+export const surfaceBack=ctx=>surfaceLayer(ctx,'back');
+const exchange19='pdf-19-annotation-exchange.pdf',xfdf19='pdf-19-review-exchange.xfdf';
+export const authorExchangeFiles=[exchange19,xfdf19];
+export async function checkAuthorExchange(ctx){
+  const {ui,evaluate,until,project,call,hit,valueOf,shot,savedChecklistSamples}=ctx;
+  const bad='19-broken-map.xfdf',copy='19-clean-target.pdf',returned='19-author.xfdf';
+  const original=readFileSync(join(project,exchange19));
+  copyFileSync(join(project,exchange19),join(project,copy));
+  const source=readFileSync(join(project,xfdf19),'utf8');
+  writeFileSync(join(project,bad),source.replaceAll('page="1"','page="28"')
+    .replace('name="nd-underline"','name="nd-highlight"').replace('inreplyto="nd-anchor"','inreplyto="lost"'));
+  await editReady(ctx,exchange19,1);
+  await hit('annotation commands',tab('批注'));
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:savedChecklistSamples});
+  const popup='.pdf-annotation-import[open] ',apply=popup+action('导入选定页的批注');
+  const readFile=async name=>{
+    await hit('import review',ribbon('导入批注'));
+    await hit('select '+name,'.path-picker[open] .path-picker-row[data-path='+JSON.stringify(join(project,name))+']');
+    await hit('read XFDF','.path-picker[open] '+action('确认')+':enabled');
+    return until(()=>evaluate(ui(popup+'tbody tr')+'&&'+ui(popup.trim())+'.innerText'),'actual XFDF preview');
+  };
+  const invalid=await readFile(bad);
+  for(const expected of ['同页名称不唯一','目标页不存在','无法定位上级批注'])assert.ok(invalid.includes(expected),invalid);
+  assert.equal(await evaluate(ui(apply)+'.disabled'),true);
+  await shot('pdf-xfdf-mapping-conflicts');
+  await hit('cancel invalid file',popup+action('取消'));
+  assert.equal(await cursor(ctx),0);
+  assert.deepEqual(readFileSync(join(project,exchange19)),original);
+  const importFile=async name=>{
+    const summary=await readFile(name);
+    assert.ok(summary.includes('nd-anchor')&&summary.includes('nd-reply'));
+    await shot('pdf-xfdf-preview-'+name);
+    await hit('import valid data',apply+':enabled');
+    await readyStep(ctx,1);
+    await historyStep(ctx,'撤销',0);
+    assert.ok(!(await annotations(ctx)).some(a=>a.name==='nd-reply'));
+    await historyStep(ctx,'重做',1);
+    await waitPage(ctx);
+  };
+  await importFile(xfdf19);
+  await hit('show comments',ribbon('批注列表'));
+  await until(()=>evaluate('Boolean('+ui(reviewAuthor)+')'),'show review authors');
+  await valueOf(reviewAuthor,'Ada Rivera');
+  await until(()=>evaluate(ui(reviewAuthor)+'?.value==="Ada Rivera"'),'filter by author');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  await pointClick(ctx,await expose(ctx,'导出批注'));
+  console.log('author menu',await evaluate(ui(menuItem('导出筛选作者的讨论'))+'?.outerHTML'));
+  await hit('export all discussions of the filtered author',menuItem('导出筛选作者的讨论'));
+  const dialog='.pdf-annotation-export[open] ';
+  const summary=await until(()=>evaluate(ui(dialog.trim())+'?.innerText'),'scope of the filtered export').catch(async cause=>{
+    await shot('pdf-author-scope-error');
+    throw new Error(cause.message+' '+await evaluate(ui('#notice')+'?.innerText'),{cause});
+  });
+  console.log('Filtered XFDF',summary);
+  for(const expected of ['Ada Rivera','Omar Lee','完整讨论','nd-anchor','nd-stamp','nd-state','nd-reply'])assert.ok(summary.includes(expected),summary);
+  for(const missing of ['nd-route','nd-highlight','nd-note-box'])assert.ok(!summary.includes(missing),summary);
+  await shot('pdf-xfdf-author-threads');
+  await hit('save the filtered XFDF',dialog+action('下载批注 XFDF'));
+  const path=join(savedChecklistSamples,exchange19.replace('.pdf','-annotations.xfdf'));
+  await until(()=>existsSync(path)&&readFileSync(path,'utf8').includes('</xfdf>'),'download XFDF to disk');
+  copyFileSync(path,join(project,returned));
+  await saveCopy(ctx,exchange19,'pdf-19-all-author-source');
+  await closeCurrent(ctx,exchange19);
+  await refreshFiles(ctx);
+  await ctx.openOffice(copy,page(1));
+  await hit('edit new copy',action('编辑')+'.document-mode');
+  await hit('show review tools',tab('批注'));
+  await importFile(returned);
+  await saveCopy(ctx,copy,'pdf-19-Ada-threads');
+  const items=await annotations(ctx);
+  const named=name=>items.find(a=>a.name===name);
+  assert.ok(named('nd-stamp'));
+  assert.equal(named('nd-anchor').title,'Ada Rivera');
+  assert.equal(named('nd-reply').title,'Omar Lee');
+  assert.equal(named('nd-reply').inReplyToRef,named('nd-anchor').ref);
+  assert.equal(named('nd-state').state,'Completed');
+  assert.ok(!named('nd-route')&&!named('nd-note-box'));
+  await shot('pdf-xfdf-filtered-reopen');
+}
+
+export const singleSharedImage=[F];
+const placement=async ctx=>(await preview(ctx)).pages[0].images.map(image=>({
+  matrix:image.transform.map(v=>Number(v.toFixed(4))),opacity:image.opacity??1,
+}));
+async function pickLayerImage(ctx,x,y,file){
+  const [width,height]=file===A?[510,380]:[520,370];
+  await paperMouse(ctx,x,y,1,width,height);
+  await ctx.until(()=>ctx.evaluate('Boolean('+ctx.ui('.pdf-image-transform')+'&&'+ctx.ui(tab('图片格式'))+')'),'select an independent image occurrence');
+  await ctx.hit('picture format',tab('图片格式'));
+}
+export async function checkPictureAxis(ctx){
+  const {hit,shot}=ctx;
+  await editReady(ctx,A,1);
+  const before=await placement(ctx);
+  const labels=async()=>(await textItems(ctx)).map(({text,x,y,rotation})=>({text,x,y,rotation}));
+  const old=await labels();
+  const verify=async matrix=>{
+    const image=(await placement(ctx))[0];
+    console.log('PDF local axes',image);
+    assert.deepEqual(image.matrix,matrix);
+    assert.deepEqual(await labels(),old);
+  };
+  const rotated=[0,230,-60,0,177,67],flipped=[0,-230,-60,0,177,297];
+  await pickLayerImage(ctx,224,154,A);
+  await hit('rotate before flipping',ribbon('逆时针旋转图片')+':enabled');
+  await readyStep(ctx,1);await verify(rotated);
+  await shot('pdf-axis-rotated');
+  await pickLayerImage(ctx,145,120,A);
+  await hit('flip local horizontal axis',ribbon('水平翻转图片')+':enabled');
+  await readyStep(ctx,2);await verify(flipped);
+  await shot('pdf-axis-flipped');
+  await historyStep(ctx,'撤销',1);await verify(rotated);
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await placement(ctx),before);
+  await historyStep(ctx,'重做',1);await verify(rotated);
+  await historyStep(ctx,'重做',2);await verify(flipped);
+  await saveCopy(ctx,A,'pdf-local-axes');
+  await verify(flipped);
+  await shot('pdf-axis-reopen');
+}
+export async function checkPictureOpacity(ctx){
+  const {hit,until,evaluate,ui,valueOf,shot,project}=ctx;
+  await editReady(ctx,F,1);
+  const old=await placement(ctx),source=readFileSync(join(project,F));
+  const field=prop('不透明度（%）');
+  const pick=async(x,value)=>{
+    await pickLayerImage(ctx,x,210,F);
+    await until(()=>evaluate(ui(bar+'.pdf-context-summary')+'?.textContent.includes("不透明度 '+value+'%")'),'reflect the selected image in the context bar');
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    await hit('inspect image opacity',ribbon('图片不透明度')+':enabled');
+    await until(()=>evaluate(ui(field)+'?.valueAsNumber==='+value),'image opacity '+value);
+  };
+  await pick(83,100);
+  await valueOf(field,'40');
+  await key(ctx,'Escape',27);
+  assert.deepEqual(await placement(ctx),old);
+  assert.equal(await cursor(ctx),0);
+  assert.deepEqual(readFileSync(join(project,F)),source);
+  await pick(83,100);
+  await valueOf(field,'40');
+  await submitProperty(ctx);
+  await readyStep(ctx,1);
+  const expected=old.map((item,i)=>i?item:{...item,opacity:.4});
+  assert.deepEqual(await placement(ctx),expected);
+  await pick(293,100);
+  await shot('pdf-opacity-second-full');
+  await valueOf(field,'20');
+  await key(ctx,'Escape',27);
+  await pick(83,40);
+  await shot('pdf-opacity-first-40');
+  await key(ctx,'Escape',27);
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await placement(ctx),old);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await placement(ctx),expected);
+  await saveCopy(ctx,F,'pdf-local-opacity');
+  assert.deepEqual(await placement(ctx),expected);
+  await shot('pdf-opacity-reopen');
+}
+export async function checkImageCenter(ctx){
+  const {until,ui,evaluate,call,shot}=ctx;
+  await editReady(ctx,F,1);
+  const old=await placement(ctx);
+  await paperMouse(ctx,85,210,1,520,370);
+  await until(()=>evaluate('Boolean('+ui('.pdf-image-transform')+')'),'first image handles');
+  const r=await evaluate(ui(stage(1)+' .pdf-surface')+'.getBoundingClientRect().toJSON()');
+  const drag=(type,x)=>call('Input.dispatchMouseEvent',{type,x:r.left+r.width*x/520,y:r.top+r.height*(1-210/370),button:'left',
+    buttons:type==='mouseReleased'?0:1,clickCount:type==='mouseMoved'?0:1});
+  await drag('mousePressed',85);
+  await drag('mouseMoved',244);
+  await until(()=>evaluate('Boolean('+ui('.pdf-alignment-guides line[x1="500"][x2="500"]')+')'),'snap on the page center');
+  await shot('pdf-guide-page-center');
+  await drag('mouseReleased',244);
+  await until(()=>evaluate('!'+ui('.pdf-alignment-guides')),'clear alignment guide on release');
+  await readyStep(ctx,1);
+  const current=await placement(ctx);
+  assert.equal(current[0].matrix[4]+current[0].matrix[0]/2,260);
+  assert.deepEqual(current[1],old[1]);
+  await shot('pdf-guide-released');
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await placement(ctx),old);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await placement(ctx),current);
+  await saveCopy(ctx,F,'pdf-local-center');assert.deepEqual(await placement(ctx),current);
+}
+export async function checkInsertReview(ctx){
+  const {ui,evaluate,hit,until,shot,project}=ctx;
+  const original=readFileSync(join(project,A));
+  await editReady(ctx,A,1);
+  await hit('show insert group',tab('开始'));
+  const state=()=>evaluate('Object.assign({},'+ui('.pdf-document')+'.dataset)');
+  const initial=await state();
+  await hit('insert a page object',ribbon('插入对象'));
+  await hit('pick annotation from insertion menu',menuItem('便笺和文本框 · 批注'));
+  await hit('arm rectangle','[role=menuitemradio][aria-label="矩形标注"]');
+  await until(()=>evaluate(ui(bar+'.pdf-context-title')+'?.textContent==="矩形标注"'),'show chosen annotation tool');
+  const active=await state();
+  await shot('pdf-insert-annotation');
+  await key(ctx,'Escape',27);
+  await until(()=>evaluate('!'+ui('[data-pdf-drawing]')),'leave the active annotation');
+  const after=await state();
+  console.log('annotation insertion',initial,active,after);
+  assert.equal(after.pdfTool,initial.pdfTool);
+  assert.deepEqual(readFileSync(join(project,A)),original);
+  assert.equal(await cursor(ctx),0);
+  await shot('pdf-insert-annotation-escape');
+}
+
+export async function checkInlineRanges(ctx) {
+  const {hit,ui,call,until,evaluate,shot}=ctx;
+  await editReady(ctx,A,1);
+  const old=await joinedPageText(ctx);
+  await openText(ctx,'BOLD ',1);
+  await evaluate(ui(input)+'.setSelectionRange(6,10)');
+  await call('Input.insertText',{text:'H2O'});
+  await until(()=>evaluate('!!'+ui('.pdf-inline-page-preview')),'H2O live draft');
+  await hit('commit formula',bar+action('应用改字')+':enabled');
+  await readyStep(ctx,1);
+  const state=async()=>(await textItems(ctx)).map(({text,x,y,editorAppearance:a})=>[text,x,y,!!a?.underline,a?.risePoints??0]);
+  const format=async(needle,start,end,name,n)=>{
+    const before=await state();
+    await paperMouse(ctx,350,150);
+    await dragLine(ctx,1,needle,start,end);
+    console.log('selection',needle,await evaluate('window.getSelection().toString()'));
+    await hit(name,ribbon(name)+':enabled');
+    await readyStep(ctx,n);
+    const after=await state();
+    console.log('range typography',name,after);
+    assert.equal(await joinedPageText(ctx),old.replace('BOLD','H2O'));
+    await historyStep(ctx,'撤销',n-1);await waitPage(ctx);assert.deepEqual(await state(),before);
+    await historyStep(ctx,'重做',n);await waitPage(ctx);assert.deepEqual(await state(),after);
+    return after;
+  };
+  const base=await state();
+  const level=base.find(v=>v[0].startsWith('H2O'))[2];
+  const lowered=await format('H2O',1,2,'下标',2);
+  const two=lowered.find(v=>v[0]==='2');
+  assert.ok(two[4]<0 && two[2]<level);
+  assert.equal(lowered.find(v=>v[0].startsWith('O'))[2],level);
+  await shot('pdf-chemical-subscript');
+  const caret=async name=>{
+    await paperMouse(ctx,350,150);
+    await openText(ctx,name);
+    assert.equal(await evaluate(ui(input)+'.value'),name);
+    const point=await caretCenter(ctx,0);
+    const y=await evaluate('(()=>{const p='+ui(page(1))+'.getBoundingClientRect();return (p.bottom-'+point.y+')*380/p.height})()');
+    await key(ctx,'Escape',27);
+    return y;
+  };
+  const low=await caret('2'),normal=await caret('H');
+  console.log('formula caret',low,normal);
+  assert.ok(Math.abs(normal-low-5.52)<.1);
+  const raised=await format('Plain',4,5,'上标',3);
+  const n=raised.find(v=>v[0]==='n');
+  assert.ok(n[4]>0 && n[2]>level);
+  assert.equal(raised.find(v=>v[0]==='H')[2],level);
+  const final=await format('White native text',5,7,'正文下划线',4);
+  assert.deepEqual(final.filter(v=>v[3]).map(v=>v[0]),[' n']);
+  assert.equal((await annotations(ctx)).length,0);
+  await shot('pdf-space-letter-underline');
+  await saveCopy(ctx,A,'pdf-inline-ranges');
+  assert.deepEqual(await state(),final);
+}
+export async function checkIncreaseLimit(ctx){
+  const {hit,evaluate,ui,shot,until}=ctx;
+  await editReady(ctx,A,1);
+  const state=async()=>(await textItems(ctx)).map(({text,x,y,width,fontSize})=>[text,x,y,width,fontSize]);
+  const original=await state();
+  await dragLine(ctx,1,'BOLD');
+  const step=async n=>{
+    await until(()=>evaluate(ui(styleSize)+'?.getAttribute("aria-description")==="'+(22+n)+'"'),'ready for next size increment');
+    await hit('grow selected glyphs',ribbon('增大字号 1 pt')+':enabled');
+    await until(async()=>await cursor(ctx)===n||await evaluate('/相邻文字/.test(document.querySelector("#notice").textContent)'),'font step or collision report');
+    const items=await state();
+    console.log('increase',n,items.filter(v=>v[0].startsWith('B')||v[0]==='Italic'));
+    await waitPage(ctx);
+    return items;
+  };
+  const first=await step(1);
+  assert.equal(first.find(v=>v[0]==='BOLD')[4],24);
+  await step(2);
+  await step(3);
+  await until(()=>evaluate('/相邻文字/.test(document.querySelector("#notice").textContent)'),'explain insufficient space near the original glyphs');
+  await shot('pdf-oversize-recover');
+  const count=await cursor(ctx);
+  assert.equal(count,2);
+  const stable=await state();
+  assert.deepEqual(stable.find(v=>v[0]==='Italic'),original.find(v=>v[0]==='Italic'));
+  await historyStep(ctx,'撤销',1);assert.deepEqual(await state(),first);
+  await historyStep(ctx,'重做',2);assert.deepEqual(await state(),stable);
+  await saveCopy(ctx,A,'pdf-size-boundary');assert.deepEqual(await state(),stable);
+}
+
+export async function checkSecondIndent(ctx){
+  const {hit,valueOf,ui,until,evaluate,shot}=ctx;
+  await editReady(ctx,block87,1);
+  const items=async()=>(await textItems(ctx)).map(i=>[i.text,i.x,i.y]);
+  const initial=await items();
+  await dragLine(ctx,1,'LEFT RED TIDE RIGHT');
+  await hit('change second paragraph only',ribbon('原生文字块排版')+':enabled');
+  const d='.pdf-text-block-layout[open] ',apply=d+action('应用排版');
+  const set=(label,n)=>valueOf(d+'input[aria-label="'+label+'"]',String(n));
+  const lines=()=>evaluate('Array.from(document.querySelectorAll(".pdf-text-block-line"),n=>[+n.dataset.paragraph,+n.dataset.lineX,+n.dataset.lineY,n.textContent])');
+  await until(()=>evaluate('!!'+ui(d+'textarea')),'paragraph controls');
+  await evaluate(ui(d+'textarea')+'.select()');
+  await ctx.call('Input.insertText',{text:'LEFT RED\nNORTH DOCK EAST WEST'});
+  await set('块宽度（pt）',235);await set('块高度（pt）',110);
+  await set('基线行距（pt）',29);
+  await set('设置第几段',2);await set('基线行距（pt）',29);await set('首行缩进（pt）',13);
+  const result=await until(async()=>{
+    const rows=await lines();
+    return rows.some(r=>r[0]===1&&r[1]===13)&&rows;
+  },'inset second paragraph',3500).catch(async err=>{
+    await shot('pdf-indent-state');
+    console.log('layout diagnostic',await lines(),await evaluate(ui('.pdf-text-block-layout')+'?.innerText'));
+    throw err;
+  });
+  console.log('second paragraph layout',result);
+  const second=result.findIndex(r=>r[0]===1);
+  assert.ok(second>0&&second<result.length-1);
+  assert.ok(result.every((row,index)=>row[1]===(index===second?13:0)));
+  await shot('pdf-second-paragraph-only');
+  await hit('apply paragraph indent',apply+':enabled');
+  await readyStep(ctx,1).catch(async err=>{
+    console.log('layout commit diagnostic',await evaluate('[document.querySelector(".pdf-text-block-layout")?.innerText,document.querySelector("#notice")?.innerText]'));
+    throw err;
+  });
+  const final=await items();
+  console.log('native layout',final);
+  assert.ok(final.slice(0,result.length).every((row,index)=>Math.abs(row[1]-initial[0][1]-(index===second?13:0))<.01));
+  assert.deepEqual(final.at(-1),initial.at(-1));
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await items(),initial);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await items(),final);
+  await saveCopy(ctx,block87,'pdf-second-paragraph');assert.deepEqual(await items(),final);
+}
+export async function checkDraftOverflow(ctx){
+  const {call,ui,hit,until,evaluate,shot}=ctx;
+  await editReady(ctx,A,1);
+  const original=await read(ctx);
+  await openText(ctx,'BOLD ',1);
+  await evaluate(ui(input)+'.setSelectionRange(6,10)');
+  await ctx.valueOf(bar+'select[aria-label="文字排法"]','preserve-position');
+  await evaluate(ui(input)+'.focus({preventScroll:true})');
+  await call('Input.insertText',{text:'BOLD PLUS'});
+  const error='.pdf-inline-text-error';
+  await until(()=>evaluate(ui(error)+'?.textContent.includes("缩短")'),'a recoverable position conflict');
+  const geometry=async()=>evaluate('['+[error,bar+'.pdf-context-draft [role=alert]',bar+action('应用改字'),bar+action('放弃改字')].map(s=>ui(s)).join(',')+'].map(n=>{const b=n.getBoundingClientRect();return [n.innerText,b.x,b.y,b.width,b.height,n.scrollWidth,n.clientWidth,n.scrollHeight,n.clientHeight,n.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))]})');
+  console.log('error layout',await geometry());
+  await shot('pdf-draft-overflow-visible');
+  for(const [name,x,y,w,h,sw,cw,sh,ch,seen] of await geometry()){
+    assert.ok(x>=0 && y>=0 && w>0 && h>0 && sw<=cw+1 && sh<=ch+1 && seen,name);
+    if(name.includes('缩短'))assert.ok(w>=200 && h<=145);
+  }
+  await hit('discard the conflicting edit',bar+action('放弃改字'));
+  assert.deepEqual(await read(ctx),original);
+  assert.equal(await cursor(ctx),0);
+}
+
+async function inspectorForEdit(ctx,file) {
+  await editReady(ctx,file,1);
+  const {hit,evaluate,until,ui}=ctx;
+  await hit('view options',tab('工具'));
+  if(await evaluate('!!'+ui('.office-nav')+'?.offsetWidth'))await hit('hide the thumbnail list',ribbon('导航窗格'));
+  if(!await evaluate('!!'+ui('.office-properties')+'?.offsetWidth'))await hit('show the property pane',ribbon('属性窗格'));
+  await until(()=>evaluate('!!'+ui('.office-properties')+'?.offsetWidth'),'show the property pane');
+  await hit('edit native objects',tab('编辑'));
+  await waitPage(ctx);
+  await ctx.shot('pdf-inspector-start');
+}
+const propertyInput=name=>'.pdf-object-properties input[aria-label="'+name+'"]';
+async function draftProperty(ctx,selector,value) {
+  await ctx.until(()=>ctx.evaluate('!!'+ctx.ui(selector)),'editable '+selector);
+  await ctx.evaluate(ctx.ui(selector)+'.scrollIntoView({block:"center",inline:"nearest"})');
+  await ctx.mouseClick(selector);
+  await ctx.evaluate(ctx.ui(selector)+'.select()');
+  await ctx.call('Input.insertText',{text:String(value)});
+  assert.equal(await ctx.evaluate(ctx.ui(selector)+'.valueAsNumber'),value);
+}
+export async function checkSlantedSpacing(ctx){
+  const {until,evaluate,ui,shot}=ctx;
+  await inspectorForEdit(ctx,A);
+  const spacing=propertyInput('字符间距（pt）');
+  const data=async()=>{
+    const item=(await textItems(ctx)).find(r=>r.text==='Turn type');
+    return [item.x,item.y,item.transform,item.editorAppearance.spacing,item.advances.map(g=>g[1])];
+  };
+  const original=await data();
+  await gesture(ctx,await rotatedInk(ctx));
+  await draftProperty(ctx,spacing,-1);
+  const firstField=await evaluate(ui(spacing)+'.id');
+  await key(ctx,'Enter',13);
+  await readyStep(ctx,1);
+  const after=await data();
+  console.log('rotated tracking',original,after);
+  assert.deepEqual(after.slice(0,3),original.slice(0,3));
+  assert.equal(after[3],-1);
+  assert.ok(after[4].every((advance,index)=>Math.abs(advance+1-original[4][index])<.0001));
+  await until(()=>evaluate(ui(spacing)+'?.id!=='+JSON.stringify(firstField)+' && '+ui(spacing)+'?.valueAsNumber===-1 && document.activeElement==='+ui(spacing)),'refocus after native spacing update');
+  await draftProperty(ctx,spacing,-35);await key(ctx,'Enter',13);
+  const error='.pdf-number-feedback:not(:empty)';
+  await until(()=>evaluate(ui(error)+'?.textContent.includes("过密")'),'explain non-monotonic glyphs',3800).catch(async err=>{
+    console.log('tracking limit',await data(),await evaluate('[document.querySelector(".pdf-object-properties")?.innerText,document.querySelector("#notice")?.innerText]'));
+    await shot('pdf-negative-tracking-debug');throw err;
+  });
+  assert.equal(await cursor(ctx),1);assert.deepEqual(await data(),after);
+  await shot('pdf-negative-tracking-limit');
+  await key(ctx,'Escape',27);
+  assert.equal(await evaluate(ui(spacing)+'.valueAsNumber'),-1);
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await data(),original);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await data(),after);
+  await saveCopy(ctx,A,'pdf-rotated-tracking');assert.deepEqual(await data(),after);
+}
+export async function checkInspectorSwitch(ctx){
+  await inspectorForEdit(ctx,F);
+  const {until,evaluate,ui,shot}=ctx;
+  const width=propertyInput('图片宽度（pt）');
+  const pick=x=>paperMouse(ctx,x,210,1,520,370);
+  const base=await stateOfPhotos(ctx);
+  await pick(83);
+  await draftProperty(ctx,width,113);
+  // Keep the pointer down across the field's blur. A fast AST commit used to
+  // tear down the page before it could handle the matching pointerup.
+  const second=await evaluate("(()=>{const b="+ui(stage(1)+' .pdf-surface')+".getBoundingClientRect();return {x:b.left+b.width*293/520,y:b.top+b.height*160/370}})()");
+  await ctx.call('Input.dispatchMouseEvent',{type:'mousePressed',...second,button:'left',buttons:1,clickCount:1});
+  try { await new Promise(resolve=>setTimeout(resolve,600)) }
+  finally { await ctx.call('Input.dispatchMouseEvent',{type:'mouseReleased',...second,button:'left',buttons:0,clickCount:1}) }
+  await readyStep(ctx,1);
+  const result=await stateOfPhotos(ctx);
+  console.log('switch property',base,result,await evaluate(ui('.pdf-object-properties')+'?.innerText'));
+  assert.deepEqual(result[1],base[1]);
+  assert.equal(result[0].editablePlacement.width,113);
+  const other=base[1].editablePlacement.width;
+  await until(()=>evaluate(ui(width)+'?.valueAsNumber==='+other),'second image uses own width',3600).catch(async err=>{
+    await shot('pdf-inspector-switch-debug');
+    console.log('inspector state',await evaluate('[document.querySelector(".pdf-selection-status")?.innerText, document.querySelector(".pdf-object-properties")?.innerText,document.activeElement?.outerHTML.slice(0,190)]'));
+    throw err;
+  });
+  await draftProperty(ctx,width,87);
+  await key(ctx,'Escape',27);
+  assert.equal(await evaluate(ui(width)+'.valueAsNumber'),other);
+  assert.equal(await cursor(ctx),1);
+  await shot('pdf-inspector-switch-owner');
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await stateOfPhotos(ctx),base);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await stateOfPhotos(ctx),result);
+  await saveCopy(ctx,F,'pdf-property-switch');assert.deepEqual(await stateOfPhotos(ctx),result);
+}
+
+const printed47='pdf-47-viewport-physical-scale.pdf';
+const blend56='pdf-56-native-transparency-compositing.pdf';
+export const pdfMergeSources=[printed47,C,blend56];
+export async function checkMergeSources(ctx){
+  const {project,evaluate,ui,until,hit,shot,call,valueOf,waitForForm,savedChecklistSamples}=ctx;
+  const {unzipSync}=await import('fflate');
+  const file=printed47;
+  const paths=['first','second'].map(n=>join(project,n,'same.pdf'));
+  for(const [i,path] of paths.entries()){
+    mkdirSync(join(project,i?'second':'first'),{recursive:true});
+    copyFileSync(join(project,i?blend56:C),path);
+  }
+  const original=readFileSync(join(project,file)),backup=paths.map(p=>readFileSync(p));
+  await editReady(ctx,file,1);
+  await hit('page tools',tab('页面'));
+  const pageMarker=()=>evaluate(ui('.pdf-page-status')+'.textContent');
+  const initialPage=await pageMarker();
+  const dialog='.pdf-page-import-preview[open] ';
+  const row=path=>'.path-picker[open] .path-picker-row[data-path='+JSON.stringify(path)+']';
+  const choose=async i=>{
+    const dir=join(project,i?'second':'first');
+    await until(()=>evaluate('!!'+ui(row(dir))),'show folder '+dir);
+    await evaluate(ui(row(dir))+'.dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))');
+    await hit('choose same.pdf in '+dir,row(paths[i]));
+    await hit('confirm source','.path-picker[open] '+action('确认')+':enabled');
+  };
+  const confirm=dialog+action('确认页面变更')+':enabled';
+  const sequence=async()=>{
+    await hit('merge the first same.pdf',ribbon('合并 PDF 文件'));
+    await choose(0);
+    await until(()=>evaluate('!!'+ui(confirm)),'preview 18');
+    await hit('append another file from a second directory',dialog+action('追加来源'));
+    await choose(1);
+    const summary=()=>evaluate('Array.from(document.querySelectorAll(".pdf-page-import-summary"),n=>n.textContent)');
+    await until(async()=> (await summary()).length===2&&await evaluate('!!'+ui(confirm)),'preview both files');
+    await hit('move second source before first',dialog+action('上移来源 2'));
+    const next=await until(async()=>{
+      const parts=await summary();
+      return parts.length===2&&parts[0].includes('second/same.pdf')&&await evaluate('!!'+ui(confirm))&&parts;
+    },'rebuild combined thumbnails in reordered sequence');
+    console.log('two names',next);
+    assert.match(next[0],/3 页.*4–6/u);assert.match(next[1],/first\/same.pdf.*2 页.*7–8/u);
+    await shot('pdf-reordered-same-name');
+  };
+  const count=async()=>(await preview(ctx)).pageCount;
+  await sequence();await hit('cancel combined edit',dialog+action('取消'));
+  assert.equal(await cursor(ctx),0);assert.equal(await count(),3);
+  assert.equal(await pageMarker(),initialPage);
+  assert.deepEqual(readFileSync(join(project,file)),original);
+  const dest=join(project,'pdf-overlap-split');
+  mkdirSync(dest,{recursive:true});
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:dest});
+  await hit('organize the original three pages',orgButton('组织页面'));
+  await hit('split the original',orgButton('按范围拆分'));
+  const range=prop('拆分范围（用分号分组）');
+  const names=prop('分组文件名（分号分隔，留空自动编号）');
+  const submit='.form-popover button[type=submit]';
+  const description=async()=>evaluate(ui('.form-popover .pdf-range-summary')+'.textContent');
+  await valueOf(range,'1-2,2；2-3');
+  await valueOf(names,'Chart；chart.pdf');
+  assert.match(await description(),/文件名重复/u);
+  assert.ok(await evaluate(ui(submit)+'.disabled'));
+  await shot('pdf-split-duplicate-name');
+  await key(ctx,'Escape',27);
+  const {readdirSync}=await import('node:fs');
+  assert.deepEqual(readdirSync(dest),[]);
+  assert.equal(await cursor(ctx),0);assert.equal(await count(),3);
+  assert.equal(await pageMarker(),initialPage);
+  await hit('split with repeated page in two outputs',orgButton('按范围拆分'));
+  await valueOf(range,'1-2,2；2-3');await valueOf(names,'one；two');
+  const summary=await description();
+  console.log('split overlap',summary);
+  assert.match(summary,/组内重复页只取一次，跨组重复页分别保留/u);
+  await shot('pdf-split-repeat-preview');
+  await hit('export two PDFs in one ZIP',submit+':enabled');
+  await waitForForm();
+  const zip=await until(()=>readdirSync(dest).find(n=>n.endsWith('.zip')),'split archive');
+  await call('Page.setDownloadBehavior',{behavior:'default'});
+  const files=unzipSync(readFileSync(join(dest,zip)));
+  assert.deepEqual(Object.keys(files),['one.pdf','two.pdf']);
+  for(const [name,bytes] of Object.entries(files))writeFileSync(join(savedChecklistSamples,name),bytes);
+  console.log(execFileSync(process.env.MOKREW_PDF_PYTHON,['-c',`
+import pymupdf as pdf,sys
+s,a,b=map(pdf.open,sys.argv[1:])
+assert len(s)==3 and len(a)==len(b)==2
+for page,part,out in [(0,a,0),(1,a,1),(1,b,0),(2,b,1)]:
+ assert s[page].get_pixmap().samples==part[out].get_pixmap().samples
+print("source 1,2 and 2,3 pixel match, including overlap")
+`,join(project,file),join(savedChecklistSamples,'one.pdf'),join(savedChecklistSamples,'two.pdf')],{encoding:'utf8'}));
+  assert.deepEqual(readFileSync(join(project,file)),original);
+  await sequence();await hit('confirm the reordered merge',confirm);
+  await until(async()=>await count()===8,'append two sources in one operation');
+  const verify=async()=>{
+    const text=async n=>(await read(ctx,n)).map(r=>r.text).join('');
+    assert.match(await text(4),/Page blend-mode array/u);
+    assert.match(await text(7),/Shipment review drawing/u);
+    assert.match(await text(8),/Handoff review/u);
+  };
+  await verify();
+  await historyStep(ctx,'撤销',0);assert.equal(await count(),3);
+  await historyStep(ctx,'重做',1);await verify();
+  await saveCopy(ctx,file,'pdf-merge-collision');await verify();
+  for(const [i,path] of paths.entries())assert.deepEqual(readFileSync(path),backup[i]);
 }

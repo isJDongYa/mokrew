@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { documentSamples, installed } from '../../document-check.mjs';
@@ -18,6 +18,7 @@ export function setup(check) {
     const send = (action, args) => runtime.dispatch(action, { workspace, ...args });
     const open = async name => {
       const path = join(project, name);
+      mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, sample(name));
       const { id } = await send('document.open', { path, editor:true });
       await send('document.mode', { id, edit:true });

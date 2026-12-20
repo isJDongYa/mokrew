@@ -12,6 +12,7 @@ import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
 import { pdfRedactionPolygons } from '../geometry/pdfRedactionGeometry.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { verifyNativePdfOcrBounds } from './pdfRedactionOcr.js';
 import { createPdfPathRedactionPlanner } from './pdfRedactionPaths.js';
@@ -19,7 +20,7 @@ import { createPdfOptionalContentVisibilityContext } from '../content/pdfOptiona
 import { preparePdfImageRedaction } from './pdfRedactionImages.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { resolvePdfArray } from './pdfSessionMutationValues.js';
-import { maxPdfObjectNumber, pdfDict, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { assertNonTextDisjoint, boxPolygon, covers, expandedPolygon, normalizedBox, outlinePolygon,
     overlaps, point, strokePadding } from './pdfRedactionCoverage.js';
 
@@ -226,21 +227,24 @@ function scrubStructureAliases(value, aliases) {
     return changed ? pdfDict(entries) : value;
 }
 
-function analyzePage(model, document, page, marks, environmentBonds, canvas, imagePlan) {
+function analyzePage(model, document, page, marks, environmentBonds, canvas, imagePlan, labelWriter) {
     const pageMatrix = pdfPageUserSpaceTransform(page);
     const layers = createPdfOptionalContentVisibilityContext(document,{usage:'View'});
     const groups = marks.flatMap(mark => {
         const read = key => model.resolve(mark.annotation.entries[key]);
-        if (read('RO') || read('OverlayText') || ((read('F') ?? 0) & (64 | 128))) throw new Error('This PDF redaction mark has a custom appearance or is locked');
+        if (read('RO') || ((read('F') ?? 0) & (64 | 128))) throw new Error('This PDF redaction mark has a custom appearance or is locked');
         const color = read('IC');
         if (color !== undefined && (!Array.isArray(color) || color.length !== 3 || color.some(channel => !Number.isFinite(channel) || channel < 0 || channel > 1))) {
             throw new Error('Invalid PDF redaction fill color');
         }
+        const text=decodePdfTextString(read('OverlayText'));
+        if(read('OverlayText')&&(!text||!labelWriter||!color))throw new Error('This PDF redaction mark has a custom appearance or is locked');
+        const caption=text?{text,defaultAppearance:read('DA'),repeat:read('Repeat')===true,justify:read('Q')}:undefined;
         const polygons = pdfRedactionPolygons(mark.rect,read('QuadPoints'));
         return polygons.map((polygon,index) => {
             const key=mark.id+'#'+index;
             return { id:mark.id, key, area:index+1, polygons:[polygon], regions:[polygon.map(p => point(pageMatrix,p))],
-                fill:color, hits:0, aliases:new Set(), effects:{glyphHits:0,invisibleGlyphHits:0,wholeGlyphHits:0,
+                fill:color, caption, hits:0, aliases:new Set(), effects:{glyphHits:0,invisibleGlyphHits:0,wholeGlyphHits:0,
                     pathPaints:0,imagePaints:0,ocrBlocks:0,selectedAnnotations:1,otherAnnotations:0,
                     optionalContent:false,hiddenByDefault:false,...imagePlan?.details(key)} };
         });
@@ -418,7 +422,7 @@ export function createPdfTextRedactedCopy(model, request, environmentBonds) {
     return createPdfContentRedactedCopy(model,request,environmentBonds);
 }
 
-export function planPdfContentRedaction(source, request, environmentBonds, canvas) {
+export function planPdfContentRedaction(source, request, environmentBonds, canvas, labelWriter) {
     const ast = source.kind === PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source, { repairPageTree: false });
     const { model } = ast;
     assertWritable(model);
@@ -455,7 +459,7 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
     };
     for (const [pageNumber,marks] of byPage) {
         const page = document.pages[pageNumber-1];
-        const result = analyzePage(model,document,page,marks,environmentBonds,canvas,imagePlan);
+        const result = analyzePage(model,document,page,marks,environmentBonds,canvas,imagePlan,labelWriter);
         coverage.push(...result.groups.map(group=>({page:pageNumber,group})));
         glyphs += result.glyphs;
         paths += result.paths;
@@ -471,6 +475,21 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
                 operation('m', polygon[0]), ...polygon.slice(1).map(point => operation('l', point)), operation('h'),
             ]), operation('f'),
         ]);
+        let pictures;
+        for (const group of result.groups) {
+            if (!group.caption) continue;
+            const polygon=group.polygons[0];
+            const {width,height,bytes,matrix}=labelWriter(polygon,group.fill,group.caption);
+            pictures??={...model.resolve(page.resources?.entries.XObject)?.entries};
+            const ref=pdfRef(++sequence);
+            let name='RedactionCaption'+sequence;
+            while (Object.hasOwn(pictures,name)) name+='_';
+            pictures[name]=ref;
+            changes.push({ref,value:pdfStream(bytes,{Type:pdfName('XObject'),Subtype:pdfName('Image'),
+                Width:width,Height:height,ColorSpace:pdfName('DeviceRGB'),BitsPerComponent:8,Filter:pdfName('FlateDecode')})});
+            fill.push(operation('q'),operation('m',polygon[0]),...polygon.slice(1).map(p=>operation('l',p)),
+                operation('h'),operation('W'),operation('n'),operation('cm',matrix),operation('Do',[pdfName(name)]),operation('Q'));
+        }
         if (fill.length) {
             contents.unshift(addContent([operation('q')]));
             contents.push(addContent([operation('Q'), operation('q'), ...fill, operation('Q')]));
@@ -495,6 +514,8 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
             }
             entries.Resources = pdfDict({ ...page.resources?.entries, Font:pdfDict(fonts) });
         }
+        if (pictures) entries.Resources=pdfDict({...model.resolve(entries.Resources)?.entries??page.resources?.entries,
+            XObject:pdfDict(pictures)});
         changes.push({ ref:page.pageRef,value:pdfDict(entries) });
     }
     const aliases = structureAliases(model,markedMcids);

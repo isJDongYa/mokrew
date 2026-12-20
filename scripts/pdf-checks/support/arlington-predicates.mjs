@@ -6,13 +6,13 @@ const binaryOperators = new Map([
   ['||', 1], ['&&', 2], ['==', 3], ['!=', 3], ['<', 3], ['<=', 3], ['>', 3], ['>=', 3],
   ['+', 4], ['-', 4], ['*', 5], ['/', 5], ['mod', 5],
 ]);
-const tokenPattern = /\s+|fn:[A-Za-z][A-Za-z0-9_]*|&&|\|\||==|!=|<=|>=|'[^']*'|@\*|@?[A-Za-z0-9_.]+(?:[-:][A-Za-z0-9_.]+)*(?:::(?:@?[A-Za-z0-9_.]+(?:[-:][A-Za-z0-9_.]+)*|\*))*|[<>+*/(),\[\]-]/gyu;
+const tokenPattern = /\s+|fn:[A-Za-z][A-Za-z0-9_]*|&&|\|\||==|!=|<=|>=|'[^']*'|\*::@?[A-Za-z0-9_.]+|@\*|@\d+\*(?=\s*(?:[!<>=,)]|$))|@?[A-Za-z0-9_.]+(?:[-:][A-Za-z0-9_.]+)*(?:::(?:@?[A-Za-z0-9_.]+(?:[-:][A-Za-z0-9_.]+)*|\*))*|[<>+*/(),\[\]-]/gyu;
 const nameToken = /^(?:@?[A-Za-z0-9_.:-]+)(?:::(?:@?[A-Za-z0-9_.:-]+|\*))*$/u;
 const processColorants = new Set(['Cyan','Magenta','Yellow','Black']);
 const standardHalftoneColorants = new Set([...processColorants,'Gray','Red','Green','Blue']);
 const parsed = new Map();
 
-function parse(source) {
+export function parseArlingtonCondition(source) {
   if (typeof source !== 'string' || source.length > 8192) return;
   if (parsed.has(source)) return parsed.get(source);
   function read() {
@@ -54,7 +54,7 @@ function parse(source) {
         node = { literal: Number(head), token: head };
       } else if (['TRUE','FALSE','true','false','null'].includes(head)) {
         node = { literal: head === 'null' ? null : head.toLowerCase() === 'true', spelling:head };
-      } else if (head === '*' || head === '@*' || nameToken.test(head)) {
+      } else if (head === '*' || head === '@*' || head.startsWith('*::') || /^@\d+\*$/u.test(head) || nameToken.test(head)) {
         node = { name: head };
       } else {
         throw new Error('Unexpected Arlington token');
@@ -143,7 +143,7 @@ function defaultsFor(frame, key, context) {
   if (!candidates.length) return missing;
   const result = candidates.map(expression => {
     const list = splitArlingtonList(expression);
-    return evaluate(parse(list.length === 1 ? list[0] : expression), {...context,frame,defaultsDepth:context.defaultsDepth+1});
+    return evaluate(parseArlingtonCondition(list.length === 1 ? list[0] : expression), {...context,frame,defaultsDepth:context.defaultsDepth+1});
   }).filter(value => value !== inactive);
   if (!result.length) return missing;
   return result.every(value => compare('==',result[0],value) === true) ? result[0] : unknown;
@@ -152,6 +152,13 @@ function defaultsFor(frame, key, context) {
 function lookup(path, context, useDefault = true) {
   if (typeof path !== 'string') return unknown;
   if (path==='@*' && context.wildcardEntry) return context.value;
+  if (context.repeatKey && path==='@'+context.repeatKey) return context.value;
+  if (context.wildcardEntry && path.startsWith('*::')) {
+    const entries=entriesOf(context.value);
+    if (!entries) return unknown;
+    return lookup(path.slice(3),{...context,frame:{entries,value:context.value,parent:context.frame},
+      wildcardEntry:false,repeatKey:undefined},useDefault);
+  }
   let { frame } = context;
   let entries = frame?.entries;
   const parts = path.split('::');
@@ -421,7 +428,7 @@ function evaluate(node, context) {
 }
 
 export function evaluateArlington(source, context) {
-  const result = evaluate(parse(source),{defaultsDepth:0,...context});
+  const result = evaluate(parseArlingtonCondition(source),{defaultsDepth:0,...context});
   return result === missing ? unknown : result;
 }
 
@@ -449,7 +456,7 @@ export function evaluateArlingtonOptions(source, context) {
     ? node.token ?? node.spelling : evaluate(node,context);
   if (typeof source !== 'string' || source.length > 8192) return unknown;
   let expressions = splitArlingtonList(source);
-  if (Array.isArray(context.value) && expressions.length === 1 && !parse(expressions[0]) && parse(source)?.items) expressions = [source];
+  if (Array.isArray(context.value) && expressions.length === 1 && !parseArlingtonCondition(expressions[0]) && parseArlingtonCondition(source)?.items) expressions = [source];
   if (!expressions.length) return true;
   let possible = false;
   let present = false;
@@ -457,7 +464,7 @@ export function evaluateArlingtonOptions(source, context) {
   let deferredRequired = false;
   let conditionalOnly = false;
   for (const option of expressions) {
-    let node = parse(option);
+    let node = parseArlingtonCondition(option);
     if (!node) { uncertain = true; continue; }
     let deferredGate = false;
     while (node?.call === 'Deprecated' || ['SinceVersion','BeforeVersion','IsPDFVersion','Extension'].includes(node?.call)) {

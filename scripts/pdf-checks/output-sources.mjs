@@ -81,6 +81,7 @@ test('PDF-K-201/202/203/204/205/207 render, extract, compare and convert a dirty
       output(ext,runtime.resources.bytes(office.resource));
       if(ext==='pptx') {
         assert.equal(office.report.mode,'layers');
+        assert.ok(office.report.text>0);
         assert.ok(office.slides[0].editableLabels>0);
         output('preview.png',runtime.resources.bytes(office.slides[0].resource));
         const flat=await check({view:'pdf-pptx-conversion',pages:[1],pdfLayout:'image'});
@@ -97,7 +98,9 @@ test('PDF-K-201/202/203/204/205/207 render, extract, compare and convert a dirty
   const oracle=execFileSync(verifier,['-c',String.raw`import sys,zipfile,json,xml.etree.ElementTree as ET
 from pathlib import Path
 from openpyxl import load_workbook
-import pypdf
+import pypdf,io
+from PIL import Image,ImageChops
+backgrounds=[]
 out=Path(sys.argv[1])
 proof={}
 for origin,expected in [('saved','Harbor manifest'),('active','Harbor bulletin')]:
@@ -116,9 +119,22 @@ for origin,expected in [('saved','Harbor manifest'),('active','Harbor bulletin')
         labels=[t.text for t in slide.iter() if t.tag.endswith('}t')]
         assert ('New note outside the tables.' in labels)==(origin=='active'),labels
         assert ('Author note outside the tables.' in labels)==(origin=='saved'),labels
+        assert all(label in labels for label in ['Vessel','Depth','Tide','Tern']),labels
+        assert len(slide.findall('.//{*}pic'))==1
+        # The title under the grid drawing stays in the background. Only
+        # foreground labels can be lifted safely into editable text boxes.
+        background=Image.open(io.BytesIO(z.read('ppt/media/image1.png'))).convert('RGBA')
+        full=Image.open(file('png')).convert('RGBA')
+        assert background.size==full.size
+        bounds=ImageChops.difference(background,full).getbbox(alpha_only=False)
+        assert bounds and bounds[1]>full.height/2
+        backgrounds.append(background)
     with zipfile.ZipFile(file('image.pptx')) as z:
         assert any(z.read(p)==file('png').read_bytes() for p in z.namelist() if p.startswith('ppt/media/'))
     proof[origin]=[expected,len(book.worksheets),len(pdf.pages)]
+bounds=ImageChops.difference(*backgrounds).getbbox(alpha_only=False)
+assert bounds and bounds[3]<backgrounds[0].height/4
+proof['changedTitle']=bounds
 print(json.dumps(proof))`,out],{encoding:'utf8'});
   assert.deepEqual(readFileSync(path),sample(fixture));
   const after=await status();

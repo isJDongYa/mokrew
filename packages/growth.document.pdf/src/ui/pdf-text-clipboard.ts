@@ -17,6 +17,7 @@ type ClipboardHost = {
   readonly snapshot: Fields;
   readonly page: number;
   readonly signal?: AbortSignal;
+  commandControl(tab: string, command: string): HTMLElement | undefined;
   referenceAction(target: Element, separated?: boolean): MenuAction | undefined;
   read(fields: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number }; content: Fields }>;
   apply(edit: Fields): Promise<void>;
@@ -158,8 +159,8 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
       } },
     ];
     if (editable) actions.push(
-      { label: local(['剪切', 'Cut']), icon: 'scissors', run: () => app.act(edit.cut) },
-      { label: local(['粘贴到选区', 'Paste into selection']), icon: 'clipboard-paste', run: () => app.act(() => edit.paste()) },
+      { label: local(['剪切原生文字', 'Cut native text']), icon: 'scissors', run: () => app.act(edit.cut) },
+      { label: local(['粘贴纯文本', 'Paste plain text']), icon: 'clipboard-paste', run: () => app.act(() => edit.paste(undefined, true)) },
       { label: local(['删除所选文字', 'Delete selected text']), icon: 'eraser', run: () => app.act(() => apply(replace(selected, ''))) },
     );
     const reference = referenceAction(target, true);
@@ -170,21 +171,27 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
       toolbar.setAttribute('role','toolbar');
       toolbar.setAttribute('aria-label',local(['所选文字格式','Selected text formatting']));
       toolbar.addEventListener('mousedown',down=>down.preventDefault());
-      const {range,target,pageNumber}=selected;
-      const appearance=obj(pdfTarget.text?.editorAppearance);
-      const size=number(pdfTarget.text?.fontSize);
-      const style=(caption:Caption,glyph:string,value:Fields,pressed?:boolean)=>{
-        const control=button(local(caption),()=>app.act(async()=>{
+      // Reuse the ribbon action bound to the range that opened the menu.
+      // The browser selection may collapse as focus moves to a menu item.
+      const style=(command:string,glyph:string)=>{
+        const source=context.commandControl('edit',command);
+        if (!(source instanceof HTMLButtonElement) || !source.dataset.officeCommand) return;
+        const control=button(source.dataset.officeCommand,()=>{
           app.popups.closeAll();
-          await apply({operation:'setTextStyle',pageNumber,target,...range,style:value});
-        }),glyph);
-        if (pressed!==undefined) control.setAttribute('aria-pressed',String(pressed));
-        return control;
+          if (current()) source.click();
+        },glyph);
+        const pressed=source.getAttribute('aria-pressed');
+        if (pressed!==null) control.setAttribute('aria-pressed',pressed);
+        control.disabled=source.disabled;
+        control.title=source.title;
+        toolbar!.append(control);
       };
-      toolbar.append(style(['粗体','Bold'],'bold',{bold:appearance.bold!==true},appearance.bold===true),
-        style(['斜体','Italic'],'italic',{italic:appearance.italic!==true},appearance.italic===true));
-      if (size>1 && size<200) toolbar.append(style(['减小字号','Decrease font size'],'minus',{size:size-1}),
-        element('span','muted',Number(size.toFixed(1))+' pt'),style(['增大字号','Increase font size'],'plus',{size:size+1}));
+      style('Toggle bold','bold');
+      style('Toggle italic','italic');
+      style('Decrease size 1 pt','minus');
+      const size=number(pdfTarget.text?.fontSize);
+      if(size>0)toolbar.append(element('span','muted',Number(size.toFixed(1))+' pt'));
+      style('Increase size 1 pt','plus');
     }
     event.preventDefault();
     app.popups.menu(keyboard?range.getBoundingClientRect():cursor(event),actions,{toolbar});

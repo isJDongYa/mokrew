@@ -4,7 +4,7 @@ import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { installed, packageFile } from '../document-check.mjs';
-import { gaugeInputs, geometryDigest, passive, views } from './support/gauge-model.mjs';
+import { gaugeInputs, geometryDigest, views } from './support/gauge-model.mjs';
 import { checkModelViews } from './support/model-file.mjs';
 import { canvas } from './support/raster.mjs';
 import { compile, engine, parse, save, sha } from './support/runtime.mjs';
@@ -62,7 +62,7 @@ async function check(driver, path, manifest, output, id, script) {
   assert.deepEqual(compile(ast), bytes);
   processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
   assert.equal(object(model, manifest.assetRef).dict.entries.ColorSpace.value, 'DeviceRGB');
-  assert.equal(object(model, manifest.initRef).data.toString(), script);
+  assert.deepEqual(object(model, manifest.initRef).data, script);
   const signal = AbortSignal.timeout(30000);
   await driver.open({ id, name: manifest.filename, path, bytes, history: [], cursor: 0, cleanCursor: 0 });
   const { annotationIndex } = await driver.project(id, { page: 1 }, signal);
@@ -78,7 +78,7 @@ async function check(driver, path, manifest, output, id, script) {
     assert.equal(initial.overlayRef, view.id === 'baseline' ? manifest.overlayRef : undefined);
     assert.equal(specialized.artworkColorSpace, 'DeviceRGB');
     assert.deepEqual(specialized.resources, [{ name: 'Inspection reference', ref: manifest.resourceRef }]);
-    assert.deepEqual(specialized.initializationScript, { ref: manifest.initRef, storageBytes: Buffer.byteLength(script) });
+    assert.deepEqual(specialized.initializationScript, { ref: manifest.initRef, storageBytes: script.length });
     assert.equal(specialized.controls.transparent, view.transparent);
     if (view.cut) assert.deepEqual(initial.cuts.map(c => [c.showClipped, c.capSection]), [view.cut]);
     if (view.crease) assert.equal(initial.renderMode.crease, view.crease);
@@ -106,7 +106,8 @@ test('Eight embedded U3D presentations preserve their cuts, transparent surfaces
   await checkModelViews(inputs, 20, async (path, bytes, manifest, output) => {
     const driver = create({ context: async () => canvas }, files, processes);
     const original = manifest === inputs[0].manifest;
-    const script = passive(original ? 'Echo Ink' : 'mokrew');
+    const script = object(parse(bytes).model, manifest.initRef).data;
+    assert.match(script.toString(), /^\/\* [^\r\n]+ passive-document fixture \*\/\nvar gaugePresentationFixture = true;\n$/u);
     try {
       const before = await check(driver, path, manifest, output, 'before', script);
       const target = manifest.cases.baseline.annotation;

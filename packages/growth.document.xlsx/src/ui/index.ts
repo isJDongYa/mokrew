@@ -58,3 +58,4 @@ export { createSheetSelectionActions } from './sheet-selection-actions.js';
 export { createSheetTransfer } from './sheet-transfer.js';
 export { createWorkbookSurface } from './workbook-surface.js';
 export type { SheetWorkbench, SheetSelection, SelectionHost } from './sheet-workbench.js';
+export { renderOfficePageImages } from './page-images.js';

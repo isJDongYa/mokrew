@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { engine, parse } from './runtime.mjs';
 
-const { parsePdfIndirectObjectAt } = await installed('document/dist/pdf/syntax/objectParser/pdfObjectParser.js');
+const { parsePdfIndirectObjectAt } = await installed('document/dist/pdf/syntax/objectParser/pdfIndirectObjectParser.js');
 const { PdfExternalXrefRequired } = await engine('document/pdfXref');
 export const filename = 'offset-table.bin';
 export const grant = bytes => ({ externalXrefFiles: new Map([[filename, bytes]]) });

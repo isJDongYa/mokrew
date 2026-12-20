@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfExtGstateOperations.mjs
 import { pdfBlendModeFromValue, resolvePdfSoftMask, } from '../graphics/pdfTransparency.js';
-import { colorFromPdfPaintingSpace, pdfColorComponentCount, resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
+import { colorFromPdfPaintingSpace, resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
+import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { applyPdfAdvancedExtGStateParameters } from './pdfExtGstateAdvancedOperations.js';
 import { clampPdfUnitInterval } from './pdfOperatorHelpers.js';

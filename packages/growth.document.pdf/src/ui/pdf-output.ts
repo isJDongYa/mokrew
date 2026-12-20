@@ -5,7 +5,10 @@ import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { showPdfAnnotationExport, type PdfAnnotationImportPreview } from './pdf-annotation-import.js';
 import { showPdfCleanCopy, type PdfCleanCopyOptions } from './pdf-clean-copy.js';
-import { showPdfImageOutput } from './pdf-image-output.js';
+import type { mountPdfReader } from './pdf-reader.js';
+import { showPdfVisualErase } from './pdf-visual-erase.js';
+import { showPdfTextExport, type TextSelection } from './pdf-text-output.js';
+import { showPdfPageCapture, showPdfImageOutput } from './pdf-image-output.js';
 import type { ScanExport } from './pdf-scan-panel.js';
 
 export type PdfOutputHost = OutputHost & {
@@ -14,20 +17,80 @@ export type PdfOutputHost = OutputHost & {
   read(fields: Fields, signal?: AbortSignal): Promise<{document: {id:string;revision:number;name:string};content:Fields}>;
 };
 
-export function createPdfOutput(host: PdfOutputHost) {
+type OutputControls = PdfOutputHost & {
+  readonly reader?: ReturnType<typeof mountPdfReader>;
+  readonly document?: { mode: 'read' | 'edit' };
+  apply(edit: Fields): Promise<void>;
+};
+
+export function createPdfOutput(host: OutputControls) {
   const { app, read } = host;
   const local = (caption: Caption) => officeLabel(app, caption);
   const capture = () => captureDocumentRevision(host, local(['文档已更改，请重新导出','The document changed. Export again.']));
 
-  function images(pages: number[], template='{name}-{page}') {
-    if (!host.signal || !host.document) return;
+  function renderer(template: string) {
     const source = capture();
-    showPdfImageOutput(app, pages, number(host.snapshot.pageCount), source.signal, async (options,signal) => {
+    const generate = async (options: Fields, signal: AbortSignal) => {
       source.check();
       const result = await read({view:'scan-export',mode:'page',template,...options},signal);
+      signal.throwIfAborted();
       source.check(result.document);
       return result.content as ScanExport;
-    }, downloadFile);
+    };
+    return { ...source, generate };
+  }
+
+  function images(pages: number[], template='{name}-{page}', scan=false) {
+    if (!host.signal || !host.document || obj(host.snapshot.pdfAccess).copy === false) return;
+    const source = renderer(template);
+    showPdfImageOutput(app, pages, number(host.snapshot.pageCount), source.signal, source.generate, downloadFile, scan);
+  }
+
+  async function scanCopy() {
+    await commit();
+    images([host.page], undefined, true);
+  }
+
+  async function extractText(pages: number[]) {
+    await commit();
+    if (!host.signal || !host.document || obj(host.snapshot.pdfAccess).copy === false) return;
+    const source = capture();
+    showPdfTextExport(app, host.document.name, pages.length ? pages : [host.page], number(host.snapshot.pageCount),
+      source.signal, async (params, signal) => {
+        source.check();
+        const result = await read({view:'text', textFormat:'structured', ...params}, signal);
+        signal.throwIfAborted();
+        source.check(result.document);
+        return result.content as TextSelection;
+      }, downloadFile);
+  }
+
+  async function eraseArea() {
+    await commit();
+    if (!host.signal || host.document?.mode !== 'edit' || obj(host.snapshot.pdfAccess).modify === false) return;
+    const source = renderer('{name}-{page}-area');
+    host.reader?.selectPageRegion('erase', (page, crop, turn, box) => {
+      if (source.signal.aborted) return;
+      showPdfVisualErase(app, page, source.signal,
+        live => source.generate({pageNumbers:[page], dpi:96, crop, turn, imageFormat:'png', printComments:false, printForms:false}, live),
+        async fillColor => {
+          source.check();
+          if (host.document?.mode !== 'edit' || obj(host.snapshot.pdfAccess).modify === false) {
+            throw new Error(local(['页面已变化，请重新框选。','The page changed. Select the area again.']));
+          }
+          await host.apply({operation:'addVectorShape', pageNumber:page, shape:'rectangle', ...box, fillColor});
+        });
+    });
+  }
+
+  function capturePage() {
+    if (!host.signal || !host.document || obj(host.snapshot.pdfAccess).copy === false) return;
+    const source = renderer('{name}-{page}-region');
+    host.reader?.selectPageRegion('capture', (page, crop, turn) => {
+      if (!source.signal.aborted) showPdfPageCapture(app, page, source.signal, live => source.generate({
+        pageNumbers:[page], dpi:144, crop, turn, imageFormat:'png', printComments:true, printForms:true,
+      }, live), downloadFile);
+    });
   }
 
   async function commit() {
@@ -68,12 +131,13 @@ export function createPdfOutput(host: PdfOutputHost) {
         body=new Blob([values.join('\n\n')],{type:'text/plain'});
       }
     } else {
-      const {scope:range,...parameters}=options;
+      const {scope:range,author,query,...parameters}=options;
       const result=await read({view:kind,...parameters,...(kind==='annotation-data'?{preview:true}:{})},source.signal);
       source.check(result.document);
       const {content}=result;
       suffix=kind==='annotation-data'?'-annotations.xfdf':'.xfdf';
-      if(kind==='annotation-data' && !await showPdfAnnotationExport(app,range==='all'?'all':options.annotationIds?'selected':'pages',
+      if(kind==='annotation-data' && !await showPdfAnnotationExport(app,
+        range==='filtered'?{author:text(author),query:text(query)}:range==='all'?'all':options.annotationIds?'selected':'pages',
         filename+suffix,content.rows as PdfAnnotationImportPreview['rows'],source.signal))return;
       body=new Blob([text(content.xfdf)],{type:'application/xfdf'});
     }
@@ -127,12 +191,12 @@ export function createPdfOutput(host: PdfOutputHost) {
       if(owner.revision!==result.document.revision||host.document?.id!==owner.id||host.document.revision!==owner.revision)throw new Error(local(['请重新选择图片。','Select the image again.']));
       const data=result.content as ScanExport;
       if(data.entries.length!==1||!data.mimeType.startsWith('image/'))throw new Error(local(['无法单独导出。','Cannot extract a single image.']));
-      const description=local(['选中原图 · 包含裁剪范围外的原始像素，不含页面文字、框线或控制柄。','Original image with uncropped pixels. Excludes page text, outlines and handles.']);
+      const description=data.width+' × '+data.height+' px · '+local(['选中原图 · 包含裁剪范围外的原始像素，不含页面文字、框线或控制柄。','Original image with uncropped pixels. Excludes page text, outlines and handles.']);
       const node=element('img');node.src='data:'+data.mimeType+';base64,'+data.base64;node.alt=text(image.name);
       selection(description,node,data.name,()=>downloadFile(new Blob(
         [decodeBase64(data.base64)],{type:data.mimeType}),data.name),signal);
     });
   }
 
-  return { images, commit, exportData, cleanCopy, selection, extractPicture };
+  return { images, scanCopy, extractText, eraseArea, capturePage, commit, exportData, cleanCopy, selection, extractPicture };
 }

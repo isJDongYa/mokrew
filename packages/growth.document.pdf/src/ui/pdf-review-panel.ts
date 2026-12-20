@@ -136,6 +136,14 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
       field(local('回复内容','Reply'),contents),status,
       button(local('保留草稿并返回','Keep draft and return'),()=>{remember();dialog.close()}),send);
     dialog.append(heading,form);
+    // The second press of a double click on Reply can land on the modal
+    // backdrop after the first press has already focused the draft.
+    dialog.addEventListener('mousedown',event=>{
+      if (event.target!==dialog || event.button!==0) return;
+      const bounds=dialog.getBoundingClientRect();
+      if (event.clientX<bounds.left || event.clientX>=bounds.right
+        || event.clientY<bounds.top || event.clientY>=bounds.bottom) event.preventDefault();
+    });
     const detach=new MutationObserver(()=>{if (!panel.isConnected && dialog.open) dialog.close()});
     dialog.addEventListener('close',()=>{
       delete panel.dataset.pdfReviewReply;

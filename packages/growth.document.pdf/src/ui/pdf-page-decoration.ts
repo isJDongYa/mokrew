@@ -1,3 +1,4 @@
+import {watermarkStyleControls,type WatermarkImage} from './pdf-watermark-styles.js';
 import { element, field, input } from '@mokrew/workbench/ui/elements';
 import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -9,7 +10,8 @@ export type PdfDecorationPreview = (edit:Fields,page:number,signal:AbortSignal)=
 export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, options: {
   first: number; last: number; text: string; number: number; digits: number; fontSize: number; color: number[];
   offsetX?:number; offsetY?:number; angle?:number; opacity?:number;
-  group?:string; parity?:string; numbering?:string;
+  face?:string;pattern?:string;spacing?:number;
+  group?:string; parity?:string; numbering?:string; alignment?:string;
 }): Fields {
   const sizes = records(snapshot.pageSizes);
   const { first, last, text, number, digits, fontSize, color } = options;
@@ -32,14 +34,20 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     throw new RangeError('PDF decoration requires valid offsets, an angle from −180° through 180°, and opacity above zero');
   }
   const measure = document.createElement('canvas').getContext('2d');
-  if (measure) measure.font = fontSize + 'px Arial, Helvetica, sans-serif';
+  const face=kind==='watermark'?options.face:undefined;
+  const font=face==='Courier'?'Courier New':face==='Times-Roman'?'Times New Roman':face==='SimSun'?'Songti SC':'Arial';
+  if (measure) measure.font = fontSize + 'px "'+font+'", "Songti SC", sans-serif';
   const id=(options.group??kind).trim();
   const parity=options.parity??'all';
   if(!/^[A-Za-z0-9_-]{1,48}$/u.test(id))throw new Error('Use 1–48 letters, digits, underscores or hyphens for a group name');
   const sequence=kind==='page-number'&&first===1&&last===sizes.length&&parity==='all'&&options.numbering!=='fixed';
+  const furniture=kind==='header'||kind==='footer';
+  const alignment=options.alignment??'left';
+  if(furniture && !['left','right','center'].includes(alignment))throw new Error('Invalid header or footer alignment');
   const commands = sizes.slice(first - 1, last).flatMap((page, index) => {
     if(parity!=='all'&&(first+index)%2!==Number(parity==='odd'))return [];
-    const value = numbered ? text + String(number + index).padStart(kind === 'bates' ? digits : 0, '0') : text;
+    const value = numbered ? text + String(number + index).padStart(kind === 'bates' ? digits : 0, '0')
+      : furniture ? text.replace(/\{(page|pages)\}/gu,(_,name)=>String(name==='page'?first+index:sizes.length)) : text;
     const rotation = numeric(page.rotation);
     const unit = numeric(page.userUnit) || 1;
     const crop = page.cropBox;
@@ -49,7 +57,8 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     const length = measure?.measureText(value).width ?? value.length * fontSize * .55;
     const radians=angle*Math.PI/180;
     const vx=length*Math.cos(radians),vy=length*Math.sin(radians);
-    const inline=offsetX+(kind==='watermark' ? (width-vx)/2 : numbered ? width-24-length : 24);
+    const inline=offsetX+(kind==='watermark' || furniture&&alignment==='center' ? (width-vx)/2
+      : numbered||furniture&&alignment==='right' ? width-24-vx : 24);
     const block=offsetY+(kind==='watermark' ? (height+vy)/2 : kind==='header' ? 24+fontSize : height-(kind==='bates'?44:24));
     if ([inline,inline+vx].some(position=>position<0 || position>width)
       || [block,block-vy].some(position=>position<fontSize || position>height)) {
@@ -59,8 +68,17 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     const point = rotation === 90 ? { x: left + b, y: bottom + i }
       : rotation === 180 ? { x: right - i, y: bottom + b }
       : rotation === 270 ? { x: right - b, y: top - i } : { x: left + i, y: top - b };
+    const spacing=options.spacing??144;
+    let grid:number[]|undefined;
+    if(kind==='watermark'&&options.pattern==='tile'){
+      if(!Number.isFinite(spacing)||spacing<=0||spacing>14400)throw new Error('Invalid watermark spacing');
+      const step=spacing/unit;
+      const cols=Math.floor((right-left)/(2*step)),rows=Math.floor((top-bottom)/(2*step));
+      if((2*cols+1)*(2*rows+1)>225)throw new Error('请增大水印间距，每页最多支持 225 个平铺位置。');
+      grid=[cols,rows,step,step];
+    }
     return [{ operation: 'appendText', pageNumber: first + index, text: value, ...point, fontSize: fontSize / unit,
-      decoration:{role:kind,id,...(sequence?{policy:'sequence',start:number,prefix:text}:{policy:'fixed'})},
+      decoration:{role:kind,id,...(face?{face}:{}),...(grid?{grid}:{}),...(sequence?{policy:'sequence',start:number,prefix:text}:{policy:'fixed'})},
       color, rotationDegrees: (rotation + angle) % 360, ...(opacity===1 ? {} : {opacity}) }];
   });
   if(!commands.length)throw new Error('No page in the selected range matches this parity');
@@ -69,12 +87,19 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
 
 export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DOMRect,
   fields:OfficeField[], prepare:(values:Record<string,string>)=>Fields, inspect:PdfDecorationPreview,
-  options:{page:number;total:number;signal:AbortSignal;automatic?:boolean}): void {
+  options:{page:number;total:number;signal:AbortSignal;automatic?:boolean;note?:string;watermarkImage?:WatermarkImage;commit?:(edit:Fields)=>Promise<void>}): void {
   if (options.signal.aborted) return;
   const label=tools.label.bind(tools);
   const panel=element('div','menu form-popover pdf-decoration-form');
   const form=element('form');
   const inputs=fields.map(spec=>{
+    if(spec.options){
+      const control=element('select','office-select');
+      control.setAttribute('aria-label',label(spec.label));
+      for(const [value,caption] of spec.options)control.add(new Option(label(caption),value));
+      control.value=spec.value??'';
+      return {id:spec.id,control,view:field(label(spec.label),control)};
+    }
     if(spec.id==='parity'||spec.id==='numbering') {
       const control=element('select','office-select');
       control.setAttribute('aria-label',label(spec.label));
@@ -107,6 +132,11 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
   paper.hidden=true;
   const actions=element('div','pdf-decoration-actions');
   actions.append(field(pageLabel,page),preview,confirm);
+  if(options.note)form.append(element('p','muted',options.note));
+  if(inputs.some(({id})=>id==='alignment'))form.append(element('p','muted',label([
+    '文字中可用 {page} 表示当前页，{pages} 表示文档总页数。同名组只更新所选页。',
+    'Use {page} for the current page and {pages} for the document total. A matching group updates only the selected pages.',
+  ])));
   form.append(settings,actions,status,paper);
   panel.append(form);
   let active:AbortController|undefined;
@@ -140,8 +170,11 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
         paper.alt=caption;
         paper.src='data:image/png;base64,'+stringValue(result.image);
         paper.hidden=false;
-        const under=edit.operation==='setPageBackground';
-        status.textContent=caption+' · '+(under?label(['正文下方','Below page content']):label(['正文上方','Above page content']))
+        const under=edit.operation==='setPageBackground'||edit.layer==='back';
+        status.textContent=caption+' · '+(edit.operation==='removePageWatermark'
+          ? label(['移除选中水印后','After removing the selected watermark'])
+          : edit.operation==='removePageDecoration'?label(['移除选中页面装饰后','After removing the selected page decoration'])
+          : under?label(['正文下方','Below page content']):label(['正文上方','Above page content']))
           +(edit.operation==='appendText' ? ' · '+String(edit.rotationDegrees??0)+'° · '+label(['不改变页标签','Page labels unchanged']) : '');
       } catch(error) {
         if (!signal.aborted) status.textContent=error instanceof Error ? error.message : String(error);
@@ -149,6 +182,17 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
     });
   }
   preview.addEventListener('click',showPreview);
+  const preset=inputs.find(item=>item.id==='preset')?.control;
+  if(preset||options.watermarkImage)watermarkStyleControls(tools,settings,inputs,status,()=>prepare(values()),options.watermarkImage);
+  preset?.addEventListener('change',()=>{
+    if(!preset.value)return;
+    previewing=true;
+    if(preset.value.startsWith('saved:'))return;
+    const text=preset.value;
+    const style:Record<string,string>={text,face:'',pattern:'single',spacing:'144',size:'42',angle:'32',opacity:'32',
+      color:text==='内部资料'?'#475d74':'#b0232a',offsetX:'0',offsetY:'0'};
+    for(const {id,control} of inputs)if(style[id]!==undefined)control.value=style[id];
+  });
   function queuePreview():void {
     if (!previewing || confirm.disabled) return;
     dispose();
@@ -165,7 +209,9 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
     dispose();
     tools.app.act(async()=>{
       try {
-        await tools.dispatch(prepare(values()));
+        const edit=prepare(values());
+        if(options.commit)await options.commit(edit);
+        else await tools.dispatch(edit);
         if (panel.isConnected) tools.app.popups.close();
       } catch(error) {
         status.textContent=error instanceof Error ? error.message : String(error);
@@ -175,7 +221,10 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
     });
   });
   function close():void { remove() }
-  const remove=tools.app.popups.open(anchor,panel,true,false,'bottom',()=>{
+  // Loading the real page preview resizes the popup. Its ribbon group
+  // can collapse at this point, invalidating the original button.
+  const location=anchor instanceof HTMLElement?anchor.getBoundingClientRect():anchor;
+  const remove=tools.app.popups.open(location,panel,true,false,'bottom',()=>{
     dispose();
     options.signal.removeEventListener('abort',close);
   });

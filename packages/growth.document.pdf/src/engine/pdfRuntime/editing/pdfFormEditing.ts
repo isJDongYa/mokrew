@@ -40,7 +40,8 @@ export function validatePdfFormCommand(model, command) {
     if (field.dateFormat && command.value && !validPdfStandardDate(command.value,field.dateFormat)) {
         throw new RangeError(`PDF date must be a valid ${field.dateFormat} value: ${field.name}`);
     }
-    if (field.type === 'Ch') validatePdfChoiceFieldValue(field, command.value);
+    if (field.type === 'Ch') validatePdfChoiceFieldValue(field, command.value, command.selectedIndexes);
+    else if (command.selectedIndexes !== undefined) throw new TypeError('PDF indexes only apply to choice fields');
     if (field.type === 'Btn') {
         if (command.value === 'Off' && field.value !== 'Off' && (field.flags & (1 << 15)) && (field.flags & (1 << 14))) {
             throw new Error(`PDF radio field does not allow clearing its selected value: ${command.fieldName}`);
@@ -48,19 +49,22 @@ export function validatePdfFormCommand(model, command) {
         validatePdfButtonFieldValue(field, command.value);
     }
     if (['Tx', 'Ch'].includes(field.type) && (field.widgets?.length ?? 0) > 0) {
-        formTextAppearancePlan(model, field, command.value ?? []);
+        formTextAppearancePlan(model, field, command.value ?? [], command.selectedIndexes);
     }
 }
 
-export function applyPdfFormCommandValues(model, command, formValues) {
+export function applyPdfFormCommandValues(model, command, formValues, formIndexes) {
     if (command.kind === 'pdf.setFormFieldValue') {
         formValues.set(command.fieldName, command.value);
+        if (command.selectedIndexes !== undefined) formIndexes.set(command.fieldName, command.selectedIndexes);
+        else formIndexes?.delete(command.fieldName);
         return;
     }
     const resetFields = command.kind === 'pdf.executeFormAction'
         ? pdfResetFormActionFields(model, command) : pdfResetFormFields(model, command);
     for (const field of resetFields) {
         formValues.set(field.name, PDF_FORM_VALUE_RESET);
+        formIndexes?.delete(field.name);
     }
 }
 

@@ -8,6 +8,7 @@ import {collectPdfNameTree,pdfStructureRefKey,pdfStructureResolvedArray,pdfStruc
 import {decodePdfStreamData} from '../filters/pdfFilters.js';
 import {decodePdfEmbeddedStreamData} from '../filters/pdfEmbeddedStreamData.js';
 import {normalPdfAnnotationAppearanceValue,pdfAnnotationIsVisible} from './pdfAnnotationAppearanceResolver.js';
+import {usesPdfMember} from './pdfFieldUse.js';
 import {pdfPrinterMarkDetails} from './pdfPrintCropMarks.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import {pdfModelCuts,pdfModelGeospatial,pdfModelMeasures,pdfModelRenderMode,pdfModelUnits} from '../model3d/pdfModelViewDetails.js';
@@ -157,9 +158,13 @@ function poster(document,value) {
 function projection(document,value) {
     const source=reader(document,value);
     if (!source.dict) return undefined;
-    return compact({ type:source.name('Subtype'), clipping:source.name('CS'), near:source.numeric('N'),far:source.numeric('F'),
-        fieldOfView:source.numeric('FOV'), perspectiveScale:source.numeric('PS') ?? source.name('PS'),
-        orthographicScale:source.numeric('OS'), orthographicBehavior:source.name('OB') });
+    const active=key=>usesPdfMember('projection',key,source.get);
+    return compact({ type:source.name('Subtype'), clipping:source.name('CS'),
+        near:active('N')?source.numeric('N'):undefined,far:active('F')?source.numeric('F'):undefined,
+        fieldOfView:active('FOV')?source.numeric('FOV'):undefined,
+        perspectiveScale:active('PS')?source.numeric('PS')??source.name('PS'):undefined,
+        orthographicScale:active('OS')?source.numeric('OS'):undefined,
+        orthographicBehavior:active('OB')?source.name('OB'):undefined });
 }
 function view3D(document,value,instances) {
     const view=reader(document,value);
@@ -182,7 +187,7 @@ function view3D(document,value,instances) {
         .map(item=>pdfStructureStringValue(pdfStructureResolvedValue(document,item)));
     const u3dPath=path.length && path.length<=32 && path.every(Boolean) ? path : undefined;
     const overlay=view.get('O');
-    const overlayRef=matrixSource && view.raw('P')!==undefined && isPdfStream(overlay)
+    const overlayRef=matrixSource && usesPdfMember('modelView','O',view.get) && isPdfStream(overlay)
         && pdfNameValue(pdfStructureResolvedValue(document,overlay.dict.entries.Subtype))==='Form' ? ref(view.raw('O')) : undefined;
     return compact({ref:ref(value),name:view.text('XN'),internalName:view.text('IN'),matrixSource,overlayRef,u3dPath,
         cameraToWorld:matrixSource!=='U3D' ? view.numbers('C2W') : undefined,
@@ -238,7 +243,7 @@ function classicModelAnimation(document,stream) {
     const mode=style.name('Subtype');
     const playCount=style.numeric('PC') ?? 0;
     const speed=style.numeric('TM') ?? 1;
-    if ((mode!=='Linear' && mode!=='Oscillating') || !Number.isSafeInteger(playCount) || !Number.isFinite(speed) || speed<=0) return undefined;
+    if (!usesPdfMember('modelAnimation','PC',style.get) || (mode!=='Linear' && mode!=='Oscillating') || !Number.isSafeInteger(playCount) || !Number.isFinite(speed) || speed<=0) return undefined;
     return {mode,playCount,speed,index:0};
 }
 function richMedia(document,annotation) {
@@ -282,7 +287,8 @@ function richMedia(document,annotation) {
         transparent:presentation.boolean('Transparent'),view:viewWithState(activation.raw('View')),
         configuration:ref(activation.raw('Configuration')),scriptDeclarations:activation.list('Scripts').length,
         window:richMediaWindow(document,presentation.raw('Window')),
-        animation:animation.dict && compact({mode:animation.name('Subtype'),playCount:animation.numeric('PlayCount'),speed:animation.numeric('Speed'),index:animation.numeric('AO')}),
+        animation:animation.dict && compact({mode:animation.name('Subtype'),playCount:usesPdfMember('richAnimation','PlayCount',animation.get)?animation.numeric('PlayCount'):undefined,
+            speed:usesPdfMember('richAnimation','Speed',animation.get)?animation.numeric('Speed'):undefined,index:animation.numeric('AO')}),
     })});
 }
 
@@ -422,7 +428,7 @@ function mediaPlayerList(document,value) {
             unknownFields:Object.keys(id.dict?.entries ?? {}).some(key=>!['Type','U','L','LI','H','HI','OS'].includes(key)),
             requiredOptions:Object.keys(reader(document,info.raw('MH')).dict?.entries ?? {}).length>0});
     });
-    return {required:entries('MU'),alternatives:entries('A'),excluded:entries('NU')};
+    return {required:entries('MU'),alternatives:usesPdfMember('players','A',players.get)?entries('A'):[],excluded:entries('NU')};
 }
 
 function mediaScreen(document,value) {
@@ -437,8 +443,8 @@ function mediaScreen(document,value) {
     return compact({mode:merged.numeric('W'),background:merged.numbers('B'),opacity:merged.numeric('O'),monitor:merged.numeric('M'),
         required:Object.keys(required.dict?.entries ?? {}),floating:floating.dict && compact({
             dimensions:floating.numbers('D'),relativeTo:floating.numeric('RT'),position:floating.numeric('P'),
-            offscreen:floating.numeric('O'),titleBar:floating.boolean('T'),closeButton:floating.boolean('UC'),resizing:floating.numeric('R'),
-            titles:floating.list('TT').map(pdfStructureStringValue),required:Object.keys(floatingRequired.dict?.entries ?? {}),
+            offscreen:floating.numeric('O'),titleBar:floating.boolean('T'),closeButton:usesPdfMember('floatingWindow','UC',floating.get)?floating.boolean('UC'):undefined,resizing:floating.numeric('R'),
+            titles:usesPdfMember('floatingWindow','TT',floating.get)?floating.list('TT').map(pdfStructureStringValue):[],required:Object.keys(floatingRequired.dict?.entries ?? {}),
         })});
 }
 function screenRendition(document,value,depth=0,budget={ remaining:maxMediaEntries }) {

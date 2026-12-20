@@ -25,8 +25,9 @@ export function decodePdfImagePixels(context, stream, resolved = resolvePdfImage
     const sampleComponents = jpx?.components ?? components;
     const embeddedMask=Boolean(jpx?.maskMode);
     const decode = pdfImageDecodeArray(context, stream, colorSpace,jpx ? bitsPerComponent : undefined);
-    const colorKeyMask = embeddedMask ? null : numberArray(context.resolveValues(stream.dict.entries.Mask));
     const alpha = embeddedMask ? null : pdfImageAlphaMask(context, stream, width, height);
+    // A subsidiary soft mask takes precedence over both forms of /Mask.
+    const colorKeyMask = embeddedMask || alpha ? null : numberArray(context.resolveValues(stream.dict.entries.Mask));
     const colorChannels=jpx?.colorChannels ?? Array.from({length:sampleComponents},(_,index)=>index).filter(index=>index!==jpx?.alphaChannel);
     const matteSpace = colorSpace.kind === 'Indexed' ? colorSpace.baseSpace : colorSpace;
     const matte = matteSpace && alpha?.matte?.length === pdfImageComponentCount(matteSpace) ? alpha.matte : null;

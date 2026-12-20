@@ -471,12 +471,23 @@ test('interactive terminal run and read cards follow the job through completion,
     const start = (command, timeoutMs) => f.send(session, 'internal_terminal_run', { id, command, waitMs: 0, timeoutMs });
     const result = async request => firstResult(await f.finish(request));
     const read = (runId, waitMs) => f.send(session, 'internal_terminal_read', { id, runId, waitMs });
-    const request = await start('node -e "setTimeout(() => console.log(12345), 1800)"');
+    // Keep the child live until both cards have observed it. Persisting the
+    // first turn can take longer than a fixed timer on a busy filesystem.
+    writeFileSync(join(cwd, 'wait.cjs'), `
+      const { existsSync } = require('node:fs');
+      const timer = setInterval(() => {
+        if (!existsSync('release')) return;
+        clearInterval(timer);
+        console.log(12345);
+      }, 25);
+    `);
+    const request = await start('node wait.cjs');
     const firstTurn = await f.finish(request);
     const early = firstResult(firstTurn);
     assert.ok(['starting', 'running'].includes(early.summary.status), early.text);
     const observation = await read(early.summary.runId, 0);
     assert.ok(['starting', 'running'].includes((await result(observation)).summary.status));
+    writeFileSync(join(cwd, 'release'), '');
     const done = await result(await read(early.summary.runId, 5000));
     assert.equal(done.summary.status, 'exited', done.text);
     assert.equal(done.text.trim(), '12345');

@@ -4,6 +4,8 @@ import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import type { OfficeField } from '@mokrew/document/ui/office-ribbon';
+import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import type { PdfReviewTools } from './office-pdf-annotations.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -43,12 +45,17 @@ function selectedQuads(target: PdfSelection) {
   return [...unique.values()].flat();
 }
 
-export function pdfRedactionTools(view: OfficeView, target: PdfSelection, review?: PdfReviewTools) {
+export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:Fields[], rgb:(hex:string)=>number[], review?: PdfReviewTools) {
   const { tools } = view;
   const selected = object(target.annotation);
   const annotationId = selected.subtype === 'Redact' && typeof selected.ref === 'string' ? stringValue(selected.id) : '';
   const rect = Array.isArray(selected.rect) && selected.rect.length === 4 && selected.rect.every(Number.isFinite) ? selected.rect as Box : undefined;
   const writable = Boolean(annotationId) && !(numeric(selected.flags) & (64 | 128));
+  const version=review?.redactionVersion?.();
+  const checkVersion=()=>{
+    if(!version||version!==review?.redactionVersion?.())
+      throw new Error(tools.label(['PDF 已变化，请重新选择遮盖标记和页面。','The PDF changed. Select the marks and pages again.']));
+  };
   const position = (kind: string, pageNumber: number, fields: Fields) => ({ operation: kind, pageNumber, ...fields });
   const create = (pageNumber: number, box: Fields, quadPoints?: number[]) => position('addRedactAnnotation', pageNumber, {
     ...box, ...(quadPoints ? { quadPoints } : {}), text: tools.label(['待遮盖', 'Marked for redaction']),
@@ -66,6 +73,43 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, review
     }
     review?.draw?.('redaction-area', ({ page, points }) => tools.app.act(() => tools.dispatch(create(page, bounds(points)))));
   }, { disabled: !review?.draw && !target.selectedArea });
+  const appearance=(current:Fields):OfficeField[]=>{
+    const color=current.interiorColor;
+    const fill=Array.isArray(color)&&color.length===3&&color.every(v=>Number.isFinite(v)&&v>=0&&v<=1)
+      ? '#'+color.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('') : '#000000';
+    return [
+      {id:'fill',label:['遮盖填充','Redaction fill'],type:'color',value:fill},
+      {id:'caption',label:['遮盖说明（可选）','Overlay text (optional)'],value:stringValue(current.overlayText)},
+      {id:'repeat',label:['说明排布','Overlay text layout'],value:current.repeatOverlayText===true?'repeat':'once',
+        options:[['once',['居中一次','Center once']],['repeat',['重复排列','Repeat']]]},
+    ];
+  };
+  const readAppearance=(values:Record<string,string>)=>{
+    checkVersion();
+    const fillColor=rgb(values.fill!);
+    const light=fillColor[0]!*0.299+fillColor[1]!*0.587+fillColor[2]!*0.114>0.5;
+    const overlayText=values.caption?.trim()||null;
+    return {fillColor,overlayText,repeatOverlayText:!!overlayText&&values.repeat==='repeat',
+      defaultAppearance:overlayText?'/Helv 12 Tf '+(light?'0':'1')+' g':null,justification:overlayText?1:null};
+  };
+  const selectedPages=review?.selectedPages?.()??[];
+  const pages=tools.form(['标记整页待遮盖','Mark full pages for redaction'],'files',[
+    {id:'pages',label:['待标记页码范围','Pages to mark'],value:selectedPages.length?selectedPages.join(','):String(target.page)},
+    ...appearance({}),
+  ],version&&sizes.length ? values=>{
+    const style=readAppearance(values);
+    const chosen=pdfPageRange(values.pages??'',sizes.length,1000);
+    if (!chosen.length)throw new Error(tools.label(['请输入有效页码。一次撤销操作最多包含 1000 个标记。','Enter a valid range of up to 1,000 marks per undo step.']));
+    const edits=chosen.map(n=>{
+      const box=sizes[n-1]?.mediaBox;
+      if(!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite)||box[2]<=box[0]||box[3]<=box[1])
+        throw new Error(tools.label(['整页尺寸不可用，请重新打开文档。','The page size is unavailable. Reopen the document.']));
+      return create(n,{x:box[0],y:box[1],width:box[2]-box[0],height:box[3]-box[1],...style});
+    });
+    return edits.length===1 ? edits[0]! : {operation:'batch',edits};
+  }:undefined,'position');
+  const style=tools.form(['设置遮盖外观','Set redaction appearance'],'paint-bucket',appearance(selected),
+    version&&writable ? values=>position('updateRedactAnnotation',target.page,{annotationId,...readAppearance(values)}) : undefined,'position');
   const preview = tools.action(['预览遮盖外观', 'Preview redaction appearance'], 'eye',
     () => tools.app.act(() => review?.previewRedaction(target.page, annotationId)), { disabled: !annotationId || !review });
   const apply = tools.action(['导出脱敏副本', 'Export redacted copy'], 'file-output',
@@ -81,7 +125,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, review
   }, { disabled: !rect || !writable || !review?.draw });
   const withdraw = tools.command(['撤回遮盖标记', 'Remove redaction mark'], 'trash-2',
     writable ? position('deleteAnnotation', target.page, { annotationId }) : undefined);
-  return { text, area, preview, move, withdraw, apply };
+  return { text, area, pages, style, preview, move, withdraw, apply };
 }
 
 export function showPdfRedactionPreview(app: Workbench, result: Appearance, signal: AbortSignal) {

@@ -10,10 +10,12 @@ import { advancePdfTextMatrix, showNextPdfTextLine, } from './pdfTextOperations.
 function describeFont(font,decoded,state) {
     const match=font.subtype==='Type3' ? 'type3' : font.fontSource ?? 'unresolved';
     const glyphs=decoded.glyphs.map(glyph=>{
-        const gid=glyph.glyphIndex ?? glyph.cffGlyphIndex;
+        const gid=font.type1Font ? glyph.type1Index : glyph.glyphIndex ?? glyph.cffGlyphIndex;
+        const coverage=font.type1Font ? (glyph.missingGlyph ? 'missing' : 'mapped')
+            : gid>0 ? 'mapped' : gid===0 ? 'missing' : 'unknown';
         const advance=gid>0 && font.trueTypeFont ? font.trueTypeFont.advanceWidth(gid) : null;
         const intrinsic=advance==null ? undefined : advance*state.fontSize*state.horizontalScale/(font.trueTypeFont.unitsPerEm*100);
-        return {code:glyph.sourceHex,gid,coverage:gid>0 ? 'mapped' : gid===0 ? 'missing' : 'unknown',
+        return {code:glyph.sourceHex,gid,coverage,
             documentWidth:glyph.width,...(intrinsic!==undefined?{intrinsic,delta:intrinsic-glyph.width}:{})};
     });
     return {requested:font.displayName,matched:font.matchedFamily,match,sha256:font.fingerprint?.(),
@@ -51,6 +53,16 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     const itemIndex = context.textItems.length;
     const paintIndex = context.renderOps.length;
     const { span, operatorIndex, reference, astSelection } = context.textSource;
+    if (font.type1Font && context.diagnostics) {
+        for (const [index,glyph] of decoded.glyphs.entries()) {
+            if (context.diagnostics.length>=1000) break;
+            if (!glyph.missingGlyph) continue;
+            context.diagnostics.push({source:'pdf-font',code:'pdf-font.missing-glyph',severity:'warning',
+                pageNumber:context.pageNumber,sourceSpan:span,operatorIndex,textOperandIndex,
+                ...(reference?.objectNumber!==undefined?{streamReference:[reference.objectNumber,reference.generationNumber]}:{}),
+                fontResource:font.resourceId,byteOffset:index,sourceHex:glyph.sourceHex,glyphName:glyph.glyphName});
+        }
+    }
     const editTarget = font.program?.issue ? undefined : context.currentEditTarget?.(textOperandIndex);
     const paintMode = textState.renderingMode;
     const restriction = pdfNativeTextEditRestriction(font, decoded, paintMode) ?? context.textRestriction;
@@ -88,6 +100,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
                 charSpacing:textState.charSpacing,wordSpacing:textState.wordSpacing,scale:textState.horizontalScale,rise:textState.textRise,
                 ...context.editorTextStyle}} : {}),
         ...(font.subtype === 'Type0' || context.agentReading ? { sourceCodes: decoded.glyphs.map(glyph=>({
+            ...(glyph.missingGlyph?{missingGlyph:true}:{}),
             hex:glyph.sourceHex, ...(glyph.cid!==undefined ? {cid:glyph.cid} : {}), unicodeMapped:glyph.unicodeMapped,
             ...(context.glyphDetails ? {code:glyph.code,unicode:glyph.text,mapping:glyph.mapping,
                 ...(glyph.conflict?{conflict:true}:{}),...(glyph.glyphName?{glyphName:glyph.glyphName}:{}),
@@ -100,6 +113,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         ...(context.semanticTag ? {semanticTag:context.semanticTag} : {}),
         ...context.ocr,
         contentSource: {
+            ...(context.textSource.formPath ? {formPath:context.textSource.formPath} : {}),
             ...(context.textSource.appearance ? {kind:context.textSource.appearance} : {}),
             start: span.start,
             end: span.end,

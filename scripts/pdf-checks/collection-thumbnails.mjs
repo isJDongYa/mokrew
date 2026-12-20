@@ -162,8 +162,10 @@ async function editFolders(session) {
     assert.deepEqual(await saved.data(b.thumbnailResourceId), original.bytes);
     assert.equal(data.attachments[0].thumbnailResourceId, undefined);
     assert.equal(await saved.asset(file.thumbnailResourceId), undefined);
-    await assert.rejects(() => saved.data(file.resourceId), /已过期或来自其他文档/u);
-    assert.deepEqual(await saved.data(data.attachments[0].resourceId), csv);
+    await assert.rejects(() => saved.data(file.resourceId), /附件引用已过期/u);
+    const reopened = data.attachments.find(item => item.filename === file.filename);
+    assert.ok(reopened && reopened.resourceId !== file.resourceId);
+    assert.deepEqual(await saved.data(reopened.resourceId), csv);
     const root = model.resolve(model.catalog.entries.Collection).entries.Folders;
     const left = model.resolve(model.resolve(root).entries.Child).entries;
     const right = model.resolve(left.Next).entries;

@@ -70,9 +70,6 @@ export function validatePdfAttachmentCommand(model, command) {
         validatePdfAttachmentContentType(command.contentType);
         validateAttachmentAssociation(command.association);
         decodePdfAttachmentBase64(command.dataBase64);
-        if (attachments.some(({ filename, nameTreeKey }) => filename === command.filename || nameTreeKey === command.filename)) {
-            throw new Error(`PDF attachment already exists with filename: ${command.filename}`);
-        }
         return;
     }
     if (typeof command.attachmentId !== 'string' || command.attachmentId.length === 0) {
@@ -143,6 +140,15 @@ function attachmentEntries(model) {
     const names = pdfStructureResolvedDict(model, model.catalog.entries.Names);
     const embeddedFiles = names?.entries.EmbeddedFiles;
     return collectPdfNameTree(model, embeddedFiles).entries.map((entry) => ({ ...entry }));
+}
+
+// EmbeddedFiles keys must be unique. Filespec /F and /UF are display names
+// and can legitimately repeat for independent attached streams.
+function attachmentTreeKey(entries, filename) {
+    const used = new Set(entries.map(entry => decodePdfTextString(entry.name)));
+    let key = filename;
+    for (let suffix = 2; used.has(key); suffix++) key = filename + ' (' + suffix + ')';
+    return pdfNameTreeTextKey(key);
 }
 
 function collectionFolderIds(model, collection) {
@@ -221,7 +227,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
                 ...(command.association ? { AFRelationship: name(command.association) } : {}),
                 EF: dict({ F: embeddedRef }),
             });
-            entries.push({ name: filename, value: fileSpecRef });
+            entries.push({ name: attachmentTreeKey(entries, command.filename), value: fileSpecRef });
             namesChanged = true;
             if (command.association) associatedFiles.push(fileSpecRef);
             continue;

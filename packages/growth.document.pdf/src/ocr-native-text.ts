@@ -160,6 +160,7 @@ export function pdfRegionText(native:PdfText[], runs:OcrLine[], region:Box) {
   const selected=native.flatMap(item=>nativeSpans(item,region));
   const spans=[...selected];
   const nativeCount=spans.length;
+  const recognized:{text:string;confidence:number}[]=[];
   for(const run of runs) {
     if(!run.text.trim()||!insideRegion(run.rect,region)) continue;
     const covered=selected.some(({rect})=>{
@@ -167,7 +168,10 @@ export function pdfRegionText(native:PdfText[], runs:OcrLine[], region:Box) {
       const height=Math.min(run.rect[3],rect[3])-Math.max(run.rect[1],rect[1]);
       return width>0 && height>0 && width*height>=.8*(run.rect[2]-run.rect[0])*(run.rect[3]-run.rect[1]);
     });
-    if(!covered)spans.push({text:run.text,rect:run.rect,source:'image'});
+    if(!covered){
+      spans.push({text:run.text,rect:run.rect,source:'image'});
+      recognized.push({text:run.text,confidence:run.confidence});
+    }
   }
   const imageCount=spans.length-nativeCount;
   const sorted=spans.sort((a,b)=>b.rect[3]-a.rect[3]||a.rect[0]-b.rect[0]);
@@ -183,5 +187,5 @@ export function pdfRegionText(native:PdfText[], runs:OcrLine[], region:Box) {
     const gap=prev && span.rect[0]-prev.rect[2]>.14*(span.rect[3]-span.rect[1]);
     return value+(gap&&!/\s$/u.test(value)&&!/^\s/u.test(span.text)?' ':'')+span.text;
   },'').trim()).filter(Boolean).join('\n');
-  return {text,nativeCount,imageCount};
+  return {text,nativeCount,imageCount,recognized};
 }

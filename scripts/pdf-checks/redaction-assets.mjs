@@ -10,7 +10,7 @@ const alternate='arlington-alternate-image-selection/pdf20-alternate-image-selec
 const printing='pdf-core-mokrew-k196-alternate-thumb-20261214-b637.pdf';
 const independent=(file,script)=>JSON.parse(execFileSync(verifier,['-c',
   'import pikepdf as pk,pymupdf as mu,sys,json\npdf=pk.open(sys.argv[1],attempt_recovery=False)\nassert not pdf.check_pdf_syntax()\n'+script,file],{encoding:'utf8'}));
-async function redaction(ctx,name,dest,marks,expectShared=false) {
+async function redaction(ctx,name,dest,marks,expectShared=false,style={}) {
   const bytes=sample(name),path=join(ctx.project,'input.pdf');
   copyFileSync(join(fixtures,name),path);
   const {id}=await ctx.send('document.open',{path,editor:true});
@@ -19,7 +19,7 @@ async function redaction(ctx,name,dest,marks,expectShared=false) {
   const ids=async()=>(await preview('text-redaction-options')).marks.map(item=>item.id);
   const status=()=>ctx.send('document.status',{id});
   for (const [i,[x,y,width,height]] of marks.entries()) {
-    const edit={operation:'addRedactAnnotation',pageNumber:1,x,y,width,height,text:'test area'};
+    const edit={operation:'addRedactAnnotation',pageNumber:1,x,y,width,height,text:'test area',...style};
     await ctx.send('document.pdfEdit',{id,revision:(await status()).revision,edit});
     if(i===0){
       await ctx.send('document.command',{id,direction:'undo'});
@@ -139,4 +139,39 @@ print(json.dumps(values))`);
   const {glyphHits,invisibleGlyphHits}=evidence.report.coverage[0];
   assert.deepEqual([glyphHits,invisibleGlyphHits],[2*'DUPLICATE-195'.length,'DUPLICATE-195'.length]);
   save('duplicates',{...evidence,original,witness});
+}));
+
+for(const repeat of [false,true])test('PDF-U13-015 the redacted copy contains a new caption-only image, repeat='+repeat,()=>setup(async ctx=>{
+  const name=repeat?'repeat-caption':'single-caption';
+  const style={fillColor:[34/255,68/255,102/255],overlayText:'REVIEW',repeatOverlayText:repeat,
+    defaultAppearance:'/Helv 12 Tf 1 g',justification:1};
+  const {ast,...result}=await redaction(ctx,privateDoc,name,[[53,221,165,31]],false,style);
+  const witness=independent(result.file,`
+page=pdf.pages[0]
+text=[str(a[0]) for a,op in pk.parse_content_stream(page) if str(op)=='Tj']
+assert text==['PUBLIC-195','KEEP-HIDDEN-195'],text
+assert not any(an.get('/Subtype')=='/Redact' for an in page.Annots)
+payload=b''.join(o.read_bytes() for o in pdf.objects if isinstance(o,pk.Stream))
+for forbidden in [b'DUPLICATE-195',b'ALIAS-195',b'REVIEW']:
+ assert forbidden not in payload
+label,=[v for k,v in page.Resources.XObject.items() if k.startswith('/RedactionCaption')]
+assert (label.Width,label.Height)==(330,62)
+import numpy as np
+from PIL import Image
+pixels=np.frombuffer(label.read_bytes(),dtype='uint8').reshape((62,330,3))
+assert (pixels[:,:,:]==[34,68,102]).all(axis=-1).mean()>.5
+letters=(pixels.min(axis=-1)>160)
+assert letters.any()
+if ${repeat?1:0}:assert letters[:,:80].any() and letters[:,240:].any()
+else:assert not letters[:,:80].any() and not letters[:,240:].any()
+document=mu.open(sys.argv[1])
+p=document[0]
+rect=mu.Rect(53,221,218,252)*p.transformation_matrix
+pix=p.get_pixmap(dpi=144,clip=rect)
+rendered=np.frombuffer(pix.samples,dtype='uint8').reshape((pix.height,pix.width,3))
+error=float(np.abs(pixels.astype('int16')-rendered).mean())
+assert error<1,error
+print(json.dumps(dict(text=text,ink=int(letters.sum()),error=error)))
+`);
+  save(name,{...result,witness});
 }));

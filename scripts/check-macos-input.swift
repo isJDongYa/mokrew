@@ -139,6 +139,26 @@ func dragScrollbar(_ app: NSRunningApplication, start: CGPoint, end: CGPoint) th
     output("done scrollbar")
 }
 
+func dismissReaderWelcome(stop: Bool) {
+    guard let app = NSWorkspace.shared.runningApplications.first(where: {
+        $0.bundleIdentifier == "com.apple.VoiceOverQuickstart" &&
+            $0.bundleURL?.resolvingSymlinksInPath().path.hasPrefix("/System/Library/") == true
+    }) else { return }
+    func press(_ element: AXUIElement, depth: Int) -> Bool {
+        var title: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &title) == .success,
+           let label = title as? String,
+           (stop ? ["关闭旁白", "Turn Off VoiceOver"] : ["使用旁白", "Use VoiceOver"]).contains(label) {
+            return AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+        }
+        var list: CFTypeRef?
+        guard depth > 0, AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &list) == .success,
+              let nodes = list as? [AXUIElement] else { return false }
+        return nodes.contains { press($0, depth: depth-1) }
+    }
+    if press(AXUIElementCreateApplication(app.processIdentifier), depth: 6) { output("started") }
+}
+
 func withClipboard(_ testValues: Set<String>) throws {
     let clipboard = NSPasteboard.general
     let count = clipboard.changeCount
@@ -451,7 +471,7 @@ func run() throws {
         guard AXUIElementGetPid(element, &focusedPid) == .success, focusedPid == pid else { throw InputTestError.focus }
         var settings: [String: String] = [:]
         for name in [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
-                     kAXValueAttribute, kAXHelpAttribute, "AXDOMIdentifier"] {
+                     kAXValueAttribute, kAXHelpAttribute, "AXDOMIdentifier", "AXLanguage"] {
             var value: CFTypeRef?
             if AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success, let string = value as? String {
                 settings[name] = string
@@ -460,6 +480,11 @@ func run() throws {
         let data = try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])
         guard let json = String(data: data, encoding: .utf8) else { throw InputTestError.unavailable }
         output(json)
+        return
+    }
+    if CommandLine.arguments.count == 2, ["--reader-welcome", "--reader-exit"].contains(CommandLine.arguments[1]),
+       AXIsProcessTrusted() {
+        dismissReaderWelcome(stop: CommandLine.arguments[1] == "--reader-exit")
         return
     }
     if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--test-clipboard" {
@@ -509,7 +534,12 @@ func run() throws {
     }
     try focus(app)
     let expected = ProcessInfo.processInfo.environment["MOKREW_TEST_DESKTOP_EXECUTABLE"]
-    let isolated = expected != nil && app.executableURL?.resolvingSymlinksInPath().path == expected
+    // Node realpath and Foundation may use different spellings of /private/var.
+    // Compare both paths with the same resolver before allowing any menu input.
+    let isolated = expected.map { path in
+        path.hasPrefix("/") && app.executableURL?.resolvingSymlinksInPath().path
+            == URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    } ?? false
     if ProcessInfo.processInfo.environment["DOCX_LOCAL_PAPER_MENU"] == "1" {
         guard isolated else { throw InputTestError.unavailable }
         var pasteboard: MenuPasteboard?
@@ -652,12 +682,13 @@ func run() throws {
     let pinyinKeys: [CGKeyCode] = [6, 4, 31, 45, 5, 13, 14, 45]
     while let command = readLine() {
         switch command {
-        case "compose", "jiaojie", "jiaodui", "jixu":
+        case "compose", "shortProbe", "jiaojie", "jiaodui", "jixu":
             if !foreground(app) { try focus(app) }
             guard identifier(TISCopyCurrentKeyboardInputSource().takeRetainedValue()) == pinyinID else {
                 throw InputTestError.inputSource
             }
             let spellings: [String: [CGKeyCode]] = [
+                "shortProbe": [6],
                 "jiaojie": [38, 34, 0, 31, 38, 34, 14],
                 "jiaodui": [38, 34, 0, 31, 2, 32, 34],
                 "jixu": [38, 34, 7, 32]
@@ -675,6 +706,12 @@ func run() throws {
             try postKey(125, target: app)
         case "candidateUp":
             try postKey(126, target: app)
+        case "caretLeft":
+            try postKey(123, target: app)
+        case "candidateNextPage":
+            try postKey(121, target: app)
+        case "candidatePriorPage":
+            try postKey(116, target: app)
         case "confirmReturn", "finish":
             try postKey(36, target: app)
         case "cancel":

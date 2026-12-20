@@ -2,7 +2,7 @@ import { installed } from '../../document-check.mjs';
 import { createHash } from 'node:crypto';
 import { engine } from './runtime.mjs';
 import { evaluateArlington, evaluateArlingtonOptions, unknown } from './arlington-predicates.mjs';
-import { choose, chosenTypes, fieldDefinition, fieldResult, links, literal, matchDecodeFilter, record } from './arlington-fields.mjs';
+import { choose, chosenTypes, fieldDefinition, fieldResult, links, literal, matchDecodeFilter, record as collect, allowedLiterals, branchRule, requiresReference } from './arlington-fields.mjs';
 import { extensionDeclarations, fontHasLatinChars, hexStringAt, pageStructureParent } from './arlington-observations.mjs';
 
 const { isPdfRef, isPdfDict, isPdfStream, isPdfName } = await installed('document/dist/pdf/syntax/pdfValues.js');
@@ -16,7 +16,9 @@ const { decodePdfTextString } = await installed('document/dist/pdf/syntax/pdfTex
 const filtersWithDefaults=new Set(['ASCIIHexDecode','ASCII85Decode','LZWDecode','FlateDecode','RunLengthDecode',
   'CCITTFaxDecode','JBIG2Decode','DCTDecode','JPXDecode','Crypt','BrotliDecode']);
 
-export function inspectTree({ definitions, unmatched, requiredAbsences }, tree, sample, sourceDocument = tree.model) {
+export function inspectTree({ definitions, unmatched, requiredAbsences }, tree, sample, sourceDocument = tree.model,
+  { observe, containers, verifying = false } = {}) {
+  const record = verifying ? () => {} : collect;
   const { model: document, source: { effectiveVersion: versionText } } = tree;
   const version=/^(?:1\.[0-7]|2\.0)$/u.test(versionText) ? Number(versionText) : undefined;
   sample.version=version;
@@ -166,7 +168,7 @@ export function inspectTree({ definitions, unmatched, requiredAbsences }, tree, 
       const childPath=Array.isArray(value) ? `${path}[${key}]` : `${path}/${key}`;
       const resolved=document.resolve(child);
       const knownUnencrypted=value===encryptionDictionary || value===trailerId || value===verifiedAuthCode && key==='MAC';
-      const context={...evaluation,frame,value:resolved,entryKey:key,wildcardEntry:row.key==='*',knownUnencrypted,decodeText:decodePdfTextString,
+      const context={...evaluation,frame,value:resolved,entryKey:key,repeatKey:repeated===row ? row.key : undefined,wildcardEntry:row.key==='*',knownUnencrypted,decodeText:decodePdfTextString,
         isHexString:()=>hexStringAt(document,frame,key,child)};
       if (chosen.name==='PageObject' && key==='StructParents') context.danglingPageStructureParent=structureParent(frame).dangling;
       const quartzUse=chosen.name==='GraphicsStateParameter' && ['AAPL:ST','AAPL:AA'].includes(key)
@@ -200,8 +202,9 @@ export function inspectTree({ definitions, unmatched, requiredAbsences }, tree, 
         const namedFilter = parameterFilter && !Array.isArray(resolved) ? filters[0]
           : Array.isArray(value) ? streamFilters[Number(key)] : undefined;
         const linked=matchDecodeFilter(links(definitions,row,index),namedFilter,version);
-        if (chosen.name==='ArrayOfDevExtensions' && parent?.definition?.name==='Extensions') {
-          const prefix=path.split('/').at(-1);
+        const customPrefix=parent?.definition?.name==='IndependentContainer' && parent.entries.XXPrefix;
+        if (chosen.name==='ArrayOfDevExtensions' && (parent?.definition?.name==='Extensions' || customPrefix)) {
+          const prefix=customPrefix ? literal(customPrefix) : path.split('/').at(-1);
           const schema=prefix==='ISO_' ? 'ISO_DevExtensions' : prefix==='GTSm' ? 'GTSm_DevExtensions' : 'DevExtensions';
           return linked.filter(candidate=>candidate.name===schema);
         }
@@ -225,6 +228,23 @@ export function inspectTree({ definitions, unmatched, requiredAbsences }, tree, 
       const owner=containingRef(frame);
       const at={...evidence(childPath,child),...(owner ? {container:owner} : {}),version,
         ...(context.danglingPageStructureParent ? {dangling:context.danglingPageStructureParent} : {})};
+      if (observe && result==='basic-checks-pass') observe({
+        schema:chosen.name,row,at,key,child,resolved,context,checks,
+        choices:()=>chosenTypes(row,resolved).map(({index,kind,branch})=>{
+          const linked=linkedDefinitions(index);
+          const tree=(kind==='name-tree'?collectPdfNameTree(document,child,true)
+            :kind==='number-tree'?collectPdfNumberTree(document,child):undefined);
+          const leaves=tree?.entries.map(e=>({
+            key:e.name??e.key,source:e.sourceNodeRef,ref:refText(e.value),type:choose(linked,document.resolve(e.value),document)?.name,
+          }));
+          const match=tree ? !tree.diagnostics?.length && leaves.length && leaves.every(e=>e.type)
+            ? [...new Set(leaves.map(e=>e.type))].sort().join('|'):undefined
+            : linked.length ? choose(linked,resolved,document)?.name : undefined;
+          return {kind,index,branch,...(tree?{leaves}:{}),reference:requiresReference(branchRule(row.indirect,index),context),
+            values:allowedLiterals(branchRule(row.values,index)),link:branchRule(row.link,index),
+            linked:linked.map(item=>item.name),match};
+        }),
+      });
       record(row.witnesses,JSON.stringify([result,sample.path,childPath,at.object]),{result,...at});
       for (const item of checks) {
         if (item.column==='type' && !item.expression.includes('fn:') || !item.expression) continue;
@@ -246,6 +266,23 @@ export function inspectTree({ definitions, unmatched, requiredAbsences }, tree, 
     }
   }
   walk(document.trailer,[definitions.get('FileTrailer')],'trailer');
+  // Only a locally supplied manifest can designate independent test
+  // containers. An untrusted file cannot assign itself a type.
+  const typed=containers?.[sample.sha256];
+  if (typed) {
+    const records=document.catalog.entries.XXContainers;
+    if (!Array.isArray(records) || records.length!==typed.cases.length || Number(typed.version)!==version)
+      throw new Error('Container inventory mismatch');
+    records.forEach((raw,index)=>{
+      const value=document.resolve(raw);
+      const key=typed.cases[index];
+      if (!isPdfRef(raw) || !isPdfDict(value) || literal(value.entries.XXSchema)!==key || !definitions.has(key))
+        throw new Error('Invalid container '+key);
+      const frame={raw,value,entries:value.entries,definition:{name:'IndependentContainer'}};
+      const filters=key==='ArrayOfDecodeParams' && Array.isArray(value.entries.Filter)?value.entries.Filter.map(literal):[];
+      walk(value.entries.XXValue,[definitions.get(key)],'trailer/Root/XXContainers['+index+']/XXValue',0,filters,frame);
+    });
+  }
   if (sourceDocument!==document) {
     // Opening an authenticated document consumes the Crypt filter. Check its authored parameters on the same reached stream.
     for (const [key,{value}] of sourceDocument.objects) {

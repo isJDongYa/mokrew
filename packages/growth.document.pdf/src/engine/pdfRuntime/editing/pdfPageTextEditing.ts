@@ -12,6 +12,9 @@ import { isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pd
 const TEXT_SHOWING_OPERATORS = new Set(['Tj', 'TJ', "'", '"']);
 
 export function validatePdfReplaceTextCommand(command) {
+    if (command.kind === 'pdf.replaceText' && (command.start !== undefined || command.end !== undefined)) {
+        throw new TypeError('局部替换请在 replacements 中提供 start、end 和 text，避免覆盖整段文字。');
+    }
     if (command.flow !== undefined && !['preserve-position','inline'].includes(command.flow))
         throw new TypeError('请选择原位替换或行内续排。');
     if (command.replacements === undefined && typeof command.text !== 'string'
@@ -128,13 +131,16 @@ export function pdfLocalFormTextProgram(objects,stream,ast) {
     const resources=pdfDictFromValue(resolvePdfValue(objects,stream.dict.entries.Resources));
     const fonts=pdfDictFromValue(pdfDictValue(objects,resources,'Font'));
     if (!fonts || ast.opaque || stream.dict.entries.OC || stream.dict.entries.Group) return false;
-    let local=false,inside=false,shows=0,depth=0;
+    // Tf belongs to the graphics state. A BT/ET pair resets the two text
+    // matrices, but can use a font installed by a preceding text object.
+    let local=false,inside=false,shows=0;
+    const states=[];
     for (const node of ast.nodes) {
         if (!node.supported || node.operandError) return false;
         switch(node.operator) {
-            case 'q': if(inside)return false; depth++;break;
-            case 'Q': if(inside||!depth)return false;depth--;break;
-            case 'BT': if(inside)return false; inside=true;local=false;break;
+            case 'q': if(inside)return false; states.push(local);break;
+            case 'Q': if(inside||!states.length)return false; local=states.pop();break;
+            case 'BT': if(inside)return false; inside=true;break;
             case 'ET': if(!inside)return false; inside=false;break;
             case 'Tf': {
                 const [name,size]=node.operands;
@@ -145,13 +151,20 @@ export function pdfLocalFormTextProgram(objects,stream,ast) {
             case 'Tj': case 'TJ':
                 if(!inside||!local)return false;
                 shows++;break;
+            // Simple painted geometry has no influence on the selected text
+            // program. Clips, external graphics states and calls stay excluded.
+            case 'm': case 'l': case 'c': case 'v': case 'y': case 'h': case 're':
+            case 'n': case 'S': case 's': case 'f': case 'F': case 'f*':
+            case 'B': case 'B*': case 'b': case 'b*':
+                if(inside)return false;
+                break;
             case 'rg': case 'g': case 'k': case 'RG': case 'G': case 'K': case 'cm':
             case 'Tm': case 'Td': case 'TD': case 'T*': case 'TL': case 'Tw': case 'Tc': case 'Ts': case 'Tz':
                 break;
             default: return false;
         }
     }
-    return !inside && !depth && shows>0;
+    return !inside && !states.length && shows>0;
 }
 
 // Measure and encode using the same text interpreter as page edits. This
@@ -311,13 +324,15 @@ function encodeTokens(text,font,reverse,lengths) {
             {code:'PDF_FONT_UNENCODABLE',unit:'UTF-16',missing});
     }
     if (font.subtype==='Type3' && output.some(code=>!font.type3CharProcs?.has(font.encodingGlyphNames?.get(code)))) {
-        throw new Error('Type3 字体缺少替换字符的 CharProc，无法修改原生文字。');
+        throw Object.assign(new Error('Type3 字体缺少替换字符的 CharProc，无法修改原生文字。'),
+            {code:'PDF_FONT_MISSING_GLYPH'});
     }
     const encoded=Buffer.from(output).toString('latin1');
     if (encoded && (font.toUnicode || font.fontSource==='embedded')) {
         const decoded=decodeAndMeasurePdfText(encoded,font,{fontSize:1,horizontalScale:100,charSpacing:0,wordSpacing:0});
         if (font.toUnicode && (decoded.text!==text || decoded.glyphs.some(g=>!g.unicodeMapped || g.conflict)))
-            throw new Error('PDF font cannot encode replacement text without changing its Unicode mapping.');
+            throw Object.assign(new Error('PDF font cannot encode replacement text without changing its Unicode mapping.'),
+                {code:'PDF_FONT_UNENCODABLE'});
         // A reversible ToUnicode entry does not prove that the embedded
         // program contains the referenced glyph, especially with CIDToGIDMap.
         if (font.fontSource==='embedded' && (font.trueTypeFont || font.cffFont)) {

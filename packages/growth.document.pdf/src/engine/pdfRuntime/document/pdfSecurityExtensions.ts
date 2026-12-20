@@ -83,7 +83,7 @@ export function inspectPdfMacDeclaration(encryption: any, trailer: any): PdfMacD
     result.location = location;
     const {ByteRange, MAC} = authCode.entries;
     if (Array.isArray(ByteRange) && ByteRange.length === 4 && ByteRange.every(number=>Number.isSafeInteger(number) && number>=0)
-      && ByteRange[0] === 0 && ByteRange[1] < ByteRange[2]) result.byteRange = ByteRange;
+      && ByteRange[0] === 0 && ByteRange[1] > 0 && ByteRange[1] < ByteRange[2]) result.byteRange = ByteRange;
     if (typeof MAC === 'string') {
       result.tokenBytes = MAC.length;
       const cms = readCms(MAC);

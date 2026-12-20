@@ -46,7 +46,7 @@ export async function checkPdfAstDesktop(context) {
     return run;
   };
 
-  await resize(1530, 970);
+  await resize(1460, 980);
   const chat = '[data-session=' + JSON.stringify(firstChat.id) + '] .tree-label';
   if (!await evaluate('Boolean(' + ui(chat) + ')')) await rail('sessions');
   await until(() => evaluate('Boolean(' + ui(chat) + ')'), 'restore the first chat on the session sidebar');
@@ -108,15 +108,45 @@ export async function checkPdfAstDesktop(context) {
   assert.equal(savedOnly.origin.kind,'saved');
   assert.equal(savedOnly.items[0].parts[0].text,'RED TIDE');
   assert.equal(savedOnly.items[0].parts[0].editTarget,undefined);
+  const clip=async (source,read)=>{
+    const rect=[60,200,165,244];
+    const image=await tool('document_render',{...source,snapshot:read.snapshot,imageMode:'page',page:1,rect,dpi:144});
+    assert.ok(image.ok,image.text);
+    const {pdfImage,snapshot,origin}=image.summary;
+    assert.equal(snapshot,read.snapshot);
+    assert.deepEqual(origin,read.origin);
+    assert.deepEqual(pdfImage.rect,rect);
+    assert.deepEqual([pdfImage.width,pdfImage.height],[210,88]);
+    const bytes=host.runtime.resources.bytes(image.resources[0]);
+    assert.equal(sha256(bytes),pdfImage.sha256);
+    if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'pdf-ast-region-'+origin.kind+'.png'),bytes);
+    return {snapshot,origin,pdfImage,ast:{revision:read.revision,documentId:read.documentId}};
+  };
+  const sessionRegion=await clip({id},byId);
+  const savedRegion=await clip({path},savedOnly);
+  assert.notEqual(sessionRegion.pdfImage.sha256,savedRegion.pdfImage.sha256);
   assert.deepEqual(readFileSync(path),original);
   const edit = target => tool('document_edit', { id, revision: intermediate.document.revision,
     edit: { operation: 'replaceText', pageNumber: 1, target, text: afterAgent } });
+  let staleConflict;
+  await assert.rejects(tool('document_edit',{id,revision:sourceNode.document.revision,
+    edit:{operation:'replaceText',pageNumber:1,target:selected,text:afterAgent}}),error=>{
+    assert.match(error.message,new RegExp('revision 为 '+intermediate.document.revision+'，请重查目标'));
+    staleConflict={message:error.message,expected:sourceNode.document.revision,current:intermediate.document.revision,
+      page:1,node:selected.nodeId};
+    return true;
+  });
+  assert.equal(await visible(afterEditor),true);
+  const retry=await astNode(id,selected.nodeId);
+  assert.deepEqual(retry,intermediate);
   await assert.rejects(edit(selected), /revision|stale|版本|失效/iu, 'reject an obsolete AST selection with a current application revision');
-  const edits = await edit(intermediate.content.node.editTarget);
+  const edits = await edit(retry.content.node.editTarget);
   assert.equal(edits.ok, true, edits.text);
   await until(() => visible(afterAgent), 'render the unsaved Agent edit in the same viewer');
   const committedRaster = await raster();
   const committed = await astNode(id, selected.nodeId);
+  await assert.rejects(tool('document_render',{id,snapshot:byId.snapshot,imageMode:'page',
+    page:1,rect:sessionRegion.pdfImage.rect,dpi:144}),/快照/);
   assert.match(JSON.stringify(committed.content.node.operands), new RegExp(afterAgent));
   assert.equal(textRun(await preview(id), afterAgent).editTarget.nodeId, selected.nodeId);
   assert.deepEqual(readFileSync(path), original);
@@ -165,6 +195,18 @@ export async function checkPdfAstDesktop(context) {
   assert.match(independentText, new RegExp(afterAgent));
   await shot('pdf-ast-shared-edit-reopened');
 
+  if (process.env.MOKREW_PDF_AST_RACE!=='1') {
+    await hit('return to edit mode after reopening', button('编辑') + '.document-mode');
+    const fresh=await astNode(reopenedId,reopenedRun.editTarget.nodeId);
+    const updated='UPPER FRESH TIDE LOWER';
+    const second=await tool('document_edit',{id:reopenedId,revision:fresh.document.revision,
+      edit:replace(fresh.content.node.editTarget,updated)});
+    assert.equal(second.ok,true,second.text);
+    await until(()=>visible(updated),'edit a fresh AST target after reopening');
+    await host.runtime.dispatch('document.command',{id:reopenedId,session:firstChat.id,direction:'undo'});
+    await until(()=>visible(afterAgent),'return to saved text');
+    assert.deepEqual(readFileSync(path),saved);
+  }
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     const output = join(savedChecklistSamples, 'pdf-ast-shared-edit-reopened.pdf');
@@ -177,8 +219,9 @@ export async function checkPdfAstDesktop(context) {
       liveGreen,reloadedGreen,fixture, sourceNodeId: selected.nodeId, ui: intermediate.content, agent: committed.content, reopened: reopened.content,
       byId:byId.origin, bySearch:bySearch.items[0], savedOnly:savedOnly.items[0], redone:redone.origin,
       originalSha256:sha256(original), savedSha256:sha256(saved),
-      rollbackPreservesSnapshot: true, undoRedoRestoresOperations: true,
-      nativePageSha256: sha256(beforeSave), independentTextMatches: true,
+      rollbackPreservesSnapshot: true, undoRedoRestoresOperations: true,staleConflict,
+      nativePageSha256: sha256(beforeSave), independentTextMatches: true,sessionRegion,savedRegion,
+      freshEditUndone:process.env.MOKREW_PDF_AST_RACE!=='1',
     }, null, 2) + '\n');
   }
 

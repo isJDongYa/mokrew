@@ -141,7 +141,7 @@ export async function checkPdfClipboardDesktop(context) {
     })()`);
     await call('Input.dispatchMouseEvent',{type:'mousePressed',...contextPoint,button:'right',buttons:2,clickCount:1});
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...contextPoint,button:'right',clickCount:1});
-    await until(()=>evaluate(`Boolean(${ui(mini)} && ${ui(menu('粘贴到选区'))})`),'show the native range right-click commands and quick text properties')
+    await until(()=>evaluate(`Boolean(${ui(mini)} && ${ui(menu('粘贴纯文本'))})`),'show the native range right-click commands and quick text properties')
       .catch(async error=>{
         await shot('pdf-text-context-diagnostic');
         const live=await evaluate(`({selection:window.getSelection().toString(),tool:${ui('.pdf-document')}?.dataset.pdfTool,
@@ -153,7 +153,7 @@ export async function checkPdfClipboardDesktop(context) {
   await openContext();
   assert.equal(await evaluate('window.getSelection().toString()'),paste);
   await shot('pdf-native-text-context-selection-toolbar');
-  await hit('format only the captured native selection',mini+' '+button('粗体'));
+  await hit('format only the captured native selection',mini+' '+button('切换粗体'));
   await until(async()=> (await preview()).textItems.some(item=>item.text===paste && item.editorAppearance?.bold===true),
     'set bold on the selected glyphs and preserve the surrounding native text');
   await hit('undo the range formatting','.office-quick-actions '+button('撤销')+':enabled');
@@ -164,7 +164,7 @@ export async function checkPdfClipboardDesktop(context) {
   await openContext();
   await hit('copy through the native PDF context menu',menu('复制'));
   await until(()=>evaluate('window.pdfNativeTestClipboard==='+JSON.stringify(paste)),'copy only the selected range');
-  for (const label of ['剪切','删除所选文字']) {
+  for (const label of ['剪切原生文字','删除所选文字']) {
     await openContext();
     await hit('run '+label+' for the native range',menu(label));
     await until(async()=> (await preview()).textItems.some(item=>item.text===appended.slice(0,afterStart)+appended.slice(afterStart+paste.length)),
@@ -175,7 +175,7 @@ export async function checkPdfClipboardDesktop(context) {
   await evaluate('window.pdfNativeTestClipboard='+JSON.stringify('MA\nREE'));
   await openContext();
   const sourceStream=(await preview()).textItems.find(item=>item.text===appended).editTarget.streamObjectNumber;
-  await hit('paste two clipboard lines from the context menu',menu('粘贴到选区'));
+  await hit('paste two clipboard lines from the context menu',menu('粘贴纯文本'));
   const multiline=await until(async()=>{
     const values=(await preview()).textItems;
     const first=values.find(item=>item.text===appended.slice(0,afterStart)+'MA');

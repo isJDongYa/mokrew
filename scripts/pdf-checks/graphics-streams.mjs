@@ -175,8 +175,15 @@ function graphicsSources(ast, { operations, diagnostics, renderOps }) {
   assert.deepEqual(marks.map(item => item.operator), ['MP', 'DP', 'BMC', 'EMC', 'BDC', 'EMC']);
   assert.equal(marks[1].operands[1].value, 'Metrics');
   assert.deepEqual(marks[4].operands[1].entries, { MCID: 17, Lang: 'en' });
-  assert.deepEqual(ops('DP')[0].markedContent, { tag: 'Point', propertyName: 'Metrics', properties: { MCID: 4, Lang: 'en-US' } });
-  assert.deepEqual(ops('BDC')[0].markedContent, { tag: 'Span', properties: { MCID: 17, Lang: 'en' } });
+  assert.deepEqual(ops('DP')[0].markedContent,{
+    tag:'Point',propertyName:'Metrics',properties:{MCID:4,Lang:'en-US'},
+    initialStyle:{fillColor:[0,0,0],horizontal:1,vertical:1},
+  });
+  // The preceding BMC paints blue. EMC ends marked content without restoring graphics state.
+  assert.deepEqual(ops('BDC')[0].markedContent,{
+    tag:'Span',properties:{MCID:17,Lang:'en'},
+    initialStyle:{fillColor:[0.16,0.32,0.72],horizontal:1,vertical:1},
+  });
   for (const name of ['TidalPaint', 'FutureNested', 'ReportState']) {
     assert.equal(ops(name).length, 1);
     assert.equal(ops(name)[0].ignoredInCompatibility, true);

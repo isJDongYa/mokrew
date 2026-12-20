@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfStandardSecurity.mjs
 import { pdfBooleanValue, pdfNameValue, pdfNumericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfCryptParameterName } from './pdfCryptParameters.js';
 import { pdfSecurityStringBuffer } from './pdfSecurityValues.js';
 import { authenticatePdfStandardAes256Security } from './pdfStandardAes256Security.js';
 const STANDARD_SECURITY_PADDING = Buffer.from([
@@ -251,9 +252,7 @@ function selectPdfStreamCryptMethod(value, decryptedDict, decryptor) {
     if (indices.length !== 1 || indices[0] !== 0) throw new Error('A PDF Crypt filter must be first and unique');
     const nativeParams = decryptor.resolve(value.dict.entries.DecodeParms);
     const params = Array.isArray(nativeParams) ? nativeParams : nativeParams === undefined ? [] : [nativeParams];
-    const cryptParams = decryptor.resolve(params[0]);
-    if (cryptParams !== undefined && cryptParams !== null && !isPdfDict(cryptParams)) throw new Error('Invalid PDF Crypt filter parameters');
-    const filter = pdfNameValue(cryptParams?.entries.Name) ?? 'Identity';
+    const filter = pdfCryptParameterName(params[0], item=>decryptor.resolve(item));
     const method = decryptor.methodForFilter(filter);
     if (method === 'Unsupported') throw new Error('Unsupported PDF explicit crypt filter');
     const { Filter, DecodeParms, ...entries } = decryptedDict.entries;

@@ -1,5 +1,6 @@
 import * as cryptography from 'node:crypto';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfCryptParameterName } from './pdfCryptParameters.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -24,8 +25,7 @@ function existingCryptFilter(model: PdfDocumentModel, dictionary: Record<string,
   const filters = filterNames(model, dictionary);
   if (!filters.some(filter => pdfNameValue(model.resolve(filter)) === 'Crypt')) return;
   const raw = model.resolve(dictionary.DecodeParms);
-  const params = model.resolve(Array.isArray(raw) ? raw[0] : raw);
-  const name = isPdfDict(params) ? pdfNameValue(model.resolve(params.entries.Name)) ?? 'Identity' : 'Identity';
+  const name = pdfCryptParameterName(Array.isArray(raw) ? raw[0] : raw, value=>model.resolve(value));
   const method = select(name);
   if (method !== 'Identity' && method !== 'AESV2' && method !== 'AESV3' && method !== 'AESV4') {
     throw new Error('Unsupported explicit crypt filter in a protected PDF');
@@ -87,7 +87,8 @@ export function createPdfProtectedIncrementalUpdate(
     || security.decryption.status !== 'authenticated' || security.decryption.authenticatedAs !== 'owner'
     || security.decryption.method !== method || security.decryption.keyLengthBits !== keyLength * 8
     || security.integrity && (security.integrity.location !== 'Standalone' || security.integrity.status !== 'validated')
-    || !isPdfRef(reference) || !isPdfDict(encryption) || !Array.isArray(ids) || typeof ids[0] !== 'string') return;
+    || (!isPdfRef(reference) && !isPdfDict(reference)) || !isPdfDict(encryption)
+    || !Array.isArray(ids) || ids.length!==2 || ids.some(id=>typeof id!=='string')) return;
   const { stringFilter, streamFilter, embeddedFileFilter } = security;
   const revision = publicKey ? method === 'AESV2' ? 4 : 6 : security.revision;
   const selected = (filter?: string) => pdfCryptMethodForFilter(security.cryptFilters, filter, revision);
@@ -127,7 +128,7 @@ export function createPdfProtectedIncrementalUpdate(
     fileKey.fill(0);
     return;
   }
-  const encryptionKey = objectKey(reference.objectNumber, reference.generationNumber);
+  const encryptionKey = isPdfRef(reference) ? objectKey(reference.objectNumber, reference.generationNumber) : undefined;
   function protectBytes(clear: Buffer, key: Buffer) {
     if (nonces) {
       let nonce: Buffer, id: string;
@@ -195,7 +196,7 @@ export function createPdfProtectedIncrementalUpdate(
     trailer() {
       return {
         Encrypt:reference,
-        ID:[ids[0],{ kind:'hex-bytes', data:cryptography.randomBytes(16) }],
+        ID:[{ kind:'hex-bytes', data:Buffer.from(ids[0],'latin1') },{ kind:'hex-bytes', data:cryptography.randomBytes(16) }],
       };
     },
     seal: typeof salt === 'string' && integrityDigest ? (prefix: Buffer[], suffix: Buffer) => {

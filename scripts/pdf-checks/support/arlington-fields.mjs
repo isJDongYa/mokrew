@@ -33,7 +33,7 @@ export function chosenTypes(row,value) {
     .flatMap(({branch,index,kinds})=>kinds.filter(kind=>typeMatches(kind,value)).map(kind=>({branch,index,kind})));
 }
 
-function allowedLiterals(valueSet) {
+export function allowedLiterals(valueSet) {
   if (!valueSet || !/^\[[A-Za-z0-9_.+*,-]+\]$/u.test(valueSet)) return;
   const values=valueSet.slice(1,-1).split(',');
   if (!values.includes('*')) return values;
@@ -44,12 +44,12 @@ export function literal(value) {
   if (typeof value==='number' || typeof value==='boolean' || value===null) return String(value);
 }
 
-function branchRule(text,index) {
+export function branchRule(text,index) {
   const branches=variants(text);
   return (branches[index] ?? (branches.length===1 ? branches[0] : '')).trim();
 }
 
-function requiresReference(expression,context) {
+export function requiresReference(expression,context) {
   if (expression==='TRUE' || expression==='[TRUE]') return 'indirect';
   if (!expression || expression==='FALSE' || expression==='[FALSE]' || expression==='[]') return 'either';
   const predicate=/(?:^|\[)fn:MustBe(Direct|Indirect)\(/u.exec(expression);
@@ -75,6 +75,11 @@ export function choose(candidates,value,document) {
   }
   if (kinds.some(candidate=>candidate.name==='CryptFilterMap') && kinds.some(candidate=>candidate.name==='CryptFilterPublicKeyMap')) {
     return kinds.find(candidate=>candidate.name===(document.security.publicKeyHandler ? 'CryptFilterPublicKeyMap' : 'CryptFilterMap'));
+  }
+  if (isPdfDict(value) && kinds.length===2 && kinds.every(item=>['Bead','BeadFirst'].includes(item.name))) {
+    const thread=document.resolve(value.entries.T);
+    const first=isPdfDict(thread) && document.resolve(thread.entries.F)===value;
+    return kinds.find(item=>item.name===(first?'BeadFirst':'Bead'));
   }
   if (isPdfDict(value) && kinds.some(candidate=>candidate.name==='OPIVersion13')
     && kinds.some(candidate=>candidate.name==='OPIVersion20')) {

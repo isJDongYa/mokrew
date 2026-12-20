@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfShadings.mjs
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { colorFromPdfPaintingSpace, pdfColorComponentCount } from '../color/pdfColorspaces.js';
+import { colorFromPdfPaintingSpace } from '../color/pdfColorspaces.js';
+import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
 import { IDENTITY_PDF_MATRIX, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { resolvePdfMeshShading } from './pdfMeshShadings.js';
 import { createPdfShadingColorContext, pdfShadingGradientStops, resolvePdfShadingColorSpace } from './pdfShadingColors.js';
@@ -58,7 +59,7 @@ export function resolvePdfShading(objects, value, resources, environmentBonds, r
     const coords = pdfNumberArray(pdfDictValue(objects, dict, 'Coords')) ?? [];
     const extend = pdfBooleanPair(pdfDictValue(objects, dict, 'Extend'));
     const domain = pdfNumberArray(pdfDictValue(objects, dict, 'Domain')) ?? [0,1];
-    if (domain.length !== 2 || domain[0] >= domain[1]) return null;
+    if (domain.length !== 2 || !Number.isFinite(domain[1]-domain[0])) return null;
     const stops = pdfShadingGradientStops(objects, pdfDictValue(objects, dict, 'ColorSpace'), functionValue, resources, domain, environmentBonds, renderingIntent);
     if (!stops || stops.length < 2) {
         return null;

@@ -15,8 +15,27 @@ export const pdfProfileCheckCaptions: Record<string, Caption> = {
   'pdfua1-heading-style': ['标题编号方式', 'Heading numbering style'],
   'pdfua-structure-links': ['结构标签链接', 'Structure tag links'],
   'pdfua2-structure-hierarchy': ['标准结构父子关系', 'Standard structure inclusion'],
+  'pdfa-text-mapping': ['字形与 Unicode 映射', 'Glyph to Unicode mapping'],
+  'pdfa-image-device-space': ['图像设备颜色配置', 'Image device color management'],
+  'pdfa-identification': ['归档级别与 XMP 声明', 'Archival level and XMP identification'],
+  'pdfa4-version': ['归档文件版本', 'Archival file version'],
+  'pdfa-structure-tree': ['归档结构树', 'Archive structure tree'],
+  'pdfa-marked': ['已标记内容声明', 'Marked content declaration'],
+  'pdfa-structure-links': ['归档结构父子关系', 'Archive structure links'],
+  'pdfa-embedded-file-type': ['归档附件类型', 'Archive attachment type'],
+  'pdfa-file-relationship': ['关联文件用途', 'Associated file relationship'],
+  'pdfa1-transparency': ['透明绘制限制', 'Transparency restrictions'],
+  'pdfa-page-group-space': ['页面透明组颜色空间', 'Page transparency group color space'],
+  'pdfa-transparency-blending-space': ['透明页混合色彩空间', 'Transparency blending color space'],
   'pdfa-embedded-fonts': ['字体程序嵌入', 'Font program embedding'],
   'pdfa4-transparency-blending-space': ['透明页混合色彩空间','Transparency blending color space'],
+  'pdfx-version-limit': ['所选年份的 PDF 版本上限', 'PDF version limit for this edition'],
+  'pdfx-painted-color': ['印刷内容色彩和来源', 'Printed colors and source locations'],
+  'pdfx-boundaries': ['成品与出血边界', 'Finished page and bleed boundaries'],
+  'pdfx-printer-marks': ['定位标记范围', 'Printer mark extents'],
+  'pdfx-dependencies': ['外部印刷材料可用性', 'External print resources available'],
+  'pdfx-opaque': ['印刷内容不透明', 'Opaque print content'],
+  'pdfx-inks': ['多通道色序', 'Multichannel colorant order'],
   'pdfx-output-coverage': ['印刷输出意图范围', 'Print output intent coverage'],
   'pdfx-output-profile-source': ['ICC 配置来源', 'ICC profile location'],
   'pdfx-output-profile-colors': ['ICC 色彩通道', 'ICC color channels'],
@@ -456,8 +475,28 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
     playerSurface = panel;
     return surface;
   }
+  // Opening the inspector never starts media. Revoking permission also releases an already selected stream.
+  let playbackAllowed: HTMLInputElement | undefined;
+  function mediaPermission() {
+    if (playbackAllowed) return playbackAllowed;
+    const label = element('label', 'pdf-media-preferences');
+    const option = element('input');
+    const caption = local('本次允许播放嵌入的音视频', 'Allow embedded audio and video in this window');
+    option.type = 'checkbox';
+    option.checked = true;
+    option.setAttribute('aria-label', caption);
+    option.addEventListener('change', () => {
+      if (!option.checked && player) resetPlayback();
+      for (const control of body.querySelectorAll<HTMLButtonElement>('button[data-pdf-media-name]')) control.disabled = !option.checked;
+      notice.textContent = option.checked ? '' : local('已禁止播放，仍可查看媒体信息。', 'Playback disabled. Media details remain available.');
+    });
+    label.append(option,document.createTextNode(caption));
+    body.prepend(label);
+    playbackAllowed = option;
+    return option;
+  }
   function prepareMedia(asset: Fields, slot: HTMLElement) {
-    if (!readMedia) return;
+    if (!readMedia || !playbackAllowed?.checked) return;
     resetPlayback();
     const controller = new AbortController();
     playback = controller;
@@ -555,6 +594,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
       if (readMedia && object(asset.playback).resourceId && !object(asset.range).empty) {
         const control = button(local('播放', 'Play') + ' · ' + (filename || kind), () => prepareMedia(asset, row), 'play');
         control.dataset.pdfMediaName = filename || kind;
+        control.disabled = !mediaPermission().checked;
         row.append(control);
       }
       if (readModel && typeof asset.ref==='string' && (['glTF','STEP'].includes(kind)

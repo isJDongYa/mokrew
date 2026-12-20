@@ -31,6 +31,7 @@ export async function checkPdfLineToolsDesktop({activeDocument,call,evaluate,hit
   }
   async function begin(kind,from,to) {
     await hit('arm '+kind,ribbon(kind));
+    await shot(kind==='箭头批注'?'pdf-line-arm-arrow':'pdf-line-arm-straight');
     const start=await at(...from),end=await at(...to);
     await step('mousePressed',start);
     await step('mouseMoved',end);
@@ -54,7 +55,15 @@ export async function checkPdfLineToolsDesktop({activeDocument,call,evaluate,hit
   const line=await until(async()=> (await lines()).find(item=>item.lineEndings?.every(end=>end==='None')),'write a straight line annotation');
   assert.ok(close(line.linePoints,[275,60,384,78]));
   await until(()=>evaluate(ui(selected)+'?.dataset.annotationId==='+JSON.stringify(line.id)),'select the first placed line before the next gesture');
-  await evaluate(ui('.pdf-document')+'.scrollTo(0,0)');
+  await hit('open the visible navigation tools','.document-ribbon [role=tab][aria-label="开始"]');
+  await hit('fit the first sheet after selecting its new line','.document-ribbon button[aria-label="适应整页"]');
+  await hit('resume annotations','.document-ribbon [role=tab][aria-label="批注"]');
+  await until(()=>evaluate(`(()=>{
+    const view=${ui('.pdf-document')},page=${ui(stage)};
+    if(!page?.querySelector('canvas'))return;
+    view.scrollTo(0,0);
+    return Math.abs(view.getBoundingClientRect().top-page.getBoundingClientRect().top)<22;
+  })()`),'align the first paper before placing the arrow');
   const end=await begin('箭头批注',[271,173],[410,207]);
   await until(()=>evaluate(ui(sketch+' [data-pdf-arrow-head]')+'?.getAttribute("points")?.trim().split(/\\s+/).length===3'),
     'paint a native-direction arrowhead in the temporary sketch');

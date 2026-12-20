@@ -11,7 +11,7 @@ type Render = (page: number, comments: boolean, signal: AbortSignal, forms:boole
 export type PdfPrintSource = { key: string; name: string; sizes: PdfPaper[]; render: Render; failure?: string };
 
 type PrintEntry = { id: string; name: string; format: string; revision: number };
-export type PrintBatch = { key: string; tab: Tab; selectedPages: number[] };
+export type PrintBatch = { key: string; tab: Tab; selectedPages: number[]; impose?: boolean };
 
 export function pdfPrintPaperSizes(content:Fields):PdfPrintSource['sizes'] {
   const labels=new Map(list(content.pageLabels).map(label=>[number(label.pageNumber),text(label.label)]));

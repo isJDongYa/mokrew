@@ -1,9 +1,10 @@
 // @ts-nocheck
 import { canonicalPdfStreamFilterName, decodePdfStreamData } from '../../filters/pdfFilters.js';
 import { pdfStreamStorageDictionary } from '../../filters/pdfEmbeddedStreamData.js';
-import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfIndirectObjectParser';
 import { pdfNameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfName, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { PdfSyntaxError } from '@mokrew/document/pdf/syntax/pdfSyntaxError';
 import { parsePdfDocumentHeader } from '@mokrew/document/pdf/document/pdfVersion';
 import { pdfExternalXrefFileLimit, pdfExternalXrefName, pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
@@ -35,7 +36,16 @@ function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options,
     if (!/^1\.[5-7]$/u.test(parsePdfDocumentHeader(buffer).version)) {
         throw new PdfSyntaxError('External cross-reference streams require a PDF 1.5 to 1.7 header', offset);
     }
-    const { F: fileName, FFilter: filters, FDecodeParms: params } = dictionary.entries;
+    const { F: file, FFilter: filters, FDecodeParms: params } = dictionary.entries;
+    // Both permitted representations bind one caller-supplied basename.
+    // Reject conflicting names and remote or embedded data sources before lookup.
+    const spec=isPdfDict(file)?file.entries:undefined;
+    const fileName=spec?spec.F:file;
+    if (spec && (spec.Type!=null && pdfNameValue(spec.Type)!=='Filespec' ||
+        ['FS','EF','RF','DOS','Mac','Unix'].some(k=>spec[k]!=null) ||
+        spec.UF!=null && (typeof spec.UF!=='string' || decodePdfTextString(spec.UF)!==fileName))) {
+        throw new PdfSyntaxError('PDF cross-reference companion must be a direct relative file name', offset);
+    }
     if (typeof fileName !== 'string' || !pdfExternalXrefName.test(fileName)) {
         throw new PdfSyntaxError('PDF cross-reference companion must be a direct relative file name', offset);
     }
@@ -45,7 +55,9 @@ function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options,
         throw new PdfSyntaxError('PDF external cross-reference stream requires direct lossless file filters', offset);
     }
     const parameterList = Array.isArray(params) ? params : params == null ? [] : [params];
-    if (parameterList.length && parameterList.length !== canonicalFilters.length || parameterList.some((item, index) => {
+    if (Array.isArray(filters) && !filters.length ||
+        params!=null && (Array.isArray(filters)!==Array.isArray(params) || parameterList.length!==canonicalFilters.length) ||
+        parameterList.some((item, index) => {
         if (item === null) return false;
         const filter = canonicalFilters[index];
         return !isPdfDict(item) || Object.entries(item.entries).some(([key, value]) =>
@@ -76,7 +88,6 @@ function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options,
     }
     return { data, fileName };
 }
-
 export function readXrefStreamField(data, offset, width, fallback) {
     if (width === 0) {
         return fallback;
@@ -177,7 +188,8 @@ export function parseXrefStreamSection(buffer, startOffset, source, options: Pdf
             dataOffset += entryWidth;
         }
     }
-    return { kind: 'stream', source, startOffset, trailer: dict, entries, ...(external ? { externalFile: external.fileName } : {}) };
+    return { kind: 'stream', source, startOffset, trailer: dict, entries,
+        ...(object.duplicateKeys ? {duplicateKeys:object.duplicateKeys} : {}), ...(external ? { externalFile: external.fileName } : {}) };
 }
 export function parseXrefSection(buffer, startOffset, source, options: PdfXrefOptions = {}) {
     return parseClassicXrefSection(buffer, startOffset, source, options) ?? parseXrefStreamSection(buffer, startOffset, source, options);

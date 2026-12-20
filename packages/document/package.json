@@ -74,6 +74,7 @@
     "./pdf/document/xref/revisions": { "types": "./src/pdf/document/xref/revisions.ts", "default": "./dist/pdf/document/xref/revisions.js" },
     "./pdf/filters/pdfStreamLimits": { "types": "./src/pdf/filters/pdfStreamLimits.ts", "default": "./dist/pdf/filters/pdfStreamLimits.js" },
     "./pdf/printed-pages": { "types": "./src/pdf/printed-pages.ts", "default": "./dist/pdf/printed-pages.js" },
+    "./pdf/syntax/objectParser/pdfIndirectObjectParser": { "types": "./src/pdf/syntax/objectParser/pdfIndirectObjectParser.ts", "default": "./dist/pdf/syntax/objectParser/pdfIndirectObjectParser.js" },
     "./pdf/syntax/objectParser/pdfObjectParser": { "types": "./src/pdf/syntax/objectParser/pdfObjectParser.ts", "default": "./dist/pdf/syntax/objectParser/pdfObjectParser.js" },
     "./pdf/syntax/objectParser/pdfStreamBoundaries": { "types": "./src/pdf/syntax/objectParser/pdfStreamBoundaries.ts", "default": "./dist/pdf/syntax/objectParser/pdfStreamBoundaries.js" },
     "./pdf/syntax/pdfNumberSyntax": { "types": "./src/pdf/syntax/pdfNumberSyntax.ts", "default": "./dist/pdf/syntax/pdfNumberSyntax.js" },

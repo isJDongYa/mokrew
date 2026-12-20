@@ -7,7 +7,7 @@ const converted=fixture.replace(/\.pdf$/u,'.docx');
 export const pdfDocxConversionFixtures=[fixture];
 
 export async function checkPdfDocxConversionDesktop({openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,waitForForm,
-  shot,toggleMax,resize,passed,savedChecklistSamples,workspace}) {
+  shot,toggleMax,resize,passed,savedChecklistSamples,workspace},addIllustration,openTools) {
   const nativePdf='.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page';
   const ribbon='.document-ribbon:not([hidden]) ';
   const modal='.pdf-docx-conversion[open]';
@@ -18,8 +18,12 @@ export async function checkPdfDocxConversionDesktop({openOffice,activeDocument,h
   await resize(1530,950);
   await openOffice(fixture,nativePdf);
   await hit('switch the PDF to native editing','button.document-mode[aria-label="编辑"]');
-  await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
-  await hit('choose the PDF Word text conversion',ribbon+'button[aria-label="预览文字转 Word"]');
+  if (addIllustration) await addIllustration();
+  if(openTools)await openTools('预览文字转 Word');
+  else {
+    await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
+    await hit('choose the PDF Word text conversion',ribbon+'button[aria-label="预览文字转 Word"]');
+  }
   await valueOf('.form-popover input[aria-label="转换页码范围"]','1-2');
   await hit('preview text flow from both PDF pages','.form-popover button[type=submit]');
   await waitForForm();
@@ -51,7 +55,10 @@ export async function checkPdfDocxConversionDesktop({openOffice,activeDocument,h
   await valueOf('select[aria-label="文件工作区"]',workspace.id);
   await openOffice(converted,paper);
   const native=(await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.word;
-  assert.deepEqual(native.blocks.map(p=>p.text),expected);
+  const paragraphs=expected.slice();
+  if(addIllustration)paragraphs.splice(5,0,'');
+  assert.deepEqual(native.blocks.filter(p=>p.type!=='image').map(p=>p.text),paragraphs);
+  assert.equal(native.blocks.filter(p=>p.type==='image').length,addIllustration?1:0);
   assert.deepEqual(native.outline.map(p=>[p.level,p.text]),[[0,expected[0]],[1,expected[2]]]);
   const reopened=await rendered(paper);
   assert.deepEqual(reopened.positions,convertedPage.positions);
@@ -173,4 +180,73 @@ export async function reopenConvertedOffice(ctx,name,surface){
   if(current.mode==='edit')await hit('switch the reopened output to reading mode','button.document-mode[aria-label="只读"]');
   await until(async()=>(await host.runtime.dispatch('document.status',{id:reopened})).mode==='read',
     'read the saved native output');
+}
+
+const textColumn='pdf-core-mokrew-k102-fragments-20261214-a62c.pdf';
+export const pdfTwoColumnFixtures=[textColumn];
+export async function checkReflowColumns(ctx){
+  const {owner,editReady,action}=await import('./check-pdf-core-metrics-desktop.mjs');
+  const {readFileSync}=await import('node:fs');
+  const {execFileSync}=await import('node:child_process');
+  const {openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,waitForForm,
+    shot,toggleMax,savedChecklistSamples,workspace,saveDocument}=ctx;
+  const original=readFileSync(join(project,textColumn));
+  const paper='.document-pages[data-word-pages] .office-page';
+  const modal='.pdf-docx-conversion[open] ';
+  await editReady(ctx,textColumn,6);
+  await hit('open conversion tab','.document-ribbon [role=tab][aria-label="转换"]');
+  await hit('choose DOCX','.document-ribbon '+action('预览文字转 Word'));
+  await valueOf('.form-popover input[aria-label="转换页码范围"]','6');
+  await valueOf('.form-popover select[aria-label="版面模式"]','flow');
+  await hit('convert the two columns','.form-popover button[type=submit]');await waitForForm();
+  await until(()=>evaluate('!!'+ui(modal+'.office-page')),'native Word preview');
+  await shot('pdf-two-column-docx');
+  const name=textColumn.replace('.pdf','.docx'),path=join(project,name);
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
+  await hit('download the selected flow',modal+action('下载 DOCX'));
+  await until(()=>existsSync(path),'save a DOCX');
+  await call('Page.setDownloadBehavior',{behavior:'default'});
+  copyFileSync(path,join(savedChecklistSamples,'column-original.docx'));
+  await hit('close Word preview',modal+action('关闭'));
+  await toggleMax(false);await valueOf('select[aria-label="文件工作区"]',workspace.id);await owner(ctx);
+  await openOffice(name,paper);
+  const state=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  if((await state()).mode!=='edit')await hit('edit real Word file','button.document-mode[aria-label="编辑"]');
+  await until(async()=>(await state()).mode==='edit','reopen as a Word AST');
+  const paragraphs=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.word.blocks.filter(b=>b.text);
+  const native=await paragraphs();
+  const texts=native.map(b=>b.text);
+  console.log('column paragraphs',texts);
+  assert.deepEqual(texts,['L1 L2 L3','R1 R2 R3']);
+  const paragraphTop=()=>evaluate(`(()=>{
+    const root=${ui(paper)};
+    if (!root)return;
+    const node=[...root.querySelectorAll('*')].find(n=>n.textContent==='R1 R2 R3');
+    return node&&(node.getBoundingClientRect().y-root.getBoundingClientRect().y)/root.getBoundingClientRect().height;
+  })()`);
+  const before=await until(paragraphTop,'before position of second paragraph');
+  const longer=texts[0]+' '+('Extended first paragraph in reading order. '.repeat(9)).trim();
+  await host.runtime.dispatch('document.command',{id:await activeDocument(),revision:(await state()).revision,command:{
+    kind:'word.setParagraph',paragraphId:native[0].id,runs:[{text:longer}]}});
+  const changed=async yes=>until(async()=>{
+    const rows=(await paragraphs()).map(p=>p.text);
+    if(rows[0]!== (yes?longer:texts[0]))return;
+    assert.deepEqual(rows.slice(1),texts.slice(1));
+    const next=await paragraphTop();
+    return yes ? next>before+.01&&next : Math.abs(next-before)<.004&&next;
+  },'reflow paragraph without changing column order '+yes);
+  const after=await changed(true);
+  console.log('R1 R2 R3 position relative to page height',before,after);
+  await hit('undo paragraph expansion','.office-quick-actions '+action('撤销')+':enabled');await changed(false);
+  await hit('redo paragraph expansion','.office-quick-actions '+action('重做')+':enabled');await changed(true);
+  await saveDocument();await reopenConvertedOffice(ctx,name,paper);
+  await changed(true);await shot('pdf-reopened-reflow-column');
+  copyFileSync(path,join(savedChecklistSamples,'column-after.docx'));
+  execFileSync(process.env.MOKREW_PDF_PYTHON,['-c',`
+import sys,docx,zipfile
+doc=docx.Document(sys.argv[1])
+assert [p.text for p in doc.paragraphs if p.text]==[sys.argv[2],"R1 R2 R3"]
+with zipfile.ZipFile(sys.argv[1]) as z:assert b'txbxContent' not in z.read("word/document.xml")
+`,path,longer]);
+  assert.deepEqual(readFileSync(join(project,textColumn)),original);
 }

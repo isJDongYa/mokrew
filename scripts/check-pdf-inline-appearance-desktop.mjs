@@ -41,6 +41,7 @@ export async function checkPdfCaretNavigationDesktop({activeDocument,call,deskto
   const cursor=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
   const native=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1,textHitGeometry:true})).content.pages[0];
   async function edit(needle,offset) {
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
     const point=await until(()=>evaluate(`(() => {
       const span=[...document.querySelectorAll(${JSON.stringify(targets)})].find(span=>span.textContent.includes(${JSON.stringify(needle)}));
       if (!span?.firstChild) return;
@@ -53,7 +54,11 @@ export async function checkPdfCaretNavigationDesktop({activeDocument,call,deskto
       await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount});
       await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount});
     }
-    await until(()=>evaluate('document.activeElement==='+ui(input)),'focus the actual native inline editor');
+    await until(()=>evaluate('document.activeElement==='+ui(input)),'focus the actual native inline editor').catch(async error=>{
+      console.log('inline click',needle,point,await evaluate('[document.activeElement?.tagName,document.elementFromPoint('+point.x+','+point.y+')?.outerHTML.slice(0,180)]'));
+      await shot('pdf-caret-focus-diagnostic');
+      throw error;
+    });
   }
   await resize(1510,930);
   await openOffice(caretFixture,canvas);
@@ -238,6 +243,16 @@ export async function checkPdfMixedStyleToolbarDesktop({activeDocument,call,eval
   await until(async()=>await selection()===selected && await evaluate(`${ui(summary+' [data-pdf-text-style="color"]')}?.textContent.includes('#1469AC')`),
     'reproject the selection and show the now-uniform color after the native revision');
   assert.equal(await retained(),'');
+  await hit('clear direct formatting in three native runs','.document-ribbon button[aria-label="清除文字直接式样"]:enabled');
+  await until(async()=>await cursor()===2&&expected(await native(),false),'restore the three original face, size and color combinations');
+  await shot('pdf-mixed-range-cleared');
+  await history('撤销');
+  await until(async()=>await cursor()===1&&expected(await native(),true),'restore all three styled runs together');
+  await shot('pdf-mixed-range-restored');
+  await history('重做');
+  await until(async()=>await cursor()===2&&expected(await native(),false),'redo the three-run clear');
+  await history('撤销');
+  await until(async()=>await cursor()===1&&expected(await native(),true),'retain direct formatting for the saved sample');
   await history('撤销');
   await until(async()=> expected(await native(),false),'undo the range formatting');
   await until(()=>evaluate('Boolean('+ui(summary+' [data-pdf-text-style="color"][data-pdf-mixed]')+')'),'return to the mixed contextual value');
@@ -384,8 +399,9 @@ export async function checkPdfTextStyleCombosDesktop({activeDocument,call,evalua
   await shot('pdf-size-and-bold-from-keyboard-reopened');
 }
 
-export async function checkPdfMixedStyleDraftDesktop({activeDocument,call,evaluate,hit,host,openOffice,project,
-  reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}) {
+export async function checkPdfMixedStyleDraftDesktop(context) {
+  const {activeDocument,call,evaluate,hit,host,openOffice,project,
+    reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,visualWidth}=context;
   const native=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1,textHitGeometry:true})).content.pages[0];
   const cursor=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
   const keys=(type,key,code,windowsVirtualKeyCode,modifiers=0)=>call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode,modifiers});
@@ -447,9 +463,13 @@ export async function checkPdfMixedStyleDraftDesktop({activeDocument,call,evalua
   await until(()=>evaluate('Boolean('+ui(preview)+')'),'paint the native draft for the continuous mixed-style change');
   assert.deepEqual((await sameBlock()).map(run=>run.text),original.map(run=>run.text));
   assert.equal(await cursor(),0);
+  if(visualWidth){
+    const {exposePdfRibbonCommand}=await import('./check-pdf-local-desktop.mjs');
+    await exposePdfRibbonCommand(context,'清除文字直接式样');
+  }
   const bounds=await evaluate(`(()=>{
-    const summary=document.querySelector('.document-ribbon .pdf-text-appearance-summary');
-    const box=document.querySelector('.document-ribbon [aria-label="清除文字直接式样"]').getBoundingClientRect();
+    const summary=document.querySelector('.office-group-popup .pdf-text-appearance-summary,.document-ribbon .pdf-text-appearance-summary');
+    const box=document.querySelector('.office-group-popup [aria-label="清除文字直接式样"],.document-ribbon [aria-label="清除文字直接式样"]').getBoundingClientRect();
     const values=[...summary.querySelectorAll('[data-pdf-text-style]')].map(entry=>{
       const range=document.createRange();range.selectNodeContents(entry);
       const b=range.getBoundingClientRect();
@@ -461,9 +481,13 @@ export async function checkPdfMixedStyleDraftDesktop({activeDocument,call,evalua
     return {size:[innerWidth,innerHeight],values,keyboard:document.activeElement===summary};
   })()`);
   console.log('PDF-L-045',JSON.stringify(bounds));
-  assert.deepEqual(bounds.size,[1490,985]);
+  assert.deepEqual(bounds.size,visualWidth===416?[1280,900]:visualWidth===1460?[1460,980]:[1490,985]);
   assert.equal(bounds.values.length,5);
   assert.ok(bounds.keyboard && bounds.values.every(item=>item.reachable && !item.overlap && item.width>0 && item.height>0));
+  if(visualWidth&&await evaluate('!!'+ui('.office-group-popup'))){
+    await shot('pdf-mixed-appearance-expanded');
+    for(const type of ['keyDown','keyUp'])await keys(type,'Escape','Escape',27);
+  }
   await evaluate(ui(input)+'.focus({preventScroll:true})');
   await shot('pdf-mixed-style-cross-run-delete-and-paste');
   for(const type of ['keyDown','keyUp']) await keys(type,'Enter','Enter',13,process.platform==='darwin'?4:2);
@@ -516,36 +540,45 @@ export async function checkPdfMixedStyleDraftDesktop({activeDocument,call,evalua
   for(const type of ['keyDown','keyUp'])await keys(type,'Escape','Escape',27);
   await until(()=>evaluate('!'+ui(input)),'cancel the rejected draft');
   const move=stage+' .pdf-text-block-transform [data-pdf-text-block-handle="move"]';
-  const mouse=(type,at,buttons)=>call('Input.dispatchMouseEvent',{type,...at,button:'left',buttons,clickCount:1});
+  const mouse=(type,at,buttons)=>call('Input.dispatchMouseEvent',{type,...at,button:'left',buttons,clickCount:1,
+    modifiers:context.visualWidth?1:0});
   const grip=await until(()=>evaluate(`(()=>{
     const n=${ui(move)},p=${ui(canvas)}.getBoundingClientRect(),r=n?.getBoundingClientRect();
     if(!r?.width)return;
     return {x:r.left+r.width/2,y:r.top+r.height/2,scale:p.height/380};
   })()`),'get the native block move handle');
-  const start={x:grip.x,y:grip.y},end={x:grip.x,y:grip.y-12*grip.scale};
+  // The third baseline at 208.8 pt intersects the photograph (top 212).
+  // On measured-width runs move beside it while retaining the original Y.
+  const beside=!!context.visualWidth;
+  const start={x:grip.x,y:grip.y},end=beside?{x:grip.x+224*grip.scale,y:grip.y}:{x:grip.x,y:grip.y-12*grip.scale};
   await mouse('mousePressed',start,1);
   await mouse('mouseMoved',end,1);
-  await until(()=>evaluate('Boolean('+ui(stage+' .pdf-text-block-transform[data-pdf-text-block-dragging="move"]')+')'),'preview the raised text block');
+  await until(()=>evaluate('Boolean('+ui(stage+' .pdf-text-block-transform[data-pdf-text-block-dragging="move"]')+')'),'preview the text block clear of the image');
   await mouse('mouseReleased',end,0);
   const moved=await until(async()=>{
-    const y=(await sameBlock())[0]?.y;
-    return Math.abs(y-276)<1 && y;
-  },'explicitly move the block above the image');
-  const painted=async y=>{
+    const run=(await sameBlock())[0];
+    return run && Math.abs(run.y-(beside?264:276))<1 && Math.abs(run.x-(beside?274:50))<1 && run;
+  },'explicitly move the block into the free space next to the image').catch(async error=>{
+    await shot('pdf-mixed-free-space-diagnostic');
+    console.error('Mixed block location',JSON.stringify({grip,start,end,runs:(await sameBlock()).map(r=>[r.x,r.y])}));
+    throw error;
+  });
+  const painted=async ({x,y})=>{
     const rev=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.astRevision.revision;
     const shown=await evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision');
     if (String(rev)!==shown) return false;
     const css=await spanHeight();
-    if(!css || Math.abs((await sameBlock())[0]?.y-y)>.01)return false;
+    const first=(await sameBlock())[0];
+    if(!css || !first || Math.abs(first.y-y)>.01 || Math.abs(first.x-x)>.01)return false;
     console.log('mixed frame',JSON.stringify({y,css,firstHeight,rev,shown}));
     assert.ok(Math.abs(css-firstHeight-(y-264))<.8);
     return true;
   };
-  await until(()=>painted(moved),'show the raised block before undo');
+  await until(()=>painted(moved),'show the shifted block before undo');
   await history('撤销');
-  await until(()=>painted(264),'show the original block before redo');
+  await until(()=>painted({x:50,y:264}),'show the original block before redo');
   await history('重做');
-  await until(()=>painted(moved),'observe the actual raised block before reopening input');
+  await until(()=>painted(moved),'observe the actual shifted block before reopening input');
   await multiline();
   await until(()=>evaluate('Boolean('+ui(preview)+')'),'project all styled lines before committing').catch(async e=>{
     console.log('multiline preview detail',await evaluate(ui(stage+' .pdf-inline-text-error')+'?.textContent'),await cursor(),await sameBlock().then(r=>r.map(t=>[t.text,t.x,t.y])));
@@ -563,6 +596,8 @@ export async function checkPdfMixedStyleDraftDesktop({activeDocument,call,evalua
     assert.deepEqual(runs.map(run=>run.text),['Plai','LZFirst','SecondX ','Italic']);
     assert.deepEqual(runs.map(run=>appearance(run).slice(0,-1)),[0,1,1,2].map(i=>appearance(original[i]).slice(0,-1)));
     assert.ok(runs[0].y>runs[2].y && runs[2].y>runs[3].y && runs[0].x===runs[3].x);
+    if(beside)for(const [i,baseline] of [264,264,236.4,208.8].entries())
+      assert.ok(Math.abs(runs[i].y-baseline)<.01 && runs[i].x>262);
     return runs.map(run=>[run.x,run.y]);
   };
   const hasLines=async()=> (await native()).textBlocks.some(block=>block.text===expected);

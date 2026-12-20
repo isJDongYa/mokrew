@@ -43,6 +43,18 @@ export function documentInterface(owner: Document) {
       active = format;
       module = implementation;
     },
+    async project<F extends keyof Interfaces, T>(format: F, signal: AbortSignal,
+      render: (client: Interfaces[F]) => Promise<T>) {
+      signal.throwIfAborted();
+      const client = await loadDocumentClient(format);
+      signal.throwIfAborted();
+      const release = mountStyles(owner, client, format);
+      try {
+        const result = await render(client);
+        signal.throwIfAborted();
+        return result;
+      } finally { release() }
+    },
     async preview<F extends keyof Interfaces>(format: F, signal: AbortSignal,
       show: (client: Interfaces[F]) => HTMLDialogElement | undefined) {
       signal.throwIfAborted();

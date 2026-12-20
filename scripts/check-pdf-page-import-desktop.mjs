@@ -297,3 +297,42 @@ export async function checkPdfCoreTaggedCopyDesktop(ctx){
   assert.deepEqual(reopened.pages[0].markedContent.map(m=>m.elementIds[0]),copied.map(r=>'struct:'+r));
   save('tagged-merge',{copied,previews,fields,keys:await keys()});
 }
+
+const divider='pdf-09-page-organization.pdf';
+export const dividerSamples=[divider,base];
+export async function replaceDivider(ctx){
+  const {native,apply,tab,show,stageFile,confirm,history,persist,save}=await withPageTree(ctx,divider);
+  const source=readFileSync(join(ctx.project,base));
+  // The original divider is empty of interactions. Exercise both an incoming
+  // reference and a removable link on the test copy before changing its size.
+  const link=(pageNumber,destination)=>({operation:'addLinkAnnotation',pageNumber,x:12,y:12,width:64,height:15,target:{kind:'page',pageNumber:destination}});
+  await apply({operation:'batch',edits:[link(1,3),link(3,2)]});
+  await show(3);
+  await tab();
+  const before=(await native(3)).pages[0];
+  const text=p=>p.textItems.map(i=>i.text).join('');
+  assert.ok(text(before).includes('Divider'));
+  const summary=await stageFile('用文件页面替换',base,[['来源页码','1'],['旧页交互对象','fields','select']]);
+  console.log('PDF divider replacement',summary);
+  assert.match(summary,/DIVIDER/);
+  assert.match(summary,/保留入站引用.*链接/);
+  assert.match(summary,/移除旧批注 \d+ 0/);
+  await ctx.shot('pdf-divider-dependencies');
+  await confirm();
+  const check=async replaced=>{
+    const one=await native(1),two=await native(2),three=await native(3);
+    return three.pageCount===6 && one.pages[0].annotations.some(a=>a.destination?.pageNumber===3)
+      &&two.pages[0].annotations.some(a=>a.destination?.pageNumber===4)
+      &&one.outline.some(r=>r.title==='Calibration bookmark')
+      &&three.pageLabels.some(item=>item.pageNumber===3&&item.label==='DIVIDER')
+      &&(replaced?text(three.pages[0]).includes('Canal map')&&!three.pages[0].annotations.length:
+        text(three.pages[0])===text(before)&&three.pages[0].annotations.some(a=>a.destination?.pageNumber===2));
+  };
+  assert.ok(await check(true));
+  await history('撤销',()=>check(false));
+  await history('重做',()=>check(true));
+  await persist('replaced-divider');
+  assert.ok(await check(true));
+  assert.deepEqual(readFileSync(join(ctx.project,base)),source);
+  save('replaced-divider',{summary,pages:(await native(1)).pageLabels,bookmark:(await native(1)).outline});
+}

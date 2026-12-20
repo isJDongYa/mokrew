@@ -1,3 +1,5 @@
+import type { Fields } from '@mokrew/contracts/field-values';
+import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from './office-ribbon.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -48,3 +50,17 @@ export function navigationItem(name: string, label: string, activate: (event: Mo
   else item.prepend(index);
   return item;
 }
+
+/** The source editor renders its own pages without inheriting the destination's selection. */
+export type OfficePageSource = {
+  app: Workbench;
+  name: string;
+  projection: Fields;
+  signal: AbortSignal;
+  resource(id: string): Promise<string>;
+  read(fields: Fields): Promise<Fields>;
+};
+export type OfficePageImages = {
+  files: { base64: string; width: number; height: number }[];
+  details: string[];
+};

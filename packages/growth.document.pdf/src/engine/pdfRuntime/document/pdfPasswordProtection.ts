@@ -64,9 +64,9 @@ export function pdfProtectionSource(input: ProtectionSource, currentPassword?: s
   return source;
 }
 
-export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDocumentModel>, fileKey: Buffer, encryptMetadata: boolean,
-  encryptionDictionary: ReturnType<typeof pdfDict>) {
-  const { Root, Info } = source.trailer.entries;
+function reachableCopyObjects(source: ReturnType<typeof parsePdfDocumentModel>) {
+  const { Root, Info, Encrypt } = source.trailer.entries;
+  const policyKey = isPdfRef(Encrypt) ? objectKey(Encrypt.objectNumber,Encrypt.generationNumber) : undefined;
   const remaining = [Root,Info];
   const objects = new Map<string,{ ref:typeof Root; value:unknown }>();
   while (remaining.length) {
@@ -76,7 +76,7 @@ export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDo
       if (objects.has(key)) continue;
       const object = source.objects.get(key);
       if (!object) throw new Error('Unresolved reachable PDF reference ' + key);
-      if (entry === source.trailer.entries.Encrypt || isPdfStream(object.value) && ['XRef','ObjStm'].includes(pdfNameValue(object.value.dict.entries.Type)))
+      if (key === policyKey || isPdfStream(object.value) && ['XRef','ObjStm'].includes(pdfNameValue(object.value.dict.entries.Type)))
         throw new Error('An internal PDF object cannot be carried into the protected copy');
       objects.set(key,{ ref:entry, value:object.value });
       remaining.push(object.value);
@@ -84,6 +84,44 @@ export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDo
     else if (isPdfStream(entry)) remaining.push(entry.dict);
     else if (isPdfDict(entry)) remaining.push(...Object.values(entry.entries));
   }
+  return objects;
+}
+
+/** Compile a new, independent file from the authenticated AST. Never copy the
+ * encrypted file's previous revisions, encryption dictionary or stream bytes. */
+export function removePdfPassword(tree: ReturnType<typeof createPdfDocumentAst>, currentPassword: string) {
+  const policy=tree.baseModel.security;
+  if(!policy.encrypted || policy.filter!=='Standard')throw new Error('当前文件没有可移除的密码保护。');
+  if(policy.decryption.status!=='authenticated' || policy.decryption.authenticatedAs!=='owner')
+    throw new Error('请使用所有者密码重新打开原 PDF 后移除密码保护。');
+  if(!currentPassword)throw new Error('请输入当前所有者密码。');
+  const source=pdfProtectionSource(tree,currentPassword);
+  const {Root,Info}=source.trailer.entries;
+  const objects=[...reachableCopyObjects(source).values()];
+  for(const {value} of objects){
+    if(!isPdfStream(value))continue;
+    const {dict}=value as {dict:ReturnType<typeof pdfDict>};
+    const filters=source.resolve(dict.entries.Filter);
+    if(dict.entries.F!==undefined || (Array.isArray(filters)?filters:[filters]).some(f=>pdfNameValue(source.resolve(f))==='Crypt'))
+      throw new Error('文件包含外部数据或未解析的加密流，无法移除密码保护。');
+  }
+  let info=Info;
+  if(isPdfDict(info)){
+    info=pdfRef(objects.reduce((n,o)=>Math.max(n,o.ref.objectNumber),0)+1);
+    objects.push({ref:info,value:Info});
+  }
+  const id=hex(cryptography.randomBytes(16));
+  const bytes=writePdfWithFullCrossReference(objects,{Root,...(isPdfRef(info)?{Info:info}:{}),ID:[id,id]},source.header.version);
+  const reopened=parsePdfDocumentModel(bytes,pdfCryptographyOptions);
+  if(reopened.security.encrypted || reopened.trailer.entries.Prev!==undefined || reopened.getPages().length!==source.getPages().length)
+    throw new Error('无法校验移除密码保护后的副本。');
+  return bytes;
+}
+
+export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDocumentModel>, fileKey: Buffer, encryptMetadata: boolean,
+  encryptionDictionary: ReturnType<typeof pdfDict>) {
+  const { Root, Info } = source.trailer.entries;
+  const objects=reachableCopyObjects(source);
   const id = cryptography.randomBytes(16);
   const encrypt = (clear: Buffer) => {
     const iv = cryptography.randomBytes(16);

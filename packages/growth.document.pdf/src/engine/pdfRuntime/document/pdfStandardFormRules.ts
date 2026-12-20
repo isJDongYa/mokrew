@@ -42,6 +42,18 @@ export function pdfStandardCalculation(actions: FieldAction[] = []): Calculation
     } catch { /* The declaration is outside the supported subset. */ }
 }
 
+// A bounded declarative rule only. Names are serialized as one JSON array,
+// and the same parser used on import must recognize the entire declaration.
+export function pdfCalculationScript(rule:Calculation) {
+    const {operation,names}=rule;
+    if(!['AVG','SUM','PRD','MIN','MAX'].includes(operation) || !Array.isArray(names) || names.length>64 ||
+       names.some(name=>typeof name!=='string'||name.length>256))throw new RangeError('计算规则无效。');
+    const script='AFSimple_Calculate("'+operation+'",'+JSON.stringify(names)+');';
+    if(script.length>4096 || !pdfStandardCalculation([{event:'C',action:{type:'JavaScript',script}}]))
+        throw new RangeError('字段名称超出计算声明支持的长度。');
+    return script;
+}
+
 type NumberStyle={precision:number;separators:number;currency:string;prefix:boolean;parentheses:boolean};
 type NumericRule={format?:NumberStyle;range?:{min?:number;max?:number}};
 function numberStyle(script?:string):NumberStyle|undefined {
@@ -73,8 +85,12 @@ export function pdfNumberAppearance(text:string,rule?:NumericRule) {
     if(!rule || !text.trim())return text;
     const number=Number(text),{range,format}=rule;
     if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u.test(text.trim())||!Number.isFinite(number)
-        || (range?.min!==undefined && number<range.min) || (range?.max!==undefined && number>range.max))
-        throw new RangeError('PDF 字段必须是允许范围内的数字。');
+        || (range?.min!==undefined && number<range.min) || (range?.max!==undefined && number>range.max)) {
+        const bounds=range?.min!==undefined
+            ? range.max!==undefined ? range.min+' 至 '+range.max+'，含边界' : '不小于 '+range.min
+            : range?.max!==undefined ? '不大于 '+range.max : '';
+        throw new RangeError('PDF 字段必须是允许范围内的数字'+(bounds?'（'+bounds+'）':'')+'。');
+    }
     if(!format)return text;
     if(Math.abs(number)>=1e21)throw new RangeError('PDF 数值超出定点格式范围。');
     const [units,fraction]=Math.abs(number).toFixed(format.precision).split('.');

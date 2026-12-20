@@ -141,3 +141,25 @@ export function restorePdfSelection(prior: PdfSelection, projection: Fields, for
     if (annotation) return {page,annotation};
   }
 }
+
+export function pdfTextCarets(selection:PdfSelection, edit:Fields) {
+  const run=selection.text;
+  // Deleting selected blocks writes several empty runs. It is an object
+  // operation, so undo must not collapse the restored group to a caret.
+  if (!run || typeof run.text!=='string' || selection.nativeTextRange || (selection.textBlocks?.length ?? 0)>1) return;
+  const change=(edit.operation==='batch' ? list(edit.edits) : [edit]).find(item=>
+    item.operation==='replaceText' && item.pageNumber===selection.page && samePdfEditorNode(run.editTarget,item.target));
+  if (!change) return;
+  const first=list(change.replacements)[0];
+  if (typeof first?.start==='number' && typeof first.text==='string') {
+    return {before:first.start,after:first.start+first.text.length};
+  }
+  const prior=run.text,next=change.text;
+  if (typeof next!=='string' || prior===next) return;
+  let start=0,end=prior.length,last=next.length;
+  while (start<end && start<last && prior[start]===next[start]) start++;
+  while (end>start && last>start && prior[end-1]===next[last-1]) {end--;last--}
+  if (start && /[\uDC00-\uDFFF]/u.test(prior.charAt(start))) start--;
+  if (last && /[\uDC00-\uDFFF]/u.test(next.charAt(last))) last++;
+  return {before:start,after:last};
+}

@@ -155,7 +155,7 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
             operations: interpretation.operations,
             ...(interpretation.pathHits ? {pathHits:interpretation.pathHits} : {}),
             ...(interpretation.formHits ? {formHits:interpretation.formHits} : {}),
-            markedContent: pdfPageMarkedContent(page, interpretation.operations, document.structure.logicalStructure),
+            markedContent: pdfPageMarkedContent(page, interpretation.operations, document.structure.logicalStructure,document.model),
         };
     });
     return {
@@ -390,7 +390,10 @@ class ParsedPdfPreviewDocumentSource {
         const finalFilter = (Array.isArray(filter) ? filter.at(-1) : filter)?.value;
         const encoding = canonicalPdfStreamFilterName(finalFilter);
         const storedBytes = data.byteLength;
-        if (encoding !== 'DCTDecode' && encoding !== 'JPXDecode') {
+        // JPEG alone cannot carry a separate PDF mask. Reconstruct the
+        // original pixel grid and its transparency together for extraction.
+        if (stream.dict.entries.Mask || stream.dict.entries.SMask || stream.dict.entries.SMaskInData
+            || encoding !== 'DCTDecode' && encoding !== 'JPXDecode') {
             return { ...await this.readImageResourceBuffer(resourceId), storedBytes };
         }
 
@@ -433,7 +436,7 @@ function readPdfFontResourceFromDocument(filePath, document, resourceId) {
     };
     const displayName = nameValue(dictValue(document.objects, fontDict, 'BaseFont')) ?? resourceId;
     const descriptor = pdfFontDescriptorForFont(document.objects, fontDict);
-    const fontFile = pdfFontFileStreamForDescriptor(document.objects, descriptor);
+    const fontFile = pdfFontFileStreamForDescriptor(document.objects, descriptor,fontDict);
     if (!fontFile) {
         throw new Error(`PDF font resource has no embedded font file: ${resourceId}`);
     }

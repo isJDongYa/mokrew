@@ -14,7 +14,7 @@ type Entries=Record<string,unknown>;
 type Operation=Parameters<typeof createPdfAuthoredContentStreamAst>[2][number];
 type Page={pageRef:Ref;dict:{entries:Entries};resources:unknown;cropBox:number[]};
 type Placement={matrix:number[];bounds:number[];page:Page};
-type Command={pageNumbers:number[];direction:'horizontal'|'vertical'};
+type Command={pageNumbers:number[];direction:'horizontal'|'vertical'|'grid';columns?:number};
 const key=(ref:Ref)=>objectKey(ref.objectNumber,ref.generationNumber);
 const indirect=(v:unknown):v is Ref=>isPdfRef(v);
 const dict=(v:unknown):v is {entries:Entries}=>isPdfDict(v);
@@ -29,21 +29,29 @@ function rectangle(place:Placement,box:number[]) {
     return [Math.min(x!,u!),Math.min(y!,v!),Math.max(x!,u!),Math.max(y!,v!)];
 }
 
-export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction}:Command){
+export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,columns}:Command){
     const pages=model.getPages() as Page[];
     validatePdfPageSelection(pageNumbers,pages.length);
-    if (pageNumbers.length<2 || pageNumbers.length>16 || !['horizontal','vertical'].includes(direction))
+    if (pageNumbers.length<2 || pageNumbers.length>16 || !['horizontal','vertical','grid'].includes(direction))
         throw new RangeError('请按拼接顺序选择 2 至 16 页并指定方向。');
     if(model.catalog.entries.DPartRoot!==undefined)throw new Error('带印刷分段的页面不能直接拼接。');
     const tree=editablePageTreeContext(model,pages);
     const selected=pageNumbers.map(i=>pages[i-1]!);
     const anchor=selected[0]!,first=anchor.pageRef;
-    const horizontal=direction==='horizontal';
+    const perRow=direction==='grid'?columns:direction==='horizontal'?selected.length:1;
+    if(!perRow||!Number.isSafeInteger(perRow)||perRow<1||perRow>selected.length
+        ||direction!=='grid'&&columns!==undefined)throw new RangeError('请检查拼接列数。');
     const sizes=selected.map(page=>pdfPageViewportSize(page));
-    const width=horizontal?sizes.reduce((n,p)=>n+p.width,0):Math.max(...sizes.map(p=>p.width));
-    const height=horizontal?Math.max(...sizes.map(p=>p.height)):sizes.reduce((n,p)=>n+p.height,0);
+    const widths=Array<number>(perRow).fill(0),heights=Array<number>(Math.ceil(selected.length/perRow)).fill(0);
+    sizes.forEach(({width,height},i)=>{
+        const col=i%perRow,row=Math.floor(i/perRow);
+        widths[col]=Math.max(widths[col]!,width);
+        heights[row]=Math.max(heights[row]!,height);
+    });
+    const sum=(values:number[])=>values.reduce((a,b)=>a+b,0);
+    const width=sum(widths),height=sum(heights);
     if(!(width>0&&height>0&&width<=14400&&height<=14400))throw new Error('拼接范围超过纸张上限。');
-    let cursor=0,number=maxPdfObjectNumber(model);
+    let number=maxPdfObjectNumber(model);
     const next=()=>pdfRef(++number);
     const placed=new Map<string,Placement>();
     const changes=new Map<string,{ref:Ref;value:unknown}>();
@@ -64,8 +72,8 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction}
     };
     for(const [i,page] of selected.entries()){
         const {width:w,height:h}=sizes[i]!;
-        const x=horizontal?cursor:0,y=height-h-(horizontal?0:cursor);
-        cursor+=horizontal?w:h;
+        const x=sum(widths.slice(0,i%perRow));
+        const y=height-h-sum(heights.slice(0,Math.floor(i/perRow)));
         const matrix=[...pdfPageUserSpaceTransform(page)];
         matrix[4]!+=x;matrix[5]!+=y;
         const place={page,matrix,bounds:[x,y,x+w,y+h]};

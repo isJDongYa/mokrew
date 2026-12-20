@@ -92,3 +92,4 @@ export { slidePictureResources, slideSvgFile } from './slide-picture-sources.js'
 export { mountSlideScene } from './slide-scene.js';
 export { mountSlideEmbeddedObject } from './slide-embedded-object.js';
 export { openSlideSource } from './slide-source.js';
+export { renderOfficePageImages } from './page-images.js';

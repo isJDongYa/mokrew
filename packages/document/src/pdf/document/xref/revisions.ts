@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { parsePdfIndirectObjectAt } from '../../syntax/objectParser/pdfObjectParser.js';
+import { parsePdfIndirectObjectAt } from '../../syntax/objectParser/pdfIndirectObjectParser.js';
 import { isPdfDict } from '../../syntax/pdfValues.js';
 import { pdfOffsetFromValue } from './classic.js';
 function entryKeysForRevision(sections) {

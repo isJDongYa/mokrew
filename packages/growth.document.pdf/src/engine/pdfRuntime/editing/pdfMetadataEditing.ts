@@ -1,10 +1,22 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfMetadataEditing.mjs
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { pdfDict as dict, pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { editablePdfXmpProperties, PDF_XMP_MAX_BYTES, writePdfXmpPacket } from '../document/pdfXmpPacket.js';
+
+const infoKeys = { Title:'title', Author:'author', Subject:'description', Keywords:'keywords' };
+
+export function pdfInfoXmpChanges(command) {
+  if (!command.syncXmp) return undefined;
+  const result = {};
+  for (const [key, property] of Object.entries(infoKeys)) {
+    if (Object.hasOwn(command.values, key)) result[property] = command.values[key];
+  }
+  return Object.keys(result).length ? result : undefined;
+}
 
 export function validatePdfMetadataCommand(command, validateTextString) {
   if (!command.values || typeof command.values !== 'object' || Object.keys(command.values).length === 0) {
@@ -13,21 +25,27 @@ export function validatePdfMetadataCommand(command, validateTextString) {
   for (const value of Object.values(command.values)) {
     if (typeof value === 'string') validateTextString(value);
   }
+  if (command.syncXmp !== undefined && typeof command.syncXmp !== 'boolean') {
+    throw new TypeError('PDF Info synchronization requires a boolean');
+  }
+  const xmp = pdfInfoXmpChanges(command);
+  if (xmp) validatePdfCatalogMetadataCommand({xmp});
 }
 
 export function writePdfMetadata({ model, addObject, nextRef }, metadata) {
   const existingInfoRef = isPdfRef(model.trailer.entries.Info)
     ? model.trailer.entries.Info
     : null;
-  const existingInfo = existingInfoRef
-    ? model.objects.get(objectKey(existingInfoRef.objectNumber, existingInfoRef.generationNumber))
-    : undefined;
+  const existingInfo = model.resolve(model.trailer.entries.Info);
   const infoRef = existingInfoRef ?? nextRef();
-  const infoEntries = isPdfDict(existingInfo?.value)
-    ? { ...existingInfo.value.entries }
+  const infoEntries = isPdfDict(existingInfo)
+    ? { ...existingInfo.entries }
     : {};
   for (const [key, value] of Object.entries(metadata)) {
     if (value === null) delete infoEntries[key];
+    else if (typeof value === 'string' && decodePdfTextString(value) !== value) {
+      infoEntries[key] = Buffer.from(encodePdfTextStringHex(value), 'hex').toString('latin1');
+    }
     else infoEntries[key] = value;
   }
   addObject(infoRef, dict(infoEntries));

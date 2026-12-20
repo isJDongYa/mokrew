@@ -92,7 +92,9 @@ test('Style only the selected run, undo byte-for-byte, then lower a second run o
     spacing: .23, color: [198 / 255, 41 / 255, 59 / 255], opacity: .65,
   } };
   assert.throws(() => doc.apply({ ...pick, start: 20 }), /字符范围/u);
-  assert.equal(doc.apply(pick).changed, true);
+  assert.throws(() => doc.apply(pick), { code: 'PDF_TEXT_COLLISION' });
+  assert.deepEqual(Buffer.from(doc.serialize()), bytes);
+  assert.equal(doc.apply({ ...pick, style: { ...pick.style, fitOriginal: true } }).changed, true);
   const first = Buffer.from(doc.serialize());
   assert.deepEqual(first.subarray(0, bytes.length), bytes);
   assert.ok(first.toString('latin1').includes('/Times-BoldItalic'));
@@ -146,6 +148,21 @@ test('Copy the selected style through the workbench then clear only the local fo
   assert.ok(strokes(final) < strokes(applied));
   assert.deepEqual(attributes(find(final, footer)), attributes(find(initial, footer)));
   assert.deepEqual(attributes(find(final, headline)), attributes(find(applied, headline)));
+  const split = await open(t, original, brushed);
+  checkedEdit(split.doc, select(find(await split.page(), headline), 'clearTextStyle', 5, 8));
+  const partial = publish(split), retained = await open(t, original, partial);
+  const fragments = await retained.page();
+  for (const word of ['LEFT ', ' TIDE RIGHT']) {
+    const target = select(find(fragments, word));
+    assert.deepEqual(await retained.project('text-style-source', target), brush);
+  }
+  const middle = find(fragments, 'RED');
+  assert.equal(middle.fontSize, find(initial, headline).fontSize);
+  assert.deepEqual(middle.color, find(initial, headline).color);
+  assert.deepEqual(attributes(find(fragments, footer)), attributes(find(applied, footer)));
+  assert.equal(strokes(fragments), strokes(applied) + 2);
+  assert.throws(() => retained.doc.apply(clear(middle)), /已单独应用格式/u);
+  await proof('partial', partial);
   const before = await proof('brushed', brushed), after = await proof('cleared', cleared);
   for (const key of ['native', 'independent']) assert.notEqual(before.rendered[key], after.rendered[key]);
   assert.deepEqual(files.readFileSync(join(fixtures, original)), session.bytes);
@@ -184,4 +201,35 @@ test('The layout preview locates every overflowing range and matches the saved j
   assert.match(saved.toString('latin1'), /\]\s+TJ\b/u);
   await proof('layout', saved);
   assert.deepEqual(files.readFileSync(join(fixtures, original)), bytes);
+});
+
+test('A sampled size fits a single glyph and keeps the neighboring run in place', async t => {
+  const file = 'pdf-ui-visual-native-backgrounds-20261210.pdf';
+  const session = await open(t, file), { doc, project } = session;
+  const line = async editor => (await editor.page()).textItems.filter(item => Math.abs(item.y - 264) < .01);
+  const before = await line(session);
+  const style = await project('text-style-source', select(before[1], 'setTextStyle', 0, 4));
+  assert.equal(style.size, 23);
+  const selection = select(before[0], 'setTextStyle', 0, 1);
+  assert.throws(() => doc.apply({ ...selection, style }), { code: 'PDF_TEXT_COLLISION' });
+  assert.throws(() => doc.apply({ ...selection, style: { fitOriginal: true } }), /字号/u);
+  checkedEdit(doc, { ...selection, style: { ...style, fitOriginal: true } });
+  const saved = publish(session), reopened = await open(t, file, saved);
+  const painted = await line(reopened);
+  const geometry = run => [run.text, run.x, run.y, run.width, run.fontSize];
+  assert.equal(painted[0].text, 'P');
+  assert.equal(painted[0].fontSize, 23);
+  assert.equal(painted[1].text, 'lain ');
+  assert.equal(painted[1].fontSize, 20);
+  assert.ok(Math.abs(painted[0].x + painted[0].width - painted[1].x) < .001);
+  assert.ok(Math.abs(painted[1].x - 63.34) < .001);
+  assert.deepEqual(painted.slice(2).map(geometry), before.slice(1).map(geometry));
+  checkedEdit(reopened.doc, select(painted[0], 'clearTextStyle', 0, 1));
+  const cleared = await line(await open(t, file, publish(reopened)));
+  assert.equal(cleared[0].fontSize, 20);
+  assert.equal(cleared[0].width, painted[0].width);
+  assert.deepEqual(cleared.slice(1).map(geometry), painted.slice(1).map(geometry));
+  assert.deepEqual(files.readFileSync(join(fixtures, file)), session.bytes);
+  files.writeFileSync(join(out, 'single-letter-brush.pdf'), saved);
+  save('single-letter-geometry', { source: before.map(geometry), painted: painted.map(geometry), cleared: cleared.map(geometry) });
 });

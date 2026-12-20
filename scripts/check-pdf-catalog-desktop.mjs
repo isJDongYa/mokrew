@@ -30,7 +30,18 @@ export async function checkPdfCatalogDesktop(context) {
     return rgba?.[3] === 255 && (color === 'blue' ? rgba[2] > rgba[1] && rgba[1] > rgba[0] : rgba[0] > rgba[1] && rgba[1] > rgba[2]) ? rgba : null;
   }, 'paint the actual PDF color witness');
   const edit = async () => {
-    await hit('enter native PDF editing',pdfEdit);
+    const status=()=>host.runtime.dispatch('document.status',{id:activeId});
+    const activeId=await activeDocument();
+    if((await status()).mode!=='edit') {
+      await hit('enter native PDF editing',pdfEdit).catch(async error=>{
+        await shot('pdf-43-mode-unavailable');
+        const current=await status();
+        console.error(JSON.stringify({name:current.name,mode:current.mode,
+          buttons:await evaluate('Array.from(document.querySelectorAll("button.document-mode"),n=>n.outerHTML.slice(0,200))')}));
+        throw error;
+      });
+      await until(async()=>(await status()).mode==='edit','confirm the active document owns the editing session');
+    }
     await hit('show the editable document metadata tools',tools + '[role=tab][aria-label="编辑"]');
   };
   const editCommand = label => hit('open '+label, tools + 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
@@ -56,8 +67,34 @@ export async function checkPdfCatalogDesktop(context) {
   await see('.pdf-stage[data-page="1"] .pdf-text', ['Harbor metadata witness']);
   await edit();
   await showProfile(['PDF/A-4f', 'PDF/UA-2', 'Harbor display', 'Dockside page profile', 'Dockside object metadata']);
+  const synced='联运文档 & Harbor';
+  const expectTitle=async(changed,description)=>until(async()=>{
+    const {documentInfo,documentMetadata,objectMetadata}=await snapshot();
+    return documentInfo.Title===(changed?synced:'Formally distinct document info') &&
+      documentMetadata.title===(changed?synced:'Harbor XMP index') && documentInfo.Author==='Harbor registry' &&
+      documentMetadata.author==='North Pier team' && objectMetadata[0].title==='Harbor XMP index';
+  },description);
+  await expectTitle(false,'preserve the distinct source Info and XMP values');
+  await editCommand('文档属性');
+  await until(()=>evaluate(`${ui(form+' select[aria-label="写入位置"]')}?.value==='both'`),'offer synchronization for an existing XMP packet');
+  await set('标题',synced);
+  await shot('pdf-43-metadata-target');
+  await submit();
+  await expectTitle(true,'apply a single title change to both stores without overwriting distinct authors');
+  await hit('undo the title change','.office-quick-actions button[aria-label="撤销"]:enabled');
+  await expectTitle(false,'restore the previous two titles in one history step');
+  await hit('redo the title change','.office-quick-actions button[aria-label="重做"]:enabled');
+  await expectTitle(true,'redo the title synchronization');
+  await saveDocument();
+  await reopenSavedOffice(file,canvas);
+  await expectTitle(true,'reopen the saved synchronized title');
+  if(savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(join(project,file),join(savedChecklistSamples,'pdf-43-synchronized.pdf'));
+  }
+  await edit();
   await editCommand('XMP 属性');
-  await until(() => evaluate(`${ui(form + ' input[aria-label="标题"]')}?.value === "Harbor XMP index"`), 'read XMP title from alternate XML prefixes');
+  await until(() => evaluate(`${ui(form + ' input[aria-label="标题"]')}?.value === ${JSON.stringify(synced)}`), 'read XMP title from alternate XML prefixes');
   await set('标题', '桌面核对 & Harbor');
   await set('作者', '港口登记簿');
   await set('说明', 'Native Catalog edit', 'textarea');
@@ -74,6 +111,7 @@ export async function checkPdfCatalogDesktop(context) {
   await saveDocument();
   await reopenSavedOffice(file, canvas);
   const after = await snapshot();
+  assert.equal(after.documentInfo.Title,synced);
   assert.equal(after.documentLanguage, 'zh-Hans-CN');
   assert.equal(after.documentMetadata.title, '桌面核对 & Harbor');
   assert.equal(after.documentMetadata.author, '港口登记簿');

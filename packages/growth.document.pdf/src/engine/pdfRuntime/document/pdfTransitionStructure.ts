@@ -1,10 +1,12 @@
+import { pdfActiveMember } from './pdfFieldUse.js';
 import { pdfDictValue, pdfIntegerValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 
 export const pdfTransitionStyles = new Set(['Split', 'Blinds', 'Box', 'Wipe', 'Dissolve', 'Glitter', 'R', 'Fly', 'Push', 'Cover', 'Uncover', 'Fade']);
 
 export function extractTransition(document: PdfDocumentModel, transition: { entries: Record<string, unknown> }) {
-  const get = (key: string) => pdfDictValue(document.objects, transition, key);
+  const raw = (key: string) => pdfDictValue(document.objects, transition, key);
+  const get = (key: string) => pdfActiveMember('transition',key,raw);
   const style = pdfNameValue(get('S')) ?? 'R';
   const duration = pdfNumericValue(get('D'));
   const direction = pdfIntegerValue(get('Di')) ?? pdfNameValue(get('Di')) ?? 0;

@@ -8,6 +8,8 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 
 const file='pdf-87-native-replacement-font.pdf';
+const displayProfiles={pdfImeWide:'wide',pdfImeCompact:'compact'};
+const profile=displayProfiles[process.env.MOKREW_PDF_SCENARIO];
 const font='HarborFixtureEditable.ttf';
 const dialog='.pdf-embedded-font[open]';
 const canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
@@ -15,7 +17,9 @@ const editor=dialog+' textarea';
 const apply=dialog+' button[aria-label="应用替换字体"]';
 const ribbon='.document-ribbon:not([hidden])';
 const picker='.path-picker[open]';
-export const pdfImeFixtures=[file];
+const peer='pdf-09-page-organization.pdf';
+const switchComposition=profile && process.env.MOKREW_PDF_IME_SWITCH==='1';
+export const pdfImeFixtures=switchComposition?[file,peer]:[file];
 export const pdfToolbarImeFixtures=[file,'pdf-01-operations-report.pdf'];
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 function worktreeIdentity(){
@@ -67,13 +71,14 @@ export async function useMacInput(executable,pid,run) {
 
 const systemEvents=promisify(execFile);
 
-export async function checkPdfToolbarImeDesktop({activeDocument,call,desktopPid,evaluate,hit,host,mouseClick,
-  openOffice,project,resize,shot,toggleMax,ui,until}) {
+export async function checkPdfToolbarImeDesktop(context) {
+  const {activeDocument,call,desktopPid,evaluate,hit,host,mouseClick,
+    openOffice,project,resize,shot,toggleMax,ui,until}=context;
   const helper=process.env.MOKREW_PDF_MACOS_IME_HELPER;
   assert.ok(process.platform==='darwin' && helper && existsSync(helper),'the actual native Pinyin helper is available');
   const form='.form-popover';
   const input=form+' input[aria-label="字色（#RRGGBB）"]';
-  const format=ribbon+' button[aria-label="所选文字格式"]';
+  const {exposePdfRibbonCommand}=await import('./check-pdf-local-desktop.mjs');
   const original=readFileSync(join(project,file));
   const retained=()=>evaluate(`Array.from(CSS.highlights.get('mokrew-pdf-retained-selection') ?? [],
     entry=>entry.toString()).join('')`);
@@ -99,7 +104,8 @@ export async function checkPdfToolbarImeDesktop({activeDocument,call,desktopPid,
   await call('Input.dispatchMouseEvent',{type:'mouseReleased',...end,button:'left',clickCount:1});
   const selected=await until(()=>evaluate('getSelection().toString().includes("RED TIDE") && getSelection().toString()'),
     'keep the requested native characters selected');
-  await mouseClick(format);
+  await shot('pdf-toolbar-native-selection');
+  await mouseClick(await exposePdfRibbonCommand(context,'所选文字格式'));
   await until(()=>evaluate('Boolean('+ui(input)+')'),'open the real formatting input');
   await mouseClick(input);
   await call('Input.insertText',{text:'#124a78'});
@@ -142,6 +148,7 @@ export async function checkPdfToolbarImeDesktop({activeDocument,call,desktopPid,
     && getSelection().toString()===${JSON.stringify(selected)}`),'return focus and the range to the original page after cancelling the property editor');
   assert.equal(await retained(),'');
   assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor,0);
+  await shot('pdf-toolbar-native-selection-restored');
   assert.deepEqual(readFileSync(join(project,file)),original);
   await toggleMax(false);
   await openOffice('pdf-01-operations-report.pdf',canvas);
@@ -219,7 +226,8 @@ export async function checkPdfImeDesktop(context) {
   const state=async command=>host.runtime.dispatch('document.'+command,{id:await activeDocument(),page:1});
   const beforeCursor=async()=>(await state('status')).cursor;
   const nativeText=async()=>(await state('preview')).content.pages[0].textItems.map(run=>run.text).join('');
-  await resize(1440,950);
+  if(profile)await resize(1460,980);
+  else await resize(1440,950);
   const witnessAst=await witnessIme(context);
   await openOffice(file,canvas);
   await hit('enter the PDF editor','button.document-mode[aria-label="编辑"]');
@@ -424,12 +432,25 @@ async function checkInlineComposition(context, helper, source, previousText,witn
     await call('Input.dispatchKeyEvent', { type: 'keyDown', ...event });
     await call('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
   };
+  const shortProbe=process.env.MOKREW_PDF_IME_CARET_PROBE==='1';
+  if(shortProbe){
+    // At 54% one 27 pt ideograph of this fixture is 18.86 DIP. Keep both
+    // preedits in the visible range so horizontal input scrolling is excluded.
+    await context.valueOf('.document-reading-controls:not([hidden]) input[data-zoom]','54');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'?.textContent==="54%"'),'set a measured glyph advance');
+  }
   await hit('reenter native editing on the saved test font', 'button.document-mode[aria-label="编辑"]');
   await until(()=>evaluate(`Boolean(${ui('button.document-mode[aria-label="只读"]:not([aria-busy])')}
     && ${ui('.pdf-stage[data-page="1"] [data-pdf-inline-text-target]')})`),'finish opening the native editable view');
   await hit('turn the PDF workbench view clockwise without rotating the document', 'button[aria-label="顺时针旋转视图"]');
   const surface='.pdf-stage[data-page="1"] .pdf-surface';
   await until(()=>evaluate(`${ui(surface)}?.style.transform.includes('90deg')`),'show the rotated view on the same PDF page');
+  let evidence;
+  if(profile){
+    const {record,checkSize}=(await import('./pdf-desktop-workbench.mjs')).profile(context,profile==='compact');
+    await checkSize();
+    evidence=record;
+  }
   await until(() => evaluate(`(() => {
     const target = [...document.querySelectorAll('[data-pdf-inline-text-target]')].find(node => node.textContent.includes('中文'));
     if (!target) return false;
@@ -461,7 +482,7 @@ async function checkInlineComposition(context, helper, source, previousText,witn
       input.addEventListener(type, event => pdfInlineImeEvents.push({type, key:event.key, text:event.data,
         trusted:event.isTrusted, composing:event.isComposing, value:input.value}));
     }
-    const offset = input.value.indexOf('中文') + '中文'.length;
+    const offset = input.value.indexOf('中文') + 2;
     input.setSelectionRange(offset, offset);
   })()`);
   await call('Page.bringToFront');
@@ -474,6 +495,11 @@ async function checkInlineComposition(context, helper, source, previousText,witn
   };
   await useMacInput(helper, desktopPid, async method => {
     if(measure) {
+      if(shortProbe){
+        await method('caretLeft');
+        await until(()=>evaluate(ui(inline)+'.selectionStart===1'),'place the caret between ideographs');
+        await new Promise(resolve=>setTimeout(resolve,220));
+      }
       geometry.before=JSON.parse(await method('pdfGeometry'));
       const {window,caret}=geometry.before;
       if(window && caret && process.env.MOKREW_PDF_MACOS_IME_GEOMETRY_CAPTURE==='1') {
@@ -486,13 +512,28 @@ async function checkInlineComposition(context, helper, source, previousText,witn
         await nativeShot('before');
       }
     }
-    await method('compose');
+    await method(shortProbe?'shortProbe':'compose');
     await until(() => evaluate('pdfInlineImeEvents.some(event => event.type === "compositionupdate" && event.trusted && event.text)'),
       'observe native Pinyin preedit inside the PDF page');
     await shot('pdf-inline-native-ime-preedit');
     if(measure) {
       geometry.first=JSON.parse(await method('pdfGeometry'));
       await nativeShot('first');
+      if(switchComposition){
+        // The first Page Down expands the native candidate panel. Advance
+        // once more so the witness distinguishes expansion from paging.
+        for(const [command,phase] of [['candidateNextPage','expanded'],['candidateNextPage','nextPage'],
+          ['candidatePriorPage','priorPage'],['candidatePriorPage','collapsed']]){
+          await method(command);
+          await new Promise(resolve=>setTimeout(resolve,260));
+          geometry[phase]=JSON.parse(await method('pdfGeometry'));
+          await nativeShot(phase);
+          assert.equal((await status()).cursor,baseline);
+          assert.ok(await evaluate('document.activeElement==='+ui(inline)+' && pdfInlineImeEvents.at(-1)?.composing===true'));
+          await witnessAst(phase,previousText);
+          await evidence(phase,undefined,{geometry:geometry[phase]});
+        }
+      }
     }
     assert.equal((await status()).cursor, baseline);
     await witnessAst('inline-preedit',previousText);
@@ -502,21 +543,50 @@ async function checkInlineComposition(context, helper, source, previousText,witn
     assert.equal(await native(), previousText);
     await witnessAst('inline-cancel',previousText);
     if(measure) {
-      await evaluate(`${ui(inline)}.setSelectionRange(1,1)`);
+      const target=shortProbe?0:1;
+      if(shortProbe) {
+        await method('caretLeft');
+        await until(()=>evaluate(ui(inline)+'.selectionStart===0'),'move one ideograph with a trusted arrow');
+      } else await evaluate(`${ui(inline)}.setSelectionRange(${target},${target})`);
+      await new Promise(resolve=>setTimeout(resolve,220));
       geometry.moved=JSON.parse(await method('pdfGeometry'));
       await nativeShot('moved');
-      await method('compose');
+      await method(shortProbe?'shortProbe':'compose');
+      if(shortProbe)await new Promise(resolve=>setTimeout(resolve,220));
       geometry.second=JSON.parse(await method('pdfGeometry'));
       await nativeShot('second');
       await method('cancel');
       await evaluate(`(() => {const input=${ui(inline)},offset=input.value.indexOf('中文')+2;input.setSelectionRange(offset,offset);})()`);
     }
     await method('compose');
+    if(evidence){
+      const arrows=[];
+      for (const command of ['candidateDown','candidateUp']){
+        await method(command);
+        const state=await evaluate(`({value:${ui(inline)}.value,active:document.activeElement===${ui(inline)},
+          event:pdfInlineImeEvents.findLast(e=>e.type==="keydown")})`);
+        assert.ok(state.active && state.event.trusted && state.event.composing,JSON.stringify(state));
+        arrows.push({command,...state});
+        assert.equal((await status()).cursor,baseline);
+      }
+      await evidence('candidate-keys',undefined,{arrows});
+      await witnessAst('inline-arrows',previousText);
+    }
     await method('confirm');
     await until(() => evaluate(`${ui(inline)}?.value.includes('中文中文')`), 'confirm a new Chinese word at the original page caret');
     await until(() => evaluate('Boolean(document.querySelector(".pdf-inline-page-preview"))'), 'paint the native Chinese glyphs before committing');
     await witnessAst('inline-candidate',previousText);
     await shot('pdf-inline-native-ime-candidate-confirmed');
+    if(evidence){
+      const draft=await evaluate(ui(inline)+'.value');
+      await method('compose');
+      await until(()=>evaluate(ui(inline)+'.value!=='+JSON.stringify(draft)),'new composition after the uncommitted candidate');
+      await method('cancel');
+      await until(()=>evaluate(`document.activeElement===${ui(inline)} && ${ui(inline)}.value===${JSON.stringify(draft)}`),'Escape keeps the draft');
+      assert.ok(await evaluate('pdfInlineImeEvents.some(e=>e.trusted && e.composing && e.key==="Escape")'));
+      await evidence('cancel-after-draft',undefined,{draft});
+      await witnessAst('inline-draft-after-cancel',previousText);
+    }
   });
   assert.equal((await status()).cursor, baseline);
   const events = await evaluate('pdfInlineImeEvents');
@@ -542,6 +612,67 @@ async function checkInlineComposition(context, helper, source, previousText,witn
   assert.equal(await native(), changed);
   await witnessAst('inline-reopen',changed);
   await shot('pdf-inline-native-ime-reopened');
+  if(switchComposition){
+    const tab=name=>'.tab button.title[aria-label='+JSON.stringify(name)+']';
+    const {tool}=await import('./check-pdf-core-metrics-desktop.mjs');
+    const read=async id=>(await tool(context,'document_read',{id,pdf:{scope:'text',page:1,order:'drawing'}})).content;
+    const activate=async(name,id)=>{
+      await context.mouseClick(tab(name));
+      if(name===peer){
+        await new Promise(resolve=>setTimeout(resolve,500));
+        const current=await evaluate(`({events:imeSwitchEvents,active:document.querySelector('.tab[data-active=true] .title')?.getAttribute('aria-label'),
+          draft:${ui(inline)}?.value,message:document.querySelector('.pdf-inline-text-error:not([hidden])')?.innerText,
+          dialog:document.querySelector('dialog[open]')?.innerText})`);
+        console.log('ime-switch',JSON.stringify(current));
+        await evidence('tab-clicked',undefined,{current});
+      }
+      await until(async()=>await activeDocument()===id && await evaluate('!!'+ui(canvas)),'switch to '+name);
+    };
+    const original=await activeDocument();
+    await context.toggleMax(false);
+    await context.openOffice(peer,canvas);
+    const other=await activeDocument();
+    const second=await read(other);
+    assert.notEqual(original,other);
+    const {checkSize}= (await import('./pdf-desktop-workbench.mjs')).profile(context,profile==='compact');
+    await checkSize();
+    await activate(file,original);
+    await hit('enter edited document for native composition','button.document-mode[aria-label="编辑"]');
+    await until(()=>evaluate(`(() => {
+      const node=[...document.querySelectorAll('[data-pdf-inline-text-target]')].find(n=>n.textContent.includes('中文'));
+      if(!node) return false;
+      node.scrollIntoView({block:'center'});node.focus();
+      return document.activeElement===node;
+    })()`),'select the current Chinese text');
+    await press('F2','F2',113);
+    await until(()=>evaluate('document.activeElement==='+ui(inline)),'reenter inline text');
+    const initial=await evaluate(ui(inline)+'.value');
+    const first=await read(original);
+    assert.equal(first.items.map(n=>n.text).join(''),changed);
+    await evaluate(`window.imeSwitchEvents=[];for (const kind of ['compositionstart','compositionupdate','compositionend','input']) {
+      document.addEventListener(kind,e=>imeSwitchEvents.push({type:e.type,value:e.data,trusted:e.isTrusted,
+        tab:document.querySelector('.tab[data-active=true] .title')?.getAttribute('aria-label')}),true);
+    }`);
+    await evidence('tab-before-composition');
+    await useMacInput(helper, desktopPid, async method=>{
+      await method('compose');
+      await until(()=>evaluate('imeSwitchEvents.some(e=>e.trusted && e.type==="compositionupdate" && e.value)'),'live Pinyin preedit');
+      await evidence('tab-composing');
+      await activate(peer,other);
+      await evidence('tab-peer');
+      assert.equal(await evaluate('!!'+ui(inline)),false);
+      assert.deepEqual(await read(other),second);
+      await activate(file,original);
+      await evidence('tab-return');
+    });
+    const end=await evaluate('({draft:'+ui(inline)+'?.value,events:imeSwitchEvents})');
+    assert.ok(end.events.every(n=>n.tab!==peer),JSON.stringify(end));
+    assert.ok(end.draft===undefined || end.draft===initial,JSON.stringify(end));
+    assert.deepEqual(await read(original),first);
+    assert.deepEqual(await read(other),second);
+    writeFileSync(join(savedChecklistSamples,'ime-tab-switch.json'),JSON.stringify({initial,end,original,other,
+      before:[first,second],after:[await read(original),await read(other)]},null,2));
+  }
 }
 
 export const checkPdfImeCommitReplay = context => checkPdfImeDesktop({...context,commitReplay:true});

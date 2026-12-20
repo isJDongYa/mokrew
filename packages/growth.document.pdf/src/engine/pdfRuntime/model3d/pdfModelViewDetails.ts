@@ -1,3 +1,4 @@
+import {usesPdfMember} from '../document/pdfFieldUse.js';
 import {createHash} from 'node:crypto';
 import {decodePdfStreamData} from '../filters/pdfFilters.js';
 import {pdfNameValue,pdfNumberArray,pdfNumericValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -53,7 +54,7 @@ export function pdfModelCuts(document:ReaderDocument,value:ReaderObject,defaultI
         return [{center:cut.vector('C')??[0,0,0],orientation:orientation as ModelCut['orientation'],
             planeVisible:cut.get('PV')!==false,planeOpacity:opacity!==undefined && opacity>=0 && opacity<=1 ? opacity : 0.5,
             planeColor:rgb('PC',[1,1,1]),intersectionVisible:typeof cut.get('IV')==='boolean' ? cut.get('IV')===true : defaultIntersection,
-            intersectionColor:rgb('IC',[0,1,0]),showClipped:defaultIntersection && cut.get('ST')===true,
+            intersectionColor:usesPdfMember('crossSection','IC',cut.get)?rgb('IC',[0,1,0]):[0,1,0] as Vector3,showClipped:defaultIntersection && cut.get('ST')===true,
             capSection:defaultIntersection && cut.get('SC')===true}];
     });
 }
@@ -67,7 +68,7 @@ export function pdfModelRenderMode(document:ReaderDocument,value:ReaderObject):M
         return pdfNameValue(space)==='DeviceRGB' ? componentColor(color) : undefined;
     };
     const opacity=source.number('O'), crease=source.number('CV');
-    return compact({type,edgeColor:rgb('AC'),faceColor:rgb('FC'),
+    return compact({type,edgeColor:usesPdfMember('renderMode','AC',source.get)?rgb('AC'):undefined,faceColor:rgb('FC'),
         opacity:opacity!==undefined && opacity>=0 && opacity<=1 ? opacity : undefined,
         crease:crease!==undefined && crease>=0 && crease<=180 ? crease : undefined});
 }

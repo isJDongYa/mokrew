@@ -109,12 +109,12 @@ function createAttachmentContext(document, { name, value, claims = [], associate
     const embedded = pdfStructureFirstStreamEntry(document, ef);
     const params = embedded ? pdfStructureResolvedDict(document, embedded.stream.dict.entries.Params) : null;
     const size = pdfNumericValue(params?.entries.Size) ?? embedded?.stream.data.byteLength;
-    const filename = pdfStructureStringValue(fileSpec.entries.UF)
-        ?? pdfStructureStringValue(fileSpec.entries.F)
+    const filename = pdfStructureStringValue(pdfStructureResolvedValue(document,fileSpec.entries.UF))
+        ?? pdfStructureStringValue(pdfStructureResolvedValue(document,fileSpec.entries.F))
         ?? name;
     const identity = pdfStructureRefKey(fileSpecRef) ?? name ?? filename ?? 'associated-file';
     const relationship = claims.length || associatedValue !== undefined
-        ? pdfNameValue(fileSpec.entries.AFRelationship) ?? 'Unspecified'
+        ? pdfNameValue(pdfStructureResolvedValue(document,fileSpec.entries.AFRelationship)) ?? 'Unspecified'
         : undefined;
     const payload = relationship === 'EncryptedPayload' ? pdfStructureResolvedDict(document,fileSpec.entries.EP) : undefined;
     const payloadSubtype = pdfNameValue(pdfStructureResolvedValue(document,payload?.entries.Subtype));
@@ -126,7 +126,7 @@ function createAttachmentContext(document, { name, value, claims = [], associate
         id,
         resourceId: id,
         filename: filename ?? identity,
-        description: pdfStructureStringValue(fileSpec.entries.Desc),
+        description: pdfStructureStringValue(pdfStructureResolvedValue(document,fileSpec.entries.Desc)),
         contentType: embedded ? pdfNameValue(embedded.stream.dict.entries.Subtype) ?? undefined : undefined,
         size,
         ...(name === undefined ? {} : { nameTreeKey: name, nameTreeValue: value }),

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getCACertificates } from 'node:tls';
 import { fromBER, Null, OctetString, Sequence } from 'asn1js';
-import { AlgorithmIdentifier } from 'pkijs';
+import { AlgorithmIdentifier, Certificate, IssuerSerial } from 'pkijs';
 import type { Attribute } from 'pkijs';
 
 export const digestNames = new Map([
@@ -63,8 +63,20 @@ export function certificateBinding(attribute: Attribute, certificate: Buffer) {
     hash = digestNames.get(algorithm.algorithmId) ?? '';
     expected = signer.valueBlock.value[1];
   }
-  return hash !== '' && expected instanceof OctetString && !expected.idBlock.isConstructed
-    && createHash(hash).update(certificate).digest().equals(Buffer.from(expected.getValue()));
+  if (!hash || !(expected instanceof OctetString) || expected.idBlock.isConstructed
+    || !createHash(hash).update(certificate).digest().equals(Buffer.from(expected.getValue()))) return false;
+  // RFC 5035 §4 and ESSCertID use the first identifier for the signing certificate.
+  // When supplied, the signed issuer and serial must identify that same certificate.
+  const fields = signer.valueBlock.value;
+  const position = expected === first ? 1 : 2;
+  if (fields.length === position) return true;
+  const identity = fields[position];
+  if (fields.length !== position + 1 || !(identity instanceof Sequence) || identity.valueBlock.value.length !== 2) return false;
+  const declared = new IssuerSerial({ schema: identity });
+  const names = declared.issuer.names;
+  const actual = Certificate.fromBER(Uint8Array.from(certificate));
+  return declared.serialNumber.isEqual(actual.serialNumber) && names.length === 1
+    && names[0]?.type === 4 && actual.issuer.isEqual(names[0].value);
 }
 
 export function platformTrustAnchors() {

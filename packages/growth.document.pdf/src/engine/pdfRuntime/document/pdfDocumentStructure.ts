@@ -21,7 +21,7 @@ import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
 import { extractPdfOpenDestination } from './pdfPresentationStructure.js';
 import { extractPdfPageLabels } from './pdfPageLabelStructure.js';
 import { extractPdfStreamFilters } from './pdfStreamFilterStructure.js';
-import { extractPdfViewerPreferences } from './pdfViewerPreferencesStructure.js';
+import { effectivePdfViewerSettings, extractPdfViewerPreferences } from './pdfViewerPreferencesStructure.js';
 import { pdfStructureActionSnapshot, pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';
 export function extractPdfDocumentStructure(document) {
     const formFields = extractPdfAcroFormFields(document);
@@ -64,5 +64,6 @@ export function extractPdfDocumentStructure(document) {
         optionalContent: extractPdfOptionalContent(document),
         logicalStructure,
         viewerPreferences,
+        viewerSettings: effectivePdfViewerSettings(document,viewerPreferences),
     };
 }

@@ -71,7 +71,11 @@ export async function checkPdfTextResizeDesktop({activeDocument,call,evaluate,hi
   assert.equal(await evaluate(`getComputedStyle(${ui(textFrame+'-outline')}).borderTopWidth`),'2px');
   const from=await position(grip);
   const to={...from,y:from.y+42};
-  const expectedHeight=originalHeight+(to.y-from.y)*originalHeight/sourceBox.height;
+  // The outline can be only 5 CSS pixels tall. Measure the scale against
+  // the whole 792 pt Letter page, without amplifying outline rounding.
+  const paperHeight=await evaluate(ui(canvas)+'.getBoundingClientRect().height');
+  assert.ok(Math.abs(sourceBox.height-originalHeight*paperHeight/792)<.06);
+  const expectedHeight=originalHeight+(to.y-from.y)*792/paperHeight;
   await mouse('mousePressed',from);
   await mouse('mouseMoved',to);
   await ready('bottom');
@@ -80,7 +84,7 @@ export async function checkPdfTextResizeDesktop({activeDocument,call,evaluate,hi
   await mouse('mouseReleased',to);
   const taller=await until(async()=>{const state=await text();return state.block?.hasExplicitHeight && state;},'persist the expanded text box');
   assert.equal(await cursor(),1);
-  assert.ok(sound(sourceHeight(taller),expectedHeight));
+  assert.ok(sound(sourceHeight(taller),expectedHeight),JSON.stringify({actual:sourceHeight(taller),expectedHeight,sourceBox,from,to,originalHeight}));
   assert.deepEqual(taller.run.transform,initial.run.transform);
   assert.equal(taller.run.text,initial.run.text);
   await selectText();
@@ -98,7 +102,8 @@ export async function checkPdfTextResizeDesktop({activeDocument,call,evaluate,hi
 
   const glyphFrom=await position(grip),glyphTo={...glyphFrom,y:glyphFrom.y+33};
   const inspect=await box();
-  const multiplier=(inspect.height+33)/inspect.height;
+  assert.ok(Math.abs(inspect.height-sourceHeight(taller)*paperHeight/792)<.06);
+  const multiplier=1+33*792/paperHeight/sourceHeight(taller);
   await mouse('mousePressed',glyphFrom);
   await mouse('mouseMoved',glyphTo,2);
   await ready('bottom');
@@ -283,11 +288,14 @@ export async function checkPdfDirectEditDesktop(context) {
     const outline=${ui(textFrame+'-outline')}, edge=${ui(textFrame+' .pdf-text-block-edge')};
     if (!outline || !edge) return;
     const rect=outline.getBoundingClientRect();
-    const x=rect.left+rect.width*.25,y=rect.bottom+2;
-    return document.elementFromPoint(x,y)===edge && getComputedStyle(edge).cursor==='move' && {x,y};
+    for (const fraction of [.25,.75,.36,.64]) for (const offset of [2,1,0,-1]){
+      const x=rect.left+rect.width*fraction,y=rect.bottom+offset;
+      if(document.elementFromPoint(x,y)===edge && getComputedStyle(edge).cursor==='move')return {x,y};
+    }
   })()`),'hit the move cursor on the actual text-box edge away from the handles');
   const beforeMove = await status();
-  await drag(at,{x:at.x+31,y:at.y-47},async()=>{
+  const moveScale=context.visualWidth===416 ? await evaluate(ui(page+' canvas.pdf-page')+'.getBoundingClientRect().height/792') : 1;
+  await drag(at,{x:at.x+31*moveScale,y:at.y-47*moveScale},async()=>{
     await until(()=>evaluate('Boolean('+ui(textFrame+'[data-pdf-text-block-dragging="move"]')+')'),'preview while dragging the original text frame');
     assert.equal(await evaluate('!'+ui(textFrame+'-ghost')+'.hidden'),true);
     assert.match(await evaluate(`${ui(textFrame+' .pdf-image-angle:not([hidden])')}?.textContent`),/^X .* pt · Y .* pt$/u);
@@ -327,7 +335,12 @@ export async function checkPdfDirectEditDesktop(context) {
     const block=await record();
     const width=block && block.bounds[2]-block.bounds[0];
     return width && width<(moved.bounds[2]-moved.bounds[0])*.9 && block;
-  },'reflow actual PDF text inside the narrower frame');
+  },'reflow actual PDF text inside the narrower frame').catch(async error=>{
+    await shot('pdf-inline-narrow-diagnostic');
+    console.error(JSON.stringify({moved,inline:await record(),outline,at,moveScale,errors:await evaluate(
+      `Array.from(document.querySelectorAll('[role=alert],.pdf-image-angle,.notice'),n=>n.textContent).slice(-4)`)}));
+    throw error;
+  });
   assert.equal(resized.text,originalBlock.text);
   assert.ok((await preview()).textItems.filter(item=>item.textBlockId===resized.id).length>1);
   await shot('pdf-editor-text-resized');
@@ -340,8 +353,15 @@ export async function checkPdfDirectEditDesktop(context) {
   await valueOf(size,27);
   await until(async()=> (await preview()).textItems.some(item=>item.text===replacement && item.fontSize===27),'apply font size from the direct property control');
   await shot('pdf-editor-properties');
+  if(context.visualWidth===416){
+    await hit('close properties to edit the resized text in the narrow Dock','.document-ribbon '+button('属性窗格'));
+    await until(()=>evaluate('!'+ui(size)+'?.offsetWidth'),'return the editing area to its original width');
+    await hit('switch to 100 percent before reopening the moved paragraph','button[aria-label="原始大小"]');
+    await until(()=>evaluate(ui(canvas)+'.getBoundingClientRect().width>800'),'zoom the paragraph beyond neighbouring text controls');
+    await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  }
   await clickAt(await textPoint('Record NB-001'),2);
-  await until(()=>evaluate(`document.activeElement===${ui(editor)} && ${ui(editor)} instanceof HTMLTextAreaElement`),
+  await until(()=>evaluate(`document.activeElement===${ui(editor)} && ${ui(editor)} instanceof HTMLTextAreaElement && ${ui(editor)}.value.startsWith('Record NB-001')`),
     'edit the resized text block as native multiline text');
   await evaluate(`${ui(editor)}.setSelectionRange(${ui(editor)}.value.length,${ui(editor)}.value.length)`);
   await key('Enter','Enter',8,13);

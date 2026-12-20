@@ -1,5 +1,5 @@
 type Location={components?:number;operator:string;operatorIndex:number;nodeId?:string;stream?:number[];intent:string};
-type Fallback={reason:string;alternate?:string;ref?:{objectNumber:number;generationNumber:number}};
+type Fallback={reason:string;alternate?:string;intent?:string;rejectedAlternate?:string;ref?:{objectNumber:number;generationNumber:number}};
 type Event={alternate?:string;derivedFromOperands?:boolean;message?:string;colorOperators:Location[];affected:Location[];truncated?:boolean};
 type State={strokeColorIssue?:Event;fillColorIssue?:Event};
 const stroke=new Set(['S','s','B','b','B*','b*']);
@@ -17,16 +17,17 @@ export function pdfColorFallbacks(diagnostics:unknown[],pageNumber:number,state:
     if(lines.length>=128)event.truncated=true;
     else lines.push(at);
   }
-  function note({reason,alternate,ref}:Fallback) {
+  function note({reason,alternate,ref,intent,rejectedAlternate}:Fallback) {
     if(diagnostics.length>=1000)return;
     const at=location();
+    if (intent && (at.operator==='Do' || at.operator==='BI')) at.intent=intent;
     const id=[ref?.objectNumber,ref?.generationNumber,reason,alternate].join(':');
     let event=issues.get(id);
     if(!event) {
       event={affected:[],colorOperators:[]};
       issues.set(id,event);
       diagnostics.push(Object.assign(event,{pageNumber,source:'pdf-color',code:'pdf-color.icc-fallback',
-        severity:'warning',target:'sRGB',reason,alternate,objectNumber:ref?.objectNumber,generationNumber:ref?.generationNumber,
+        severity:'warning',target:'sRGB',reason,alternate,...(rejectedAlternate?{rejectedAlternate}:{}),objectNumber:ref?.objectNumber,generationNumber:ref?.generationNumber,
         message:alternate?'ICC 转换不可用，使用 '+alternate:'缺少有效 ICC 配置，无法确定原色彩空间'}));
     }
     if(!alternate && at.components && ['sc','scn','SC','SCN'].includes(at.operator)) {

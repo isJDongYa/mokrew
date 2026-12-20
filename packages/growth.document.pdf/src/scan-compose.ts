@@ -175,7 +175,7 @@ export function scanComposer(canvas: CanvasEnvironment): ScanPdfEngine {
 }
 
 export async function createScanPdfAst(
-  canvas: CanvasEnvironment, sources: ScanImage[], name: string, options: ScanPdfOptions, signal: AbortSignal,
+  canvas: CanvasEnvironment, sources: (ScanImage & {paper?:{width:number;height:number}})[], name: string, options: ScanPdfOptions, signal: AbortSignal,
 ) {
   signal.throwIfAborted();
   if (!sources.length || sources.length > 64) throw new RangeError('Choose 1–64 scan images');
@@ -199,7 +199,14 @@ export async function createScanPdfAst(
   for (const source of sources) {
     const input = await loadSource(source, drawing, signal);
     const image = pdfImage(input, drawing);
-    const { paperWidth, paperHeight, drawnWidth, drawnHeight, x, y } = scanPageLayout(image, options);
+    // A print projection already has a physical page size. Raster density
+    // must not change sheet margins, slide aspect ratio or Word pagination.
+    const paper=source.paper;
+    if(paper && Math.abs(image.width*paper.height-image.height*paper.width)>paper.width+paper.height)
+      throw new Error('打印图像和纸张宽高比不一致。');
+    const { paperWidth, paperHeight, drawnWidth, drawnHeight, x, y } = paper ?
+      {paperWidth:paper.width,paperHeight:paper.height,drawnWidth:paper.width,drawnHeight:paper.height,x:0,y:0} :
+      scanPageLayout(image, options);
     if (Math.max(paperWidth, paperHeight) > 14400) throw new RangeError('Choose a higher DPI or standard paper size');
     const bitmap = addPdfImageObjects(image, nextRef, addObject);
     const stream = nextRef();

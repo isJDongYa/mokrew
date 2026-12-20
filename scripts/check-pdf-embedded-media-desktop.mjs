@@ -69,8 +69,22 @@ export async function checkPdfEmbeddedMediaDesktop({openOffice,reopenSavedOffice
     const data=await host.runtime.dispatch('document.resource',{id:await activeDocument(),resource:before[i].asset.playback.resourceId});
     assert.deepEqual(Buffer.from(data.base64,'base64'),readFileSync(join(project,name)));
   }
+  const state=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const prior=await state(),poster=await snapshot();
+  const visible=()=>evaluate(ui(paper)+'.toDataURL()');
+  const painted=await visible();
   await hit('open media inspector from the read-only toolbar',inspect);
   assert.equal(await evaluate(`${ui(modal)}.querySelectorAll('video,audio').length`),0);
+  const permission=modal+' input[aria-label="本次允许播放嵌入的音视频"]';
+  await hit('deny playback for this window',permission);
+  const blocked=modal+' button[data-pdf-media-name]:disabled';
+  assert.equal(await evaluate('document.querySelectorAll('+JSON.stringify(blocked)+').length'),2);
+  assert.equal(await evaluate(ui(modal)+".querySelectorAll('video,audio').length"),0);
+  assert.equal(await visible(),painted);
+  assert.deepEqual(await state(),prior);
+  await shot('pdf-70-playback-denied');
+  await hit('allow local playback again',permission);
+  assert.equal(await evaluate(ui(modal)+".querySelectorAll('video,audio').length"),0);
   const videoPlayer=await selectPlayer('video',video);
   const first=await until(()=>frame(videoPlayer),'decode the first real video frame');
   const last=await until(async()=>{
@@ -78,7 +92,11 @@ export async function checkPdfEmbeddedMediaDesktop({openOffice,reopenSavedOffice
     return result.time>0.45 && result.frames>=5 && result.hash!==first.hash && result;
   },'the native embedded video plays multiple distinct decoded frames');
   assert.equal(last.paused,false);
+  console.log('decoded video frames',first,last);
   await shot('pdf-70-native-embedded-video-playing');
+  await hit('revoke active playback',permission);
+  await until(()=>evaluate('!'+ui(videoPlayer)),'remove active video');
+  await hit('allow audio selection',permission);
   const audioPlayer=await selectPlayer('audio',audio);
   assert.equal(await evaluate(`Boolean(${ui(videoPlayer)})`),false);
   const progressed=await until(()=>evaluate(`(() => {
@@ -89,6 +107,9 @@ export async function checkPdfEmbeddedMediaDesktop({openOffice,reopenSavedOffice
   await shot('pdf-70-native-embedded-audio-playing');
   await hit('close media playback completely',modal+' '+button('关闭'));
   await until(()=>evaluate(`!${ui(modal)} && !${ui('.pdf-embedded-media-player')}`),'release media playback on closing the inspector');
+  assert.equal(await visible(),painted);
+  assert.deepEqual((await snapshot()).annotationIndex,poster.annotationIndex);
+  assert.deepEqual(await state(),prior);
   if(savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(join(project,documentName),join(savedChecklistSamples,'pdf-70-embedded-media-desktop-reopened.pdf'));

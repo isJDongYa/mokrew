@@ -6,11 +6,20 @@ import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefSnapshot } from './pdfDocumentStructureHelpers.js';
 
+import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
+import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
+
 const showText = new Set(['Tj','TJ',"'",'"']);
 const fillPaint = new Set(['f','F','f*','B','B*','b','b*']);
 const strokePaint = new Set(['S','s','B','B*','b','b*']);
 
-export async function inspectPdfFontEmbedding(document, signal) {
+export async function inspectPdfFontEmbedding(document, signal, checkUnicode=false) {
+    const definitions=new Map(), streams=new Map(), unmapped=[];
+    const metrics={fontSize:1,horizontalScale:100,charSpacing:0,wordSpacing:0};
+    const mapping={inspected:0,unmapped,unresolved:false};
+    if(checkUnicode) for(const entry of document.objects.values()) {
+        if (isPdfStream(entry.value)) streams.set(entry.value,entry.objectNumber+':'+entry.generationNumber);
+    }
     const references = new Map();
     const pagesWithUnreadableContent = new Set();
     const object = value => document.resolve(value);
@@ -21,7 +30,7 @@ export async function inspectPdfFontEmbedding(document, signal) {
     const fontProgram = raw => {
         const dict = object(raw);
         if (pdfNameValue(dict?.entries.Subtype) === 'Type3') return Boolean(Object.keys(value(dict,'CharProcs')?.entries ?? {}).length);
-        return Boolean(pdfFontFileStreamForDescriptor(document.objects,pdfFontDescriptorForFont(document.objects,dict))?.stream?.data.length);
+        return Boolean(pdfFontFileStreamForDescriptor(document.objects,pdfFontDescriptorForFont(document.objects,dict),dict)?.stream?.data.length);
     };
     const remaining = { operations:2_000_000 };
     for (const page of document.getPages()) {
@@ -29,6 +38,31 @@ export async function inspectPdfFontEmbedding(document, signal) {
         const active = new Set();
         const scannedType3 = new Set();
         const initial = { mode:0, fontName:undefined, font:undefined, fillPattern:undefined, strokePattern:undefined };
+        function inspectCodes(state,strings,stream,operatorIndex) {
+            const fontDict=object(state.font);
+            if (!isPdfDict(fontDict)) { mapping.unresolved=true; return; }
+            let definition=definitions.get(fontDict);
+            if (!definition) {
+                definition=createPdfFontDefinition(document.objects,state.fontName,fontDict,isPdfRef(state.font)?state.font:null);
+                definitions.set(fontDict,definition);
+            }
+            let glyphIndex=0;
+            for(const value of strings) {
+                if (typeof value!=='string' || !value.length) continue;
+                if(value.length>65536 || mapping.inspected>2_000_000) { mapping.unresolved=true; return; }
+                const {glyphs}=decodeAndMeasurePdfText(value,definition,metrics);
+                for(const glyph of glyphs) {
+                    if(!glyph.unicodeMapped || /[\u0000\uFFFE\uFFFF]/u.test(glyph.text)) {
+                        if(unmapped.length>=2048) {mapping.unresolved=true;return;}
+                        unmapped.push({page:page.pageNumber,stream:streams.get(stream),operatorIndex,glyphIndex,
+                            font:isPdfRef(state.font)?pdfStructureRefSnapshot(state.font):state.fontName,
+                            code:glyph.sourceHex,source:glyph.mapping});
+                    }
+                    mapping.inspected++;
+                    glyphIndex++;
+                }
+            }
+        }
         function note(current, resources) {
             const dict = object(current.font);
             const name = pdfNameValue(dict?.entries.BaseFont) ?? current.fontName ?? '<default>';
@@ -63,7 +97,7 @@ export async function inspectPdfFontEmbedding(document, signal) {
             active.add(stream);
             try {
                 const bytes = decodePdfStream(stream, document.objects);
-                for (const { operator, operands, operandError } of parsePdfContentStreamAst(bytes).nodes) {
+                for (const [operatorIndex,{ operator, operands, operandError }] of parsePdfContentStreamAst(bytes).nodes.entries()) {
                     if (--remaining.operations < 0) {
                         pagesWithUnreadableContent.add(page.pageNumber);
                         return;
@@ -93,7 +127,10 @@ export async function inspectPdfFontEmbedding(document, signal) {
                     else if (['CS','RG','G','K','SC'].includes(operator)) state.strokePattern = undefined;
                     else if (showText.has(operator) && state.mode !== 3) {
                         const operandsForText = operator === 'TJ' ? operands[0] : operands;
-                        if (Array.isArray(operandsForText) && operandsForText.some(item=>typeof item==='string' && item.length)) note(state,resources);
+                        if (Array.isArray(operandsForText) && operandsForText.some(item=>typeof item==='string' && item.length)) {
+                            note(state,resources);
+                            if(checkUnicode) inspectCodes(state,operandsForText,stream,operatorIndex);
+                        }
                         if ([0,2,4,6].includes(state.mode)) scanPattern(state.fillPattern,resources,state);
                         if ([1,2,5,6].includes(state.mode)) scanPattern(state.strokePattern,resources,state);
                     } else {
@@ -125,5 +162,5 @@ export async function inspectPdfFontEmbedding(document, signal) {
         await new Promise(resolve => setImmediate(resolve));
     }
     const fonts = [...references.values()].map(({ pages, ...font }) => ({ ...font, pages:[...pages] }));
-    return { fonts, pagesWithUnreadableContent:[...pagesWithUnreadableContent] };
+    return { fonts, pagesWithUnreadableContent:[...pagesWithUnreadableContent],...(checkUnicode?{mapping}:{}) };
 }

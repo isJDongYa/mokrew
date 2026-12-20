@@ -4,6 +4,8 @@ import { pageLineage } from '../document/pdfChangeImpact.js';
 import { verifyPdfTextClearance } from './pdfTextClearance.js';
 import { planPdfObjectTransforms } from './pdfObjectTransform.js';
 import { planPdfTableEdit } from './pdfTableCellEditing.js';
+import { pdfSystemGlyphs } from '../font/pdfSystemGlyphs.js';
+import { validatePdfDecoration } from './pdfPageDecorations.js';
 import { resolveOcrCandidates } from '../document/pdfOcrCandidates.js';
 import { isDeepStrictEqual } from 'node:util';
 import { applyPdfDocumentAstMutation, readPdfAstContentStream, readPdfAstOperation } from '../document/pdfDocumentAst.js';
@@ -77,9 +79,21 @@ function normalizeAstTarget(base, staged, command) {
         const {rotationDelta,...other}=command;
         command={...other,rotation:(page.rotation+rotationDelta+360)%360};
     }
-    const target = command.target;
+    let target = command.target;
     if (!target || typeof target !== 'object' || Array.isArray(target)) return command;
     checkRevision(base, target);
+    if (command.kind==='pdf.transformFormInstance' && target.formPath!==undefined) {
+        const {formPath,...leaf}=target;
+        const calls=formPath?.calls;
+        if(!Array.isArray(calls)||!calls.length||calls.length>16||
+           [...calls,leaf].some(part=>!part?.nodeId || part.documentId!==base.documentId ||
+              part.revision!==base.revision || part.formPath!==undefined)) {
+            throw conflict('PDF 表单对象需要当前修订的完整调用路径','PDF_AST_INVALID_SELECTION');
+        }
+        // Resolve the root against the selected page. The branch editor
+        // validates each nested Do in its own stream before isolating it.
+        target={...calls[0],formPath:{calls,leaf}};
+    }
     if (target.formText!==undefined) {
         const {calls,leaf}=target.formText??{};
         if(command.kind!=='pdf.replaceText'||!target.nodeId||!Array.isArray(calls)||!calls.length||calls.length>16||
@@ -240,7 +254,15 @@ export function editPdfDocumentAst(before, edit, { clock, replay = false, enviro
       try {
         if (batch && operation.kind==='pdf.replaceTableCellText') throw new Error('推断表格修改需逐格确认。');
         const cellPlan=operation.kind==='pdf.replaceTableCellText' ? planPdfTableEdit(before,operation,environmentBonds) : undefined;
-        const resolved = normalizeAstTarget(before, after, cellPlan?.command ?? operation);
+        let resolved = normalizeAstTarget(before, after, cellPlan?.command ?? operation);
+        if(!replay&&resolved.kind==='pdf.appendText'){
+            if(resolved.watermarkGlyphs!==undefined)throw new Error('水印字形只能由编辑器生成。');
+            if(resolved.decoration?.role==='watermark'){
+                validatePdfDecoration(resolved);
+                if(resolved.decoration.face||/[^\x20-\xff]/u.test(resolved.text))
+                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds,resolved.decoration.face)};
+            }
+        }
         const prepared = replay ? resolved : preparePdfDocumentOperation(resolved, clock);
         validateCommand(after.model, prepared);
         const mutation = buildMutation(after.model, [prepared]);

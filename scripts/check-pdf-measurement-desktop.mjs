@@ -45,6 +45,11 @@ export async function checkPdfMeasurementDesktop(context) {
   await hit('show the paper rotation commands',ribbon+'[role=tab][aria-label="开始"]');
   const width=()=>evaluate(ui(canvas)+'.getBoundingClientRect().width');
   await hit('establish the calibrated whole-page zoom','.office-page-tools button[aria-label="适应整页"]');
+  if(context.visualWidth===416) {
+    // A portrait page is already width-limited at this panel size.
+    await hit('establish a distinct zoom before fitting the narrow panel','.pdf-zoom-status');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="100%"'),'reset narrow zoom');
+  }
   const beforeZoom=await width();
   await hit('zoom the measured page to the viewport width','.office-page-tools button[aria-label="适应宽度"]');
   const afterZoom=await until(async()=>{const size=await width();return Math.abs(size-beforeZoom)>5&&size},'change displayed page scale');
@@ -62,6 +67,8 @@ export async function checkPdfMeasurementDesktop(context) {
     if(!b?.width)return;const x=b.left+b.width/2,y=b.top+b.height/2;if(handle===document.elementFromPoint(x,y))return {x,y};
   })()`),'reach the real rotated native endpoint handle');
   const target=await point(180,460,true);
+  const trace=()=>evaluate('({rect:'+ui(canvas)+'.getBoundingClientRect().toJSON(),reading:'+ui('.pdf-measurement-vertex-readout')+'?.textContent})');
+  const beforeDrag=await trace();
   await pointer('mousePressed',terminal,1);
   await pointer('mouseMoved',target,1);
   await until(()=>evaluate(`(() => {const line=${ui('.pdf-measurement-vertex-readout:not([hidden])')}?.textContent;
@@ -72,12 +79,22 @@ export async function checkPdfMeasurementDesktop(context) {
         dragging:Boolean(${ui('.pdf-annotation-vertices[data-dragging]')}),
         stage:${ui('.pdf-stage[data-page="1"] .pdf-surface')}?.style.transform})`)),{cause:error});
     });
+  const moved=await trace();
   await shot('pdf-rotated-native-distance-endpoint-and-scale');
+  console.log('Distance drag',JSON.stringify({beforeDrag,moved,releasing:await trace(),terminal,target}));
   await pointer('mouseReleased',target,0);
   const distance=await until(async()=>{
     const now=(await preview(1)).annotations.find(item=>item.id===line.id);
     return Math.abs(now.measurement.value-4)<.06 && now;
-  },'write the measured distance in the actual page coordinate system');
+  },'write the measured distance in the actual page coordinate system').catch(async error=>{
+    await shot('pdf-measurement-after-release');
+    const current=(await preview(1)).annotations.find(item=>item.id===line.id);
+    console.error(JSON.stringify({vertices:current?.linePoints??current?.vertices,measurement:current?.measurement,
+      active:await evaluate("document.activeElement?.className"),terminal,target}));
+    throw error;
+  });
+  assert.ok(Math.abs(distance.measurement.value-Number.parseFloat(moved.reading))<1e-6,
+    'saved endpoint must match the visible preview, including across a whole-page refit');
   await hit('undo the endpoint edit','.office-quick-actions button[aria-label="撤销"]:enabled');
   await until(async()=> (await preview(1)).annotations.find(item=>item.id===line.id).measurement.formatted==='3 m 40.00 cm','restore the original calibrated distance');
   await hit('redo the endpoint edit','.office-quick-actions button[aria-label="重做"]:enabled');
@@ -100,6 +117,16 @@ export async function checkPdfMeasurementDesktop(context) {
   await hit('activate area and perimeter tools',ribbon+'[role=tab][aria-label="批注"]');
   const tool=label=>hit(label,ribbon+'button[aria-label='+JSON.stringify(label)+']:enabled');
   const hint='.pdf-sketch-hint:not([hidden])';
+  // Avoid rounding the calibration fixture's integer vertices at a fractional fit scale.
+  if(await evaluate(ui('.pdf-zoom-status')+'.textContent!=="100%"'))await hit('use actual size for integer calibration points','.pdf-zoom-status');
+  await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="100%"'),'actual size');
+  const centerRegion=()=>until(()=>evaluate(`(()=>{
+    const view=${ui('.document-body.pdf-document')},paper=${ui(canvas)}?.getBoundingClientRect(),r=view?.getBoundingClientRect();
+    if(!paper?.width||!r?.width)return false;
+    view.scrollBy(paper.x+paper.width*235/612-r.left-view.clientWidth/2,paper.y+paper.height*(1-390/792)-r.top-view.clientHeight/2);
+    return true;
+  })()`),'center the calibrated paper');
+  await centerRegion();
   const [a,b,c,d]=await Promise.all([[185,350],[285,350],[285,430],[185,430]].map(([x,y])=>point(x,y)));
   await tool('面积测量');
   await click(a);await click(b);
@@ -124,6 +151,7 @@ export async function checkPdfMeasurementDesktop(context) {
   await waitForForm();
   await tool('周长测量');
   await until(()=>evaluate('Boolean('+ui('[data-pdf-drawing="perimeter"]')+')'),'activate the independent perimeter tool on the latest native revision');
+  await centerRegion();
   for (const [x,y] of [[185,350],[285,350],[285,430],[185,430],[185,350]]) await click(await point(x,y));
   await hit('commit the closed path length','.form-popover button[type=submit]:enabled');
   const perimeter=await until(()=>find('PolyLine'),'write a separate native perimeter path');

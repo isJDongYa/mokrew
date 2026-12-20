@@ -290,7 +290,9 @@ export async function checkPdfAccessibleReadingDesktop(context) {
     await until(()=>evaluate(`Boolean(${ui(paper(number))})`),'paint page '+number);
     await until(()=>evaluate(`${ui(status)}?.hidden===false && ${ui(status)}?.dataset.state===${JSON.stringify(state)}`),'show inferred-text availability for page '+number);
   }
+  let searchRound=0;
   async function verifyNestedHighlights() {
+    const phase=++searchRound;
     const snapshot=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
     const structure=new Map(snapshot.logicalStructure.elements.map(node=>[node.id,node]));
     const listRuns=snapshot.pages[0].textItems.filter(item=>structure.get(item.structureElementId)?.effectiveRole.role==='LBody');
@@ -312,25 +314,41 @@ export async function checkPdfAccessibleReadingDesktop(context) {
       rectangles.push(bounds);
     }
     assert.ok(rectangles[0].y<rectangles[1].y,'the authored list paint order is preserved on screen');
-    const last=rectangles[1];
+    let previous;
+    const last=await until(async()=>{
+      const frame=await evaluate(`(async()=>{
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        const r=getSelection().getRangeAt(0).getBoundingClientRect();
+        const ink=document.querySelector('.pdf-active-search');
+        if(!ink || !r.width || !r.height)return;
+        return {x:r.left,y:r.top,width:r.width,height:r.height};
+      })()`);
+      const stable=frame && JSON.stringify(frame)===JSON.stringify(previous);
+      previous=frame;
+      return stable && frame;
+    },'wait for the visible result and its final layout');
     const clip={x:Math.ceil(last.x),y:Math.ceil(last.y),width:Math.floor(last.width)-2,height:Math.floor(last.height)-2,scale:1};
-    const capture=async()=>{
+    const capture=async state=>{
       const png=await call('Page.captureScreenshot',{format:'png',clip});
+      if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'nested-search-'+phase+'-'+state+'.png'),Buffer.from(png.data,'base64'));
       const file=await loadImage(Buffer.from(png.data,'base64'));
       const canvas=createCanvas(file.width,file.height);
       const paint=canvas.getContext('2d');
       paint.drawImage(file,0,0);
       return paint.getImageData(0,0,canvas.width,canvas.height).data;
     };
-    const active=await capture();
+    await shot('pdf-nested-search-'+phase+'-active');
+    const active=await capture('active');
     await hit('clear the reader highlight','.pdf-find-navigation button[aria-label="清除 PDF 查找"]');
     await until(()=>evaluate('!'+ui('.pdf-active-search')+' && !window.getSelection().toString()'),'clear the persistent match and selected range');
-    const idle=await capture();
+    await shot('pdf-nested-search-'+phase+'-cleared');
+    const idle=await capture('cleared');
     let tinted=0;
     for(let i=0;i<active.length;i+=4){
       if (idle[i]>246 && idle[i+1]>246 && idle[i+2]>246
         && [0,1,2].reduce((difference,channel)=>difference+Math.abs(idle[i+channel]-active[i+channel]),0)>40) tinted++;
     }
+    console.log('nested matches',JSON.stringify({phase,rectangles,clip,tinted}));
     assert.ok(tinted>100,'actual composed viewport paints the selected nested text highlight');
   }
 
@@ -345,8 +363,8 @@ export async function checkPdfAccessibleReadingDesktop(context) {
   await page(2,'unavailable');
   await valueOf(pageField,'1');
   await hit('enter PDF editing before changing a real field name','button.document-mode[aria-label="编辑"]');
-  await hit('open field commands','[role=tab][aria-label="填写并签名"]');
-  await hit('edit the real field alternate name','button[aria-label="编辑字段说明"]:not(:disabled)');
+  await hit('open field commands','.document-ribbon [role=tab][aria-label="填写并签名"]');
+  await hit('edit the real field alternate name','.document-ribbon button[aria-label="编辑字段说明"]:not(:disabled)');
   await hit('choose the manifest field','[role=menuitem][aria-label="manifestRef"]');
   await valueOf('.form-popover input[aria-label="字段说明"]',savedFieldName);
   await evaluate(ui('.form-popover form')+'.requestSubmit()');
