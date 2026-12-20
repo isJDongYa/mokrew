@@ -53,8 +53,19 @@ export function projectCoreProperties(part:DocxXmlPart) {
   return {core,issues};
 }
 
+// Only the save pipeline can supply this symbol. User and Agent property
+// commands continue to be limited to author and title.
+const saveTime = Symbol('docx-save-time');
+export function saveTimeProperty(value:string) {
+  return {kind:'word.setCoreProperty', [saveTime]:value};
+}
+
 export function editCoreProperty(entries:Parameters<typeof updateOoxmlPackageProperties>[0], model:Model,
   xmlParts:OoxmlPartDrafts, command:{kind:string;name?:unknown;value?:unknown;remove?:unknown}) {
+  if (saveTime in command && typeof command[saveTime]==='string') {
+    updateOoxmlPackageProperties(entries,{core:{modified:command[saveTime]}},{model,xmlParts});
+    return;
+  }
   const name = command.name;
   if (name!=='title' && name!=='creator') throw new Error('只能修改文档标题或作者');
   const value = command.remove===true ? null : command.value;

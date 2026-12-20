@@ -7,7 +7,18 @@ import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { addedBookmark, bookmarkLink, fieldCases, fieldsFixtures } from './docx-field-cases.mjs';
 
+import {createDocxDocumentSession} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+
 export { fieldsFixtures };
+
+function savedTimestamp(path, earliest) {
+  const session=createDocxDocumentSession(path,readFileSync(path));
+  try {
+    const timestamp=session.read({scope:'package',id:'docProps/core.xml'}).word.part.coreProperties.modified;
+    assert.ok(Date.parse(timestamp)>=earliest && Date.parse(timestamp)<=Date.now(),timestamp);
+    return timestamp;
+  } finally {session.close()}
+}
 
 export async function checkDocxFields(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, toggleMax,
@@ -68,9 +79,9 @@ export async function checkDocxFields(context) {
   await fieldCommand('更新所有正文域');
 
   const fixedValues = fieldCases.filter(([,label]) => label !== 'Live date' && label !== 'Live time');
-  const waitForFixedValues = () => until(() => evaluate(`(() => {
+  const waitForFixedValues = modified => until(() => evaluate(`(() => {
     const nodes = [...document.querySelectorAll('.document-body .office-page [data-paragraph]')];
-    return ${JSON.stringify(fixedValues.map(([,label,,value]) => (label + ': ' + value).trim()))}
+    return ${JSON.stringify(fixedValues.map(([,label,code,value]) => (label + ': ' + (modified && code==='SAVEDATE' ? modified : value)).trim()))}
       .every(value => nodes.some(node => node.innerText.trim() === value));
   })()`), 'all canonical field results paint in the actual document');
   await waitForFixedValues();
@@ -112,9 +123,11 @@ export async function checkDocxFields(context) {
   await fieldCommand('动态日期');
   await until(() => evaluate(`[...document.querySelectorAll(${JSON.stringify(signoff)})].some(p =>
     p.textContent.startsWith('Inspected by') && ${/\d{4}-\d{2}-\d{2}/u}.test(p.textContent))`), 'rendered native dynamic date in the edited signoff');
+  const earliest = Date.now();
   await saveDocument();
+  const modified = savedTimestamp(join(project,name),earliest);
   await reopenSavedOffice(name, surface);
-  await waitForFixedValues();
+  await waitForFixedValues(modified.slice(0,16).replace('T',' '));
   assert.equal(await line('Live date'), savedDate);
   assert.equal(await line('Live time'), savedTime);
   await waitForValue('Missing variable', 'Historic value');
@@ -179,11 +192,10 @@ async function checkDocxBookmarkLinks({ openOffice, reopenSavedOffice, saveDocum
     }
     const form = ui('.form-popover form');
     await until(() => evaluate('Boolean(' + form + ')'), label + ' form');
-    await evaluate(`(() => {
-      const form = ${form};
-      form.querySelector(${JSON.stringify('[aria-label=' + JSON.stringify(field) + ']')}).value = ${JSON.stringify(value)};
-      form.requestSubmit();
-    })()`);
+    const bookmarkInput = '.form-popover form input[aria-label=' + JSON.stringify(field) + ']';
+    await hit('enter the bookmark name', bookmarkInput);
+    await call('Input.insertText', { text: value });
+    await hit('add the bookmark', '.form-popover form button[type=submit]:enabled');
     await waitForForm();
   }
   await select('Review the record', 0);
@@ -265,7 +277,10 @@ export async function checkFieldFormats(context) {
   await verify('undo',original);
   await history('重做');
   await verify('redo',expected);
+  const earliest=Date.now();
   await saveDocument();
+  const modified=savedTimestamp(path,earliest);
+  expected[formats.findIndex(([,code])=>code.startsWith('SAVEDATE'))]=modified.slice(0,4)+" O'clock "+modified.slice(5,10);
   const xml=Buffer.from(unzipSync(readFileSync(path))['word/document.xml']).toString();
   assert.equal((xml.match(/<w:fldChar\b/gu)??[]).length,3*formats.length);
   assert.equal((xml.match(/<w:instrText\b/gu)??[]).length,formats.length);

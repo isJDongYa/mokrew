@@ -166,6 +166,9 @@ export async function checkDocxVersions(context) {
   const parts = unzipSync(bytes(reviewed));
   assert.match(Buffer.from(parts['word/comments.xml']).toString(), /Local review at Bay 61 requires a second witness/u);
   assert.match(Buffer.from(parts['word/document.xml']).toString(), /<(?:\w+:)?\w+PrChange\b/u);
+  // Wait for the newly opened copy to complete its initial layout before
+  // attaching a modal to that document view.
+  await evaluate('document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))');
   await edit();
   await fileAction('检查文档');
   await contains(inspection, annotation, 'Nora Lew');

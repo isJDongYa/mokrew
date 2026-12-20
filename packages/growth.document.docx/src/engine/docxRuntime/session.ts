@@ -28,6 +28,7 @@ import { editInlineParagraph, inlineParagraphProjection } from './editor/inlineT
 import { editDocxParts, supportsDocxPartEdit } from './editor/transaction.js';
 import { readDocxArchive } from './opc/archiveLimits.js';
 import { docxArchiveView } from './opc/archiveView.js';
+import { saveTimeProperty } from './opc/coreProperties.js';
 import { readDocxXmlPart } from './parser/xmlPart.js';
 import { createDocxXmlPartDraft } from './ast/xmlPart.js';
 import { exportWordMailMerge } from './wordMailMergeOutput.js';
@@ -180,6 +181,9 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   let savedStateId = originalBytes && !options.recoveryBaseIsDirty ? 0 : -1;
   const outputs = new WeakMap();
   const receipts = new WeakSet();
+  const datedOutputs = new WeakMap();
+  let confirmedTime;
+
   let outputSequence = 0;
   let confirmedSequence = 0;
   let typing;
@@ -203,7 +207,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   // Keep one parsed donor for consecutive inserts in this session only.
   const importCache = new Map();
   const sessionId = `docx:${randomUUID()}`;
-  const snapshotKey = () => JSON.stringify([sessionId,revision]);
+  const snapshotKey = () => JSON.stringify(confirmedTime ? [sessionId,revision,confirmedTime] : [sessionId,revision]);
   const sourceDigest = originalBytes ? sha256Hex(originalBytes) : undefined;
 
   const snapshot = () => {
@@ -397,13 +401,38 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       publish(documentAst);
     } });
   };
-  const serializePackage = (encrypt?) => {
-    const { ast, sourceEntries: resources } = snapshot();
+  // A field's cache belongs to the compiled revision. Do not advance the
+  // session clock for previews, cancelled writes or out-of-order receipts.
+  function stageSave(input, stamp?, refresh=true) {
+    const {ast} = input;
+    const targets = (ast.word.fields??[]).filter(f => f.sourcePartPath===ast.container.documentPart
+      && /^\s*SAVEDATE(?:\s|\\|$)/iu.test(f.instruction??''));
+    if (!targets.length || ast.container.signatureInspection?.signatures?.length ||
+        ast.container.coreDiagnostics?.some(issue => issue.name==='modified' || issue.code==='invalid-core-root')) return;
+    const time=stamp ?? (options.clock?.now() ?? new Date()).toISOString();
+    if (!refresh && ast.container.properties?.core?.modified===time) return;
+    let working=applyOne(input,saveTimeProperty(time));
+    if (refresh && !ast.word.settings?.documentProtection?.enforcement && !ast.word.trackChanges) {
+      const fieldIds=targets.filter(f=>!f.locked && !f.hiddenByParent && !f.nestedFieldIds?.length).map(f=>f.id);
+      if (fieldIds.length) working=applyOne(working,{kind:'word.refreshFields',fieldIds});
+    }
+    return {time,ast:working.ast,sourceEntries:working.sourceEntries};
+  }
+  function restoreHistory(value) {
+    const stateId=stateIds.get(value.ast);
+    const dated=confirmedTime && stageSave(value,confirmedTime,stateId===savedStateId);
+    if (dated) stateIds.set(dated.ast,stateId);
+    restore(dated??value);
+  }
+  const serializePackage = (encrypt?, forSave=false) => {
+    const input=snapshot();
     // A compiler listener or an encryption provider can re-enter the editor.
     // Bind the acknowledgement to the *input* and order requests by start,
     // even when a newer serialization completes before this one.
-    const stateId = stateIds.get(ast);
+    const stateId = stateIds.get(input.ast);
     const sequence = ++outputSequence;
+    const staged=forSave && stageSave(input);
+    const {ast,sourceEntries:resources}=staged || input;
     if (originalBytes && ast === originalAst) resources.validate?.();
     const plain = originalBytes && ast === originalAst ? Buffer.from(originalBytes)
       : compileDocxArchive(ast, resources, 'incremental', originals);
@@ -412,6 +441,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     const token = Object.freeze({ stateId, byteLength: output.length, sequence });
     outputs.set(output, token);
     receipts.add(token);
+    if (staged) datedOutputs.set(token,staged);
     if (sequence > confirmedSequence && (!lastSerialized || lastSerialized.sequence < sequence)) lastSerialized = token;
     return output;
   };
@@ -424,6 +454,21 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (token) {
       confirmedSequence = token.sequence;
       sourceByteLength = token.byteLength;
+      const staged=datedOutputs.get(token);
+      if (staged) {
+        confirmedTime=staged.time;
+        const stateId=stateIds.get(documentAst);
+        const applied=token.stateId===stateId ? staged : stageSave(snapshot(),confirmedTime,false);
+        if (applied) {
+          // A preview prepared against the previous metadata cannot be
+          // confirmed without reverting the newly committed save time.
+          plans=new WeakMap();
+          retireDocxLayouts(documentAst);
+          stateIds.set(applied.ast,stateId);
+          restore(applied);
+        }
+        datedOutputs.delete(token);
+      }
     }
     typing = undefined;
     savedStateId = token ? token.stateId : stateIds.get(documentAst);
@@ -607,7 +652,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     undo() {
       requireOpen();
       if (!cursor) return false;
-      restore(history[cursor - 1].before);
+      restoreHistory(history[cursor - 1].before);
       cursor -= 1;
       publish(documentAst);
       return true;
@@ -615,7 +660,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     redo() {
       requireOpen();
       if (cursor >= history.length) return false;
-      restore(history[cursor].after);
+      restoreHistory(history[cursor].after);
       cursor += 1;
       publish(documentAst);
       return true;
@@ -632,12 +677,19 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       acceptSaved(output);
       return output;
     },
-    serializeEncrypted(encryptionOptions = {}) {
+    serializeForSave(password?,signal?) {
+      requireOpen();
+      signal?.throwIfAborted();
+      if (password!==undefined) return session.serializeEncrypted({password},true);
+      if (encryptedSource) throw new Error('Cannot save an encrypted source without its password');
+      return serializePackage(undefined,true);
+    },
+    serializeEncrypted(encryptionOptions = {}, forSave=false) {
       return serializePackage(plain => encryptOfficeOpenXmlPackage(plain, {
         ...encryptionOptions,
         cryptography: encryptionOptions.cryptography ?? options.cryptography ?? officeCryptography,
         entropy: encryptionOptions.entropy ?? options.entropy ?? officeEntropy,
-      }));
+      }),forSave);
     },
     saveEncrypted(encryptionOptions = {}) {
       const output = session.serializeEncrypted(encryptionOptions);

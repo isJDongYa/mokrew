@@ -737,6 +737,8 @@ try {
       pasteListDestination: ['./check-docx-list-paste-desktop.mjs','pair','pasteListDestination'],
       listFlow: ['./check-docx-list-flow-desktop.mjs','fixtures','listFlow'],
       listSectionReset: ['./check-docx-list-flow-desktop.mjs','fixtures','listSectionReset'],
+      saveClock: ['./check-docx-savedate-desktop.mjs','samples','saveClock'],
+      saveClockLocked: ['./check-docx-savedate-desktop.mjs','samples','saveClockLocked'],
       listStandard: ['./check-docx-list-levels-desktop.mjs','fixtures','listStandard'],
       listExtensions: ['./check-docx-list-levels-desktop.mjs','fixtures','listExtensions'],
       permissionSpans: ["./check-docx-permission-spans-desktop.mjs","sources","checkPermissions"],

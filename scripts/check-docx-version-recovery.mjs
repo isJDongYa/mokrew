@@ -383,12 +383,12 @@ if(!child)test('SV-09 edits, undo, duplicate save and close cross distinct save 
   await assert.rejects(save({revision:start.revision}),{code:'docx-revision-conflict'});
   assert.deepEqual(await status(),firstState);
   assert.equal(hash(readFileSync(path)),sources[picture]);
-  const duringCompilation=async(action)=>{
+  const duringCompilation=async(action,discard=false)=>{
     const entry=live(id),original=entry.native;
     const hold=Promise.withResolvers(),entered=Promise.withResolvers();
     let pause=true;
-    entry.native={...original,async serialize(){
-      const result=original.serialize();
+    entry.native={...original,async serializeForSave(...args){
+      const result=original.serializeForSave(...args);
       if(pause){pause=false;entered.resolve();await hold.promise}
       return result;
     }};
@@ -399,7 +399,8 @@ if(!child)test('SV-09 edits, undo, duplicate save and close cross distinct save 
     }finally{hold.resolve();entry.native=original}
     const result=await delayed;
     assert.ok(result.error);
-    assert.match(result.error.message,/当前文档已变更|会话已关闭/u);
+    if(discard)assert.equal(result.error.code,'docx-closed');
+    else assert.match(result.error.message,/当前文档已变更/u);
   };
   await duringCompilation(()=>edit(2));
   assertPair(native(),2);
@@ -459,7 +460,7 @@ if(!child)test('SV-09 edits, undo, duplicate save and close cross distinct save 
   await save({revision:(await status()).revision});
   const last=coldPair(path,3);
   await edit(4);
-  await duringCompilation(()=>act('discard'));
+  await duringCompilation(()=>act('discard'),true);
   assert.equal(hash(readFileSync(path)),last.sha256);
   await assert.rejects(status(),/关闭/u);
   note('SV-09','running-tree',{published,disk,late:{revision:late.revision,cleanCursor:late.cleanCursor,cursor:late.cursor,
