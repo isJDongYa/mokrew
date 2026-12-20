@@ -3,6 +3,7 @@ export { slideTextOffset, sameSlideTextRange } from './slide-canvas-text.js';
 export { createSlideOutput } from './slide-output.js';
 export { createSlideInspector } from './slide-inspector.js';
 export { createSlideCanvasMenus } from './slide-canvas-menus.js';
+export { mountSlideFocus } from './slide-focus.js';
 export { createSlideSelection, type SlideNativeSelection } from './slide-selection.js';
 export { createSlideDrawingTools } from './slide-drawing-tools.js';
 export { createSlideOperations } from './slide-operations.js';

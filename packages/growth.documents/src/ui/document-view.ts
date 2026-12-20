@@ -79,7 +79,7 @@ import { slidePreviewFrame } from '@mokrew/workbench/ui/pointer-gesture';
 
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 
-import type { createSlideSelection, SlideNativeSelection, createSlideSearch, createSlideOperations, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
+import type { mountSlideFocus, createSlideSelection, SlideNativeSelection, createSlideSearch, createSlideOperations, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
 
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 
@@ -537,7 +537,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let tablePen: TablePen | undefined;
   let slideSection: string | undefined;
   const slidePageSelection: SlidePageSelection = { ids: new Set() };
-  let slideClipboardThumbnail: string | undefined;
+  let slideAreas: ReturnType<typeof mountSlideFocus>;
   let slideNavigationView: SlideNavigation | undefined;
   let slideMasterSelection: SlideMasterSelection | undefined;
   let updateSlideRulers: (() => void) | undefined;
@@ -2325,13 +2325,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   window.addEventListener('blur', () => finishSlideTextPointer(), { signal: viewEvents.signal });
   // Shortcuts can be invoked while the pointer is still down.
   window.addEventListener('keydown', flushSlideRangeControls, slideTextPointerEvents);
-  host.addEventListener('focusin', event => {
-    if (document?.format !== 'pptx' || !(event.target instanceof HTMLElement) || ribbon.contains(event.target)) return;
-    const next = navContent.contains(event.target) ? event.target.dataset.slideId : undefined;
-    const changedTarget = Boolean(next) !== Boolean(slideClipboardThumbnail);
-    slideClipboardThumbnail = next;
-    if (changedTarget) scheduleRibbon();
-  }, { signal: viewEvents.signal });
   window.addEventListener('keydown',event=>{
     if (event.key==='Escape' && !event.isComposing && host.offsetWidth && brushLabel()
       && !window.document.querySelector('dialog[open],.form-popover,.menu')) {
@@ -5244,14 +5237,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       },
     });
   }
-  function focusedSlideThumbnail(): string | undefined {
-    const focused = window.document.activeElement;
-    return focused instanceof HTMLElement && navContent.contains(focused) ? focused.dataset.slideId : undefined;
-  }
-  function clipboardSlideThumbnail(): string | undefined {
-    const focused = window.document.activeElement;
-    return focusedSlideThumbnail() ?? (ribbon.contains(focused) ? slideClipboardThumbnail : undefined);
-  }
   // A ribbon click can keep the caret in an about-to-be-deleted shape.
   // Finish the edit before taking the deletion revision. Otherwise the
   // draft guard keeps the previous surface mounted after the AST changes.
@@ -6081,7 +6066,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             switchSlideMaster(text(part?.partPath));
           }, toggleSlideInspector,
           { copy: slideClipboard.copy, cut: slideClipboard.cut, paste: slideClipboard.paste, pasteOptions: slideClipboard.pasteOptions,
-            text: Boolean(currentSlideInlineEditor() || slideCell), pages: Boolean(clipboardSlideThumbnail()),
+            text: Boolean(currentSlideInlineEditor() || slideCell), pages: Boolean(slideAreas.clipboardSlideThumbnail()),
             canCutPages: slidePageSelection.ids.size < list(obj(snapshot.presentation).slides).length, canPaste: !slideMasterSelection },
           { draw: slideTools.draw, drawing: slideTools.drawing, currentSlide,
             gridOptions: {
@@ -8884,16 +8869,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return false;
     } });
   }
-  host.addEventListener('focusin', event => {
-    if (!(event.target instanceof Element)) return;
-    paperSelection.selectWord(event.target);
-    if (wordEditable() && event.target.matches('[data-word-picture][data-selected]')) {
-      const members=grouping.ids();
-      const multi=members.length>1 && members.includes(event.target.getAttribute('data-word-picture')!);
-      syncRibbon();
-      officeRibbon.activate(multi?'word-shapes':'picture');
-    }
-  });
   function referenceAction(target: Element, separated = false): MenuAction | undefined {
     if (!document || document.mode !== 'edit') return;
     const anchor = document.format === 'docx'
@@ -9169,52 +9144,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const activeShape = primary ? surface?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(primary) + '"]') : null;
     (activeSlideCell() ?? activeShape ?? surface ?? documentRoot).focus({ preventScroll: true });
   }
-
-  const recentSlideFocus = new WeakMap<HTMLElement, HTMLElement>();
-  const slideFocusAreas = [navigation, documentRoot, notes, properties, ribbon, reading];
-  host.addEventListener('focusin', event => {
-    if (document?.format !== 'pptx' || !(event.target instanceof HTMLElement)) return;
-    const target = event.target;
-    const area = slideFocusAreas.find(scope => scope.contains(target));
-    if (area) recentSlideFocus.set(area, target);
-  });
-  host.addEventListener('keydown', event => {
-    if (document?.format !== 'pptx' || event.key !== 'F6' || event.defaultPrevented || event.isComposing
-      || event.ctrlKey || event.metaKey || event.altKey || !(event.target instanceof HTMLElement)) return;
-    const visible = (node: HTMLElement | undefined | null) => Boolean(node?.isConnected
-      && !node.matches(':disabled') && !node.closest('[hidden], [inert]') && node.getClientRects().length);
-    const activePage = slideMasterSelection ? documentRoot.querySelector<HTMLElement>('.office-master-paper') : currentSlideSurface();
-    const usable = (area: HTMLElement, selector: string) => [...area.querySelectorAll<HTMLElement>(selector)].find(visible);
-    const regions = [
-      { area: navigation, control: usable(navigation, '[data-slide-number][aria-current="page"], [data-master-part][aria-current="page"], .office-nav-item[tabindex="0"]') },
-      { area: documentRoot, control: activePage },
-      { area: notes, control: usable(notes, 'textarea') },
-      { area: properties, control: usable(inspector, 'input,textarea,button,select') ?? usable(properties, 'button') },
-      { area: ribbon.hidden ? reading : ribbon, control: ribbon.hidden ? usable(reading, 'button')
-        : usable(ribbon, '[role=tab][aria-selected="true"]') ?? usable(ribbon, 'button') },
-    ].filter(region => visible(region.control));
-    if (regions.length < 2) return;
-    const target = event.target;
-    const index = regions.findIndex(({ area }) => area.contains(target));
-    const origin = regions[index];
-    if (origin) recentSlideFocus.set(origin.area, target);
-    const step = event.shiftKey ? -1 : 1;
-    const destination = regions[index < 0 ? event.shiftKey ? regions.length - 1 : 0
-      : (index + step + regions.length) % regions.length]!;
-    const prior = recentSlideFocus.get(destination.area);
-    const label = prior?.getAttribute('aria-label');
-    const remembered = !prior || visible(prior) || !label || destination.area === documentRoot ? prior
-      : usable(destination.area, prior.localName + '[aria-label="' + CSS.escape(label) + '"]');
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.repeat) return;
-    if (remembered && visible(remembered) && (destination.area !== documentRoot || activePage?.contains(remembered))) {
-      remembered.focus({ preventScroll: true });
-    } else if (destination.area === documentRoot && activePage) {
-      if (!activePage.hasAttribute('tabindex')) activePage.tabIndex = -1;
-      focusCurrentSlide(activePage);
-    } else destination.control?.focus({ preventScroll: true });
-  }, { capture: true });
 
   function currentSlideInlineEditor(shapeId?: string, cellId?: string): SlideInlineEditor | undefined {
     const surface = currentSlideSurface();
@@ -11801,6 +11730,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       wordCollectedStatus.addEventListener('mousedown', event=>event.preventDefault());
       wordCollectedStatus.addEventListener('click', ()=>wordCopySelection.open(wordCollectedStatus));
       paperSelection = word.mountWordPaperSelection({
+        panel: host, groupMembers: () => grouping.ids(),
         app, documentRoot, signal: viewEvents.signal, paragraphs, wordTarget, wordCarets,
         wordPictures, wordGraphics, originalPictures, surface: wordSurface, focus: wordFocus,
         get file() { return document },
@@ -12220,6 +12150,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         image: run => runSlideTask('image', run),
         render: (deck, page, work) => slideSurface(deck, page, 'print', undefined, slideCanvas(deck,page,true), undefined, work),
       });
+      const presentation = editorUI.get('pptx');
+      slideAreas = presentation.mountSlideFocus({
+        panel: host, navigation, navContent, documentRoot, notes, properties, inspector, ribbon, reading,
+        signal: viewEvents.signal, currentSlideSurface, focusCurrentSlide, scheduleRibbon,
+        get master() { return Boolean(slideMasterSelection) },
+      });
       const selection = {
         shortcutPrefix, get pendingMutation() { return pendingMutation },
         app, ribbon, currentSlide, currentSlideSurface, currentSlideInlineEditor, activeSlideCell,
@@ -12231,10 +12167,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         cellEditors: slideCellEditors, inlineEditors: slideInlineEditors,
         inheritedFormat: node => slideTextPreviews.get(node)?.inheritedFormat,
         capture: captureSlideOverlay, edit: (command, slideNavigation) => applyCommand({command, slideNavigation}),
-        thumbnail: clipboardSlideThumbnail,
+        thumbnail: slideAreas.clipboardSlideThumbnail,
         get selectedPages() { return slidePageSelection.ids },
       } satisfies Parameters<typeof createSlideClipboardSelection>[0];
-      const presentation = editorUI.get('pptx');
       slideTools = presentation.createSlideDrawingTools(selection, {
         host, documentRoot, syncRibbon, read: get, dispatch: command,
         commitInput: () => commitInput(true),
@@ -12262,7 +12197,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         },
       });
       slideFocus = presentation.createSlideSelection({
-        documentRoot, currentSlide, focusedSlideThumbnail, currentSlideSurface, currentSlideInlineEditor,
+        documentRoot, currentSlide, focusedSlideThumbnail: slideAreas.focusedSlideThumbnail, currentSlideSurface, currentSlideInlineEditor,
         setSlideSelection, scheduleRibbon, thumbnails: slidePageSelection,
         get index() { return slide },
         get slides() { return list(obj(snapshot.presentation).slides) },
@@ -12483,7 +12418,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         value.document.astRevision = latest.astRevision ?? (typeof value.content.revision === 'number' ? value.content.revision : undefined);
       }
       if (changed && !textOnly) { pictures?.clear(); presentationMedia?.resources.reset() }
-      const thumbnailFocus = value.document.format === 'pptx' ? focusedSlideThumbnail() : undefined;
+      const thumbnailFocus = value.document.format === 'pptx' ? slideAreas.focusedSlideThumbnail() : undefined;
       const canvasFocus = value.document.format === 'pptx' && window.document.activeElement instanceof HTMLElement
         && documentRoot.contains(window.document.activeElement) ? window.document.activeElement.dataset : undefined;
       if (value.document.format === 'pptx') {

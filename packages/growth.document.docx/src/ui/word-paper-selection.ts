@@ -22,7 +22,9 @@ type SelectionHost = TargetHost & FormatPreviewHost & TableNavigationHost & Text
   rememberMode(revision: number, range: WordHistorySelection): void;
   prepareWordQuickAction(selection: WordQuickSelection): Promise<boolean>;
   stopBrush(): void;
-  activate(tab: 'equation' | 'picture'): void;
+  panel: HTMLElement;
+  groupMembers(): readonly string[];
+  activate(tab: 'equation' | 'picture' | 'word-shapes'): void;
   syncRibbon(): void;
   showWordFormatBar(event?: MouseEvent): void;
 };
@@ -38,6 +40,17 @@ export function mountWordPaperSelection(host: SelectionHost) {
   const table = wordTableNavigation(host, selection);
   const preview = wordFormatPreview(host);
   let wordInactiveHighlight: Highlight | undefined;
+
+  host.panel.addEventListener('focusin', event => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    selectWord(target);
+    if (!wordEditable() || !target.matches('[data-word-picture][data-selected]')) return;
+    const members = host.groupMembers();
+    const grouped = members.length > 1 && members.includes(target.getAttribute('data-word-picture')!);
+    syncRibbon();
+    host.activate(grouped ? 'word-shapes' : 'picture');
+  }, { signal });
 
   function wordInputTarget(target: EventTarget | null): HTMLElement | undefined {
     return target instanceof Element ? target.closest<HTMLElement>('p[data-inline-editable]') ?? undefined : undefined;
