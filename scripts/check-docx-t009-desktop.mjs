@@ -98,7 +98,7 @@ export async function checkDocxT009(context) {
     steps.push({label, outcome, pages, captured});
   };
 
-  await click(ribbon + ' button[aria-label="打印"]');
+  await click(ribbon + ' button[data-word-direct-print][aria-label="打印"]');
   await observe(print);
   assert.equal(await evaluate(ui(option('duplex')) + '.value'), 'simplex');
   assert.equal(await evaluate('!' + ui(option('export-pdf'))), true);

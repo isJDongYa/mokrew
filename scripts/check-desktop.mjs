@@ -212,6 +212,7 @@ try {
       coreFrames: ['./check-docx-core-surfaces-desktop.mjs','frameFiles','checkFrames'],
       coreLegacyFlags: ['./check-docx-core-surfaces-desktop.mjs','flagFiles','checkCompatibility'],
       coreFormula: ['./check-docx-core-surfaces-desktop.mjs','formulaFiles','checkFormula'],
+      coreJobSubset: ['./check-docx-jobs-desktop.mjs','bookletFiles','checkSubset'],
       coreJobRange: ['./check-docx-jobs-desktop.mjs','rangeFiles','checkRange'],
       coreJobBooklet: ['./check-docx-jobs-desktop.mjs','bookletFiles','checkBooklet'],
       coreJobReview: ['./check-docx-jobs-desktop.mjs','reviewFiles','checkReview'],

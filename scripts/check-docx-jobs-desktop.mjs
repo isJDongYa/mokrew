@@ -31,11 +31,14 @@ async function setup(c,file,modify){
   const editor=()=>c.evaluate('Array.from(document.querySelectorAll(".document-body .office-page"),p=>[p.dataset.pageLabel,p.style.inlineSize,p.style.minBlockSize,p.textContent])');
   const layout=await editor();
   const start=async()=>{
-    await c.mouseClick('.document-ribbon:not([hidden]) button[aria-label="导出 PDF"]');
+    await c.mouseClick('.document-ribbon:not([hidden]) button[data-word-direct-print][aria-label="打印"]');
     await c.until(()=>c.evaluate('Boolean(document.querySelector('+JSON.stringify(preview)+'))'),'render print preview');
     await settle(c);
   };
-  const value=(key,value)=>c.valueOf(option(key),value);
+  const value=(key,value)=>key==='copies'
+    ? c.evaluate(`(()=>{const n=document.querySelector(${JSON.stringify(option(key))});
+      n.value=${JSON.stringify(value)};n.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+    : c.valueOf(option(key),value);
   const check=async(key,checked)=>{
     const selector=option('option="'+key+'"');
     if(await c.evaluate('document.querySelector('+JSON.stringify(selector)+').checked')!==checked)await c.click(selector);
@@ -137,4 +140,56 @@ export async function checkDevice(c){
   }
   assert.deepEqual(jobs[0],jobs[1]);
   c.passed('DOCX-K-230-offline');
+}
+
+// The book has three Roman pages, then a decimal restart at 31. Make
+// section two start on an odd page so the selected range includes a real
+// blank section page as well as empty imposition slots.
+export async function checkSubset(c){
+  const j=await setup(c,bookletFiles[0],xml=>xml.replace(
+    /(<w:footerReference\b[^>]*r:id="rId12"\s*\/>)/u,'$1<w:type w:val="oddPage"/>'));
+  const d=localDocxDriver(c),id='word:para:31A00001';
+  const read=async()=>(await j.t.read({scope:'paragraph',id})).text;
+  const original=await read();
+  const pages=()=>c.evaluate(`Array.from(document.querySelectorAll('.document-body .office-page'),p=>({
+    label:p.dataset.pageLabel,blank:p.hasAttribute('data-blank-section-page'),footer:p.querySelector(':scope > footer')?.textContent??''
+  }))`);
+  const live=await pages();
+  j.t.report('subset-source',{original,live});
+  assert.equal(live.length,7);assert.equal(live[3].blank,true);
+  assert.deepEqual(live.filter(p=>!p.blank).map(p=>p.label),['vii','viii','ix','31','32','33']);
+  await j.start();await j.value('layout','single');await j.value('scope','range');
+  await c.evaluate('(()=>{const n=document.querySelector("[data-word-print-range]");n.value="2-5,7";n.dispatchEvent(new Event("input",{bubbles:true}))})()');
+  await j.value('copies','3');await j.value('duplex','longEdge');
+  const subset=await j.capture('subset');
+  assert.deepEqual(subset.sides.map(s=>s.indices),[[2],[3],[4],[5],[7]]);
+  assert.equal(subset.options.copies,3);
+  assert.equal(subset.options.collate,true);
+  assert.equal(subset.options.duplexMode,'longEdge');
+  const footers=job=>job.sides.flatMap(p=>Array.from(p.text.matchAll(/FOLIO\s+(\w+)/gu),m=>m[1]));
+  assert.deepEqual(footers(subset),['viii','ix','31','33']);
+  assert.equal(subset.sides[2].text.trim(),'');
+  await j.check('collate',false);
+  await j.value('layout','booklet');await j.value('binding','left');
+  const left=await j.capture('subset-left');
+  assert.equal(left.options.collate,false);
+  assert.equal(left.options.duplexMode,'shortEdge');
+  assert.deepEqual(left.sides.map(s=>s.indices),[[null,2],[3,null],[null,4],[5,7]]);
+  assert.deepEqual(left.sides.map(s=>s.face),['front','back','front','back']);
+  assert.deepEqual(footers(left),['viii','ix','31','33']);
+  await j.value('binding','right');
+  const right=await j.capture('subset-right');
+  assert.deepEqual(right.sides.map(s=>s.indices),left.sides.map(s=>[...s.indices].reverse()));
+  assert.deepEqual(footers(right),['viii','ix','33','31']);
+  await j.close();
+  const changed=original+' X',has=text=>w=>w.blocks.find(b=>b.id===id).text===text;
+  await d.clickGlyph('.document-body p[data-paragraph="'+id+'"]',original.length);
+  await d.typing(' X');await c.until(async()=>await read()===changed,'edited after print cancellation');
+  await d.roundtrip(has(original),has(changed));
+  await j.t.reopen();
+  assert.equal(await read(),changed);
+  assert.deepEqual(await pages(),live);
+  await c.shot('subset-reopened');
+  j.t.report('subset-verified',{live,original,changed,subset:footers(subset),left:footers(left),right:footers(right)});
+  c.passed('LY-17','FL-34');
 }
