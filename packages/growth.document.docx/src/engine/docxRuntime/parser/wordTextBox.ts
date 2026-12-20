@@ -127,7 +127,8 @@ function singleTextNode(shape) {
 
 export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
     if (!drawingElement) return;
-    const shapes = findOoxmlElements(drawingElement, wsh, 'wsp');
+    const shapes = drawingElement.name?.namespaceUri===wsh && drawingElement.name.localName==='wsp'
+        ? [drawingElement] : findOoxmlElements(drawingElement, wsh, 'wsp');
     if (shapes.length !== 1) return;
     const shape = shapes[0];
     const initial = wsp(shape, 'txbx');
@@ -182,4 +183,9 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
         lineWidth: Math.max(0, point(prop(line, 'w'), 0.75)),
         geometry: prop(pick(surface, drawing, 'prstGeom'), 'prst') ?? 'rect',
     };
+}
+
+export function shapeCaption(story) {
+    const run = story?.shapeLabel && story.paragraphs[0]?.runs[0];
+    if (run) return {...run, insets:story.insets};
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {unzipSync} from 'fflate';
 import {readFileSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {probe} from './check-docx-page-geometry-desktop.mjs';
@@ -411,4 +412,70 @@ export async function customCoordinates(c){
   const cold=await reopen('guides',turned);
   await prove('reopened',cold,61500,3600000);
   c.passed('DR-04 custom geometry');
+}
+
+// Preserve a future preset as an opaque element while grouping its neighbours.
+// The label is intentionally different from the shape's solid fill and line.
+const futurePreset='<a:prstGeom prst="basinValveV3"><a:avLst><a:gd name="caliber" fmla="val 32500"/></a:avLst></a:prstGeom>';
+const inspectionRun='<w:rPr><w:rFonts w:ascii="Arial"/><w:b/><w:i/><w:color w:val="803144"/><w:sz w:val="26"/></w:rPr>';
+function labelsAndUnknown(xml) {
+  return xml.replace('<wps:cNvSpPr/>','<wps:cNvSpPr txBox="0"/>')
+    .replace('<wps:bodyPr/>','<wps:txbx><w:txbxContent><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>'+
+      inspectionRun+'<w:t>Valve 8</w:t></w:r></w:p></w:txbxContent></wps:txbx>'+
+      '<wps:bodyPr anchor="ctr" lIns="50800" tIns="38100" rIns="50800" bIns="38100"/>')
+    .replace('<a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom>',futurePreset);
+}
+
+export async function groupCaption(c) {
+  const s=await session(c,shapes[0],labelsAndUnknown);
+  const {d,t,snapshot,transaction,reopen,select}=s;
+  async function label(selector,tag){
+    const marker=selector+' .word-native-shape-label';
+    await d.observe(marker);
+    const state=await d.node(marker,'(()=>{const style=getComputedStyle(n),rect=n.getBoundingClientRect();return {'+
+      'text:n.textContent,color:style.color,family:style.fontFamily,weight:style.fontWeight,style:style.fontStyle,size:style.fontSize,'+
+      'width:rect.width,height:rect.height,padding:style.padding}})()');
+    t.report('caption-'+tag,state);
+    assert.equal(state.weight,'700');assert.equal(state.style,'italic');
+    assert.equal(state.color,'rgb(128, 49, 68)');assert.equal(state.family,'Arial');
+    near(parseFloat(state.size),13*4/3,.01);
+    return state;
+  }
+  const input=await snapshot('input');
+  const named=input.ast.find(i=>i.id==='970'),unknown=input.ast.find(i=>i.id==='971');
+  const original=await label(frame('970'),'source');
+  assert.equal(original.text,'Valve 8');
+  assert.deepEqual(named.shapeLabel.insets,{left:4,right:4,top:3,bottom:3});
+  assert.equal(unknown.geometry,'basinValveV3');assert.equal(unknown.geometryDetail.paths,undefined);
+  const ids=['970','971','972'];
+  const raised=await transaction('raise',()=>t.edit({kind:'word.setImageProperties',drawingId:'970',layerTarget:'971',layerPosition:'above'}));
+  const order=state=>[...state.ast].sort((a,b)=>a.anchor.relativeHeight-b.anchor.relativeHeight).map(item=>item.id);
+  assert.deepEqual(order(raised),['971','970','972']);
+  verifyMotion(input,raised);
+  const grouped=await transaction('group-caption',()=>t.edit({kind:'word.groupShapes',drawingIds:ids}));
+  assert.equal(grouped.ast.length,1);
+  const [group]=grouped.ast,members=group.group.items[0].items;
+  assert.deepEqual(members.map(n=>n.modelId),order(raised));
+  assert.deepEqual(members[0].geometryDetail,unknown.geometryDetail);
+  assert.deepEqual(members[1].shapeLabel,named.shapeLabel);
+  assert.deepEqual(await label(child('970'),'group'),original);
+  verifyMotion(input,grouped);
+  await select(group.id);await groupMenu(d,false,true);
+  const released=await transaction('split-caption',()=>d.click(menu('取消组合')));
+  verifyMotion(raised,released);
+  assert.deepEqual(order(released),order(raised));
+  for(const source of raised.ast) {
+    const current=released.ast.find(item=>item.id===source.id);
+    for(const field of ['geometryDetail','shapeLabel','rotation','name','crop','width','height','resourceId'])
+      assert.deepEqual(current[field],source[field]);
+  }
+  assert.deepEqual(await label(frame('970'),'release'),original);
+  const edited=await transaction('edit-caption',()=>t.edit({kind:'word.setImageProperties',drawingId:'970',shapeText:'Valve 9'}));
+  const final=await reopen('caption',edited);
+  verifyMotion(input,final);
+  assert.deepEqual(await label(frame('970'),'cold'),{...original,text:'Valve 9'});
+  const xml=Buffer.from(unzipSync(readFileSync(join(c.project,shapes[0])))['word/document.xml']).toString();
+  const preset=xml.match(/<a:prstGeom prst="basinValveV3"[^>]*>[\s\S]*?<\/a:prstGeom>/u)?.[0];
+  assert.equal(preset?.replace(/ xmlns:a="[^"]+"/u,''),futurePreset);assert.ok(xml.includes(inspectionRun));
+  c.passed('OB-03 grouped caption, z-order and opaque geometry');
 }

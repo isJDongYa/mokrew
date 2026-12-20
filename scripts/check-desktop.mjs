@@ -1253,6 +1253,7 @@ try {
       lockedCoordinates: ['./check-docx-group-operations-desktop.mjs','lockedCanvas','lockedCoordinates'],
       customCoordinates: ['./check-docx-group-operations-desktop.mjs','customGuides','customCoordinates'],
       nestedMove: ['./check-docx-group-operations-desktop.mjs','nested','nestedMove'],
+      groupCaption: ['./check-docx-group-operations-desktop.mjs','shapes','groupCaption'],
       mixedGroup: ['./check-docx-group-operations-desktop.mjs','shapes','mixedGroup'],
       pictureGroup: ['./check-docx-group-operations-desktop.mjs','images','pictureGroup'],
       pictureReferences: ['./check-docx-picture-arrange-desktop.mjs','fixtures','checkPictureReferences'],

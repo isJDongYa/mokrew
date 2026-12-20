@@ -85,3 +85,31 @@ test('callout tip adjustment keeps the native paragraph and rejects locked or ri
   }
   s.close();
 });
+
+test('only simple centered labels can move into a group, rich and linked stories remain separate',()=>{
+  const s=shape();
+  change(s,'Gasket');
+  s.apply({kind:'word.insertShape',geometry:'rect',width:72,height:40});
+  for(const [i,drawingId] of ['1','2'].entries())s.apply({kind:'word.setImageProperties',drawingId,placement:'floating',
+    horizontalRelativeFrom:'page',verticalRelativeFrom:'page',horizontalOffset:80+190*i,verticalOffset:150,wrap:'none'});
+  const group={kind:'word.groupShapes',drawingIds:['1','2']};
+  for(const mutate of [
+    xml=>xml.replace('txBox="0"','txBox="1"'),
+    xml=>xml.replace('<wsh:txbx ','<wsh:txbx id="3" '),
+    xml=>xml.replace('</w:t></w:r>','</w:t></w:r><w:r><w:t>Separate</w:t></w:r>'),
+  ]) {
+    const protectedBox=alter(s,mutate),prior=protectedBox.serialize();
+    assert.throws(()=>protectedBox.apply(group));
+    assert.deepEqual(protectedBox.serialize(),prior);
+    protectedBox.close();
+  }
+  const label=read(s).shapeLabel;
+  s.apply(group);
+  const cold=open(file,s.save());
+  const [{id}]=cold.read({scope:'drawings'}).word.items;
+  const items=cold.read({scope:'drawings',id}).word.item.group.items[0].items;
+  assert.deepEqual(items.find(item=>item.modelId==='1').shapeLabel,label);
+  cold.apply({kind:'word.ungroupShapes',drawingId:id});
+  assert.deepEqual(read(cold).shapeLabel,label);
+  cold.close();s.close();
+});

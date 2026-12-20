@@ -1,4 +1,5 @@
 import { shapeStyleReferences, type ThemeFormats } from './wordThemeFormats.js';
+import { wordShapeTextNode, readWordTextBox, shapeCaption } from './wordTextBox.js';
 import { groupDrawingOptions } from '../wordDrawingOptions.js';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -21,6 +22,7 @@ type Shape = Transform & {
   stroke?: string;
   strokeWidth: number;
   label?: ReturnType<typeof parseLabel>;
+  shapeLabel?: ReturnType<typeof shapeCaption>;
 };
 type Picture = Transform & Resource & { kind: 'picture'; modelId?: string; crop?: ReturnType<typeof readWordPictureCrop> };
 type Group = Transform & { kind: 'group'; modelId?: string; padding: Rect; items: Node[] };
@@ -171,10 +173,14 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
         const box=standalone&&!local.width&&!local.height?{...local,...frame}:local;
         const geometryDetail = readWordShapeGeometry(geometry, box.width, box.height);
         const refs=shapeStyleReferences(item,geometry,theme,formats);
+        const caption=namespaceUri===ns.wordprocessingShape && wordShapeTextNode(item)
+          ? shapeCaption(readWordTextBox(item,theme,undefined,undefined)) : undefined;
         items.push({ kind:'shape', ...box, modelId, name:attr(identity,'name'), geometry:geometryName, ...(geometryDetail ? { geometryDetail } : {}),
           ...refs, fill:paint(geometry, theme) ?? refs.fill ?? paint(properties, theme), stroke:paint(line, theme) ?? refs.stroke,
           strokeWidth:number(attr(line, 'w')) || refs.strokeWidth || 0,
-          label:standard&&namespaceUri===uri?shapeLabel(item):parseLabel(child(item, 'txSp') ?? item, theme),
+          ...(caption ? {shapeLabel:caption} : {
+            label:standard&&namespaceUri===uri?shapeLabel(item):parseLabel(child(item, 'txSp') ?? item, theme),
+          }),
         });
         continue;
       }

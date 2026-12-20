@@ -22,7 +22,7 @@ import { parseWordExtensions } from './wordExtension.js';
 import { parseRelationships, resolveOfficeDocumentPart, } from '@mokrew/document/opc/projection/xml';
 import { parseWordChartContent, parseWordDiagramContent, } from './wordDrawing.js';
 import { readWordDrawingGroup } from './wordGroupDrawing.js';
-import { readWordTextBox } from './wordTextBox.js';
+import { readWordTextBox, shapeCaption } from './wordTextBox.js';
 import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { readWordShapeGeometry } from './wordShapeGeometry.js';
@@ -519,7 +519,11 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         if (target && context.pkg.partTypes && context.pkg.partTypes.get(target)?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml') return;
         return target;
     };
-    const group = placementContainer && readWordDrawingGroup(placementContainer, { width, height }, id => {
+    // Group parsing walks direct members. It needs the original caption story,
+    // independent of the masked placement used by broad picture lookups.
+    const groupContainer = source !== run && placementContainer
+        ? childOoxmlElements(source, placementContainer.name.namespaceUri, placementContainer.name.localName)[0] : placementContainer;
+    const group = groupContainer && readWordDrawingGroup(groupContainer, { width, height }, id => {
         const target = internalDocxTarget(relationships.get(id));
         const resourceId = target && context.addResource(target);
         return resourceId ? { resourceId, relationshipId: id } : undefined;
@@ -821,7 +825,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             return {type:getOoxmlAttribute(end,undefined,'type'),length:getOoxmlAttribute(end,undefined,'len'),
                 width:getOoxmlAttribute(end,undefined,'w')};
         };
-        const label = story?.shapeLabel && story.paragraphs[0]?.runs[0];
+        const label = shapeCaption(story);
         const box = label ? undefined : story;
         const isBox = Boolean(box || (text && !label));
         const geometryDetail = !isBox && readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
@@ -845,7 +849,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...(!isBox && !isDrawingLinePreset(geometry) && shape?.name.namespaceUri === OOXML_NAMESPACE.wordprocessingShape && !locked('noTextEdit')
                 && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvSpPr').length
                 ? { canEditShapeText:true } : {}),
-            ...(label ? { shapeLabel:{...label, insets:story.insets} } : {}),
+            ...(label ? { shapeLabel:label } : {}),
             ...(box ? { box, inParagraph: true } : {}),
             placement,
             ...optional('name', name),

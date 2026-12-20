@@ -2,7 +2,7 @@ import { groupViewport } from './word-grouping.js';
 import { element,button } from './dom.js';
 import { renderWordChart } from './word-chart.js';
 import { renderWordInk } from './word-ink.js';
-import { wordShapeOutline } from './word-shape-geometry.js';
+import { appendWordShapeCaption,wordShapeOutline } from './word-shape-geometry.js';
 import { renderWordPicture } from './word-picture.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeTab,Caption } from './office-ribbon.js';
@@ -94,8 +94,12 @@ function surfaces(items: Fields[], extent: Rect, scaleWidth: number, picture?: (
       const geometry = object(item.geometryDetail);
       const outline = picture || geometry.kind === 'custom' || records(geometry.adjustments).length
         ? wordShapeOutline({ ...item, fill:item.fill ?? 'transparent', stroke:item.stroke ?? 'transparent' }) : undefined;
-      if (outline) shape.append(outline);
-      else {
+      if (outline) {
+        shape.append(outline);
+        if(item.shapeLabel)appendWordShapeCaption(node,item);
+      } else if (picture && geometry.kind==='preset' && !geometry.paths) {
+        shape.append(element('span','word-diagram-fallback',stringValue(item.name || item.geometry)));
+      } else {
         shape.style.backgroundColor = stringValue(item.fill) || 'transparent';
         if (item.stroke && item.stroke !== 'transparent') {
           shape.style.border = 'solid ' + stringValue(item.stroke);

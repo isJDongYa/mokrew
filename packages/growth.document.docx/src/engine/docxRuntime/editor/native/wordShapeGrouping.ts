@@ -1,3 +1,4 @@
+import { wordShapeTextNode } from '../../parser/wordTextBox.js';
 import { drawingIdentity } from './wordNativeVersions.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -216,7 +217,7 @@ function allocateId(live: Set<string>, requested?: string): string {
 function eligible(context: Context, frame: FloatingShape): boolean {
   const shape = frame.shape;
   if (!drawingTransform(shape) || findAncestor(context.root,frame.drawing,(node:Xml)=>isWord(node,'txbxContent'))) return false;
-  if (shape.name.namespaceUri === wsh) return !child(shape,'txbx') && !child(shape,'linkedTxbx');
+  if (shape.name.namespaceUri === wsh) return !child(shape,'linkedTxbx') && (!child(shape,'txbx') || !!wordShapeTextNode(shape));
   return foreground.has(shape.name.namespaceUri);
 }
 
