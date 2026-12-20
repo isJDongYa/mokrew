@@ -224,8 +224,9 @@ export function wordPictureShapeNames() {
 
 // Keep the large DrawingML definitions off the typing path. The popup requests
 // previews only for the visible group, using the same paths as the page.
-function preview(preset: string, gallery: boolean, tail=false) {
+function preview(preset: string, label: string, gallery: boolean, tail=false) {
   const host = element('span', gallery ? 'word-shape-sample word-shape-tile' : 'word-shape-sample');
+  host.title=label;
   if(tail)host.dataset.wordLineArrow='triangle';
   else host.dataset.wordShapePreset = preset;
   host.setAttribute('aria-hidden', 'true');
@@ -269,7 +270,7 @@ export const wordCanvasDrawing=(tools:OfficeTools)=>({
 export function wordShapeMenu(tools: OfficeTools, place: (geometry: string, name: string, tailEnd?: string) => void): MenuAction[] {
   const item = ([geometry, zh, en]: Shape, gallery: boolean): MenuAction => {
     const label = tools.label([zh, en]);
-    return { label, run: () => place(geometry, label), sample: () => preview(geometry, gallery) };
+    return { label, run: () => place(geometry, label), sample: () => preview(geometry, label, gallery) };
   };
   // Ribbon refreshes are frequent. Defer building the complete gallery until
   // the user actually opens the menu.
@@ -281,7 +282,7 @@ export function wordShapeMenu(tools: OfficeTools, place: (geometry: string, name
           items=entries.map(shape=>item(shape,true));
           if(index===0) {
             const label=tools.label(['带箭头直线','Line arrow']);
-            items.splice(1,0,{label,run:()=>place('line',label,'triangle'),sample:()=>preview('line',true,true)});
+            items.splice(1,0,{label,run:()=>place('line',label,'triangle'),sample:()=>preview('line',label,true,true)});
           }
         }
         return items;
