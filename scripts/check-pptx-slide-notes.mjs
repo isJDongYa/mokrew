@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { strFromU8, unzipSync } from 'fflate';
 
 const path = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx/regressions/pptx-94-native-notes-paragraph-navigation.pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-slide-notes');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
 const part = 'ppt/notesSlides/notesSlide4.xml';
 const repeated = 'Use the station identifier to confirm the handoff.';
@@ -32,7 +32,6 @@ test('PPTX-R007/E035 preserves native paragraph identities across note drafts, i
       expectedParagraphTexts: authored, paragraphTexts: firstEdit });
     assert.strictEqual(session.ast().source, base.source);
     assert.deepEqual(receipt.changedNodeIds, [`pptx:slide:${slide.id}`]);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const current = session.ast();
     assert.equal(current.presentation.slides[3].notes.text, firstEdit.join('\n'));
     assert.strictEqual(current.presentation.slides[1].notes, base.presentation.slides[1].notes);

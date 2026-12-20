@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
-  from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {worksheetPlan,outputPlan,outputPaths,writeOutput} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-book-output.js';
+import { createEmptyXlsxDocumentSession as blank, createXlsxDocumentSession as open } from './xlsx-session.mjs';
+import { installed } from './document-check.mjs';
+
+const { worksheetPlan, outputPlan, outputPaths, writeOutput } = await installed('growth.document.xlsx/dist/ui/sheet-book-output.js');
+const { availableWorksheetName, reserveWorksheetName } = await installed('xlsx-shared/dist/worksheet-name.js');
+
+test('worksheet collisions preserve Unicode characters and the current batch reserves each name once', () => {
+  const caption = 'A'.repeat(26) + '𠮷Report';
+  const truncated = 'A'.repeat(26) + '𠮷Repo';
+  const names = new Set([truncated.toLowerCase()]);
+  const copy = 'A'.repeat(26) + '𠮷 (2)';
+  assert.equal(availableWorksheetName(caption, names), copy);
+  assert.equal(names.size, 1);
+  assert.equal(reserveWorksheetName(caption, names, 'Sheet'), copy);
+  assert.equal(reserveWorksheetName(caption, names, 'Sheet'), copy.replace('(2)', '(3)'));
+  assert.equal(reserveWorksheetName('Sales/West', names, 'Query', 'query'), 'Sales_West');
+  assert.equal(reserveWorksheetName('sales:west', names, 'Query', 'query'), 'sales_west_2');
+  assert.equal(reserveWorksheetName(" '' ", names, 'Query'), 'Query');
+});
+
 const sheet='workbook:sheet:1',zh=s=>s,options={preview:false};
 function source(id,names,width,height){
   const native=blank(id+'.xlsx',options);

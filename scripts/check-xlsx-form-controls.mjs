@@ -62,7 +62,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
   const checked=edit('setFormCheckboxState',{controlId,checked:true});
   assert.equal(checked.structuralChanges[0].property,'checked');
   assert.equal(grid(session)[0].value,'TRUE');
-  assert.equal(session.state().legacyFallbackCount,0);
   const saved=session.save();
   assertNativeCheckboxPackage(original,saved);
   const reopened=open(fixture,saved), current=view(reopened)[0].drawings[0];

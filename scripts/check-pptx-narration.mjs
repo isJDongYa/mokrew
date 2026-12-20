@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
@@ -9,7 +10,6 @@ import {pptxGuideDesktopDriver} from './check-pptx-slide-guides-desktop.mjs';
 export const narrationFixtures=['regressions/xsd-vendor-transitions/ms-pptx-media-animation-attributes.pptx',
   'regressions/xsd-dml-media-build/media/gauge-tone.wav'];
 const sha=data=>createHash('sha256').update(data).digest('hex');
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const slidePart='ppt/slides/slide1.xml';
 const open=async()=>{
   const runtime=join(tree,'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js');
@@ -28,7 +28,6 @@ const edit=(doc,command)=>{
   const result=doc.ast();
   assert.ok(doc.undo());assert.strictEqual(doc.ast(),initial);
   assert.ok(doc.redo());assert.strictEqual(doc.ast(),result);
-  assert.equal(doc.state().legacyFallbackCount,0);
 };
 async function prepare(file,tone){
   const source=readFileSync(file);

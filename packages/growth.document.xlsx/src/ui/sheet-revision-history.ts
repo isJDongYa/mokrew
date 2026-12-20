@@ -1,6 +1,6 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Fields = Record<string, unknown>;

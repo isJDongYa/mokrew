@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { isPptxDiagramComposite } from '@mokrew/document/drawing/pptx-diagram-layouts';
+import { isPptxDiagramComposite } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { randomUUID } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { allocatePptxDiagramParts, pptxDiagramCreationSlots } from '../ast/diagramCreation.js';

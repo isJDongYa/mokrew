@@ -17,7 +17,7 @@ import { previewCellStyle, tableStyleSample } from '../preview/spreadsheet.js';
 import { projectXlsxMerges } from '../ast/mergedRanges.js';
 import { describeXlsxMergeRange } from '../spreadsheet/mergedCellEditor.js';
 import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js';
-import { editableXlsxFormula } from '@mokrew/document/xlsx/formula-entry';
+import { editableXlsxFormula } from '@mokrew/xlsx-shared/formula-entry';
 import { planAutoSum } from '../ast/autoSum.js';
 import { formulaSnapshot, formulaContextKey, formulaIssue, previewFormula, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
 import { authorizedPreviewCell,formulaRestricted } from '../ast/protectionView.js';

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-themes');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const { parsePptxDocument } = await import(pathToFileURL(join(tree,
@@ -35,7 +35,6 @@ test('PPTX-E079 changes the existing slide master relationships and keeps the ol
     assert.equal(swatch(deck), '#447D84');
     assert.equal(native.preview({ view: 'pptx-agent-ast', selector: { scope: 'slide', page: 1 } }).pptx.slide.theme.partPath, adopted);
     assert.equal(theme(deck, original).name, 'Harbor inspection theme');
-    assert.equal(native.state().legacyFallbackCount, 0);
     saved = native.serialize();
   } finally { native.close(); }
   const before = unzipSync(raw);
@@ -78,7 +77,6 @@ test('PPTX-E080 PPTX-E081 set a palette on the selected master and replace nativ
     const shape = native.ast().presentation.slides[0].elements.find(item => item.id === '4');
     assert.equal(native.preview({ view: 'pptx-agent-ast', selector: { scope: 'text', page: 1, shapeId: shape.id } })
       .pptx.paragraphs.items[0].runs.items[0].fontFamily, 'Georgia');
-    assert.equal(native.state().legacyFallbackCount, 0);
     saved = native.serialize();
   } finally { native.close(); }
   const changed = unzipSync(saved);
@@ -109,11 +107,10 @@ test('Theme, palette and typeface commands publish only a native transaction and
     { kind: 'presentation.replacePresentationFonts', from: 'Arial', to: 'Georgia' },
   ];
   const before = [...parsed.entries];
-  let state = { ast: parsed.ast, sourceEntries: parsed.entries, revision: 0, legacyFallbackCount: 0 };
+  let state = { ast: parsed.ast, sourceEntries: parsed.entries, revision: 0 };
   for (const command of commands) {
     state = applyPptxTransaction(state, command);
     assert.equal(state.sourceEntries, parsed.entries);
-    assert.equal(state.legacyFallbackCount, 0);
     assert.equal(state.result.changed, true);
   }
   assert.deepEqual([...parsed.entries], before);

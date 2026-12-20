@@ -1,7 +1,8 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import { wordSymbolGlyph } from './word-typography.js';
-import type { Fields, Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings,opt,unit,type Values,type Page } from './word-settings.js';
 

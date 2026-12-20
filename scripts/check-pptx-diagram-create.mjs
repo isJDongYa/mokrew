@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-diagram-create');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const { compilePptxArchive } = await import(pathToFileURL(join(tree,
@@ -66,7 +66,6 @@ test('PPTX-E220 converts the actual list into native editable SmartArt and retai
     assert.strictEqual(slides(native)[1],snapshot.presentation.slides[1]);
     assert.equal(native.ast().shapeStructureEdits.at(-1).kind,'insertDiagram');
     assert.deepEqual(readNodes(native,slides(native)[0].id,created.id,{limit:2}).items.map(item=>item.text),labels.slice(0,2));
-    assert.equal(native.state().legacyFallbackCount, 0);
     bytes = native.serialize();
     checkChangedParts(receipt,bytes);
     assert.deepEqual(Buffer.from(compilePptxArchive(native.ast(),readOoxmlArchive(original)).bytes),Buffer.from(bytes));
@@ -103,7 +102,6 @@ test('PPTX-E263 builds a native picture-and-caption diagram and remaps raster re
     assert.strictEqual(native.ast().source,snapshot.source);
     assert.strictEqual(slides(native)[0],snapshot.presentation.slides[0]);
     assert.equal(native.ast().shapeStructureEdits.at(-1).kind,'insertDiagram');
-    assert.equal(native.state().legacyFallbackCount, 0);
     bytes = native.serialize();
     checkChangedParts(receipt,bytes);
     assert.deepEqual(Buffer.from(compilePptxArchive(native.ast(),readOoxmlArchive(original)).bytes),Buffer.from(bytes));
@@ -330,7 +328,6 @@ for (const [layout, count, preset] of [
     native.apply({kind:'presentation.setDiagramPalette',slideId,shapeId,palette:'accent2'});
     assert.deepEqual(diagram(native,0).diagram.connections,connections);
     assert.equal(native.ast().source,source);
-    assert.equal(native.state().legacyFallbackCount,0);
     const bytes=native.serialize();
     assert.deepEqual(Buffer.from(compilePptxArchive(native.ast(),readOoxmlArchive(original)).bytes),Buffer.from(bytes));
     validateNative(bytes,made,'ppt/slides/slide1.xml');

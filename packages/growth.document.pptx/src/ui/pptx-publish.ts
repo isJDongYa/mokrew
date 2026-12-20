@@ -1,19 +1,18 @@
+import { officePdfBytes } from '@mokrew/document/ui/office-print';
+import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
+import { waitForSlideBackgrounds } from './slide-background.js';
+import { presentationOutputPages } from './slide-print-view.js';
+import { waitForSlideTextPaint } from './slide-text-paint.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel, records, type Fields } from '@mokrew/workbench/ui/values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { records, type Fields } from '@mokrew/contracts/field-values';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { presentationSources } from './presentation-sources.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export type PresentationPrintSettings = { printWhat: string; handoutOrder?: string; colorMode: string; printHiddenSlides: boolean };
-type OutputSurface = {
-  pages: (deck: Fields, draw: (slide: Fields) => HTMLElement, settings: PresentationPrintSettings, range: string) => PrintablePage[];
-  ready: (node: HTMLElement) => Promise<void>;
-  image: (node: HTMLElement, scale: number) => Promise<Blob>;
-  pdf: (name: string, pages: readonly PrintablePage[], signal: AbortSignal) => Promise<Uint8Array>;
-};
-
 type Format = 'pdf' | 'png' | 'pictures';
 type Source = {id:string;revision:number;name:string;path?:string;deck:Fields;checked:boolean;range:string};
 type Renderer = (source:Source,signal:AbortSignal)=>{draw:(slide:Fields)=>HTMLElement;ready:()=>Promise<void>};
@@ -44,7 +43,7 @@ async function reducePictures(page:HTMLElement,scale:number) {
   }
 }
 
-export function openPresentationOutput(app:Workbench, tab:Tab, id:string, initial:Format, signal:AbortSignal, outputSurface:OutputSurface, renderer:Renderer) {
+export function openPresentationOutput(app:Workbench, tab:Tab, id:string, initial:Format, signal:AbortSignal, renderer:Renderer) {
   const t=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const workspace=tab.workspaceId;
   const scope={workspace,...toolOwnerArgs(tab)};
@@ -208,7 +207,7 @@ const selected=()=>rows.filter(row=>row.checked);
   async function mounted(row:Source,stage:HTMLElement,lifetime:AbortSignal,previewOnly:boolean) {
     const plan=renderer(row,lifetime);
     const printWhat=isPdf()?(layout.value==='handout'?'handouts'+count.value:layout.value):'slides';
-    const pages=outputSurface.pages(row.deck,plan.draw,{printWhat,handoutOrder:order.value,colorMode:colors.value,
+    const pages=presentationOutputPages(row.deck,plan.draw,{printWhat,handoutOrder:order.value,colorMode:colors.value,
       printHiddenSlides:hidden.checked},row.range);
     if(!pages.length)throw new Error(t('没有可输出的页面','No pages in range'));
     if(previewOnly) {
@@ -230,7 +229,7 @@ const selected=()=>rows.filter(row=>row.checked);
     }
     await plan.ready();
     await Promise.all(visible.map(async({node})=>{
-      await outputSurface.ready(node);
+      await Promise.all([waitForSlideBackgrounds(node), waitForSlideTextPaint(node)]);
       await Promise.all([...node.querySelectorAll('img')].map(img=>img.decode()));
       if(format.value==='pdf')await reducePictures(node,Number(quality.value));
     }));
@@ -323,7 +322,7 @@ const selected=()=>rows.filter(row=>row.checked);
         current=row;
         const state=await app.api<{revision:number}>('document.status',{...scope,id:row.id},job);
         if(state.revision!==row.revision)throw new Error(t('文稿已修改，请重新预览','Reopen preview after editing'));
-        const source=outputSurface.pages(row.deck,()=>element('div'),{printWhat:'slides',colorMode:'clr',
+        const source=presentationOutputPages(row.deck,()=>element('div'),{printWhat:'slides',colorMode:'clr',
           printHiddenSlides:hidden.checked},row.range);
         if(!source.length)throw new RangeError('invalid-slide-print-range');
       }
@@ -345,7 +344,7 @@ const selected=()=>rows.filter(row=>row.checked);
           for(const page of pages){
             job.throwIfAborted();
             if(format.value==='scan'){
-              const blob=await outputSurface.image(page.node,Number(quality.value));
+              const blob=await exportOfficeObjectImage(page.node,page.node,Number(quality.value));
               const node=element('img','office-slide-print-paper');
               node.src='data:image/png;base64,'+await presentationOutputBase64(blob);
               node.style.cssText='display:block;width:100%;height:100%;object-fit:fill';
@@ -353,7 +352,7 @@ const selected=()=>rows.filter(row=>row.checked);
               output.push({...page,node});
             } else output.push(page);
           }
-          const bytes=await outputSurface.pdf(name,output,job);
+          const bytes=await officePdfBytes('slide', name,output,job);
           const protection=protect.checked?{userPassword:user.value,ownerPassword:owner.value,
             permissions:rights.flatMap(({input,values})=>input.checked?values:[])}:undefined;
           await write(name+'.pdf',{base64:await presentationOutputBase64(new Blob([new Uint8Array(bytes)])),protection});
@@ -361,7 +360,7 @@ const selected=()=>rows.filter(row=>row.checked);
           const pictures:string[]=[];
           for(const [i,page] of pages.entries()){
             job.throwIfAborted();
-            let blob=await outputSurface.image(page.node,image()?Number(quality.value):1);
+            let blob=await exportOfficeObjectImage(page.node,page.node,image()?Number(quality.value):1);
             if(!image()){pictures.push(await presentationOutputBase64(blob));continue}
             if(format.value==='jpg'||colors.value==='bw'){
               const bitmap=await createImageBitmap(blob);

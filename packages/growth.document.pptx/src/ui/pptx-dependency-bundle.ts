@@ -1,6 +1,6 @@
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel } from '@mokrew/workbench/ui/values';
+import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Scope = { id: string; workspace?: string };
@@ -89,7 +89,7 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
       const { content } = await app.api<{ content: Export }>('document.preview',
         { ...scope,view:'presentation-dependency-bundle',selected:selection },signal);
       signal.throwIfAborted();
-      const bytes = Uint8Array.from(atob(content.base64),character => character.charCodeAt(0));
+      const bytes = decodeBase64(content.base64);
       download(new Blob([bytes],{ type:content.mime }),content.name);
       close();
     } finally { busy=false; sync() }

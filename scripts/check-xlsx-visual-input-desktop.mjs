@@ -1,3 +1,4 @@
+import { selectNameBoxRange } from './xlsx-name-box-selection.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -151,7 +152,12 @@ export async function checkXlsxVisualInput(context) {
   await keyed('Enter', 8);
   await selected('D4');
   assert.equal((await status()).revision, initial.revision);
-  await pressEnter(nameBox, 'D4:E5');
+  await selectNameBoxRange(context, nameBox, 'D4:E5');
+  await selected('D4');
+  for (const ref of ['D4', 'D5', 'E4', 'E5']) {
+    assert.ok(await evaluate('Boolean('+ui(cell(ref)+'[aria-selected=true]')+')'), ref+' remains in the rectangle');
+  }
+  await keyed('Enter', 8);
   await selected('E5');
   await keyed('Enter');
   await selected('D4');
@@ -668,8 +674,7 @@ export async function checkXlsxVisualInput(context) {
   const ribbon = title => '.document-ribbon button[aria-label='+JSON.stringify(title)+']:not(:disabled)';
   const clipboard = grid+' .worksheet-copy-outline';
   const nativeClipboard = async (range, operation) => {
-    await pressEnter(nameBox,range);
-    await show(nameBox,'value',range);
+    await selectNameBoxRange(context, nameBox, range);
     await wait(ribbon(operation),'native '+operation+' is enabled');
     await mouseClick(ribbon(operation));
     await wait(clipboard,'the native source is marked');
@@ -715,8 +720,7 @@ export async function checkXlsxVisualInput(context) {
   await shot('xlsx-visual-112-native-validation-retry');
   const fill = grid+' .worksheet-fill-handle:not([hidden])';
   const dragFill = async (source, destination) => {
-    await pressEnter(nameBox,source);
-    await show(nameBox,'value',source);
+    await selectNameBoxRange(context, nameBox, source);
     const begin = await mousePoint(fill);
     const finish = await mousePoint(cell(destination));
     await down(begin);

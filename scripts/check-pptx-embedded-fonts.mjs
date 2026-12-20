@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-46-embedded-font-metrics-and-fallback.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-embedded-fonts');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -47,7 +47,6 @@ test('Native PPTX save/reopen preserves four font resources and the original mis
     const before = session.ast().presentation.embeddedFonts;
     const changed = session.apply({ kind: 'presentation.replaceText', search: 'Pressure gauge lettering', replacement: 'Pressure gauge type review', all: true });
     assert.equal(changed.changed,true);
-    assert.equal(session.state().legacyFallbackCount,0);
     const written = session.serialize();
     for (const [name,part] of archive) if (name !== 'ppt/slides/slide1.xml') assert.deepEqual(readOoxmlArchive(written).get(name),part,name);
     const reopened = open(written);

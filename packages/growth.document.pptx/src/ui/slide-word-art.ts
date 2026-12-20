@@ -1,6 +1,6 @@
 import { drawingTextWarpPaths } from '@mokrew/document/drawing/shape-geometry-core';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { shapePaint } from './slide-shape-geometry.js';
 import { paintSvgTextEffects } from './slide-text-effects.js';

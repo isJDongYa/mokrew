@@ -1,3 +1,4 @@
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 export type FontFields = Record<string, unknown>;
 export type FontAsset = { base64: string };
 export type OfficeFontPart = { family: string; path: string; style: string; weight: string };
@@ -32,7 +33,7 @@ export const isGenericOfficeFont = (name: string): boolean => generics.has(name.
 
 export async function loadOfficeFace(part: OfficeFontPart, read: (resource: string) => Promise<FontAsset>): Promise<FontFace> {
   const asset = await read(part.path);
-  const bytes = Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0));
+  const bytes = decodeBase64(asset.base64);
   return new FontFace(part.family, bytes, { style: part.style, weight: part.weight }).load();
 }
 

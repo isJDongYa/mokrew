@@ -1,6 +1,6 @@
-import { freePaths,resolveWorksheetShapeGeometry } from '@mokrew/document/drawing/worksheet-shapes';
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { freePaths,resolveWorksheetShapeGeometry } from '@mokrew/xlsx-shared/worksheet-shapes';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export function shapePreview(preset:string,width:number,height:number,style:Fields={}) {
   const ns='http://www.w3.org/2000/svg';

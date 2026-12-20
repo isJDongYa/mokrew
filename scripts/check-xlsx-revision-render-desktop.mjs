@@ -43,16 +43,19 @@ export async function checkXlsxRevisionRender({ openOffice, activeDocument, reop
   assert.deepEqual(afterNavigation.views, authored.views);
   assert.deepEqual(afterNavigation.sheets[0].view, authored.sheets[0].view);
   assert.deepEqual(readFileSync(path), bytes);
-  const viewport = await evaluate(`Object.entries(localStorage).find(([key, value]) =>
-    key.endsWith(':read-grid') && JSON.parse(value).active === 'B40')?.[1]`);
-  assert.equal(JSON.parse(viewport).active, 'B40');
-  assert.ok(JSON.parse(viewport).y > 0);
+  const viewport = await until(() => evaluate(`(() => {
+    const views = Object.entries(localStorage).filter(([key]) => key.endsWith(':grid') && key.includes(':document-sheet-file:'))
+      .map(([,value]) => JSON.parse(value)).filter(view => view.active === 'B40');
+    return views.length === 1 && views[0].offsets[views[0].activePane]?.y > 0 && views[0];
+  })()`), 'the reader retains its active cell and scroll position in one worksheet view');
+  assert.equal(viewport.active, 'B40');
+  assert.ok(viewport.offsets[viewport.activePane].y > 0);
   await shot('xlsx-36-viewport-session');
   await pressEnter(nameBox, 'B5');
   await until(async () => await selected() === 'B5', 'select B5 beside its dependent cell');
   await hit('enter the worksheet editor', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui(formula + ':not([readonly])') + ')'), 'active formula bar');
-  await pressEnter(nameBox, 'B5');
+  await until(async () => await selected() === 'B5', 'the editor resumes at the reader selection');
   await gridValue(sheetName, 'D5', '32');
   const base = await status();
   await assert.rejects(command(first.revision, setNumber('B5', 99)), /当前文档版本/u);
@@ -191,7 +194,7 @@ export async function checkXlsxRevisionRender({ openOffice, activeDocument, reop
       copyFileSync(path, join(savedChecklistSamples, fixture));
       writeFileSync(join(savedChecklistSamples, 'xlsx-36-render-versions.json'),
         JSON.stringify({ base: base.revision, displayed: update.revision, late: held, latePick, current:current.xlsx.cell, beforeHeight, nativeHeight: row.height,
-          viewport: JSON.parse(viewport), formulaReference, contentReference }, null, 2) + '\n');
+          viewport, formulaReference, contentReference }, null, 2) + '\n');
     }
     passed('XLSX-E026', 'XLSX-R405', 'XLSX-R406', 'XLSX-R407');
   } finally {

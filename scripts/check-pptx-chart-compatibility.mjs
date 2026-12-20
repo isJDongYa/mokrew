@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-chart-compatibility');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
@@ -56,7 +56,6 @@ test('PPTX-P114/P186/P187/P188 maps Transitional source properties, secondary sc
       const chart = page.elements.find(shape => shape.type === 'chart');
       assert.equal(session.apply({ kind:'presentation.setShapeName',slideId:page.id,shapeId:chart.id,name }).changed,true);
     }
-    assert.equal(session.state().legacyFallbackCount,0);
     const saved = session.save(), before=unzipSync(original), after=unzipSync(saved);
     for (const part of Object.keys(before)) if (!['ppt/slides/slide2.xml','ppt/slides/slide3.xml'].includes(part)) assert.deepEqual(after[part],before[part],part);
     assert.equal(Buffer.from(after['ppt/slides/slide3.xml']).toString().match(choice)?.[0],

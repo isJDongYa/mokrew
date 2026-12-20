@@ -4,9 +4,7 @@ import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { newWordPart } from '../../ast/wordNodes.js';
 import { posix } from 'node:path';
-import {
-  OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, setOoxmlAttribute,
-} from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { resolveOoxmlInternalRelationshipTarget } from '@mokrew/document/opc/ooxml/packageModel';
 import { removePartIfUnreferenced } from './wordDocumentEditor.part08.js';
 import { pageStoryParagraphs, pageStoryText } from '../../wordPageStories.js';
@@ -32,7 +30,7 @@ const storyActions = new Set(['link', 'independent', 'setText', 'editRange', 'in
 export function writeWordPageStory(entries, documentPartPath, context, command) {
   const parts = context.partChanges;
   if (command.action === 'oddEven') {
-    setOddEven(entries, documentPartPath, context, command.enabled);
+    setOddEven(documentPartPath, context, command.enabled);
     return;
   }
   const index = Number(sectionPattern.exec(command.sectionId)?.[1]);
@@ -61,7 +59,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
       const ref = preceding.map(owner => storyReference(owner, context, story, type)).find(Boolean);
       if (!ref) continue;
       const id = relationshipId(ref, context);
-      const path = id && relationshipTargetById(entries, documentPartPath, id, parts);
+      const path = id && relationshipTargetById(parts, documentPartPath, id);
       if (!path || !parts.has(path)) throw new Error('DOCX page story part is missing');
       const root = parts.inspect(path).children.find(node => node.kind === 'element');
       if (!root || !isWord(root, story === 'header' ? 'hdr' : 'ftr')) throw new Error('Invalid DOCX page story part');
@@ -81,7 +79,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     for (const owner of sections) for (const kind of storyKinds) for (const variant of storyTypes) {
       const ref = storyReference(owner, context, kind, variant);
       const id = ref && relationshipId(ref, context);
-      const path = id && relationshipTargetById(entries, documentPartPath, id, parts);
+      const path = id && relationshipTargetById(parts, documentPartPath, id);
       if (!path || seen.has(path)) continue;
       seen.add(path);
       const doc = parts.read(path);
@@ -104,7 +102,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
       // A plain link only changes inheritance. The confirmation dialog
       // explicitly replaces the local text and may retire its unused part.
       if (command.discardDetached === true)
-        retireStoryReference(entries, documentPartPath, context, command.story, relationshipId(reference, context));
+        retireStoryReference(documentPartPath, context, command.story, relationshipId(reference, context));
     }
     return;
   }
@@ -112,7 +110,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     .map(candidate => storyReference(candidate, context, command.story, command.type)).find(Boolean);
   const relatedPart = candidate => {
     const id = candidate && relationshipId(candidate, context);
-    return id && relationshipTargetById(entries, documentPartPath, id, parts);
+    return id && relationshipTargetById(parts, documentPartPath, id);
   };
   // When enabling different even pages, seed missing variants with the currently
   // visible content. Never overwrite a stored even-page header or footer.
@@ -132,10 +130,10 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     const target = nextWordStoryPartPath(parts, documentPartPath, command.story);
     const blank = newWordPart(context.wordNamespace, rootName, 'w', true);
     parts.write(target,blank);
-    ensureContentTypeOverride(entries, '/'+target, 'application/vnd.openxmlformats-officedocument.wordprocessingml.'+command.story+'+xml', parts);
-    setStoryReference(entries, documentPartPath, context, section, reference, target, command.story, command.type);
+    ensureContentTypeOverride(parts, '/'+target, 'application/vnd.openxmlformats-officedocument.wordprocessingml.'+command.story+'+xml');
+    setStoryReference(documentPartPath, context, section, reference, target, command.story, command.type);
     attachFinalSection();
-    if (previous) retireStoryReference(entries,documentPartPath,context,command.story,previous);
+    if (previous) retireStoryReference(documentPartPath,context,command.story,previous);
     return target;
   }
   const doc = source ? parts.read(source)
@@ -179,9 +177,9 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   if ((!reference || shared) && !editsLinkedStory) {
     target = nextWordStoryPartPath(parts, documentPartPath, command.story);
     cloneStoryRelationships(parts, source, target);
-    setStoryReference(entries, documentPartPath, context, section, reference, target, command.story, command.type);
+    setStoryReference(documentPartPath, context, section, reference, target, command.story, command.type);
     attachFinalSection();
-    ensureContentTypeOverride(entries, '/' + target, `application/vnd.openxmlformats-officedocument.wordprocessingml.${command.story}+xml`, parts);
+    ensureContentTypeOverride(parts, '/' + target, `application/vnd.openxmlformats-officedocument.wordprocessingml.${command.story}+xml`);
   }
   if (command.action === 'independent' && source) parts.fork(source, target);
   else {
@@ -202,7 +200,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     const unused = command.action === 'watermark' ? updateWordHeaderWatermark(entries, target, storyContext, command.options) : [];
     if (!childOoxmlElements(root).length) root.children.push(wordElement(storyContext, 'p'));
     parts.write(target, doc);
-    if (unused.length) cleanUnusedWatermarkParts(entries, target, root, unused, parts);
+    if (unused.length) cleanUnusedWatermarkParts(parts, target, root, unused);
   }
   return target;
 }
@@ -211,7 +209,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
 // header/footer part. Inspect all markup, including unknown extensions and
 // fallback branches, before retiring its document-local relationship. The
 // package graph check protects other relationships to the same target.
-function retireStoryReference(entries, documentPartPath, context, story, id) {
+function retireStoryReference(documentPartPath, context, story, id) {
   const parts = context.partChanges;
   if (!id || !parts) return;
   const nodes = [context.root];
@@ -220,14 +218,14 @@ function retireStoryReference(entries, documentPartPath, context, story, id) {
     if (node.attributes.some(attr => attr.value === id || attr.value.includes(id) && attr.value.split(/\s+/u).includes(id))) return;
     for (const child of childOoxmlElements(node)) nodes.push(child);
   }
-  const relation = partRelationshipById(entries, documentPartPath, id, false, parts);
+  const relation = partRelationshipById(parts, documentPartPath, id, false);
   if (relation?.type !== wordRelationshipNamespace(context) + '/' + story) return;
   const path = resolveOoxmlInternalRelationshipTarget(documentPartPath, relation.target);
   if (!parts.has(path)) return;
   const root = parts.inspect(path).children.find(node => node.kind === 'element');
   if (!root || !isWord(root, story === 'header' ? 'hdr' : 'ftr')) return;
-  removePartRelationship(entries, documentPartPath, id, parts);
-  removePartIfUnreferenced(entries, path, parts);
+  removePartRelationship(parts, documentPartPath, id);
+  removePartIfUnreferenced(parts, path);
 }
 
 function pageStorySections(context) {
@@ -247,14 +245,14 @@ export function writeWordSectionWatermarks(entries, documentPartPath, context, c
   const sections = pageStorySections(context);
   const chosen = command.sectionId === undefined ? undefined : Number(sectionPattern.exec(command.sectionId)?.[1]);
   if (chosen !== undefined && !sections[chosen]) throw new Error('The DOCX watermark section was not found');
-  const settings = openWordSettingsPart(entries, documentPartPath, context);
+  const settings = openWordSettingsPart(documentPartPath, context);
   const on = property => property && !['0','false','off'].includes(getOoxmlAttribute(property, context.wordNamespace, 'val') || '');
   const even = on(settings && directWordChild(settings.root, 'evenAndOddHeaders'));
   const getReference = (section, type) => storyReference(section, context, 'header', type);
   const resolve = (index, type) => {
     const reference = sections.slice(0,index+1).reverse().map(section => getReference(section,type)).find(Boolean);
     const id = reference && relationshipId(reference,context);
-    return id && relationshipTargetById(entries,documentPartPath,id,context.partChanges);
+    return id && relationshipTargetById(context.partChanges,documentPartPath,id);
   };
   const updated = new Set();
   for (const [index,section] of sections.entries()) {
@@ -290,10 +288,10 @@ function relationshipId(reference, context) {
   return getOoxmlAttribute(reference, wordRelationshipNamespace(context), 'id');
 }
 
-function setStoryReference(entries, documentPartPath, context, section, reference, target, story, type) {
+function setStoryReference(documentPartPath, context, section, reference, target, story, type) {
   const namespace = wordRelationshipNamespace(context);
-  const id = ensurePartRelationship(entries, documentPartPath, namespace + '/' + story,
-    posix.relative(posix.dirname(documentPartPath), target), undefined, context.partChanges);
+  const id = ensurePartRelationship(context.partChanges, documentPartPath, namespace + '/' + story,
+    posix.relative(posix.dirname(documentPartPath), target), undefined);
   if (reference) {
     const name = reference.attributes.find(item => item.name.namespaceUri === namespace && item.name.localName === 'id')?.name;
     if (!name) throw new Error('Invalid DOCX page story reference');
@@ -336,9 +334,9 @@ function setFirstPage(context, section, enabled) {
   else if (enabled) insertWordPropertyChild(context, section, wordElement(context, 'titlePg'));
 }
 
-function setOddEven(entries, documentPartPath, context, enabled) {
+function setOddEven(documentPartPath, context, enabled) {
   if (typeof enabled !== 'boolean') throw new TypeError('Invalid DOCX different odd and even pages flag');
-  const settings = enabled ? ensureWordSettingsPart(entries, documentPartPath, context) : openWordSettingsPart(entries, documentPartPath, context);
+  const settings = enabled ? ensureWordSettingsPart(documentPartPath, context) : openWordSettingsPart(documentPartPath, context);
   if (!settings) return;
   const property = directWordChild(settings.root, 'evenAndOddHeaders');
   const settingsContext = wordSettingsContext(context, settings.root);
@@ -349,7 +347,7 @@ function setOddEven(entries, documentPartPath, context, enabled) {
   } else if (enabled) {
     insertWordSetting(settings.root, wordElement(settingsContext, 'evenAndOddHeaders'));
   } else return;
-  writeWordSettingsPart(entries, context, settings);
+  writeWordSettingsPart(context, settings);
 }
 
 function storyNamespacePrefix(root, preferred, namespace) {

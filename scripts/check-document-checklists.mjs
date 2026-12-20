@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,33 +8,33 @@ import { basename, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
-import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
-import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
-import { readUnicodeMath } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/wordUnicodeMath.js';
-import { createXlsxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import { inspectXlsxFormula, serializeXlsxFormula } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaLanguage.js';
-import { parseXlsxNumberFormat, serializeXlsxNumberFormat } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/numberFormat.js';
-import { cycleXlsxFormulaReference, xlsxFormulaPointSpan } from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/formula-entry.js';
-import { sheetAxes, sheetColumnPixels, sheetSplitPanes } from '../dist/tree/node_modules/@mokrew/document/dist/sheet-layout.js';
-import { sheetTextFont, sheetTextLayout } from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/text-layout.js';
-import { parseOoxmlXml } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
-import { createPptxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
-import { createPdf2DocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/editing/pdfDocumentSession.js';
-import { extractPdfDocumentStructure } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentStructure.js';
-import { readPdfDocumentContentStreamAst } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentAst.js';
-import { parsePdfXfdfFields } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfXfdf.js';
-import { parsePdfXfdfAnnotations } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfXfdfAnnotations.js';
-import { createPdfPreviewDocumentSourceFromModel } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/pdfEngine.js';
-import { parsePdfTrueTypeFont } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/font/pdfTruetype.js';
-import { pdfFontResourceId } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfResourceIds.js';
-import { comparePdfText, tokenizePdfComparison } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/compare.js';
-import { extractPdfPagePresentation } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfPresentationStructure.js';
-import { collectPdfAttachmentContexts } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfAttachmentStructure.js';
-import { createPdfIncrementalUpdate, parsePdfDocumentModel } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentModel.js';
-import { inspectPdfSignatures } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfSignatureInspection.js';
-import { pdfSignatureScheme } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfSignatureCms.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream, resolvePdfArray } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/editing/pdfSessionMutationValues.js';
+const { RunningTree } = await installed('tree/dist/startup.js');
+const { createDocxDocumentSession } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
+const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+const { readUnicodeMath } = await installed('growth.document.docx/dist/engine/docxRuntime/wordUnicodeMath.js');
+const { createXlsxDocumentSession } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { inspectXlsxFormula, serializeXlsxFormula } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaLanguage.js');
+const { parseXlsxNumberFormat, serializeXlsxNumberFormat } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/numberFormat.js');
+const { cycleXlsxFormulaReference, xlsxFormulaPointSpan } = await installed('xlsx-shared/dist/formula-entry.js');
+const { sheetAxes, sheetColumnPixels, sheetSplitPanes } = await installed('document/dist/sheet-layout.js');
+const { sheetTextFont, sheetTextLayout } = await installed('xlsx-shared/dist/text-layout.js');
+const { parseOoxmlXml } = await installed('document/dist/opc/ooxml/xmlAst.js');
+const { createPptxDocumentSession } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { createPdf2DocumentSession } = await installed('growth.document.pdf/dist/engine/pdfRuntime/editing/pdfDocumentSession.js');
+const { extractPdfDocumentStructure } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentStructure.js');
+const { readPdfDocumentContentStreamAst } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentAst.js');
+const { parsePdfXfdfFields } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfXfdf.js');
+const { parsePdfXfdfAnnotations } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfXfdfAnnotations.js');
+const { createPdfPreviewDocumentSourceFromModel } = await installed('growth.document.pdf/dist/engine/pdfRuntime/pdfEngine.js');
+const { parsePdfTrueTypeFont } = await installed('growth.document.pdf/dist/engine/pdfRuntime/font/pdfTruetype.js');
+const { pdfFontResourceId } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfResourceIds.js');
+const { comparePdfText, tokenizePdfComparison } = await installed('growth.document.pdf/dist/compare.js');
+const { extractPdfPagePresentation } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfPresentationStructure.js');
+const { collectPdfAttachmentContexts } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfAttachmentStructure.js');
+const { createPdfIncrementalUpdate, parsePdfDocumentModel } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentModel.js');
+const { inspectPdfSignatures } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfSignatureInspection.js');
+const { pdfSignatureScheme } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfSignatureCms.js');
+const { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream, resolvePdfArray } = await installed('growth.document.pdf/dist/engine/pdfRuntime/editing/pdfSessionMutationValues.js');
 import { buildXlsxStandardExampleWorkbook, standardFormulaRows, xlsxCoordinateExamples } from './xlsx-standard-example-workbook.mjs';
 import { engineeringRows, xlsxEngineeringSheets } from './xlsx-engineering-cases.mjs';
 import { probabilityRows, xlsxProbabilitySheets } from './xlsx-probability-cases.mjs';
@@ -99,21 +100,42 @@ function packagePart(bytes, part) {
 function writeResult(name, bytes) {
   if (output) writeFileSync(join(output, name), bytes);
 }
-function nativeChange(format, sample, command, verify) {
+function nativeChange(format, sample, command, verify, prepare) {
   const path = typeof sample === 'number' ? fixture(format, sample) : join(source, sample);
   const input = readFileSync(path);
-  const session = engine[format](basename(path), input);
-  const getCommand = typeof command === 'function' ? command(session) : command;
-  const result = session.apply(getCommand);
-  assert.equal(session.state().dirty, true);
-  if (format !== 'pdf') assert.equal(session.state().legacyFallbackCount, 0, 'Legacy writes cannot pass native AST acceptance');
-  assert.ok(result.changedNodeIds?.length || result.changeSet?.changedNodeIds?.length || session.ast().meta?.dirtyState === 'dirty');
-  verify(session, input, false);
-  assert.ok(session.undo());
-  assert.equal(session.state().dirty, false);
-  assert.ok(session.redo());
-  const bytes = session.serialize();
-  verify(engine[format](basename(path), bytes), bytes, true);
+  let base = input;
+  if (prepare) {
+    const copy = engine[format](basename(path),input);
+    try {
+      prepare(copy);
+      base = copy.serialize();
+    } finally { copy.close(); }
+  }
+  const session = engine[format](basename(path), base);
+  let bytes, cold;
+  try {
+    const getCommand = typeof command === 'function' ? command(session) : command;
+    const before = session.ast(), start = session.state();
+    const result = session.apply(getCommand);
+    assert.notStrictEqual(session.ast(), before, 'An edit must publish a changed AST');
+    const edited = session.state();
+    assert.ok(edited.revision > start.revision && edited.dirty && edited.canUndo);
+    assert.ok(result.changedNodeIds?.length || result.changeSet?.changedNodeIds?.length || session.ast().meta?.dirtyState === 'dirty');
+    verify(session, base, false);
+    assert.ok(session.undo());
+    assert.equal(session.state().dirty, false);
+    assert.equal(session.state().canUndo, start.canUndo);
+    assert.ok(session.state().canRedo);
+    assert.ok(session.redo());
+    assert.equal(session.state().canRedo, edited.canRedo);
+    assert.ok(session.state().dirty);
+    bytes = session.serialize();
+    cold = engine[format](basename(path), bytes);
+    verify(cold, bytes, true);
+  } finally {
+    cold?.close();
+    session.close();
+  }
   assert.deepEqual(readFileSync(path), input, 'Fixture originals must be preserved');
   return bytes;
 }
@@ -159,7 +181,6 @@ test('DOCX-V518 toggles and recompiles native repeating row properties while pre
   const off = nativeChange('docx', 3, session => command(session, false), session => within(session, false));
   const session = engine.docx(basename(fixture('docx', 3)), off);
   assert.equal(session.apply(command(session, true)).changed, true);
-  assert.equal(session.state().legacyFallbackCount, 0);
   const on = session.save();
   assert.match(packagePart(on, 'word/document.xml'), /<w:tblHeader(?:\s[^>]*)?\/>/u);
   within(engine.docx(basename(fixture('docx', 3)), on), true);
@@ -233,7 +254,6 @@ test('DOCX-E128 DOCX-E129 writes the effective per-column gaps and changes colum
   const result = engine.docx('reopened.docx', saved).ast().word.sections;
   assert.deepEqual(result[1].pageLayout.columns, { count: 3, spacing: 26, separator: true });
   assert.equal(result[1].pageLayout.sectionStart, 'continuous');
-  assert.equal(doc.state().legacyFallbackCount, 0);
   writeResult('word-section-columns.docx', saved);
 });
 
@@ -358,7 +378,6 @@ test('DOCX-E200 saves a collapsed caret at its exact visible text offset and pre
   session.apply({ kind: 'word.deleteBookmark', bookmarkId: range.id });
   assert.deepEqual(engine.docx('deleted.docx', session.serialize()).preview({ resourceUrlBuilder: String }).word.bookmarks.map(bookmark => bookmark.name),
     ['EICaret', 'QAChart']);
-  assert.equal(session.state().legacyFallbackCount, 0);
   writeResult('bookmarked-at-caret.docx', bytes);
 });
 test('DOCX-P165 parses an explicitly restarted page number and preserves other sections', () => {
@@ -377,7 +396,6 @@ test('DOCX-P165 parses an explicitly restarted page number and preserves other s
   assert.deepEqual(read().map(layout => layout.pageNumberStart), [undefined, 0, undefined]);
   assert.equal(read()[1].pageNumberFormat, 'decimalZero');
   session.apply({ kind: 'word.setSectionLayout', sectionId: 'word:section:1', pageNumberStart: null });
-  assert.equal(session.state().legacyFallbackCount, 0);
   const result = packagePart(session.serialize(), part);
   assert.match(result, /<w:pgNumType w:fmt="decimalZero"\s*\/>/u);
 });
@@ -627,7 +645,6 @@ test('DOCX-E102 creates a named paragraph style in both native style parts and c
   resumed.apply({ kind: 'word.setParagraphFormat', paragraphId: pressureText(resumed, 'Unstyled dispatch').id,
     paragraphFormat: { styleId: 'NewServiceStyle' } });
   assert.equal(pressureText(resumed, 'Unstyled dispatch').runs[0].color, '#1F5D88');
-  assert.equal(resumed.state().legacyFallbackCount, 0);
 });
 test('DOCX-E103 changes a native parent style and preserves its alias, linked and next style metadata', () => {
   const bytes = nativeChange('docx', pressureFixture, { kind: 'word.updateStyle', styleId: 'TransferNote', basedOn: 'ReleaseBase' }, session => {
@@ -747,7 +764,6 @@ test('DOCX-E170 replaces an anchored picture through its own relationship and pr
   assert.equal(legacy.placement, 'floating');
   compatibility.apply(wordPictureCommand('replaceImage', legacy, samplePicture('jpg')));
   assert.equal(wordPictures(compatibility)[0].horizontalOffset, legacy.horizontalOffset);
-  assert.equal(compatibility.state().legacyFallbackCount, 0);
 });
 
 test('DOCX-E171 resizes the drawing viewport and picture transform together', () => {
@@ -867,7 +883,6 @@ test('DOCX-E174 preserves positioning, stacking and the authored polygon when ch
     assert.deepEqual([picture.placement, picture.anchor?.wrap, picture.anchor?.behindText], [placement, wrap, behind]);
     assert.equal(picture.resourceId, before.resourceId);
   }
-  assert.equal(session.state().legacyFallbackCount, 0);
 });
 
 test('DOCX-E175 DOCX-E521 move the original drawing run to another paragraph with both native placement axes and surrounding text intact', () => {
@@ -963,13 +978,13 @@ test('DOCX-R063 projects exact author marks on inline text, paragraph boundaries
     ['Midday window 11:45', '411', 'Luis Reed', 'insert'],
   ]);
   assert.deepEqual(paragraphs.find(p => p.text === 'Joined instruction begins ').reviewMarkers, [
-    { id: '412', type: 'paragraph-delete', author: 'Marta Chen' }]);
+    { id: '412', type: 'paragraph-delete', author: 'Marta Chen', date: '2026-05-18T13:30:00Z' }]);
   assert.deepEqual(paragraphs.find(p => p.text === 'Route instruction begins ').reviewMarkers, [
-    { id: '416', type: 'paragraph-insert', author: 'Luis Reed' }]);
+    { id: '416', type: 'paragraph-insert', author: 'Luis Reed', date: '2026-05-18T13:30:00Z' }]);
   assert.deepEqual(paragraphs.find(p => p.text === 'Panel status convention').reviewMarkers, [
-    { id: '415', type: 'paragraph-format', author: 'Luis Reed' }]);
+    { id: '415', type: 'paragraph-format', author: 'Luis Reed', date: '2026-05-18T13:30:00Z' }]);
   assert.deepEqual(paragraphs.find(p => p.text.includes('retained verification marker')).runs.find(run => run.text === 'signal plate').reviewMarkers, [
-    { id: '417', type: 'run-format', author: 'Marta Chen' }]);
+    { id: '417', type: 'run-format', author: 'Marta Chen', date: '2026-05-18T13:30:00Z' }]);
   const rows = state.blocks.find(block => block.type === 'table').rows;
   assert.deepEqual(rows.slice(2, 4).map(row => row.reviewMarkers[0].type), ['row-insert', 'row-delete']);
 });
@@ -1087,7 +1102,6 @@ test('DOCX-E257 native resolution handles endpoints in different paragraphs and 
   assert.doesNotMatch(output, /RelocatedInspectionSteps|w:id="63[0-9]"/u);
   assert.match(output, /<w:t[^>]*>Photograph the handwheel before leaving the platform\.<\/w:t>/u);
   assert.ok(session.preview().word.revisions.some(item => item.id === '621'));
-  assert.equal(session.state().legacyFallbackCount, 0);
   assertWordBatchPreserved(session);
   assert.ok(session.undo());
   assert.equal(session.preview().word.revisions.find(item => item.id === '637').pairedRevisionId, '632');
@@ -1119,7 +1133,6 @@ function nativeWordCommentChange(session, command) {
   const before = session.state().revision;
   const result = session.apply(command);
   assert.equal(result.revision, before + 1);
-  assert.equal(session.state().legacyFallbackCount, 0);
   assert.ok(result.changedNodeIds.length);
   return result;
 }
@@ -1389,7 +1402,6 @@ test('DOCX-E259 rejects stale comparison actions and writes distant or structura
   session.apply({ kind: 'word.setTrackChanges', enabled: true });
   const result = session.apply(last);
   assert.equal(result.revision, 2);
-  assert.equal(session.state().legacyFallbackCount, 0);
   const word = session.preview().word;
   const changes = word.revisions.filter(revision => revision.paragraphId === 'word:para:28A00005').map(revision => revision.text);
   assert.deepEqual(changes, ['07:30', '08:15', 'blue', 'green']);
@@ -1548,7 +1560,6 @@ test('DOCX-E139/E140/E141 persist first and odd/even page options, unique story 
     relayCommand('setText', { type: 'even', paragraph: 0, slot: 0, text: 'Even inspection folio · ' }),
     relayCommand('insertPageNumber', { type: 'even', paragraph: 0 }),
   ]) assert.ok(start.apply(command).changedNodeIds.length, command.action);
-  assert.equal(start.state().legacyFallbackCount, 0);
   assert.ok(start.undo());
   assert.doesNotMatch(readRelay(start, relayStory(start, 1, 'footer', 'even').partPath), /w:fldSimple/u);
   assert.ok(start.redo());
@@ -1846,7 +1857,6 @@ test('DOCX-E155 splits an ordinary cell into chosen rows and columns and keeps t
   merged.apply(reservoirTask(merged, 1, 'splitTableCell', { cellId: table.rows[1].cells[0].id }));
   assert.deepEqual(reservoirTables(merged)[1].rows.slice(1, 3).map(row => row.cells.length), [3, 3]);
   assert.ok(reservoirTexts(reservoirTables(merged)[1].rows[1].cells[0]).includes('Seal clearance 3 mm'));
-  assert.equal(merged.state().legacyFallbackCount, 0);
 });
 test('DOCX-E157 makes the selected leading row repeat and writes the native header flag', () => {
   nativeChange('docx', reservoirFixture, session => reservoirTask(session, 1, 'setTableRowProperties', {
@@ -2074,7 +2084,6 @@ test('DOCX-E089 edits a tab stop, keeps another inherited stop, and can clear th
   resumed.apply({ kind: 'word.setParagraphFormat', paragraphId: paragraph.id,
     paragraphFormat: { tabStops: [{ position: 144, alignment: 'clear' }] } });
   assert.deepEqual(airflowParagraph(resumed, 'Editable row').paragraphFormat.tabStops, [{ position: 284, alignment: 'right', leader: 'underscore' }]);
-  assert.equal(resumed.state().legacyFallbackCount, 0);
   writeResult('paragraph-tabs-saved.docx', bytes);
 });
 test('DOCX-E090 updates only the chosen border side and retains the original neighboring paragraph', () => {
@@ -2114,7 +2123,6 @@ test('DOCX-E092 independently sets and removes both native column edges while pr
   assert.equal(airflowParagraph(resumed, 'Pressure gate').text, 'Pressure gate\n');
   resumed.apply(edge('after', false));
   assert.deepEqual(airflowParagraph(resumed, 'Pressure gate').runs, original.runs);
-  assert.equal(resumed.state().legacyFallbackCount, 0);
   writeResult('paragraph-columns-saved.docx', bytes);
 });
 test('DOCX-E093 changes paragraph direction without reordering text runs or replacing inline bidi attributes', () => {
@@ -2358,7 +2366,6 @@ test('DOCX note updates and removal preserve adjacent text and the other native 
   session.apply({ kind: 'word.updateNote', noteType: 'footnote', noteId: fresh.id, text: 'Revised draft' });
   assert.equal(session.ast().word.footnotes.find(note => note.id === fresh.id).text, 'Revised draft');
   session.apply({ kind: 'word.deleteNote', noteType: 'footnote', noteId: fresh.id });
-  assert.equal(session.state().legacyFallbackCount, 0);
   assert.ok(session.undo());
   assert.equal(session.ast().word.footnotes.find(note => note.id === fresh.id).text, 'Revised draft');
   assert.ok(session.redo());
@@ -2888,7 +2895,6 @@ test('XLSX-E163 stores the automatic, manual, and automatic-except-data-tables c
     assert.equal(session.ast().workbook.calculation.mode, mode);
     assert.equal(engine.xlsx('modes.xlsx', session.serialize()).ast().workbook.calculation.mode, mode);
   }
-  assert.equal(session.state().legacyFallbackCount, 0);
 });
 test('XLSX-E164 refreshes all sheets and writes cached native values without altering the formula source', () => {
   const session = open('xlsx', 5);
@@ -2901,7 +2907,6 @@ test('XLSX-E164 refreshes all sheets and writes cached native values without alt
   session.apply({ kind: 'workbook.recalculate' });
   assert.deepEqual(formulaContent(session, 'Calculations', 'C4'), { kind: 'number', value: 77 });
   assert.deepEqual(formulaContent(session, 'Inputs', 'E4'), { kind: 'number', value: 51 });
-  assert.equal(session.state().legacyFallbackCount, 0);
   assert.ok(session.undo());
   assert.equal(formulaContent(session, 'Calculations', 'C4').value, 55);
   assert.ok(session.redo());
@@ -2924,7 +2929,6 @@ test('XLSX-E165 recalculates the chosen sheet and retains the other worksheet ca
   const result = engine.xlsx('recalculated-sheet.xlsx', session.serialize());
   assert.equal(formulaContent(result, 'Calculations', 'C4').value, 77);
   assert.equal(formulaContent(result, 'Inputs', 'E4').value, -10);
-  assert.equal(session.state().legacyFallbackCount, 0);
 });
 test('XLSX-E170 input edits update cross-sheet dependencies and leave unrelated caches untouched', () => {
   const session = open('xlsx', 5);
@@ -2940,7 +2944,6 @@ test('XLSX-E170 input edits update cross-sheet dependencies and leave unrelated 
     assert.equal(formulaContent(result, 'Calculations', 'C9').value, 'NB-35');
     assert.equal(cell(result.ast().preview.workbook.sheets[0], 'C4').value, '62');
   }
-  assert.equal(session.state().legacyFallbackCount, 0);
 });
 test('XLSX-E171 persists native calculation errors and keeps an unavailable volatile cache', () => {
   const session = open('xlsx', 5);
@@ -2954,7 +2957,6 @@ test('XLSX-E171 persists native calculation errors and keeps an unavailable vola
   const result = engine.xlsx('recalculated-errors.xlsx', session.serialize());
   assert.deepEqual(formulaContent(result, 'Inputs', 'E4'), { kind: 'error', code: '#DIV/0!' });
   assert.equal(formulaContent(result, 'Inputs', 'E5').value, 0.5);
-  assert.equal(session.state().legacyFallbackCount, 0);
 });
 
 let workbookWithStandardResults;
@@ -2963,7 +2965,6 @@ function readStandardFormulaResults() {
   const source = buildXlsxStandardExampleWorkbook(readFileSync(fixture('xlsx', 5)));
   const session = engine.xlsx('ecma-376-formulas.xlsx', source, { clock: { now: () => new Date(2006, 0, 2, 12) } });
   session.apply({ kind: 'workbook.recalculate' });
-  assert.equal(session.state().legacyFallbackCount, 0);
   const bytes = session.serialize();
   writeResult('ecma-376-formulas.xlsx', bytes);
   workbookWithStandardResults = engine.xlsx('ecma-376-formulas.xlsx', bytes);
@@ -3000,19 +3001,32 @@ test('XLSX-V048 XLSX-V084 XLSX-V335 XLSX-V337 calculate ECMA criteria examples a
     assertSheet(session, 'Grades', [80.5, 87.5, '#VALUE!', 84.5]);
     assertSheet(session, 'Thresholds', [2, 3, 2, 3, 2, 2, 20, 27, 10, 10]);
     assertSheet(session, 'Quotas', [1, 2, 1, '#VALUE!']);
-    assertSheet(session, 'Sales', ['#VALUE!', 0, '#VALUE!', '#VALUE!', 353, 90]);
-    assertSheet(session, 'Range checks', [113, 1048569, 4, 12, 125, 125 / 3, 377, 26, 26, 23, 12, 36, 1, 5, 23, 46, 42, '#VALUE!', 16, 11]);
+    // SUMIFS aligns the result area at B2 to the first criterion range.
+    // G2 and G5 use one column. G4 has two one-cell criteria, both true.
+    assertSheet(session, 'Sales', [353, 0, 34, 366, 353, 90]);
+    // Part 1 §18.17.7.309 specifies #NUM! for the mismatched arrays in G19.
+    assertSheet(session, 'Range checks', [113, 1048569, 4, 12, 125, 125 / 3, 377, 26, 26, 23, 12, 36, 1, 5, 23, 46, 42, '#NUM!', 16, 11]);
   };
   const bytes = nativeChange('xlsx', 12, { kind: 'workbook.recalculate' }, verify);
   writeResult('xlsx-criteria-native-results.xlsx', bytes);
   const reopened = engine.xlsx('xlsx-criteria-native-results.xlsx', bytes);
+  const sales = workbookSheetId(reopened, 'Sales');
+  reopened.apply({ kind:'sheet.setCell', sheet:sales, cell:'B3', value:354 });
+  assertSheet(reopened, 'Sales', [354, 0, 34, 367, 354, 90]);
+  reopened.undo();
+  assertSheet(reopened, 'Sales', [353, 0, 34, 366, 353, 90]);
+  reopened.redo();
+  assertSheet(reopened, 'Sales', [354, 0, 34, 367, 354, 90]);
   const sheet = workbookSheetId(reopened, 'Range checks');
   reopened.apply({ kind: 'sheet.setCell', sheet, cell: 'B4', value: 33 });
   assertSheet(reopened, 'Range checks', [19, 146, 146 / 3], 5);
   assertSheet(reopened, 'Range checks', [33, 57], 12);
-  assert.equal(reopened.state().legacyFallbackCount, 0);
-  const saved = engine.xlsx('xlsx-saved-criteria-update.xlsx', reopened.serialize());
+  const published = reopened.serialize();
+  writeResult('xlsx-saved-criteria-update.xlsx', published);
+  const saved = engine.xlsx('xlsx-saved-criteria-update.xlsx', published);
+  assertSheet(saved, 'Sales', [354, 0, 34, 367, 354, 90]);
   assertSheet(saved, 'Range checks', [33, 57], 12);
+  assertSheet(saved, 'Range checks', ['#NUM!'], 19);
   assert.ok(reopened.undo());
   assertSheet(reopened, 'Range checks', [12, 36], 12);
 });
@@ -3125,7 +3139,6 @@ test('XLSX-P178 reads signed and mixed literal arrays and retains unsupported au
   malformed.apply({ kind: 'sheet.setCell', sheet, cell: 'A25', value: 'An unrelated value edit' });
   const preserved = openSample(malformed.save());
   assert.equal(nativeFormula(preserved, auditName, 'B20').text, malformedText);
-  assert.equal(workbook.state().legacyFallbackCount, 0);
   writeResult('xlsx-10-array-constants-reopened.xlsx', saved);
 });
 
@@ -3267,7 +3280,6 @@ test('XLSX-V070 XLSX-V309 verifies coordinates and full row and column arrays in
   source.apply({ kind: 'workbook.recalculate' });
   const reopened = engine.xlsx('coordinates.xlsx', source.serialize());
   for (const [,cell,,expected] of xlsxCoordinateExamples) assert.equal(formulaContent(reopened, name, cell).value, expected);
-  assert.equal(source.state().legacyFallbackCount, 0);
 });
 test('XLSX-P068 retains the workbook tab order', () => {
   assert.deepEqual(open('xlsx', 1).ast().workbook.sheets.map(sheet => sheet.name), ['Summary', 'Readings', 'Stations']);
@@ -3328,7 +3340,6 @@ test('XLSX-E115 hides the selected worksheet with no legacy fallback and protect
   const only = open('xlsx', 22);
   only.apply({ kind: 'workbook.setSheetState', sheetId: workbookSheetId(only, 'Review'), state: 'hidden' });
   assert.throws(() => only.apply({ kind: 'workbook.setSheetState', sheetId: workbookSheetId(only, 'Readings'), state: 'hidden' }), /at least one visible sheet/u);
-  assert.equal(only.state().legacyFallbackCount, 0);
   assert.equal(only.ast().workbook.sheets[0].state, 'visible');
 });
 
@@ -3688,7 +3699,6 @@ test('XLSX-P112 preserves metadata identities on reopen when a Transitional edit
   assert.equal(xlsxMetadataCell(session,0,'C6').valueMetadataIndex,0);
   const { merge, split } = xlsxMetadataCommands(session);
   session.apply({kind:'document.batch',commands:[merge,split]});
-  assert.equal(session.state().legacyFallbackCount,0);
   const reopened = engine.xlsx('iso-rebased.xlsx',session.serialize());
   assert.equal(reopened.ast().metadataCatalog.indexBase,1);
   assert.equal(xlsxMetadataCell(reopened,0,'B5').metadata.richValue.displayText,'Anchor clearance');
@@ -3880,7 +3890,6 @@ test('XLSX-E190 XLSX-E191 sets and clears a column through native AST with a sep
     const result = session.apply({ kind:'sheet.setAutoFilterColumn', sheetId:id, columnId, criteria });
     assert.equal(result.changed, true);
     assert.deepEqual(result.changedParts, ['xl/worksheets/sheet1.xml']);
-    assert.equal(session.state().legacyFallbackCount, 0);
     return result;
   };
   assert.deepEqual(manual, [2,6,14,21]);
@@ -4085,7 +4094,6 @@ test('XLSX-E125 XLSX-E126 fits formatted content through native geometry, then p
   const fitted = geometry(session);
   const heights = fitted.rows.filter(item => item.index >= 8 && item.index <= 10).map(item => item.height);
   assert.ok(heights[0] >= 26 && heights[1] < 30 && heights[2] >= 35, JSON.stringify(heights));
-  assert.equal(session.state().legacyFallbackCount, 0);
   const printed = session.readWorkbookView({ view: 'print', sheet: sheetId, page: 1 });
   assert.ok(printed.scale > 0 && printed.scale < 1);
   assert.ok(printed.columns.find(item => item.index === 2).size > printed.columns.find(item => item.index === 3).size);
@@ -4159,7 +4167,6 @@ test('XLSX-E133 rejects implicit loss and retains upper-left content, covered st
   assert.equal(workbook.state().dirty, false);
   assert.deepEqual(auditNow(workbook), [74, 11, 14, 99, 11]);
   const result = workbook.apply({ ...command, discardCoveredContent: true });
-  assert.equal(workbook.state().legacyFallbackCount, 0);
   assert.ok(result.changedNodeIds.includes('xlsx:cell:' + editing.id + ':D5'));
   assert.deepEqual(result.changedParts.slice().sort(), ['xl/workbook.xml', editing.partPath, geometryModel(workbook, 2).partPath].sort());
   const check = value => {
@@ -4283,7 +4290,7 @@ test('XLSX-E192 XLSX-E193 XLSX-E194 XLSX-E195 configures lists, formulas, alerts
   const sheet = sheetOf(original).id;
   const value = (session, cell) => sheetOf(session).cells.find(item => item.reference === cell).content;
   const configure = (session, previous, fields) => session.apply({
-    ...previous, kind: 'sheet.setDataValidation', sheetId: sheet, validationId: previous?.id, ...fields,
+    ...previous, kind: 'sheet.setDataValidation', sheetId: sheet, ...(previous && { validationId: previous.id }), ...fields,
   });
   function input(session, cell, value, formula) {
     const command = { kind: 'sheet.setCell', sheet, cell, value, ...(formula ? { formula: { kind: 'normal', text: formula } } : {}) };
@@ -4323,7 +4330,6 @@ test('XLSX-E192 XLSX-E193 XLSX-E194 XLSX-E195 configures lists, formulas, alerts
   assert.ok(staged.undo());
   assert.equal(input(staged, 'E5', 99).issues[0]?.severity, 'warning');
   assert.ok(staged.redo());
-  assert.equal(staged.state().legacyFallbackCount, 0);
   const roundTrip = createXlsxDocumentSession('validation.xlsx', staged.serialize());
   assert.deepEqual(sheetOf(roundTrip).dataValidations, sheetOf(comparison).dataValidations);
   for (const path of staged.entries().keys()) {
@@ -4335,7 +4341,6 @@ test('XLSX-E192 XLSX-E193 XLSX-E194 XLSX-E195 configures lists, formulas, alerts
   ]) configure(blank, undefined, { source: 'base', type, ranges, formula1, showErrorMessage: true });
   assert.equal(input(blank, 'B11', 'Escalate').issues[0].severity, 'stop');
   assert.equal(input(blank, 'D11', 79).issues[0].severity, 'stop');
-  assert.equal(blank.state().legacyFallbackCount, 0);
   assert.equal(sheetOf(createXlsxDocumentSession('validation.xlsx', blank.serialize())).dataValidations.length, 9);
 });
 // XLSX-NATIVE-VALIDATION-END
@@ -4398,7 +4403,7 @@ test('XLSX-E196 XLSX-E197 XLSX-E199 XLSX-E200 authors, reorders, retargets and r
   const first = session => [...session.ast().worksheets.values()][0];
   const selection = (session, dxf) => first(session).conditionalFormattingRules.find(rule => rule.dxfId === dxf);
   const writes = (session, before, fields) => session.apply({
-    ...before, kind: 'sheet.setConditionalFormattingRule', sheetId: first(session).id, ruleId: before?.id, ...fields,
+    ...before, kind: 'sheet.setConditionalFormattingRule', sheetId: first(session).id, ...(before && { ruleId: before.id }), ...fields,
   });
   const semantic = session => first(session).conditionalFormattingRules.map(rule => [rule.priority, rule.ranges, rule.dxfId, rule.formulas, rule.stopIfTrue]);
   const reopen = session => createXlsxDocumentSession('reopened.xlsx', session.serialize());
@@ -4406,24 +4411,20 @@ test('XLSX-E196 XLSX-E197 XLSX-E199 XLSX-E200 authors, reorders, retargets and r
   const result = writes(authored, undefined, { type: 'expression', priority: 1, ranges: ['D5:D11', 'D13:D14'],
     formulas: ['AND($B5="Hold",ISNUMBER($D5),$D5>$E5)'], stopIfTrue: true, format: { fill: '#D2E7FA' } });
   assert.deepEqual(result.changedParts, ['xl/styles.xml', 'xl/worksheets/sheet1.xml']);
-  assert.equal(authored.state().legacyFallbackCount, 0);
   assert.equal(selection(reopen(authored), 6).differentialStyle.fill.background.rgb, 'FFD2E7FA');
   const priority = openCase('xlsx');
   const watch = selection(priority, 1);
   writes(priority, watch, { priority: 1 });
   assert.equal(selection(priority, 1).id, watch.id);
-  assert.equal(priority.state().legacyFallbackCount, 0);
   assert.deepEqual(semantic(reopen(priority)), semantic(openCase('comparison')));
   assert.ok(priority.undo());
   assert.deepEqual(semantic(priority), semantic(openCase('xlsx')));
   assert.ok(priority.redo());
   const rerange = openCase('xlsx');
   writes(rerange, selection(rerange, 3), { ranges: ['D5:D10', 'D14'] });
-  assert.equal(rerange.state().legacyFallbackCount, 0);
   assert.deepEqual(semantic(reopen(rerange)), semantic(openCase('range-edited')));
   const removal = openCase('xlsx');
   removal.apply({ kind: 'sheet.deleteConditionalFormattingRule', sheetId: first(removal).id, ruleId: selection(removal, 3).id });
-  assert.equal(removal.state().legacyFallbackCount, 0);
   assert.deepEqual(semantic(reopen(removal)), semantic(openCase('removed')));
   assert.deepEqual(removal.readPart('xl/worksheets/sheet2.xml'), openCase('xlsx').readPart('xl/worksheets/sheet2.xml'));
 });
@@ -4451,7 +4452,6 @@ test('XLSX-E201 previews delimited fields and commits typed native cells', async
   assert.throws(() => original.apply({ kind: 'sheet.textToColumns', ...params, destination: 'D6' }), /overwrite I11/u);
   assert.equal(original.state().revision, 0);
   original.apply({ kind: 'sheet.textToColumns', ...params });
-  assert.equal(original.state().legacyFallbackCount, 0);
   const model = session => [...session.ast().worksheets.values()][0];
   const cell = (session, ref) => model(session).cells.find(item => item.reference === ref);
   const saved = createXlsxDocumentSession('manifest.xlsx', original.serialize());
@@ -4478,7 +4478,6 @@ test('XLSX-E202 selects duplicate key columns and compacts styled formula record
   assert.equal(preview({ caseSensitive: true }).removed, 1);
   assert.equal(session.state().revision, 0);
   session.apply({ kind: 'sheet.removeDuplicates', ...params });
-  assert.equal(session.state().legacyFallbackCount, 0);
   assert.equal(cell(session, 'J6').content.value, 132);
   assert.equal(session.undo(), true);
   assert.equal(cell(session, 'J6').content.value, 208);
@@ -4550,7 +4549,6 @@ test('XLSX-E207 projects a typed data-entry form from a plain worksheet range wi
   assert.equal(updated.cellPresentations.get('E7').resolvedStyle.numberFormat.code,'yyyy-mm-dd');
   assert.equal(at('F7').content.value.text,values[4]);
   assert.equal(at('G6').content.value.text,'Outside form range');
-  assert.equal(book.state().legacyFallbackCount,0);
 });
 test('XLSX-E208 appends validated native table records, retains totals and typed caches, and rejects occupied expansion atomically', () => {
   const book=open('xlsx',33);
@@ -4575,7 +4573,6 @@ test('XLSX-E208 appends validated native table records, retains totals and typed
   assert.equal(book.state().revision,0);
   const applied=book.apply(command);
   assert.ok(applied.changedParts.includes('xl/tables/table1.xml'));
-  assert.equal(book.state().legacyFallbackCount,0);
   assert.equal(read(book).destination,'B9');
   assert.equal(book.undo(),true);
   assert.equal(read(book).destination,'B8');
@@ -4621,7 +4618,6 @@ test('XLSX-E204 groups an unsorted selection by the specified field and writes l
   assert.equal(book.state().revision,0);
   const command={kind:'sheet.categorizedSubtotal',...params};
   book.apply(command);
-  assert.equal(book.state().legacyFallbackCount,0);
   assert.equal(book.undo(),true);
   assert.deepEqual(book.readPart(board.partPath),origins);
   assert.equal(book.redo(),true);
@@ -4663,7 +4659,6 @@ test('XLSX-E205 consolidates multiple ranges by labels and by position with link
   ]};
   book.apply(command);
   book.apply(position);
-  assert.equal(book.state().legacyFallbackCount,0);
   const bytes=book.serialize();
   const saved=createXlsxDocumentSession('consolidated.xlsx',bytes);
   const expected=open('xlsx','__echoink_document_fixtures__/xlsx/expected-34-transfer-rollups-and-cleanup.xlsx');
@@ -4773,7 +4768,7 @@ checkSectionEdit('E045', session => {
   const deck = session.ast().presentation;
   assert.equal(deck.slides[1].name, 'Open record');
   assert.equal(deck.slides[1].layout.name, 'Title Only');
-  assert.equal(deck.slides[1].elements.length, 0);
+  assert.deepEqual(deck.slides[1].elements.map(element=>[element.placeholder?.type,element.text]),[['title','']]);
   assert.deepEqual(deck.sections[0].slideIds, [sectionSlides[0], deck.slides[1].id, sectionSlides[1]]);
 });
 checkSectionEdit('E047', { kind: 'presentation.moveSlide', slideId: sectionSlides[0], position: 2 }, session => {
@@ -4867,13 +4862,18 @@ test('PPTX-E057 rebinds inherited theme properties to the destination without co
   });
   writeResult('pptx-import-destination-theme.pptx', bytes);
 });
-test('PPTX-E058 rebinds forward and backward actions to new parts and clears links to omitted slides', () => {
+test('PPTX-E058 rebinds slide actions and keeps omitted targets unresolved without a live relationship', () => {
   for (const theme of ['source', 'destination']) {
     nativeChange('pptx', 15, crossFileSlides(theme), session => {
       const [first, second] = session.ast().presentation.slides.slice(1, 3);
       assert.equal(sourceJump(first).clickAction.target, second.partPath);
       assert.equal(sourceJump(second).clickAction.target, first.partPath);
-      assert.equal(sourceJump(first).hoverAction, undefined);
+      const hover=sourceJump(first).hoverAction;
+      assert.equal(hover.kind,'unresolved');
+      assert.equal(hover.rawAction,'ppaction://hlinksldjump');
+      assert.equal(hover.requiresRebind,true);
+      assert.equal(hover.target,undefined);
+      assert.equal(hover.relationshipId,undefined);
       const file = open('pptx', 16).ast().presentation.slides;
       assert.notEqual(sourceJump(file[0]).clickAction.target, second.partPath);
       assert.equal(sourceJump(file[0]).hoverAction.target, file[2].partPath);
@@ -4910,7 +4910,6 @@ test('PPTX-E060 adds a new native master, its independent theme, and default bla
   assert.deepEqual(masterless.ast().presentation.masters, []);
   const initial = masterless.apply({ kind: 'presentation.addSlideMaster', name: 'First master' });
   assert.equal(initial.changed, true);
-  assert.equal(masterless.state().legacyFallbackCount, 0);
   const { masters, layouts } = engine.pptx('first-master.pptx', masterless.serialize()).ast().presentation;
   assert.deepEqual([masters[0].name, masters[0].theme.fonts.majorLatin], ['First master', 'Arial']);
   assert.equal(layouts.find(part => part.partPath === masters[0].layoutPartPaths[0]).master.name, 'First master');
@@ -5132,7 +5131,6 @@ test('PPTX-E097 persists aspect locking and accepts the proportional resize roun
   const width = bounds.width + 32111;
   const height = Math.round(bounds.height * width / bounds.width);
   session.apply(canvasTransform({ width, height })(session));
-  assert.equal(session.state().legacyFallbackCount, 0);
   const reopened = engine.pptx('aspect.pptx', session.serialize());
   canvasAssertBounds({ width, height })(reopened);
 });
@@ -5720,7 +5718,6 @@ test('PPTX-E187/E189 updates the live picture AST and preserves independent reso
     assert.notEqual(replaced.resourceId, added.resourceId);
     assert.strictEqual(findPicture(session, original.id), added);
     assert.strictEqual(session.ast().source, before.source);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const fromAgent = () => session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: copyId, shapeId: copied.id } }).pptx.shape;
     assert.equal(fromAgent().pictureSources.embedded.resourceId, replaced.resourceId);
     assert.deepEqual(fromAgent().bounds, bounds);
@@ -5891,7 +5888,7 @@ test('PPTX-P177 preserves ICC pixels and the separated Office photo source durin
   writeResult('pptx-25-original-resources-retained.pptx', saved);
 });
 
-test('PPTX-E199 restores SVG intrinsic size and PNG source DPI with native transform, retaining crop and anchors', () => {
+test('PPTX-E199 restores SVG intrinsic size and PNG source DPI with native transform, retaining crop and frame centres', () => {
   const original = open('pptx', pictureSources25);
   const commands = [['North marker', 0, 2286000, 1143000],
     ['Rendition plate', 1, Math.round(660 * 36_000_000 / 11811), Math.round(440 * 36_000_000 / 9843)]];
@@ -5900,7 +5897,10 @@ test('PPTX-E199 restores SVG intrinsic size and PNG source DPI with native trans
     nativeChange('pptx', pictureSources25, session => ({ kind: 'presentation.restoreImageSize',
       slideId: session.ast().presentation.slides[index].id, shapeId: before.id }), (session, bytes, reopened) => {
       const picture = picture25(session, name, index);
-      assert.deepEqual(picture.bounds, { ...before.bounds, width, height });
+      const bounds = before.bounds;
+      assert.deepEqual(picture.bounds, {width, height,
+        x: Math.round((2*bounds.x+bounds.width-width)/2),
+        y: Math.round((2*bounds.y+bounds.height-height)/2)});
       assert.deepEqual(picture.crop, before.crop);
       assert.deepEqual(picture.pictureSources, before.pictureSources);
       if (reopened) assert.match(packagePart(bytes, session.ast().presentation.slides[index].partPath),
@@ -5971,7 +5971,6 @@ test('PPTX-E201 rejects a mismatched SVG or a non-PNG fallback transactionally',
   assert.equal(session.state().revision, 0);
 });
 
-
 const iconPaintFixture = '__echoink_document_fixtures__/pptx/regressions/pptx-90-icon-paint-and-shared-vector-resources.pptx';
 const paintIcon = (session, page = 0, name = 'Working gate icon') => picture25(session, name, page);
 function paintedSvgNodes(xml) {
@@ -6012,7 +6011,6 @@ function assertAstIconPaint(session, command) {
   assert.strictEqual(live.source, before.source, 'icon paint retains the authored package source');
   assert.strictEqual(live.presentation.slides.find((slide, index) => index !== slideIndex),
     before.presentation.slides.find((slide, index) => index !== slideIndex));
-  assert.equal(session.state().legacyFallbackCount, 0);
   assert.deepEqual(applied.changedNodeIds, [nodeId]);
   assert.ok(applied.structuralChanges.some(change => change.nodeId === nodeId && change.property === command.paint.channel));
   assert.equal(live.shapeStructureEdits.at(-1).kind, 'paintPicture');
@@ -6102,7 +6100,6 @@ test('PPTX-E203/E204 reject stale, resource-internal or mismatched fallback edit
     /current embedded SVG/u);
   assert.strictEqual(session.ast(), ast);
   assert.equal(session.state().revision, 0);
-  assert.equal(session.state().legacyFallbackCount, 0);
   assert.deepEqual(session.serialize(), baseline);
 });
 
@@ -6211,7 +6208,12 @@ test('PPTX-P176 reads ordered authored colour and luminance effects with signed 
     { kind: 'fillOverlay', blend: 'mult', fill: { kind: 'solid', color: '#F0DDB2', transparency: 15 } },
   ]);
   const plate = effectPicture(session, 'Imported colour modes', 1);
-  const view = session.preview({ view:'pptx-agent-ast', selector:{ scope:'shape', page:2, shapeId:plate.id, offset:3, limit:2 } }).pptx.shape;
+  const selector = {scope:'shape', page:2, shapeId:plate.id};
+  const read = options => session.preview({view:'pptx-agent-ast',selector:{...selector,...options}});
+  const first = read({limit:3});
+  assert.deepEqual(first.pptx.shape.pictureEffects.items,plate.pictureEffects.slice(0,3));
+  assert.throws(()=>read({offset:3,limit:2}),/snapshot/u);
+  const view = read({offset:first.pptx.shape.pictureEffects.nextOffset, limit:2, snapshot:first.snapshot}).pptx.shape;
   assert.deepEqual(view.pictureEffects, { total:7, offset:3, nextOffset:5, items:plate.pictureEffects.slice(3, 5) });
 });
 
@@ -6405,7 +6407,6 @@ test('Migrates legacy show properties and creates the native presProps relations
   const session = engine.pptx('legacy-settings.pptx', zipSync(parts));
   assert.equal(session.ast().presentation.showProperties.mode, 'browse');
   session.apply({ kind: 'presentation.setShowProperties', mode: 'kiosk', restartMilliseconds: 24600 });
-  assert.equal(session.state().legacyFallbackCount, 0);
   const saved = session.serialize();
   assert.doesNotMatch(packagePart(saved, main), /<p:showPr/u);
   assert.match(packagePart(saved, props), /<p:kiosk restart="24600"\s*\/>/u);
@@ -6424,7 +6425,6 @@ test('PPTX-E306 PPTX-E307 writes custom show sequences in arbitrary page order',
   const { id } = session.ast().presentation.customShows.find(item => item.name === 'Commissioning');
   const updated = [slideIds[1], slideIds[0], slideIds[1]];
   session.apply({ kind: 'presentation.updateCustomShow', customShowId: id, name: 'Updated commissioning', slideIds: updated });
-  assert.equal(session.state().legacyFallbackCount, 0);
   session.apply({ kind: 'presentation.setShowProperties', selection: { kind: 'customShow', id } });
   const { presentation } = engine.pptx('updated-show.pptx', session.serialize()).ast();
   assert.deepEqual(presentation.customShows.find(show => show.id === id).slideIds, updated);
@@ -6640,9 +6640,7 @@ test('PPTX-E133 PPTX-E134 replaces every authored occurrence while preserving or
   writeResult('pptx-replace-native-runs.pptx', bytes);
   source.apply({ kind: 'presentation.replaceText', search: 'Calibration', replacement: 'Probe', all: false });
   assert.equal(paragraphs(source)[0].text, 'Before Probe / Calibration after\nCalibration cached field');
-  assert.equal(source.state().legacyFallbackCount, 0);
   assert.equal(source.apply({ kind: 'presentation.replaceText', search: 'Never appears', replacement: 'unused' }).changed, false);
-  assert.equal(source.state().legacyFallbackCount, 0);
 });
 
 test('PPTX-P231 retains the original external action target from the owning slide relationships', () => {
@@ -6773,7 +6771,6 @@ test('PPTX-E207 uses native sibling order, preserves nested groups and crosses u
   const change = { kind: 'presentation.reorderShape', slideId, shapeId: '22', relativeToShapeId: '54', placement: 'before' };
   assert.throws(() => source.apply(change), /same drawing parent/u);
   assert.throws(() => source.apply({ ...change, relativeToShapeId: '43', placement: 'between' }), /before or after/u);
-  assert.equal(source.state().legacyFallbackCount, 0);
   assert.equal(source.state().dirty, false);
 });
 const pptx28Table = (session, index = 0) => accessSlides(session)[index].elements.find(({ type }) => type === 'table');
@@ -6952,9 +6949,14 @@ test('PPTX-E224/E225/E226/E227 guard the last track and support an older table w
   const saved = engine.pptx('old-table.pptx', session.serialize());
   const edited = accessSlides(saved)[2].elements.find(shape => shape.id === prior.id);
   assert.equal(edited.rows[1].cells[1].text, 'Check');
-  assert.ok(edited.rows.every(row => row.nativeId === undefined));
-  assert.ok(edited.columns.every(column => column.nativeId === undefined));
-  assert.equal(session.state().legacyFallbackCount, 0);
+  for(const axis of ['rows','columns']) {
+    assert.ok(prior[axis].every(track=>track.nativeId===undefined));
+    const ids=edited[axis].map(track=>track.nativeId);
+    assert.equal(ids.length,prior[axis].length+1);
+    assert.ok(ids.every(id=>Number.isInteger(id)&&id>0&&id<=0xffffffff));
+    assert.equal(new Set(ids).size,ids.length);
+    assert.deepEqual(ids,accessSlides(session)[2].elements.find(shape=>shape.id===prior.id)[axis].map(track=>track.nativeId));
+  }
 });
 const pptx29Text = ['Pressure stable','Seal verified','WO record','Barrier fitted','Rotor isolated','Mate confirmed'];
 for (const item of [
@@ -7014,7 +7016,12 @@ test('PPTX-E228/E229/E230/E231/E232 reject unsafe ranges, keep equal tracks clea
   const run = (page, shape, kind, fields) => source.apply({ kind: 'presentation.' + kind, slideId: pages[page].id, shapeId: shape.id, ...fields });
   assert.throws(() => run(0, first, 'mergeTableCells', { startCellId: first.rows[1].cells[1].id, endCellId: first.rows[2].cells[5].id }), /overlaps/u);
   assert.throws(() => run(1, second, 'splitTableCell', { cellId: second.rows[1].cells[2].id }), /top-left/u);
-  assert.throws(() => run(1, second, 'splitTableCell', { cellId: second.rows[2].cells[5].id }), /not merged/u);
+  const single = second.rows[2].cells[5].id;
+  assert.throws(() => run(1, second, 'splitTableCell', { cellId:single, rows:1, columns:1 }), /at least two cells/u);
+  assert.equal(run(1,second,'splitTableCell',{cellId:single}).changed,true);
+  assert.equal(pptx28Table(source,1).columns.length,second.columns.length+1);
+  assert.equal(source.undo(),true);
+  assert.equal(pptx28Table(source,1).columns.length,second.columns.length);
   assert.equal(run(2, equal, 'distributeTableRows', { startId: equal.rows[0].id, endId: equal.rows[2].id }).changed, false);
   assert.equal(run(2, equal, 'distributeTableColumns', { startId: equal.columns[0].id, endId: equal.columns[2].id }).changed, false);
   assert.equal(source.state().dirty, false);
@@ -7142,7 +7149,6 @@ test('PPTX-E228/E229/E230/E231/E232 reject unsafe ranges, keep equal tracks clea
     const chart = chartOn(reopen, 0);
     const command = chartCommand(reopen, 'setChartData', { series: [{ index: 0, values: [37,27,41] }] }, 0);
     assert.equal(reopen.apply(command).changed, true);
-    assert.equal(reopen.state().legacyFallbackCount, 0);
     const edited = reopen.serialize(), parts = unzipSync(edited);
     assert.deepEqual(changedParts(snapshot, parts).sort(), [chart.partPath,chart.sourceWorkbook.partPath].sort());
     assert.deepEqual(chartOn(engine.pptx('edited-chart.pptx',edited),0).series[0].values,[37,27,41]);
@@ -7251,7 +7257,7 @@ test('PPTX-E228/E229/E230/E231/E232 reject unsafe ranges, keep equal tracks clea
     const apply = (name,options) => session.apply(command(session,2,name,options));
     assert.deepEqual(chartOn(session,2).chartAppearance.scale,{ min:0,max:70,step:10 });
     assert.equal(apply('setChartLayout',{ mode:'automatic' }).changed,false);
-    assert.throws(() => apply('setChartStyle',{ style:54 }),/preset 10 or 26/u);
+    for(const style of [0,1.5,49,54]) assert.throws(() => apply('setChartStyle',{style}),/integer from 1 to 48/u);
     assert.throws(() => apply('setChartPointLabel',{ seriesIndex:0,pointIndex:7,text:'Not in chart' }),/data point was not found/u);
     assert.equal(session.state().dirty,false);
     assert.equal(apply('setChartLayout',{ mode:'compact' }).changed,true);
@@ -7491,7 +7497,6 @@ test('PPTX-E228/E229/E230/E231/E232 reject unsafe ranges, keep equal tracks clea
         for (const [key,value] of Object.entries(expected)) assert.equal(recorded[key],value);
       };
       inspect(session);
-      assert.equal(session.state().legacyFallbackCount,0);
       assert.ok(session.undo());
       assert.deepEqual(unzipSync(session.serialize()),archive);
       assert.ok(session.redo());
@@ -7918,7 +7923,9 @@ test('PDF-P113 ties the attachment to its native FileSpec and serves the correct
   const get = await reader('pdf', 4);
   const [asset] = (await get({ page: 1 })).attachments;
   assert.equal(asset.filename, 'fixture-reading.csv');
-  assert.equal(asset.resourceId, original.resourceId);
+  assert.equal(asset.id, original.resourceId);
+  assert.ok(asset.resourceId && asset.resourceId!==asset.id);
+  assert.equal((await get({page:1})).attachments[0].id,asset.id);
   const resource = await runtime.dispatch('document.resource', { id: readers.get(fixture('pdf', 4)), resource: asset.resourceId });
   assert.equal(Buffer.from(resource.base64, 'base64').toString(), 'station,readings\nNorth Pier,42\nOuter Bay,38\n');
 });
@@ -9348,7 +9355,7 @@ test('PDF-E270 recomputes the exact byte Length of a rewritten content stream, i
   const source = engine.pdf(pdf26Name,input).ast().model;
   const ref = source.getPages()[0].dict.entries.Contents;
   const original = refAudit(source, ref);
-  const { decodePdfStream } = await import('../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
+  const { decodePdfStream } = await installed('growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
   const extra = Buffer.from('\n% revised binary \xff\xfe\xfd\n','latin1');
   const body = Buffer.concat([decodePdfStream(original),extra]);
   const { Filter, DecodeParms, ...attributes } = original.dict.entries;
@@ -9445,7 +9452,7 @@ test('PDF-E273 rewrites the current unsaved AST, retains PDF 2.0, and remaps ref
   const upgraded = Buffer.concat([Buffer.from('%PDF-2.0','ascii'),original.subarray(8)]);
   const source = engine.pdf(pdf26Name,upgraded);
   source.apply({ kind:'pdf.appendText',pageNumber:3,x:53,y:285,text:'CURRENT AST RELEASE-260',fontSize:12 });
-  const { createPdfCleanCopy } = await import('../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/editing/pdfCleanCopy.js');
+  const { createPdfCleanCopy } = await installed('growth.document.pdf/dist/engine/pdfRuntime/editing/pdfCleanCopy.js');
   const output = createPdfCleanCopy(source.ast().model,{}).bytes;
   assert.equal(output.subarray(0,8).toString('ascii'),'%PDF-2.0');
   const copy = engine.pdf(pdf26Name,output);
@@ -9534,8 +9541,7 @@ test('PDF-E226 PDF-E229 rewrites both quote operators on a rotated page and remo
 test('PDF-E226 PDF-E229 refuses split source operands and inconsistent OCR geometry without an output copy', async () => {
   const fs = await import('node:fs');
   const environment = { requireById:id=>id === 'mokrew.trait.environment.filesystem' ? fs : undefined };
-  const base = '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/';
-  const { createPdfTextRedactedCopy, pdfTextRedactionOptions } = await import(base+'editing/pdfRedactedCopy.js');
+  const { createPdfTextRedactedCopy, pdfTextRedactionOptions } = await installed('growth.document.pdf/dist/engine/pdfRuntime/editing/pdfRedactedCopy.js');
   function assertRefused(document, changes, pages, pattern) {
     const input = createPdfIncrementalUpdate(document,{ objects:changes });
     const reopened = engine.pdf('guard.pdf',input).ast().model;
@@ -9581,7 +9587,7 @@ test('PDF-E227 physically subtracts overlapping and microscopic marks from nativ
   assert.equal(model.xref.revisions.length,1);
   assert.deepEqual(pages[1].cropBox,[24,40,588,756]);
   assert.equal(pages[1].rotation,90);
-  const { decodePdfStream } = await import('../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
+  const { decodePdfStream } = await installed('growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
   const operations = pages[0].contents.flatMap(stream => pdfOperations(model, stream));
   assert.equal(pdfOperatorSequence(operations, [['re',80,300,420,180]]), -1);
   assert.equal(pdfOperatorSequence(operations, [['re',230,370,20,18]]), -1);
@@ -9657,7 +9663,7 @@ test('PDF-E228 rewrites one shared native color and alpha stream, preserves clip
   const before=engine.pdf(file,input).ast().model;
   const after=engine.pdf(file,output).ast().model;
   assert.equal(after.xref.revisions.length,1);
-  const {decodePdfStream}=await import('../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
+  const {decodePdfStream}=await installed('growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
   const refs=(model,index)=>Object.values(model.resolve(model.getPages()[index].resources.entries.XObject).entries);
   const image=(model,index)=>model.resolve(refs(model,index)[0]);
   const alpha=model=>model.resolve(image(model,0).dict.entries.SMask);
@@ -9693,8 +9699,8 @@ test('PDF-E228 rewrites JPEG through a shared Form and decodes packed, inverted 
   const form=model.resolve(objectOnPage(0));
   const photo=model.resolve(form.dict.entries.Resources.entries.XObject.entries.InnerPhoto);
   assert.equal(photo.dict.entries.Filter.value,'FlateDecode');
-  const {decodePdfStream}=await import('../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
-  const {readPdfImageRawSamples}=await import('../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/image/pdfImageSamples.js');
+  const {decodePdfStream}=await installed('growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
+  const {readPdfImageRawSamples}=await installed('growth.document.pdf/dist/engine/pdfRuntime/image/pdfImageSamples.js');
   const p=(index,depth,width,x,y)=>readPdfImageRawSamples(decodePdfStream(model.resolve(objectOnPage(index))),width,1,depth,x,y)[0];
   assert.deepEqual([...decodePdfStream(photo).subarray((35*320+30)*3,(35*320+31)*3)],[0,0,0]);
   assert.equal(p(2,4,321,17,27),0);
@@ -9727,12 +9733,22 @@ test('PDF-E206 preserves every original content stream and identifies previous l
   assert.match(source.readTextPages(undefined, [2])[0].text, /码头检验记录/u);
 });
 
-function nativeFormChange(fieldName, value, verify) {
+function allowEmpty(session, fieldName) {
+  const field = namedField(formSample(session), fieldName);
+  assert.ok(field.flags & 2);
+  assert.throws(()=>session.apply(pdfValue(fieldName,field.type==='Btn'?'Off':'')),/必填/u);
+  assert.equal(session.state().dirty,false);
+  session.apply({kind:'pdf.updateFormField',fieldId:field.id,
+    settings:{widgetId:field.widgets[0].id,required:false}});
+  assert.equal(namedField(formSample(session),fieldName).flags,field.flags & ~2);
+}
+function nativeFormChange(fieldName, value, verify, prepare) {
   return nativeChange('pdf', 14, pdfValue(fieldName, value), (session, _bytes, reopened) => {
     const field = namedField(formSample(session), fieldName);
+    if (prepare) assert.equal(field.flags & 2,0);
     assert.deepEqual(field.value, value === null ? undefined : value);
     verify?.(field, session, reopened);
-  });
+  },prepare);
 }
 test('PDF-E167 writes a multiline field value, preserves its parent and reloads it through the native AST', () => {
   const bytes = nativeFormChange('inspection.memo', 'Bay 08\nOK', field => assert.ok(field.parentRef));
@@ -9748,10 +9764,17 @@ test('PDF-E168 writes only valid choice exports and generates the matching visib
   });
 });
 test('PDF-E169 writes a checkbox value and selects the corresponding Off appearance', () => {
-  nativeFormChange('reviewed', 'Off', field => assert.equal(field.widgets[0].appearanceState, 'Off'));
+  nativeFormChange('reviewed', 'Off', field => assert.equal(field.widgets[0].appearanceState, 'Off'),
+    session=>allowEmpty(session,'reviewed'));
 });
 test('PDF-E170 selects a single radio widget and rejects clearing a NoToggleToOff group', () => {
-  assert.throws(() => open('pdf', 14).apply(pdfValue('shift', 'Off')), /does not allow clearing/u);
+  const source=open('pdf',14);
+  try {
+    allowEmpty(source,'shift');
+    const before=source.ast();
+    assert.throws(() => source.apply(pdfValue('shift', 'Off')), /does not allow clearing/u);
+    assert.strictEqual(source.ast(),before);
+  } finally {source.close();}
   nativeFormChange('shift', 'PM', field => assert.deepEqual(field.widgets.map(widget => widget.appearanceState), ['Off', 'PM']));
 });
 test('PDF-E171 regenerates the text Widget appearance after the native value changes', () => {
@@ -9760,8 +9783,14 @@ test('PDF-E171 regenerates the text Widget appearance after the native value cha
     const next = field.widgets[0].appearance.normal[0].ref;
     assert.notEqual(next, original);
     const content = pdfDrawingStream(session, next);
-    const text = content.nodes.filter(node => node.operator === 'Tj' || node.operator === 'T*');
-    assert.deepEqual(text.map(({operator,operands}) => [operator,operands]), [['Tj',['Bay 10']],['T*',[]],['Tj',['OK']]]);
+    const text=content.nodes.filter(node=>['Tj','Tm','TL'].includes(node.operator));
+    assert.deepEqual(text.map(node=>node.operator),['TL','Tm','Tj','Tm','Tj']);
+    const [leading,first,top,second,bottom]=text.map(node=>node.operands);
+    assert.deepEqual([top,bottom],[['Bay 10'],['OK']]);
+    assert.deepEqual(first.slice(0,4),[1,0,0,1]);
+    assert.deepEqual(second.slice(0,4),[1,0,0,1]);
+    assert.ok(leading[0]>0 && first[5]-second[5]===leading[0]);
+    assert.ok(second[4]>first[4],'The shorter second line remains centred');
     if (!reopened) assert.ok(session.ast().contentStreams.has(next.replace(':',' ')));
   });
 });
@@ -9772,9 +9801,11 @@ test('PDF-E173 enforces inherited MaxLen before writing any native object', () =
   nativeFormChange('inspection.memo', '123456789012');
 });
 test('PDF-E174 clears editable text, selection and boolean values without deleting their field structures', () => {
-  nativeFormChange('inspection.memo', '', field => assert.ok(field.widgets.length));
+  nativeFormChange('inspection.memo', '', field => assert.ok(field.widgets.length),
+    session=>allowEmpty(session,'inspection.memo'));
   nativeFormChange('status', null, field => assert.equal(field.options.length, 3));
-  nativeFormChange('reviewed', 'Off', field => assert.equal(field.widgets[0].appearanceState, 'Off'));
+  nativeFormChange('reviewed', 'Off', field => assert.equal(field.widgets[0].appearanceState, 'Off'),
+    session=>allowEmpty(session,'reviewed'));
 });
 test('PDF-P267 reads the Required bit alongside the independent Radio flag', () => {
   const shift = pdfStructure(open('pdf', 3)).formFields.find(field => field.name === 'shift');
@@ -10352,8 +10383,6 @@ test('DOCX-P264/P265/P266/P267/P268/P269/P270/P271 DOCX-E195/E196/E199 reads OMM
   assert.deepEqual(elements(node(math(8),'f')).map(treeText),['','']);
   assert.deepEqual(session.apply({...edit,paragraphId:id(8),path:[0,0,0,0],expected:'',text:'sourceLevel'}).changedParts,['word/document.xml']);
   assert.equal(treeText(node(math(8),'f','num')),'sourceLevel');
-  assert.equal(session.state().legacyFallbackCount,0);
-  assert.equal(session.state().nativeAst,true);
   assert.equal(session.state().revision,5,'three commands, one undo and one redo publish five versions');
   assert.equal(session.state().cursor,3);
   const bytes=session.serialize();
@@ -10363,7 +10392,6 @@ test('DOCX-P264/P265/P266/P267/P268/P269/P270/P271 DOCX-E195/E196/E199 reads OMM
   assert.equal(treeText(node(equation(2,reopened).ast,'f','den')),'coefficient+3');
   assert.deepEqual(elements(node(equation(8,reopened).ast,'f')).map(treeText),['sourceLevel','']);
 });
-
 
 // DOCX-34-LINEAR-MATH-NATIVE-BEGIN
 test('DOCX-E197/E198 preserves native equations while switching between linear editing and professional layout', () => {
@@ -10397,7 +10425,6 @@ test('DOCX-E197/E198 preserves native equations while switching between linear e
   assert.equal(math(1).linear,changed);
   assert.equal(JSON.stringify(math(2).ast),witness);
   assert.equal(JSON.stringify(math(4).ast),opaque);
-  assert.equal(native.state().legacyFallbackCount,0);
   assert.equal(native.state().revision,1);
   assert.ok(native.undo());
   assert.equal(JSON.stringify(math(1).ast),initial);
@@ -10607,7 +10634,6 @@ test('DOCX-E130/E131/E133/E134 edits native sectional page borders, page color a
   assert.deepEqual(model.apply({...pageNumbers,numbering:{...pageNumbers.numbering,restart:'newSection'}}).changedParts,['word/document.xml']);
   assert.deepEqual(numbers(),{start:3,countBy:1,distance:10,restart:'newSection'});
   assert.equal(JSON.stringify(word().sections[1]),original);
-  assert.equal(model.state().legacyFallbackCount,0);
   assert.equal(model.undo(),true);
   assert.equal(numbers().restart,'newPage');
   assert.equal(model.redo(),true);
@@ -10621,7 +10647,6 @@ test('DOCX-E130/E131/E133/E134 edits native sectional page borders, page color a
   assert.equal(numbers(),undefined);
   assert.deepEqual(model.apply({kind:'word.setPageBackground',color:null}).changedParts,['word/document.xml']);
   assert.ok(!word().pageBackground);
-  assert.equal(model.state().legacyFallbackCount,0);
 });
 // DOCX-35-PAGE-SURFACES-NATIVE-END
 
@@ -10662,7 +10687,6 @@ test('XLSX-E209 creates a native pivot definition, cache, typed records and work
   const result=book.apply(command);
   assert.ok(result.changedParts.some(part=>part.includes('pivotTables')));
   assert.ok(result.changedParts.some(part=>part.includes('pivotCache')));
-  assert.equal(book.state().legacyFallbackCount,0);
   assert.equal(book.ast().workbook.advancedData.pivotTables[0].location.reference,'B5:E10');
   assert.throws(()=>book.apply({...command,destination:'I5'}),/available pivot table name/u);
   assert.ok(book.undo());

@@ -1,13 +1,13 @@
 // @ts-nocheck
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName,
-  parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { drawingGeometry, wordDrawingFrame } from './wordDrawingFrame.js';
 import { wordNodes } from '../../ast/wordNodes.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { wordArtPreset, wordArtPresets, wordArtTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
-import { escapeXml, randomWordId, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
+import { randomWordId, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange, patchRunProperties } from './runFormatting.js';

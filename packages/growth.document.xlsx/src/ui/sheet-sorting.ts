@@ -1,6 +1,6 @@
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type DialogSort = {

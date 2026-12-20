@@ -1,5 +1,5 @@
-import { numeric, object, records, solidColor } from './chart-values.js';
-import type { Fields } from './chart-values.js';
+import { numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { ChartSeries } from './office-chart-special.js';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
 import type { ChartBox, ChartScene } from './slide-chart-scene.js';

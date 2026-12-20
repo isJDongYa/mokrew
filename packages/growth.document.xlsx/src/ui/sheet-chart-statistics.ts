@@ -1,4 +1,4 @@
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type Point={x:number;y:number};
 type Samples={values:number[];missing:Set<number>};

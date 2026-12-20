@@ -1,5 +1,5 @@
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLButtonElement[] {

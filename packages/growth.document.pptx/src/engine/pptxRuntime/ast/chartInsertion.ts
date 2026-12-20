@@ -1,4 +1,4 @@
-import { pptxSeriesColors } from '@mokrew/document/drawing/pptx-chart-types';
+import { pptxSeriesColors } from '@mokrew/pptx-shared/pptx-chart-types';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { newChartWorkbookAst, officeChartSeriesReferences } from '@mokrew/document/drawing/chart-creation';

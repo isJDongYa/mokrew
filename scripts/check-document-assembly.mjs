@@ -1,26 +1,16 @@
-// Use <samples> unified to test the installed build directly, including the
-// four active engines and their shared document helpers. For separate builds,
-// pass the sample directory, docx/xlsx/pptx/pdf/together/without-<format>,
-// then the DOCX, XLSX, PPTX and PDF worktree roots (in that order).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { packageEvidence } from '../dist/tree/node_modules/@mokrew/growth/dist/manifest.js';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { installed, buildId, treeLock } from './document-check.mjs';
 
 const fixtures = {docx:'D417.docx',xlsx:'X417.xlsx',pptx:'P417.pptx',pdf:'R417.pdf'};
 const formats = Object.keys(fixtures);
-const [samples,mode,...roots] = process.argv.slice(2);
-const unified = mode === 'unified';
-const trees = unified ? {} : Object.fromEntries(formats.map((format,i)=>[format,realpathSync(roots[i])]));
-const absent = mode.startsWith('without-') ? mode.slice(8) : undefined;
-const isolated = formats.includes(mode);
-assert.ok(unified || isolated || mode==='together' || formats.includes(absent));
-const base = isolated ? trees[mode] : realpathSync('.');
-const root = join(base,'tmp','arch07');
+const samples = resolve(process.argv[2]);
+const root = resolve(process.env.MOKREW_CHECKLIST_SAVED ?? 'dist/test-results');
 mkdirSync(root,{recursive:true});
-const result = mkdtempSync(join(root,mode+'-'));
+const result = mkdtempSync(join(root,'document-assembly-'));
 const project = join(result,'workspace');
 mkdirSync(project);
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = project;
@@ -28,85 +18,17 @@ const sha = data=>createHash('sha256').update(data).digest('hex');
 const digest = file=>sha(readFileSync(file));
 const json = file=>JSON.parse(readFileSync(file,'utf8'));
 const write = (name,data)=>writeFileSync(join(result,name+'.json'),JSON.stringify(data,null,2)+'\n');
-const directory = path=>join(path,'dist/tree');
-const release = path=>{
-  const lock = join(path,'tree-lock.json');
-  assert.equal(digest(lock),readFileSync(join(path,'tree-lock.sha256'),'utf8').trim());
-  return json(lock);
-};
-const build = path=>digest(join(directory(path),'tree-lock.json'));
-const report = {mode,result,host:build(base),sources:{},steps:[]};
+// Use the installed selection and lock intact, including for absence checks.
+const { selection } = json(treeLock);
+assert.equal(digest(treeLock),buildId());
+const selected = formats.filter(format=>selection.formats.includes(format));
+const missing = formats.filter(format=>!selected.includes(format));
+const report = {selection,result,assembly:buildId(),steps:[]};
 const record = (event,data)=>{report.steps.push({event,...data}); write('report',report)};
 console.log(result);
 
-// Construct a test-only release. Preserve each format's compiled document
-// helpers privately and verify their hashes together with the provider.
-// No edits to any installed release, package, entry point or production lock.
-function assemble() {
-  if (isolated || unified) {
-    release(directory(base));
-    return directory(base);
-  }
-  const dest = join(result,'assembly');
-  const copy = (from,to)=>cpSync(from,to,{recursive:true,mode:constants.COPYFILE_FICLONE});
-  copy(directory(base),dest);
-  const manifest = release(dest);
-  const modules = 'node_modules/';
-  for (const format of formats) {
-    const name = '@mokrew/growth.document.'+format;
-    const target = join(dest,modules,name);
-    const prefix = modules+name+'/';
-    manifest.components = manifest.components.filter(part=>part.package!==name);
-    for (const file of Object.keys(manifest.materials)) if (file.startsWith(prefix)) delete manifest.materials[file];
-    delete manifest.packages[name];
-    rmSync(target,{recursive:true});
-    if (absent===format) continue;
-    const path = directory(trees[format]);
-    const source = release(path);
-    report.sources[format] = build(trees[format]);
-    const item = source.components.find(part=>part.package===name);
-    manifest.components.push(item);
-    const files = [];
-    for (const dependency of [name,'@mokrew/document','@mokrew/contracts']) {
-      const nested = dependency===name ? '' : modules+dependency+'/';
-      const sourcePrefix = modules+dependency+'/';
-      copy(join(path,sourcePrefix),join(target,nested));
-      for (const file of source.packages[dependency].files) {
-        const hash = source.materials[sourcePrefix+file];
-        assert.equal(digest(join(target,nested,file)),hash);
-        files.push([nested+file,hash]);
-        manifest.materials[prefix+nested+file] = hash;
-      }
-    }
-    // Some providers gained dependencies since the common ancestor. Use the
-    // versions installed by their own lockfiles, never install into the host.
-    const hostLock = json(join(base,'package-lock.json')).packages;
-    const engineLock = json(join(trees[format],'package-lock.json')).packages;
-    const dependencies = json(join(target,'package.json')).dependencies;
-    for (const [dependency,version] of Object.entries(dependencies)) {
-      const nested = modules+dependency;
-      if (dependency.startsWith('@mokrew/') || hostLock[nested]?.version===version) continue;
-      const external=join(trees[format],nested);
-      assert.equal(json(join(external,'package.json')).version,engineLock[nested].version);
-      copy(external,join(target,nested));
-      for (const entry of readdirSync(external,{recursive:true,withFileTypes:true})) {
-        if (!entry.isFile()) continue;
-        const file=nested+'/'+join(entry.parentPath,entry.name).slice(external.length+1);
-        const hash=digest(join(target,file));
-        files.push([file,hash]);
-        manifest.materials[prefix+file]=hash;
-      }
-    }
-    manifest.packages[name] = {version:item.declaration.version,files:files.map(([file])=>file),evidence:packageEvidence(files)};
-  }
-  const lock = join(dest,'tree-lock.json');
-  writeFileSync(lock,JSON.stringify(manifest,null,2)+'\n');
-  writeFileSync(join(dest,'tree-lock.sha256'),digest(lock));
-  return dest;
-}
-const assembly = assemble();
-report.assembly = digest(join(assembly,'tree-lock.json'));
-const { RunningTree } = await import(pathToFileURL(join(assembly,'node_modules/@mokrew/tree/dist/startup.js')));
+const { RunningTree } = await installed('tree/dist/startup.js');
+const runtime = mkdtempSync(join(tmpdir(), 'mokrew-assembly-'));
 const files = Object.fromEntries(formats.map(f=>[f,join(project,fixtures[f])]));
 const inputs = {};
 for (const f of formats) {
@@ -117,7 +39,7 @@ for (const f of formats) {
 record('originals',inputs);
 let app,workspace;
 async function boot(name) {
-  app = new RunningTree(join(result,name));
+  app = new RunningTree(join(runtime,name));
   workspace = (await app.dispatch('workspace.add',{path:project})).id;
 }
 async function agent(name,input) {
@@ -174,7 +96,7 @@ async function edit(f,id) {
   const before=await call(id,'status');
   const first=await read(f,id,'agent-query',0);
   assert.deepEqual(keys(await call(id,'status')),keys(before));
-  const request={id,revision:first.revision,requestId:'one',command:first.command(1)};
+  const request={id,revision:first.revision,requestId:'edit-'+f,command:first.command(1)};
   const run=input=>agent('document_edit',input);
   await run(request);
   const after=await call(id,'status');
@@ -275,11 +197,11 @@ async function checkDisplayIsolation(handles) {
     assert.equal(v.sha,tiles[0].sha);
   }
   write('pdf-isolation',{before,tiles,after:await observe()});
-  const slideTarget={...target,product:'desktop-slides'};
+  const slideTarget={...target,product:'desktop-slides',fonts:'Courier New'};
   const marker=roots.pptx.presentation.slides[0].elements.find(item=>item.name==='Native marker');
   const samples=[];
   for (const selected of [standard,slideTarget,{...slideTarget,version:'unmeasured'},
-    {...slideTarget,platform:'linux'},{...slideTarget,purpose:'compatible-copy'},standard]) {
+    {...slideTarget,fonts:'local'},{...slideTarget,platform:'linux'},{...slideTarget,purpose:'compatible-copy'},standard]) {
     const providers={};
     for (const format of formats) {
       const policy=await engine(format).project(handles[format],{view:'document-policy',target:selected});
@@ -298,7 +220,7 @@ async function checkDisplayIsolation(handles) {
   assert.deepEqual(samples[0],samples.at(-1));
   const rule=(s,name)=>s.providers.pptx.find(d=>d.rule===name);
   assert.deepEqual(samples.map(s=>rule(s,'normal-autofit').basis),
-    ['standard','observed','standard','standard','standard','standard']);
+    ['standard','observed','standard','standard','standard','standard','standard']);
   for (const sample of samples) {
     assert.deepEqual(rule(sample,'master-text'),
       {rule:'master-text',behavior:'explicit-run-before-layout-and-master',basis:'document'});
@@ -325,7 +247,6 @@ async function checkDisplayIsolation(handles) {
 }
 try {
   await boot('author');
-  const selected = isolated ? [mode] : formats.filter(f=>f!==absent);
   assert.deepEqual(active(),[]);
   const handles={};
   for (const f of selected) {
@@ -335,43 +256,21 @@ try {
     const bond=app.tree.seed.facts().findLast(b=>b.trait===trait && b.state==='active');
     assert.equal(bond?.provider,'mokrew.document.'+f);
     record('open',{f,id,active:active(),trait,provider:bond.provider,evidence:bond.expression.provider.evidence});
-    if (absent) break;
   }
   assert.deepEqual(active(),Object.keys(handles).map(f=>'mokrew.document.'+f).sort());
-  if ((unified || mode==='together') && process.env.MOKREW_CHECK_DISPLAY_TARGET==='1') await checkDisplayIsolation(handles);
-  if (absent) {
-    const other=selected[0], id=handles[other];
-    const before=keys(await call(id,'status'));
+  if (!missing.length && process.env.MOKREW_CHECK_DISPLAY_TARGET==='1') await checkDisplayIsolation(handles);
+  for (const absent of missing) {
+    const states = () => Promise.all(selected.map(async f=>keys(await call(handles[f],'status'))));
+    const before = await states();
     await assert.rejects(open(absent),error=>{
-      record('absent',{format:absent,other,error:error.message});
+      record('absent',{format:absent,error:error.message});
       return error.message.includes(absent.toUpperCase()) && /不可用/u.test(error.message);
     });
-    assert.deepEqual(keys(await call(id,'status')),before);
+    assert.deepEqual(await states(),before);
     assert.equal(digest(files[absent]),inputs[absent]);
-    await call(id,'mode',{edit:true});
-    const command=other==='docx'?{kind:'word.insertParagraph',text:'Still editable'}:{kind:'sheet.setCell',sheet:'workbook:sheet:1',cell:'A1',value:4172};
-    await call(id,'command',{revision:(await call(id,'status')).revision,command});
-    const saved=await call(id,'save');
-    assert.equal(saved.dirty,false);
-    assert.notEqual(digest(files[other]),inputs[other]);
-    record('unaffected',{other,sha:digest(files[other]),status:keys(saved),active:active()});
-  } else {
-    for (const f of selected) {
-      if (isolated) await edit(f,handles[f]);
-      else {
-        const id=handles[f];
-        await call(id,'mode',{edit:true});
-        const command={docx:{kind:'word.insertParagraph',text:'Combined witness'},xlsx:{kind:'sheet.setCell',sheet:'workbook:sheet:1',cell:'A1',value:4172},
-          pptx:{kind:'presentation.addSlide',name:'Combined witness'},pdf:{kind:'pdf.duplicatePage',pageNumber:1,position:2}}[f];
-        await call(id,'command',{revision:(await call(id,'status')).revision,command});
-        const saved=await call(id,'save');
-        assert.equal(saved.dirty,false);
-        assert.notEqual(digest(files[f]),inputs[f]);
-        assert.equal(saved.historyNode,saved.savedNode);
-        assert.equal(saved.version,digest(files[f]));
-        record('publish',{f,status:keys(saved),sha:digest(files[f])});
-      }
-    }
+  }
+  if (selected.length) {
+    for (const f of selected) await edit(f,handles[f]);
     assert.deepEqual(active(),selected.map(f=>'mokrew.document.'+f).sort());
     await app.close();
     await boot('cold');
@@ -379,22 +278,17 @@ try {
       const opened=await open(f);
       assert.equal(opened.version,digest(files[f]));
       assert.equal(opened.dirty,false);
-      if (isolated) {
-        const next=await read(f,opened.id,'cold',1);
-        const editing=await call(opened.id,'mode',{edit:true});
-        await call(opened.id,'command',{revision:editing.revision,command:next.command(2)});
-        await read(f,opened.id,'cold-edit',2);
-      } else {
-        const readback=await agent('document_read',{id:opened.id,...(f==='xlsx'?{xlsx:{scope:'cell',sheetId:'workbook:sheet:1',cell:'A1'}}:f==='pdf'?{pdf:{scope:'overview'}}:{})});
-        write('cold-'+f,readback);
-        if (f==='pdf') assert.equal(readback.content.pageCount,2);
-        else assert.match(JSON.stringify(readback.content),f==='xlsx'?/4172/u:/Combined witness/u);
-      }
+      const next=await read(f,opened.id,'cold',1);
+      const editing=await call(opened.id,'mode',{edit:true});
+      await call(opened.id,'command',{revision:editing.revision,command:next.command(2)});
+      await read(f,opened.id,'cold-edit',2);
       record('reopen',{f,sha:opened.version,active:active()});
     }
   }
   for (const f of formats) assert.equal(digest(join(samples,fixtures[f])),inputs[f]);
   report.success=true;
   write('report',report);
-  console.log(mode,'passed');
-} finally {await app?.close()}
+  console.log('Installed document engines verified',selected);
+} finally {
+  try { await app?.close() } finally { rmSync(runtime,{recursive:true,force:true}) }
+}

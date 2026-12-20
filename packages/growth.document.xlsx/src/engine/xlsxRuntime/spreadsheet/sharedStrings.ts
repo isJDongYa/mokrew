@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sharedStrings.mjs
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
-import { indexedGrid } from './gridSource.js';
-import { xlsxXmlPartReader, diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
+import { indexedWorksheet } from './gridSource.js';
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -180,7 +180,7 @@ function scanSharedStringReferences(entries, inspection, itemCount, semantic) {
         if (sheet.kind !== 'worksheet')
             continue;
         // The flat grid grammar excludes t="s" by construction.
-        if (!entries[xlsxXmlPartReader]?.(sheet.partPath) && indexedGrid(entries.get(sheet.partPath))) continue;
+        if (indexedWorksheet(entries, sheet.partPath)) continue;
         const rawDocument = readXlsxPartTree(entries, sheet.partPath);
         const document = semantic
             ? processMarkupCompatibility(rawDocument, SUPPORTED_XLSX_NAMESPACES)

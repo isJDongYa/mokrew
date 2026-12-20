@@ -31,7 +31,14 @@ if(dest && !script.includes('ast-boundaries')){
     try {
       line.ast=semantics(ast);
       for(const mode of ['incremental','full']){
-        const compiled=session.compile({mode});
+        let compiled;
+        try { compiled=session.compile({mode}); }
+        catch (error) {
+          // Both writers must reject the same damaged relationship. Report
+          // the exact issue even when only one of them rejects the package.
+          (line.failures??={})[mode]={code:error.code??error.name,issues:error.issues};
+          continue;
+        }
         if(mode==='incremental') {
           line.parts=compiled.report.changed;
           line.reused=compiled.report.reusedBytes;
@@ -41,9 +48,11 @@ if(dest && !script.includes('ast-boundaries')){
         try{line[mode]=semantics(book.ast());}
         finally{book.close();}
       }
-      line.sameFiles=line.incremental===line.full;
-      line.sameAst=line.ast===line.incremental;
-      if(line.sameAst && line.sameFiles) for(const kind of keys)seen.add(kind);
+      if(!line.failures) {
+        line.sameFiles=line.incremental===line.full;
+        line.sameAst=line.ast===line.incremental;
+        if(line.sameAst && line.sameFiles) for(const kind of keys)seen.add(kind);
+      }
     } catch (e){
       line.code=e.code??e.name;
       if(e.code==='XLSX_UNPLANNED_PART')line.unplanned=e.parts;

@@ -2,7 +2,8 @@ import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { WordConformance, WordConversion, WordConversionIssue } from '@mokrew/contracts/word-conformance';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Source = { name: string; path?: string; revision: number };

@@ -32,8 +32,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const drawing = before.drawings.find(item => item.chart);
   source.apply({ kind: 'sheet.setDrawingAnchor', sheetId: before.id, drawingId: drawing.id,
     anchor: { kind: 'oneCell', from: { row: 4, column: 6 }, width: 435, height: 260 } });
-  assert.equal(source.state().nativeAst, true);
-  assert.equal(source.state().legacyFallbackCount, 0);
   const bytes = source.save();
   const reopened = open(path, bytes);
   const outline = view(reopened);

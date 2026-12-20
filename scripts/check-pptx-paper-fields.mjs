@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-paper-fields');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(runtime, 'session.js')).href);
 const { parsePptxDocument } = await import(pathToFileURL(join(runtime, 'parser/document.js')).href);
@@ -26,7 +26,7 @@ test('PPTX-E342/E343 creates, updates and removes slide fields in the current AS
   const original = [...entries].map(([part, bytes]) => [part, Buffer.from(bytes)]);
   const [first, second] = ast.presentation.slides;
   const command = { kind: 'presentation.setSlideFooter', slideId: second.id };
-  const snapshot = { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 };
+  const snapshot = { ast, sourceEntries: entries, revision: 0 };
   const staged = applyPptxTransaction(snapshot, { ...command, showNumber: true, footer });
   assert.equal(staged.result.structuralChanges.filter(change => change.kind === 'insert').length, 2);
   assert.equal(staged.sourceEntries, entries);
@@ -86,7 +86,7 @@ test('PPTX-E075/E076/E341 keeps ordered notes and handout edits in the native AS
     width: Math.round(rect.width * factorX), height: Math.round(rect.height * factorY),
   });
   const originalBodies = initial.slides.map(slide => slide.notes.text);
-  const snapshot = { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 };
+  const snapshot = { ast, sourceEntries: entries, revision: 0 };
   const moveOnly = applyPptxTransaction(snapshot, move);
   assert.strictEqual(moveOnly.sourceEntries, entries);
   assert.strictEqual(moveOnly.ast.source, ast.source);
@@ -148,7 +148,6 @@ test('PPTX-E075/E076/E341 keeps ordered notes and handout edits in the native AS
       assert.strictEqual(current.ast(), before);
       assert.equal(current.redo(), true);
       assert.strictEqual(current.ast(), ready);
-      assert.equal(current.state().legacyFallbackCount, 0);
       const saved = current.save();
       const zip = unzipSync(saved);
       assert.deepEqual(Object.keys(zip).sort(), Object.keys(source).sort());
@@ -196,7 +195,6 @@ test('PPTX-E340–E343 round trip notes, native handout paper and per-slide foot
       showNumber: true, footer }).changed, true);
     assert.equal(native.apply({ kind: 'presentation.setSlideFooter', slideId: second.id,
       showNumber: true, footer }).changed, false);
-    assert.equal(native.state().legacyFallbackCount, 0);
     bytes = native.serialize();
   } finally { native.close(); }
   const saved = unzipSync(bytes);

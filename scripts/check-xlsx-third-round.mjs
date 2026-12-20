@@ -1,3 +1,4 @@
+import { packageFile } from './document-check.mjs';
 // Run at the root of a built checkout. No desktop or external connection is needed.
 import assert from 'node:assert/strict';
 import {writeFileSync,existsSync,mkdirSync} from 'node:fs';
@@ -10,7 +11,7 @@ import {createHash} from 'node:crypto';
 const root=process.cwd();
 const req=createRequire(join(root,'package.json'));
 const {zipSync,unzipSync}=req('fflate');
-const toolsPath=join(root,'dist/tree/node_modules/@mokrew');
+const toolsPath=packageFile('');
 const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
 
 const sid='workbook:sheet:1';
@@ -213,7 +214,7 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
      assert.deepEqual({readPolicy,routes,profiles:[...profiles].sort()},expected.get(kind),kind);
      for(const route of routes)assert.ok(handlers[route]?.has(kind),'missing '+route+' handler '+kind);
      const service=kind==='workbook.copyWorksheetFrom',internal=kind==='workbook.importWorksheet';
-     assert.deepEqual(entry.versions,[0,1],kind);
+     assert.deepEqual(entry.versions,[1],kind);
      assert.deepEqual([entry.agent,entry.human,entry.headless],[!internal,!internal,!service],kind);
      assert.equal(entry.permission,internal?'internal':service?'read-source/write-target':'write',kind);
      assert.equal(entry.inverse,'transaction-snapshot',kind);
@@ -236,15 +237,15 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
      return Array.from({length:size},(_,i)=>field==='keys'?{column:i+1}:
        field==='commands'?set('A'+(i+1),i):field==='values'?[i]:i);
    }
-   if(field==='content'||['anchor','formula','item','criteria','text'].includes(field)&&
+   if(field==='content'||['anchor','formula','item','criteria','text','visual','sharingVerifier','workbookVerifier','revisionsVerifier'].includes(field)&&
       !['null','object','string'].includes(tag))return {kind:tag};
+   if(field==='source' && tag==='object')return {sheetId:sid,cell:'A1',range:'A1:B2'};
    if(['range','reference'].includes(field))return tag==='area'?'A1:B3':'A1';
    switch(tag){
      case 'string':return 'A1';
      case 'one':case 'number':return 1;
      case 'many':return 2;
      case 'object':return {};
-     case 'undefined':return undefined;
      case 'true':return true;
      case 'false':return false;
      case 'null':return null;
@@ -258,7 +259,9 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
    const command={kind,commandVersion:1,argumentProfile:profile,requires:['argumentProfiles'],
       ...Object.fromEntries(fields.map(([field,tag])=>[field,sample(field,tag)]))};
    assert.doesNotThrow(()=>checkXlsxProtocol(command),kind+' '+profile);
-   assert.doesNotThrow(()=>checkXlsxProtocol({...command,commandVersion:0}));
+   const {commandVersion, ...local} = command;
+   assert.equal(commandVersion,1);
+   assert.doesNotThrow(()=>checkXlsxProtocol(local));
    for(const [field] of fields){
      const removed={...command};
      delete removed[field];
@@ -270,7 +273,7 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
          ? 'InvalidEnum':Number.NaN;
      assert.throws(()=>checkXlsxProtocol({...command,[field]:invalid}),{code:'XLSX_INVALID_ARGUMENT'});
    }
-   for(const patch of [{commandVersion:99},{requires:['unknown']}]){
+   for(const patch of [{commandVersion:0},{commandVersion:99},{requires:['unknown']}]){
      assert.throws(()=>checkXlsxProtocol({...command,...patch}),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
    }
    for(const patch of [{sourceEntries:{}},{argumentProfile:'unknown'},{unexpected:true}]){
@@ -282,7 +285,7 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
    assert.deepEqual(b.state(),before);
    assert.deepEqual(b.historyInfo(),history);
    checked.push({kind,profile,fields:fields.length,missing:fields.length,invalid:fields.length,
-     versionAndFeature:2,internalAndUnknown:3,rollback:true});
+     versionAndFeature:3,internalAndUnknown:3,rollback:true});
  }
  assert.equal(checked.length,profiles);
  write('command-validation.json',checked);

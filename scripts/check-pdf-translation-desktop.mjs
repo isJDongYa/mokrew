@@ -17,7 +17,7 @@ const selection='RED TIDE';
 const translated='MAREE ROUGE';
 const result=original.replace(selection,translated);
 const model='pdf-test1-native-translation';
-const dialog='.office-slide-language-assistance[open]';
+const dialog='.office-selection-review[open]';
 const button=label=>`button[aria-label=${JSON.stringify(label)}]`;
 
 export async function checkPdfTranslationDesktop(context) {
@@ -58,13 +58,13 @@ export async function checkPdfTranslationDesktop(context) {
     })()`);
     const available='.document-ribbon '+button('翻译选中文字')+':not(:disabled)';
     await hit('translate only the selected native PDF text',available);
-    await until(()=>evaluate(`${ui(dialog+' .word-assistance-source')}?.textContent===${JSON.stringify(selection)}`),'review the exact selected source before requesting');
+    await until(()=>evaluate(`${ui(dialog+' .office-assistance-source')}?.textContent===${JSON.stringify(selection)}`),'review the exact selected source before requesting');
     await valueOf(dialog+' select[aria-label="目标语言"]','fr');
     const id=await activeDocument();
     const status = () => host.runtime.dispatch('document.status',{id});
     const start=await status();
     await hit('request the suggestion from the configured loopback model',dialog+' '+button('请求建议')+':not(:disabled)');
-    await until(()=>evaluate(`${ui(dialog+' .word-assistance-results')}?.textContent.includes(${JSON.stringify(translated)})`),'show the actual translation suggestion');
+    await until(()=>evaluate(`${ui(dialog+' .office-assistance-results')}?.textContent.includes(${JSON.stringify(translated)})`),'show the actual translation suggestion');
     assert.equal(requests.length,1);
     assert.ok(requests[0].instructions.startsWith('Translate'));
     assert.ok(JSON.stringify(requests[0].input).includes(selection));
@@ -73,7 +73,7 @@ export async function checkPdfTranslationDesktop(context) {
     assert.equal((await status()).dirty,false);
     await shot('checklist-pdf-translate-exact-native-selection');
     await hit('explicitly apply the translation to the selected native characters',dialog+' '+button('替换所选文字')+':not(:disabled)');
-    await until(()=>evaluate(`${ui(dialog+' .word-assistance-status')}?.textContent==='已替换所选文字'`),'confirm the native text write has completed');
+    await until(()=>evaluate(`${ui(dialog+' .office-assistance-status')}?.textContent==='已替换所选文字'`),'confirm the native text write has completed');
     await hit('return to the translated PDF',dialog+' '+button('关闭建议'));
     await saveDocument();
     assert.deepEqual(readFileSync(origin).subarray(0,before.length),before);

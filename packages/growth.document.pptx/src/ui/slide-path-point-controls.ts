@@ -2,8 +2,10 @@ import { canDeleteDrawingPathPoint, drawingPathControls, drawingPathPointMode, e
   resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource, DrawingPathEdit } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, officeLabel } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { object } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { slideShapeBounds } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { Workbench } from '@mokrew/growth.web/ui/web';

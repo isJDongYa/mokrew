@@ -1,3 +1,4 @@
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button } from '@mokrew/workbench/ui/elements';
 import { copyWordShapeGeometry } from './word-shape-connections.js';
 import { loadOfficeFace } from '@mokrew/document/ui/office-typography';
@@ -38,7 +39,7 @@ async function readImage(image: HTMLImageElement, resource: string, signal: Abor
   const { mime, base64 } = await read(resource, signal);
   signal.throwIfAborted();
   const url = temporary
-    ? URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: mime }))
+    ? URL.createObjectURL(new Blob([decodeBase64(base64)], { type: mime }))
     : 'data:' + mime + ';base64,' + base64;
   image.src = url;
   try {

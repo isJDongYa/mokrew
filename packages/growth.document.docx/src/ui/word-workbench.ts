@@ -1,0 +1,70 @@
+import type { Fields } from '@mokrew/contracts/field-values';
+import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
+import type { WordRevisionRange } from '@mokrew/docx-shared/revision-selection';
+import type { WordListRange } from './word-list-marker.js';
+import type { WordCellRange, WordTableMetrics } from './word-table-selection.js';
+import type { WordColorSampler } from './word-color-sample.js';
+import type { bindWordPen } from './word-draw-tools.js';
+import type { wordStylePane } from './word-style-pane.js';
+
+export type WordWorkbench = OfficeView & {
+  selectFieldSource: OfficeView['file'];
+  wordObjects?: {
+    active: () => boolean; toggle: () => void; boxActive: () => boolean;
+    toggleBox: () => void; toggleCells: () => void;
+    arrangement: () => {
+      count:number; group?:Fields; ungroup?:Fields;
+      aligned:(axis:'x'|'y',edge:0|.5|1|'distribute')=>Fields|undefined;
+      turn:(by:number)=>Fields|undefined;
+    };
+  };
+  previewWordBackground?: (color?: string) => void;
+  previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
+  readonly wordTypography?: OfficeTypography;
+  previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
+  wordPictureImage?: (drawingId:string)=>HTMLImageElement|null;
+  previewWordWrap?: (drawingId: string, wrap?: string) => void;
+  wordStyles?: ReturnType<typeof wordStylePane>;
+  wordTaskPane?:(name:'properties'|'styles'|'objects')=>void;
+  openWordBookmark?:(name:string)=>void;
+  wordLinkLocation?:()=>{path?:string;workspace?:string};
+  wordFullScreen?:()=>void;
+  wordClip?:(target:Fields)=>void;
+  pickWordColor?:WordColorSampler;
+  wordPen?:ReturnType<typeof bindWordPen>;
+  wordSectionNavigation?:()=>void;
+  wordExportPdf?:()=>void;
+  wordNavigationPane?:(mode:'outline'|'pages'|'sections'|'bookmarks'|'find')=>void;
+  wordNavigationPosition?:()=> 'left'|'right'|'hidden';
+  wordDockNavigation?:(position:'left'|'right'|'hidden')=>void;
+  wordSwitchTab?: (id:'mailings'|'reference'|'draw'|'review'|'layout'|'developer'|'tools')=>void;
+  wordStepNote?: (type:'footnote'|'endnote',direction:-1|1)=>void;
+  wordGoTo?: (anchor:HTMLElement)=>void;
+  selectWordTablePart?: (scope: 'cell' | 'row' | 'column' | 'table') => void;
+  holdWordColorTarget?: () => (() => void) | undefined;
+};
+
+export type WordSelection = {
+  webLayout?: boolean;
+  paragraph?: Fields;
+  picture?: Fields;
+  chart?: Fields;
+  diagram?: Fields;
+  shape?: Fields;
+  textBox?: Fields;
+  textBoxes?: Fields[];
+  floatingPeers?: string[];
+  start?: number;
+  end?: number;
+  typingFormat?: Fields;
+  listRange?: WordListRange;
+  revisionRange?: WordRevisionRange;
+  nestedTextRange?: boolean;
+  backward?: boolean;
+  cellRange?: WordCellRange;
+  tableMetrics?: WordTableMetrics;
+  table?: Fields;
+  row?: Fields;
+  cell?: Fields;
+};

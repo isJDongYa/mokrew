@@ -20,11 +20,19 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 export async function checkMatrix(c){
   const {exportPdfCases}=await import('./check-docx-searchable-pdf-desktop.mjs');
   const result=[];
+  const frozen = process.env.MOKREW_DOCX_MATRIX_INPUTS;
+  // Replay the actual exchange files when checking archived exports. Write only
+  // to the isolated test project. The normal scenario still creates fresh edits.
+  if (frozen) for (const file of matrixFiles) {
+    const tag=file.slice(5,7);
+    const bytes=readFileSync(join(frozen,'k264-'+tag+'-input.docx'));
+    writeFileSync(join(c.project,file),bytes);
+  }
   const cases=await exportPdfCases(c,matrixFiles,'k264-',async(file,save)=>{
     const location=join(c.project,file);
     const source=readFileSync(location),tag=file.slice(5,7);
     save('source.docx',source);
-    if(tag==='04'){
+    if(!frozen && tag==='04'){
       const t=probe(c,file);
       const replace=(n,old,text)=>({kind:'word.editTextSelection',paragraphId:'word:para:E000000'+n,startOffset:0,endOffset:old.length,text});
       await t.edit({kind:'document.batch',commands:[
@@ -60,7 +68,7 @@ export async function checkMatrix(c){
     if(c.savedChecklistSamples)item.pdfHash=sha(readFileSync(join(c.savedChecklistSamples,'k264-'+tag+'-output.pdf')));
   }
   if(c.savedChecklistSamples)writeFileSync(join(c.savedChecklistSamples,'matrix.json'),JSON.stringify(result,null,2)+'\n');
-  c.passed('DOCX-K-264-Mokrew');
+  c.passed(frozen ? 'DOCX-K-264-frozen-inputs' : 'DOCX-K-264-Mokrew');
 }
 
 export const contentsFiles=['docx-51-heading-contents.docx','docx-04-multilingual-formatting.docx'];

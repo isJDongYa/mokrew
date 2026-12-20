@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export const originals=new WeakMap<HTMLImageElement,string>();
 export function paintPictureColors(image:HTMLImageElement,settings:Fields){

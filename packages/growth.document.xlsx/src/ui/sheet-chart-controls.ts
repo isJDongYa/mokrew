@@ -1,5 +1,5 @@
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools, OfficeOption } from '@mokrew/growth.web/ui/web';
+import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type MenuAction } from '@mokrew/workbench/ui/elements';
 
 export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,grid:()=>HTMLElement|undefined,

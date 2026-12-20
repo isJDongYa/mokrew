@@ -1,0 +1,70 @@
+{
+  "name": "@mokrew/pptx-shared",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "mokrew": {
+    "linkedExports": true
+  },
+  "exports": {
+    "./drawing-frame": {
+      "types": "./src/drawing-frame.ts",
+      "default": "./dist/drawing-frame.js"
+    },
+    "./drawing-line": {
+      "types": "./src/drawing-line.ts",
+      "default": "./dist/drawing-line.js"
+    },
+    "./pptx-chart-types": {
+      "types": "./src/pptx-chart-types.ts",
+      "default": "./dist/pptx-chart-types.js"
+    },
+    "./pptx-diagram-layouts": {
+      "types": "./src/pptx-diagram-layouts.ts",
+      "default": "./dist/pptx-diagram-layouts.js"
+    },
+    "./pptx-drawing-presets": {
+      "types": "./src/pptx-drawing-presets.ts",
+      "default": "./dist/pptx-drawing-presets.js"
+    },
+    "./pptx-picture-effects": {
+      "types": "./src/pptx-picture-effects.ts",
+      "default": "./dist/pptx-picture-effects.js"
+    },
+    "./pptx-picture-export": {
+      "types": "./src/pptx-picture-export.ts",
+      "default": "./dist/pptx-picture-export.js"
+    },
+    "./pptx-placeholders": {
+      "types": "./src/pptx-placeholders.ts",
+      "default": "./dist/pptx-placeholders.js"
+    },
+    "./pptx-reading-order": {
+      "types": "./src/pptx-reading-order.ts",
+      "default": "./dist/pptx-reading-order.js"
+    },
+    "./pptx-show": {
+      "types": "./src/pptx-show.ts",
+      "default": "./dist/pptx-show.js"
+    },
+    "./pptx-table-style": {
+      "types": "./src/pptx-table-style.ts",
+      "default": "./dist/pptx-table-style.js"
+    },
+    "./pptx-text-fit": {
+      "types": "./src/pptx-text-fit.ts",
+      "default": "./dist/pptx-text-fit.js"
+    },
+    "./pptx-timeline": {
+      "types": "./src/pptx-timeline.ts",
+      "default": "./dist/pptx-timeline.js"
+    },
+    "./pptx-transition": {
+      "types": "./src/pptx-transition.ts",
+      "default": "./dist/pptx-transition.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0"
+  }
+}

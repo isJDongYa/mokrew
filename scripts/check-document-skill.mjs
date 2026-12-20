@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 // Exercise skill_read and the guide examples through the real model-call path.
 // Only the streaming model is scripted. All files are disposable fixture copies.
 import assert from 'node:assert/strict';
@@ -6,7 +7,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSyn
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
+const { RunningTree } = await installed('tree/dist/startup.js');
 
 const fixtures = {
   docx: 'arch07-D417-d1983d44.docx', xlsx: 'arch07-X417-73b932fb.xlsx',

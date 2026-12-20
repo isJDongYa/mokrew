@@ -1,4 +1,4 @@
-import { xlsxDateTimeToSerial } from '@mokrew/document/xlsx/date-serial';
+import { xlsxDateTimeToSerial } from '@mokrew/xlsx-shared/date-serial';
 
 export type SheetDateOrder = 'year-month-day' | 'month-day-year' | 'day-month-year';
 export const sheetDateOrders = ['year-month-day','month-day-year','day-month-year'] as const;

@@ -1,6 +1,6 @@
 import { drawingInnerShadow } from './slide-inner-shadow.js';
-import { numeric, solidColor } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, solidColor } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const SVG = 'http://www.w3.org/2000/svg';
 let softEdgeNumber = 0;

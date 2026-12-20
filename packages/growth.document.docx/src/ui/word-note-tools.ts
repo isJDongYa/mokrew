@@ -1,8 +1,8 @@
 import { button } from '@mokrew/workbench/ui/elements';
-import {pageNumberText} from './word-page-number.js';
-import {defaultWordNoteFormat} from './word/render/word-footnote-numbering.js';
+import { defaultWordNoteFormat, pageNumberText } from '@mokrew/docx-shared/note-numbering';
 import {wordFragmentStart,wordSourceOffset} from './word/render/word-paragraph-flow.js';
-import { object, records, stringValue, type Fields, type Caption } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {changes,flag,openWordSettings,opt,unit,wordLauncher,type Field,type Values} from './word-settings.js';
 
@@ -125,7 +125,6 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
   },{disabled});
   return [settings,separators,...convert];
 }
-
 
 // Use the story order of references, never note IDs or the visual order of
 // note fragments. A continued note and a repeated table header count once.

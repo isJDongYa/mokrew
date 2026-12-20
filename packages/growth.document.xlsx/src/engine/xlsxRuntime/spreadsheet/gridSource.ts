@@ -6,6 +6,15 @@ import { decodeSpreadsheetText } from './spreadsheetText.js';
 import { isUtf8 } from 'node:buffer';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
+import { xlsxXmlPartReader, type PartArchive } from '../opc/partTrees.js';
+
+// Once a worksheet has an XML tree, its source bytes may no longer describe
+// the active revision. Only untouched parts can use the flat grid index.
+export function indexedWorksheet(entries: PartArchive, path: string, signal?: AbortSignal) {
+  if (entries[xlsxXmlPartReader]?.(path)) return undefined;
+  return indexedGrid(entries.get(path), signal);
+}
+
 const indexed = new WeakMap<Uint8Array, PlainGridSource | null>();
 const start = /^(?:<\?xml version="1\.0"(?: encoding="UTF-8")?(?: standalone="yes")?\?>\s*)?<worksheet xmlns="http:\/\/schemas.openxmlformats.org\/spreadsheetml\/2006\/main">\s*<sheetData>/u;
 const finish = /<\/sheetData>\s*(<autoFilter ref="([A-Z]{1,3}\d+:[A-Z]{1,3}\d+)"><filterColumn colId="(\d+)"><filters>((?:<filter val="-?\d+(?:\.\d+)?"\/>)+)<\/filters><\/filterColumn><\/autoFilter>)?\s*<\/worksheet>\s*$/u;

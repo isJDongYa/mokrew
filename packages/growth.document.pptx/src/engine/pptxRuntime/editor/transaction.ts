@@ -94,7 +94,6 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   return Object.freeze({
     ast: freezePptxSnapshot(working.ast),
     sourceEntries: working.sourceEntries,
-    legacyFallbackCount: 0,
     operations: commands.flatMap(({ kind }, index) => results[index].changed
       ? [{ kind, ordinal: index + 1, changedParts: results[index].changedParts ?? [] }] : []),
     result: freezePptxSnapshot({

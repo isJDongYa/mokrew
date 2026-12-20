@@ -1,7 +1,8 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {planSheetCopy,sheetCopyTools} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-copy-tools.js';
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { planSheetCopy,sheetCopyTools } = await installed('growth.document.xlsx/dist/ui/sheet-copy-tools.js');
 
 const sheet='workbook:sheet:1',name='copy.xlsx',options={preview:false},zh=cn=>cn;
 const read=s=>r=>s.readWorkbookView(r);

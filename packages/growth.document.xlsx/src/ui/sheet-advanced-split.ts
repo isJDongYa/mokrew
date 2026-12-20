@@ -1,9 +1,9 @@
+import type { RangePicker } from './sheet-page-setup.js';
+import type { SheetSelection } from './sheet-workbench.js';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
-import type { RangePicker } from '@mokrew/growth.web/ui/web';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Read=(request:Fields)=>Promise<Fields>;
 type Label=(zh:string,en:string)=>string;

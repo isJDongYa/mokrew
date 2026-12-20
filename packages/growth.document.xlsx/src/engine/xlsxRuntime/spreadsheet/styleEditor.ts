@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/styleEditor.mjs
+import { checkRangeStyleInput } from '../ast/rangeStyle.js';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -745,13 +745,11 @@ function validateEdit(edit) {
     if (!Array.isArray(additionalRanges) || additionalRanges.length > 16_383)
         throw new RangeError('XLSX range style contains too many areas');
     const ranges = [edit.range, ...additionalRanges].map(range => parseXlsxCellRangeReference(range));
+    checkRangeStyleInput(edit, field => { throw new TypeError('Invalid XLSX format input ' + field); });
     if (edit.source !== undefined) {
-        validateObject(edit.source, 'source style');
         parseXlsxCellReference(edit.source.cell);
         if (edit.source.range !== undefined) parseXlsxCellRangeReference(edit.source.range);
-        if (edit.style !== undefined) throw new TypeError('XLSX style copy cannot include a style patch');
-    } else if (edit.style !== null)
-        validateObject(edit.style, 'style');
+    }
     return ranges;
 }
 

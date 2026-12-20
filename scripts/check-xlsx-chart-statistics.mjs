@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -5,7 +6,6 @@ import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
 const fixtures=resolve(process.env.MOKREW_XLSX_FIXTURES??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx');
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const load=path=>import(pathToFileURL(join(tree,'node_modules/@mokrew',path)));
 const {createXlsxDocumentSession:open}=await load('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 const {seriesErrors,trendCurve,trendSamples}=await load('growth.document.xlsx/dist/ui/sheet-chart-statistics.js');

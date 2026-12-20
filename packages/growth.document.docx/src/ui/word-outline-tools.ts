@@ -1,5 +1,7 @@
-import { records, stringValue, numeric, object } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
+import { records, stringValue, object } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle:()=>void,contents:(anchor:HTMLElement)=>void) {
@@ -38,20 +40,11 @@ export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle
     const block = blocks[index];
     const level = typeof block?.outlineLevel==='number' ? block.outlineLevel : 9;
     const allowed = block && !block.parentContentControlId && canWrite && !word.trackChanges && !object(object(word.settings).documentProtection).enforcement;
-    const section = records(word.sections).find(s=>numeric(s.startBlockIndex)<=index && numeric(s.endBlockIndex)>index);
-    function move(step:number) {
-      if (!allowed || !section || level>8) return;
-      for (let at=index+step; at>=numeric(section.startBlockIndex) && at<numeric(section.endBlockIndex); at+=step) {
-        const candidate=blocks[at]!;
-        if (typeof candidate.outlineLevel!=='number' || candidate.outlineLevel>level) continue;
-        if (candidate.outlineLevel<level || candidate.parentContentControlId) return;
-        return {kind:'word.moveChapter',sourceHeadingId:id,targetHeadingId:stringValue(candidate.id),position:step>0?'after':'before'};
-      }
-    }
+    const moves = allowed ? chapterMoves(word) : undefined;
     const change = (outlineLevel:number)=>allowed && outlineLevel>=0 && outlineLevel<=9 && outlineLevel!==level
       ? {kind:'word.setParagraphFormat',paragraphId:id,paragraphFormat:{outlineLevel}}:undefined;
-    function movement(name:Caption,glyph:string,step:number) {
-      const button = tools.command(name,glyph,move(step));
+    function movement(name:Caption,glyph:string,step:-1 | 1) {
+      const button = tools.command(name,glyph,moves?.adjacent(id,step));
       button.title=tools.label(button.disabled?['只能在本节同级标题之间移动','Move between peer headings in this section only']
         :['连同下级标题和正文一起移动','Move with subheadings and body text']);
       return button;

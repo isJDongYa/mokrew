@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-50-mtx-compressed-embedded-font.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-font-mtx');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -50,7 +50,6 @@ test('PPTX-R035 materializes authentic MTX font metrics and keeps the original c
     assertCompressedFont(session);
     assert.equal(session.apply({ kind: 'presentation.replaceText', search: 'Compressed typeface verification',
       replacement: 'Compressed typeface verified' }).changed,true);
-    assert.equal(session.state().legacyFallbackCount,0);
     const edited = session.serialize();
     const reopened = open(edited);
     try {

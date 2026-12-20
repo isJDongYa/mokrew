@@ -4,7 +4,7 @@ import {sheetRange,sheetColumn,sheetAddress,sheetLimits} from '@mokrew/document/
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type {RangePicker} from './sheet-page-setup.js';
 import {gridPickButton} from './sheet-tool-controls.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {renderOfficeChart} from './sheet-chart-render.js';
 

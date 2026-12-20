@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2]);
 const destination = resolve(process.argv[3]);
 const load = (file) => import(pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime', file)).href);
@@ -19,7 +19,7 @@ const inheritedFixture = 'regressions/slide-layouts/pptx-75-inherited-title-layo
 const open = name => {
   const bytes = readFileSync(join(fixtures, name));
   const { ast, entries } = parsePptxDocument(bytes);
-  return { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0, original: bytes };
+  return { ast, sourceEntries: entries, revision: 0, original: bytes };
 };
 const slide = (snapshot, id = '256') => snapshot.ast.presentation.slides.find(item => item.id === id);
 const title = (snapshot, id = '256') => slide(snapshot, id).elements.find(element => element.id === '2');
@@ -37,7 +37,6 @@ const compile = (snapshot) => {
 const commit = (snapshot, command) => {
   const result = applyPptxTransaction(snapshot, command, {}, snapshot.revision);
   assert.equal(result.sourceEntries, snapshot.sourceEntries);
-  assert.equal(result.legacyFallbackCount, 0);
   assert.equal(result.result.changed, true);
   return { ...result, revision: snapshot.revision + 1 };
 };

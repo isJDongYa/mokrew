@@ -1,8 +1,10 @@
-import { object, officeLabel, records } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { object, records } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
-import { chartElementKey, chartHit, chartRegion, chartSize } from '@mokrew/document/ui/slide-chart-scene';
-import type { ChartElement, ChartPoint, ChartRegion, ChartScene } from '@mokrew/document/ui/slide-chart-scene';
+import { chartElementKey, chartHit, chartRegion, chartSize } from '@mokrew/document/drawing/slide-chart-scene';
+import type { ChartElement, ChartPoint, ChartRegion, ChartScene } from '@mokrew/document/drawing/slide-chart-scene';
 import { slideGestureReadout } from './slide-canvas-coordinates.js';
 import { suppressSlideGestureClick } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';

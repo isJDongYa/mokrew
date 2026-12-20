@@ -1,5 +1,5 @@
 import type { PptxChartLabelExtensions } from '../ast/chartSources.js';
-import { pptxChartTypes, pptxChartRestriction, pptxChartPreview } from '@mokrew/document/drawing/pptx-chart-types';
+import { pptxChartTypes, pptxChartRestriction, pptxChartPreview } from '@mokrew/pptx-shared/pptx-chart-types';
 import {
   canUsePptxLogScale, newPptxChartSeriesFilter, validChartStyle, PPTX_CHART_DATA_TABLE_FLAGS, PPTX_CHART_LABEL_FLAGS, PPTX_CHART_LEGEND_POSITIONS,
   PPTX_CHART_MARKER_SYMBOLS, PPTX_COMPACT_CHART_LAYOUT, PPTX_DEFAULT_MINOR_GRIDLINES,

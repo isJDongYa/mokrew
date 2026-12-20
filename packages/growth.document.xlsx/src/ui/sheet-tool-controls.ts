@@ -1,9 +1,9 @@
+import type { SheetWorkbench } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import {sheetRange} from '@mokrew/document/sheet-layout';
-import { stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type {RangePicker} from './sheet-page-setup.js';
 import {openProtectionDialog,rangePasswordVerifier} from './sheet-protection.js';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function gridPickButton(app:Workbench, panel:HTMLElement, control:HTMLInputElement|HTMLTextAreaElement, pick:RangePicker, single=false) {
@@ -100,7 +100,7 @@ function localRanges(text:string) {
 
 // The list and its nested editors share one modal layer. Nothing reaches the
 // workbook until the list is confirmed, even when a child editor was confirmed.
-export function editAllowedRanges(view:OfficeView,anchor:HTMLElement,sheetId:string,items:Fields[],range:string,
+export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId:string,items:Fields[],range:string,
     locked:boolean,locate:(ref:string)=>void,pick:RangePicker,manage:boolean) {
   const {tools}=view,{app}=tools;
   const t=(zh:string,en:string)=>tools.label([zh,en]);

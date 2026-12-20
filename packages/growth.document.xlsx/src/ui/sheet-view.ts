@@ -1,4 +1,5 @@
-import { worksheetColumnHeading, worksheetRowHeading, worksheetFitRows, worksheetFitColumns, worksheetScreen, worksheetScreenAxes, type GridTypeface } from './sheet-screen.js';
+import type { SheetSelection } from './sheet-workbench.js';
+import { worksheetColumnHeading, worksheetRowHeading, worksheetFitRows, worksheetFitColumns, worksheetScreen, worksheetScreenAxes, worksheetPanes, type GridTypeface } from './sheet-screen.js';
 import {pivotReference} from './sheet-pivot-reference.js';
 import {sheetSelectionSummary} from './sheet-selection-summary.js';
 import {bindSheetViewport} from './sheet-window-state.js';
@@ -7,10 +8,10 @@ import {openSheetPivotFieldFilter} from './sheet-pivot-field-filter.js';
 import {openQueryPivotFilter,type QueryReport} from './sheet-query-pivot.js';
 import {calculationDescription,commonFunctions,functionName,rememberFunction} from './sheet-function-catalog.js';
 import type { SheetParticipant } from '@mokrew/contracts/document-engine';
-import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetCellWritable, sheetLimits, sheetRange, sheetRangeAxis, sheetSplitPanes } from '@mokrew/document/sheet-layout';
+import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetCellWritable, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import type { SheetLayout, SheetMerge, SheetPageBoundary, SheetPaneName, SheetPrintPage, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
-import { cycleXlsxFormulaReference, xlsxFormulaPointSpan } from '@mokrew/document/xlsx/formula-entry';
-import type { FormulaSpan } from '@mokrew/document/xlsx/formula-entry';
+import { cycleXlsxFormulaReference, xlsxFormulaPointSpan } from '@mokrew/xlsx-shared/formula-entry';
+import type { FormulaSpan } from '@mokrew/xlsx-shared/formula-entry';
 import { diagnoseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { button, cursor, element, icon, input } from '@mokrew/workbench/ui/elements';
 import { textReplacement } from '@mokrew/document/ui/document-inline';
@@ -39,7 +40,6 @@ import { worksheetFilterControl } from './sheet-filter-tools.js';
 import type { WorksheetAutoFilter, WorksheetFilterChoices, WorksheetSortState } from './sheet-filter-tools.js';
 import type { Cell, SheetRows } from './sheet-cell.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 import { sheetFontFlags } from './sheet-edit-controls.js';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { worksheetTabInteractions } from './sheet-tab-interactions.js';
@@ -50,9 +50,9 @@ import { installSheetDrawingEditor } from './sheet-drawing-edit.js';
 import type { DrawingBox } from './sheet-drawing-edit.js';
 import { positionValidationPrompt, type SheetValidationRule, type SheetValidationCollection } from './sheet-validation.js';
 import type { SheetConditionalRule } from './sheet-conditional-format.js';
-import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
+import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import { renderOfficeChart } from './sheet-chart-render.js';
-import type { mountSheetChartViewport } from '@mokrew/growth.document.xlsx/ui';
+import { mountSheetChartViewport } from './sheet-chart-viewport.js';
 import { installSheetPictureHitTest, paintWorksheetPicture, paintWorksheetShape } from './sheet-drawing-source.js';
 import { renderSheetCamera, type SheetCameraPage } from './sheet-camera.js';
 import { paintWorksheetSparkline } from './sheet-sparkline.js';
@@ -138,7 +138,7 @@ type GridPane = {
   tables: HTMLTableElement[]; mergedTables: { merge: SheetMerge; table: HTMLTableElement }[];
   overflow: ReturnType<typeof createSheetOverflow>; pageBoundaries?: ReturnType<typeof mountWorksheetPageBoundaries>; lastX: number; lastY: number;
 };
-type PaneStart = ReturnType<typeof sheetSplitPanes>['panes'][number];
+type PaneStart = ReturnType<typeof worksheetPanes>['panes'][number];
 type CellDrag = { pointerId: number; pane: GridPane; startX: number; startY: number;
   x: number; y: number; captured: boolean; previous?: SheetViewAnchor; toggle?: Address;
   edges?: { row: SplitEdge; column: SplitEdge }; crossed?: boolean };
@@ -152,7 +152,6 @@ export type SheetTrace = {
   source: { sheetId:string; cell:string };
 };
 type SheetOptions = {
-  mountSheetChartViewport: typeof mountSheetChartViewport;
   zoomEdits?:ReturnType<typeof worksheetZoomEdits>;
   circledValidationSheets?:Set<string>;
   finalized?: boolean;
@@ -866,13 +865,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   let singleScale = 1;
   let gridZoom: HTMLElement | undefined;
   let gridZoomKey: string | undefined;
-  const initialZoomSheet = current?.sheet.id;
   function refreshGridZoom(): void {
     const key = sheetStorage() + ':grid-zoom';
     if (key===gridZoomKey) return;
     gridZoomKey = key;
     gridZoom?.remove();
-    const previous = current?.sheet.id===initialZoomSheet && Number(localStorage.getItem(options.storage+':grid-zoom'));
     const zoomSheet=!customViewGuid?current?.sheet:undefined;
     if(zoomSheet)options.zoomEdits?.restore(zoomSheet,key);
     let mounted = false;
@@ -880,6 +877,14 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const pane = mounted && panes.length===1 ? panes[0] : undefined;
       const anchor = pane ? {x:scrollX(pane),y:scrollY(pane)} : undefined;
       const before=axes;
+      const frozen=frozenPanes();
+      const inView=(axis:Axis,index:number,locked:number,position:number,room:number)=>
+        index<=locked || axis.offset(index)>=position+axis.offset(locked+1)-1 && axis.offset(index+1)<=position+room+1;
+      // Keep a visible cursor in view without pulling a deliberately scrolled
+      // viewport back to an off-screen selection.
+      const follow=pane && anchor && scale>singleScale &&
+        inView(before.columns,active.column,frozen.column,anchor.x,pane.scroller.clientWidth-pane.headingWidth) &&
+        inView(before.rows,active.row,frozen.row,anchor.y,pane.scroller.clientHeight-pane.headingHeight);
       if(pane&&screenMetrics.measure&&scale!==singleScale){
         axes=viewAxes(scale);
         lastWindow='';
@@ -899,10 +904,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           pane.surface.style.blockSize=axes.rows.total+pane.headingHeight+'px';
         }
         fitRowHeadings();
-        movePane(pane,zoomAnchor(before.columns,axes.columns,anchor.x),zoomAnchor(before.rows,axes.rows,anchor.y));
+        const x=zoomAnchor(before.columns,axes.columns,anchor.x);
+        const y=zoomAnchor(before.rows,axes.rows,anchor.y);
+        const keep=(axis:Axis,index:number,locked:number,position:number,room:number)=>
+          follow && !inView(axis,index,locked,position,room) ? fitOffset(axis,index,index,locked,room,position) : position;
+        movePane(pane,keep(axes.columns,active.column,frozen.column,x,pane.scroller.clientWidth-pane.headingWidth),
+          keep(axes.rows,active.row,frozen.row,y,pane.scroller.clientHeight-pane.headingHeight));
       }
       schedule();
-    },effectiveView()?.zoomScale || (!customViewGuid&&previous) || 100,true,worksheetZoomBounds);
+    },effectiveView()?.zoomScale || 100,true,worksheetZoomBounds);
     if(options.editable)orderSheetZoom(gridZoom);
     mounted = true;
   }
@@ -2348,7 +2358,6 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       visibleSelection = {sheet:current.sheet.id,source:range,result};
     }
   }
-  const gridModeKey = () => sheetStorage() + (options.editable ? ':edit-grid' : ':read-grid');
   function paneLayout(): string {
     const pane = effectiveView()?.pane;
     return pane ? JSON.stringify([pane.state,pane.xSplit,pane.ySplit,pane.topLeftCell]) : '';
@@ -2381,9 +2390,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       focusedWithin: navigatedWithin===active||undefined,
       additional: supplemental.map(range => formatRange(range.start, range.end)),
       visibleRange: activeVisibleRange(),
-      layout: paneLayout(), frozenSelection:frozenSelectionKey(), ...offsets[activePane.name], activePane: activePane.name, offsets,
+      layout: paneLayout(), frozenSelection:frozenSelectionKey(), activePane: activePane.name, offsets,
     });
-    localStorage.setItem(gridModeKey(), snapshot);
     if (current && options.zoomEdits?.trackingSplit(current.sheet)) recordSplitSelection();
     const position=frozenPosition();
     if(position&&current){
@@ -2409,17 +2417,16 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       activeCellId:areas.findIndex(area=>selectionContains(area,active.row,active.column)),
     });
   }
-  function restoreGrid(view: ReturnType<typeof sheetSplitPanes>): void {
-    const raw = localStorage.getItem(sheetStorage() + ':grid') ?? localStorage.getItem(gridModeKey());
-    let saved: { frozenSelection?:string; active?: string; origin?: string; extent?: string; focusedWithin?: boolean; additional?: string[]; visibleRange?: string; x?: number; y?: number; layout?: string;
+  function restoreGrid(view: ReturnType<typeof worksheetPanes>): void {
+    const raw = localStorage.getItem(sheetStorage() + ':grid');
+    let saved: { frozenSelection?:string; active?: string; origin?: string; extent?: string; focusedWithin?: boolean; additional?: string[]; visibleRange?: string; layout?: string;
       activePane?: SheetPaneName; offsets?: Partial<Record<SheetPaneName, { x: number; y: number }>> } = {};
     if (raw) { try { saved = JSON.parse(raw) ?? {} } catch { /* Start at A1. */ } }
     // An undo or a second writer can switch quadrants without changing the
     // freeze line. In that case the native selection supersedes the old cache.
     const selectionKey=frozenSelectionKey();
     if(selectionKey && saved.frozenSelection && saved.frozenSelection!==selectionKey)saved={};
-    const restoreOffsets = saved.layout === undefined ? panes.length === 1 || Object.keys(saved.offsets ?? {}).length === panes.length
-      : saved.layout === paneLayout();
+    const restoreOffsets = saved.layout === paneLayout();
     const initialPane = (restoreOffsets ? saved.activePane : undefined) ?? view.activePane.name;
     activePane = panes.find(pane => pane.name === initialPane) ?? panes[0];
     const nativeView=effectiveView();
@@ -2455,7 +2462,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const frozenStart = sheetAddress(effectiveView()?.pane?.topLeftCell ?? '');
     const positions = new Map<GridPane, { x: number; y: number }>();
     for (const [index, pane] of panes.entries()) {
-      const offset = restoreOffsets ? saved.offsets?.[pane.name] ?? (panes.length === 1 ? saved : undefined) : undefined;
+      const offset = restoreOffsets ? saved.offsets?.[pane.name] : undefined;
       const start = view.panes[index]!;
       const x = frozenView ? axes.columns.offset(frozenStart?.column ?? frozen.column + 1) - axes.columns.offset(frozen.column + 1)
         : axes.columns.offset(start.column);
@@ -3986,7 +3993,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (width === liveRowHeadingWidth) return;
     liveRowHeadingWidth = width;
     grid.style.setProperty('--worksheet-row-heading-width',width+'px');
-    const view = sheetSplitPanes(effectiveView(),axes);
+    const view = worksheetPanes(effectiveView(),axes,screenMetrics.scale);
     const heading = width+rowOutlineWidth;
     paneHost.style.gridTemplateColumns = paneTracks(view.x,heading);
     for (const pane of panes) {
@@ -4026,7 +4033,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const first = panes[0], split = effectiveView()?.pane;
     splitters.paint(first && split?.state==='split' ? {
       editable:!!options.editable&&!customViewGuid,
-      width:first.frame.offsetWidth,height:first.frame.offsetHeight,headingWidth:first.headingWidth,headingHeight:first.headingHeight,rtl:rtl(),
+      width:first.frame.offsetWidth*screenMetrics.scale,height:first.frame.offsetHeight*screenMetrics.scale,
+      headingWidth:first.headingWidth*screenMetrics.scale,headingHeight:first.headingHeight*screenMetrics.scale,rtl:rtl(),
       vertical:(split.xSplit ?? 0)>0,horizontal:(split.ySplit ?? 0)>0,
     } : undefined);
     const plans = panes.map(pane => ({ pane, windows: windowsFor(pane) }));
@@ -4632,7 +4640,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       }
       zone.append(node);
     }
-    pane.cancelChartPreview = charts.length ? options.mountSheetChartViewport(pane.scroller, charts) : undefined;
+    pane.cancelChartPreview = charts.length ? mountSheetChartViewport(pane.scroller, charts) : undefined;
   }
   function schedule(): void { if (!frame) frame = requestAnimationFrame(loadWindow) }
   function drawSpecial(sheet: Sheet): void {
@@ -4772,7 +4780,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const layout = effectiveView();
       axes = viewAxes(layout?.pane?.state==='split'?1:singleScale);
       paintFilterStatus();
-      const view = sheetSplitPanes(layout, axes);
+      const view = worksheetPanes(layout, axes, screenMetrics.scale);
       const groups = layout?.showRowColumnHeaders===false ? [] : sheet.outlineGroups ?? [];
       rowOutlineWidth = sheetOutlineDepth(groups,'row')*sheetOutlineLane;
       columnOutlineHeight = sheetOutlineDepth(groups,'column')*sheetOutlineLane;
@@ -5136,19 +5144,19 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const height = pane.scroller.clientHeight - pane.headingHeight;
     const dx = x < 0 && pane.columnBand ? -1 : x >= width && panes.some(p=>p.columnBand > pane.columnBand) ? 1 : 0;
     const dy = y < 0 && pane.rowBand ? -1 : y >= height && panes.some(p=>p.rowBand > pane.rowBand) ? 1 : 0;
-    const stepX = stepSplitEdge(edges.column,dx,time,true);
-    const stepY = stepSplitEdge(edges.row,dy,time,false);
+    const left = scrollX(pane), top = scrollY(pane);
+    const stepX = stepSplitEdge(edges.column,dx,time,true,left);
+    const stepY = stepSplitEdge(edges.row,dy,time,false,top);
     if (!dx && !dy) return;
     gesture.crossed = true;
-    const left = scrollX(pane), top = scrollY(pane);
     const step = (axis:Axis,offset:number,direction:number,max:number,count:number) => {
       let index = axis.at(offset+.5);
       for (let i=0;i<count;i++) index=nextVisible(axis,index,direction,max);
       return axis.offset(index);
     };
-    if (stepX || stepY) {
-      movePane(pane,stepX ? step(axes.columns,left,dx,sheetLimits.columns,stepX) : left,
-        stepY ? step(axes.rows,top,dy,sheetLimits.rows,stepY) : top);
+    if (stepX !== undefined || stepY !== undefined) {
+      movePane(pane,stepX ? step(axes.columns,stepX.offset,dx,sheetLimits.columns,stepX.count) : left,
+        stepY ? step(axes.rows,stepY.offset,dy,sheetLimits.rows,stepY.count) : top);
       schedule();
     }
     const pick = (axis:Axis,offset:number,point:number,size:number) =>
@@ -5159,7 +5167,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     dragFrame = 0;
     const gesture = cellDrag;
     if (!gesture?.captured) return;
-    const splitTarget = splitDragTarget(gesture,performance.now());
+    const splitTarget = splitDragTarget(gesture,time);
     if (splitTarget) {
       applyDraggedCell(splitTarget);
       dragFrame = requestAnimationFrame(advanceCellDrag);
@@ -5216,7 +5224,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
     if (gesture.edges) {
       // Start timing on entry, independent of the next animation frame.
-      const target=splitDragTarget(gesture,performance.now());
+      const target=splitDragTarget(gesture,event.timeStamp);
       if (target) applyDraggedCell(target);
     }
     if (!dragFrame) dragFrame = requestAnimationFrame(advanceCellDrag);
@@ -5624,7 +5632,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (accept && cellDrag.captured) {
       cellDrag.x=event.clientX;
       cellDrag.y=event.clientY;
-      const target=splitDragTarget(cellDrag,performance.now());
+      const target=splitDragTarget(cellDrag,event.timeStamp);
       const cell=target ? undefined : cellAtPoint(event);
       if (target) applyDraggedCell(target);
       else if (cell) applyDraggedCell(cellPosition(cell));

@@ -2,7 +2,7 @@ import { button, element, field, input, textButton } from '@mokrew/workbench/ui/
 import type {WordPrintPaper} from './word-print-layout.js';
 
 import type {PrintedPage,WordPdfProperties} from '@mokrew/contracts/document-engine';
-import { stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export type WordPdfSource={core:Fields;styles:Fields[];blocks:Fields[];bookmarks:Fields[]};
 type Localize=(zh:string,en:string)=>string;

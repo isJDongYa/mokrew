@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -11,7 +12,7 @@ import {coverTitle,replacementTitle,bodyTitle} from './docx-cover-page-cases.mjs
 export const fixtures=['docx-01-operations-handbook.docx','docx-02-mixed-sections.docx',
   'docx-10-section-columns-and-breaks.docx','docx-83-native-cover-gallery.docx'];
 const [book,mixed,native,cover]=fixtures;
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId;
 const digest=o=>createHash('sha256').update(JSON.stringify(o)).digest('hex');
 const q=s=>'document.querySelector('+JSON.stringify(s)+')';
 const ribbon='.document-ribbon:not([hidden]) ';

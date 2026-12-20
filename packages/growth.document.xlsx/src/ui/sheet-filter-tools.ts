@@ -2,7 +2,7 @@ import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { filterConditions } from './sheet-filter-conditions.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export type WorksheetFilterValue = { date?:{year:number;month:number;day:number}; key: string; label: string; count: number; selected: boolean };
 type WorksheetFilterMonth = { key:string; year:number; month:number; count:number; selected:boolean };

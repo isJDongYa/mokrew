@@ -1,15 +1,16 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import * as cryptography from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
-import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
-import { readArchiveText, readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
-import { decryptOfficeOpenXmlPackage } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/encryption.js';
-import { parseOoxmlPackageModel, ooxmlContentTypeForPart } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/packageModel.js';
-import { firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
-import { inspectXlsxPackage } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/package.js';
-import { sheetAddress, sheetRange } from '../dist/tree/node_modules/@mokrew/document/dist/sheet-layout.js';
+const { RunningTree } = await installed('tree/dist/startup.js');
+const { readArchiveText, readOoxmlArchive } = await installed('document/dist/opc/opc/package.js');
+const { decryptOfficeOpenXmlPackage } = await installed('document/dist/opc/ooxml/encryption.js');
+const { parseOoxmlPackageModel, ooxmlContentTypeForPart } = await installed('document/dist/opc/ooxml/packageModel.js');
+const { firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } = await installed('document/dist/opc/ooxml/xmlAst.js');
+const { inspectXlsxPackage } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/package.js');
+const { sheetAddress, sheetRange } = await installed('document/dist/sheet-layout.js');
 
 const wordExtensions = new Set(['docx', 'docm', 'dotx', 'dotm']);
 const spreadsheetExtensions = new Set(['xlsx', 'xlsm', 'xltx', 'xltm']);
@@ -75,6 +76,33 @@ const invalidWordPackages = new Map([
   ['docx-41-invalid-document-crc.docx', /ZIP checksum.*word\/document\.xml/u],
   ['docx-41-legacy-identity.docx', /旧版二进制 Word/u],
 ].map(([name, error]) => [join('__echoink_document_fixtures__', 'docx', name), error]));
+
+const fixtures = (format, ...parts) => join('__echoink_document_fixtures__', format, ...parts);
+const parserRejections = new Map([
+  [fixtures('docx', 'docx-103-truncated-package-directory.docx'), ['open', 'ooxml-zip-central-directory']],
+  [join('__echoink_docx_e2e__', 'sample1-dynamic-blocks-e2e.docx'), ['open', 'docx-invalid-final-section']],
+  [fixtures('pptx', 'regressions', 'parser-source', 'pptx-36-truncated-package.pptx'), ['open', 'pptx-damaged-directory']],
+  [fixtures('pptx', 'regressions', 'parser-source', 'pptx-36-dangling-slide-target.pptx'), ['open', /^PPTX slide relationship target is missing: .*missing\.xml/u]],
+  [fixtures('pptx', 'regressions', 'parser-source', 'pptx-36-must-understand.pptx'), ['open', /^MCE MustUnderstand namespace is unavailable: urn:echoink:fixture:transfer/u]],
+  [fixtures('pdf', 'pdf-core-mokrew-k059-form-loop-20261214-11bc.pdf'), ['preview', 'PDF_CONTENT_CYCLE']],
+]);
+const saveCopies = new Map([
+  [fixtures('docx', 'docx-41-relabelled-package.docm'), /请按文档实际类型另存为 \.docx 文件/u],
+  [fixtures('docx', 'docx-48-damaged-import.docx'), { code:'docx-recovery-copy-required', action:'save-as' }],
+]);
+const modifyVerifier = name => fixtures('pptx', 'regressions', 'xsd-modify-verifier', 'pptx-' + name + '-modify-verifier.pptx');
+const protectedPresentations = new Set(['strict-portable', 'transitional-portable', 'transitional-legacy',
+  'transitional-mokrew-registered-extension'].map(modifyVerifier));
+
+async function pdfReadOnlyReason(content, original) {
+  if (content.pdfAccess?.authenticatedAs === 'user' && content.metadata.encrypted && !content.pdfWritableProtected)
+    return 'user-access';
+  // An incomplete revision can be read, but saving it would overwrite an unverified tail.
+  const end = original.lastIndexOf('%%EOF');
+  if (end < 0 || !original.subarray(end + 5).toString('latin1').trim()) return;
+  const { parsePdfDocumentModel } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentModel.js');
+  if (parsePdfDocumentModel(original).xref.ending?.incompleteAt !== undefined) return 'incomplete-revision';
+}
 
 function corpus(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
@@ -168,6 +196,7 @@ try {
     const scope = { workspace: workspace.id };
     let id;
     let stage = 'copy';
+    const rejection = parserRejections.get(file);
     const brokenWord = invalidWordPackages.get(file);
     const protectedPdf = protectedPdfRecognitionFixtures.get(file);
     const invalidCiphertext = file === malformedPdfCiphertext ? /wrong final block length|bad decrypt|Invalid AESV3 encrypted PDF object/u : undefined;
@@ -207,7 +236,7 @@ try {
       result.steps.push(stage);
       stage = 'preview';
       const { content } = await runtime.dispatch('document.preview', { id, ...previewRequest(format) });
-      if (expectedFailure) throw new Error('损坏或不支持的文件未被检测到');
+      if (expectedFailure || rejection) throw new Error('损坏或不支持的文件未被检测到');
       validatePreview(format, content);
       result.steps.push(stage);
       if (format === 'pdf') {
@@ -226,7 +255,7 @@ try {
         result.steps.push(stage);
       }
       stage = 'edit';
-      const command = editFor(format, content);
+      let command = editFor(format, content);
       const change = async args => {
         const { revision } = await runtime.dispatch('document.status', { id });
         return runtime.dispatch('document.command', { id, revision, ...args });
@@ -245,7 +274,21 @@ try {
         : format === 'pptx' && content.presentation.package?.specialParts.signatures.length
           ? (await runtime.dispatch('document.preview', { id, view: 'presentation-package', section: 'signatures' })).content.rows.map(row => row.detail)
           : undefined;
-      if (opcSignatures?.length) {
+      const pdfReadOnly = format === 'pdf' && !protectedSample && !hasSignedRevision
+        ? await pdfReadOnlyReason(content, original) : undefined;
+      const unsupportedModify = file === modifyVerifier('transitional-application-extension');
+      const ambiguousSlide = file === fixtures('pptx', 'arch07-ambiguous-8b58813103a8.pptx');
+      if (pdfReadOnly || unsupportedModify || ambiguousSlide) {
+        stage = 'inspect-' + (pdfReadOnly ?? (ambiguousSlide ? 'ambiguous-shape' : 'unsupported-modify-verifier'));
+        const reason = pdfReadOnly ? /当前文档仅可预览，原生编辑不可用/u
+          : ambiguousSlide ? /重复对象 ID 2，当前文稿只能检查/u : /修改密码验证方式不受支持/u;
+        await assert.rejects(runtime.dispatch('document.mode', { id, edit:true }), reason);
+        const after = await runtime.dispatch('document.status', { id });
+        assert.equal(after.mode, 'read');
+        assert.equal(after.dirty, false);
+        assert.deepEqual(readFileSync(target), original);
+        result.steps.push(stage);
+      } else if (opcSignatures?.length) {
         stage = 'inspect-signatures';
         assert.ok(opcSignatures.some(item => item.status === 'integrity-valid'));
         await runtime.dispatch('document.mode', { id, edit: true });
@@ -317,7 +360,32 @@ try {
         assert.equal((await runtime.dispatch('document.status', { id })).mode, 'read');
         result.steps.push(stage);
       } else {
-        await runtime.dispatch('document.mode', { id, edit: true });
+        const enable = { id, edit:true };
+        if (protectedPresentations.has(file)) {
+          await assert.rejects(runtime.dispatch('document.mode', enable), { code:'pptx-modify-password-required' });
+          assert.equal((await runtime.dispatch('document.status', { id })).mode, 'read');
+          enable.modifyPassword = 'Mokrew 口令🧪 sample';
+          result.steps.push('inspect-modify-verifier');
+        }
+        await runtime.dispatch('document.mode', enable);
+        if (format === 'xlsx' && command.cell === 'A1') {
+          const sheet = content.workbook.sheets.find(item => item.id === command.sheet);
+          const pivot = sheet.pivotTables?.some(item => {
+            const range = sheetRange(item.location?.reference ?? '');
+            return range?.start.row === 1 && range.start.column === 1;
+          });
+          const validated = file === fixtures('xlsx', 's-g066-20261218-075120-K3z82b', 'tdf104310-2.xlsx');
+          if (pivot || validated) {
+            const before = await runtime.dispatch('document.status', { id });
+            await assert.rejects(change({ command }), { code:pivot ? 'XLSX_PIVOT_CELL' : 'XLSX_VALIDATION' });
+            assert.deepEqual(await runtime.dispatch('document.status', { id }), before);
+            assert.deepEqual(readFileSync(target), original);
+            result.steps.push(pivot ? 'reject-pivot-overwrite' : 'reject-invalid-input');
+            const row = Math.max(sheet.maxRow, ...sheet.pivotTables.map(t => sheetRange(t.location.reference).end.row)) + 1;
+            assert.ok(Number.isSafeInteger(row) && row <= 1048576);
+            command = { ...command, cell:'B' + row };
+          }
+        }
         assert.equal((await change({ command })).dirty, true);
         result.steps.push(stage);
         stage = 'undo/redo';
@@ -345,8 +413,36 @@ try {
           result.steps.push(stage);
         }
         stage = 'save';
-        assert.equal((await runtime.dispatch('document.save', { id })).dirty, false);
-        const saved = readFileSync(target);
+        const invalidCacheDate = file === fixtures('xlsx', 'xlsx-d2-filter-real-20261218-fhfmv1fn', 'filter_type.xlsx');
+        if (invalidCacheDate) {
+          // Strict forbids the numeric cache timestamp. The companion ISO-date file must save normally.
+          await assert.rejects(runtime.dispatch('document.save', { id }), /pivotCacheDefinition.*unexpected @refreshedDate/u);
+          assert.equal((await runtime.dispatch('document.status', { id })).dirty, true);
+          assert.deepEqual(readFileSync(target), original);
+          assert.equal((await change({ direction:'undo' })).dirty, false);
+          assert.equal((await runtime.dispatch('document.save', { id })).dirty, false);
+          assert.deepEqual(readFileSync(target), original);
+          assert.deepEqual(readFileSync(source), original);
+          result.steps.push('reject-invalid-cache-date', 'undo-to-original');
+          await runtime.dispatch('document.discard', { id });
+          id = (await runtime.dispatch('document.open', openArgs)).id;
+          const restored = (await runtime.dispatch('document.preview', { id })).content;
+          assert.deepEqual(restored.workbook.sheets.map(s => s.pivotTables), content.workbook.sheets.map(s => s.pivotTables));
+          result.steps.push('reopen-original');
+          continue;
+        }
+        const copyReason = saveCopies.get(file);
+        if (copyReason) {
+          await assert.rejects(runtime.dispatch('document.save', { id }), copyReason);
+          assert.equal((await runtime.dispatch('document.status', { id })).dirty, true);
+          assert.deepEqual(readFileSync(target), original);
+          openArgs.path = join(folder, 'recovered.docx');
+          result.steps.push('reject-in-place-save');
+        }
+        const savedView = await runtime.dispatch('document.save', { ...scope, id, ...(copyReason ? {path:openArgs.path} : {}) });
+        assert.equal(savedView.dirty, false);
+        if (copyReason) assert.deepEqual(readFileSync(target), original);
+        const saved = readFileSync(openArgs.path);
         if (officePassword) {
           const unlock = bytes => decryptOfficeOpenXmlPackage(bytes, { password: officePassword, cryptography });
           validatePackage(format, unlock(original), unlock(saved));
@@ -371,7 +467,10 @@ try {
         result.steps.push(stage);
       }
     } catch (failure) {
-      if (file === malformedPdfImage && stage === 'raster' && /JPEG image is missing its frame, scan, or end marker/u.test(failure.message)
+      if (rejection && stage === rejection[0] && (typeof rejection[1] === 'string'
+          ? failure.code === rejection[1] : rejection[1].test(failure.message))
+          && readFileSync(source).equals(readFileSync(target))) result.steps.push('expected-' + format + '-' + stage + '-rejection');
+      else if (file === malformedPdfImage && stage === 'raster' && /JPEG image is missing its frame, scan, or end marker/u.test(failure.message)
         && readFileSync(source).equals(readFileSync(target))) result.steps.push('expected-corrupt-image-rejection');
       else if (expectedFailure && ['open', 'preview'].includes(stage) && expectedFailure.test(failure.message)
         && readFileSync(source).equals(readFileSync(target))) {

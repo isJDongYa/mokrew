@@ -1,6 +1,6 @@
-import { pptxLineDash, resolvePptxTable } from '@mokrew/document/drawing/pptx-table-style';
-import { numeric, object } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { pptxLineDash, resolvePptxTable } from '@mokrew/pptx-shared/pptx-table-style';
+import { numeric, object } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { paintDrawingBackground } from './slide-background.js';
 import { shapePaint } from './slide-shape-geometry.js';
 

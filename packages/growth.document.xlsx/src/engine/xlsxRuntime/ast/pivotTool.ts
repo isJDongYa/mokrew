@@ -48,7 +48,7 @@ function aggregate(values,operation) {
 // in the workbook. Only one unbound local connection may own this snapshot.
 function queryPivotSource(workbook,command) {
   const {spec,values}=command.querySource??{};
-  if(command.sourceSheetId!==''||!localSourceKind(spec))throw Error('本地查询透视表的来源无效。');
+  if(command.sourceSheetId!==undefined||!localSourceKind(spec))throw Error('本地查询透视表的来源无效。');
   const used=new Set([
     ...(workbook.advancedData?.queryTables??[]).map(q=>q.connectionId),
     ...(workbook.advancedData?.pivotCacheDefinitions??[]).map(c=>c.source.connectionId),

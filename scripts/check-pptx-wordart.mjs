@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-wordart');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const packages = join(tree, 'node_modules/@mokrew');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(packages,
   'growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
@@ -65,7 +65,6 @@ test('PPTX-E126/E146/E156 create editable WordArt and change native text color a
     });
     add(session, { kind: 'presentation.setShapeText', slideId: slide(session, 4).id, shapeId: '744',
       paragraphs: [{ runs: [{ text: 'Measure the outlet flow', color: '#AC2824', fontSize: 54 }] }] });
-    assert.equal(session.state().legacyFallbackCount, 0);
     bytes = session.serialize();
   } finally { session.close(); }
   const files = checkPackage(bytes, ['ppt/slides/slide3.xml', 'ppt/slides/slide4.xml']);

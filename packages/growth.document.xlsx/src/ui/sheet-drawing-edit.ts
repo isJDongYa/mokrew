@@ -1,6 +1,6 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export type DrawingBox = { x: number; y: number; width: number; height: number };

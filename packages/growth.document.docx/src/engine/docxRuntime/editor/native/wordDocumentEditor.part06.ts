@@ -3,25 +3,21 @@ import { extendedSymbolChoice } from '../../wordExtendedSymbol.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
 import { docxStage } from '../../diagnostics.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part06.mjs
-import * as path from 'node:path';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
-import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
-import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
-import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
-import { collectWordTableRemoval, insertWordTableMember } from './wordDocumentEditor.part07.js';
+import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { collectWordTableRemoval, insertWordTableMember, changeWordRowGap, tableCellsForExactGridRange,
+  tableCellAtGridColumn, setTableCellVerticalMerge, tableCellVerticalMerge, ensureWordTableGrid,
+  tableCellGridSpan, setTableCellGridSpan, insertWordTableCellAtGridColumn,
+  deleteWordTableCellAtGridColumn, createTableCell, validatedStructureIndex } from './wordDocumentEditor.part07.js';
 import { wordTableMembers, wordTableRowGrid } from '../../wordTableGrid.js';
-import { changeWordRowGap } from './wordDocumentEditor.part07.js';
-import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
-import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
-import { wordNamespaces, applyWordDocumentCommand, materializeWordAltChunk, deleteWordAltChunk, createAltChunkMaterializedBlock, altChunkRunEdit, requireWordAltChunkTarget, updateWordContentControl, insertWordRepeatingSectionItem, deleteWordRepeatingSectionItem, openWordContentControl, wordContentControlType, assertWordContentControlEditable, parseContentControlBoolean, patchWordCheckbox, setExistingOrWordAttribute, replaceWordContentControlText, wordDataBinding, repeatingSectionItemIndex, requireWordRepeatingSection, wordRepeatingSectionItems, assertRepeatingSectionItemMutationAllowed, assertArrayIndex, resolveRepeatingSectionBinding, renumberClonedContentControls, clearClonedRepeatingSectionItem, clearCustomXmlLeafValues } from './wordDocumentEditor.part01.js';
-import { pasteWordParagraphs, addWordComment, deleteWordComment, replyWordComment, setWordCommentResolved, validateWordCommentTextAndAuthor, createWordCommentParagraph, commentParagraphIdentifier, ensureCommentParagraphIdentifier, openCommentsExtended, ensureCommentsExtended, ensureCommentExtension, createWordCommentTask, updateWordCommentTask, undoWordCommentTaskEvent, ensureWordCommentDurableId, openCommentsIdsPart, ensureCommentsIdsPart, openDocumentTasksPart, ensureDocumentTasksPart, deleteWordCommentTaskMetadata, findDocumentTask, directChildByLocalName, evaluateDocumentTaskState, undoneDocumentTaskEventIds, validWordTaskHistory, currentDocumentTaskAnchor, commentAnchorSignedId, DOCUMENT_TASK_ACTIONS, commentTaskEvent, commentTaskAnchor, taskElement, taskAttribute, taskUserAttributes, validateCommentTaskUser, validateCommentTaskUsers, validateCommentTaskTitle, validateCommentTaskSchedule, validateCommentTaskPriority, validateCommentTaskProgress, commentTaskTimestamp, randomTaskGuid, normalizeDurableId, randomPositiveDurableId, durableIdToSignedDecimal, signedDecimalToDurableId, insertCommentBoundary, splitWordChildrenAtOffset, splitWordNodeAtOffset } from './wordDocumentEditor.part02.js';
-import { protectedComplexFieldBoundary, descendantFieldControlTypes, insertWordField, updateWordField, deleteWordField, createComplexFieldNodes, fieldControlRun, fieldTextRun, enumerateWordFieldTargets, requireWordFieldTarget, insertBeforeComplexFieldBoundary, topLevelFieldChild, containsNode, setFieldText, setOptionalWordBooleanAttribute, validatedFieldInstruction, validatedFieldResult, insertWordSymbol, updateWordSymbol, deleteWordSymbol, createWordSymbolRun, setWordSymbolRunFont, requireWordSymbolAtOffset, validatedWordSymbol, wordSymbolCharacter, insertWordMath, updateWordMath, deleteWordMath, requireWordMathTarget, enumerateWordMathTargets, createWordMathExpression, validatedMathMatrix, validateMathDelimiterPair, mathTextRun, mathElement, mathAttribute, wordMathNamespace, validatedMathText, cloneWordElement, cloneOoxmlNode, wordVisibleTextLength, isMathRoot, isMathTextElement, isWordTextElement, removeWordCommentAnchors, findRelatedWordPart, validatedTextOffset, moveWordText, moveWordParagraphs, wordParagraphHasUnresolvedTextRevision, markMovedParagraph } from './wordDocumentEditor.part03.js';
-import { replaceMovedParagraphKind, resolveWordRevision, resolveWordTableStructureRevision, unwrapWordMoveRange, unwrapWordMoveRevisions, collectWordMoveRanges, pairedWordMoveRevision, wordPropertyRevisionKind, resolveWordPropertyRevision, wordTrackChangesEnabled, setWordTrackChanges, openWordSettingsPart, ensureWordSettingsPart, wordRevisionContainerKind, restoreRejectedDeletionText, parseWordAst, wordParagraphs, requireParagraph, requireTable, structuralWordNodeId, tableRows, requireTableRowIndex, requireTableCellPosition, replaceWordText, setWordLastRenderedPageBreaks, stripWordLastRenderedPageBreaks, literalTextMatches, wholeWordMatch, isWordCharacter, createReplacementRun, paragraphId, ensureStableParagraphIdentifiers, ensureStableContextStructuralIdentifiers, replaceEditableParagraphContent, replaceTrackedParagraphContent, replaceTrackedRunFormatting, replaceEditableParagraphNodes, assertWordNoteReferencesPreserved, assertWordDynamicBlocksPreserved, assertWordLastRenderedPageBreaksPreserved, wordLastRenderedPageBreakCountFromEdit, wordLastRenderedPageBreakCount, isWordLastRenderedPageBreakContainer, wordDynamicBlockKeysFromEdit, wordDynamicBlockKeysFromNode, isWordDynamicBlockContainer, wordDynamicBlockKindFromElementName, wordNoteReferenceKeysFromEdit, validatedWordNoteReferenceKey, wordNoteReferenceKeysFromNode, isWordNoteReferenceContainer } from './wordDocumentEditor.part04.js';
-import { repositionWordProtectedZeroWidthRuns, stripWordProtectedZeroWidthRuns, splitWordCurrentNodesAtOffset, wordCurrentTextLength, commonTextAffixes, isLowSurrogate, isHighSurrogate, sliceWordTextRunEdits, wordVisibleTextValue, revisionRuns, deletedWordRun, usedWordRevisionIds, wordRevisionElement, validatedRevisionMetadata, isEditableTextContainer, containsProtectedRunContent, patchParagraphFormat, patchTabStops, patchTrackedParagraphFormat, wordPropertyState, requireListNumberingId, requireParagraphListNumberingId, ensureWordListDefinitions, ensureWordCustomListDefinition, validateWordListDefinition, findMatchingListDefinition, addNumberingPictureBullet, pruneGeneratedWordListDefinitions, referencedWordNumberingIds, isGeneratedListId, collectPictureRelationshipIds, hasInternalRelationshipTarget, findCompatibleNumbering, createListAbstract, nextNumericId, createParagraph, createEditableRunNode, validateWordStructuredInlineElementExclusivity, validateWordStoryReferenceMark, wordStoryReferenceMarkElementName, validateWordNoteSeparatorMark, wordNoteSeparatorMarkElementName, createWordMathAstExpression } from './wordDocumentEditor.part05.js';
-import { tableCellsForExactGridRange, tableCellAtGridColumn, setTableCellVerticalMerge, tableCellVerticalMerge, ensureWordTableGrid, tableRowGridColumnCount, tableCellGridSpan, setTableCellGridSpan, insertWordTableCellAtGridColumn, deleteWordTableCellAtGridColumn, createTableCell, validatedStructureIndex, createPageBreak, insertBodyBlock, patchSectionLayout, insertWordSectionBreak, deleteWordSectionBreak, setWordHeaderFooter, wordPageNumberField, deleteWordHeaderFooter, wordStoryReferenceInsertionIndex, insertWordNote, updateWordNote, updateWordNoteSpecialStory, nextWordSpecialNoteId, deleteWordNote, openWordNotesPart, ensureWordNotesPart, ensureWordSpecialNoteSettings, createWordNoteElement, createWordSpecialNote, requireWordNote, directWordChildrenInEngine, validatedWordNoteText, validatedWordSectionIndex, validatedPageLength, addWordImage, patchWordImageProperties, updateWordChart, updateWordChartEx } from './wordDocumentEditor.part07.js';
-import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension, replaceChartExLevelPoints, insertBeforeDrawingChildren, updateWordDiagram, WORDPROCESSING_INK_URI, INKML_NAMESPACE, insertWordInk, updateWordInk, deleteWordInkDrawing, requireWordInkTarget, findWordInkTargets, validateWordInkEdit, createInkMlPart, patchInkMlBrush, patchInkMlTraces, inkBrushProperties, inkTraceFormatChannels, inkChannelsForTraces, inkTraceText, formatInkNumber, validatedOptionalDrawingText, updateWordLegacyDrawing, deleteWordLegacyDrawing, requireWordLegacyDrawing, patchVmlShapeStyle, vmlParentGroupCoordinateSpace, vmlGroupCoordinateSpace, parseVmlStyleDeclarations, engineVmlLayoutLength, roundVmlCoordinate, patchVmlTextBoxProperties, patchVmlTextBoxText, patchVmlWrap, patchVmlStyleAttribute, replaceWordOlePart, replaceWordOleLinkTarget, replaceWordOlePreview, replacePartRelationshipTarget, removeRelationshipAndUnusedPart, removePartIfUnreferenced, archivePartIsReferenced, sourcePartPathFromRelationships, getRelationshipId, closestAncestor, closestAncestorByLocalName, pruneEmptyLegacyContainers, validatedDrawingLength, validatedDrawingOffset, validatedDrawingRotation, validatedDrawingColor, validatedMimeType, decodeBinaryPart } from './wordDocumentEditor.part08.js';
-import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension, escapeXml } from './wordDocumentEditor.part09.js';
+import { wordNamespaces, assertWordContentControlEditable } from './wordDocumentEditor.part01.js';
+import { validatedWordSymbol, cloneWordElement, cloneOoxmlNode } from './wordDocumentEditor.part03.js';
+import { tableRows, validatedWordNoteReferenceKey } from './wordDocumentEditor.part04.js';
+import { usedWordRevisionIds, validatedRevisionMetadata, wordPropertyState, nextNumericId, createParagraph,
+  createEditableRunNode, validateWordStoryReferenceMark, wordStoryReferenceMarkElementName,
+  validateWordNoteSeparatorMark, wordNoteSeparatorMarkElementName } from './wordDocumentEditor.part05.js';
+import { ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName,
+  attribute, ensureIgnorableNamespace, ensureNamespace, isWord, removeNode, findParent, normalizeColor } from './wordDocumentEditor.part09.js';
 
 import { wordMeasure } from '../../parser/wordSchemaValues.js';
 import { wordCellDirection, wordTableSide, wordTableWidthLexical } from './wordTableValues.js';
@@ -471,13 +467,22 @@ function validateWordBreakEdit(edit) {
     }
 }
 
-function createTable(context, rows, columns, firstParagraphId, {tableSizing, columnWidth} = {}) {
+type TableOptions = {
+    firstParagraphId?: string;
+    tableSizing?: 'fixed' | 'contents' | 'window';
+    columnWidth?: number;
+};
+
+function createTable(context, rows, columns, { firstParagraphId, tableSizing, columnWidth }: TableOptions = {}) {
     if (tableSizing !== undefined && !['fixed','contents','window'].includes(tableSizing))
         throw new TypeError('Invalid DOCX table sizing');
-    if (tableSizing === 'fixed' && (!Number.isFinite(columnWidth) || columnWidth < .25 || columnWidth > 1584))
-        throw new RangeError('DOCX fixed column width must be between 0.25 and 1584 points');
     const fixed = tableSizing === 'fixed', window = tableSizing === 'window';
-    const gridWidth = fixed ? Math.round(columnWidth*20) : 2400;
+    let gridWidth = 2400;
+    if (fixed) {
+        if (columnWidth === undefined || !Number.isFinite(columnWidth) || columnWidth < .25 || columnWidth > 1584)
+            throw new RangeError('DOCX fixed column width must be between 0.25 and 1584 points');
+        gridWidth = Math.round(columnWidth * 20);
+    }
     const table = wordElement(context, 'tbl');
     assignNewStructuralIdentity(table);
     const properties = wordElement(context, 'tblPr');
@@ -522,11 +527,12 @@ function createTable(context, rows, columns, firstParagraphId, {tableSizing, col
     return table;
 }
 
-function setWordTableProperties(context, table, edit, trackChanges, metadata) {
+type TableRevision = { author?: string; date: string };
+function setWordTableProperties(context, table, edit, trackChanges, metadata?: TableRevision) {
     patchTrackedWordProperties(context, table, 'tblPr', 'tblPrChange', 0, trackChanges, metadata, 'table format', (properties) => patchWordTableProperties(context, properties, edit));
 }
 
-function setWordTableRowProperties(context, table, rowOrIndex, edit, trackChanges, metadata) {
+function setWordTableRowProperties(context, table, rowOrIndex, edit, trackChanges, metadata?: TableRevision) {
     let row = rowOrIndex;
     if (typeof rowOrIndex === 'number') {
         const rows = tableRows(table);
@@ -1172,7 +1178,7 @@ function tableCellEdge(cell, side) {
     return directWordChild(borders, side) ?? directWordChild(borders, alias);
 }
 
-function replaceTableCellEdge(context, cell, side, value) {
+function replaceTableCellEdge(context, cell, side, value?: ReturnType<typeof tableCellEdge>) {
     const existing = tableCellEdge(cell, side);
     if (existing === value) return;
     const properties = ensureWordChild(context, cell, 'tcPr', 0);

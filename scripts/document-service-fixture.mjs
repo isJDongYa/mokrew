@@ -1,10 +1,8 @@
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { installed, tree } from './document-check.mjs';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
-const { documentTools } = await import(pathToFileURL(resolve(tree, 'node_modules/@mokrew/growth.documents/dist/tools/contracts.js')));
-const { createStorage } = await import(pathToFileURL(resolve(tree, 'node_modules/@mokrew/growth.documents/dist/storage/index.js')));
+const { documentTools } = await installed('growth.documents/dist/tools/contracts.js');
+const { createStorage } = await installed('growth.documents/dist/storage/index.js');
 
 export function fixtureFiles(files) {
   return Object.create(files, Object.getOwnPropertyDescriptors(createStorage(files)));
@@ -20,8 +18,8 @@ export function fixtureTools(owner, format) {
 // still use the same installation, resource checks and contexts as production.
 export async function fixtureEngine(format) {
   const load = createRequire(import.meta.url);
-  const { installation } = await import(pathToFileURL(resolve(tree, 'node_modules/@mokrew/tree/dist/installation.js')));
-  const { definition } = await import(pathToFileURL(resolve(tree, 'node_modules/@mokrew/growth/dist/module.js')));
+  const { installation } = await installed('tree/dist/installation.js');
+  const { definition } = await installed('growth/dist/module.js');
   const release = installation(tree);
   const part = release.components.find(item => item.declaration.id === 'mokrew.document.' + format);
   if (!part) throw new Error('Fixture engine not installed ' + format);

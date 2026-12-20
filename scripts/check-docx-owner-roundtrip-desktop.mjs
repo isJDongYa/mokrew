@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { ownerImageParts } from './docx-owner-images.mjs';
 import { edgeImageFiles } from './check-docx-source-changes-desktop.mjs';
 import { probe } from './check-docx-page-geometry-desktop.mjs';
 import { localDocxDriver } from './check-docx-visual-desktop.mjs';
-import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 
 export const ownershipFiles=edgeImageFiles;
 const main='word/report.xml',rels='word/_rels/report.xml.rels',types='[Content_Types].xml';
@@ -53,7 +54,6 @@ function canonical(bytes){
 }
 const imageCommand=(id,bytes)=>({kind:'word.replaceImage',drawingId:id,fileName:'rechecked.png',mimeType:'image/png',base64:Buffer.from(bytes).toString('base64')});
 const moveImage=storyId=>({kind:'word.setImageProperties',storyId,drawingId:'98',placement:'floating',horizontalOffset:12,verticalOffset:23});
-
 
 export async function checkOwnerRoundtrip(ctx) {
   const {project,savedChecklistSamples:out,activeDocument,host,shot,until}=ctx;

@@ -1,6 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
 export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fields' | 'annotations', pageNumber: number,

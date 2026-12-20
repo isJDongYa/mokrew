@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-import-slides');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fromTree = name => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name)));
 const runtime = 'growth.document.pptx/dist/engine/pptxRuntime/';
 const { createPptxDocumentSession } = await fromTree(runtime + 'session.js');
@@ -56,7 +56,6 @@ for (const [theme, color] of [['source','#156082'],['destination','#4F81BD']]) {
       const pendingBytes = session.serialize();
       const receipt = session.apply(command(theme, [1,2], 1));
       assert.equal(receipt.changed, true);
-      assert.equal(session.state().legacyFallbackCount, 0);
       const live = session.ast();
       assert.strictEqual(live.source, baseline.source);
       assert.strictEqual(live.presentation.slides[0], pending.presentation.slides[0]);

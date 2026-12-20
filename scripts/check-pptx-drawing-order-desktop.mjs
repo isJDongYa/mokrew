@@ -31,26 +31,35 @@ export async function checkPptxDrawingOrderDesktop(context) {
     if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, suffix + '.pptx'));
   };
 
-  async function pixel() {
-    const slideSize = (await view()).slideSize;
-    const clip = await evaluate(`(() => {
-      const rect = ${ui(page)}.getBoundingClientRect();
-      return {x:Math.round(rect.left + rect.width * ${3_820_000 / slideSize.width}),
-        y:Math.round(rect.top + rect.height * ${4_200_000 / slideSize.height}),width:1,height:1,scale:1};
-    })()`);
-    const result = await call('Page.captureScreenshot', { clip, format: 'png' });
-    const context = createCanvas(1, 1).getContext('2d');
-    context.drawImage(await loadImage(Buffer.from(result.data, 'base64')), 0, 0, 1, 1);
-    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
-  }
-
   async function waitPaint(expected) {
-    let actual;
-    await until(async () => {
-      actual = await pixel();
-      return expected.every((color, index) => Math.abs(actual[index] - color) <= 3);
-    }, 'paint the physically topmost shape at the overlap');
-    return actual;
+    const slideSize = (await view()).slideSize;
+    const relative = { x: 3_820_000 / slideSize.width, y: 4_200_000 / slideSize.height };
+    const context = createCanvas(1, 1).getContext('2d');
+    let sample;
+    try {
+      await until(async () => {
+        const at = await evaluate(`(() => {
+          const rect = ${ui(page)}.getBoundingClientRect();
+          const x = rect.left + rect.width * ${relative.x};
+          const y = rect.top + rect.height * ${relative.y};
+          return { x, y, width: innerWidth, height: innerHeight };
+        })()`);
+        // Capture the compositor output before mapping CSS coordinates to physical pixels.
+        const capture = await call('Page.captureScreenshot', { format: 'png' });
+        const image = await loadImage(Buffer.from(capture.data, 'base64'));
+        const x = Math.floor(at.x * image.width / at.width), y = Math.floor(at.y * image.height / at.height);
+        assert.ok(x >= 0 && x < image.width && y >= 0 && y < image.height, JSON.stringify(at));
+        context.clearRect(0, 0, 1, 1);
+        context.drawImage(image, x, y, 1, 1, 0, 0, 1, 1);
+        const rgba = [...context.getImageData(0, 0, 1, 1).data];
+        sample = { at, x, y, width: image.width, height: image.height, rgba };
+        return rgba[3] === 255 && expected.every((color, index) => Math.abs(rgba[index] - color) <= 3);
+      }, 'paint the physically topmost shape at the overlap');
+    } catch (cause) {
+      await shot('pptx-order-overlap-failure');
+      throw new Error('Expected overlap '+expected+' at '+JSON.stringify(sample), { cause });
+    }
+    return sample.rgba.slice(0, 3);
   }
 
   async function move(id, action) {

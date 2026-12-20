@@ -192,6 +192,9 @@ export async function checkPptxCellTextFormatDesktop(context) {
     ['撤销', start.cursor + 2, styled], ['撤销', start.cursor + 1, typed],
     ['重做', start.cursor + 2, styled], ['重做', start.cursor + 3, changed.cell],
   ]) {
+    const { revision } = await status();
+    await until(() => evaluate(`${ui(canvas)}?.dataset.documentRevision === ${JSON.stringify(String(revision))}
+      && !${ui(cell)}.hasAttribute('data-slide-text-committing')`), 'render the current table revision before ' + label);
     await history(label);
     await until(async () => (await status()).cursor === cursor, label + ' the exact native table edit');
     const restored = (await snapshot()).cell;

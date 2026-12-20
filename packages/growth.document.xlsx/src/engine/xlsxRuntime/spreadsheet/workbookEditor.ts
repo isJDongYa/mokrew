@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookEditor.mjs
+import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import { renamePivotSheetLinks } from './chartSheetLinks.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
 import { parseXlsxSharedStringTable,synchronizeSharedStringCounts } from './sharedStrings.js';
@@ -40,11 +41,7 @@ export function applyXlsxWorksheetTransferParts(entries, source, preferred, posi
     const before = workbookEditContext(entries);
     validateXlsxSheetName(preferred);
     const names = new Set(before.model.sheets.map(sheet=>sheet.name.toLocaleLowerCase('und')));
-    let name=preferred;
-    for (let index=2; names.has(name.toLocaleLowerCase('und')); index++) {
-        const suffix=' ('+index+')';
-        name=preferred.slice(0,31-suffix.length)+suffix;
-    }
+    const name = availableWorksheetName(preferred, names);
     addSheet(entries,before,{name,position});
     const after = workbookEditContext(entries);
     const sheet = after.model.sheets.find(item=>item.name===name);

@@ -4,7 +4,6 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokre
 import { validateOoxmlSchema } from '@mokrew/document/opc/ooxml/schemaValidation';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { usesLegacyWorkbookConventions } from './workbookProducer.js';
-import { serializeXlsxXmlTree } from '../opc/xmlPartBytes.js';
 import { contentDrawingNamespace, drawingContentDetails } from './drawingContent.js';
 import type { XmlElement } from './xmlMappedFields.js';
 
@@ -215,9 +214,8 @@ export function validateXlsxXmlStores(entries:Entries,stores:XmlStores|undefined
   if(!parts.length)return;
   // Only validate standardized parts. schemaRef values are metadata, never
   // names of files to open, and generic XML may contain any vocabulary.
-  const input=new Map<string,Uint8Array>();
   const lowercaseIds=new Set(stores.items.filter(s=>s.itemID!==s.itemID?.toUpperCase()).map(s=>s.propertiesPart));
-  for(const {path} of parts){
+  const result = validateOoxmlSchema(path => {
     let tree=inspectXlsxPartTree(entries,path);
     if(lowercaseIds.has(path)){
       // Project only the validated itemID onto an XSD copy. The original
@@ -228,9 +226,8 @@ export function validateXlsxXmlStores(entries:Entries,stores:XmlStores|undefined
       const id=item?.attributes.find(a=>a.name.namespaceUri===ns && a.name.localName==='itemID');
       if(id)id.value=id.value.toUpperCase();
     }
-    input.set(path,serializeXlsxXmlTree(tree));
-  }
-  const result=validateOoxmlSchema(input,parts,profile.conformance);
+    return tree;
+  }, parts, profile.conformance);
   if(result.issues.length)throw new Error(result.issues[0]!.part+': '+result.issues[0]!.detail);
   if(result.checkedParts!==parts.length)throw new Error('Missing XSD for an XLSX shared XML part');
 }

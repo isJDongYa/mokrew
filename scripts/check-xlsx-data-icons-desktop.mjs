@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -5,7 +6,7 @@ import {join} from 'node:path';
 const name='xlsx-views-data-icons.xlsx';
 const sheetId='workbook:sheet:1';
 const guid='{ABCDEFBC-8555-4FFD-9CAC-644853637B57}';
-const sessions=()=>import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const sessions=()=>installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 
 export const xlsxDataIconFixtures=[{name, async create(path){
   const {createEmptyXlsxDocumentSession:blank}=await sessions();

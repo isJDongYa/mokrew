@@ -1,7 +1,8 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {compileDocxArchive} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
-import {originalDocxXmlPartBytes} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/xmlPart.js';
+const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+const { originalDocxXmlPartBytes } = await installed('growth.document.docx/dist/engine/docxRuntime/ast/xmlPart.js');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 
 export const copy=resources=>new Map(Array.from(resources,([path,data])=>[path,Buffer.from(data)]));

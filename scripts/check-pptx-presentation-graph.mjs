@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -8,7 +9,6 @@ import { unzipSync, zipSync } from 'fflate';
 
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-presentation-graph');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const model = pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js'));
 const { createPptxDocumentSession } = await import(model.href);
 const main = 'ppt/presentation.xml';
@@ -71,7 +71,6 @@ function replaceFirstTitle(session) {
   assert.ok(title?.text);
   const receipt = session.apply({ kind: 'presentation.replaceText', slideId: id, search: title.text, replacement: regularText });
   assert.equal(receipt.changed, true);
-  assert.equal(session.state().legacyFallbackCount, 0);
 }
 
 function checkGraph(session, edited = false) {
@@ -163,7 +162,6 @@ test('PPTX-P074 PPTX-P075 PPTX-P076 PPTX-P077 PPTX-P081 retain saved view, split
   const guides = [{ orientation: 'vertical', position: 2_133_600 }, start.guides[1]];
   sourceDoc.apply({ kind: 'presentation.setViewProperties', ...start, guides });
   const compiled = sourceDoc.save();
-  assert.equal(sourceDoc.state().legacyFallbackCount, 0);
   sourceDoc.close();
   const reopened = open(guided, compiled);
   assert.deepEqual(reopened.ast().presentation.viewProperties, { ...start, guides });

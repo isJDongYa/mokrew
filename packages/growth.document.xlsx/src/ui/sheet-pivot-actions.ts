@@ -1,3 +1,4 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import {generatePivotReference,togglePivotReference} from './sheet-pivot-reference.js';
 import {gridPickButton} from './sheet-tool-controls.js';
 import type {RangePicker} from './sheet-page-setup.js';
@@ -5,9 +6,8 @@ import {splitTool} from './sheet-style-actions.js';
 import { openFilterConnections } from './sheet-pivot-slicer-editor.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeField } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 
 const enabled=new WeakMap<HTMLElement,boolean>();
 const colors=['#65798a','#3679af','#db753a','#7a7e85','#ce9a28','#4489b3','#56865b'];

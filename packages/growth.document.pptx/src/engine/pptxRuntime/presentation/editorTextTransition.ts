@@ -3,7 +3,7 @@
 import * as path from 'node:path';
 import { localPptxFileAction } from '../ast/drawingAction.js';
 import { pairedModelDrawing, synchronizeModelFrame } from './editorXmlSupport.js';
-import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
+import { isStraightDrawingLinePreset } from '@mokrew/pptx-shared/drawing-line';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';

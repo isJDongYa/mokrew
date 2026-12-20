@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import {designCases,prepareDesign,prepareDesignInput,runDesign} from './check-pptx-design-cases.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -5,7 +6,7 @@ import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {checkSessionDesktop} from './check-document-session-desktop.mjs';
 import {typeInSlideShape} from './check-pptx-text-input.mjs';
-import {createPptxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
+const { createPptxDocumentSession: open } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 
 const label=process.env.MOKREW_PPTX_REVIEW_CASE??'CM-04';
 const samples={

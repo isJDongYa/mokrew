@@ -1,5 +1,5 @@
-import type { Fields } from '@mokrew/workbench/ui/values';
-import { slidePictureResources } from '@mokrew/document/ui/slide-picture-resources';
+import type { Fields } from '@mokrew/contracts/field-values';
+import { slidePictureResources } from './slide-picture-sources.js';
 
 export type PictureBatchSettings = { mode: 'rotate' | 'deskew'; degrees: number }
   | { mode: 'watermark'; text: string; opacity: number }

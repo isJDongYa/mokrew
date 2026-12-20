@@ -1,0 +1,353 @@
+[
+  {
+    "name": "pdf-core-mokrew-k222-public-lease-f65522485d4f.pdf",
+    "key": "lease",
+    "category": "中文合同",
+    "title": "北京市住房租赁合同示范文本 BF-2023-0603",
+    "source": "https://www.beijing.gov.cn/fwcj/attachments/67c01d8441ecec12898c8d92.pdf",
+    "group": "public",
+    "task": "检索合同编号和租赁标题，跳到末页",
+    "risk": "中文 CID、空白横线和分页",
+    "sha256": "f65522485d4fff92c5d57365911bf71edf8e85df750b59f1225a83fa0a4145d0",
+    "expected": {
+      "pages": 21,
+      "versionCount": 1,
+      "linearized": false,
+      "width": 595.3,
+      "height": 841.9,
+      "chars": 70,
+      "firstTextSha256": "853da3c86376d9bc54376841e3ee69328b27fa049c9ed1dbd3ed698ee8e20d94",
+      "term": "BF-2023-0603",
+      "images": 0,
+      "drawings": 2,
+      "links": 0,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-invoice-122543cc1bad.pdf",
+    "key": "invoice",
+    "category": "中文票据",
+    "title": "广东税务公开票样",
+    "source": "https://guangdong.chinatax.gov.cn/gdsw/zjfg/2020-12/21/a1533a3cb6e14c71b65f70e03dfc658c/files/d18b3901993e4ed9995f414acd23a6d4.pdf",
+    "group": "public",
+    "task": "读附件题名并核对空白票样图",
+    "risk": "不能把图中空白格误作可填写字段",
+    "sha256": "122543cc1bad3376dbc9e80e5f2ac1ef4566fdd8e731e6c3e6deb35e3f097212",
+    "expected": {
+      "pages": 1,
+      "versionCount": 1,
+      "linearized": false,
+      "width": 595.3,
+      "height": 841.9,
+      "chars": 15,
+      "firstTextSha256": "917bb39e5b53d4928e0ee7ebb7dbe9d9c3f49d2624c0f4c61f36ef756b07ac20",
+      "term": "增值税电子专用发票",
+      "images": 1,
+      "drawings": 0,
+      "links": 0,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-invoice2-beed7e9e2ebb.pdf",
+    "key": "invoice2",
+    "category": "中文票据",
+    "title": "江苏税务数电票样式",
+    "source": "https://jiangsu.chinatax.gov.cn/module/download/downfile.jsp?classid=0&filename=90d36ca07e8848439f8c38e55dae6545.pdf",
+    "group": "holdout",
+    "task": "读第一页标题，切到末页",
+    "risk": "票面图像与中文可搜索题名分层",
+    "sha256": "beed7e9e2ebbfa6c878352594bc2baf815e287a46d878384243d403d79b1a491",
+    "expected": {
+      "pages": 9,
+      "versionCount": 1,
+      "linearized": false,
+      "width": 595.3,
+      "height": 841.9,
+      "chars": 20,
+      "firstTextSha256": "4e55fa6045e90d9338cdc0ddae5a256a2b6f873a499b726e1ce3e1350423e4fc",
+      "term": "数电票样式",
+      "images": 1,
+      "drawings": 1,
+      "links": 0,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-drawing-f585bfd6cce5.pdf",
+    "key": "drawing",
+    "category": "工程图",
+    "title": "加州交通局桥梁构造详图",
+    "source": "https://dot.ca.gov/-/media/dot-media/programs/engineering/documents/bridgestandarddetails/chap-16/20220414_xs16-119-1-a11y.pdf",
+    "group": "public",
+    "task": "按工程图幅重绘并核对矢量路径",
+    "risk": "极细线、旋转标注、图签和密集几何",
+    "sha256": "f585bfd6cce5203dad3b4bcba379077e62f823d2e9b2a2d4843e516dcea879c2",
+    "expected": {
+      "pages": 1,
+      "versionCount": 1,
+      "linearized": false,
+      "width": 1224.0,
+      "height": 792.0,
+      "chars": 3549,
+      "firstTextSha256": "2f99a2e36d259ba3d28501af30310edcc6919646916a9d0fb8cf44982401ab1a",
+      "term": "BRIDGE",
+      "images": 0,
+      "drawings": 8012,
+      "links": 0,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-survey-dc9d98497d2d.pdf",
+    "key": "survey",
+    "category": "工程图",
+    "title": "加州交通局坡面铺砌详图",
+    "source": "https://dot.ca.gov/-/media/dot-media/programs/engineering/documents/bridgestandarddetails/chap-4/201407-xs4-210-a11y.pdf",
+    "group": "holdout",
+    "task": "打开横向图纸并核对原始尺寸",
+    "risk": "标注拆为单字，多种线宽和裁切",
+    "sha256": "dc9d98497d2d1dd75302e73d31cd1642e8cdd04345de7d600363340199c0274b",
+    "expected": {
+      "pages": 1,
+      "versionCount": 1,
+      "linearized": true,
+      "width": 1224.0,
+      "height": 792.0,
+      "chars": 174,
+      "firstTextSha256": "f3c67b800a166bd85b511984a054ed62519d5785b5b8064296bf862d623c40f5",
+      "term": "XS",
+      "images": 0,
+      "drawings": 7299,
+      "links": 0,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-register-e57f71a327ef.pdf",
+    "key": "register",
+    "category": "签署文件",
+    "title": "美国政府出版局联邦公报卷首",
+    "source": "https://www.govinfo.gov/content/pkg/FR-2024-06-04/pdf/FR-2024-06-04-FrontMatter.pdf",
+    "group": "public",
+    "task": "离线核对签名范围、版本和公报日期",
+    "risk": "非本机信任根，不能把完整性等同于信任",
+    "sha256": "e57f71a327ef8caaa74f7f690feab6976299b56643504acba224fd7d0caa37f9",
+    "expected": {
+      "pages": 7,
+      "versionCount": 2,
+      "linearized": false,
+      "width": 612.0,
+      "height": 792.0,
+      "chars": 224,
+      "firstTextSha256": "5ca4e66f71b033791694591cdbf6fab13334e4692e77fc6fde2aef5d2caf5320",
+      "term": "June4,2024",
+      "images": 2,
+      "drawings": 43,
+      "links": 0,
+      "widgets": 1,
+      "signatures": [
+        {
+          "ref": [
+            119,
+            0
+          ],
+          "range": [
+            0,
+            466113,
+            478311,
+            16567
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-forms-2d420cbb4123.pdf",
+    "key": "forms",
+    "category": "业务表单",
+    "title": "美国国税局 W-9 空白税表",
+    "source": "https://www.irs.gov/pub/irs-pdf/fw9.pdf",
+    "group": "public",
+    "task": "读取字段和第一页控件并比对用途",
+    "risk": "历史 XFA、权限签名和重复字段",
+    "sha256": "2d420cbb4123dcf1fb82595b2359cfbb5d81f00b9df9d359fcc7af361d093f53",
+    "expected": {
+      "pages": 6,
+      "versionCount": 2,
+      "linearized": true,
+      "width": 611.976,
+      "height": 791.968,
+      "chars": 4727,
+      "firstTextSha256": "52543e4c4690406d63f1a5449d069c30a942cbd43681e590a6614ddc548b863f",
+      "term": "W-9",
+      "images": 0,
+      "drawings": 71,
+      "links": 0,
+      "widgets": 23,
+      "signatures": [
+        {
+          "ref": [
+            1075,
+            0
+          ],
+          "range": [
+            0,
+            127526,
+            139796,
+            1019
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-browser-51e56b5c8d20.pdf",
+    "key": "browser",
+    "category": "浏览器导出",
+    "title": "Chrome 本机打印美国国税局 W-9 说明网页",
+    "source": "https://www.irs.gov/forms-pubs/about-form-w-9",
+    "group": "public",
+    "task": "检索说明标题并核对链接区",
+    "risk": "链接与文字拆分、纸张分页、字体子集",
+    "sha256": "51e56b5c8d20b5d34ad95a4f173f5bc2892faa9a769911cc44b311d8c8a29856",
+    "expected": {
+      "pages": 2,
+      "versionCount": 1,
+      "linearized": false,
+      "width": 612.0,
+      "height": 792.0,
+      "chars": 975,
+      "firstTextSha256": "8f5c6f8aed364b9ad1509d393f351259d9980981abe22a7001d3cab43310c2ea",
+      "term": "FormW-9",
+      "images": 0,
+      "drawings": 28,
+      "links": 36,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-census-be71887f644e.pdf",
+    "key": "census",
+    "category": "扫描件",
+    "title": "美国人口普查局 1910 年空白调查表影印件",
+    "source": "https://www.census.gov/content/dam/Census/programs-surveys/decennial/technical-documentation/questionnaires/1910-questionnaire.pdf",
+    "group": "public",
+    "task": "查看底图和文字层并查 CENSUS",
+    "risk": "低分辨率小字、纸面旋转和原有 OCR 误识别",
+    "sha256": "be71887f644e1c10ecd90d189047615ba2a75c3e20bd1d39fb4e121ce778f170",
+    "expected": {
+      "pages": 1,
+      "versionCount": 1,
+      "linearized": false,
+      "width": 720.0,
+      "height": 495.3592,
+      "chars": 398,
+      "firstTextSha256": "6694ab38b738d042dce374667f5b37c3738a2cf902d5b02c538755d8bd54be15",
+      "term": "CENSUS",
+      "images": 1,
+      "drawings": 0,
+      "links": 0,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-scannedbill-b92b6dd188c2.pdf",
+    "key": "scannedbill",
+    "category": "账单与多次保存",
+    "title": "Georgetown Divide 公用事业局水费账单读法原件",
+    "source": "https://www.gd-pud.org/files/829382268/How%2Bto%2BRead%2Byour%2Bwater%2Bbill.pdf",
+    "group": "public",
+    "task": "查应付总额标签，核对多轮增量和首屏扫描图",
+    "risk": "可搜索层错序、表格金额以及线性化和真实增量的区别",
+    "sha256": "b92b6dd188c2f8d85b879defa38203e263351e96d91d8f98d9eb8b1af1df3fc1",
+    "expected": {
+      "pages": 2,
+      "versionCount": 4,
+      "linearized": true,
+      "width": 612.24,
+      "height": 792.0,
+      "chars": 1471,
+      "firstTextSha256": "9e0b6a76a4cd3b50ce3d4d72604e73295ee0cf0972e5454c90baf58e6c1b5ed3",
+      "term": "AMOUNTDUE",
+      "images": 1,
+      "drawings": 25,
+      "links": 0,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-statement-b97f70065ea9.pdf",
+    "key": "statement",
+    "category": "账单",
+    "title": "底特律自来水和排污部门账单导读",
+    "source": "https://detroitfuturecity.com/wp-content/uploads/2018/04/DWSD-How-to-Read-Your-DWSD-Bill-November-2016.pdf",
+    "group": "holdout",
+    "task": "区分示例金额说明与账单合计，跳页",
+    "risk": "图文叠放、重复标题、多字体",
+    "sha256": "b97f70065ea9232f2fc309307bc946b7adb7a13f6479f0af0ed970571f389991",
+    "expected": {
+      "pages": 2,
+      "versionCount": 1,
+      "linearized": true,
+      "width": 612.0,
+      "height": 792.0,
+      "chars": 1309,
+      "firstTextSha256": "16bd7de153174a28111aef9ca5bde3f6638358494869ea61a9bd6e749830a804",
+      "term": "amountdue",
+      "images": 6,
+      "drawings": 44,
+      "links": 0,
+      "widgets": 0,
+      "signatures": []
+    }
+  },
+  {
+    "name": "pdf-core-mokrew-k222-public-record-7a2e9e566f90.pdf",
+    "key": "record",
+    "category": "扫描出版物与签署",
+    "title": "美国政府出版局 1875 年国会记录影印本",
+    "source": "https://www.govinfo.gov/content/pkg/GPO-CRECB-1875-pt2-v3/pdf/GPO-CRECB-1875-pt2-v3-10-2.pdf",
+    "group": "holdout",
+    "task": "读扫描页首并核对签署修订",
+    "risk": "双栏 OCR、分离式签名与扫描图",
+    "sha256": "7a2e9e566f90f6670cef4b8893eb973ffc92a20118e4337b50e2e5d87e86825d",
+    "expected": {
+      "pages": 13,
+      "versionCount": 2,
+      "linearized": false,
+      "width": 631.8,
+      "height": 824.4,
+      "chars": 8101,
+      "firstTextSha256": "1e015683269b54f4143753a89ba8398ac5faa32c0f2477906a41737ab483a20b",
+      "term": "CONGRESSIONALRECORD",
+      "images": 1,
+      "drawings": 48,
+      "links": 0,
+      "widgets": 1,
+      "signatures": [
+        {
+          "ref": [
+            332,
+            0
+          ],
+          "range": [
+            0,
+            5430957,
+            5471823,
+            16933
+          ]
+        }
+      ]
+    }
+  }
+]

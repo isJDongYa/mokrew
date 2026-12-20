@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -8,7 +9,6 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 const filename='xlsx-128-worksheet-spelling-selection.xlsx';
 const path=resolve(process.argv[2] ?? resolve(process.env.MOKREW_TEST1_DIR ?? '../../test_echo_code/test1', '__echoink_document_fixtures__/xlsx'),filename);
 const output=resolve(process.argv[3] ?? 'dist/test-results/xlsx-spelling');
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const {createXlsxDocumentSession}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
 const {readXlsxSpelling}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/spellingView.js')).href);
 const {spellingRichValue}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-spelling-runs.js')).href);
@@ -49,7 +49,6 @@ test('XLSX-E107 native spelling correction isolates a shared string alias and pr
   const prior=style(book);
   assert.ok(prior>0);
   book.apply({kind:'sheet.setTypedCell',sheetId:id,cell:picked.cell,content:{kind:'inlineString',value:{kind:'plain',text:correction}}});
-  assert.equal(book.state().legacyFallbackCount,0);
   const saved=book.save();
   const reopened=workbook(saved);
   assert.equal(style(reopened),prior);

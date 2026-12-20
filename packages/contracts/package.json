@@ -7,6 +7,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "exports": {
+    "./field-values": { "types": "./src/field-values.ts", "default": "./dist/field-values.js" },
     "./pending": {
       "types": "./src/pending.ts",
       "default": "./dist/pending.js"
@@ -108,6 +109,10 @@
     "./file-encodings": {
       "types": "./src/file-encodings.ts",
       "default": "./dist/file-encodings.js"
+    },
+    "./workbook-window": {
+      "types": "./src/workbook-window.ts",
+      "default": "./dist/workbook-window.js"
     },
     "./file-format": {
       "types": "./src/file-format.ts",

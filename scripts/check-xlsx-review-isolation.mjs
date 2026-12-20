@@ -1,19 +1,20 @@
+import { buildId, installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {fixture,first,second,set,sheet,ledger,formula,source} from './xlsx-review-fixtures.mjs';
-import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {CompatibilitySession} from '../dist/tree/node_modules/@mokrew/document/dist/compatibility.js';
-import {workbookPolicy} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/render/workbookTarget.js';
-import {planCompatibility, sameCopyResult} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/compatibility.js';
-import {calculateXlsxModel} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaCalculation.js';
+const { createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { CompatibilitySession } = await installed('document/dist/compatibility.js');
+const { workbookPolicy } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/render/workbookTarget.js');
+const { planCompatibility, sameCopyResult } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/ast/compatibility.js');
+const { calculateXlsxModel } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaCalculation.js');
 
 const out=resolve(process.argv[2]);
 mkdirSync(out,{recursive:true});
 const digest=data=>createHash('sha256').update(data).digest('hex');
-const build=readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId();
 const read=(book,selector)=>book.readWorkbookView({view:'xlsx-agent-ast',selector:{sheetId:sheet,...selector}}).xlsx;
 const cell=(book,cell,sheetId=sheet)=>read(book,{scope:'cell',sheetId,cell}).cell;
 function sample(t,key,bytes=fixture(key),options={}) {

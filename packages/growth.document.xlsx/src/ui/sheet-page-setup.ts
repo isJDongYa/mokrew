@@ -1,7 +1,7 @@
 import { sheetColumn, sheetRange, isSheetPaperSize, sheetPaperDimensions, sheetPaperSizes } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { printHeading, type PrintRuns } from './sheet-print-view.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 

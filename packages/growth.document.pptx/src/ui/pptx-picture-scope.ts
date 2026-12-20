@@ -1,5 +1,6 @@
 import { element, field } from '@mokrew/workbench/ui/elements';
-import { object, officeLabel, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import { canExportPictures, canProcessPictures } from './pptx-picture-batch.js';
 import { slideTargets } from './slide-canvas-controls.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';

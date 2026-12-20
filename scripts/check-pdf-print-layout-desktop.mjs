@@ -1,3 +1,4 @@
+import { finishedOutput } from './print-download.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -9,12 +10,6 @@ const preview = 'dialog.pdf-print-preview[open]';
 const sheet = page => preview + ` [data-pdf-print-page="${page}"]`;
 const btn = label => 'button[aria-label=' + JSON.stringify(label) + ']';
 const rendered = '.pdf-stage[data-page="1"] canvas.pdf-page';
-function finishedOutput(file) {
-  if (!existsSync(file)) return false;
-  const data=readFileSync(file);
-  if (file.endsWith('.pdf')) return data.subarray(-128).toString('latin1').trimEnd().endsWith('%%EOF');
-  return data.length>12 && data.subarray(-8,-4).toString('ascii')==='IEND';
-}
 const pageSizes = file => [...execFileSync('pdfinfo',['-f','1','-l','3','-box',file],{encoding:'utf8'}).matchAll(/^Page\s+\d+ size:\s+([\d.]+) x ([\d.]+) pts/gm)].map(result => result.slice(1,3).map(Number));
 
 const formSource='pdf-14-form-tree-and-validation.pdf';

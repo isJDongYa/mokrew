@@ -85,9 +85,17 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
   const original = ['Averages','Grades','Thresholds','Quotas','Sales','Range checks'];
   assert.deepEqual(await order(),original);
   await locate('C62');
+  assert.ok(await evaluate(ui(scroller)+'.scrollTop')>400);
+  await valueOf(zoom,'125%');
+  const visibleCursor = async()=>evaluate(`(()=>{
+    const pane=${ui(scroller)},cell=${ui(cell('C62')+'.worksheet-active-cell')};
+    if(!cell || !pane) return false;
+    const box=cell.getBoundingClientRect(), window=pane.getBoundingClientRect();
+    return box.top>=window.top && box.bottom<=window.bottom+1 && box.left>=window.left && box.right<=window.right+1;
+  })()`);
+  await until(visibleCursor,'the visible cursor stays on screen after magnification');
   const offset = await evaluate(ui(scroller)+'.scrollTop');
   assert.ok(offset>400);
-  await valueOf(zoom,'125%');
   await mouseClick(tab('Grades'));
   await active('Grades');
   await until(()=>evaluate(ui(zoom)+'?.value === "100%"'),'the other worksheet retains its own zoom');
@@ -99,6 +107,7 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
   await active('Averages');
   await wait(cell('C62')+'.worksheet-active-cell','returning restores the active address');
   assert.equal(await evaluate(ui(zoom)+'.value'),'125%');
+  await until(visibleCursor,'the restored cursor is visible at the restored magnification');
   assert.equal(await evaluate(ui(scroller)+'.scrollTop'),offset);
   await resize(570,910);
   const scrollTabs = ()=>evaluate(ui(tabs)+'.scrollLeft');

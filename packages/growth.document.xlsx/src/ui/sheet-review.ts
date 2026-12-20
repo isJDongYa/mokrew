@@ -2,8 +2,8 @@ import { sheetAddress } from '@mokrew/document/sheet-layout';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
 
 export type SheetReviewRequest = 'view' | 'editThread' | 'newThread' | 'newNote' | 'previous' | 'next';
 type Target = { sheet: string; cell: string };

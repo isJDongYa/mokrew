@@ -1,5 +1,5 @@
 import {sheetRange,sheetColumn} from '@mokrew/document/sheet-layout';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const preference='sheet.generateGetPivotData';
 export const generatePivotReference=()=>localStorage.getItem(preference)!=='off';

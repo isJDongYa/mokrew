@@ -1,6 +1,7 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, officeLabel, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type {PdfPagePlacement} from './pdf-page-placement.js';
 import {editablePdfField} from './office-pdf.js';

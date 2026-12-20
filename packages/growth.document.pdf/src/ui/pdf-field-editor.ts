@@ -1,8 +1,9 @@
+import type { PdfSelection } from './pdf-selection.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, officeLabel } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { PdfSelection } from '@mokrew/document/ui/office-workbench';
 import {pdfEditableAnnotation} from './office-pdf-annotations.js';
 
 const asHex=(color:unknown,backup='#000000')=>{

@@ -1,4 +1,4 @@
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export type WordCellRange = { startCellId: string; endCellId: string; gridColumn?: number; gridRowId?: string };
 export type WordTableMetrics = { rows: { rowId: string; height: number }[]; columns: number[]; autoHeights?: Record<string,number> };

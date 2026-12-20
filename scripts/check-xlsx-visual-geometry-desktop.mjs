@@ -1,3 +1,4 @@
+import { checkVisibleSelection } from './check-xlsx-name-box-desktop.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync,readFileSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -346,13 +347,14 @@ export async function checkXlsxAccessibleSelection({activeDocument,call,evaluate
   await select('D4');
   await focus(input);
   await accessibleCell('Readings','D4');
-  await select('D4:E5','E5');
+  await select('D4:E5','D4');
+  await checkVisibleSelection({evaluate,ui,until},'D4',['D4','E4','D5','E5']);
   await key('c','KeyC',67,modifier);
   const copy=grid+' .worksheet-copy-outline';
   await until(()=>evaluate('Boolean('+ui(copy)+')'),'the native copy displays its dashed source outline');
   await media([{name:'forced-colors',value:'active'},{name:'prefers-reduced-motion',value:'reduce'}]);
   assert.ok(await evaluate('matchMedia("(forced-colors: active)").matches && matchMedia("(prefers-reduced-motion: reduce)").matches'));
-  assert.equal(await evaluate('getComputedStyle('+ui(copy)+').borderStyle'),'dashed');
+  assert.deepEqual(await evaluate('(()=>{const s=getComputedStyle('+ui(copy)+');return [s.borderStyle,s.filter]})()'),['dashed','none']);
   assert.equal(await evaluate('getComputedStyle('+ui(grid+' .worksheet-active-cell')+').outlineStyle'),'solid');
   await select('F6');
   await call('Input.insertText',{text:'=SUM(B4:C5,E4)'});
@@ -365,6 +367,7 @@ export async function checkXlsxAccessibleSelection({activeDocument,call,evaluate
   })()`);
   await until(()=>evaluate('Boolean('+ui(cell('B4')+'[data-active-reference]')+' && '+ui(cell('E4')+'[data-sheet-reference-color]')+')'),
     'both token identities render when the first one is active');
+  assert.equal(await evaluate(ui(cell('E4'))+'.hasAttribute("data-active-reference")'),false);
   assert.deepEqual(await evaluate(`[getComputedStyle(${ui(cell('B4'))},'::before').borderTopStyle,
     getComputedStyle(${ui(cell('E4'))},'::before').borderTopStyle]`),['solid','dashed']);
   await shot('xlsx-visual-ui-040-forced-colors-reference-and-selection');
@@ -426,7 +429,8 @@ export async function checkXlsxAccessibleSelection({activeDocument,call,evaluate
   await until(async()=>await width()>priorWidth+30,'the native divider expands the properties without shifting the active address');
   assert.equal(await evaluate(ui(name)+'?.value'),'D4');
   await shot('xlsx-visual-ui-024-dragged-properties-and-grid-focus');
-  await mouseClick(propertyPane+' .office-side-title button');
+  assert.equal(await evaluate('Boolean('+ui(propertyPane+' .word-properties-fold')+')'),false);
+  await mouseClick(propertyPane+' .office-side-title button[aria-label="关闭窗格"]');
   await focus(input);
   assert.equal(await evaluate(ui(name)+'?.value'),'D4');
   assert.equal((await status()).revision,before.revision);

@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync,readFileSync,writeFileSync } from 'node:fs';
@@ -679,7 +680,7 @@ async function delayedViews(ctx,test,raw){
 async function authorizedBody(ctx,test,raw) {
   const {host,project,workspace,activeDocument,until,shot}=ctx;
   const path=join(project,name),app=host.runtime;
-  const {createDocxDocumentSession:open}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  const {createDocxDocumentSession:open}=await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
   const session=open(name,raw);
   const hit=session.read({scope:'search',query:'北岸',limit:100}).word.items.find(row=>row.cellId);
   const secret='private-note-fixture';

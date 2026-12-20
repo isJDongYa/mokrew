@@ -18,7 +18,7 @@ export function writeWordHyperlink(context, paragraph, command) {
   const relationship = wordRelationshipNamespace(context);
   const existingId = getOoxmlAttribute(hyperlink, relationship, 'id');
   const anchor = getOoxmlAttribute(hyperlink, context.wordNamespace, 'anchor');
-  const existing = existingId && partRelationshipById(context.entries, context.partPath, existingId, true, context.partChanges);
+  const existing = existingId && partRelationshipById(context.partChanges, context.partPath, existingId, true);
   const current = existing?.targetMode === 'External' ? existing.target : anchor && '#' + anchor;
   if (!hyperlink || current !== command.expectedHref) throw new Error('The Word hyperlink changed. Select it again.');
   if (command.href === null) {
@@ -34,5 +34,5 @@ export function writeWordHyperlink(context, paragraph, command) {
   if (!existingId || !existing?.type.endsWith('/hyperlink')) return;
   let referenced = false;
   visit(context.root, node => { if (getOoxmlAttribute(node, relationship, 'id') === existingId) referenced = true });
-  if (!referenced) removePartRelationship(context.entries, context.partPath, existingId, context.partChanges);
+  if (!referenced) removePartRelationship(context.partChanges, context.partPath, existingId);
 }

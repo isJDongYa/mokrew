@@ -1,8 +1,8 @@
 import { recordWordBreak, recordWordPlacement } from './word-page-metrics.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { measureWordFloatingTable, paintWordFloatingTable } from './word-floating-table.js';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type Point = { x: number; y: number };
 type Edges = { left: number; top: number; right: number; bottom: number };

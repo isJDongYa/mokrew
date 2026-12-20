@@ -1,7 +1,8 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { applyWordConnectedEndpoints, closestWordConnection, wordConnectedEndpoint } from './word-shape-connections.js';
 import type { WordConnection, WordConnectorEnd } from './word-shape-connections.js';

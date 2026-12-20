@@ -1,4 +1,4 @@
-import { wordPageFieldText } from '@mokrew/document/docx/pagination';
+import { wordPageFieldText } from '@mokrew/docx-shared/pagination';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { storySource } from './wordStories.js';
 import { findParagraphLocation } from './documentTree.js';

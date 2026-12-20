@@ -1,4 +1,5 @@
-import { formatXlsxQuotedItems, xlsxQuotedItems } from '@mokrew/document/xlsx/validation-list';
+import { records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { formatXlsxQuotedItems, xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { gridPickButton } from './sheet-tool-controls.js';
@@ -30,7 +31,17 @@ export function positionValidationPrompt(prompt: HTMLElement, grid: HTMLElement,
 }
 
 type ValidationIssue = { cell?: string; anchor?: HTMLElement | null; title?: string; message?: string; severity?: string; related?: string[] };
-type Fields = Record<string, unknown>;
+
+export function requiresDataValidation(command: Fields, sheets: readonly Fields[]): boolean {
+  if (command.kind === 'document.batch') return list(command.commands).some(item => requiresDataValidation(item, sheets));
+  const kind = text(command.kind);
+  const transfer = ['sheet.copyCell','sheet.copyRange','sheet.moveCell','sheet.moveRange'].includes(kind);
+  if (transfer ? ['formats','validation'].includes(text(command.paste))
+    : !['sheet.setCell','sheet.setRange','sheet.setTypedCell','sheet.autoSumSelection','sheet.appendRecord',
+      'sheet.categorizedSubtotal','sheet.consolidateRanges','sheet.createPivotTable'].includes(kind)) return false;
+  const id = transfer ? command.destinationSheetId : command.sheet ?? command.sheetId;
+  return list(sheets.find(sheet => sheet.id === id)?.dataValidations).some(rule => rule.showErrorMessage === true);
+}
 
 function label(app: Workbench, zh: string, en: string) { return officeLabel(app, [zh, en]) }
 
@@ -366,7 +377,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
           return fail(t('最大值必须大于或等于最小值。','The maximum must be greater than or equal to the minimum.'));
       }
       const command:Fields=removing?{kind:'sheet.deleteDataValidation',sheetId,validationId:rule!.id}:{
-        kind:'sheet.setDataValidation',sheetId,validationId:rule?.id,
+        kind:'sheet.setDataValidation',sheetId,...(rule && {validationId:rule.id}),
         // Author edited quoted choices through the base alternate-content
         // form. Leave imported extension rules in place on range-only edits.
         source:listText!==undefined&&listText!==rule?.listText?'base':
@@ -393,7 +404,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
           pending.length=0;pending.push(plan.remaining as Fields);
           if(!removing){
             const anchor=plan.anchor as Fields;
-            for(const key of ['formula1','formula2'] as const)if(command[key]===rule[key])command[key]=anchor[key];
+            for(const key of ['formula1','formula2'] as const)if(rule[key]!==undefined && command[key]===rule[key])command[key]=anchor[key];
             delete command.validationId;
             pending.push(command);
           }

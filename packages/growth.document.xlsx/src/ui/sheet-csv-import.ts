@@ -1,8 +1,10 @@
+import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
+import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
-import { xlsxSerialToDateTime } from '@mokrew/document/xlsx/date-serial';
+import { xlsxSerialToDateTime } from '@mokrew/xlsx-shared/date-serial';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeView, SheetSelection } from '@mokrew/document/ui/office-workbench';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 
 type Cell = string | number | boolean | null;
@@ -98,17 +100,17 @@ export function coerceDelimited(source: string, type: ColumnType, dateSystem: Da
   return source;
 }
 
-export function openSheetCsvImport(view: OfficeView, anchor: HTMLElement, selection: SheetSelection, sheetNames: string[], locked: boolean,
+export function openSheetCsvImport(view: SheetWorkbench, anchor: HTMLElement, selection: SheetSelection, sheetNames: string[], locked: boolean,
   workbookDateSystem: () => DateSystem): void {
   view.file(['选择文本、CSV 或 TSV 文件','Select a text, CSV or TSV file'],anchor,['txt','csv','tsv'],async data => {
     if (data.base64.length > 7_000_000) throw new Error(view.tools.label(['CSV 文件不能超过 5 MiB','The CSV file must be at most 5 MiB']));
-    const bytes = Uint8Array.from(atob(data.base64),value => value.charCodeAt(0));
+    const bytes = decodeBase64(data.base64);
     if (bytes.length > 5*1024*1024) throw new Error(view.tools.label(['文本文件不能超过 5 MiB','The text file must be at most 5 MiB']));
     showImport(view,bytes,data.name,selection,sheetNames,locked,workbookDateSystem);
   });
 }
 
-function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selection: SheetSelection, sheetNames: string[], locked: boolean,
+function showImport(view: SheetWorkbench, bytes: Uint8Array, filename: string, selection: SheetSelection, sheetNames: string[], locked: boolean,
   workbookDateSystem: () => DateSystem): void {
   const local = (caption: Caption) => view.tools.label(caption);
   const title = local(['导入文本或 CSV','Import text or CSV']);
@@ -312,7 +314,7 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
       status.textContent = local(['导入区域超出工作表范围','The import extends beyond the worksheet']);
       return;
     }
-    if (newSheet && (!nameValue || nameValue.length>31 || /[\\/\[\]*:?]/u.test(nameValue) || used.has(nameValue.toLowerCase()))) {
+    if (newSheet && (worksheetNameIssue(nameValue) || used.has(nameValue.toLowerCase()))) {
       status.textContent = local(['请输入唯一且有效的工作表名','Enter a unique valid worksheet name']);
       return;
     }

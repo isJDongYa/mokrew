@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { zipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-package');
 const load = name => readFileSync(join(fixtures, name));
@@ -49,7 +49,6 @@ const shape = session => current(session).elements.find(element => element.id ==
 const nativeEdit = (session, search = title, replacement = amended) => {
   const command = { kind: 'presentation.replaceText', slideId: current(session).id, search, replacement, matchCase: true };
   assert.equal(session.apply(command).changed, true);
-  assert.equal(session.state().legacyFallbackCount, 0);
 };
 const writeCase = (name, data) => {
   mkdirSync(artifacts, { recursive: true });
@@ -338,7 +337,12 @@ test('PPTX-P029 and PPTX-E335 accept Standard or Agile passwords and reopen encr
       assert.equal(content.presentation.slides[0].elements.find(element => element.id === '2').text, title);
       assert.equal(bridge.apply(file, { kind: 'presentation.replaceText', slideId: '256',
         search: title, replacement: amended }).changed, true);
-      const next = writeCase('pptx-39-' + version + '-reopened.pptx', await bridge.serialize(file, false));
+      await assert.rejects(()=>bridge.serialize(file,false), /encrypted source/u);
+      const saveId = 'protected-'+version;
+      const name = 'pptx-39-' + version + '-reopened.pptx';
+      writeCase(name, await bridge.serialize(file, false, {saveId}));
+      const next = readFileSync(join(artifacts,name));
+      bridge.saved(file,next,saveId);
       assert.equal(inspectOfficeCompoundContainer(next).method, 'agile');
       const reopened = await createPptxDocumentSessionWithPassword(file, next, { password: secret });
       assert.equal(shape(reopened).text, amended);

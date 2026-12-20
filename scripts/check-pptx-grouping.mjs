@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-grouping');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const runtime = 'growth.document.pptx/dist/engine/pptxRuntime';
 const { createPptxDocumentSession } = await load(runtime + '/session.js');
@@ -141,7 +141,6 @@ test('PPTX group events follow prior and later AST edits and can repeatedly repa
     const last = group('Regrouped', ['4', '6']);
     assert.notEqual(last.id, inner.id);
     assert.notEqual(last.id, outer.id);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const reopened = open(session.serialize());
     try {
       const page = reopened.ast().presentation.slides[0];
@@ -168,7 +167,6 @@ test('PPTX-E109 preserves native text, both composed frames and exact corners of
     const applied = applyPptxTransaction({ ast: parsed.ast, sourceEntries: parsed.entries }, command(page, group.id));
     assert.equal(applied.sourceEntries, parsed.entries);
     assert.deepEqual(parsed.entries, archived);
-    assert.equal(applied.legacyFallbackCount, 0);
     const live = applied.ast.presentation.slides[1];
     const frames = live.elements.filter(item => item.type === 'group');
     assert.deepEqual(frames.map(frame => frame.children.map(item => item.id)), [['4'], ['5']]);
@@ -219,7 +217,6 @@ test('PPTX-E109 promotes an exact solid marker and keeps the sheared table nativ
     command(page, '7'),
   ] });
   assert.equal(applied.sourceEntries, entries);
-  assert.equal(applied.legacyFallbackCount, 0);
   const next = applied.ast.presentation.slides[0];
   const marker = find(next, '8');
   const frame = next.elements.find(item => item.children?.[0].type === 'table');

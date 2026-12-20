@@ -1,6 +1,6 @@
 export const PPTX_PICTURE_BATCH_LIMIT = 16;
 export const PPTX_PICTURE_PAYLOAD_LIMIT = 96 * 1024 * 1024;
-export { PPTX_PICTURE_MAXIMUM_AXIS } from '@mokrew/document/drawing/pptx-picture-effects';
+export { PPTX_PICTURE_MAXIMUM_AXIS } from '@mokrew/pptx-shared/pptx-picture-effects';
 export const PPTX_PICTURE_MAXIMUM_PIXELS = 32 * 1024 * 1024;
 
 export type PictureRasterMime = 'image/png' | 'image/jpeg' | 'image/webp';

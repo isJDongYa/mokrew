@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 // Local chart round trips. Export with:
 // node scripts/pptx-chart-workbook.mjs input.pptx slideId shapeId new.xlsx
 // Edit the chart's source in a spreadsheet editor, then copy the actual chart
@@ -9,7 +10,6 @@ import { basename, resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync, zipSync } from 'fflate';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load=(pkg,file)=>import(pathToFileURL(join(tree,'node_modules/@mokrew',pkg,'dist',file)));
 const {createXlsxDocumentSession}=await load('growth.document.xlsx','engine/xlsxRuntime/session.js');
 const {parseChartWorkbookAst}=await load('document','drawing/chartWorkbook.js');

@@ -1,6 +1,7 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 const possibleChannels = new Map([['GRAY',1],['RGB',3],['CMYK',4]]);

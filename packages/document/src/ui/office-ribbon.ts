@@ -1,10 +1,19 @@
-import type { slideRibbonSettings } from '@mokrew/growth.document.pptx/ui';
-import type { wordQuickAccess, WordQuickAction } from '@mokrew/growth.document.docx/ui';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-import { officeLabel, solidColor, type Fields, type Caption } from '@mokrew/workbench/ui/values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { solidColor, type Fields } from '@mokrew/contracts/field-values';
+
+export type QuickAction = {
+  id:string; control:HTMLButtonElement; label?:string; standard?:boolean; unavailable?:boolean;
+};
+type QuickPreferences = {
+  menu(anchor: HTMLButtonElement, pins: MenuAction[], resetPins: () => void): void;
+  load(): void;
+  auto(): boolean;
+};
+type RibbonSettings = { items(): MenuAction[]; refresh(): void; dispose(): void };
 
 export type OfficeOption = readonly [value: string, caption: Caption];
 export type OfficeField = { step?: string; decorateInput?:(control:HTMLInputElement)=>HTMLElement; id: string; label: Caption; disabled?:boolean; enabledWhen?: { id:string; value:string }; value?: string; type?: string; options?: readonly OfficeOption[] };
@@ -14,14 +23,20 @@ type OfficeGroup = {
   fit?: (width: number) => void;
   compactIcon?: string;
   compactBelow?: number;
-  keepVisible?: boolean; launcher?: HTMLButtonElement; sheetHome?: { key:string; glyph:string };
+  keepVisible?: boolean; launcher?: HTMLButtonElement;
+  key?: string; heading?: string;
 };
-export type OfficeTab = { id: string; caption: string; groups: OfficeGroup[]; contextual?: boolean };
+export type OfficeTab = {
+  id: string; caption: string; groups: OfficeGroup[]; contextual?: boolean;
+  /** When every trigger fits, expand at most this many leading groups. */
+  expandedGroups?: (width: number) => number | undefined;
+};
 
 const popupAnchors = new WeakMap<Element, HTMLElement>();
 const wordGroupReturns = new WeakMap<HTMLElement, () => void>();
 const officeFormOpeners = new WeakMap<HTMLElement, (anchor: HTMLElement) => void>();
-type SearchMenu = { alias?: Caption; shortcuts?: MenuAction[] };
+type SearchShortcut = MenuAction & { preferredFor?: Caption };
+type SearchMenu = { alias?: Caption; shortcuts?: SearchShortcut[] };
 const commandMenus = new WeakMap<HTMLElement, SearchMenu & { items: MenuAction[] }>();
 
 export function officeGroupTrigger(control: Element): HTMLElement | undefined {
@@ -179,19 +194,20 @@ export class OfficeTools {
 type RibbonGroup = { group: OfficeGroup; frame: HTMLElement; slot: HTMLElement; trigger: HTMLButtonElement; inlineWidth: number; details: HTMLElement[] };
 type GroupDisplay = 'inline' | 'compact' | 'hidden';
 
-function fitGroups(widths: { inline: number; compact: number; menuOnly?: boolean }[], room: number, keepThrough = -1, sheet = false): GroupDisplay[] {
+function fitGroups(widths: { inline: number; compact: number; menuOnly?: boolean }[], room: number, keepThrough = -1, sheet = false, expand?: number): GroupDisplay[] {
   // Reserve compact buttons through the last essential group. This lets a
   // wide paragraph or style gallery yield space to its neighbours.
+  if (expand !== undefined) keepThrough = widths.length - 1;
   let reserved = 0;
   for (let i = 0; i <= keepThrough; i++) reserved += widths[i]!.compact;
-  if (reserved > room) keepThrough = -1, sheet = false;
+  if (reserved > room) keepThrough = -1;
   let canExpand = true;
   let canFit = true;
   return widths.map((width, index) => {
     if (index <= keepThrough) {
       reserved -= width.compact;
       // Keep the remaining groups compact once the row starts folding.
-      if (!width.menuOnly && width.inline > room - reserved) canExpand = false;
+      if (index === expand || (!width.menuOnly && width.inline > room - reserved)) canExpand = false;
       const mode = canExpand && !width.menuOnly ? 'inline' : 'compact';
       room -= width[mode];
       return mode;
@@ -217,21 +233,6 @@ function fitGroups(widths: { inline: number; compact: number; menuOnly?: boolean
   });
 }
 
-// Home condenses the six data commands into two rows before switching to
-// group buttons. Reserve every remaining button before expanding a group.
-function fitSheetHome(widths: {inline:number; compact:number}[], room: number, width: number): GroupDisplay[] {
-  const limit = width >= 1240 ? 7 : width >= 990 ? 3 : 2;
-  const layout: GroupDisplay[] = widths.map(() => 'compact');
-  let free = room - widths.reduce((sum,w) => sum + w.compact,0);
-  if (free < 0 || width < 720) return fitGroups(widths,room,-1,true);
-  for (const [index,w] of widths.entries()) {
-    if (index >= limit || w.inline - w.compact > free) break;
-    layout[index] = 'inline';
-    free -= w.inline - w.compact;
-  }
-  return layout;
-}
-
 function groupCommands(group: OfficeGroup): HTMLElement[] {
   return group.controls.flatMap(control => [
     ...(control.dataset.officeCommand ? [control] : []),
@@ -240,7 +241,7 @@ function groupCommands(group: OfficeGroup): HTMLElement[] {
 }
 
 export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage: string, file: HTMLButtonElement, quick: HTMLElement[],
-  pinFormat?: () => string | undefined, holdWordTarget?: () => () => void, wordActions?:WordQuickAction[],
+  pinFormat?: () => string | undefined, holdWordTarget?: () => () => void, wordActions?:QuickAction[],
     sheetQuick: [string, HTMLButtonElement, boolean][] = [],focusSheet?:()=>void,
     tabTransition?: {commit:(id:string)=>Promise<void>|undefined; refresh:()=>void}) {
   const head = element('div', 'office-ribbon-head');
@@ -311,7 +312,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   let current = localStorage.getItem(storage + ':tab') ?? 'home';
   let wordReturnTab = current;
   let folded = localStorage.getItem(storage + ':fold') === 'true';
-  let preferences: ReturnType<typeof wordQuickAccess> | undefined;
+  let preferences: QuickPreferences | undefined;
   let peek = false;
   const events = new AbortController();
   window.addEventListener('storage',event=>{
@@ -473,7 +474,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   managePins.setAttribute('aria-haspopup', 'menu');
   managePins.classList.add('office-manage-quick');
   actions.append(managePins);
-  let settings: ReturnType<typeof slideRibbonSettings> | undefined;
+  let settings: RibbonSettings | undefined;
   function renderPins(): void {
     const spreadsheet = pinFormat?.() === 'sheet';
     if (ribbon.classList.contains('sheet-ribbon') !== spreadsheet) {
@@ -726,19 +727,17 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         const menu = sheet ? commandMenus.get(candidate) : undefined;
         const name = candidate.dataset.officeCommand!;
         const alias = menu?.alias && officeLabel(app, menu.alias);
-        const entries: { command: string; shortcut?: MenuAction }[] = [{ command: alias ?? name }];
+        const entries: { command: string; shortcut?: SearchShortcut }[] = [{ command: alias ?? name }];
         if (phrase) for (const shortcut of menu?.shortcuts ?? []) entries.push({command: shortcut.label, shortcut});
         return entries.filter(({ command, shortcut }) => command.toLocaleLowerCase().includes(phrase)
           || (!shortcut && name.toLocaleLowerCase().includes(phrase))
           || (sheet && candidate.dataset.officeCommandId === 'AutoFilter' && candidate.dataset.hint?.toLocaleLowerCase().includes(phrase)))
           .map(entry => ({ tab, candidate, group, index, ...entry }));
-      }))).slice(0, 30);
-      // The workbook theme and the cell font picker act on different scopes.
-      if (sheet && phrase === officeLabel(app, ['字体','Fonts']).toLocaleLowerCase()) {
-        const theme = matches.findIndex(hit => hit.candidate.dataset.officeCommandId === 'Theme fonts');
-        if (theme > 0) matches.unshift(...matches.splice(theme, 1));
-      }
-      results.replaceChildren(...matches.map(({ tab, candidate, group, index, command, shortcut }, ordinal) => {
+      })));
+      const preferred = matches.findIndex(({ shortcut }) => shortcut?.preferredFor &&
+        phrase === officeLabel(app, shortcut.preferredFor).toLocaleLowerCase());
+      if (preferred > 0) matches.unshift(...matches.splice(preferred, 1));
+      results.replaceChildren(...matches.slice(0, 30).map(({ tab, candidate, group, index, command, shortcut }, ordinal) => {
         const item = button(command, () => {
           const activeGroup = available.find(entry => entry.id === tab.id)?.groups[index];
           const target = activeGroup && groupCommands(activeGroup).find(control =>
@@ -747,6 +746,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
           if (shortcut) {
             const action = commandMenus.get(target)?.shortcuts?.find(item => item.label === shortcut.label);
             if (!action || action.disabled) return;
+            if (action.children?.length) return expandResult(item);
             app.popups.closeAll();
             focusSheet?.();
             action.run();
@@ -770,7 +770,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
           ? candidate.dataset.disabledReason ?? officeLabel(app, ['请选择可编辑的单元格或区域','Select an editable cell or range']) : '';
         item.append(element('small', '', [tab.caption, group.caption, context].filter(Boolean).join(' · ')));
         item.disabled = candidate.matches(':disabled') || !!shortcut?.disabled;
-        const items = sheet && !shortcut ? commandMenus.get(candidate)?.items : undefined;
+        const items = shortcut ? shortcut.children : sheet ? commandMenus.get(candidate)?.items : undefined;
         if (items?.length && !item.disabled) {
           resultMenus.set(item, items);
           item.setAttribute('aria-haspopup', 'menu');
@@ -935,7 +935,16 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   const collapse = button(officeLabel(app, ['折叠功能区', 'Collapse ribbon']), () => setFolded(!folded), 'chevron-up');
   head.append(file, tabs, allTabs, actions, inlineQuery, search, collapse);
   ribbon.append(head, body);
-  const observer = new ResizeObserver(fit);
+  // Fitting changes the measured tracks. Apply one layout after the current
+  // resize delivery, so an ancestor and its children can settle together.
+  let fitFrame: number | undefined;
+  const observer = new ResizeObserver(() => {
+    if (fitFrame !== undefined) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = undefined;
+      fit();
+    });
+  });
   for (const node of [head, body, tabTrack, groupTrack, searchField]) observer.observe(node);
   let groupWidth = 0;
 
@@ -984,7 +993,8 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       // a menu, independently of the following groups.
       return { inline:view.inlineWidth, compact, menuOnly:room < (view.group.compactBelow ?? 0) };
     });
-    const selectedGroups = activeTab()?.groups;
+    const tab = activeTab();
+    const selectedGroups = tab?.groups;
     const priority = (index: number) => {
       const group = selectedGroups?.[index];
       return (body.clientWidth <= 640 ? group?.narrowPriority : undefined) ?? group?.priority ?? 0;
@@ -999,12 +1009,13 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       return result;
     };
     const sheet = pinFormat?.() === 'sheet';
-    const home = sheet && current==='home';
-    const arrange = (room:number) => pinFormat?.() === 'slide' ? layoutFor(room) : home ? fitSheetHome(widths,room,head.clientWidth) : fitGroups(widths,room,keepThrough,sheet);
+    const expandedGroups = tab?.expandedGroups?.(head.clientWidth);
+    const arrange = (room: number) => pinFormat?.() === 'slide'
+      ? layoutFor(room) : fitGroups(widths, room, keepThrough, sheet, expandedGroups);
     let layout = arrange(groups.clientWidth + overflow.offsetWidth);
     overflow.hidden = !condensed && !layout.includes('hidden');
     if (!overflow.hidden) layout = arrange(groups.clientWidth);
-    groupTrack.toggleAttribute('data-fits', home ? overflow.hidden : layout.every(mode=>mode==='inline'));
+    groupTrack.toggleAttribute('data-fits', tab?.expandedGroups ? overflow.hidden : layout.every(mode=>mode==='inline'));
     groupViews.forEach(({ slot, frame, trigger }, index) => {
       const mode = layout[index]!;
       slot.dataset.officeGroup = mode;
@@ -1188,8 +1199,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       frame.setAttribute('role', 'group');
       frame.setAttribute('aria-label', group.caption);
       const showCaption = pinFormat?.() !== 'sheet' || showSheetCaptions;
-      const heading = pinFormat?.() === 'sheet' && current === 'home' ?
-        ({'对齐':'对齐方式','数字与样式':'数字格式','数据操作':'数据处理'} as Record<string, string>)[group.caption] ?? group.caption : group.caption;
+      const heading = group.heading ?? group.caption;
       const caption = element('span', 'office-group-caption', showCaption ? heading : '');
       frame.classList.toggle('sheet-group-no-caption', !showCaption);
       if (group.launcher) {
@@ -1199,15 +1209,12 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       frame.append(contents);
       if (showCaption || group.launcher) frame.append(caption);
       const trigger = button(heading, () => openGroup(view, trigger), undefined, 'office-group-trigger');
-      if (group.sheetHome) {
-        slot.dataset.sheetHome = frame.dataset.sheetHome = group.sheetHome.key;
-        trigger.prepend(icon(group.sheetHome.glyph));
-      }
+      if (group.key) slot.dataset.officeGroupKey = frame.dataset.officeGroupKey = group.key;
+      if (group.compactIcon) trigger.prepend(icon(group.compactIcon));
       if (wordRibbon) {
         trigger.dataset.wordSplitArrow = '';
         const art = contents.querySelector('.icon:not(.office-menu-arrow)');
-        if (group.compactIcon) trigger.prepend(icon(group.compactIcon));
-        else if (art) trigger.prepend(art.cloneNode(true));
+        if (!group.compactIcon && art) trigger.prepend(art.cloneNode(true));
       }
       trigger.append(icon('chevron-down'));
       trigger.setAttribute('aria-haspopup', 'dialog');
@@ -1264,10 +1271,12 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
 
   setFolded(folded);
   return {
-    attachWord(setup: typeof wordQuickAccess) {
+    attachWord(setup: (app: Workbench, ribbon: HTMLElement, firstPin: HTMLElement, actions: QuickAction[],
+      folded: () => boolean, fold: (value: boolean) => void, fit: () => void, hold?: () => () => void) => QuickPreferences) {
       if (wordActions) preferences ??= setup(app, ribbon, pinnedActions, wordActions, () => folded, setFolded, fit, holdWordTarget);
     },
-    attachSlides(setup: typeof slideRibbonSettings) {
+    attachSlides(setup: (app: Workbench, head: HTMLElement, body: HTMLElement, actions: HTMLElement[],
+      folded: () => boolean, fold: (value: boolean) => void, fit: () => void, reset: () => void) => RibbonSettings) {
       settings ??= setup(app, head, body, quick, () => folded, setFolded, fit, () => {
         if (pinStorage) localStorage.removeItem(pinStorage);
         pinned = [];
@@ -1344,6 +1353,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       events.abort();
       activation++;
       observer.disconnect();
+      if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
       settings?.dispose();
       groupPopup?.dismiss();
     },

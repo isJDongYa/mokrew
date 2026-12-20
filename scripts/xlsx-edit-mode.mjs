@@ -1,0 +1,18 @@
+// A template can already be open as an editable workbook.
+export async function editWorkbook({ hit, evaluate, ui, until }) {
+  const editable = () => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')');
+  if (!await editable()) await hit('open workbook edit ribbon', 'button.document-mode[aria-label="编辑"]');
+  await until(editable, 'editable worksheet and formula bar');
+}
+
+export async function startContinuousPainter({ mousePoint, call, evaluate, until, ui }) {
+  const point = await mousePoint('.document-ribbon button[aria-label="格式刷"]:not(:disabled)');
+  for (const clickCount of [1, 2]) {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount });
+    }
+    await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+  }
+  await until(() => evaluate('Boolean(' + ui('.worksheet-grid[data-format-painter=persistent]') + ')'),
+    'double-clicking the format painter keeps it active');
+}

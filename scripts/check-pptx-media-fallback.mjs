@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -8,7 +9,6 @@ const name = 'pptx-59-unsupported-media-and-poster.pptx';
 const referenceName = 'pptx-55-audio-video-captions.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-media-fallback');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -44,7 +44,6 @@ test('PPTX-R048 and V018 retain source relationships and the authored poster for
     }
     const bounds = { ...mp4v.bounds, y: mp4v.bounds.y+275000 };
     assert.equal(session.apply({ kind:'presentation.setShapeTransform', slideId:page(session).id, shapeId:mp4v.id, bounds }).changed,true);
-    assert.equal(session.state().legacyFallbackCount,0);
     const saved = session.serialize();
     const updated = readOoxmlArchive(saved);
     for (const [part, data] of archive) if (part !== 'ppt/slides/slide1.xml') assert.deepEqual(updated.get(part),data,part);

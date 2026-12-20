@@ -53,7 +53,7 @@ export function writeStoryPicture(entries, ast, parts, command) {
       break;
     }
     case 'word.deleteDrawing':
-      if (!deleteWordDrawingPlacement(entries, partPath, context, command.drawingId))
+      if (!deleteWordDrawingPlacement(partPath, context, command.drawingId))
         throw new Error('DOCX picture placement is missing');
       break;
     default:

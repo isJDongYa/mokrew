@@ -1,3 +1,6 @@
+import { unsafeSaveFixtures } from './xlsx-differential.mjs';
+import corpus from './xlsx-corpus.json' with {type:'json'};
+import { installed } from './document-check.mjs';
 import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 // Additional independent document-service replays for synthetic test books.
 // Run with --import on the XLSX check scripts only. The same test input is
@@ -10,7 +13,7 @@ import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 const out=process.env.XLSX_REPLAYS;
 const script=basename(process.argv[1]??'');
-const cases=new Map(),functions=new Map();
+const cases=new Map(),controls=[],functions=new Map();
 let comparing=false,environment;
 const canonical=ast=>createHash('sha256').update(JSON.stringify([
   ast.workbook.properties.dateSystem,ast.workbook.definedNames.map(n=>[n.name,n.formula]),
@@ -54,12 +57,21 @@ async function run(test,actor,api){
       if(!isDeepStrictEqual(state,session.state()))throw Object.assign(new Error(),{code:'PREVIEW_MUTATION'});
       test.branches={permission:'denied',invalid:'rejected',stale:'rejected',repeated};
       const hash=canonical(session.ast());
-      const compiled=session.serialize();
       const undo=session.undo();
       const restored=undo && Buffer.from(session.serialize()).equals(input);
       const redo=session.redo();
       if(!restored || !redo || canonical(session.ast())!==hash) throw Object.assign(new Error(),{code:'HISTORY'});
-      const copy=open(name,compiled);
+      // Save after the same edit/undo/redo sequence as the two service routes.
+      // A preview serialization omits the manual workbook's calculate-on-save step.
+      let saved;
+      const beforeSave=session.state();
+      try { saved=session.save(); }
+      catch (error) {
+        if (!test.control) throw error;
+        return { code:error.code, issues:error.issues, unchanged:isDeepStrictEqual(beforeSave,session.state()) &&
+          canonical(session.ast())===hash && session.undo() && Buffer.from(session.serialize()).equals(input) };
+      }
+      const copy=open(name,saved);
       try{return {hash:canonical(copy.ast()),parts:result.summary.partCount,nodes:result.summary.nodeCount};}
       finally{copy.close();}
     }finally{session.close();}
@@ -110,21 +122,28 @@ async function run(test,actor,api){
     if(docs.get(id).cursor!==1)throw Object.assign(new Error(),{code:'REDO'});
     branches.history=other;
     test.branches[actor]=branches;
-    if(actor==='agent')await (await tools.get('document_save').prepare({id,revision:revision+3},context)).execute();
-    else await docs.save(id);
+    try {
+      if(actor==='agent')await (await tools.get('document_save').prepare({id,revision:revision+3},context)).execute();
+      else await docs.save(id);
+    } catch (error) {
+      if (!test.control) throw error;
+      const cause=error.cause??error;
+      const current=docs.get(id);
+      return { code:cause.code, issues:cause.issues, unchanged:current.revision===revision+3 && current.cursor===1 &&
+        fs.readFileSync(path).equals(input) };
+    }
     const copy=open(name,fs.readFileSync(path));
     try{return {hash:canonical(copy.ast()),parts,nodes};}finally{copy.close();}
   }finally{await docs.close();store.close();fs.rmSync(root,{recursive:true,force:true});}
 }
 async function replay(){
   comparing=true;
-  const base='../dist/tree/node_modules/@mokrew/';
-  const {createXlsxDocumentSession:open}=await import(base+'growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
-  const {create}=await import(base+'growth.document.xlsx/dist/format.js');
-  const {Documents}=await import(base+'growth.documents/dist/documents.js');
-  const {Store,atomicWrite,atomicWriteNew}=await import(base+'storage/dist/index.js');
+  const {createXlsxDocumentSession:open}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+  const {create}=await installed('growth.document.xlsx/dist/format.js');
+  const {Documents}=await installed('growth.documents/dist/documents.js');
+  const {Store,atomicWrite,atomicWriteNew}=await installed('storage/dist/index.js');
   const api={open,create,Documents,Store,atomicWrite,atomicWriteNew};
-  for(const row of new Set(cases.values())){
+  for(const row of [...controls,...new Set(cases.values())]){
     environment=row.environment;
     const result={script,kinds:row.kinds};
     for(const actor of ['session','human','agent']){
@@ -132,31 +151,35 @@ async function replay(){
       catch(e){result[actor]={code:e.cause?.code??e.code??e.name};}
     }
     result.branches=row.branches;
-    result.passed=!!result.session.hash && isDeepStrictEqual(result.session,result.human) && isDeepStrictEqual(result.session,result.agent);
+    if(row.control)result.control=row.control;
+    else result.passed=!!result.session.hash && isDeepStrictEqual(result.session,result.human) && isDeepStrictEqual(result.session,result.agent);
     fs.appendFileSync(out,JSON.stringify(result)+'\n');
   }
 }
-if(out && /^check-(?:document-checklists|xlsx-.*)\.mjs$/u.test(script)){
+const invoked = process.argv[1]?.replaceAll('\\','/');
+if(out && (script==='check-xlsx-dual-routes.mjs' || Object.values(corpus).some(entry => invoked?.endsWith('/'+entry.script)))){
   globalThis.xlsxSample={
     dual:script==='check-xlsx-dual-routes.mjs',
-    need(command){
+    need(command,session){
       if(comparing || !command || command.kind==='workbook.importWorksheet')return false;
-      return [command,...(Array.isArray(command.commands)?command.commands:[])].some(c=>c?.kind && !cases.has(c.kind));
+      return unsafeSaveFixtures.has(session) || [command,...(Array.isArray(command.commands)?command.commands:[])].some(c=>c?.kind && !cases.has(c.kind));
     },
     environment(options) {
       if (!comparing) return options;
-      // Use the same reference clock, metrics, path and local workbook count
-      // as the captured scenario. Providers normally inject their host values.
+      // Replay the captured load policy as well as its clock, metrics and
+      // formula context. Full recalculation on open can consume an edit.
       return {...options,...environment};
     },
-    remember(command,source,output,filePath,options){
+    remember(command,source,output,filePath,options,session){
       if(!source || !output?.changed || source.length>4*1024*1024)return;
       const kinds=[...new Set([command,...(command.commands??[])].map(c=>c.kind))].filter(k=>!cases.has(k));
       const row={kinds,input:Buffer.from(source),command:structuredClone(command),extension:extname(filePath),
-        environment:{...(this.dual&&command.kind==='sheet.sortRange'?{paged:options.paged}:{}),clock:options.clock??{now:()=>new Date(2026,11,13,12)},random:options.random??(()=>0.5),
+        environment:{calculateOnOpen:options.calculateOnOpen??false,
+          ...(this.dual&&command.kind==='sheet.sortRange'?{paged:options.paged}:{}),clock:options.clock??{now:()=>new Date(2026,11,13,12)},random:options.random??(()=>0.5),
           formulaEnvironment:options.formulaEnvironment??{documentPath:filePath,openWorksheetCount:()=>1,release:'0.5.0'},
           layoutMetrics:options.layoutMetrics}};
-      for(const kind of kinds)cases.set(kind,row);
+      if(unsafeSaveFixtures.has(session))controls.push({...row,kinds:[command.kind],control:'unsafe-relationship'});
+      else for(const kind of kinds)cases.set(kind,row);
     },
     call(fn,args){
       const value=fn(...args);
@@ -181,11 +204,11 @@ if(out && /^check-(?:document-checklists|xlsx-.*)\.mjs$/u.test(script)){
       const apply=session.apply;
       session.apply=(command,expected)=>{
         let source;
-        if(!encryptedSource && (!documentAst?.paged||globalThis.xlsxSample.dual) && globalThis.xlsxSample.need(command)){
+        if(!encryptedSource && (!documentAst?.paged||globalThis.xlsxSample.dual) && globalThis.xlsxSample.need(command,session)){
           try{source=serializePackage();}catch{}
         }
         const result=apply(command,expected);
-        if(source)globalThis.xlsxSample.remember(command,source,result,filePath,options);
+        if(source)globalThis.xlsxSample.remember(command,source,result,filePath,options,session);
         return result;
       };
       return Object.freeze(session);`)};

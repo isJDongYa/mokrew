@@ -1,7 +1,7 @@
+import { tree } from './document-check.mjs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const engine=module=>import(pathToFileURL(resolve(tree,'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime',module+'.js')));
 const {parsePdfDocumentAst:parse,applyPdfDocumentAstMutation,compilePdfDocumentAst}=await engine('document/pdfDocumentAst');
 const {pdfDict,pdfRef}=await engine('editing/pdfSessionMutationValues');

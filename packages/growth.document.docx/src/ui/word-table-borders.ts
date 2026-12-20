@@ -1,6 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const sides = ['top', 'right', 'bottom', 'left'] as const;
 type Side = typeof sides[number];

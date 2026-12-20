@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { pptxNumericLabel,pptxNumberProperty } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxNumericLabel,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxLocalReferenceId, pptxTimingNodeReference } from '../ast/timingReferences.js';

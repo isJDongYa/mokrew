@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-73-native-shape-picture-appearance.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-shape-appearance');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { compilePptxArchive } = await load('growth.document.pptx/dist/engine/pptxRuntime/compiler/package.js');
@@ -57,10 +57,8 @@ test('PPTX-E181–E184 draw four independently editable shape effects using nati
         assert.deepEqual(shape(still,0,shapeId).effects,shape(session,0,shapeId).effects,id);
         assert.equal(still.apply({ ...command,settings:null }).changed,true);
         assert.equal(shape(still,0,shapeId).effects.length,0);
-        assert.equal(still.state().legacyFallbackCount,0);
       } finally { still.close(); }
     }
-    assert.equal(session.state().legacyFallbackCount,0);
     saved('pptx-73-native-shape-effects-reopened.pptx',session.serialize());
   } finally { session.close() }
 });
@@ -109,9 +107,7 @@ test('PPTX-E178 and C005/C014/C015 import PNG assets into the current AST and co
       assert.equal(shape(reopened,1,'5').fill.mode,'tile');
       assert.equal(reopened.apply({kind:'presentation.setShapeStyle',slideId,shapeId:'4',fill:{color:'#5682AC'}}).changed,true);
       assert.equal(readOoxmlArchive(reopened.serialize()).has(fill.partPath),false);
-      assert.equal(reopened.state().legacyFallbackCount,0);
     } finally { reopened.close(); }
-    assert.equal(session.state().legacyFallbackCount,0);
     saved('pptx-73-native-shape-picture-fill-reopened.pptx',bytes);
   } finally { session.close() }
 });

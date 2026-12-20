@@ -1,4 +1,4 @@
-import { object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 interface LocalFonts {

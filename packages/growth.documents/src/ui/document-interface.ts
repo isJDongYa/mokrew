@@ -43,6 +43,30 @@ export function documentInterface(owner: Document) {
       active = format;
       module = implementation;
     },
+    async preview<F extends keyof Interfaces>(format: F, signal: AbortSignal,
+      show: (client: Interfaces[F]) => HTMLDialogElement | undefined) {
+      signal.throwIfAborted();
+      const client = await loadDocumentClient(format);
+      signal.throwIfAborted();
+      const unmount = mountStyles(owner, client, format);
+      let dialog: HTMLDialogElement | undefined;
+      const close = () => {
+        signal.removeEventListener('abort', close);
+        dialog?.removeEventListener('close', close);
+        unmount();
+      };
+      try {
+        dialog = show(client);
+        if (!dialog?.open || signal.aborted) close();
+        else {
+          signal.addEventListener('abort', close, { once: true });
+          dialog.addEventListener('close', close, { once: true });
+        }
+      } catch (error) {
+        close();
+        throw error;
+      }
+    },
     get<F extends keyof Interfaces>(format: F): Interfaces[F] {
       if (active !== format || !module) throw new Error('文档界面尚未挂载 ' + format);
       return module as Interfaces[F];

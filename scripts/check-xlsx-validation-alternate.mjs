@@ -56,7 +56,6 @@ function round(book,label,cell,expected,listText,legacy){
       results.roundTrips.push({label,mode,sha256:hash(saved),cell,expected,listText,legacy,id:rule(book).id});
     }finally{again.close()}
   }
-  assert.equal(book.state().legacyFallbackCount,0);
 }
 const original='1,"2,3",4',choices=['1','2,3','4'],fallback='"1,2,3,4"';
 test('S-G066 public Excel regression file, two MCE branches, independent x14 control',t=>{

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-45-native-text-flow-and-fit.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-text-flow');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readPptxAgentView } = await load('growth.document.pptx/dist/engine/pptxRuntime/ast/agentView.js');
@@ -88,7 +88,6 @@ test('PPTX-E161 PPTX-E163 PPTX-E164 edits live text layout AST and compiles only
     assert.equal(edit(session,2,'5',{ overflow: 'none' }).changed,true);
     assert.equal(edit(session,2,'7',{ columns: 2, columnSpacing: 14.5, rightToLeftColumns: true }).changed,true);
     assert.equal(edit(session,2,'8',{ vertical: 'east-asian-vertical' }).changed,true);
-    assert.equal(session.state().legacyFallbackCount,0);
     assert.deepEqual(readFileSync(path), data);
     assert.equal(session.preview().presentation.slides[1].elements.find(item => item.id === '8').textBody.properties.vertical,
       'east-asian-vertical');
@@ -167,7 +166,6 @@ test('PPTX-E504 PPTX-E505 compose a native text range with replacement, layout a
     assert.deepEqual(edited.paragraphs[0].runs.map(run => [run.text, run.bold]), [['Port', true], [' ready', undefined]]);
     assert.equal(edited.properties.columns, 2);
     assert.equal(edited.paragraphs[0].alignment, 'right');
-    assert.equal(session.state().legacyFallbackCount,0);
     const editedSchema = await session.validateSchema({});
     const introduced = editedSchema.issues.filter(({ part, detail, xpath }) => !initialIssues.has(JSON.stringify([part, detail, xpath])));
     assert.deepEqual(introduced, [], 'existing compatibility diagnostics are preserved without adding a schema error');

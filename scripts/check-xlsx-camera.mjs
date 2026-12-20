@@ -47,7 +47,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
     anchor:{kind:'oneCell',from:{row:3,column:2},width:initial.width,height:initial.height}});
   assert.equal(camera.structuralChanges[0].property,'drawings');
   session.apply({kind:'sheet.setTypedCell',sheetId:source.id,cell:'C3',content:{kind:'number',value:11}});
-  assert.equal(session.state().legacyFallbackCount,0);
   const saved=session.save();
   assert.deepEqual(assertCameraPackage(original,saved),Buffer.from(initialPng,'base64'));
   const reopened=open(fixture,saved);
@@ -75,13 +74,15 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
     selector:{scope:query?'object':'objects',sheetId,query}}).xlsx;
   const snapshot = (book,drawingId) => book.readWorkbookView({view:'camera',sheet:destination.id,
     source:cameraRequest,drawingId});
-  const draw = (sheetId,name,source) => ({kind:'sheet.addCamera',sheetId,name,source,dataBase64:media.toString('base64'),
+  const draw = (sheetId,name,source) => ({sheetId,name,
+    ...(source === undefined ? {kind:'sheet.addImage',mimeType:'image/png'} : {kind:'sheet.addCamera',source}),
+    dataBase64:media.toString('base64'),
     anchor:{kind:'oneCell',from:{row:12,column:3},width:220,height:90}});
   test('C-107 an existing camera follows the current worksheet identity and coordinates, while a snapshot stays fixed', t=>{
     const live=open(fixture,original);
     t.after(()=>live.close());
     live.apply(draw(destination.id,'link',cameraRequest));
-    live.apply({...draw(destination.id,'still',undefined),kind:'sheet.addImage',mimeType:'image/png'});
+    live.apply(draw(destination.id,'still'));
     const list=agent(live,destination.id).items;
     const id=list.find(item=>item.name==='link').id;
     const still=list.find(item=>item.name==='still').id;

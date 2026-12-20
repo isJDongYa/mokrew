@@ -1,3 +1,4 @@
+import { startContinuousPainter } from './xlsx-edit-mode.mjs';
 import assert from 'node:assert/strict';
 const fixture='xlsx-04-tables-validation-review.xlsx';
 export const localFixtures=[fixture];
@@ -644,13 +645,7 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
   }
   if (scenario==='brush' || scenario==='ribbon') {
     await select('A1');
-    const point=await mousePoint(tool('格式刷'));
-    for (const clickCount of [1,2]){
-      for(const type of ['mousePressed','mouseReleased'])
-        await call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons:type==='mousePressed'?1:0,clickCount});
-      await frames();
-    }
-    await wait(grid+'[data-format-painter=persistent]');
+    await startContinuousPainter({ mousePoint, call, evaluate, until, ui });
     await wait(tool('格式刷')+'[aria-pressed=true]');
     await shot('L096-double');
     // Wait for the actual hover hint before Escape. The ribbon path may
@@ -662,6 +657,15 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     await key('Escape',27);
     assert.equal(await exists('[role=tooltip]'),false);
     assert.equal(await exists(grid+'[data-format-painter]'),false);
+    // A fresh toolbar button under the stationary pointer must not re-arm the dismissed hint.
+    await evaluate('new Promise(done => setTimeout(() => done(true), 550))');
+    assert.equal(await exists('[role=tooltip]'),false);
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:12,y:12});
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(tool('格式刷'))});
+    await wait('[role=tooltip]');
+    assert.match(await evaluate(ui('[role=tooltip]')+'.textContent'), /双击连续使用/u);
+    await key('Escape',27);
+    assert.equal(await exists('[role=tooltip]'),false);
     passed('XLSX-L-096');
     return;
   }

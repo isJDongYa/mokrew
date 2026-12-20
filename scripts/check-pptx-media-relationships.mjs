@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -8,7 +9,6 @@ import { unzipSync, zipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-media-relationships');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const original = join(fixtures, 'pptx-78-narration-and-saved-timings.pptx');
@@ -42,7 +42,6 @@ test('PPTX-E354 edit preserves a second shape using the same OPC relationship ID
     const edit = input.apply({ kind: 'presentation.replaceAudio', slideId: slide.id, shapeId: '91',
       name: 'local.wav', mimeType: 'audio/wav', dataBase64: replacement.toString('base64') });
     assert.equal(edit.changed, true);
-    assert.equal(input.state().legacyFallbackCount, 0);
     saved = input.serialize();
   } finally { input.close() }
   mkdirSync(output, { recursive: true });
@@ -89,7 +88,6 @@ test('PPTX-E354 writes the selected modern source and updates WAV playback while
     ] });
     const liveVideo = media(input, '90'), liveAudio = media(input, '91');
     assert.equal(input.ast().source, stock.source);
-    assert.equal(input.state().legacyFallbackCount, 0);
     assert.equal(liveVideo.mediaLegacyRelationshipId, oldVideo.relationshipId);
     assert.equal(liveVideo.activeMediaRelationshipId, oldVideo.mediaExtensionRelationshipId);
     assert.deepEqual(new Set(Object.keys(input.ast().mediaResourceChanges[id]['90'].source)),

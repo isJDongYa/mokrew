@@ -63,7 +63,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
     const capture={kind:'workbook.captureRtd',payload:updated};
     const applied=doc.apply(capture);
     assert.ok(applied.structuralChanges.some(change=>change.property==='formulaCache'));
-    assert.equal(doc.state().legacyFallbackCount,0);
     const saved=doc.save();
     testRtdPackage(saved);
     assert.equal(setFeed(null).connected,false);

@@ -1,13 +1,15 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { wordMenuBranch, type WordMenuEntry } from './word-native-menu.js';
 import { wordSplitButton } from './word-split-button.js';
-import { pageNumberText, wordChapterNumbers } from '@mokrew/document/docx/pagination';
+import { wordChapterNumbers } from '@mokrew/docx-shared/chapter-numbering';
+import { pageNumberText } from '@mokrew/docx-shared/note-numbering';
 import { changes, flag, openWordSettings, opt, wordCentimeters } from './word-settings.js';
 import { chooseWordPicture } from './word-picture.js';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { wordDate } from './word-insert-tools.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { records, object } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { records, object } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type StoryKind = 'header' | 'footer';
@@ -309,7 +311,7 @@ export function openWordPageNumbers(tools:OfficeTools,anchor:HTMLElement,word:Fi
     });
 }
 
-export function wordStoryTab(view:OfficeView, target:WordPageStory, word:Fields, canVisit:(offset:number,bySection?:boolean)=>boolean,
+export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fields, canVisit:(offset:number,bySection?:boolean)=>boolean,
   visit:(side:StoryKind,offset:number,bySection?:boolean)=>void, close:()=>void, numbers:WordStorySurface, paragraph=0,
   insertionPoint?:()=>{paragraph:number;fieldOffset:number}|undefined) {
   const {tools}=view;

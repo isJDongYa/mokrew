@@ -1,5 +1,5 @@
 import { pdfHitPath } from './pdf-glyph-hit.js';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type Matrix=[number,number,number,number,number,number];
 const matrix=(value:unknown): Matrix|undefined=>Array.isArray(value) && value.length===6 && value.every(Number.isFinite) ? value as Matrix : undefined;

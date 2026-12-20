@@ -1,6 +1,7 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {select,xmlPart} from './docx-session-command.mjs';
-import {docxClipboardFragment} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/clipboardFragment.js';
+const { docxClipboardFragment } = await installed('growth.document.docx/dist/engine/docxRuntime/ast/clipboardFragment.js');
 import {source,destination,fixture,legacy,summary,validate,main,glyph,replacement,font} from './docx-extended-symbol.mjs';
 const read=async({w,ui,query})=>{
   const result=[];

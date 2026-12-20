@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-companion-sorter');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
@@ -22,7 +22,6 @@ test('PPTX-E040 grid selection corresponds to one native visibility transaction 
     const commands = [...picked].map(slideId => ({ kind: 'presentation.setSlideHidden', slideId, hidden: true }));
     const changed = session.apply({ kind: 'document.batch', commands });
     assert.equal(changed.changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const changedParts = new Set([initial[1].partPath, initial[4].partPath]);
     assert.equal(session.undo(), true);
     assert.deepEqual(session.serialize(), original);

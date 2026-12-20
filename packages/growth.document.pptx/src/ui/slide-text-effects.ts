@@ -1,6 +1,6 @@
 import { drawingInnerShadow, glyphInnerShadow } from './slide-inner-shadow.js';
-import { numeric, object, records, solidColor } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const namespace = 'http://www.w3.org/2000/svg';
 function vector<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>) {

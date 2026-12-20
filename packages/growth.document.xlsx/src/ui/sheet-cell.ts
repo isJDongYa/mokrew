@@ -1,6 +1,6 @@
 import { sheetConditionalIcon } from './sheet-conditional-icons.js';
-import { sheetCellAlignment, sheetCellPresentation, sheetCellTextStyle as textStyle, sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
-import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle } from '@mokrew/document/xlsx/text-layout';
+import { sheetCellAlignment, sheetCellPresentation, sheetCellTextStyle as textStyle, sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/xlsx-shared/text-layout';
+import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle } from '@mokrew/xlsx-shared/text-layout';
 
 type CellStyle = SheetTextStyle & {
   backgroundColor?: string; background?: string; backgroundImage?: string; bold?: boolean; locked?: boolean;

@@ -1,4 +1,4 @@
-import { evaluateWordFormula, type WordFormulaSyntax,type FormulaDetails,type FormulaCell } from '@mokrew/document/docx/table-formula';
+import { evaluateWordFormula, type WordFormulaSyntax,type FormulaDetails,type FormulaCell } from '@mokrew/docx-shared/table-formula';
 import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
 

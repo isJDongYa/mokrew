@@ -36,7 +36,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
     assert.ok(trace.steps.some(step=>step.depth===2));
     assert.equal(book.state().revision,0);
     book.apply({kind:'workbook.setCalculation',iterate:true,iterationCount:6,iterationDelta:.000001});
-    assert.equal(book.state().legacyFallbackCount,0);
     const bytes=book.save();
     const reopened=open(file,bytes);
     verifyIteration(reopened,bytes);

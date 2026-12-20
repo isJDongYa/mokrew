@@ -425,7 +425,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         field.boundaries.forEach((boundary,index) => { boundary.paragraphId = context.nativeParagraphIds.get(paragraphs[index]); });
     }
     attachControlLinks(pkg,documentPart,context.contentControls);
-    checkStoreChecksums(context.contentControls,path=>pkg.readBuffer(path));
+    checkStoreChecksums(context.contentControls,pkg.readXmlPart);
     const namespaceInfo = namespaceAudit.finish(documentFamily, pkg.relationshipsBySource, diagnostics);
     return {
         trackChanges,

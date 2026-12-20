@@ -1,4 +1,5 @@
-import type { SheetWindowInfo, SheetWindowMessage } from '@mokrew/growth.document.xlsx/ui';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import type { SheetWindowBridge, SheetWindowFrame } from '@mokrew/contracts/workbook-window';
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
 import type { FileKind } from '@mokrew/contracts/file-format';
@@ -44,14 +45,12 @@ import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
 import { keepPathPickerOpen, openPathPicker } from '@mokrew/workbench/ui/path-picker';
 export type { Panel } from './panels.js';
-import type { WordPrintSettings } from '@mokrew/document/ui/office-print';
+import type { PrintDeviceSettings } from '@mokrew/contracts/document-engine';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
-  interface Window { confirmMokrewWordExit?: () => Promise<boolean>; flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
-    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;sheetWindow?:{slot:number;tab:Tab} }>;
-    sheetWindow?(action:string,arg?:unknown):Promise<SheetWindowInfo[]>;
-    onSheetScroll?(move:(p:SheetWindowMessage)=>void,link:(state:SheetWindowInfo[])=>void):()=>void;
+  interface Window { confirmMokrewWordExit?: () => Promise<boolean>; flushMokrewWorkbench?: () => Promise<void>; mokrew?: SheetWindowBridge<Tab> & {
+    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;sheetWindow?: SheetWindowFrame<Tab> }>;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
     revealWorkbook?(scope:{id:string;workspace?:string;session?:string;homeWorkspace?:string}):Promise<boolean>;
@@ -67,7 +66,7 @@ declare global {
     saveSheetPictures?(items:{name:string;bytes:Uint8Array}[]):Promise<{directory:string;saved:string[];conflicts:string[];error?:string}|undefined>;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
-    wordPrint(settings: WordPrintSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
+    wordPrint(settings: PrintDeviceSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
     presentationCapture?(hide: boolean): Promise<Uint8Array<ArrayBuffer> | undefined>;
     presentationRecording?(mode: 'show' | 'screen'): Promise<void>;
     presentationSavePath?(path: string, chinese: boolean): Promise<{ directory: string; name: string } | null>;
@@ -122,7 +121,7 @@ function retained<T>(key: string, fallback: T): T {
   catch { return fallback }
 }
 function workbookTab(tab: Tab): boolean {
-  return tab.type === 'document' && hasDocumentEditor('xlsx') && /\.xlsx$/iu.test(tab.name);
+  return tab.type === 'document' && canOpenDocument(tab.name, 'xlsx');
 }
 
 const wordTab = (tab:Tab) => tab.type==='document' && /\.do[ct][xm]$/iu.test(tab.name);
@@ -164,16 +163,7 @@ function revealActiveTab(strip: HTMLElement): void {
   else if (tab.left < visible.left) strip.scrollLeft += tab.left - visible.left;
 }
 
-export type { SheetSelection, OfficeView } from '@mokrew/document/ui/office-workbench';
-export type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-export type { RangePicker } from '@mokrew/growth.document.xlsx/ui';
-export type { SlideInkBrush, SlideStroke } from '@mokrew/growth.document.pptx/ui';
-export type { SheetViewAnchor } from '@mokrew/growth.document.xlsx/ui';
-
-export type { OfficeField } from '@mokrew/document/ui/office-ribbon';
-export type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 export type { Popups } from './dom.js';
-export type { SlideDrawingTool } from '@mokrew/growth.document.pptx/ui';
 export class Workbench {
   documents?: typeof import('@mokrew/growth.documents/ui');
 
@@ -202,7 +192,7 @@ export class Workbench {
   private clientScope?: string;
   private target?: RuntimeConnection['target'];
   private desktopLocal = false;
-  sheetWindow?:{slot:number;tab:Tab};
+  sheetWindow?: SheetWindowFrame<Tab>;
   private openingFiles = Promise.resolve();
   localRuntime = false;
   private browserHostToken?: string;
@@ -1181,7 +1171,7 @@ export class Workbench {
     if (/\.(mp3|wav|ogg|aac|flac|m4a|opus|aiff|mp4|m4v|webm|ogv|mov|mkv|avi)$/iu.test(file.name)) {
       const preview = output<{ mime: string; base64?: string }>(await invoke(this, 'file_inspect', { path: localFile, preview: true }, workspaceId));
       if (!preview.base64 || tree !== this.state?.tree) return;
-      const bytes = Uint8Array.from(atob(preview.base64), c => c.charCodeAt(0));
+      const bytes = decodeBase64(preview.base64);
       this.previewMedia(file.name, preview.mime, URL.createObjectURL(new Blob([bytes], { type: preview.mime })));
       return;
     }
@@ -1292,23 +1282,14 @@ export class Workbench {
     this.creatingWordDraft=true;
     try {
       const owner=this.requireToolOwner(toolOwnerKey(origin)?origin:undefined);
-      const names=new Set(this.editorTabs(owner)?.files.map(f=>f.name));
-      const base=this.language==='en'?'Document':'文字文稿';
-      let index=1;
-      while(names.has(base+index+'.docx'))index++;
-      const name=base+index+'.docx';
-      const scope={workspace:origin.workspaceId,...toolOwnerArgs(owner)};
-      const value=await this.requestDocument(name,{...scope,editor:true,newWordDraft:name,...(wordTemplate?{wordTemplate}:{})});
+      const { createWordDraft } = await loadDocumentClient('docx');
+      const value = await createWordDraft(this, {
+        names: new Set(this.editorTabs(owner)?.files.map(file => file.name)),
+        scope: { workspace:origin.workspaceId, ...toolOwnerArgs(owner) },
+        open: (name, options) => this.requestDocument(name, options),
+        initialText, wordTemplate,
+      });
       if (!value) return;
-      const address={...scope,id:value.id};
-      const edit=await this.api<{revision:number}>('document.mode',{...address,edit:true});
-      if(initialText){
-        const { wordPasteCommands } = await loadDocumentClient('docx');
-        const preview=await this.api<{content:{word:{blocks:{id:string}[]}}}>('document.preview',{...address,view:'workbench'});
-        const paragraphId=preview.content.word.blocks[0]!.id;
-        const commands=await wordPasteCommands({plain:initialText},'plain',{paragraphId,startOffset:0,endOffset:0},[]);
-        await this.api('document.command',{...address,revision:edit.revision,command:{kind:'document.batch',commands}});
-      }
       const draft:WordFileTab={type:'document',resource:value.id,name:value.name,workspaceId:origin.workspaceId,
         sessionId:owner.sessionId,homeWorkspaceId:owner.homeWorkspaceId};
       if (wordTab(origin)) draft.wordDraftOrigin=tabKey(origin);

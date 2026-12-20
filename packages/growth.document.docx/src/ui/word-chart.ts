@@ -1,9 +1,10 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart, type OfficeChartRegion } from './word-chart-render.js';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { bindWordChartParts, type WordChartPartOptions } from './word-chart-parts.js';
 
 // The DOCX AST keeps sparse caches compact. Restore their original slots
@@ -72,7 +73,7 @@ export function renderWordChart(drawing: Fields, unavailable: string, edit?: Wor
   return frame;
 }
 
-export function insertWordChartTool(view: OfficeView, disabled: boolean, afterParagraphId: string): HTMLElement {
+export function insertWordChartTool(view: WordWorkbench, disabled: boolean, afterParagraphId: string): HTMLElement {
   const tools = view.tools;
   return tools.form(['插入图表', 'Insert chart'], 'chart-column', [
     { id: 'title', label: ['标题', 'Title'], value: tools.label(['图表', 'Chart']) },
@@ -94,7 +95,7 @@ export function insertWordChartTool(view: OfficeView, disabled: boolean, afterPa
   });
 }
 
-export function wordChartRibbon(view: OfficeView, drawing: Fields, readOnly: boolean): OfficeTab {
+export function wordChartRibbon(view: WordWorkbench, drawing: Fields, readOnly: boolean): OfficeTab {
   const tools = view.tools;
   const chart = object(drawing.chart);
   const drawingId = stringValue(drawing.drawingId);

@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import { createEmptyXlsxDocumentSession as blank, createXlsxDocumentSession as open } from './xlsx-session.mjs';
 import {strFromU8,unzipSync} from 'fflate';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
-export const {createEmptyXlsxDocumentSession:blank,createXlsxDocumentSession:open}=await import(pathToFileURL(resolve(tree,'session.js')));
+export { blank, open };
 export const sheet='workbook:sheet:1';
 export const set=(cell,value)=>({kind:'sheet.setCell',sheet,cell,value});
 export const formula=(cell,text)=>({...set(cell,null),formula:{kind:'normal',text}});
@@ -60,11 +58,9 @@ export function round(s,file,options,cases,extra=()=>{}){
       const calculated=verify(t,cases);
       extra(t);
       assert.deepEqual(cached,calculated);
-      assert.equal(t.state().legacyFallbackCount,0);
       outputs.push({mode,sha256:sha(bytes),cached,calculated});
     }finally{t.close()}
   }
-  assert.equal(s.state().legacyFallbackCount,0);
   return {cases,values,outputs};
 }
 

@@ -1,3 +1,4 @@
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { element, icon } from '@mokrew/workbench/ui/elements';
 import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
@@ -28,7 +29,7 @@ export function bindMarkdownAssets(app: Workbench, body: DocumentFragment, file?
 
   function objectUrl(file: FilePreview): string {
     if (!file.mime || file.base64 === undefined) throw new Error(app.tr('resourceUnavailable'));
-    const bytes = Uint8Array.from(atob(file.base64), byte => byte.charCodeAt(0));
+    const bytes = decodeBase64(file.base64);
     const url = URL.createObjectURL(new Blob([bytes], { type: file.mime }));
     urls.add(url);
     return url;

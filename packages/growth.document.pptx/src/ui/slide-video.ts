@@ -1,4 +1,4 @@
-import { pptxInsertAudioPauses, pptxVideoTime, type PptxPause } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxInsertAudioPauses, pptxVideoTime, type PptxPause } from '@mokrew/pptx-shared/pptx-timeline';
 import { element } from '@mokrew/workbench/ui/elements';
 
 type Packet = { start: number; key: boolean; track: 1 | 2; data: Uint8Array<ArrayBuffer> };

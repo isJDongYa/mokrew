@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-auxiliary-masters');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const model = pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js'));
 const { createPptxDocumentSession } = await import(model.href);
 const fixture = join(fixtures, 'pptx-42-notes-and-handout-masters.pptx');
@@ -59,7 +59,6 @@ test('PPTX-E075 PPTX-E076 PPTX-E346 edit an auxiliary placeholder and handout la
     assert.equal(session.apply({ kind: 'presentation.setHandoutLayout', masterPartPath: handout.partPath, count: 4 }).changed, true);
     assert.deepEqual(role(session.ast().presentation.notesMasters[0], 'hdr').bounds, moved);
     assert.equal(session.ast().presentation.handoutMasters[0].printLayout.count, 4);
-    assert.equal(session.state().legacyFallbackCount, 0);
     edited = session.serialize();
   } finally { session.close(); }
   const original = unzipSync(source);

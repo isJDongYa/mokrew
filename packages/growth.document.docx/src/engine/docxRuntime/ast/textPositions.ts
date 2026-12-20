@@ -1,6 +1,6 @@
 import { findParagraphLocation } from './documentTree.js';
-import type { WordPositionChange as Step } from '@mokrew/document/docx/positions';
-export { mapWordPoint } from '@mokrew/document/docx/positions';
+import type { WordPositionChange as Step } from '@mokrew/docx-shared/positions';
+export { mapWordPoint } from '@mokrew/docx-shared/positions';
 
 type Command = { kind: string; paragraphId?: string; nextParagraphId?: string; newParagraphId?: string;
   startOffset?: number; endOffset?: number; text?: string; expectedText?: string;

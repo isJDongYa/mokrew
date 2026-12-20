@@ -1,6 +1,7 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {select,setup,xmlPart} from './docx-session-command.mjs';
-import {wordRunningHeading} from '../dist/tree/node_modules/@mokrew/document/dist/docx/pagination.js';
+const { wordRunningHeading } = await installed('docx-shared/dist/pagination.js');
 import {fixture,title,main,header,results,expected} from './docx-running-reference.mjs';
 const refresh={kind:'word.refreshFields',locale:'en-US',report:true};
 for(const mode of ['complex','simple'])select('running','D033',mode,s=>{

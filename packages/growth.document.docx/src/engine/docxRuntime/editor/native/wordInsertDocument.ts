@@ -90,11 +90,11 @@ export function insertWordDocument(entries,dest,context,command) {
     const source=relationships.get(src)?.find(item=>item.targetMode==='Internal'&&pattern.test(item.type))?.resolvedTarget;
     if (!source||!archive.has(source)) return;
     if (!donorParts.has(source)) throw new Error('无法读取插入文档的部件 '+source);
-    const target=findRelatedWordPart(entries,dest,pattern,draft)??uniquePartPath(entries,posix.dirname(dest),name+'.xml');
+    const target=findRelatedWordPart(draft,dest,pattern)??uniquePartPath(entries,posix.dirname(dest),name+'.xml');
     const tree=draft.has(target)?draft.read(target):newWordPart(ns,name);
     if (!draft.has(target)) {
-      ensurePartRelationship(entries,dest,rel+'/'+name,posix.relative(posix.dirname(dest),target),undefined,draft);
-      ensureContentTypeOverride(entries,'/'+target,'application/vnd.openxmlformats-officedocument.wordprocessingml.'+name+'+xml',draft);
+      ensurePartRelationship(draft,dest,rel+'/'+name,posix.relative(posix.dirname(dest),target),undefined);
+      ensureContentTypeOverride(draft,'/'+target,'application/vnd.openxmlformats-officedocument.wordprocessingml.'+name+'+xml');
     }
     const item={source,original:rootOf(donorParts.get(source)),target,tree,destination:rootOf(tree)};
     parts.set(name,item);
@@ -176,7 +176,7 @@ export function insertWordDocument(entries,dest,context,command) {
         throw new Error('原稿墨迹部件关系无效或包含无法复制的关联数据');
       const file=uniquePartPath(entries,'customXml','ink-'+randomWordId()+'.xml');
       draft.write(file,cloneOoxmlNode(data));
-      ensureContentTypeOverride(entries,'/'+file,mime,draft);
+      ensureContentTypeOverride(draft,'/'+file,mime);
       address=posix.relative(posix.dirname(target),file);
     } else if (relation?.type===rel+'/image'&&relation.targetMode!=='External') {
       const media=resolveOoxmlInternalRelationshipTarget(owner,relation.target);
@@ -188,12 +188,12 @@ export function insertWordDocument(entries,dest,context,command) {
       if (!entries.has(file) || !Buffer.from(bytes).equals(entries.get(file))) {
         file=uniquePartPath(entries,folder,basename);
         entries.set(file,bytes);
-        ensureContentTypeOverride(entries,'/'+file,mime,draft);
+        ensureContentTypeOverride(draft,'/'+file,mime);
       }
       address=posix.relative(posix.dirname(target),file);
     } else if (relation?.type===rel+'/hyperlink'&&relation.targetMode==='External') address=relation.target;
     else throw new Error('正文含有暂不支持的关联部件，可改为插入附件');
-    const id=ensurePartRelationship(entries,target,relation.type,address,relation.targetMode,draft);
+    const id=ensurePartRelationship(draft,target,relation.type,address,relation.targetMode);
     relationIds.set(key,id);
     return id;
   }

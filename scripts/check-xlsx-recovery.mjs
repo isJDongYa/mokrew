@@ -1,16 +1,17 @@
+import { installed } from './document-check.mjs';
 import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 import fsMutable from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
-import {createXlsxDocumentSession,createXlsxDocumentSessionWithPassword} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createXlsxDocumentSession,createXlsxDocumentSessionWithPassword } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {test} from 'node:test';
-import {Documents} from '../dist/tree/node_modules/@mokrew/growth.documents/dist/documents.js';
-import {create} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/format.js';
-import {Store,atomicWrite,atomicWriteNew} from '../dist/tree/node_modules/@mokrew/storage/dist/index.js';
+const { Documents } = await installed('growth.documents/dist/documents.js');
+const { create } = await installed('growth.document.xlsx/dist/format.js');
+const { Store,atomicWrite,atomicWriteNew } = await installed('storage/dist/index.js');
 const sample=join(resolve(process.argv[2]??'../../test_echo_code/test1'),'__echoink_document_fixtures__/xlsx/xlsx-05-formula-references-and-errors.xlsx');
 const localPassword='local-roundtrip-only';
 const sheet='workbook:sheet:2';
@@ -292,7 +293,7 @@ for(const fault of ['conflict','denied','ENOSPC']){
 }
 
 test('K3-032 opening an old journal beyond the undo budget restores the exact cursor and a usable redo tail',async t=>{
- const {createBlankXlsx}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/blank.js');
+ const {createBlankXlsx}=await installed('growth.document.xlsx/dist/blank.js');
  const format=create(),id='history-boundary',sheetId='workbook:sheet:1';
  const set=value=>({kind:'sheet.setCell',sheet:sheetId,cell:'A1',value});
  const history=Array.from({length:1029},(_,i)=>set(i+1));

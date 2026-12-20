@@ -63,7 +63,6 @@ function exercise(family,part,z,check) {
       try{
         assert.deepEqual(verify(again),initial);
         assert.equal(read(again,'AZ99',owner).value,37);
-        assert.equal(again.state().legacyFallbackCount,0);
       }finally{again.close()}
       outputs.push({mode,sha256:sha(saved),preserved:sha(parsed[part])});
     }

@@ -1,10 +1,10 @@
+import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import {beautifySheet} from './sheet-beautify.js';
 import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { openLookupEntry } from './sheet-lookup-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
-import type { OfficeView, SheetSelection } from '@mokrew/document/ui/office-workbench';
 
 export function gridValue(cell:Fields):string|number|boolean|null{
   const value=cell.rawValue??cell.value;
@@ -39,7 +39,7 @@ export function selectField(label:string,items:[string,string][],selected?:strin
   return control;
 }
 
-export function localSheetPanels(view:OfficeView,sheets:Fields[],sheet:Fields,selected:()=>SheetSelection|undefined,disabled:boolean,
+export function localSheetPanels(view:SheetWorkbench,sheets:Fields[],sheet:Fields,selected:()=>SheetSelection|undefined,disabled:boolean,
   pick:RangePicker,read:(fields:Fields)=>Promise<Fields>){
   const {tools}=view;
   const t=(zh:string,en:string)=>tools.label([zh,en]);

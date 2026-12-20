@@ -1,11 +1,11 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { resolveSheetPaper } from './sheet-print-view.js';
 import { renderOfficeChart } from './sheet-chart-render.js';
 import { paintWorksheetPicture,paintWorksheetShape,worksheetGroupPicture,worksheetMemberImages } from './sheet-drawing-source.js';
 import { paintSavedSlicer } from './sheet-slicer.js';
-import { exportSlideObjectImage } from '@mokrew/document/ui/slide-picture-resources';
+import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 
 export type SheetCameraPage = Parameters<typeof resolveSheetPaper>[0] & {
   source: string;
@@ -54,7 +54,7 @@ export async function captureSheetCamera(page:SheetCameraPage,pictureUrl:(id:str
   try {
     await document.fonts.ready;
     signal.throwIfAborted();
-    const blob=await exportSlideObjectImage(source,frame);
+    const blob=await exportOfficeObjectImage(source,frame);
     signal.throwIfAborted();
     return new Uint8Array(await blob.arrayBuffer());
   } finally { frame.remove() }

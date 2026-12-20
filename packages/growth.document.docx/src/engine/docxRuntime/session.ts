@@ -3,6 +3,7 @@
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { createBlankDocxAst } from '../../blank.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
+import { compileBindingChanges } from './compiler/binding.js';
 import { layoutConversion } from './editor/layoutCopy.js';
 import { closedDocxView, docxPaginationVersion, retireDocxLayouts } from './ast/layout.js';
 import { readDocxAgentOverview, readDocxAgentView } from './ast/agentView.js';
@@ -10,7 +11,7 @@ import { checkTextTarget, textPositionChanges } from './ast/textPositions.js';
 import { docxFailure } from './failure.js';
 import { docxRead, docxStage } from './diagnostics.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { planWordFragment } from '@mokrew/document/docx/clipboard-paste';
+import { planWordFragment } from '@mokrew/docx-shared/clipboard-paste';
 import { nextDocumentIdentifierBytes, withWordIdentifiers } from './editor/native/wordIdentifiers.js';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -48,7 +49,7 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
   const { entries, compressed, bytes } = readSource(input, {signal, archiveLimits:settings.archiveLimits});
   signal?.throwIfAborted();
   let ast;
-  try { ast = parseDocxDocumentAst(entries, filePath, [], undefined, [], undefined, signal) }
+  try { ast = parseDocxDocumentAst(entries, filePath, { signal }) }
   catch (error) {
     signal?.throwIfAborted();
     throw openFailure(error, 'parse');
@@ -104,8 +105,7 @@ export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Ui
   if (!type || type.value !== input.container.contentType) throw new Error('Cannot locate DOTX main part declaration');
   type.value = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
   const parts = input.xmlParts.map(value => value === part ? draft.commit() : value);
-  const ast = parseDocxDocumentAst(entries, filePath, parts, input.sourceMissingTargets,
-    input.embeddedWorkbooks, input.sourceReferenceProblems);
+  const ast = parseDocxDocumentAst(entries, filePath, { xmlParts: parts, source: input });
   if (ast.container.identity !== 'document') throw new Error('Invalid template content type');
   return sessionFromAst(filePath, ast, entries, compressed, undefined, options);
 }
@@ -219,7 +219,6 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       id: sessionId, filePath, format: 'docx', sourceHash: sourceDigest,
       revision, cursor, stateId: stateIds.get(documentAst), savedStateId, dirty: stateIds.get(documentAst) !== savedStateId,
       canUndo: cursor > 0, canRedo: cursor < history.length,
-      nativeAst: true, legacyFallbackCount: 0,
     });
   };
   const applyOne = (working, command, adjacentId) => {
@@ -276,7 +275,8 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       : writeCommand.kind === 'word.setParagraph' ? {...writeCommand, adjacentInsertionId: adjacentId} : writeCommand;
     const edit = editDocxParts(working.ast, working.sourceEntries, native, options.clock, importCache);
     if (!edit.changedParts.length) return { ...working, result: partChangeResult(command, []) };
-    const ast = parseDocxDocumentAst(edit.entries, filePath, edit.xmlParts, working.ast.sourceMissingTargets, edit.embeddedWorkbooks, working.ast.sourceReferenceProblems);
+    const ast = parseDocxDocumentAst(edit.entries, filePath,
+      { xmlParts: edit.xmlParts, source: working.ast, embeddedWorkbooks: edit.embeddedWorkbooks });
     const result = { ...partChangeResult(command, edit.changedParts), ...metadata, changed: true, ast };
     return { ast, sourceEntries: edit.entries, result: Object.freeze(result) };
   };
@@ -323,7 +323,14 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       }
     }
     signal?.throwIfAborted();
-    return { working, result: mergeChangeResults(command, results) };
+    const result = mergeChangeResults(command, results);
+    const bindings = result.changed && compileBindingChanges(documentAst, working.ast, result.changedParts);
+    if (!bindings) return { working, result };
+    signal?.throwIfAborted();
+    const draft = working.ast;
+    const ast = parseDocxDocumentAst(working.sourceEntries, filePath, { xmlParts: bindings.parts, source: draft, signal });
+    const changedParts = Object.freeze([...new Set([...result.changedParts, ...bindings.owners])].sort());
+    return { working: { ast, sourceEntries: working.sourceEntries }, result: Object.freeze({ ...result, changedParts }) };
   };
   const checkWritable = command => {
     requireOpen();
@@ -582,8 +589,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         signal?.throwIfAborted();
         if (!valid()) throw conflict(expectedRevision);
         const edited=operation.commit();
-        const candidate=parseDocxDocumentAst(resources,filePath,edited,ast.sourceMissingTargets,
-          ast.embeddedWorkbooks,ast.sourceReferenceProblems,signal);
+        const candidate=parseDocxDocumentAst(resources, filePath, { xmlParts: edited, source: ast, signal });
         if (candidate.word.settings?.compatibilityMode!=='15' || !valid())
           throw new Error('Word 兼容模式预检已失效');
         signal?.throwIfAborted();
@@ -759,7 +765,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         projectWordReviewNodes(sourceEntries, source.path, draft.tree, documentAst.word.revisions,
           reviewMode === 'final' ? 'accept' : 'reject');
         const parts = documentAst.xmlParts.map(part => part === source ? draft.commit() : part);
-        projection = parseDocxDocumentAst(sourceEntries, filePath, parts, documentAst.sourceMissingTargets, documentAst.embeddedWorkbooks, documentAst.sourceReferenceProblems);
+        projection = parseDocxDocumentAst(sourceEntries, filePath, { xmlParts: parts, source: documentAst });
         previews.set(reviewMode, projection);
       }
       return projection;

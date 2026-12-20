@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 
 const root = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-format-brush');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const runtime = 'growth.document.pptx/dist/engine/pptxRuntime';
 const { createPptxDocumentSession } = await load(runtime + '/session.js');
@@ -47,7 +47,6 @@ test('E121 mutates just the current target style AST and compiles the original n
     assert.equal(draft.sourceEntries, entries);
     assert.deepEqual(entries, before);
     assert.equal(draft.ast.presentation.slides[0], first);
-    assert.equal(draft.legacyFallbackCount, 0);
     const painted = object(draft.ast.presentation.slides[1], receiving.id);
     assert.deepEqual(style(painted), style(authored));
     assert.equal(painted.geometry, receiving.geometry);
@@ -89,7 +88,6 @@ test('A format brush supersedes earlier style writes and preserves later writes 
     const cold = open(painter, session.serialize());
     try { assert.deepEqual(style(object(target(cold), shapeId)), style(current)); }
     finally { cold.close(); }
-    assert.equal(session.state().legacyFallbackCount, 0);
   } finally { session.close(); }
 });
 

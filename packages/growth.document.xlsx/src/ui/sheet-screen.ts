@@ -1,4 +1,4 @@
-import { sheetAxes, type SheetLayout } from '@mokrew/document/sheet-layout';
+import { sheetAxes, sheetSplitPanes, type SheetLayout, type SheetView } from '@mokrew/document/sheet-layout';
 
 export type GridTypeface={name?:string;size?:number;fixedHeight?:boolean;
   ruler?:{scale:number;digitWidth:number;minimumHeight:number}};
@@ -123,4 +123,23 @@ export function worksheetScreenAxes({layout,scale,measure}:Screen,zoom=1){
       return axis.at(Math.abs(whole-scaled)<=Math.abs(scaled)*Number.EPSILON*2 ? whole : scaled);
     }});
   return {columns:restore(axes.columns,scale*zoom),rows:restore(axes.rows,scale*zoom/4)};
+}
+
+// Split sizes are physical twips in the document. The overlay is outside
+// the density-adjusted pane host. Size the new split on the same ruler as
+// the cells, then convert once at the boundary between those two spaces.
+export function worksheetSplitAt(screen:Screen,row:number,column:number,formulas:boolean) {
+  const axes=worksheetScreenAxes(screen);
+  return {
+    xSplit: Math.round(axes.columns.offset(column)*screen.scale*15*(formulas ? 2 : 1)),
+    ySplit: Math.round(axes.rows.offset(row)*screen.scale*15),
+  };
+}
+
+export function worksheetPanes(view:SheetView|undefined,axes:ReturnType<typeof sheetAxes>,density:number) {
+  const pane=view?.pane;
+  if (density===1 || pane?.state!=='split') return sheetSplitPanes(view,axes);
+  return sheetSplitPanes({...view,pane:{...pane,
+    xSplit:(pane.xSplit??0)/density,ySplit:(pane.ySplit??0)/density,
+  }},axes);
 }

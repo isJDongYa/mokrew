@@ -1,8 +1,9 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { element, button, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields, Caption } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
+import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { innerEdges, outerEdges } from './sheet-style-actions.js';
 
 type Local=(label:Caption)=>string;

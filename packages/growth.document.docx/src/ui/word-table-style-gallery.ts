@@ -1,5 +1,5 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import { type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Paint = { fill?: string; edge?: string };

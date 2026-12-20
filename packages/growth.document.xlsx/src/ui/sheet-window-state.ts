@@ -1,10 +1,7 @@
-// One native workbench renderer owns one active workbook viewport. Nothing
-// received here writes a cell; revisions only invalidate the shared AST view.
-export type SheetWindowInfo={
-  id:number; title:string; bounds:{x:number;y:number;width:number;height:number};
-  windowGroup?:string; current:boolean; ready:boolean; paired:boolean; linked:boolean; focused:boolean;
-};
-export type SheetWindowMessage={x:number;y:number}|{zoom:number}|{revision:number};
+import type { SheetWindowInfo } from '@mokrew/contracts/workbook-window';
+import type { Tab } from '@mokrew/workbench/workbench';
+import { canOpenDocument } from '@mokrew/workbench/ui/document-modules';
+
 type Viewport={
   zoom():number|undefined; setZoom(value:number):void; move(x:number,y:number):void; link(value:boolean):void;
 };
@@ -34,9 +31,10 @@ function refresh(list:SheetWindowInfo[]){
   if(owner?.linked!==linked)viewport?.link(!!owner?.linked);
   document.querySelectorAll<HTMLButtonElement>('button[data-sheet-window-action]').forEach(updateControl);
 }
-export function bindSheetWindow(tab:{name:string;resource?:string},signal:AbortSignal,changed:(revision:number)=>void) {
+export function bindSheetWindow(tab:Tab,signal:AbortSignal,changed:(revision:number)=>void) {
   const bridge=window.mokrew;
-  if(!bridge?.onSheetScroll||!bridge.sheetWindow||!tab.resource||!tab.name.toLowerCase().endsWith('.xlsx'))return;
+  const resource=tab.resource;
+  if(!bridge?.onSheetScroll||!bridge.sheetWindow||!resource||!canOpenDocument(tab.name, 'xlsx'))return;
   current=signal;
   document.title=tab.name+' — Mokrew';
   const release=bridge.onSheetScroll(message=>{
@@ -53,7 +51,7 @@ export function bindSheetWindow(tab:{name:string;resource?:string},signal:AbortS
       current=undefined;
       refresh([]);
       document.title='Mokrew';
-      void bridge.sheetWindow?.('unbind',tab.resource);
+      void bridge.sheetWindow?.('unbind',resource);
     });
   },{once:true});
 }

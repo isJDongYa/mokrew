@@ -1,5 +1,6 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, officeLabel, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { slideTargets } from './slide-canvas-controls.js';
 

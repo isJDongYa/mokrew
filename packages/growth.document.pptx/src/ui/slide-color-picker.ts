@@ -1,6 +1,8 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export type SlideColor = { kind: 'solid'; color: string; scheme?: string; transparency?: number }

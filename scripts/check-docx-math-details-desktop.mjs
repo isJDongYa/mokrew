@@ -1,3 +1,5 @@
+import { clickWordRibbon } from './docx-ribbon-controls.mjs';
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -19,7 +21,7 @@ const command=name=>action(name)+':enabled';
 export async function run(context){
   const {evaluate,mouseClick,until,resize,shot,passed,call}=context;
   const d=localDocxDriver(context);
-  const report={build:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),sources:Object.fromEntries(fixtures.map(name=>[name,sha(readFileSync(join(context.project,name)))])),checks:[]};
+  const report={build:buildId(),sources:Object.fromEntries(fixtures.map(name=>[name,sha(readFileSync(join(context.project,name)))])),checks:[]};
   const log=(stage,detail)=>{report.checks.push({stage,...detail});d.record('math-details',null,report)};
   const click=async selector=>{await d.observe(selector);await mouseClick(selector)};
   const show=async selector=>{
@@ -181,9 +183,7 @@ export async function run(context){
     await show(line(i));
     await d.clickGlyph(line(i),1);
     await click(tab('insert'));
-    const open=command('公式结构库');
-    if(await check(s=>!!document.querySelector(s)?.getClientRects().length,open))await click(open);
-    else await d.command('公式结构库');
+    await clickWordRibbon(context,'button[aria-label="公式结构库"]:enabled');
     const item=gallery+' button[aria-label="'+samples[i]+'"]';
     await d.observe(item);
     if(i===0)await shot('math-gallery');
@@ -218,7 +218,7 @@ export async function run(context){
   }
   await insert(4);
   const symbol=async(glyph,term)=>{
-    await click(command('公式符号'));
+    await clickWordRibbon(context,'button[aria-label="公式符号"]:enabled');
     await d.observe('.word-math-symbols strong');
     const headings=await check(s=>Array.from(document.querySelectorAll(s),n=>n.textContent),'.word-math-symbols strong');
     log('symbol '+glyph,{headings});
@@ -263,6 +263,8 @@ export async function run(context){
       if(!m)return null;
       const box=m.getBoundingClientRect();
       return {height:box.height,width:box.width,display:m.getAttribute('display'),text:m.textContent,
+        functionOperators:[...m.querySelectorAll('mo')].filter(n=>n.textContent==='\u2061').map(n=>
+          [n.previousElementSibling?.textContent,n.nextElementSibling?.textContent]),
         rows:Array.from(m.querySelectorAll('mtr'),r=>[...r.children].map(c=>{
           const b=c.getBoundingClientRect();
           return {text:c.textContent,x:b.left+b.width/2,y:b.top+b.height/2};
@@ -278,7 +280,10 @@ export async function run(context){
     assert.equal(groups[5].text,'∫09x');
     assert.equal(groups[9].text,groups[5].text);
     assert.equal(groups[6].text,'[x]');
-    assert.equal(groups[7].text,'cosx');
+    // MathML uses an invisible function application operator. It must
+    // separate the operands on screen and stay out of the OOXML text.
+    assert.equal(groups[7].text,'cos\u2061x');
+    assert.deepEqual(groups[7].functionOperators,[['cos','x']]);
     assert.equal(groups[8].text,'limx→0');
   };
   await inspect('paper after edits');
@@ -299,6 +304,7 @@ export async function run(context){
   const doc=strFromU8(unzipSync(saved)['word/document.xml']);
   assert.equal((doc.match(/<m:oMath>/gu)??[]).length,18);
   assert.ok(!doc.includes('<w:drawing>'));
+  assert.ok(!doc.includes('\u2061'));
   for(const name of fixtures){
     const file=join(context.mediaFixture,'__echoink_document_fixtures__','docx',name);
     assert.equal(sha(readFileSync(file)),report.sources[name]);

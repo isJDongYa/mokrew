@@ -1,6 +1,6 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const families=[['Light',21],['Medium',28],['Dark',11]] as const;
 const entries=families.flatMap(([family,count])=>Array.from({length:count},(_,i)=>({

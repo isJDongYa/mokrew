@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-73-native-shape-picture-appearance.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-scene3d');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { compilePptxArchive } = await load('growth.document.pptx/dist/engine/pptxRuntime/compiler/package.js');
@@ -69,7 +69,6 @@ test('PPTX-E185/E186/E260/E261 edit and reopen native 3D markup independently fo
     assert.strictEqual(session.ast().source,initial.source);
     assert.strictEqual(session.ast().presentation.slides[0],initial.presentation.slides[0]);
     assert.strictEqual(session.ast().presentation.slides[3],initial.presentation.slides[3]);
-    assert.equal(session.state().legacyFallbackCount,0);
     const written = session.serialize();
     const compiled = compilePptxArchive(session.ast(),archive);
     assert.deepEqual(compiled.changedParts,['ppt/slides/slide3.xml']);

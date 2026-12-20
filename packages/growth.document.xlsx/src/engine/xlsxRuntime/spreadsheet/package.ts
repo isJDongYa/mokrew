@@ -6,8 +6,8 @@ import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart, } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { indexedGrid } from './gridSource.js';
-import { inspectXlsxPartTree, xlsxXmlPartReader } from '../opc/partTrees.js';
+import { indexedWorksheet } from './gridSource.js';
+import { inspectXlsxPartTree } from '../opc/partTrees.js';
 // XML 1.0 NameStartChar and NameChar without ':' (xsd:ID).
 const nameStart = String.raw`A-Z_a-z\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}`;
 const relationshipId = new RegExp(`^[${nameStart}][${nameStart}0-9.·\u0300-\u036F\u203F-\u2040-]*$`, 'u');
@@ -95,7 +95,7 @@ export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof par
         const relationship = matches[0];
         const kind = sheetKindForRelationship(relationship.type, profile, name);
         const partPath = requiredInternalPart(entries, relationship, `${kind} ${name}`);
-        const grid = kind === 'worksheet' && !entries[xlsxXmlPartReader]?.(partPath) && indexedGrid(entries.get(partPath));
+        const grid = kind === 'worksheet' && indexedWorksheet(entries, partPath);
         assertSheetPartRoot(grid ? () => grid.header() : readPart, partPath, kind, profile);
         if (kind !== 'macroSheet') return Object.freeze({ relationshipId, name, kind, partPath });
         const macroLocale = relationship.type.endsWith('/xlIntlMacrosheet') ? 'international' : 'local';

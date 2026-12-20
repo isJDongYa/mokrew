@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {zipSync,unzipSync} from 'fflate';
@@ -29,7 +30,7 @@ const hook=registerHooks({load(url,c,next){
   observed=true;
   return {...ret,source:text.replace(start,m=>m+' globalThis.observeXmlRoute();')};
 }});
-const {createEmptyXlsxDocumentSession:blank,createXlsxDocumentSession:open}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const {createEmptyXlsxDocumentSession:blank,createXlsxDocumentSession:open}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 hook.deregister();
 assert.ok(observed);
 const sheetId='workbook:sheet:1',read=(s,cell)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell}}).xlsx.cell;

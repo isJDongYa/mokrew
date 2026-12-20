@@ -1,8 +1,9 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 import type {RangePicker} from './sheet-page-setup.js';
 import {gridPickButton} from './sheet-tool-controls.js';
 import {paintWorksheetSparkline} from './sheet-sparkline.js';

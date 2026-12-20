@@ -19,6 +19,7 @@
     }
   },
   "dependencies": {
+    "@mokrew/pptx-shared": "0.5.0",
     "@mokrew/workbench": "0.5.0",
     "@mokrew/contracts": "0.5.0",
     "@mokrew/document": "0.5.0",

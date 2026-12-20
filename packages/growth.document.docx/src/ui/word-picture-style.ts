@@ -1,4 +1,4 @@
-import { object, numeric, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {flag,openWordSettings,opt,unit} from './word-settings.js';
 

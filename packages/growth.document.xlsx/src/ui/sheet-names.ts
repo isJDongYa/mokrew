@@ -1,7 +1,7 @@
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fields[], preferredReference: string,

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-print');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const { compilePptxArchive } = await import(pathToFileURL(join(tree,
@@ -38,7 +38,6 @@ test('PPTX-E344 and PPTX-E345 save the print selection and preserve the original
     assert.equal(native.ast().presentation.printProperties.scaleToFitPaper, true);
     assert.equal(native.apply(command).changed, false);
     assert.equal(native.state().revision, change.revision);
-    assert.equal(native.state().legacyFallbackCount, 0);
     assert.equal(native.ast().presentation.printProperties.printWhat, 'notes');
     assert.equal(native.ast().presentation.printProperties.printHiddenSlides, true);
     assert.deepEqual(native.ast().presentation.slides.map(slide => slide.hidden), flags);

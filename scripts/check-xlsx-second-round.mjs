@@ -1,3 +1,4 @@
+import { packageFile } from './document-check.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
@@ -6,7 +7,7 @@ import {createRequire} from 'node:module';
 const root=process.cwd();
 const req=createRequire(join(root,'package.json'));
 const {zipSync,unzipSync}=req('fflate');
-const toolsPath=join(root,'dist/tree/node_modules/@mokrew');
+const toolsPath=packageFile('');
 const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
 const sid='workbook:sheet:1';
 const set=(cell,value,sheet=sid)=>({kind:'sheet.setCell',cell,value,sheet});

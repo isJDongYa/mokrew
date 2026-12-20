@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { writeArchiveText, cloneOoxmlResources, sharesDeferredOoxmlResource } from '@mokrew/document/opc/opc/package';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { decodeOoxmlXmlSource, parseOoxmlXml, type OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { parseOoxmlPackageModel, ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { serializeXlsxXmlText } from './xmlPartBytes.js';
 import type { XlsxXmlPart, XlsxXmlTree } from '../ast/xmlPart.js';
 
@@ -18,7 +18,7 @@ export type XlsxPartDrafts = Omit<OoxmlPartDrafts, 'write'> & {
   snapshot(): PartState;
 };
 
-type PartArchive = Pick<ReadonlyMap<string, Uint8Array>, 'get'> & {
+export type PartArchive = Pick<ReadonlyMap<string, Uint8Array>, 'get'> & {
   [xlsxXmlPartDrafts]?: XlsxPartDrafts;
   [xlsxXmlPartReader]?(path: string): XlsxXmlTree | undefined;
 };
@@ -55,6 +55,20 @@ export function inspectXlsxPartTree(entries: PartArchive, path: string): XlsxXml
 
 export function readXlsxPackageGraph(entries: PartArchive & Pick<ReadonlyMap<string, Uint8Array>, 'has' | 'keys'>) {
   return parseOoxmlPackageModel(entries, { readXmlPart: (path: string) => inspectXlsxPartTree(entries, path) });
+}
+
+// A read-only view for both parser and print projections. Keep the lazy
+// content-type map tied to the exact source view, including staged edits.
+export function xlsxPreviewSource(entries: ReadonlyMap<string, Uint8Array>,
+    readXmlPart: (path: string) => XlsxXmlTree = path => inspectXlsxPartTree(entries, path)) {
+  let graph: ReturnType<typeof readXlsxPackageGraph> | undefined;
+  return {
+    readXmlPart,
+    contentType(path: string) {
+      graph ??= readXlsxPackageGraph(entries);
+      return ooxmlContentTypeForPart(graph.contentTypes, path);
+    },
+  };
 }
 
 export function copyXlsxPackagePart(

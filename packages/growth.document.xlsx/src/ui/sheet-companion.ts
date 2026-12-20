@@ -5,7 +5,7 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Mode = 'new' | 'compare';
 type Source = Pick<Parameters<typeof mountSheetView>[3], 'sheets' | 'definedNames' | 'referenceMode' | 'customViews'
-  | 'read' | 'picture' | 'pictureUrl' | 'signal' | 'revision' | 'mountSheetChartViewport'>;
+  | 'read' | 'picture' | 'pictureUrl' | 'signal' | 'revision'>;
 type Choices = Source & { current: () => number; comparisonChanged: () => void; focusPrimary():void };
 
 export function createSheetCompanion(app: Workbench, center: HTMLElement, key: string, options: Choices) {
@@ -84,7 +84,6 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
     center.append(panel);
     comparingIndex = kind === 'compare' ? index : undefined;
     view = mountSheetView(app,content,tools,{
-      mountSheetChartViewport: options.mountSheetChartViewport,
       sheets:options.sheets, definedNames:options.definedNames, customViews:options.customViews, referenceMode:options.referenceMode,
       signal:abort.signal, revision:options.revision, initial:index, statusTools, editable:false, storage:key + ':view',
       select: selected => {

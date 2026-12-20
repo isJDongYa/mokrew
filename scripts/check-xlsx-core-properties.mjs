@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {localFunctions,legacyNames,additions} from './xlsx-regression-contract.mjs';
@@ -6,8 +7,8 @@ import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {writeFileSync,mkdirSync,readFileSync,readdirSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {parseXlsxFormula as parse,serializeXlsxFormula as print} from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/formula-language.js';
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { parseXlsxFormula: parse,serializeXlsxFormula: print } = await installed('document/dist/xlsx/formula-language.js');
 const sheetId='workbook:sheet:1';
 const set=(cell,value)=>({kind:'sheet.setCell',sheet:sheetId,cell,value});
 const formula=(cell,text)=>({...set(cell,null),formula:{kind:'normal',text}});
@@ -170,10 +171,10 @@ test('K071 K080 K120 K124 K144 K147 seeded sequences, full compiler, undo and sh
 });
 
 
-import {sheetAxes,sheetSplitPanes} from '../dist/tree/node_modules/@mokrew/document/dist/sheet-layout.js';
-import {xlsxSerialToDateTime as day,xlsxSerialToDuration as duration,xlsxTimeToSerial,xlsxDateTimeToSerial as serial} from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/date-serial.js';
-import {createSheetPrintLayout} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/printLayout.js';
-import {pageObjects} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/pageObjects.js';
+const { sheetAxes,sheetSplitPanes } = await installed('document/dist/sheet-layout.js');
+const { xlsxSerialToDateTime: day,xlsxSerialToDuration: duration,xlsxTimeToSerial,xlsxDateTimeToSerial: serial } = await installed('xlsx-shared/dist/date-serial.js');
+const { createSheetPrintLayout } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/ast/printLayout.js');
+const { pageObjects } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/ast/pageObjects.js');
 
 const samples=process.argv[2]??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx';
 function load(prefix){
@@ -663,7 +664,7 @@ test('K058 environment epoch updates only affected formulas and their consumers'
   assert.equal(read(s,'D1').value,5);
 });
 
-import {sheetTextFont,sheetTextLayout,resolveSheetFont} from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/text-layout.js';
+const { sheetTextFont,sheetTextLayout,resolveSheetFont } = await installed('xlsx-shared/dist/text-layout.js');
 import {createCanvas,GlobalFonts} from '@napi-rs/canvas';
 test('K104 K108 K110 text metrics, fallback, different font sets and actual page breaks',t=>{
   const native=createCanvas(1,1).getContext('2d');
@@ -810,9 +811,9 @@ test('K099 local source hash and expected columns, preview cancel, stale destina
   assert.equal(s.ast(),before);
 });
 
-import {rewriteFormulaHost} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaHosts.js';
-import {rewriteXlsxFormulaSheetReference} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaReferences.js';
-import {sheetDrawingBox,sheetDrawingHit} from '../dist/tree/node_modules/@mokrew/document/dist/sheet-layout.js';
+const { rewriteFormulaHost } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaHosts.js');
+const { rewriteXlsxFormulaSheetReference } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaReferences.js');
+const { sheetDrawingBox,sheetDrawingHit } = await installed('document/dist/sheet-layout.js');
 const mainNS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 function rowsFile(rows) {
   const files=unzipSync(blank().serialize());

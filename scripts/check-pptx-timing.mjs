@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import { timingReader } from './pptx-timing-inspection.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -9,7 +10,6 @@ import { timingClauses } from './pptx-timing-cases.mjs';
 const name = 'pptx-48-timing-contexts-and-transition-gallery.pptx';
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx', name);
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-timing');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const modulePath = path => pathToFileURL(join(tree, 'node_modules/@mokrew', path));
 const { createPptxDocumentSession } = await import(modulePath('growth.document.pptx/dist/engine/pptxRuntime/session.js'));
 const readPptxTimingAst = await timingReader(tree);
@@ -160,7 +160,6 @@ test('all 97 clause witnesses survive schema validation, a native transition edi
     patch: true, transition: { speed: 'slow', durationMs: 1_250, advanceOnClick: false, advanceAfterMs: 1_850 },
   });
   assert.equal(result.changed, true);
-  assert.equal(session.state().legacyFallbackCount, 0);
   const view = session.preview({ view: 'presentation-timing-structure', slideId: gallery.id, query: 'CT_OrientationTransition' });
   assert.equal(view.total, 1);
   assert.equal(view.rows[0].name.localName, 'blinds');
@@ -220,7 +219,6 @@ test('current timing inspector and Agent read the same staged animation revision
     verify(document, undefined);
     const change = document.apply({ kind: 'presentation.updateAnimation', slideId, animationId: '17', delayMs: 135 });
     assert.equal(change.changed, true);
-    assert.equal(document.state().legacyFallbackCount, 0);
     verify(document, 135);
     assert.equal(document.undo(), true);
     verify(document, undefined);

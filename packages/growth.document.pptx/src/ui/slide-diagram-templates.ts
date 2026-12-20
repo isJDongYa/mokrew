@@ -1,4 +1,5 @@
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type Box = { x:number; y:number; width:number; height:number };
 type Kind = 'flow' | 'mind';

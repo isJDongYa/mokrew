@@ -1,3 +1,4 @@
+import { buildId, installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,statSync,writeFileSync} from 'node:fs';
@@ -12,7 +13,7 @@ const button=label=>modal+' button[aria-label="'+label+'"]';
 const item=name=>'.menu button[aria-label="'+name+'"]';
 const edgeMenu=action('段落边框选项'),palette='.word-font-palette[role=dialog]';
 const sha=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId;
 const clean=o=>JSON.parse(JSON.stringify(o));
 const para=b=>({style:b.styleId,fmt:b.paragraphFormat,direct:b.directParagraphFormat,runs:b.runs.map(r=>[r.text,r.highlight,r.color,r.border])});
 const visible=b=>!!b&&!['none','nil'].includes(b.style);
@@ -338,7 +339,7 @@ export async function dialog(context){
   };
   const start=await d.status(),original=sha(d.copy);
   // Exercise the same public AST command contract as a non-UI caller.
-  const {createDocxDocumentSession:open}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  const {createDocxDocumentSession:open}=await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
   const bytes=readFileSync(d.copy),scratch=open(file,bytes);
   const apply=format=>scratch.apply({kind:'word.setRunFormat',paragraphId:scratch.ast().word.blocks[0].id,
     startOffset:0,endOffset:3,format});

@@ -1,12 +1,13 @@
+import { buildId, installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { unzipSync } from 'fflate';
-import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
-import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
-import { readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
-import { readDocxAgentView } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/agentView.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
+const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+const { readOoxmlArchive } = await installed('document/dist/opc/opc/package.js');
+const { readDocxAgentView } = await installed('growth.document.docx/dist/engine/docxRuntime/ast/agentView.js');
 
 const main='word/document.xml';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -16,7 +17,6 @@ const cell=(t,r,c)=>t.rows[r].cells[c];
 const apply=(s,cmd)=>{
   const result=s.apply(cmd);
   assert.equal(result.changed,true,cmd.kind);
-  assert.equal(s.state().legacyFallbackCount,0);
   return result;
 };
 function structure(s) {
@@ -72,7 +72,7 @@ export async function tableRoundTrip(suite, defaultId, samples) {
   const root=join(resolve(process.argv[2]??process.env.MOKREW_TEST1_DIR),'__echoink_document_fixtures__','docx');
   const output=resolve(process.argv[3]??'dist/test-results/docx-'+suite);
   mkdirSync(output,{recursive:true});
-  const report={build:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),samples:{},edits:[],refused:[]};
+  const report={build:buildId(),samples:{},edits:[],refused:[]};
   const source={};
   for(const [id,name,shaPrefix] of samples){
     const bytes=source[id]=readFileSync(join(root,name));
@@ -141,7 +141,7 @@ export async function tableRoundTrip(suite, defaultId, samples) {
     for(const [id,{name,sha256}] of Object.entries(report.samples)){
       assert.equal(hash(readFileSync(join(root,name))),sha256,id+' source untouched');
     }
-    assert.equal(report.build,readFileSync('dist/tree/tree-lock.sha256','utf8').trim());
+    assert.equal(report.build,buildId());
     writeFileSync(join(output,suite+'.json'),JSON.stringify(report,null,2)+'\n');
     console.log(report.build,report.edits.length+' edits',report.refused.length+' refusals');
   }

@@ -115,10 +115,21 @@ export async function checkFillHandles(ctx){
   const {input,drag,series,evaluate,shot,roundtrip,finish,prove,wait,controls,esc,grid,ui}=t;
   const outline=async(cells,tail,name)=>{
     await wait(grid+' .worksheet-fill-frame');
-    const measured=await evaluate('Array.from('+ui(grid)+'.querySelectorAll(".worksheet-fill-frame"),n=>{const s=getComputedStyle(n);return [n.parentElement.dataset.cell,s.borderTopWidth,s.borderBottomWidth,s.borderInlineStartWidth,s.borderInlineEndWidth]})');
+    const measured = await evaluate('Array.from('+ui(grid)+'.querySelectorAll(".worksheet-fill-frame"), n => {'+
+      'const sides = ["BlockStart", "BlockEnd", "InlineStart", "InlineEnd"].map(side => "border"+side+"Width");'+
+      'const computed = getComputedStyle(n);return { cell: n.parentElement.dataset.cell, scale: n.currentCSSZoom * devicePixelRatio,'+
+      'declared: sides.map(side => parseFloat(n.style[side])), painted: sides.map(side => parseFloat(computed[side])) } })');
     const red=await evaluate('Array.from('+ui(grid)+'.querySelectorAll("td[data-fill-shrink]"),n=>[n.dataset.cell,getComputedStyle(n).outlineStyle])');
     await shot(name);
-    assert.deepEqual(measured,cells.map((r,i)=>['H'+r,i?'0px':'2px',i===cells.length-1?'2px':'0px','2px','2px']));
+    assert.deepEqual(measured.map(item=>item.cell), cells.map(row=>'H'+row));
+    for (const [i, frame] of measured.entries()) {
+      const widths = [i ? 0 : 2, i === cells.length-1 ? 2 : 0, 2, 2];
+      assert.deepEqual(frame.declared, widths);
+      // Chromium snaps a nonzero border down to whole device pixels with a one-pixel minimum.
+      const snapped = widths.map(width => width ? Math.max(1, Math.floor(width * frame.scale + 1e-6)) : 0);
+      frame.painted.forEach((value, side) => assert.ok(Math.abs(value * frame.scale - snapped[side]) < .001,
+        JSON.stringify({ frame, side, snapped })));
+    }
     assert.deepEqual(red.map(r=>r[0]),tail.map(r=>'H'+r));
     assert.ok(red.every(r=>r[1]!=='dashed'));
     return {measured,red};

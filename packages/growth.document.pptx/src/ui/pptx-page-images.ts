@@ -1,4 +1,4 @@
-import { stampPicture } from '@mokrew/document/drawing/pptx-picture-effects';
+import { stampPicture } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeArchive } from '@mokrew/document/ui/office-print';
 import { officeLabel } from '@mokrew/workbench/ui/values';

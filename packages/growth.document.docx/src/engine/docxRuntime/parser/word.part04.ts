@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { cjkListCounter } from '@mokrew/document/docx/pagination';
+import { cjkListCounter } from '@mokrew/docx-shared/note-numbering';
 import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { chartExChoiceSupport } from './wordChartEx.js';

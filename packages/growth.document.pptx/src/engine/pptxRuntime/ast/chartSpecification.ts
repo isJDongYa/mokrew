@@ -1,1 +1,1 @@
-export { chartTypes, newPptxChartSpec, type PptxNewChart } from '@mokrew/document/drawing/pptx-chart-types';
+export { chartTypes, newPptxChartSpec, type PptxNewChart } from '@mokrew/pptx-shared/pptx-chart-types';

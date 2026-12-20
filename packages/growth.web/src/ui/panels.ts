@@ -1,3 +1,4 @@
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Template, TemplateSummary, ToolResult } from '@mokrew/contracts/schema';
 import type { FileKind } from '@mokrew/contracts/file-format';
@@ -31,7 +32,7 @@ export interface Panel {
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;
   selectPage?: (id: string) => void;
-  runSheetAction?: (action: import('@mokrew/growth.document.xlsx/ui').SheetTabAction) => Promise<void>;
+  runSheetAction?: (action: import('@mokrew/contracts/workbook-window').SheetTabAction) => Promise<void>;
   presentationFiles?: () => import('@mokrew/workbench/ui/elements').MenuAction[];
 }
 
@@ -323,7 +324,7 @@ function createWorkspaceFilePanel(app: Workbench, tab: Tab, host: HTMLElement): 
         break;
       case 'image': {
         if (!file.base64) { host.append(unsupportedFile(app, tab.name)); break }
-        const bytes = Uint8Array.from(atob(file.base64), byte => byte.charCodeAt(0));
+        const bytes = decodeBase64(file.base64);
         const image = new Blob([bytes], { type: file.mime });
         panel = createImageView(app, tab, host, async () => image);
         break;

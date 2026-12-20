@@ -1,3 +1,4 @@
+import { selectNameBoxRange } from './xlsx-name-box-selection.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -35,8 +36,8 @@ async function exercise({activeDocument,host,call,ui,evaluate,until,resize,openO
   const highlight=ref=>evaluate('getComputedStyle('+ui(cell(ref))+').backgroundColor');
   const value=(ref,want)=>until(async()=>String(await get(cell(ref),'textContent')).trim()===String(want),ref+' displays '+want);
   const pick=async ref=>{
-    await pressEnter(address,ref);await frames();
-    await until(async()=>await get(address)===ref,'selected '+ref);
+    await selectNameBoxRange({ pressEnter, evaluate, ui, until }, address, ref);
+    await frames();
   };
   const mutate=async (action,fn,delta=1)=>{
     const before=await status();

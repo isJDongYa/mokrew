@@ -69,7 +69,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const result = initial.apply({kind:'sheet.'+kind,sheetId,...fields});
     assert.ok(result.changed && result.changedParts.length && result.changedNodeIds.length);
     assert.equal(result.structuralChanges[0].property,payload);
-    assert.equal(initial.state().legacyFallbackCount,0);
   };
   assert.throws(()=>initial.apply({kind:'sheet.insertCellImage',sheetId,cell:'B3',mimeType:'image/png',dataBase64:'YWJj'}),/content does not match/u);
   assert.deepEqual(initial.save(),original,'a failed image write leaves the workbook unchanged');
@@ -128,7 +127,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     replace('xl/worksheets/sheet1.xml',/<(?:\w+:)?c\b[^>]*r="B2"[^>]*>.*?<\/(?:\w+:)?c>/su);
     const fresh = open(file,zipSync(clean));
     fresh.apply({kind:'sheet.insertCellImage',sheetId,cell:'B3',...media(0)});
-    assert.equal(fresh.state().legacyFallbackCount,0);
     const freshReopen = inspect(open(file,fresh.save()));
     assert.equal(freshReopen.cells.B3.cellImage.partPath,'xl/media/image1.png');
     assert.equal(freshReopen.cells.B3.formula,undefined);

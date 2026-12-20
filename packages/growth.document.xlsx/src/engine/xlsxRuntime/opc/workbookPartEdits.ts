@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { synchronizeGridBranches } from '../ast/worksheetBranches.js';
+import { synchronizeGridBranch } from '../ast/worksheetBranches.js';
 import { synchronizeSharedStringCounts } from '../spreadsheet/sharedStrings.js';
 import { registerPassiveGridParts } from '../spreadsheet/gridSource.js';
 import { writeXlsxCustomViewTargets } from '../spreadsheet/workbookEditor.js';
@@ -36,7 +36,19 @@ const NULLABLE_CALCULATION_FIELDS = new Set([
   'calculationId', 'concurrentManualCount',
 ]);
 
-import { xlsxPartDrafts } from './partTrees.js';
+import { readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from './partTrees.js';
+
+// Resolve staged edits only for matching worksheet branches. The AST
+// operation sees a detached draft, never an archive or a publication writer.
+export function synchronizeGridBranches(parts, entries, prior) {
+  for (const [path, original] of parts) {
+    if (!entries.has(path)) continue;
+    const staged = prior?.get(path);
+    const before = staged && !(staged instanceof Uint8Array) ? staged : original;
+    const updated = synchronizeGridBranch(before, () => readXlsxPartTree(entries, path));
+    if (updated) writeXlsxPartTree(entries, path, updated);
+  }
+}
 
 export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadataIndexBase = false) {
   if(ast.paged)registerPassiveGridParts(entries,ast.worksheets.values());

@@ -1,10 +1,11 @@
-import { pictureExportNames } from '@mokrew/document/drawing/pptx-picture-export';
+import { pictureExportNames } from '@mokrew/pptx-shared/pptx-picture-export';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
-import { decodePictureData, pictureBitmap, pictureSurface } from '@mokrew/workbench/ui/picture';
+import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { pictureBitmap, pictureSurface } from '@mokrew/workbench/ui/picture';
 import { slideTargets } from './slide-canvas-controls.js';
-import { slidePictureResources } from '@mokrew/document/ui/slide-picture-resources';
+import { slidePictureResources } from './slide-picture-sources.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Asset = { mime: string; base64: string };
@@ -40,7 +41,7 @@ function encode(bitmap: ImageBitmap, shape: Fields, dpi: number, longest: number
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bitmap, x, y, w, h, 0, 0, width, height);
   const url = ctx.canvas.toDataURL(mime, quality / 100);
-  const bytes = decodePictureData(url.slice(url.indexOf(',') + 1)).length;
+  const bytes = decodeBase64(url.slice(url.indexOf(',') + 1)).length;
   return { url, width, height, bytes, erase };
 }
 
@@ -258,7 +259,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     })), {});
     const files: Record<string, Uint8Array> = Object.create(null);
     selected.forEach((item, i) => {
-      files[names[i]!] = decodePictureData((item.result ?? item.original!).url.split(',')[1]!);
+      files[names[i]!] = decodeBase64((item.result ?? item.original!).url.split(',')[1]!);
     });
     download.disabled = true;
     try { await exportImages(files) } finally { render() }
@@ -346,7 +347,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
         const asset = fetched.get(item.resource) ?? await load(item.resource);
         if (generation !== token) return;
         fetched.set(item.resource, asset);
-        const data = decodePictureData(asset.base64);
+        const data = decodeBase64(asset.base64);
         const bitmap = await pictureBitmap(data, asset.mime);
         try {
           if (token !== generation) return;

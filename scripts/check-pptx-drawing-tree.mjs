@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -8,7 +9,6 @@ import { unzipSync, zipSync } from 'fflate';
 
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-drawing-tree');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const module = pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js'));
 const { createPptxDocumentSession } = await import(module.href);
 const page1 = 'ppt/slides/slide1.xml';
@@ -65,7 +65,6 @@ function textRoundTrip(fixture, check, name) {
   const first = slides(original)[0];
   const title = shape(first, '2');
   assert.equal(original.apply({ kind: 'presentation.replaceText', slideId: first.id, search: title.text, replacement: label }).changed, true);
-  assert.equal(original.state().legacyFallbackCount, 0);
   check(original);
   const saved = original.save();
   original.close();

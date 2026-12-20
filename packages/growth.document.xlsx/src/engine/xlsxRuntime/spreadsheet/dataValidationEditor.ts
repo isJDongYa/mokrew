@@ -5,7 +5,7 @@ import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPa
 import { newXlsxObjectIdentity } from './objectIdentity.js';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { xlsxQuotedItems } from '@mokrew/document/xlsx/validation-list';
+import { xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { XLSX_DATA_VALIDATION_EXTENSION_URI, XLSX_DATA_VALIDATION_LIST_NAMESPACE, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, XLSX_DATA_VALIDATION_X14_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE, dataValidationCollection, parseXlsxWorksheetDataValidations, validateXlsxDataValidationRule, } from './dataValidation.js';
 import { inspectXlsxPackage } from './package.js';

@@ -1,0 +1,38 @@
+{
+  "name": "@mokrew/xlsx-shared",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "mokrew": {
+    "linkedExports": true
+  },
+  "exports": {
+    "./date-serial": {
+      "types": "./src/date-serial.ts",
+      "default": "./dist/date-serial.js"
+    },
+    "./formula-entry": {
+      "types": "./src/formula-entry.ts",
+      "default": "./dist/formula-entry.js"
+    },
+    "./text-layout": {
+      "types": "./src/text-layout.ts",
+      "default": "./dist/text-layout.js"
+    },
+    "./validation-list": {
+      "types": "./src/validation-list.ts",
+      "default": "./dist/validation-list.js"
+    },
+    "./worksheet-name": {
+      "types": "./src/worksheet-name.ts",
+      "default": "./dist/worksheet-name.js"
+    },
+    "./worksheet-shapes": {
+      "types": "./src/worksheet-shapes.ts",
+      "default": "./dist/worksheet-shapes.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/document": "0.5.0"
+  }
+}

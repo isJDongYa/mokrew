@@ -1,7 +1,7 @@
-import { findBackground } from '@mokrew/document/drawing/pptx-picture-effects';
+import { findBackground } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel } from '@mokrew/workbench/ui/values';
-import { decodePictureData, encodedPicture, pictureBitmap, pictureSurface } from '@mokrew/workbench/ui/picture';
+import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
+import { encodedPicture, pictureBitmap, pictureSurface } from '@mokrew/workbench/ui/picture';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Frame = { mime: string; base64: string };
@@ -29,7 +29,7 @@ function paintMask(image: ImageData, mask: Uint8Array, boundary: boolean): void 
 export async function openPptxPictureBackgroundPreview(app: Workbench, asset: Frame,
   signal: AbortSignal, apply: (picture: Result) => Promise<void>,
 ): Promise<void> {
-  const decoded = await pictureBitmap(decodePictureData(asset.base64),asset.mime);
+  const decoded = await pictureBitmap(decodeBase64(asset.base64),asset.mime);
   if (signal.aborted) { decoded.close(); return }
   const label = (zh: string,en: string) => officeLabel(app,[zh,en]);
   const dialog = element('dialog','office-picture-background');

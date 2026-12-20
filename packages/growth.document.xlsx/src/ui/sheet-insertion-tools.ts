@@ -1,10 +1,10 @@
+import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { localPanel } from './sheet-local-panels.js';
 import { splitTool } from './sheet-style-actions.js';
 import { sheetSymbols } from './sheet-tool-controls.js';
 import { attachmentThumbnail } from '@mokrew/document/ui/office-attachment-thumbnail';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeView, SheetSelection } from '@mokrew/document/ui/office-workbench';
 
 type Selection=()=>SheetSelection|undefined;
 const artwork=[
@@ -62,7 +62,7 @@ export function worksheetIcons(tools:OfficeTools,selected:Selection,disabled:boo
   },{disabled});
 }
 
-export function localFileTools(view:OfficeView,selected:Selection,disabled:boolean) {
+export function localFileTools(view:SheetWorkbench,selected:Selection,disabled:boolean) {
   const {tools}=view;
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   const attach=(anchor:HTMLElement,mode:'document'|'attachment'|'object')=>{

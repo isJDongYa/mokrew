@@ -2,8 +2,9 @@ import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Column = { label: string; original: string[]; cells: HTMLInputElement[]; area: ReturnType<typeof sheetRange> };

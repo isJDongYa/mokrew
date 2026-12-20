@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {wordRunningHeading} from '../dist/tree/node_modules/@mokrew/document/dist/docx/pagination.js';
+import {wordRunningHeading} from '../dist/tree/node_modules/@mokrew/docx-shared/dist/pagination.js';
 
 const styles=[{id:'Heading1',name:'Heading 1'},{id:'Heading2',name:'Heading 2'}];
 const headings=[

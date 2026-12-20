@@ -1,10 +1,11 @@
+import { downloadFile } from '@mokrew/workbench/ui/download';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-export function showPdfXlsxConversion(app:Workbench,result:Fields,lifetime:AbortSignal,
-  download:(blob:Blob,filename:string)=>void) {
+export function showPdfXlsxConversion(app:Workbench,result:Fields,lifetime:AbortSignal) {
   if(lifetime.aborted) return;
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const title=local('PDF 表格转 Excel','PDF tables to Excel');
@@ -19,7 +20,7 @@ export function showPdfXlsxConversion(app:Workbench,result:Fields,lifetime:Abort
   choose.append(...sheets.map((sheet,index)=>new Option(stringValue(sheet.name),String(index))));
   const save=button(local('下载 XLSX','Download XLSX'),()=>app.act(async()=>{
     const blob=await app.resourceBlob(stringValue(result.resource));
-    if(preview.open && !lifetime.aborted) download(blob,stringValue(result.filename));
+    if(preview.open && !lifetime.aborted) downloadFile(blob,stringValue(result.filename));
   }),'download');
   save.append(element('span','',local('下载 XLSX','Download XLSX')));
   tools.append(choose,save);

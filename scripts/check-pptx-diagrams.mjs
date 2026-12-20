@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync, zipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-diagrams');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const { compilePptxArchive } = await import(pathToFileURL(join(tree,
@@ -78,7 +78,6 @@ test('PPTX-E213 edits the matched DrawingML semantic and cached label and preser
     assert.deepEqual(readDiagram(session,1,{ nodeId:node.id }).pptx.nodes.items,current.pptx.nodes.items);
     assert.throws(() => readDiagram(session,1,{ nodeId:'not-present' }),/不存在/u);
     assert.equal(session.apply(command).changed, false);
-    assert.equal(session.state().legacyFallbackCount, 0);
     edited = session.serialize();
     assert.deepEqual(Buffer.from(compilePptxArchive(session.ast(),readOoxmlArchive(original)).bytes),Buffer.from(edited));
   } finally { session.close(); }

@@ -1,5 +1,5 @@
-import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/document/drawing/drawing-frame';
-import type { DrawingFrame, DrawingBounds, DrawingPoint as Point } from '@mokrew/document/drawing/drawing-frame';
+import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/pptx-shared/drawing-frame';
+import type { DrawingFrame, DrawingBounds, DrawingPoint as Point } from '@mokrew/pptx-shared/drawing-frame';
 import { area, clip, clipToRectangle, corners, envelope, lineIntersects } from './frameGeometry.js';
 import type { PptxDrawingAction } from './drawingAction.js';
 

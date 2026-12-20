@@ -1,5 +1,7 @@
+import { editWorkbook } from './xlsx-edit-mode.mjs';
+import { downloadedZip } from './document-check.mjs';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
@@ -22,7 +24,7 @@ export async function checkXlsxPackage(context) {
   const includes = (selector, value) => until(() => evaluate(ui(selector) + '?.textContent.includes(' + JSON.stringify(value) + ')'),
     'display ' + value);
   const fileMenu = () => hit('open workbook File ribbon', '.document-ribbon:not([hidden]) .office-file-menu');
-  const edit = () => hit('open workbook edit ribbon', '.document-mode[aria-label="编辑"]');
+  const edit = () => editWorkbook(context);
   const inspect = async kind => {
     await fileMenu();
     await hit('show workbook package inspector', '[role=menuitem][aria-label="检查工作簿封装"]');
@@ -120,8 +122,8 @@ export async function checkXlsxPackage(context) {
         target.dispatchEvent(new Event('input',{bubbles:true}));
       })()`);
       await hit('confirm the worksheet copy name', picker + ' .path-picker-accept:not(:disabled)');
-      await until(() => existsSync(path), 'unchanged workbook copy reaches disk');
-      assert.deepEqual(readFileSync(path), readFileSync(join(project, strict)));
+      const copy = await until(() => downloadedZip(path), 'unchanged workbook copy reaches disk');
+      assert.deepEqual(copy, readFileSync(join(project, strict)));
       if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, destination));
     }
     await toggleMax(false);

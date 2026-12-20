@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -12,7 +13,6 @@ export const mediaCaption = 'pptx-55-harbor-english.vtt';
 export const mediaAudio = 'pptx-53-harbor-cue.wav';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-media');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
 const file = join(fixtures, mediaDeck);
@@ -68,7 +68,6 @@ test('PPTX-E521 writes only the changed native media range and cold-reopens the 
       && change.after.startMs === trim.startMs && change.after.endMs === trim.endMs));
     assert.deepEqual(session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: first.id, shapeId: '90' } })
       .pptx.shape.media.trim, trim);
-    assert.equal(session.state().legacyFallbackCount, 0);
     assert.deepEqual(readFileSync(file), original);
     const bytes = session.save();
     const source = unzipSync(original);
@@ -114,7 +113,6 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
       onVideo('addMediaCaption', captions),
     ] });
     assert.equal(batch.changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     assert.ok(batch.changedNodeIds.includes('pptx:shape:' + first.id + ':90'));
     assert.ok(batch.changedNodeIds.includes('pptx:shape:' + second.id + ':92'));
     assert.ok(batch.changedNodeIds.includes('pptx:shape:' + second.id + ':93'));
@@ -227,7 +225,6 @@ test('PPTX writes table, media and z-order edits in their original sequence acro
     apply('addAudio', copyId, { shapeId: '93', bounds, ...wav });
     apply('moveSlide', copyId, { position: slides(session).length - 1 });
     assert.strictEqual(session.ast().source, initial.source);
-    assert.equal(session.state().legacyFallbackCount, 0);
 
     const saved = session.save();
     const reopened = createPptxDocumentSession(tableDeck, saved);

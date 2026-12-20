@@ -1,7 +1,8 @@
-import { pictureLayout, pictureStitchPlan } from '@mokrew/document/drawing/pptx-picture-effects';
+import { pictureLayout, pictureStitchPlan } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { pictureSurface } from '@mokrew/workbench/ui/picture';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 

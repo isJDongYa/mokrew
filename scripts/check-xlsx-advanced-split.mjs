@@ -1,7 +1,8 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {planAdvancedSplit,sheetAdvancedSplit} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-advanced-split.js';
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { planAdvancedSplit,sheetAdvancedSplit } = await installed('growth.document.xlsx/dist/ui/sheet-advanced-split.js');
 
 const name='advanced-split.xlsx',options={preview:false},sheet='workbook:sheet:1',t=zh=>zh;
 const read=s=>req=>s.readWorkbookView(req);

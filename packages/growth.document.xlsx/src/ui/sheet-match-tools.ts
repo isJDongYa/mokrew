@@ -1,9 +1,10 @@
+import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
+import type { RangePicker } from './sheet-page-setup.js';
+import type { SheetSelection } from './sheet-workbench.js';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
-import type { RangePicker } from '@mokrew/growth.web/ui/web';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Read=(request:Fields)=>Promise<Fields>;
 type Label=(zh:string,en:string)=>string;
@@ -58,7 +59,7 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
   const book=object((await read({view:'workbench'})).workbook),sheets=records(book.sheets);
   if(object(book.protection).lockStructure)throw new Error(t('工作簿结构受保护，不能新增工作表','Workbook protection prevents adding sheets'));
   const name=request.name?.trim()??nextName(sheets);
-  if(!name||name.length>31||/[\\/?*\[\]:]/u.test(name)||name.startsWith("'")||name.endsWith("'")||sheets.some(s=>normalize(stringValue(s.name))===normalize(name)))
+  if(worksheetNameIssue(name) || sheets.some(s=>normalize(stringValue(s.name))===normalize(name)))
     throw new Error(t('请输入可用且不重复的工作表名称','Choose an unused, valid sheet name'));
   const base=await readTable(read,sheet,sheets,request.first,t);
   const extra=await readTable(read,sheet,sheets,request.second,t);

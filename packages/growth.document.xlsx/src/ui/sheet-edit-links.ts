@@ -1,6 +1,6 @@
 import type {WorkbookDataSourceRecord as Link} from '@mokrew/contracts/spreadsheet-package';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';

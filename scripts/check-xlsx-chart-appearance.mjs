@@ -1,10 +1,11 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 import {open,first,second,file,options,sample,drawing,chart,series,query,set,command,edit,area,add,
   reject,round,setup,axes,profile,withChartAgent} from './xlsx-chart-test-helpers.mjs';
-import {renderOfficeChart} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-chart-render.js';
-import {sheetChartScale} from '../dist/tree/node_modules/@mokrew/document/dist/ui/sheet-chart-scale.js';
+const { renderOfficeChart } = await installed('growth.document.xlsx/dist/ui/sheet-chart-render.js');
+const { sheetChartScale } = await installed('document/dist/ui/sheet-chart-scale.js');
 
 const combo='xlsx-88-chart-axes-and-elements.xlsx',dates='xlsx-84-specialized-charts-and-axes.xlsx';
 const change=(s,...args)=>s.apply(profile(command(s,...args)));

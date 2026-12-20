@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, solidColor, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, solidColor, type Fields } from '@mokrew/contracts/field-values';
 
 export function paintWordFontHover(range: Range, format: Fields): (() => void) | undefined {
   const owner = range.commonAncestorContainer;

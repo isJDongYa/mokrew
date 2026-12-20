@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
@@ -6,7 +7,6 @@ import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 import {chartFilterCase} from './pptx-chart-filter-cases.mjs';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const fixtures=resolve(process.argv[2]),out=resolve(process.argv[3]);
 const load=path=>import(pathToFileURL(join(tree,'node_modules/@mokrew',path)));
 const {createPptxDocumentSession:open}=await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
@@ -29,7 +29,6 @@ function mutate(doc,cmd) {
   const after=doc.ast();
   assert.ok(doc.undo());assert.strictEqual(doc.ast(),before);
   assert.ok(doc.redo());assert.strictEqual(doc.ast(),after);
-  assert.equal(doc.state().legacyFallbackCount,0);
   return result.changedParts;
 }
 const ext=(uri,body)=>'<c:ext uri="'+uri+'">'+body+'</c:ext>';

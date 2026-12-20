@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2]);
 const output = resolve(process.argv[3]);
 const load = path => import(pathToFileURL(join(tree, 'node_modules/@mokrew', path)));
@@ -50,7 +50,6 @@ test('PPTX-E125/E126/E168/E174 insert editable drawings directly into the curren
     apply('formatTextRange', { shapeId: '133', style: { color: '#9A4317' } });
     apply('reorderShape', { shapeId: '131', position: 0 });
     assert.equal(session.ast().source, original.source);
-    assert.equal(session.state().legacyFallbackCount, 0);
     assert.equal(drawing('130').textBody.paragraphs[0].runs[0].italic, true);
     assert.equal(drawing('133').textBody.paragraphs[0].runs[0].color, '#9A4317');
     const selected = session.preview({ view: 'pptx-agent-ast', selector: { scope: 'text', slideId, shapeId: '130' } }).pptx;

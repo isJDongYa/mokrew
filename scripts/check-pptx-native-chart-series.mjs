@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync, zipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-native-chart-series');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(runtime, 'session.js')));
 const { parsePptxDocument } = await import(pathToFileURL(join(runtime, 'parser/document.js')));
@@ -83,7 +83,7 @@ test('PPTX-E239 projects the replaced series cache before save, retains source i
   const input = bytes(sourceRanges);
   const { ast, entries } = parsePptxDocument(input);
   const baseline = chartOn(ast.presentation);
-  const initial = { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 };
+  const initial = { ast, sourceEntries: entries, revision: 0 };
   const command = set(ast.presentation, 'setChartSeriesSource', { seriesIndex: 0, sourceRange: valuesRange });
   const staged = applyPptxTransaction(initial, command);
   assert.strictEqual(staged.sourceEntries, entries);
@@ -166,7 +166,7 @@ test('PPTX-E264 appends a typed workbook series with a stable index, then compil
   const { ast, entries } = parsePptxDocument(input);
   const baseline = chartOn(ast.presentation);
   const add = set(ast.presentation, 'addChartSeries', { nameRange, sourceRange: valuesRange });
-  const staged = applyPptxTransaction({ ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 }, add);
+  const staged = applyPptxTransaction({ ast, sourceEntries: entries, revision: 0 }, add);
   assert.strictEqual(staged.sourceEntries, entries);
   assert.strictEqual(staged.ast.source, ast.source);
   assert.deepEqual(staged.result.changedParts, [baseline.partPath]);

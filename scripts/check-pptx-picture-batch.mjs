@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -9,7 +10,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-picture-batch');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const engine = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(engine, 'session.js')));
 const { parsePptxDocument } = await import(pathToFileURL(join(engine, 'parser/document.js')));
@@ -42,13 +42,11 @@ for (const [code, command] of [
     const parsed = parsePptxDocument(raw);
     const state = applyPptxTransaction({ ast: parsed.ast, sourceEntries: parsed.entries, revision: 0 }, command, {}, 0);
     assert.equal(state.sourceEntries, parsed.entries);
-    assert.equal(state.legacyFallbackCount, 0);
     assert.equal(state.result.changed, true);
     const document = open();
     try {
       const before = pictures(document);
       assert.equal(document.apply(command).changed, true);
-      assert.equal(document.state().legacyFallbackCount, 0);
       const live = pictures(document);
       assert.deepEqual(live.slice(0, 3).map(item => item.bounds), before.map(item => item.bounds));
       assert.equal(live[2].resourceId, before[2].resourceId);
@@ -115,7 +113,6 @@ test('PPTX-E249 and E250 process pictures imported into the current unsaved AST 
     assert.notEqual(deskewed[0].resourceId, a.resourceId);
     assert.equal(session.apply({ ...edit('watermark', { text: 'Imported', opacity: 64 }),
       slideId: slide.id, shapeIds: [a.id, b.id] }).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const live = pictures(session, 2);
     assert.notEqual(live[0].resourceId, deskewed[0].resourceId);
     const coldBytes = session.serialize();
@@ -217,7 +214,6 @@ for (const [name, adjustment] of Object.entries({
         }
       }
       assert.equal(session.apply(edit(adjustment.mode, adjustment)).changed, true);
-      assert.equal(session.state().legacyFallbackCount, 0);
       assert.ok(session.undo());
       assert.deepEqual(session.serialize(), raw);
       assert.ok(session.redo());
@@ -237,7 +233,7 @@ for (const [name, adjustment] of Object.entries({
 }
 
 test('Automatic deskew estimates opposite angles separately and leaves a blank unchanged', async () => {
-  const { pictureCorrection } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/drawing/pptx-picture-effects.js')));
+  const { pictureCorrection } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/pptx-shared/dist/pptx-picture-effects.js')));
   for (const angle of [-14, -6.4, 0, 3.7, 18, null]) {
     const ctx = createCanvas(600, 420).getContext('2d');
     ctx.fillStyle = 'white'; ctx.fillRect(0,0,600,420);

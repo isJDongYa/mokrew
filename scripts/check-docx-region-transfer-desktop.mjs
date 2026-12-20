@@ -58,7 +58,17 @@ export async function setup(context,name,tag,prepareCopy) {
     assert.ok(changes.length);
     assert.ok(changes.every(path=>allowed.test(path)),JSON.stringify(changes));
     input.check();
-    await reopenSavedOffice(name,paper);
+    const layout=original.settings?.view?.mode;
+    if (layout==='web'||layout==='outline') {
+      const flow='.document-body article[data-word-layout="'+layout+'"]';
+      await reopenSavedOffice(name,flow);
+      assert.equal((await d.word()).settings.view.mode,layout);
+      await step('source-layout',{layout});
+      await shot(tag+'-source-layout');
+      const label=layout==='web'?'网页布局':'大纲视图';
+      await context.mouseClick('.document-reading-controls button[aria-label="'+label+'"][aria-pressed="true"]');
+      await d.observe(paper);
+    } else await reopenSavedOffice(name,paper);
     await step('reopen',{changes});
     await shot(tag+'-reopened');
     d.record(tag,name,log);

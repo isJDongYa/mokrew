@@ -1,5 +1,5 @@
-import { object, records } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object, records } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { slideClipboardInsertion, slideClipboardTextMarkup } from './slide-clipboard-text.js';
 import type { SlideClipboardText, SlidePasteMode } from './slide-clipboard-text.js';
 

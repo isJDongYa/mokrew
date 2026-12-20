@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -9,7 +10,6 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-transition-sou
 const name = join(fixtures, 'pptx-47-transition-directions-and-morph.pptx');
 const bytes = readFileSync(name);
 const wave = readFileSync(join(fixtures, 'pptx-53-harbor-cue.wav'));
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
 
@@ -36,7 +36,6 @@ test('PPTX-E273 PPTX-P226 writes a named, looping WAV and stop action through na
     assert.deepEqual(session.preview({ view: 'pptx-agent-ast', selector: { scope: 'timing', slideId: source.id } }).pptx.transition.sound,
       current.transition.sound, 'Agent reads the current unsaved cue');
     assert.equal(session.apply({ kind: 'presentation.setSlideTransitionSound', slideId: stop.id, action: { kind: 'stop' } }).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const result = session.serialize();
     mkdirSync(output, { recursive: true });
     const path = join(output, 'pptx-53-transition-sound-ast-reopened.pptx');

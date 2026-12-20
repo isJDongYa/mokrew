@@ -1,11 +1,12 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 export const sheetFontSizes=[8,9,10,11,12,14,16,18,20,22,24,26,28,36,48,72] as const;
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 
 export type StyleCommand = (patch: Fields|null)=>Fields|undefined;
 

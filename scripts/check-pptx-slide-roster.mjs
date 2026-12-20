@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const name = join(fixtures, 'pptx-14-sections-outline-and-notes.pptx');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
@@ -49,7 +49,6 @@ test('PPTX-E051–E054 stages section split, name, move and merge through the na
     assert.equal(session.ast().presentation.sections[0].name, 'Site inspection');
     session.apply({ kind: 'presentation.mergeSections', sectionId: inserted.id, targetSectionId: source.id });
     assert.equal(session.ast().source, initial.source);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const cold = createPptxDocumentSession(name, session.serialize());
     try {
       assert.deepEqual(cold.ast().presentation.sections, session.ast().presentation.sections);

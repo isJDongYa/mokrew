@@ -1,6 +1,8 @@
+import type { SheetWorkbench } from './sheet-workbench.js';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, field } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const permissions: [string, Caption][] = [
   ['selectLockedCells',['选定锁定单元格','Select locked cells']],
@@ -15,7 +17,7 @@ const permissions: [string, Caption][] = [
 
 // Reopening protection for the same sheet keeps the last confirmed options.
 // Neither credentials nor settings from a different document are retained.
-const recentPermissions=new WeakMap<OfficeView['tools']['app'],{document:string;pages:Map<string,Set<string>>}>();
+const recentPermissions=new WeakMap<SheetWorkbench['tools']['app'],{document:string;pages:Map<string,Set<string>>}>();
 
 function encoded(bytes:Uint8Array):string {
   return btoa(String.fromCharCode(...bytes));
@@ -32,7 +34,7 @@ async function passwordDigest(password:string, salt:Uint8Array) {
 }
 
 // Passwords stay local to the dialog. Only the OOXML verifier enters a range command.
-export async function rangePasswordVerifier(view:OfficeView,sheetId:string,password:string) {
+export async function rangePasswordVerifier(view:SheetWorkbench,sheetId:string,password:string) {
   const salt=crypto.getRandomValues(new Uint8Array(16));
   const digest=await passwordDigest(password,salt);
   const {verifier}=await view.sheetData('protection-verifier',{sheetId,unlock:false,salt:encoded(salt),digest});
@@ -40,7 +42,7 @@ export async function rangePasswordVerifier(view:OfficeView,sheetId:string,passw
   return verifier;
 }
 
-export function protectionAction(view:OfficeView,sheetId:string|undefined,protection:Fields,book:boolean,unlock:boolean,owner?:HTMLElement) {
+export function protectionAction(view:SheetWorkbench,sheetId:string|undefined,protection:Fields,book:boolean,unlock:boolean,owner?:HTMLElement) {
   const {tools}=view;
   const caption:Caption=book ? unlock?['取消工作簿结构保护','Unprotect workbook structure']:['保护工作簿结构','Protect workbook structure']
     : unlock?['取消工作表保护','Unprotect sheet']:['保护工作表','Protect sheet'];
@@ -57,7 +59,7 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
     {book,unlock,prior,remove,caption}),{disabled:(!book && !sheetId) || unlock!==protectedNow || !supported || Boolean(!unlock && prior)});
 }
 
-export function openProtectionDialog(view:OfficeView,sheetId:string|undefined,position:DOMRect,
+export function openProtectionDialog(view:SheetWorkbench,sheetId:string|undefined,position:DOMRect,
   {book=false,unlock=false,prior,remove={},caption=['保护工作表','Protect sheet']}:
   {book?:boolean;unlock?:boolean;prior?:Fields;remove?:Fields;caption?:Caption}={}) {
     const {tools}=view,{app}=tools;
@@ -116,7 +118,7 @@ export function openProtectionDialog(view:OfficeView,sheetId:string|undefined,po
       void (async()=>{
         let credentials:Fields={};
         if(password.value) {
-          const salt=unlock ? Uint8Array.from(atob(String(prior?.salt)),ch=>ch.charCodeAt(0))
+          const salt=unlock ? decodeBase64(String(prior?.salt))
             : crypto.getRandomValues(new Uint8Array(16));
           const digest=await passwordDigest(password.value,salt);
           if(!panel.isConnected) return;

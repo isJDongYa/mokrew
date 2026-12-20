@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-vml');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const fixture = join(fixtures, 'pptx-63-legacy-vml-static-control.pptx');
@@ -47,7 +47,6 @@ test('PPTX-P112 PPTX-P113 PPTX-P196 PPTX-P197 read and preserve the legacy VML g
     checkLegacy(session);
     const result = session.apply({ kind: 'presentation.replaceText', search: 'Legacy intake panel', replacement: 'Reviewed intake panel' });
     assert.equal(result.changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     saved = session.serialize();
   } finally { session.close(); }
 

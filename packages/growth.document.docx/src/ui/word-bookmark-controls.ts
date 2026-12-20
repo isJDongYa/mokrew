@@ -1,6 +1,6 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 // Keep the original selection captured by the insert form. Only an explicit
 // navigation action may move it while the user is looking up existing names.

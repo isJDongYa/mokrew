@@ -1,5 +1,6 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { formatSlideTextSelection, type SlideTextOffsets } from './slide-inline-text.js';
 import { mountSlideTextScene, paintSlideTextEffects } from './slide-text-effects.js';

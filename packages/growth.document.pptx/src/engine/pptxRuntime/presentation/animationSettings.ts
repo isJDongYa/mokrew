@@ -1,4 +1,4 @@
-import { pptxEffectPreset } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxEffectPreset } from '@mokrew/pptx-shared/pptx-timeline';
 export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd', 'autoReverse', 'color', 'motionPath', 'paragraphBuild', 'paragraphStart', 'paragraphEnd', 'textIntervalMs'] as const;
 
 export function validatePptxAnimationSettings(source: Record<string, unknown>, preset: string) {

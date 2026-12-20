@@ -3,22 +3,13 @@
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { insertWordSetting } from './wordSettingsOrder.js';
-import { wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
+import { wordSettingsContext, writeWordSettingsPart, openWordSettingsPart, ensureWordSettingsPart } from './wordDocumentEditor.part04.js';
 import * as path from 'node:path';
-import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
-import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { createOoxmlPartLookup, opcPartComparisonKey, officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
-import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
-import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
-import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
-import { wordNamespaces, applyWordDocumentCommand, materializeWordAltChunk, deleteWordAltChunk, createAltChunkMaterializedBlock, altChunkRunEdit, requireWordAltChunkTarget, updateWordContentControl, insertWordRepeatingSectionItem, deleteWordRepeatingSectionItem, openWordContentControl, wordContentControlType, assertWordContentControlEditable, parseContentControlBoolean, patchWordCheckbox, setExistingOrWordAttribute, replaceWordContentControlText, wordDataBinding, repeatingSectionItemIndex, requireWordRepeatingSection, wordRepeatingSectionItems, assertRepeatingSectionItemMutationAllowed, assertArrayIndex, resolveRepeatingSectionBinding, renumberClonedContentControls, clearClonedRepeatingSectionItem, clearCustomXmlLeafValues } from './wordDocumentEditor.part01.js';
-import { pasteWordParagraphs, addWordComment, deleteWordComment, replyWordComment, setWordCommentResolved, validateWordCommentTextAndAuthor, createWordCommentParagraph, commentParagraphIdentifier, ensureCommentParagraphIdentifier, openCommentsExtended, ensureCommentsExtended, ensureCommentExtension, createWordCommentTask, updateWordCommentTask, undoWordCommentTaskEvent, ensureWordCommentDurableId, openCommentsIdsPart, ensureCommentsIdsPart, openDocumentTasksPart, ensureDocumentTasksPart, deleteWordCommentTaskMetadata, findDocumentTask, directChildByLocalName, evaluateDocumentTaskState, undoneDocumentTaskEventIds, validWordTaskHistory, currentDocumentTaskAnchor, commentAnchorSignedId, DOCUMENT_TASK_ACTIONS, commentTaskEvent, commentTaskAnchor, taskElement, taskAttribute, taskUserAttributes, validateCommentTaskUser, validateCommentTaskUsers, validateCommentTaskTitle, validateCommentTaskSchedule, validateCommentTaskPriority, validateCommentTaskProgress, commentTaskTimestamp, randomTaskGuid, normalizeDurableId, randomPositiveDurableId, durableIdToSignedDecimal, signedDecimalToDurableId, insertCommentBoundary, splitWordChildrenAtOffset, splitWordNodeAtOffset } from './wordDocumentEditor.part02.js';
-import { protectedComplexFieldBoundary, descendantFieldControlTypes, insertWordField, updateWordField, deleteWordField, createComplexFieldNodes, fieldControlRun, fieldTextRun, enumerateWordFieldTargets, requireWordFieldTarget, insertBeforeComplexFieldBoundary, topLevelFieldChild, containsNode, setFieldText, setOptionalWordBooleanAttribute, validatedFieldInstruction, validatedFieldResult, insertWordSymbol, updateWordSymbol, deleteWordSymbol, createWordSymbolRun, setWordSymbolRunFont, requireWordSymbolAtOffset, validatedWordSymbol, wordSymbolCharacter, insertWordMath, updateWordMath, deleteWordMath, requireWordMathTarget, enumerateWordMathTargets, createWordMathExpression, validatedMathMatrix, validateMathDelimiterPair, mathTextRun, mathElement, mathAttribute, wordMathNamespace, validatedMathText, cloneWordElement, cloneOoxmlNode, wordVisibleTextLength, isMathRoot, isMathTextElement, isWordTextElement, removeWordCommentAnchors, findRelatedWordPart, validatedTextOffset, moveWordText, moveWordParagraphs, wordParagraphHasUnresolvedTextRevision, markMovedParagraph } from './wordDocumentEditor.part03.js';
-import { replaceMovedParagraphKind, resolveWordRevision, resolveWordTableStructureRevision, unwrapWordMoveRange, unwrapWordMoveRevisions, collectWordMoveRanges, pairedWordMoveRevision, wordPropertyRevisionKind, resolveWordPropertyRevision, wordTrackChangesEnabled, setWordTrackChanges, openWordSettingsPart, ensureWordSettingsPart, wordRevisionContainerKind, restoreRejectedDeletionText, parseWordAst, wordParagraphs, requireParagraph, requireTable, structuralWordNodeId, tableRows, requireTableRowIndex, requireTableCellPosition, replaceWordText, setWordLastRenderedPageBreaks, stripWordLastRenderedPageBreaks, literalTextMatches, wholeWordMatch, isWordCharacter, createReplacementRun, paragraphId, ensureStableParagraphIdentifiers, ensureStableContextStructuralIdentifiers, replaceEditableParagraphContent, replaceTrackedParagraphContent, replaceTrackedRunFormatting, replaceEditableParagraphNodes, assertWordNoteReferencesPreserved, assertWordDynamicBlocksPreserved, assertWordLastRenderedPageBreaksPreserved, wordLastRenderedPageBreakCountFromEdit, wordLastRenderedPageBreakCount, isWordLastRenderedPageBreakContainer, wordDynamicBlockKeysFromEdit, wordDynamicBlockKeysFromNode, isWordDynamicBlockContainer, wordDynamicBlockKindFromElementName, wordNoteReferenceKeysFromEdit, validatedWordNoteReferenceKey, wordNoteReferenceKeysFromNode, isWordNoteReferenceContainer } from './wordDocumentEditor.part04.js';
-import { repositionWordProtectedZeroWidthRuns, stripWordProtectedZeroWidthRuns, splitWordCurrentNodesAtOffset, wordCurrentTextLength, commonTextAffixes, isLowSurrogate, isHighSurrogate, sliceWordTextRunEdits, wordVisibleTextValue, revisionRuns, deletedWordRun, usedWordRevisionIds, wordRevisionElement, validatedRevisionMetadata, isEditableTextContainer, containsProtectedRunContent, patchParagraphFormat, patchTabStops, patchTrackedParagraphFormat, wordPropertyState, requireListNumberingId, requireParagraphListNumberingId, ensureWordListDefinitions, ensureWordCustomListDefinition, validateWordListDefinition, findMatchingListDefinition, addNumberingPictureBullet, pruneGeneratedWordListDefinitions, referencedWordNumberingIds, isGeneratedListId, collectPictureRelationshipIds, hasInternalRelationshipTarget, findCompatibleNumbering, createListAbstract, nextNumericId, createParagraph, createEditableRunNode, validateWordStructuredInlineElementExclusivity, validateWordStoryReferenceMark, wordStoryReferenceMarkElementName, validateWordNoteSeparatorMark, wordNoteSeparatorMarkElementName, createWordMathAstExpression } from './wordDocumentEditor.part05.js';
-import { importWordMathAstNode, importedMathQualifiedName, existingNamespacePrefix, stableNamespacePrefix, validXmlLocalName, validatedWordHyperlink, createRun, validateWordLastRenderedPageBreakEdit, validateWordDynamicBlockEdit, wordDynamicBlockElementName, validateWordHyphenEdit, validateWordPositionalTabEdit, validateWordRubyEdit, createWordRuby, validateWordBreakEdit, createTable, setWordTableProperties, setWordTableRowProperties, setWordTableCellProperties, patchTrackedWordProperties, patchWordTableProperties, patchWordTableRowProperties, patchWordTableCellProperties, patchWordPropertyValue, patchWordPropertyToggle, patchWordTableWidth, patchWordPointMeasure, patchWordShading, patchWordBorders, patchWordCellMargins, validatedPointValue, validatedShortToken, validatedOoxmlColor, validateWordTableTextDirection, insertWordPropertyChild, insertWordTableRow, deleteWordTableRow, insertWordTableColumn, deleteWordTableColumn, nextWordStructuralRevision, markWordTableRowRevision, markWordTableCellRevision, markWordTableColumnDeletion, mergeWordTableCells, splitWordTableCell } from './wordDocumentEditor.part06.js';
-import { tableCellsForExactGridRange, tableCellAtGridColumn, setTableCellVerticalMerge, tableCellVerticalMerge, ensureWordTableGrid, tableRowGridColumnCount, tableCellGridSpan, setTableCellGridSpan, insertWordTableCellAtGridColumn, deleteWordTableCellAtGridColumn, createTableCell, validatedStructureIndex, createPageBreak, insertBodyBlock, patchSectionLayout, insertWordSectionBreak, deleteWordSectionBreak, setWordHeaderFooter, wordPageNumberField, deleteWordHeaderFooter, wordStoryReferenceInsertionIndex, insertWordNote, updateWordNote, updateWordNoteSpecialStory, nextWordSpecialNoteId, deleteWordNote, openWordNotesPart, ensureWordNotesPart, ensureWordSpecialNoteSettings, createWordNoteElement, createWordSpecialNote, requireWordNote, directWordChildrenInEngine, validatedWordNoteText, validatedWordSectionIndex, validatedPageLength, addWordImage, patchWordImageProperties, updateWordChart, updateWordChartEx } from './wordDocumentEditor.part07.js';
-import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension, replaceChartExLevelPoints, insertBeforeDrawingChildren, updateWordDiagram, WORDPROCESSING_INK_URI, INKML_NAMESPACE, insertWordInk, updateWordInk, deleteWordInkDrawing, requireWordInkTarget, findWordInkTargets, validateWordInkEdit, createInkMlPart, patchInkMlBrush, patchInkMlTraces, inkBrushProperties, inkTraceFormatChannels, inkChannelsForTraces, inkTraceText, formatInkNumber, validatedOptionalDrawingText, updateWordLegacyDrawing, deleteWordLegacyDrawing, requireWordLegacyDrawing, patchVmlShapeStyle, vmlParentGroupCoordinateSpace, vmlGroupCoordinateSpace, parseVmlStyleDeclarations, engineVmlLayoutLength, roundVmlCoordinate, patchVmlTextBoxProperties, patchVmlTextBoxText, patchVmlWrap, patchVmlStyleAttribute, replaceWordOlePart, replaceWordOleLinkTarget, replaceWordOlePreview, replacePartRelationshipTarget, removeRelationshipAndUnusedPart, removePartIfUnreferenced, archivePartIsReferenced, sourcePartPathFromRelationships, getRelationshipId, closestAncestor, closestAncestorByLocalName, pruneEmptyLegacyContainers, validatedDrawingLength, validatedDrawingOffset, validatedDrawingRotation, validatedDrawingColor, validatedMimeType, decodeBinaryPart } from './wordDocumentEditor.part08.js';
+import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { createOoxmlPartLookup, opcPartComparisonKey } from '@mokrew/document/opc/opc/package';
+import { wordNamespaces } from './wordDocumentEditor.part01.js';
+import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
+import { insertBeforeDrawingChildren } from './wordDocumentEditor.part08.js';
 
 function safePartExtension(fileName, fallback) {
     const extension = path.posix.extname(path.posix.basename(fileName)).slice(1).toLowerCase();
@@ -36,7 +27,7 @@ const CHART_PLOT_LOCAL_NAMES = new Set([
     'scatterChart', 'stockChart', 'surfaceChart', 'surface3DChart',
 ]);
 
-function requireWordDrawing(context, drawingId, requiredDescendant, selectedRelationship) {
+function requireWordDrawing(context, drawingId, requiredDescendant, selectedRelationship?: string) {
     if (!drawingId || drawingId.length > 512)
         throw new TypeError('DOCX drawingId is invalid');
     const placements = descendantElementsByLocalName(context.root, 'docPr')
@@ -141,7 +132,7 @@ function directDrawingChild(parent, localName) {
     return parent && childOoxmlElements(parent).find(({ name }) => name.localName === localName);
 }
 
-function ensureDrawingChild(parent, prefix, namespaceUri, localName, before) {
+function ensureDrawingChild(parent, prefix, namespaceUri, localName, before?: readonly string[]) {
     const existing = directDrawingChild(parent, localName);
     if (existing)
         return existing;
@@ -306,16 +297,16 @@ function drawingOffsetFromPlacement(placement, name) {
     return Number.isFinite(parsed) ? parsed / 12_700 : undefined;
 }
 
-function addImageRelationship(entries, sourcePartPath, target, wordNamespace, partChanges?) {
-    return ensurePartRelationship(entries, sourcePartPath, wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
+function addImageRelationship(partChanges, sourcePartPath, target, wordNamespace) {
+    return ensurePartRelationship(partChanges, sourcePartPath, wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/image'
-        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', target, undefined, partChanges);
+        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', target, undefined);
 }
 
-function ensurePartRelationship(entries, sourcePartPath, type, target, targetMode, partChanges?) {
+function ensurePartRelationship(partChanges, sourcePartPath, type, target, targetMode) {
     const relationshipsPath = relationshipPartPath(sourcePartPath);
-    const document = (partChanges ?? entries).has(relationshipsPath)
-        ? partChanges?.read(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath)
+    const document = partChanges.has(relationshipsPath)
+        ? partChanges.read(relationshipsPath)
         : { kind: 'document', children: [ooxmlElement(ooxmlName('', 'Relationships', OOXML_NAMESPACE.relationships), [
             { name: ooxmlName('', 'xmlns', 'http://www.w3.org/2000/xmlns/'), value: OOXML_NAMESPACE.relationships },
         ])] };
@@ -340,13 +331,12 @@ function ensurePartRelationship(entries, sourcePartPath, type, target, targetMod
         unqualifiedAttribute('Target', target),
         ...(targetMode ? [unqualifiedAttribute('TargetMode', targetMode)] : []),
     ]));
-    if (partChanges) partChanges.write(relationshipsPath, document);
-    else writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
+    partChanges.write(relationshipsPath, document);
     return id;
 }
 
-function relationshipTargetById(entries, sourcePartPath, relationshipId, partChanges?) {
-    const relationship = partRelationshipById(entries, sourcePartPath, relationshipId, false, partChanges);
+function relationshipTargetById(partChanges, sourcePartPath, relationshipId) {
+    const relationship = partRelationshipById(partChanges, sourcePartPath, relationshipId, false);
     const target = relationship?.target;
     if (!target || relationship?.targetMode === 'External')
         return undefined;
@@ -355,11 +345,11 @@ function relationshipTargetById(entries, sourcePartPath, relationshipId, partCha
         : path.posix.normalize(path.posix.join(path.posix.dirname(sourcePartPath), target));
 }
 
-function partRelationshipById(entries, sourcePartPath, relationshipId, allowExternal = false, partChanges?) {
+function partRelationshipById(partChanges, sourcePartPath, relationshipId, allowExternal = false) {
     const relationshipsPath = relationshipPartPath(sourcePartPath);
-    if (!(partChanges ?? entries).has(relationshipsPath))
+    if (!partChanges.has(relationshipsPath))
         return undefined;
-    const document = partChanges?.inspect(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
+    const document = partChanges.inspect(relationshipsPath);
     const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Relationships'));
     const relationship = root && childOoxmlElements(root).find((element) => (element.name.localName === 'Relationship'
         && getOoxmlAttribute(element, undefined, 'Id') === relationshipId
@@ -372,19 +362,18 @@ function partRelationshipById(entries, sourcePartPath, relationshipId, allowExte
     return { type, target, ...(targetMode ? { targetMode } : {}) };
 }
 
-function removePartRelationship(entries, sourcePartPath, relationshipId, partChanges?) {
+function removePartRelationship(partChanges, sourcePartPath, relationshipId) {
     const relationshipsPath = relationshipPartPath(sourcePartPath);
-    if (!(partChanges ?? entries).has(relationshipsPath))
+    if (!partChanges.has(relationshipsPath))
         return;
-    const document = partChanges?.read(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
+    const document = partChanges.read(relationshipsPath);
     const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Relationships'));
     const relationship = root && childOoxmlElements(root).find((element) => (element.name.localName === 'Relationship'
         && getOoxmlAttribute(element, undefined, 'Id') === relationshipId));
     if (!root || !relationship)
         throw new Error(`DOCX relationship does not exist: ${relationshipId}`);
     removeNode(root, relationship);
-    if (partChanges) partChanges.write(relationshipsPath, document);
-    else writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
+    partChanges.write(relationshipsPath, document);
 }
 
 function nextWordStoryPartPath(entries, documentPartPath, story) {
@@ -396,23 +385,23 @@ function nextWordStoryPartPath(entries, documentPartPath, story) {
     return path.posix.join(directory, `${story}${suffix}.xml`);
 }
 
-function ensureWordDocumentSetting(entries, documentPartPath, context, localName) {
-    const settings = ensureWordSettingsPart(entries, documentPartPath, context);
+function ensureWordDocumentSetting(documentPartPath, context, localName) {
+    const settings = ensureWordSettingsPart(documentPartPath, context);
     if (!directWordChild(settings.root, localName)) {
         insertWordSetting(settings.root, wordElement(wordSettingsContext(context, settings.root), localName));
     }
-    writeWordSettingsPart(entries, context, settings);
+    writeWordSettingsPart(context, settings);
 }
 
-function removeWordDocumentSetting(entries, documentPartPath, context, localName) {
-    const settings = openWordSettingsPart(entries, documentPartPath, context);
+function removeWordDocumentSetting(documentPartPath, context, localName) {
+    const settings = openWordSettingsPart(documentPartPath, context);
     if (!settings)
         return;
     const setting = directWordChild(settings.root, localName);
     if (!setting)
         return;
     removeNode(settings.root, setting);
-    writeWordSettingsPart(entries, context, settings);
+    writeWordSettingsPart(context, settings);
 }
 
 function findContentTypeOverride(root, partName) {
@@ -423,9 +412,9 @@ function findContentTypeOverride(root, partName) {
     });
 }
 
-function ensureContentTypeOverride(entries, partName, contentType, partChanges?) {
+function ensureContentTypeOverride(partChanges, partName, contentType) {
     const partPath = '[Content_Types].xml';
-    const document = partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = partChanges.read(partPath);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Types');
     if (!root)
         throw new Error('OOXML content types root is missing');
@@ -441,26 +430,24 @@ function ensureContentTypeOverride(entries, partName, contentType, partChanges?)
             unqualifiedAttribute('ContentType', contentType),
         ]));
     }
-    if (partChanges) partChanges.write(partPath, document);
-    else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    partChanges.write(partPath, document);
 }
 
-function removeContentTypeOverride(entries, partName, partChanges?) {
+function removeContentTypeOverride(partChanges, partName) {
     const partPath = '[Content_Types].xml';
-    const document = partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = partChanges.read(partPath);
     const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Types'));
     if (!root)
         throw new Error('OOXML content types root is missing');
     const override = findContentTypeOverride(root, partName);
     if (override)
         removeNode(root, override);
-    if (partChanges) partChanges.write(partPath, document);
-    else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    partChanges.write(partPath, document);
 }
 
 // Drawing identities, names and geometry belong to the individual instance.
 // Only share an OPC part when its bytes and effective declared media type match.
-export function reusableWordPicture(entries, directory, mimeType, bytes, partChanges?) {
+export function reusableWordPicture(entries, directory, mimeType, bytes, partChanges) {
     let types;
     for (const file of entries.keys()) {
         if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g)$/iu.test(path.posix.basename(file))) continue;
@@ -468,7 +455,7 @@ export function reusableWordPicture(entries, directory, mimeType, bytes, partCha
         if (data?.byteLength !== bytes.byteLength || Buffer.compare(data, bytes) !== 0) continue;
         if (!types) {
             const manifest = '[Content_Types].xml';
-            const document = partChanges?.read(manifest) ?? parseOoxmlXml(readArchiveText(entries, manifest), manifest);
+            const document = partChanges.read(manifest);
             types = document.children.find(node => node.kind === 'element' && node.name.localName === 'Types');
             if (!types) break;
         }
@@ -486,9 +473,9 @@ export function reusableWordPicture(entries, directory, mimeType, bytes, partCha
     }
 }
 
-function ensureImageContentType(entries, extension, mimeType, imagePath, partChanges?) {
+function ensureImageContentType(partChanges, extension, mimeType, imagePath) {
     const partPath = '[Content_Types].xml';
-    const document = partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = partChanges.read(partPath);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Types');
     if (!root)
         throw new Error('OOXML content types root is missing');
@@ -498,15 +485,14 @@ function ensureImageContentType(entries, extension, mimeType, imagePath, partCha
     // existing resource's type just to register a single new drawing.
     const name = '/' + imagePath;
     if (findContentTypeOverride(root, name) || existing && getOoxmlAttribute(existing, undefined, 'ContentType') !== mimeType) {
-        return ensureContentTypeOverride(entries, name, mimeType, partChanges);
+        return ensureContentTypeOverride(partChanges, name, mimeType);
     }
     if (existing) return;
     root.children.push(ooxmlElement(ooxmlName(root.name.prefix, 'Default', root.name.namespaceUri), [
         unqualifiedAttribute('Extension', extension),
         unqualifiedAttribute('ContentType', mimeType),
     ]));
-    if (partChanges) partChanges.write(partPath, document);
-    else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    partChanges.write(partPath, document);
 }
 
 function patchValChild(context, parent, localName, value) {
@@ -547,7 +533,7 @@ function patchNumericProperty(context, parent, localName, values) {
         removeNode(parent, child);
 }
 
-function ensureWordChild(context, parent, localName, index) {
+function ensureWordChild(context, parent, localName, index?: number) {
     const existing = directWordChild(parent, localName);
     if (existing)
         return existing;

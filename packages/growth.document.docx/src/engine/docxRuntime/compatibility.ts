@@ -1,6 +1,6 @@
 import type { CompatibilityIssue, TargetDecision } from '@mokrew/contracts/document-engine';
 import type { CompatibilityAdapter, ReviewContext, ReviewResult } from '@mokrew/document/native';
-import { docxLayoutProfiles, docxLayoutTarget, docxLineRules, docxOrphanLines } from '@mokrew/document/docx/reflow';
+import { docxLayoutProfiles, docxLayoutTarget, docxLineRules, docxOrphanLines } from '@mokrew/docx-shared/reflow';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import type { DocxReadAst } from './ast/agentView.js';
 import { docxReadAccess,denyDocxRead } from './ast/access.js';

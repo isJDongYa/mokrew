@@ -1,4 +1,4 @@
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { animationPresets } from './slide-animation-pane.js';
 

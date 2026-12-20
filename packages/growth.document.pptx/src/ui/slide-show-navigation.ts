@@ -1,7 +1,8 @@
 import type { ShowTool } from './slide-show-ink.js';
 import { menuRect } from '@mokrew/workbench/workbench';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 
 interface ShowControls {
   dialog: HTMLDialogElement;

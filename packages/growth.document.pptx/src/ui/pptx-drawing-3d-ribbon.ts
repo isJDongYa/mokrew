@@ -1,6 +1,7 @@
-import { numeric, object, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/growth.web/ui/web';
+import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const materials: OfficeOption[] = [
   ['warmMatte',['暖色哑光','Warm matte']],['matte',['哑光','Matte']],['plastic',['塑料','Plastic']],['metal',['金属','Metal']],

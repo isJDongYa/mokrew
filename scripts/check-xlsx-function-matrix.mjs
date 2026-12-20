@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 // Direct call evidence comes from the evaluator, never from formula spelling or cached values.
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
@@ -31,8 +32,8 @@ registerHooks({load(url,context,next){
   return {...loaded,source:text.replace('function evaluateCall(',
     'function evaluateCall(...args){return globalThis.observeMatrixCall(matrixCall,args)}\nfunction matrixCall(')};
 }});
-const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
-const {xlsxFunctionInventory:inventory}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js');
+const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const {xlsxFunctionInventory:inventory}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js');
 const local=localFunctions(inventory);
 const sheet='workbook:sheet:1';
 const options={preview:false,clock:{now:()=>new Date(2026,11,13,12)},random:()=>.5,formulaEnvironment:{locale:'zh-CN',documentPath:'check.xlsx'}};

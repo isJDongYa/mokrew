@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-text-paint');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const packages = join(tree, 'node_modules/@mokrew');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(packages,
   'growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
@@ -27,7 +27,6 @@ function change(session, page, style, range) {
   const result = session.apply({ kind: 'presentation.formatTextRange', slideId: target.id, shapeId: target.elements[0].id,
     style, ...(range ? { range } : {}) });
   assert.equal(result.changed, true);
-  assert.equal(session.state().legacyFallbackCount, 0);
   return result;
 }
 

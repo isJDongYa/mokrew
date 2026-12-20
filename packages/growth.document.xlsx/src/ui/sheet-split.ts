@@ -131,21 +131,27 @@ export function mountSheetSplitters(grid: HTMLElement, signal: AbortSignal, labe
   };
 }
 
-export type SplitEdge = { direction: number; next: number };
-export const splitEdge = (): SplitEdge => ({ direction: 0, next: 0 });
+export type SplitEdge = { direction:number; start:number; origin:number; applied:number };
+export const splitEdge = (): SplitEdge => ({direction:0,start:0,origin:0,applied:0});
 
-// While a selection is captured the originating pane owns the drag. Step
-// by visible cells even when the pointer is over a different pane. A short
-// excursion must not traverse the entire distance to the cell underneath.
-export function stepSplitEdge(edge: SplitEdge, direction: number, time: number, column: boolean) {
+// Input events and frames use the same time origin. A queued release can
+// predate the most recent paint. In that case replay just this edge from
+// its entry position, so a busy renderer cannot add phantom steps.
+export function stepSplitEdge(edge:SplitEdge, direction:number, time:number, column:boolean, offset:number) {
   if (direction !== edge.direction) {
     edge.direction = direction;
-    edge.next = time + (column && direction > 0 ? 440 : 0);
+    edge.start = time;
+    edge.origin = offset;
+    edge.applied = 0;
   }
-  if (!direction || time < edge.next) return 0;
-  const interval = column ? 440 : 190;
-  // Coalesce repeats when a busy renderer delivers frames late.
-  const steps = Math.min(16,1 + Math.floor((time - edge.next) / interval));
-  edge.next += steps * interval;
-  return steps;
+  if (!direction || time < edge.start) return;
+  const expected = Math.floor((time-edge.start)/(column ? 440 : 190)) + (column && direction>0 ? 0 : 1);
+  if (expected === edge.applied) return;
+  if (expected < edge.applied) {
+    edge.applied = expected;
+    return {offset:edge.origin,count:expected};
+  }
+  const count = Math.min(16,expected-edge.applied);
+  edge.applied += count;
+  return {offset,count};
 }

@@ -1,6 +1,6 @@
 import { drawingTextWarpPaths } from '../drawing/shape-geometry-core.js';
-import { object, numeric, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object, numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 

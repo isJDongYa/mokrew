@@ -1,8 +1,9 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {readFileSync as read,writeFileSync} from 'node:fs';
-import {sheetTextFont,sheetCellPresentation} from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/text-layout.js';
+const { sheetTextFont,sheetCellPresentation } = await installed('xlsx-shared/dist/text-layout.js');
 
 const name='arch07-display-4f156944c48d.xlsx';
 export const layoutValueFixtures=[name];

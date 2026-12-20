@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-masters');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const model = pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js'));
 const { createPptxDocumentSession } = await import(model.href);
 const fixture = join(fixtures, 'pptx-40-master-colors-and-backgrounds.pptx');
@@ -102,7 +102,6 @@ test('PPTX-E077 PPTX-E082 PPTX-E083 save dimensions and different slide backgrou
     assert.equal(source.apply({ kind: 'presentation.setSlideBackground', slideId: second.id, background: { color: '#D5E5D5' } }).changed, true);
     assert.equal(source.ast().presentation.slides[0].background.fill.stops[1].position, 47.5);
     assert.deepEqual(source.ast().presentation.slides[0].elements[0].bounds, initialTitleBounds);
-    assert.equal(source.state().legacyFallbackCount, 0);
     saved = source.serialize();
   } finally { source.close(); }
   const parts = unzipSync(saved);

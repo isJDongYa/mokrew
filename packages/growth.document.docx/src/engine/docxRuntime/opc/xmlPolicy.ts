@@ -1,6 +1,6 @@
 import { projectDocxCustomProperties } from '../ast/propertyValues.js';
 import { createHash } from 'node:crypto';
-import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { decodeOoxmlXmlSource, ooxmlXmlEncoding, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { opcPartComparisonKey, readArchiveText } from '@mokrew/document/opc/opc/package';
 import type { DocxArchiveReader, DocxXmlPart } from '../ast/xmlPart.js';
@@ -17,7 +17,7 @@ const identities = {
 const relationshipMime = 'application/vnd.openxmlformats-package.relationships+xml';
 const utf8 = Buffer.from('<!DOCTYPE');
 const littleEndian = Buffer.from('<!DOCTYPE', 'utf16le');
-const bigEndian = Buffer.from(littleEndian).swap16();
+const doctypes = { 'utf-8': utf8, 'utf-16le': littleEndian, 'utf-16be': Buffer.from(littleEndian).swap16() };
 
 // Both input and compiled metadata must honor the same UTF-8 / UTF-16
 // decoder. Prefer the session's immutable parsed parts whenever available.
@@ -94,8 +94,7 @@ function assertDocxXmlPolicy(entries: DocxArchiveReader, parts: Iterable<{ path:
     if (!bytes) continue;
     // Match decodeOoxmlXmlSource's encodings without decoding every part twice.
     const raw = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const marker = raw[0] === 0xff || raw[1] === 0 ? littleEndian
-      : raw[0] === 0xfe || raw[0] === 0 ? bigEndian : utf8;
+    const marker = doctypes[ooxmlXmlEncoding(bytes).charset];
     if (raw.includes(marker)) assertNoDoctype(parseOoxmlXml(decodeOoxmlXmlSource(bytes), path), path);
   }
 }

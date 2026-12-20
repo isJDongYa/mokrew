@@ -1,4 +1,4 @@
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { pdfHitClips } from './pdf-path-hit.js';
 import type { PdfHitClip, PdfHitShape } from './pdf-path-hit.js';
 

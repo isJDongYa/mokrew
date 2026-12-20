@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
@@ -5,7 +6,6 @@ import {join,resolve} from 'node:path';
 import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const fixtures=resolve(process.argv[2]),out=resolve(process.argv[3]);
 const load=path=>import(pathToFileURL(join(tree,'node_modules/@mokrew',path)));
 const {createPptxDocumentSession:open}=await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
@@ -27,7 +27,6 @@ const change=(doc,kind,props={})=> {
   const after=doc.ast();
   assert.ok(doc.undo());assert.strictEqual(doc.ast(),before);
   assert.ok(doc.redo());assert.strictEqual(doc.ast(),after);
-  assert.equal(doc.state().legacyFallbackCount,0);
   return result;
 };
 const summary=doc=>pages(doc).map(page=>({id:page.id,part:page.partPath,layout:page.layout?.partPath,

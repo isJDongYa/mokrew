@@ -1,5 +1,5 @@
 import { sheetRange } from '@mokrew/document/sheet-layout';
-import { xlsxFormulaReferences } from '@mokrew/document/xlsx/formula-entry';
+import { xlsxFormulaReferences } from '@mokrew/xlsx-shared/formula-entry';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { caretBounds } from './sheet-formula-completion.js';
 import { functionName, functions, parameterName } from './sheet-function-catalog.js';

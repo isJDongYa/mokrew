@@ -1,6 +1,6 @@
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export function mountPdfAttachments(container: HTMLElement, attachments: Fields[], collection: Fields,
   download: (filename: string, resource: string) => void, closed: Set<number>,

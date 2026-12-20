@@ -1,4 +1,4 @@
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import { chartPoint } from './office-chart-hit.js';
 import type { ChartHitList } from './office-chart-hit.js';
 

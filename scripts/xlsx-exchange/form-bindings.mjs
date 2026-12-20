@@ -1,0 +1,327 @@
+import { documentCheck, installed } from '../document-check.mjs';
+import { createXlsxDocumentSession as open, createEmptyXlsxDocumentSession as blank, xlsxReference } from '../xlsx-session.mjs';
+import assert from 'node:assert/strict';
+import {after,test} from 'node:test';
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
+import {formCheckboxFixture} from '../check-xlsx-form-controls.mjs';
+
+const {fixtures,output}=documentCheck('xlsx','form-bindings');
+const {inspectOoxmlRelationshipGraph}=await installed('document/dist/opc/ooxml/relationships.js');
+const {sheetDrawingBox,sheetDrawingHit,sheetAxes}=await installed('document/dist/sheet-layout.js');
+const fixture=join(fixtures,formCheckboxFixture);
+const sample=readFileSync(fixture), sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const evidence={fixture:formCheckboxFixture,sha256:sha(sample),rounds:[],hits:[]};
+after(()=>{writeFileSync(join(output,'report.json'),JSON.stringify(evidence,null,2)+'\n')});
+const sheet='workbook:sheet:1',second='workbook:sheet:2',page='xl/worksheets/sheet1.xml';
+const controlPart='xl/ctrlProps/ctrlProp.xml',features='xl/featurePropertyBag/featurePropertyBag.xml';
+const model=(book,s=sheet)=>book.ast().worksheets.get(s);
+const drawings=(book,s)=>model(book,s).drawings;
+const control=(book,id)=>drawings(book).find(item=>item.control?.id===id).control;
+const cell=(book,ref,s)=>model(book,s).cells.find(item=>item.reference===ref);
+const agent=(book,selector)=>book.readWorkbookView({view:'xlsx-agent-ast',selector:{sheetId:sheet,...selector}}).xlsx.items;
+const current=book=>agent(book,{scope:'range',range:'A1:A4'}).map(c=>c.cellControl?.checked);
+const apply=(book,name,edit={})=>book.apply({kind:'sheet.'+name,sheetId:sheet,...edit});
+const check=(book,name='Approve',cell='D2')=>{
+  apply(book,'addFormCheckbox',{cell,name});
+  return drawings(book).find(d=>d.control?.name===name).control.id;
+};
+const type=(book,cell,value,sheetId=sheet)=>apply(book,'setTypedCell',{sheetId,cell,content:{kind:typeof value,value}});
+const zip=parts=>Buffer.from(zipSync(parts));
+const text=(parts,name)=>strFromU8(parts[name]);
+const legacy=parts=>Object.keys(parts).find(name=>name.endsWith('.vml'));
+const fresh=(bytes=sample,preview=false)=>open('controls.xlsx',bytes,{preview});
+const protect=(book,sheetId)=>apply(book,'setProtection',{sheetId,protection:{sheet:true,objects:true}});
+const mutate=(parts,path,from,to)=>{
+  const before=text(parts,path),after=before.replace(from,to);
+  assert.notEqual(before,after);
+  parts[path]=strToU8(after);
+};
+
+function round(book,name,inspect) {
+  for(const mode of ['incremental','full']){
+    const {bytes,report}=book.compile({mode});
+    if(mode==='incremental') assert.deepEqual(report.unplanned,[]);
+    const parts=unzipSync(bytes);
+    assert.deepEqual(inspectOoxmlRelationshipGraph(new Map(Object.entries(parts))).issues,[]);
+    const copy=fresh(bytes,true);
+    try{
+      assert.deepEqual(copy.ast().parseDiagnostics,[]);
+      inspect(copy,parts);
+      evidence.rounds.push({name,mode});
+    } finally {copy.close()}
+  }
+}
+
+test('C-108 two floating checkboxes follow one linked cell with preview disabled and keep the dependent formula',()=>{
+  const book=fresh(),one=check(book),two=check(book,'Second','D5');
+  for (const controlId of [one,two]) apply(book,'setFormControlLink',{controlId,linkedCell:"'Survey return'!B4"});
+  type(book,'B4',true,second);
+  assert.deepEqual([control(book,one).checked,control(book,two).checked],[true,true]);
+  apply(book,'setFormCheckboxState',{controlId:one,checked:false});
+  assert.deepEqual([control(book,two).checked,cell(book,'B4',second).content.value],[false,false]);
+  apply(book,'setRange',{sheet:second,sheetId:second,startCell:'B4',values:[[true]]});
+  round(book,'cross-sheet-checkboxes',(copy,parts)=>{
+    assert.equal(cell(copy,'B4',second).content.value,true);
+    assert.equal(cell(copy,'C4',second).content.value,'Accepted');
+    assert.deepEqual(agent(copy,{scope:'objects'}).filter(d=>d.control).map(d=>d.control.checked),[true,true]);
+    assert.equal(text(parts,legacy(parts)).match(/<x:Checked>1<\/x:Checked>/gu)?.length,2);
+    assert.equal(model(copy).comments.length,1);
+  });
+  book.close();
+});
+
+test('C-108 unbinding removes the three links without clearing the previous cell or the disabled state',()=>{
+  const book=fresh(),controlId=check(book);
+  apply(book,'setFormControlLink',{controlId,linkedCell:'H19'});
+  apply(book,'setFormControlProperties',{controlId,disabled:true});
+  apply(book,'setFormControlProperties',{controlId,name:'A & B'});
+  assert.throws(()=>apply(book,'setFormCheckboxState',{controlId,checked:true}));
+  apply(book,'setFormControlLink',{controlId,linkedCell:''});
+  assert.equal(cell(book,'H19').content.value,false);
+  type(book,'H19',true);
+  round(book,'unlink',(copy,parts)=>{
+    const drawing=drawings(copy)[0];
+    assert.deepEqual([drawing.name,drawing.tree.text,drawing.control.name],['A & B','A & B','A & B']);
+    assert.deepEqual([drawing.control.disabled,drawing.control.checked,drawing.control.linkedCell],[true,false,undefined]);
+    assert.doesNotMatch(text(parts,page)+text(parts,controlPart)+text(parts,legacy(parts)),/fmlaLink|linkedCell|FmlaLink/u);
+    assert.match(text(parts,legacy(parts)),/A &amp; B/u);
+  });
+  book.close();
+});
+
+test('C-108 list and combo track row and column input ranges, selected positions and manual items',()=>{
+  const book=fresh();
+  apply(book,'setRange',{sheet:second,sheetId:second,startCell:'H2',values:[['red','green'],['blue','yellow']]});
+  for(const [name,range,items] of [['list','H2:H3',['red','blue']],['combo','H2:I2',['red','green']]]) {
+    apply(book,'addFormControl',{name,controlType:name,cell:name==='list'?'E5':'B8'});
+    const controlId=drawings(book).at(-1).control.id;
+    for(const bad of ["'[external.xlsx]test'!B4","'Survey return'!A1:Z2",'A1:A257'])
+      assert.throws(()=>apply(book,'setFormControlProperties',{controlId,inputRange:bad}));
+    apply(book,'setFormControlProperties',{controlId,inputRange:"'Survey return'!"+range,value:2});
+    assert.deepEqual(control(book,controlId).items,items);
+    apply(book,'setFormControlLink',{controlId,linkedCell:name==='list'?'G15':'G16'});
+  }
+  apply(book,'setRange',{sheet:second,sheetId:second,startCell:'H2',values:[['pink']]});
+  type(book,'G15',1);
+  assert.equal(control(book,drawings(book)[0].control.id).value,1);
+  apply(book,'setFormControlValue',{controlId:drawings(book)[1].control.id,value:1});
+  assert.equal(cell(book,'G16').content.value,1);
+  round(book,'list-input',(copy,parts)=>{
+    const controls=drawings(copy).map(d=>d.control);
+    assert.deepEqual(controls.map(c=>[c.inputRange,c.value,c.items]),[
+      ["'Survey return'!$H$2:$H$3",1,['pink','blue']],["'Survey return'!$H$2:$I$2",1,['pink','green']]]);
+    assert.match(text(parts,legacy(parts)),/FmlaRange/u);
+    assert.match(text(parts,page),/listFillRange/u);
+    assert.match(text(parts,controlPart),/fmlaRange/u);
+  });
+  const controlId=drawings(book)[0].control.id;
+  apply(book,'setFormControlProperties',{controlId,items:['A','B']});
+  assert.equal(control(book,controlId).inputRange,undefined);
+  book.close();
+});
+
+test('C-108 numeric bounds and input direction for spin and scroll',()=>{
+  const book=blank('numeric.xlsx');
+  for(const [i,name] of ['scroll','spin'].entries()) {
+    const linkedCell='B'+(12+i);
+    apply(book,'addFormControl',{name,controlType:name,cell:'D'+(3+i)});
+    const controlId=drawings(book)[i].control.id;
+    apply(book,'setFormControlProperties',{controlId,min:2,max:12,step:2,value:6});
+    type(book,linkedCell,10);
+    apply(book,'setFormControlLink',{controlId,linkedCell});
+    assert.equal(control(book,controlId).value,10);
+    assert.throws(()=>apply(book,'setFormControlValue',{controlId,value:13}));
+    apply(book,'setFormControlValue',{controlId,value:8});
+    assert.equal(cell(book,linkedCell).content.value,8);
+    type(book,linkedCell,4);
+  }
+  round(book,'numbers',(copy,parts)=>{
+    for(const {control:c} of drawings(copy))assert.deepEqual([c.min,c.max,c.step,c.value],[2,12,2,4]);
+    assert.equal(text(parts,legacy(parts)).match(/<x:Val>4<\/x:Val>/gu)?.length,2);
+  });
+  book.close();
+});
+
+test('C-108 control deletion detaches the verified object only and preserves unrelated VML notes',()=>{
+  const book=fresh(),id=check(book),keep=check(book,'Keep','D9');
+  apply(book,'setFormControlLink',{controlId:id,linkedCell:"'Survey return'!B4"});
+  const drawingId=drawings(book)[0].id;
+  assert.throws(()=>apply(book,'deleteDrawing',{drawingId}));
+  assert.throws(()=>apply(book,'deleteFormControl',{controlId:'1025'}));
+  apply(book,'deleteFormControl',{controlId:id});
+  round(book,'delete-one',(copy,parts)=>{
+    assert.equal(drawings(copy)[0].control.id,keep);
+    assert.equal(cell(copy,'B4',second).content.value,false);
+    assert.ok(!(controlPart in parts));
+    assert.ok(!text(parts,legacy(parts)).includes('_x0000_s'+id));
+    assert.equal(model(copy).comments.length,1);
+  });
+  apply(book,'deleteFormControl',{controlId:keep});
+  round(book,'delete-last',(copy,parts)=>{
+    assert.equal(drawings(copy).length,0);
+    assert.equal(model(copy).comments.length,1);
+    assert.ok(!Object.keys(parts).some(path=>path.startsWith('xl/ctrlProps/')));
+    assert.match(text(parts,legacy(parts)),/ObjectType="Note"/u);
+  });
+  book.close();
+});
+
+test('C-108 locked return value and locked worksheet reject changes atomically',()=>{
+  const book=fresh(),controlId=check(book);
+  for (const linkedCell of ["'Survey return'!C4","'[External.xlsx]Sheet'!B4",'B4:C4'])
+    assert.throws(()=>apply(book,'setFormControlLink',{controlId,linkedCell}));
+  apply(book,'setFormControlLink',{controlId,linkedCell:"'Survey return'!B4"});
+  protect(book,second);
+  assert.throws(()=>apply(book,'setFormCheckboxState',{controlId,checked:true}),/保护/u);
+  protect(book,sheet);
+  for (const [kind,fields] of [['deleteFormControl',{}],['setFormControlProperties',{name:'Bad'}],['setFormControlLink',{linkedCell:''}],
+    ['setFormCheckboxState',{checked:true}],['setCellCheckbox',{cell:'F1',checked:true}]])
+    assert.throws(()=>apply(book,kind,{controlId,...fields}),/保护/u);
+  round(book,'locked',(copy)=>{
+    assert.equal(control(copy,controlId).checked,false);
+    assert.equal(cell(copy,'B4',second).content.value,false);
+  });
+  book.close();
+});
+
+test('C-108 equal and nonzero worksheet z-order control hits survive movement and both compilers',()=>{
+  const original=blank('stack.xlsx'),first=check(original,'Front'),last=check(original,'Rear');
+  function hit(book) {
+    const outline=book.readWorkbookView({view:'workbench'}).workbook.sheets[0];
+    const axes=sheetAxes(outline.layout),frozen={row:0,column:0};
+    const viewport={frozen,zoom:1,width:1400,height:850,scrollX:0,scrollY:0};
+    const box=sheetDrawingBox(axes,outline.drawings[0].anchor,frozen);
+    const point={x:box.start.x+box.width/2,y:box.start.y+box.height/2};
+    const hits=outline.drawings.filter(obj=>sheetDrawingHit(axes,obj.anchor,obj.rotation??0,viewport,point));
+    assert.equal(hits.length,2);
+    evidence.hits.push(hits.map(o=>[o.control.id,o.control.anchor.zOrder]));
+    return hits.at(-1).control.id;
+  }
+  assert.equal(hit(original),last);
+  const parts=unzipSync(original.serialize());
+  mutate(parts,page,'<anchor moveWithCells="1"','<anchor z-order="7" moveWithCells="1"');
+  original.close();
+  const book=fresh(zip(parts),true);
+  assert.equal(hit(book),first);
+  for (const {id} of drawings(book)) apply(book,'setDrawingAnchor',{drawingId:id,anchor:{
+    kind:'twoCell',from:{column:5,row:9},to:{column:7,row:11}}});
+  assert.equal(hit(book),first);
+  round(book,'stack',(copy,parts)=>{
+    assert.equal(hit(copy),first);
+    assert.equal(text(parts,page).match(/z-order="7"/gu)?.length,1);
+    assert.ok(drawings(copy).every(d=>d.control.anchor.from.row===8 && d.anchor.from.row===9));
+  });
+  book.close();
+});
+
+test('C-108 cell controls have independent values, shared styles, three defaults and no floating drawing',()=>{
+  const book=blank('cell.xlsx');
+  for (const [index,checked] of [true,false,null,false].entries())
+    apply(book,'setCellCheckbox',{cell:'A'+(index+1),checked});
+  assert.deepEqual(current(book),[true,false,null,false]);
+  assert.equal(cell(book,'A2').styleIndex,cell(book,'A4').styleIndex);
+  type(book,'A2',true);
+  assert.deepEqual(current(book),[true,true,null,false]);
+  apply(book,'setRangeStyle',{range:'A1',style:{font:{bold:true}}});
+  round(book,'cell-controls',(copy,parts)=>{
+    assert.deepEqual(current(copy),[true,true,null,false]);
+    assert.deepEqual(agent(copy,{scope:'range',range:'A1:A4'}).map(c=>c.cellControl.defaultChecked),[true,false,null,false]);
+    assert.equal(drawings(copy).length,0);
+    assert.equal(model(copy).cellPresentations.get('A1').resolvedStyle.font.bold,true);
+    assert.equal(text(parts,features).match(/type="Checkbox"/gu)?.length,3);
+    assert.doesNotMatch(text(parts,page),/<controls|<drawing/u);
+  });
+  apply(book,'setCellCheckbox',{cell:'A2',remove:true});
+  assert.equal(cell(book,'A2').content.value,true);
+  round(book,'cell-remove',copy=>assert.deepEqual(current(copy),[true,undefined,null,false]));
+  book.close();
+});
+
+test('C-108 cell controls preserve unrelated values and cannot replace a formula',()=>{
+  const book=fresh();
+  type(book,'A1',123);
+  assert.throws(()=>apply(book,'setCellCheckbox',{cell:'A1',checked:true}));
+  assert.throws(()=>apply(book,'setCellCheckbox',{sheetId:second,cell:'C4',checked:false}));
+  assert.equal(cell(book,'A1').content.value,123);
+  assert.equal(cell(book,'C4',second).formula.text,'IF(B4,"Accepted","Pending")');
+  book.close();
+});
+
+test('C-108 independently produced cell checkboxes retain their existing feature property bag',()=>{
+  const original=readFileSync(xlsxReference('checkboxes','controls.xlsx')),book=fresh(original);
+  evidence.external={sha256:sha(original)};
+  assert.deepEqual(current(book).slice(0,2),[true,false]);
+  apply(book,'setCellCheckbox',{cell:'A2',checked:true});
+  round(book,'xlsxwriter',(copy,parts)=>{
+    assert.deepEqual(current(copy).slice(0,2),[true,true]);
+    assert.deepEqual(parts[features],unzipSync(original)[features]);
+  });
+  book.close();
+});
+
+test('C-108 a cross-sheet list source wins over stale and missing cached items',()=>{
+  const source=fresh();
+  apply(source,'setRange',{sheet:second,sheetId:second,startCell:'H2',values:[['today'],['tomorrow']]});
+  apply(source,'addFormControl',{name:'Days',controlType:'list',cell:'D5'});
+  const controlId=drawings(source)[0].control.id;
+  apply(source,'setFormControlProperties',{controlId,inputRange:"'Survey return'!H2:H3"});
+  for(const replacement of ['', '<itemLst><item val="yesterday"/></itemLst>']) {
+    const parts=unzipSync(source.serialize());
+    mutate(parts,controlPart,/<itemLst>.*?<\/itemLst>/u,replacement);
+    const book=fresh(zip(parts));
+    assert.deepEqual(control(book,controlId).items,['today','tomorrow']);
+    apply(book,'setFormControlValue',{controlId,value:2});
+    round(book,'foreign-list',copy=>{
+      assert.deepEqual(control(copy,controlId).items,['today','tomorrow']);
+      assert.equal(control(copy,controlId).value,2);
+    });
+    book.close();
+  }
+  source.close();
+});
+
+test('C-108 a checked value is editable on an unlocked protected cell, the style and locked cell stay protected',()=>{
+  const book=blank('lock.xlsx');
+  for (const cell of ['A1','A2']) apply(book,'setCellCheckbox',{cell,checked:false});
+  apply(book,'setRangeStyle',{range:'A1',style:{protection:{locked:false}}});
+  protect(book,sheet);
+  apply(book,'setCellCheckbox',{cell:'A1',checked:true});
+  assert.throws(()=>apply(book,'setCellCheckbox',{cell:'A1',remove:true}),/保护/u);
+  assert.throws(()=>apply(book,'setCellCheckbox',{cell:'A2',checked:true}),/保护/u);
+  round(book,'cell-protection',copy=>assert.deepEqual(current(copy).slice(0,2),[true,false]));
+  book.close();
+});
+
+test('C-108 an aliased control property cannot be changed through a different drawing or deleted with its sibling',()=>{
+  const source=fresh(),first=check(source),last=check(source,'Other','E9');
+  const parts=unzipSync(source.serialize());
+  const rels='xl/worksheets/_rels/sheet1.xml.rels';
+  mutate(parts,rels,'ctrlProp1.xml','ctrlProp.xml');
+  const book=fresh(zip(parts));
+  assert.throws(()=>apply(book,'setFormCheckboxState',{controlId:first,checked:true}),/共用/u);
+  apply(book,'deleteFormControl',{controlId:first});
+  round(book,'shared-control',(copy,compiled)=>{
+    assert.equal(control(copy,last).checked,false);
+    assert.deepEqual(compiled[controlPart],parts[controlPart]);
+  });
+  book.close();source.close();
+});
+
+test('C-108 a link cannot overwrite unrelated data and removing the sole control releases its private VML',()=>{
+  const book=blank('single.xlsx'),controlId=check(book);
+  apply(book,'setCell',{sheet,cell:'A1',value:'Existing text'});
+  assert.throws(()=>apply(book,'setFormControlLink',{controlId,linkedCell:'A1'}),/其他数据/u);
+  assert.equal(cell(book,'A1').content.value.text,'Existing text');
+  assert.equal(control(book,controlId).linkedCell,undefined);
+  apply(book,'deleteFormControl',{controlId});
+  round(book,'private-vml',(copy,parts)=>{
+    assert.equal(drawings(copy).length,0);
+    assert.equal(legacy(parts),undefined);
+    assert.doesNotMatch(text(parts,page),/legacyDrawing|<controls/u);
+    assert.equal(cell(copy,'A1').content.value.text,'Existing text');
+  });
+  book.close();
+});

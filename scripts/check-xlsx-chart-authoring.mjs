@@ -76,8 +76,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   source.apply({ kind: 'sheet.updateChartSeries', sheetId: sheet('Column case'), drawingId: originalColumn.id, seriesIndex: 0,
     categoriesFormula: categorySource('Revised data'), valuesFormula: valueSource('Revised data'), seriesName: revisedSeriesName });
   source.apply({ kind: 'sheet.createPivotChart', sheetId: sheet('Pivot case'), cell: 'B4', name: pivotTitle, title: pivotTitle, chartType: 'bar', anchor });
-  assert.equal(source.state().nativeAst, true);
-  assert.equal(source.state().legacyFallbackCount, 0);
 
   const bytes = source.save();
   assertChartAuthoringArchive(data, bytes, chartAuthoringFixture);

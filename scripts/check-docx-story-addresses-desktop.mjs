@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -5,7 +6,7 @@ import {unzipSync} from 'fflate';
 import {probe} from './check-docx-page-geometry-desktop.mjs';
 import {assertTestCopy} from './check-docx-t021-desktop.mjs';
 import {localDocxDriver} from './check-docx-visual-desktop.mjs';
-import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 
 export const storyAddressFiles=['docx-01-operations-handbook.docx'];
 
@@ -26,7 +27,6 @@ export async function checkStoryAddresses(ctx){
   ]});
   const {drawingId}=source.ast().word.blocks.find(b=>b.drawingKind==='text-box');
   source.apply({kind:'word.setImageProperties',drawingId,placement:'floating',horizontalOffset:95,verticalOffset:105});
-  assert.equal(source.state().legacyFallbackCount,0);
   const bytes=source.save(),initial=unzipSync(bytes);
   writeFileSync(file,bytes);
   if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'input-'+name),bytes);

@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 // Reusable regression gate. Only read evidence explicitly supplied by the
 // caller. A missing measurement or a failed correctness check is a failure.
 import {checkMatrix,checkTrace,localFunctions,sha} from './xlsx-regression-contract.mjs';
@@ -5,8 +6,8 @@ import {existsSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {xlsxCommands} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js';
-import {xlsxFunctionInventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
+const { xlsxCommands } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js');
+const { xlsxFunctionInventory } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js');
 
 if(!process.argv[2])throw Error('Provide the XLSX acceptance directory');
 const dir=resolve(process.argv[2]);

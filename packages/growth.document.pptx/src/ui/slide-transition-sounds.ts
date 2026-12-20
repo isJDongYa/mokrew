@@ -1,6 +1,7 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const cues = [
   ['boom', '爆炸', 'Boom'], ['breath', '抽气', 'Inhale'], ['hammer', '锤打', 'Hammer'],

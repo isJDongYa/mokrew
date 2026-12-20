@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import './pptx-ast-guard.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -6,7 +7,6 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const { createPptxDocumentSession: open } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
@@ -38,7 +38,6 @@ function verify(d, project) {
   const expected = project(d);
   const cold = open('compiled.pptx', d.serialize());
   assert.deepEqual(project(cold), expected);
-  assert.equal(d.state().legacyFallbackCount, 0);
   cold.close();
   d.close();
 }

@@ -101,3 +101,75 @@ test('a late slide save only discards its own draft in its own workbench', async
   assert.deepEqual(drafts.list('one'), []);
   assert.equal(drafts.list('two').length, 1);
 });
+
+
+test('a presentation retry verifies the source paragraphs, cell, edit locks and write ownership', async () => {
+  const { createSlideTextRecovery } = await import('../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-text-recovery.js');
+  const paragraphs = text => [{ runs: [{text}] }];
+  const cell = {id: 'cell', textBody: {paragraphs: paragraphs('one')}};
+  const table = {id: 'shape', rows: [{cells: [cell]}]};
+  const presentation = {slides: [{id: 'page', elements: [{children: [table]}]}]};
+  const host = {app: {}, id: 'a', presentation, editable: true, changed() {}};
+  const recovery = createSlideTextRecovery(host);
+  const address = {slideId: 'page', shapeId: 'shape', cellId: 'cell'};
+  const initial = cell.textBody.paragraphs;
+  const draft = {paragraphs: paragraphs('two'), selection: {start: 0, end: 3}};
+  let target;
+  const edit = recovery.options(address, initial, (_, source) => {
+    target = source;
+    throw new Error('write refused');
+  });
+  const pending = edit.commit(draft);
+  assert.equal(recovery.pending, true);
+  await Promise.all([assert.rejects(pending, /write refused/), assert.rejects(recovery.flush(false), /write refused/)]);
+  assert.equal(recovery.pending, false);
+  assert.equal(recovery.hasDraft, true);
+  assert.equal(recovery.matches(presentation, target), true);
+  table.locks = {noTextEdit: true};
+  assert.equal(recovery.matches(presentation, target), false);
+  delete table.locks;
+  cell.textBody.paragraphs = paragraphs('external change');
+  assert.equal(recovery.matches(presentation, target), false);
+  assert.equal(recovery.options(address, cell.textBody.paragraphs).recovery, undefined);
+  assert.equal(createSlideTextRecovery({...host, id: 'b'}).hasDraft, false);
+  cell.textBody.paragraphs = initial;
+  const gate = Promise.withResolvers();
+  const retry = recovery.options(address, initial, () => gate.promise);
+  assert.equal(retry.recovery, draft);
+  const old = retry.commit(draft);
+  const flush = recovery.flush(true);
+  const latest = {...draft, paragraphs: paragraphs('three')};
+  retry.retainDraft(latest);
+  gate.reject(new Error('stale write'));
+  await assert.rejects(old, /stale write/);
+  await flush;
+  retry.onDiscard();
+  const next = createSlideTextRecovery(host).options(address, initial, async () => {});
+  assert.equal(next.recovery, latest);
+  await next.commit(latest);
+  assert.equal(recovery.hasDraft, false);
+});
+
+test('a table clear submits a single native edit batch and respects text locks', async () => {
+  const { createSlideClipboardSelection } = await import('../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-clipboard-selection.js');
+  const { selectedSlideTable } = await import('../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-table-selection.js');
+  const table = {id: 'shape', type: 'table', columns: [{}, {}], rows: [{cells: [
+    {id: 'first', row: 0, column: 0, text: 'alpha'}, {id: 'second', row: 0, column: 1, text: 'beta'},
+  ]}]};
+  const slide = {id: 'page', elements: [{type: 'group', children: [table]}]};
+  assert.equal(selectedSlideTable(slide, ['shape']), table);
+  assert.equal(selectedSlideTable(slide, ['shape', 'another']), undefined);
+  const calls = [];
+  const clipboard = createSlideClipboardSelection({
+    app: {}, editable: true, currentSlide: () => slide, shapes: ['shape'],
+    cell: 'first', cellEnd: 'second', edit: command => calls.push(command),
+  });
+  await clipboard.clearCells();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].kind, 'document.batch');
+  assert.deepEqual(calls[0].commands.map(c => c.cellId), ['first', 'second']);
+  assert.ok(calls[0].commands.every(c => c.kind === 'presentation.setTableCellText' && c.slideId === 'page' && c.shapeId === 'shape'));
+  table.locks = {noTextEdit: true};
+  await clipboard.clearCells();
+  assert.equal(calls.length, 1);
+});

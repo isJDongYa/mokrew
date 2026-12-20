@@ -1,6 +1,5 @@
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { usesLegacyWorkbookConventions } from './workbookProducer.js';
-import { serializeXlsxXmlTree } from '../opc/xmlPartBytes.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -216,11 +215,11 @@ function tableFormulas(table: Element): Element[] {
 // binding checks above still require an active connection and a known map.
 // Supply that map's own schema to the legacy XSD validator on a copy only.
 // Never invent a payload for an unbound map or change the authored part.
-function connectionOnlyMap(entries: Entries, path:string, graph: Graph) {
-  if(!usesLegacyWorkbookConventions(entries,graph))return entries.get(path)!;
-  const tree=structuredClone(inspectXlsxPartTree(entries,path));
+function connectionOnlyMap(entries: Entries, original: ReturnType<typeof inspectXlsxPartTree>, graph: Graph) {
+  if(!usesLegacyWorkbookConventions(entries,graph))return original;
+  const tree=structuredClone(original);
   const info=tree.children.find((item:{kind:string})=>item.kind==='element') as Element|undefined;
-  if(!info || info.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml)return entries.get(path)!;
+  if(!info || info.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml)return original;
   let projected=false;
   for(const map of children(info,'Map')){
     const binding=child(map,'DataBinding');
@@ -230,26 +229,27 @@ function connectionOnlyMap(entries: Entries, path:string, graph: Graph) {
     const payload=schema?.children.find(node=>node.kind==='element' && node.name.namespaceUri==='http://www.w3.org/2001/XMLSchema' && node.name.localName==='schema');
     if(payload){binding.children.push(structuredClone(payload));projected=true}
   }
-  return projected?serializeXlsxXmlTree(tree):entries.get(path)!;
+  return projected ? tree : original;
 }
-function schemaInput(entries: Entries, {role,path,element}: Binding, graph:Graph): Uint8Array {
-  if(role==='xmlMaps')return connectionOnlyMap(entries,path,graph);
-  if (role!=='table') return entries.get(path)!;
+function schemaInput(entries: Entries, {role,path,element}: Binding, graph:Graph) {
+  const original = inspectXlsxPartTree(entries, path);
+  if(role==='xmlMaps')return connectionOnlyMap(entries,original,graph);
+  if (role!=='table') return original;
   const ns = 'http://www.wps.cn/officeDocument/2017/etCustomData';
   const name = 'filterBottomFollowUsedRange';
   const flag = getOoxmlAttribute(child(element,'autoFilter'),ns,name);
   const projectFilter = ['0','1','true','false'].includes(flag??'');
-  if (!projectFilter && !tableFormulas(element).some(f=>readXlsxFormulaSpace(f)!==undefined)) return entries.get(path)!;
-  const tree = structuredClone(inspectXlsxPartTree(entries,path));
+  if (!projectFilter && !tableFormulas(element).some(f=>readXlsxFormulaSpace(f)!==undefined)) return original;
+  const tree = structuredClone(original);
   const root = tree.children.find((node: {kind:string})=>node.kind==='element') as Element | undefined;
-  if (!root) return entries.get(path)!;
+  if (!root) return original;
   const filter = child(root,'autoFilter');
   if (projectFilter && filter) filter.attributes = filter.attributes.filter(a=>a.name.namespaceUri!==ns || a.name.localName!==name);
   for (const f of tableFormulas(root)) {
     if (readXlsxFormulaSpace(f)!==undefined)
       f.attributes = f.attributes.filter(a=>a.name.namespaceUri!==OOXML_NAMESPACE.xml || a.name.localName!=='space');
   }
-  return serializeXlsxXmlTree(tree);
+  return tree;
 }
 
 export function validateXlsxDataSources(entries: Entries, graph: Graph, inspection: Inspection, workbook: Workbook,
@@ -277,7 +277,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
   const info = parts.find(p=>p.role==='xmlMaps');
   const maps = xmlMapBindingValidator(info?.element,info?.path??'');
   const validate = [];
-  const input = new Map<string,Uint8Array>();
+  const input = new Map<string,Binding>();
   for (const part of parts) {
     const {role,path,owner,element} = part;
     if (role==='externalLink' && !external.has(part.id)) throw new Error('Unbound XLSX externalLink: '+path);
@@ -311,11 +311,11 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
       }
     }
     if (roots.has(role) || role==='table') {
-      input.set(path,schemaInput(entries,part,graph));
+      input.set(path,part);
       validate.push({path,contentType:ooxmlContentTypeForPart(graph.contentTypes,path)});
     }
   }
   if (!validate.length) return;
-  const {issues} = validateOoxmlSchema(input,validate,inspection.profile.conformance);
+  const {issues} = validateOoxmlSchema(path => schemaInput(entries, input.get(path)!, graph), validate, inspection.profile.conformance);
   if (issues.length) throw new Error(issues[0]!.part+': '+issues[0]!.detail);
 }

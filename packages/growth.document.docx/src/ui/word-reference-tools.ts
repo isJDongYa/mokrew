@@ -1,7 +1,9 @@
-import { referenceNumber } from '@mokrew/document/docx/reference-number';
+import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
+import { referenceNumber } from '@mokrew/docx-shared/reference-number';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordMissingReferences } from './word-formatting-marks.js';
-import { numeric, object, records, stringValue, type Fields, type Caption } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes,flag,openWordSettings,opt, type Values } from './word-settings.js';
 
@@ -206,8 +208,10 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
   });
 }
 
-export const referenceTarget = (instruction: unknown) =>
-  /^(?:REF|PAGEREF|NOTEREF)\s+"?([^\s"]+)/iu.exec(stringValue(instruction).trim())?.[1]?.toLowerCase();
+function referenceTarget(instruction: unknown) {
+  const target = wordFieldTarget(instruction);
+  if (target && ['REF','PAGEREF','NOTEREF'].includes(target.command)) return target.name.toLowerCase();
+}
 
 export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,locate?: (id:string)=>void) {
   const blocks=records(word.blocks);

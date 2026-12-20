@@ -1,9 +1,8 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
-  from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {blankCandidates,directoryPlan,renamePlan,renamePreview,sortPlan,sheetOrganizeTools}
-  from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-organize-tools.js';
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { blankCandidates,directoryPlan,renamePlan,renamePreview,sortPlan,sheetOrganizeTools } = await installed('growth.document.xlsx/dist/ui/sheet-organize-tools.js');
 
 const zh=label=>label;
 const id=n=>'workbook:sheet:'+n;

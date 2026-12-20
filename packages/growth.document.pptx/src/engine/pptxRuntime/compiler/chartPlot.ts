@@ -1,4 +1,4 @@
-import { pptxSeriesColors as colors } from '@mokrew/document/drawing/pptx-chart-types';
+import { pptxSeriesColors as colors } from '@mokrew/pptx-shared/pptx-chart-types';
 import { createChartWorkbook } from '@mokrew/document/drawing/chart-creation';
 import { ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { PptxNewChart } from '../ast/chartSpecification.js';

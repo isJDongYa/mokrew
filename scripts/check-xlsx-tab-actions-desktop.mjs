@@ -287,11 +287,24 @@ export async function checkTabNarrow(ctx){
   const split=await viewport();
   assert.ok(split.width>narrow.width+25&&split.visible);
   await click(rail);
-  await until(async()=>{const {row,rail}=await lanes();return row>0&&Math.abs(row-rail)<2},'grid and bottom rail scroll together');
-  const right=await lanes();
+  // A native track click can continue to scroll after mouseup. Check the final
+  // position of both scroll views before navigating back through the name box.
+  let previous, stable=0;
+  const right=await until(async()=>{
+    const position=await lanes();
+    const {row,rail}=position;
+    stable=row>0 && Math.abs(row-rail)<2 && row===previous?.row && rail===previous?.rail ? stable+1 : 0;
+    previous=position;
+    return stable>=3 && position;
+  },'grid and bottom rail finish scrolling together');
   await select('B2');
-  await until(async()=>{const {row,rail}=await lanes();return row<2&&rail<2},'return to first cell');
-  await prove('U-P17',{wide,narrow,split,right,reset:await lanes()});
+  // Column A is frozen in this workbook. B is the first scrolling column.
+  const reset=await until(async()=>{
+    const position=await lanes();
+    return position.row<2 && position.rail<2 && position;
+  },'return to the first unfrozen cell');
+  await shot('narrow-return');
+  await prove('U-P17',{wide,narrow,split,right,reset});
   await click(add);await wait(active('Sheet1'));
   const next=await order();
   assert.equal(next,original+'|Sheet1');

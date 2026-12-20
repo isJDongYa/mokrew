@@ -1,15 +1,16 @@
+import { installed, treeLock } from './document-check.mjs';
 // The same caller as ordinary Save, with an explicit file write and a fresh provider on reopening.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {strFromU8,unzipSync} from 'fflate';
-import {create} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/format.js';
+const { create } = await installed('growth.document.xlsx/dist/format.js');
 
 const folder=resolve(process.argv[2]), name='arch07-X417-73b932fb.xlsx',id='working',sheet='workbook:sheet:1';
 const body=readFileSync(join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','xlsx',name));
 const hash=b=>createHash('sha256').update(b).digest('hex');
-const original=hash(body),build=hash(readFileSync('dist/tree/tree-lock.json'));
+const original=hash(body),build=hash(readFileSync(treeLock));
 assert.ok(original.startsWith('73b932fb'));
 mkdirSync(folder,{recursive:true});
 async function open(filename,bytes=body,history=[],cleanCursor=0) {

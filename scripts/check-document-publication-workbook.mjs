@@ -1,3 +1,4 @@
+import { buildId, installed } from './document-check.mjs';
 // Exercise the installed workbook provider and host. A child exits only at a
 // confirmed replacement, before the host can observe the receipt.
 import assert from 'node:assert/strict';
@@ -5,7 +6,6 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {copyFileSync,chmodSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,statSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {unzipSync,zipSync} from 'fflate';
 
 const [phase,folder]=process.argv.slice(2);
@@ -20,7 +20,7 @@ const digest=file=>hash(readFileSync(file));
 const log=(key,value)=>writeFileSync(join(dir,key+'.json'),JSON.stringify(value,null,2)+'\n');
 const read=key=>JSON.parse(readFileSync(join(dir,key+'.json')));
 const path=join(project,'book.xlsx');
-const build=readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId();
 if(!phase){
   mkdirSync(project);
   console.log(dir);
@@ -35,7 +35,7 @@ if(!phase){
   log('verified',{build,original,output:digest(path)});
 } else {
   process.env.MOKREW_DEFAULT_WORKSPACE_DIR=project;
-  const {RunningTree}=await import(pathToFileURL(resolve('dist/tree/node_modules/@mokrew/tree/dist/startup.js')));
+  const {RunningTree}=await installed('tree/dist/startup.js');
   const app=new RunningTree(join(dir,phase==='queue'||phase==='grid'?phase:'recovery'));
   const workspace=(await app.dispatch('workspace.add',{path:project})).id;
   const owner=app.tree.startById('mokrew.documents');

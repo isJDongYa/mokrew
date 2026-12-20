@@ -1,4 +1,5 @@
-import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { installed, treeLock } from './document-check.mjs';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {createHash}from 'node:crypto';
 import {join,resolve}from 'node:path';
@@ -49,7 +50,7 @@ export function checkOutputs(folder){
   const out=resolve(folder),name=relayFiles[0],root=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','docx');
   mkdirSync(out,{recursive:true});
   const input=readFileSync(join(root,name));
-  const report={name,original:sha(input),build:sha(readFileSync('dist/tree/tree-lock.json')),steps:[]};
+  const report={name,original:sha(input),build:sha(readFileSync(treeLock)),steps:[]};
   const right='word:para:7B000017';
   const test=(src,label,prior,next,command)=>{
     const s=open(name,src),before=inspect(s,prior);

@@ -1,6 +1,7 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, officeLabel } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 const emuPerInch = 914400;

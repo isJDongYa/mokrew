@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-diagram-style');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const name = 'pptx-67-smartart-native-layout-palette-style.pptx';
@@ -39,7 +39,6 @@ test('PPTX-E217 transposes native SmartArt layout rules, geometry and arrows whi
     assert.ok(vertical.drawing.some(shape => shape.geometry?.preset === 'downArrow'));
     assert.equal(new Set(cards(vertical).map(shape => shape.bounds.x)).size, 1);
     assert.equal(new Set(cards(vertical).map(shape => shape.bounds.y)).size, 3);
-    assert.equal(native.state().legacyFallbackCount, 0);
     bytes = native.serialize();
   } finally { native.close(); }
   const after = unzipSync(bytes);

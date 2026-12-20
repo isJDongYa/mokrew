@@ -1,5 +1,5 @@
+import type { SlideInkBrush, SlideStroke } from './slide-ink.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { SlideInkBrush, SlideStroke } from '@mokrew/growth.web/ui/web';
 
 export type ShowTool = { label: string; disabled?: boolean; run?: () => void; children?: () => ShowTool[]; split?: boolean; selected?: boolean; color?: string };
 type Mode = 'pen'|'watercolor'|'highlighter'|'eraser'|'line'|'rectangle'|'ellipse'|'focus'|'spot'|'magnifier';

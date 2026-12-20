@@ -1,0 +1,49 @@
+import { readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+// Files consuming another suite's output, a desktop receipt or a separate
+// standards catalog cannot be invoked with the ordinary fixture arguments.
+const prerequisites = new Map([
+  ['cache-handover', 'wordProfile'], ['note-revision', 'noteRevision'], ['story-revisions', 'storyRevisions'],
+  ['cell-declarations', 'table-look'], ['table-bands', 'table-look'], ['table-metrics', 'table-look'],
+  ['table-members', 'table-look'], ['edition-labels', 'schema-editions'],
+  ['edition-iso', 'iso'], ['edition-strict', 'iso'], ['font-iso', 'iso'], ['math-iso', 'iso'],
+  ['numbering-iso', 'iso'], ['revision-iso', 'iso'], ['wml-matrix', 'iso'], ['vml-matrix', 'iso'],
+]);
+const fixtures = new Set(['wml-part-edits','wml-cases','vml-cases','fixture']);
+const filenames = dir => readdirSync(fileURLToPath(new URL(dir, import.meta.url))).sort();
+export function docxSuites() {
+  const entries = new Map();
+  function add(name, script) {
+    if (entries.has(name)) throw new Error('Duplicate DOCX suite ' + name);
+    entries.set(name, script);
+  }
+  for (const file of filenames('./')) {
+    const match = /^check-docx-(.+)\.mjs$/u.exec(file);
+    if (match && !match[1].endsWith('-desktop') && match[1] !== 'iso-catalog') add(match[1], 'scripts/'+file);
+  }
+  for (const folder of ['', 'parts/', 'drawing/']) {
+    for (const file of filenames('docx-checks/' + folder)) {
+      if (!file.endsWith('.mjs')) continue;
+      const name = file.slice(0,-4);
+      if (fixtures.has(name) || prerequisites.has(name)) continue;
+      if (folder === 'drawing/' && (name.endsWith('-cases') || name === 'chart-objects')) continue;
+      add(name, 'scripts/docx-checks/'+folder+file);
+    }
+  }
+  add('docx-layers', 'tests/docx-layers.test.mjs');
+  add('docx-local', 'tests/docx-local.test.mjs');
+  add('cross-suite', 'scripts/check-document-checklists.mjs');
+  return entries;
+}
+
+export function followups(name, output) {
+  return Array.from(prerequisites, ([task, source]) => {
+    if (source !== name) return;
+    const args = source === 'table-look' ? [output + '/docx-table-look']
+      : task === 'cache-handover' ? [output, output + '/cold.json'] : [output];
+    return {task, args};
+  }).filter(Boolean);
+}
+
+export const schemaChecks = [...prerequisites].filter(([,v]) => v === 'iso').map(([k]) => k);

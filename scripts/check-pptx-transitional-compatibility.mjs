@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-transitional-compatibility');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
@@ -81,7 +81,6 @@ test('PPTX-P110/P111/P115/P116 applies ECMA property defaults, retains historica
     assert.equal(session.apply(command).changed, true);
     command = { kind: 'presentation.setSlideBackground', slideId: old.slides[0].id, background: { color: '#FBF2DC' } };
     assert.equal(session.apply(command).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const bytes = session.save(), after = unzipSync(bytes);
     for (const [part, raw] of Object.entries(unzipSync(original))) {
       if (!['ppt/slides/slide1.xml', 'ppt/viewProps.xml'].includes(part)) assert.deepEqual(after[part], raw, part);

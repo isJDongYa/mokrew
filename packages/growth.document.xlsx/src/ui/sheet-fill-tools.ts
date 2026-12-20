@@ -1,7 +1,7 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, type Fields } from '@mokrew/workbench/ui/values';
+import { records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 
 type Operation = 'add' | 'subtract' | 'multiply' | 'divide';
 type Direction = 'above' | 'below' | 'left' | 'right' | 'text';

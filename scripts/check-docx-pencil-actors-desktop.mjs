@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
@@ -130,7 +131,7 @@ export async function checkPencilActors(context) {
       const paragraphId=matches[0].paragraphId;
       const p=editor+JSON.stringify(paragraphId)+']';
       const steps=[], report={item:'UI-'+label.toUpperCase(),sample,name,original,id,paragraphId,
-        build:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),steps};
+        build:buildId(),steps};
       const check=async (phase,line,count,expectedStyle,options={})=>{
         const now=await activeDocument();
         if(options.reopened)assert.notEqual(now,id);

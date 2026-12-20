@@ -1,11 +1,11 @@
-import { pptxEffectPlayback, pptxVideoRoute, pptxCueStart, pptxAdvanceSettings } from '@mokrew/document/drawing/pptx-timeline';
-import { pptxTransitionDuration } from '@mokrew/document/drawing/pptx-transition';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { pptxEffectPlayback, pptxVideoRoute, pptxCueStart, pptxAdvanceSettings } from '@mokrew/pptx-shared/pptx-timeline';
+import { pptxTransitionDuration } from '@mokrew/pptx-shared/pptx-transition';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { playSlideEffect, slideAnimationMediaBookmark, slideAnimationTargets,
   slideEffectDuration, supportedSlideEffect } from './slide-animation-playback.js';
-import { exportSlideObjectImage } from '@mokrew/document/ui/slide-picture-resources';
-import type { AudioCue, VideoPage } from '@mokrew/growth.document.pptx/ui';
+import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
+import { type AudioCue, type VideoPage } from './slide-video.js';
 
 type Options = { settings: Fields; fallback: number; events: string; rounds: number; posters: boolean;
   media: (id: string) => Promise<{ url: string; blob: Blob }>; surface: (page: Fields) => Promise<HTMLElement>;
@@ -227,7 +227,7 @@ async function openScene(options: Options, page: Fields, effects: Fields[], clic
         ctx.canvas.style.display = 'block';
         ctx.drawImage(media, 0, 0, ctx.canvas.width, ctx.canvas.height);
       }
-      blob = await exportSlideObjectImage(surface, surface);
+      blob = await exportOfficeObjectImage(surface, surface);
       return blob;
     } };
   } catch (error) { close(); throw error }

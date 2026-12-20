@@ -39,6 +39,13 @@ const targets={
   P127:[257,1039,257,1038],P130:[258,78,258,79],P131:[258,71,258,92],P134:[256,6,256,4],P135:[256,4,256,4],
   P139:[256,8,256,7],P140:[256,4,256,5],P141:[256,10,256,13],P143:[257,7,257,4],
 };
+export const themeCases={
+  P140Palette:shapeCases.P140, P140Fill:shapeCases.P140, P140Line:shapeCases.P140,
+};
+function themePalette(deck){
+  const {accent2,accent3}=deck.masters[0].theme.colors;
+  return {accent2,accent3};
+}
 const batch=(...commands)=>({kind:'document.batch',commands});
 const slide=(deck,sid)=>deck.slides.find(s=>s.id===String(sid));
 function find(elements,id){
@@ -49,7 +56,7 @@ function find(elements,id){
 }
 const locate=(deck,t)=>find(slide(deck,t.slideId).elements,t.shapeId);
 export const pair=code=>{
-  const [s,a,p,b]=targets[code];
+  const [s,a,p,b]=targets[themeCases[code]?'P140':code];
   const address=(page,id)=>({slideId:String(page),shapeId:String(id)});
   return [address(s,a),address(p,b)];
 };
@@ -64,6 +71,16 @@ const existing=(d,id)=>slide(d,256).elements.find(e=>e.id===String(id));
 const fallback=(d,id)=>find(slide(d,256).elements,String(id)).pictureSources;
 export function observeShapes(code,deck){
   const [a,b]=select(deck,code);
+  if(themeCases[code]){
+    const style=a.styleInheritance;
+    const palette=themePalette(deck);
+    if(code==='P140Palette')return {roles:style.colorReferences,line:a.line.color,stops:a.fill.stops.map(stop=>stop.color),palette};
+    const outline=code==='P140Line';
+    const field=outline?'line':'fill';
+    const colour=paint=>paint.stops?.map(stop=>stop.color)??paint.color;
+    return {local:outline?style.localLine:style.localFill,value:colour(a[field]),inherited:colour(style[field]),
+      bindings:style.colorReferences,palette};
+  }
   const object=e=>({
     id:e.id,type:e.type,geometry:e.geometry?.preset,box:e.bounds,rotation:e.rotation,description:e.description,
     text:e.text,resource:e.resourceId,svg:e.pictureSources?.vector?.resourceId,link:e.clickAction,
@@ -356,7 +373,7 @@ export function registerShapeControls({scenario,at,address,base,open,sha256}){
       for(const stop of e.fill.stops)assert.equal(stop.scheme,'phClr');
       const stops=e.fill.stops.map(s=>s.color);
       if(n===3)assert.deepEqual(e.fill,object(first).fill);
-      return {roles:style.colorReferences,line:e.line.color,stops};
+      return {roles:style.colorReferences,line:e.line.color,stops,palette:themePalette(deck)};
     };
     const expected=[inspect(first,0)],snapshots=[original.ast()];
     for(const [j,command] of commands.entries()){
@@ -411,7 +428,7 @@ export function registerShapeControls({scenario,at,address,base,open,sha256}){
         if(n>=2)assert.deepEqual(inherited,expected);
         assert.deepEqual(color(shape[field]),active?'#B02C18':inherited);
         if(n===3)assert.deepEqual(shape[field],source[field]);
-        return {local:source[local],value:color(shape[field]),inherited,bindings:source.colorReferences};
+        return {local:source[local],value:color(shape[field]),inherited,bindings:source.colorReferences,palette:themePalette(deck)};
       };
       const unchanged=command=>{
         const snapshot=original.ast(),prior=original.state();

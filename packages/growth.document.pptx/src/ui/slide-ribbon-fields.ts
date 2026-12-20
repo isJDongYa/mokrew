@@ -1,7 +1,8 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { chartElementKey, type ChartElement, type ChartScene } from '@mokrew/document/ui/slide-chart-scene';
+import { chartElementKey, type ChartElement, type ChartScene } from '@mokrew/document/drawing/slide-chart-scene';
 import { chartElementCaption } from './slide-chart-controls.js';
 
 // Keep the original EMUs / milliseconds until the user actually changes the displayed value.

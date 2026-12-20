@@ -1,8 +1,8 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
 
 export function openSheetPivotDetails(app: Workbench, anchor: HTMLElement, selection: SheetSelection,
   read: (query: Fields, signal: AbortSignal) => Promise<Fields>, locate: (sheet: string, cell: string) => void): void {

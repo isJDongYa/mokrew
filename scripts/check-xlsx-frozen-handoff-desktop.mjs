@@ -1,3 +1,4 @@
+import { frozenEdges } from './xlsx-pane-geometry.mjs';
 // Point MOKREW_XLSX_FROZEN_SAMPLES at the handoff cases directory.
 import assert from 'node:assert/strict';
 import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
@@ -35,11 +36,13 @@ export async function checkFrozenHandoff(context){
       if(!node)return [ref,null];
       const b=node.getBoundingClientRect(),r=scroller.getBoundingClientRect();return [ref,[b.x-r.x,b.y-r.y,b.width,b.height]];
     }));
+    const {x,y}=(${frozenEdges})(layer, scroller.getBoundingClientRect());
     return {name:${ui(nameBox)}?.value,input:${ui('.worksheet-formula-input')}?.value,
       active:[...new Set([...root.querySelectorAll('td.worksheet-active-cell')].map(td=>td.dataset.cell))],
       selected:[...new Set([...root.querySelectorAll('td[aria-selected=true]')].map(td=>td.dataset.cell))],
       scroll:[scroller.scrollLeft,scroller.scrollTop],fixed,
-      boundaries:[getComputedStyle(layer,'::after').left,getComputedStyle(layer,'::before').top]};
+      zoom:scroller.currentCSSZoom,
+      boundaries:[x?.left + x?.width,y?.top + y?.height]};
   })()`);
   const trace=[];
   const snap=async label=>{
@@ -57,7 +60,7 @@ export async function checkFrozenHandoff(context){
     assert.deepEqual(r.selected.sort(),key==='06'?['F12','G12']:['F12','F13','G12','G13']);
     if(key==='06')assert.equal(r.fixed.G13,null);
     assert.ok(r.scroll[1]>0);
-    assert.ok(Math.abs(r.fixed.E8[1]-parseFloat(r.boundaries[1]))<3,JSON.stringify(r));
+    assert.ok(Math.abs(r.fixed.E8[1]-r.boundaries[1])<3,JSON.stringify(r));
   };
   const choose=async(address,last=address)=>{
     await pressEnter(edit,address);
@@ -102,7 +105,7 @@ export async function checkFrozenHandoff(context){
       await wait(grid+'[data-document-revision="'+(await status()).revision+'"]');
       await frames();await choose('F12:G13',key==='06'?'G12':'G13');
       const before=await layout();
-      const dy=before.fixed.E8[1]-parseFloat(before.boundaries[1]);
+      const dy=(before.fixed.E8[1]-before.boundaries[1])/before.zoom;
       assert.ok(dy>0&&Number.isFinite(dy),JSON.stringify(before));
       await evaluate(ui(grid+' .worksheet-scroll')+'.scrollTop+='+dy);
       await frames();

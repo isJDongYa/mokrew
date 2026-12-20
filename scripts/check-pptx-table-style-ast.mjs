@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const test1 = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const fixtures = join(test1, 'regressions/table-style-audit');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-table-style-ast');
@@ -40,7 +40,6 @@ async function roundTrip(name, shapeId, check) {
       kind:'presentation.setTableCellText', slideId:first.id, shapeId, cellId, paragraphs:[{runs:[{text:'Native fill audit save'}]}],
     });
     assert.ok(edit.changed);
-    assert.equal(session.state().legacyFallbackCount,0);
     assert.equal(model(session).slides[1],initial.slides[1]);
     const observation = readAgent(session,first.id,shapeId,{ offset:table.rows.flatMap(row=>row.cells).length-1,limit:1 });
     assert.equal(observation.revision,edit.revision);
@@ -63,7 +62,7 @@ async function roundTrip(name, shapeId, check) {
       writeFileSync(join(output,savedFile),saved);
       writeFileSync(join(output,basename(name,'.pptx') + '-native-proof.json'),JSON.stringify({
         source:name, sourceSha256:hash(original), savedFile, savedSha256:hash(saved), changedParts,
-        sourceSchema:source.checkedParts, savedSchema:schema.checkedParts, fallbackCount:session.state().legacyFallbackCount,
+        sourceSchema:source.checkedParts, savedSchema:schema.checkedParts,
         agentRevision:observation.revision, observed:before,
       },null,2)+'\n');
     } finally { reopened.close() }

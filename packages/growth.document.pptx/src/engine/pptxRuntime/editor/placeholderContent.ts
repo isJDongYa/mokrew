@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { pptxPlaceholderContent } from '@mokrew/document/drawing/pptx-placeholders';
+import { pptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
 import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import { validateBounds } from '../presentation/editorXmlSupport.js';
 

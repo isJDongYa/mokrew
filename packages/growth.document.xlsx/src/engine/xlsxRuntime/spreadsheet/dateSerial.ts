@@ -1,6 +1,6 @@
-export * from '@mokrew/document/xlsx/date-serial';
+export * from '@mokrew/xlsx-shared/date-serial';
 
-import { xlsxDateTimeToSerial } from '@mokrew/document/xlsx/date-serial';
+import { xlsxDateTimeToSerial } from '@mokrew/xlsx-shared/date-serial';
 
 // An ISO value with no offset denotes wall time, independent of the host zone.
 // Apply explicit offsets before selecting the serial day (including the 1900 gap).

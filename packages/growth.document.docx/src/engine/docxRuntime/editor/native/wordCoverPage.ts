@@ -1,8 +1,7 @@
 // @ts-nocheck
 import { posix } from 'node:path';
-import { cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, ooxmlName, parseOoxmlXml,
-  setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/index';
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, ooxmlName, setOoxmlAttribute,
+  visitOoxmlElements } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { ensureStableContextStructuralIdentifiers, ensureStableParagraphIdentifiers } from './wordDocumentEditor.part04.js';
 import { nextNumericId } from './wordDocumentEditor.part05.js';
@@ -39,13 +38,13 @@ export function writeWordCoverPage(entries, pkg, context, command) {
   if (command.remove === true) {
     if (!existingCover) throw new Error('文档开头没有可移除的封面部件。');
     context.body.children.splice(context.body.children.indexOf(existingCover),1);
-    pruneCoverImages(entries,main,context,namespace,oldImageIDs);
+    pruneCoverImages(main,context,namespace,oldImageIDs);
     return;
   }
   const glossaryRel = [...parseRelationships(pkg, main).values()].find(item => item.type.endsWith('/glossaryDocument') && item.targetMode !== 'External');
   if (!glossaryRel) throw new Error('This DOCX has no native cover page gallery');
   const location = glossaryRel.target;
-  const glossary = context.partChanges?.inspect(location) ?? parseOoxmlXml(readArchiveText(entries, location), location);
+  const glossary = context.partChanges.inspect(location);
   const root = children(glossary).find(node => isWord(node, 'glossaryDocument'));
   const entriesInGallery = children(wordChild(root, 'docParts')).filter(node => isWord(node, 'docPart'));
   const selected = entriesInGallery[command.ordinal];
@@ -81,7 +80,7 @@ export function writeWordCoverPage(entries, pkg, context, command) {
             throw new Error('The DOCX cover points to a missing or external gallery asset');
           }
           const target = posix.relative(posix.dirname(main), relation.target);
-          translated.set(attr.value, ensurePartRelationship(entries, main, relation.type, target, 'Internal', context.partChanges));
+          translated.set(attr.value, ensurePartRelationship(context.partChanges, main, relation.type, target, 'Internal'));
         }
         attr.value = translated.get(attr.value);
       }
@@ -118,17 +117,17 @@ export function writeWordCoverPage(entries, pkg, context, command) {
   if (existingCover) context.body.children.splice(context.body.children.indexOf(existingCover), 1, newCover);
   else context.body.children.unshift(newCover);
   ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
-  pruneCoverImages(entries,main,context,namespace,oldImageIDs);
+  pruneCoverImages(main,context,namespace,oldImageIDs);
 }
 
-function pruneCoverImages(entries,main,context,namespace,oldImageIDs) {
+function pruneCoverImages(main,context,namespace,oldImageIDs) {
   if (oldImageIDs.size) {
     visitOoxmlElements(context.root, node => {
       for (const attr of node.attributes) if (attr.name.namespaceUri === namespace) oldImageIDs.delete(attr.value);
     });
     for (const id of oldImageIDs) {
-      const relation = partRelationshipById(entries, main, id, true, context.partChanges);
-      if (relation?.type.endsWith('/image')) removeRelationshipAndUnusedPart(entries, main, id, context.partChanges);
+      const relation = partRelationshipById(context.partChanges, main, id, true);
+      if (relation?.type.endsWith('/image')) removeRelationshipAndUnusedPart(context.partChanges, main, id);
     }
   }
 }

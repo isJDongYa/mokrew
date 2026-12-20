@@ -60,6 +60,16 @@ test('a delayed shell prompt cannot mark a manually edited command line idle', a
 for (const path of shells) {
   test('interactive ' + path + ' dispatches checked plans without typing the launcher', { timeout: 25_000 }, async t => {
     const cwd = fixture(t);
+    if (basename(path) === 'zsh') {
+      // After precmd, a prompt may still be doing work while the tty interprets
+      // Ctrl-R as reprint. Issue the search as soon as the shell signals ready.
+      fs.writeFileSync(join(cwd, '.zshrc'), [
+        'setopt promptsubst',
+        "PROMPT='$(/bin/sleep 0.08)%~ %# '",
+        'zle-line-init() { print -r -- "$CONTEXT" >> .prompt-log }',
+        'zle -N zle-line-init',
+      ].join('\n') + '\n');
+    }
     const env = { ...environment, HOME: cwd, ZDOTDIR: cwd, TERM: 'xterm-256color', BASH_SILENCE_DEPRECATION_WARNING: '1' };
     const shell = await openShellTerminal({ path, args: [], env }, 'posix', cwd, 112, 32);
     const session = new TerminalSession(shell, { shell: { path } }, {}, undefined, cwd, { presentation: 'dock' }, () => {}, dir => dir);
@@ -85,6 +95,9 @@ for (const path of shells) {
       return result.text.trim();
     };
     await session.waitUntilReady(signal);
+    if (basename(path) === 'zsh') {
+      assert.equal(fs.readFileSync(join(cwd, '.prompt-log'), 'utf8'), 'start\n', 'existing editor hooks ran before ready');
+    }
     session.write('echo human-first\r');
     await session.waitUntilReady(signal);
     const original = "echo 'agent-one 中文'";
@@ -117,6 +130,11 @@ for (const path of shells) {
       'a multiline job is recalled as a single entry');
     const history = await screen();
     assert.doesNotMatch(history, /ELECTRON_RUN_AS_NODE|terminal-command\.js|mokrew-shell-/u);
+    if (basename(path) === 'zsh') {
+      session.write('unsetopt zle\r');
+      await session.waitUntilReady(signal);
+      assert.equal(await run('echo plain-input'), 'plain-input');
+    }
     if (basename(path) === 'bash') {
       const exited = new Promise(resolve => session.exitWaiters.add(resolve));
       session.write('exit\r');

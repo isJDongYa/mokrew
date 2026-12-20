@@ -1,9 +1,10 @@
-import { pictureExportNames } from '@mokrew/document/drawing/pptx-picture-export';
+import { pictureExportNames } from '@mokrew/pptx-shared/pptx-picture-export';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { officeLabel, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { canProcessPictures, type PictureExportSettings } from './pptx-picture-batch.js';
 import { pictureScope } from './pptx-picture-scope.js';
-import { slidePictureResources } from '@mokrew/document/ui/slide-picture-resources';
+import { slidePictureResources } from './slide-picture-sources.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export type PictureExportMode = 'export' | 'rename' | 'convert';

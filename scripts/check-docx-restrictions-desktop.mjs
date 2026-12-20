@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -13,7 +14,7 @@ const action=s=>ribbon+' button[aria-label="'+s+'"]';
 const panel='.form-popover form',submit=panel+' button[type=submit]',paper='.document-body .office-page';
 const line=p=>paper+' p[data-paragraph="'+p.id+'"]';
 const main='word/document.xml',settings='word/settings.xml';
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId;
 const guard=w=>w.settings?.documentProtection?.enforcement?w.settings.documentProtection.edit:null;
 const fingerprint=w=>({
   restriction:guard(w),tracking:!!w.trackChanges,exceptions:w.editableRanges,

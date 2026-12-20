@@ -54,7 +54,7 @@ export function writeWordCaptionReference(context, command) {
     insertWordField(context, { ...command, representation: 'simple', instruction: 'REF ' + name + (command.hyperlink ? ' \\h' : ''), result: command.result });
 }
 
-function bookmarkCaption(context, paragraph, bounds) {
+function bookmarkCaption(context, paragraph, bounds?: {start: number; end: number}) {
     const existing = findOoxmlElements(context.root, context.wordNamespace, 'bookmarkStart');
     const allNames = new Set(existing.map(node => getOoxmlAttribute(node, context.wordNamespace, 'name')?.toLowerCase()));
     const ids = new Set([...existing, ...findOoxmlElements(context.root, context.wordNamespace, 'bookmarkEnd')]

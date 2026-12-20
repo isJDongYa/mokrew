@@ -150,6 +150,10 @@ export async function editShapes(c,code,i,expected,driver){
     assert.equal((current===a?prior.a:prior.b).line.width,3);
     await valueOf(ribbon+' input[aria-label="形状轮廓"]','#7d8536');
   };
+  const palette=async colours=>{
+    await tab('设计');await tool('更换母版配色');
+    await submit(Object.fromEntries(Object.entries(colours).map(([role,colour])=>['强调色 '+role.slice(6),colour.toLowerCase()])));
+  };
   switch(code){
     case 'P064':case 'P143':return adjust(['width','x','y'][i]);
     case 'P130':return adjust(['x','rotation','y'][i]);
@@ -160,10 +164,16 @@ export async function editShapes(c,code,i,expected,driver){
     case 'P134':return !i?connector():i===1?adjust('x'):line();
     case 'P127':return !i?chevron():adjust(i===1?'width':'x');
     case 'P090':return i===1?fill():arrow();
-    case 'P140':
-      if(i===1)return fill();
-      await tab('设计');await tool('更换母版配色');
-      return submit({[i?'强调色 2':'强调色 3']:i?'#a45975':'#18ad91'});
+    case 'P140':return i===1?fill():palette(i?{accent2:'#A45975'}:{accent3:'#18AD91'});
+    case 'P140Palette':return palette(expected.palette);
+    case 'P140Fill':case 'P140Line':{
+      if(i===1)return palette(expected.palette);
+      const outline=code==='P140Line';
+      await select(a);await shapeTab();
+      if(i===0)return valueOf(ribbon+' input[aria-label="'+(outline?'形状轮廓':'形状填充')+'"]','#b02c18');
+      await tool('重置样式');
+      return choose(outline?'恢复继承轮廓':'恢复继承填充');
+    }
     case 'P141':
       await select(current);await shapeTab();
       if(i===1){await tool('渐变填充');return submit({'渐变角度':'63'})}

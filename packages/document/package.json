@@ -8,7 +8,12 @@
   },
   "mokrew": { "linkedExports": true, "browserDirectory": "dist/ui", "browserBundles": ["office-print"] },
   "exports": {
+    "./drawing/shapePresets": { "types": "./src/drawing/shapePresets.ts", "default": "./dist/drawing/shapePresets.js" },
     "./ui/document-inline": { "types": "./src/ui/document-inline.ts", "default": "./dist/ui/document-inline.js" },
+    "./ui/document-search": { "types": "./src/ui/document-search.ts", "default": "./dist/ui/document-search.js" },
+    "./ui/document-output": { "types": "./src/ui/document-output.ts", "default": "./dist/ui/document-output.js" },
+    "./ui/office-properties": { "types": "./src/ui/office-properties.ts", "default": "./dist/ui/office-properties.js" },
+    "./ui/office-images": { "types": "./src/ui/office-images.ts", "default": "./dist/ui/office-images.js" },
     "./ui/document-pages": { "types": "./src/ui/document-pages.ts", "default": "./dist/ui/document-pages.js" },
     "./ui/office-attachment-thumbnail": { "types": "./src/ui/office-attachment-thumbnail.ts", "default": "./dist/ui/office-attachment-thumbnail.js" },
     "./ui/office-chart-hit": { "types": "./src/ui/office-chart-hit.ts", "default": "./dist/ui/office-chart-hit.js" },
@@ -22,13 +27,14 @@
     "./ui/page-range": { "types": "./src/ui/page-range.ts", "default": "./dist/ui/page-range.js" },
     "./ui/document-protection": { "types": "./src/ui/document-protection.ts", "default": "./dist/ui/document-protection.js" },
     "./ui/sheet-chart-scale": { "types": "./src/ui/sheet-chart-scale.ts", "default": "./dist/ui/sheet-chart-scale.js" },
-    "./ui/slide-chart-scene": { "types": "./src/ui/slide-chart-scene.ts", "default": "./dist/ui/slide-chart-scene.js" },
-    "./ui/slide-picture-resources": { "types": "./src/ui/slide-picture-resources.ts", "default": "./dist/ui/slide-picture-resources.js" },
+    "./ui/office-object-image": { "types": "./src/ui/office-object-image.ts", "default": "./dist/ui/office-object-image.js" },
     "./ui/word-art": { "types": "./src/ui/word-art.ts", "default": "./dist/ui/word-art.js" },
     "./ui/office-clipboard": { "types": "./src/ui/office-clipboard.ts", "default": "./dist/ui/office-clipboard.js" },
+    "./ui/office-selection-review": { "types": "./src/ui/office-selection-review.ts", "default": "./dist/ui/office-selection-review.js" },
     "./ui/word-field-profile": { "types": "./src/ui/word-field-profile.ts", "default": "./dist/ui/word-field-profile.js" },
     "./ui/office-file-versions": { "types": "./src/ui/office-file-versions.ts", "default": "./dist/ui/office-file-versions.js" },
     "./ui/word-ink": { "types": "./src/ui/word-ink.ts", "default": "./dist/ui/word-ink.js" },
+    "./ui/office-math": { "types": "./src/ui/office-math.ts", "default": "./dist/ui/office-math.js" },
     "./ui/word-schema-dialog": { "types": "./src/ui/word-schema-dialog.ts", "default": "./dist/ui/word-schema-dialog.js" },
     "./ui/word-schema-notes": { "types": "./src/ui/word-schema-notes.ts", "default": "./dist/ui/word-schema-notes.js" },
     "./ui/office-typography": { "types": "./src/ui/office-typography.ts", "default": "./dist/ui/office-typography.js" },
@@ -64,14 +70,6 @@
       "types": "./src/sheet-layout.ts",
       "default": "./dist/sheet-layout.js"
     },
-    "./drawing/pptx-diagram-layouts": {
-      "types": "./src/drawing/pptx-diagram-layouts.ts",
-      "default": "./dist/drawing/pptx-diagram-layouts.js"
-    },
-    "./drawing/pptx-chart-types": {
-      "types": "./src/drawing/pptx-chart-types.ts",
-      "default": "./dist/drawing/pptx-chart-types.js"
-    },
     "./drawing/chart-creation": {
       "types": "./src/drawing/chartCreation.ts",
       "default": "./dist/drawing/chartCreation.js"
@@ -88,41 +86,9 @@
       "types": "./src/drawing/hierarchyDiagram.ts",
       "default": "./dist/drawing/hierarchyDiagram.js"
     },
-    "./drawing/worksheet-shapes": {
-      "types": "./src/drawing/worksheet-shapes.ts",
-      "default": "./dist/drawing/worksheet-shapes.js"
-    },
     "./drawing/shape-geometry-core": {
       "types": "./src/drawing/shape-geometry-core.ts",
       "default": "./dist/drawing/shape-geometry-core.js"
-    },
-    "./drawing/pptx-picture-export": {
-      "types": "./src/drawing/pptx-picture-export.ts",
-      "default": "./dist/drawing/pptx-picture-export.js"
-    },
-    "./drawing/pptx-picture-effects": {
-      "types": "./src/drawing/pptx-picture-effects.ts",
-      "default": "./dist/drawing/pptx-picture-effects.js"
-    },
-    "./drawing/pptx-drawing-presets": {
-      "types": "./src/drawing/pptx-drawing-presets.ts",
-      "default": "./dist/drawing/pptx-drawing-presets.js"
-    },
-    "./drawing/drawing-line": {
-      "types": "./src/drawing/drawing-line.ts",
-      "default": "./dist/drawing/drawing-line.js"
-    },
-    "./drawing/drawing-frame": {
-      "types": "./src/drawing/drawing-frame.ts",
-      "default": "./dist/drawing/drawing-frame.js"
-    },
-    "./drawing/pptx-text-fit": {
-      "types": "./src/drawing/pptx-text-fit.ts",
-      "default": "./dist/drawing/pptx-text-fit.js"
-    },
-    "./drawing/pptx-reading-order": {
-      "types": "./src/drawing/pptx-reading-order.ts",
-      "default": "./dist/drawing/pptx-reading-order.js"
     },
     "./drawing/office-chart": {
       "types": "./src/drawing/office-chart.ts",
@@ -132,77 +98,13 @@
       "types": "./src/drawing/slide-chart-scene.ts",
       "default": "./dist/drawing/slide-chart-scene.js"
     },
-    "./drawing/pptx-table-style": {
-      "types": "./src/drawing/pptx-table-style.ts",
-      "default": "./dist/drawing/pptx-table-style.js"
-    },
-    "./drawing/pptx-timeline": {
-      "types": "./src/drawing/pptx-timeline.ts",
-      "default": "./dist/drawing/pptx-timeline.js"
-    },
-    "./drawing/pptx-show": {
-      "types": "./src/drawing/pptx-show.ts",
-      "default": "./dist/drawing/pptx-show.js"
-    },
-    "./drawing/pptx-transition": {
-      "types": "./src/drawing/pptx-transition.ts",
-      "default": "./dist/drawing/pptx-transition.js"
-    },
-    "./drawing/pptx-placeholders": {
-      "types": "./src/drawing/pptx-placeholders.ts",
-      "default": "./dist/drawing/pptx-placeholders.js"
-    },
     "./drawing/shape-geometry": {
       "types": "./src/drawing/shapeGeometry.ts",
       "default": "./dist/drawing/shapeGeometry.js"
     },
-    "./docx/open-type": {
-      "types": "./src/docx/open-type.ts",
-      "default": "./dist/docx/open-type.js"
-    },
-    "./docx/reflow": {
-      "types": "./src/docx/reflow.ts",
-      "default": "./dist/docx/reflow.js"
-    },
-    "./docx/static-svg": {
-      "types": "./src/docx/static-svg.ts",
-      "default": "./dist/docx/static-svg.js"
-    },
-    "./docx/equation-latex": {
-      "types": "./src/docx/equation-latex.ts",
-      "default": "./dist/docx/equation-latex.js"
-    },
-    "./docx/positions": {
-      "types": "./src/docx/positions.ts",
-      "default": "./dist/docx/positions.js"
-    },
-    "./docx/word-statistics": {
-      "types": "./src/docx/word-statistics.ts",
-      "default": "./dist/docx/word-statistics.js"
-    },
-    "./docx/pagination": {
-      "types": "./src/docx/pagination.ts",
-      "default": "./dist/docx/pagination.js"
-    },
-    "./docx/reference-number": {
-      "types": "./src/docx/reference-number.ts",
-      "default": "./dist/docx/reference-number.js"
-    },
-    "./docx/table-formula": {
-      "types": "./src/docx/table-formula.ts",
-      "default": "./dist/docx/table-formula.js"
-    },
-    "./docx/clipboard-paste": {
-      "types": "./src/docx/clipboard-paste.ts",
-      "default": "./dist/docx/clipboard-paste.js"
-    },
     "./clipboard": {
       "types": "./src/clipboard.ts",
       "default": "./dist/clipboard.js"
-    },
-    "./docx/revision-selection": {
-      "types": "./src/docx/revision-selection.ts",
-      "default": "./dist/docx/revision-selection.js"
     },
     "./xlsx/cell-reference": {
       "types": "./src/xlsx/cell-reference.ts",
@@ -211,22 +113,6 @@
     "./xlsx/formula-language": {
       "types": "./src/xlsx/formula-language.ts",
       "default": "./dist/xlsx/formula-language.js"
-    },
-    "./xlsx/validation-list": {
-      "types": "./src/xlsx/validation-list.ts",
-      "default": "./dist/xlsx/validation-list.js"
-    },
-    "./xlsx/date-serial": {
-      "types": "./src/xlsx/date-serial.ts",
-      "default": "./dist/xlsx/date-serial.js"
-    },
-    "./xlsx/formula-entry": {
-      "types": "./src/xlsx/formula-entry.ts",
-      "default": "./dist/xlsx/formula-entry.js"
-    },
-    "./xlsx/text-layout": {
-      "types": "./src/xlsx/text-layout.ts",
-      "default": "./dist/xlsx/text-layout.js"
     },
     "./opc/ooxml/contentTypes": {
       "types": "./src/opc/ooxml/contentTypes.ts",

@@ -29,7 +29,6 @@ async function createSample(tree,path){
       const slideId=doc.ast().presentation.slides[position].id;
       doc.apply({kind:'presentation.addChart',slideId,shapeId:String(9001+position),bounds,...chartFilterCase(kind)});
     }
-    assert.equal(doc.state().legacyFallbackCount,0);
     writeFileSync(path,doc.serialize());
   }finally{doc.close()}
 }
@@ -69,6 +68,7 @@ export async function checkPptxChartFiltersDesktop(context){
     await tab('图表工具');
     await hit('open chart filters','.document-ribbon button[aria-label="图表筛选"]:not(:disabled)');
     await wait(panel,'open native filters');
+    await evaluate('Promise.allSettled(document.getAnimations().filter(a=>a.animationName==="popup-in").map(a=>a.finished)).then(()=>true)');
     await nextFrame();
     for(let i=0;i<4;i++)assert.equal(await evaluate(ui(choice(i))+'.checked'),!hidden.includes(i));
   };
@@ -102,6 +102,8 @@ export async function checkPptxChartFiltersDesktop(context){
     await show(n,[]);
     const preview=panel+' .office-slide-chart-filter-preview canvas';
     const all=await raster(preview);
+    const buttonPosition=()=>evaluate('(() => {const button='+ui(submit)+';const box=button.getBoundingClientRect();return [box.x,box.y,box.width,box.height]})()');
+    const initialButton=await buttonPosition();
     for(const series of [0,3])await mouseClick(choice(series));
     await nextFrame();
     const draft=await raster(preview);
@@ -112,10 +114,16 @@ export async function checkPptxChartFiltersDesktop(context){
     assert.equal(await evaluate(ui(submit)+'.disabled'),true);
     const warning=await evaluate(ui(panel+' output')+'.textContent');
     assert.match(warning,kind==='surface'?/至少显示两个/u:/至少显示一个/u);
+    await nextFrame();
+    assert.deepEqual(await buttonPosition(),initialButton);
+    assert.equal(await evaluate('getComputedStyle('+ui(preview)+').visibility'),'hidden');
     if(kind==='surface')await shot('chart-filter-two-surface-rows-required');
     for(const series of invalid)await mouseClick(choice(series));
     assert.equal((await status()).cursor,cursor);
     assert.equal(await evaluate(ui(submit)+'.disabled'),false);
+    await nextFrame();
+    assert.deepEqual(await buttonPosition(),initialButton);
+    assert.equal(await evaluate('getComputedStyle('+ui(preview)+').visibility'),'visible');
     if(kind==='bubble')await shot('chart-filter-bubble-draft');
     await mouseClick(submit);
     const hidden=await verify(n,[0,3]);

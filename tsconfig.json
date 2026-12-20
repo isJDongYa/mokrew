@@ -5,6 +5,7 @@
     "noUnusedLocals": true
   },
   "include": [
-    "packages/*/src/**/*.ts"
+    "packages/*/src/**/*.ts",
+    "packages/*/libraries/*/src/**/*.ts"
   ]
 }

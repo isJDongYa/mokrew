@@ -1,15 +1,16 @@
+import type { WordSelection } from './word-workbench.js';
 import { wordTableSubmenu } from './word-table-menu.js';
 import { wordTableStylePaint } from './word-table-style-paint.js';
 import type { WordTablePen } from './word-table-border-panel.js';
 import { wordTableStyleGallery } from './word-table-style-gallery.js';
 import { wordTableDirectionOption } from './word-table-appearance.js';
 import { isWordTextEditable } from './word-format-controls.js';
-import { wordTableFormula, wordTableFormulaDetails } from '@mokrew/document/docx/table-formula';
+import { wordTableFormula, wordTableFormulaDetails } from '@mokrew/docx-shared/table-formula';
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordTableMergeTarget } from './word-table-tools.js';
-import { type Caption, type Fields, object, records, numeric, stringValue } from '@mokrew/workbench/ui/values';
+import { type Caption } from '@mokrew/workbench/ui/values';
+import { type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeTab } from '@mokrew/document/ui/office-ribbon';
-import type { WordSelection } from '@mokrew/document/ui/office-workbench';
 import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
 
 const title:Caption = ['表格属性','Table properties'];

@@ -1,7 +1,7 @@
-import { pointInParent } from '@mokrew/document/drawing/drawing-frame';
-import type { DrawingBounds, DrawingTransform } from '@mokrew/document/drawing/drawing-frame';
+import { pointInParent } from '@mokrew/pptx-shared/drawing-frame';
+import type { DrawingBounds, DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 
-export * from '@mokrew/document/drawing/drawing-frame';
+export * from '@mokrew/pptx-shared/drawing-frame';
 
 export type DrawingCrop = Readonly<Record<'left' | 'right' | 'top' | 'bottom', number>>;
 

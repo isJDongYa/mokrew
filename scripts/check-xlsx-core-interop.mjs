@@ -1,9 +1,10 @@
+import { installed } from './document-check.mjs';
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync,zipSync} from 'fflate';
 import assert from 'node:assert/strict';
 import {samples,withFormulas} from './xlsx-formula-priority-cases.mjs';
-import {createXlsxDocumentSession} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createXlsxDocumentSession } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 
 const open=(path,input)=>createXlsxDocumentSession(path,input,{formulaEnvironment:{locale:'zh-CN'}});
 const [fixtures,prior,output,mode='check']=process.argv.slice(2);

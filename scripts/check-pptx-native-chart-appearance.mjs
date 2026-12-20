@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { strFromU8, unzipSync, zipSync } from 'fflate';
 
 const test1 = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-native-chart-appearance');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(runtime, 'session.js')));
 const { parsePptxDocument } = await import(pathToFileURL(join(runtime, 'parser/document.js')));
@@ -43,7 +43,7 @@ function changedParts(before, after) {
 
 function prep(kind, page, fields) {
   const { ast, entries } = parsePptxDocument(bytes);
-  const baseline = { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 };
+  const baseline = { ast, sourceEntries: entries, revision: 0 };
   const command = on(ast.presentation, page, kind, fields);
   return { baseline, command, source: chart(ast.presentation, page) };
 }

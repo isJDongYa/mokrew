@@ -1,3 +1,4 @@
+import { installed, packageFile } from './document-check.mjs';
 import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -7,9 +8,9 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {build} from 'esbuild';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 
-const worksheet=resolve('dist/tree/node_modules/@mokrew/growth.document.xlsx'),sheet='workbook:sheet:1',name='controls.xlsx';
+const worksheet=packageFile('growth.document.xlsx'),sheet='workbook:sheet:1',name='controls.xlsx';
 const code=(await build({entryPoints:[join(worksheet,'dist/ui/sheet-formula-tools.js')],globalName:'local',bundle:true,write:false})).outputFiles[0].text;
 const css=await sheetDialogStyles();
 const chrome=process.env.MOKREW_CHROME??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');

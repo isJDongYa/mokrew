@@ -1,7 +1,7 @@
 import type {WordPageState} from './word-continuation.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { predefinedWordPageBorder } from '../../word-page-art-borders.js';
 
 type Paper = {

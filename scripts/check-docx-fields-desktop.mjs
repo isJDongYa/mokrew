@@ -177,13 +177,15 @@ async function checkDocxBookmarkLinks({ openOffice, reopenSavedOffice, saveDocum
       await until(() => evaluate('!' + ui(dialog)), 'hyperlink dialog closes');
       return;
     }
-    const form = ui('.form-popover form');
-    await until(() => evaluate('Boolean(' + form + ')'), label + ' form');
-    await evaluate(`(() => {
-      const form = ${form};
-      form.querySelector(${JSON.stringify('[aria-label=' + JSON.stringify(field) + ']')}).value = ${JSON.stringify(value)};
-      form.requestSubmit();
-    })()`);
+    const form = '.form-popover form';
+    const name = form + ' input[aria-label=' + JSON.stringify(field) + ']';
+    const submit = form + ' button[type=submit]';
+    await until(() => evaluate('Boolean(' + ui(name) + ')'), label + ' form');
+    assert.equal(await evaluate(ui(submit) + '.disabled'), true, 'a blank bookmark must not be accepted');
+    await hit('focus the bookmark name', name);
+    await call('Input.insertText', { text: value });
+    await until(() => evaluate('!' + ui(submit) + '.disabled'), 'a valid bookmark enables Add');
+    await hit('add the bookmark to the selected paragraph', submit);
     await waitForForm();
   }
   await select('Review the record', 0);

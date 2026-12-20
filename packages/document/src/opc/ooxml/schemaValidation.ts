@@ -155,7 +155,16 @@ function validatorFor(profile: SchemaProfile, path: string): XsdValidator {
   } finally { xml.dispose() }
 }
 
-export function validateOoxmlSchema(entries: ReadonlyMap<string, Uint8Array>, parts: readonly Part[], family: OoxmlSchemaFamily,
+type XmlParts = ReadonlyMap<string, Uint8Array> | ((path: string) => ReturnType<typeof parseOoxmlXml>);
+
+function schemaSource(parts: XmlParts, path: string) {
+  if (typeof parts === 'function') return parts(path);
+  const bytes = parts.get(path);
+  if (!bytes) throw new Error(`OOXML part is missing: ${path}`);
+  return parseOoxmlXml(decodeOoxmlXmlSource(bytes), path);
+}
+
+export function validateOoxmlSchema(entries: XmlParts, parts: readonly Part[], family: OoxmlSchemaFamily,
   signal?: AbortSignal, options?: {
     iso2026?: Uint8Array;
     onSchema?: (part: string, schema: string) => void;
@@ -179,9 +188,7 @@ export function validateOoxmlSchema(entries: ReadonlyMap<string, Uint8Array>, pa
     let prepared: string;
     let schema: string | undefined;
     try {
-      const bytes = entries.get(path);
-      if (!bytes) throw new Error(`OOXML part is missing: ${path}`);
-      source = parseOoxmlXml(decodeOoxmlXmlSource(bytes), path);
+      source = schemaSource(entries, path);
       const root = source.children.find((node: { kind: string }) => node.kind === 'element') as { name?: { namespaceUri?: string; localName?: string } } | undefined;
       schema = root?.name?.namespaceUri ? profile.paths.get(root.name.namespaceUri) : undefined;
       if (!schema) {

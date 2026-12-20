@@ -1,6 +1,8 @@
 import { button, cursor, element, input } from '@mokrew/workbench/ui/elements';
-import { object, officeLabel, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 const pendingDiagramText = new WeakMap<Fields,Map<string,string>>();

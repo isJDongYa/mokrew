@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { replaceBookmarkTarget } from '@mokrew/docx-shared/bookmark-fields';
 import {
   OOXML_NAMESPACE, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, visitOoxmlElements,
 } from '@mokrew/document/opc/ooxml/index';
@@ -118,7 +119,7 @@ function parsedBody(record, editable) {
 function refreshMergeBody(record, filePath, document) {
   const main = record.ast.mainPart;
   const xmlParts = record.ast.xmlParts.map(part => part.path === main.path ? changedDocxXmlPart(main.path, document) : part);
-  return parseDocxDocumentAst(record.entries, filePath, xmlParts, record.ast.sourceMissingTargets, record.ast.embeddedWorkbooks, record.ast.sourceReferenceProblems);
+  return parseDocxDocumentAst(record.entries, filePath, { xmlParts, source: record.ast });
 }
 
 function joinWordMergeRecipients(records, filePath, clock) {
@@ -198,12 +199,7 @@ function reindexMergeRecipient(context, copy, number, path) {
       setOoxmlAttribute(node, wordName(context, 'name'), name);
     }
   });
-  const reanchor = (instruction) => instruction.replace(/^(\s*(?:REF|PAGEREF|NOTEREF|GOTOBUTTON)\s+)("[^"]+"|[^\\\s]+)/iu,
-    (match, prefix, name) => {
-      const key = name.startsWith('"') ? name.slice(1, -1) : name;
-      const target = names.get(key);
-      return target ? prefix + target : match;
-    });
+  const reanchor = instruction => replaceBookmarkTarget(instruction, key => names.get(key));
   visitOoxmlElements(copy, node => {
     if (isWord(node, 'bookmarkEnd')) {
       const id = ids.get(getOoxmlAttribute(node, namespace, 'id'));

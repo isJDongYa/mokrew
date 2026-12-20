@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-picture-lifecycle');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
 
@@ -41,7 +41,6 @@ for (const format of ['png', 'svg']) {
       assert.ok(session.apply({ kind:'document.batch', commands:[
         { kind:'presentation.deleteSlide', slideId:sourceSlide.id }, { kind:'presentation.deleteSlide', slideId:copy.id },
       ] }).changed);
-      assert.equal(session.state().legacyFallbackCount, 0);
       const written = session.serialize();
       const parts = unzipSync(written);
       for (const part of resourcePaths) {

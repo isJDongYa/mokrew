@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-metadata');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const fixture = join(fixtures, 'pptx-41-sync-and-programmable-tags.pptx');
@@ -59,7 +59,6 @@ test('PPTX-E353 preserves the sync, publish and tags graph when editing text and
   try {
     const change = session.apply({ kind: 'presentation.replaceText', search: 'Maintenance window', replacement: 'Reviewed maintenance' });
     assert.equal(change.changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     assert.equal(session.ast().presentation.slides[0].elements[0].text, 'Reviewed maintenance');
     saved = session.serialize();
   } finally { session.close(); }

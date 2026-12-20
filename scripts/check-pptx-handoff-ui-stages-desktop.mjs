@@ -19,11 +19,13 @@ import {editSmart} from './pptx-handoff-smart-ui.mjs';
 import {textCases,observeText} from './pptx-handoff-text.mjs';
 import {gridCases,observeGrid} from './pptx-handoff-grid.mjs';
 import {referenceCases,observeReferences} from './pptx-handoff-references.mjs';
-import {shapeCases,observeShapes} from './pptx-handoff-shapes.mjs';
+import {shapeCases,themeCases,observeShapes} from './pptx-handoff-shapes.mjs';
 import {basicCases,observeBasic} from './pptx-handoff-basic.mjs';
 import {editBasic,verifyBasic} from './pptx-handoff-basic-ui.mjs';
 import {editGrid,inspectGridEdge} from './pptx-handoff-grid-ui.mjs';
 import {editText} from './pptx-handoff-text-ui.mjs';
+
+import { nativeHandoffFixtures } from './pptx-handoff-fixtures.mjs';
 
 const code=process.env.MOKREW_HANDOFF_UI_CASE;
 const isThread=code==='P099'||code==='P144';
@@ -36,22 +38,12 @@ const fixtures={
   ...smartCases,
   ...textCases,
   ...shapeCases,
+  ...themeCases,
   ...referenceCases,
   ...Object.fromEntries(Object.entries(gridCases).filter(([k])=>k!=='P079')),
   ...designCases,
   ...importCases,
-  P054:'pptx-09-native-show-settings.pptx',P061:'pptx-15-section-organization.pptx',
-  P063:'pptx-17-master-layout-design.pptx',P094:'pptx-47-transition-directions-and-morph.pptx',
-  P047:'pptx-02-shapes-groups-and-layering.pptx',
-  P101:'pptx-55-audio-video-captions.pptx',P123:'pptx-78-narration-and-saved-timings.pptx',
-  P106:'pptx-60-smartart-process-and-hierarchy.pptx',P115:'pptx-70-large-composite-geometry.pptx',
-  P070:'pptx-23-picture-editing-and-shared-assets.pptx',P099:'pptx-52-native-review-anchors.pptx',
-  P144:'regressions/modern-comments/pptx-52-optional-body-multi-monikers.pptx',
-  P124:'pptx-79-chart-compatibility-and-secondary-axis.pptx',
-  P078:'pptx-31-native-chart-workbooks-and-series-ranges.pptx',
-  P084:'pptx-37-strict-channel-survey.pptx',P096:'pptx-49-native-office-math-and-subexpressions.pptx',
-  P065:'pptx-19-object-clipboard-and-trigger.pptx',P111:'pptx-66-smartart-split-picture-relationships.pptx',
-  P104:'pptx-58-native-animation-cues-and-paragraphs.pptx',
+  ...nativeHandoffFixtures,
 };
 export const handoffUiFixtures=fixtures[code]?[fixtures[code]]:[];
 const ribbon='.document-ribbon:not([hidden])';
@@ -64,7 +56,7 @@ const state=({id,revision,astRevision,cursor,cleanCursor,dirty,version,path})=>(
 function describe(deck,cells){
   if(referenceCases[code])return observeReferences(code,deck);
   if(basicCases[code])return observeBasic(code,deck);
-  if(shapeCases[code])return observeShapes(code,deck);
+  if(shapeCases[code]||themeCases[code])return observeShapes(code,deck);
   if(gridCases[code])return observeGrid(code,deck);
   if(textCases[code])return observeText(code,deck);
   if(smartCases[code])return observeSmart(code,deck);
@@ -349,7 +341,7 @@ export async function checkHandoffUiStages(c){
         {deck,canvas,field,ribbon,checkpoint,go,click,tool,tab,visible,frame,key,form,size,choose,resource});
     }
     if(basicCases[code])return editBasic(c,code,i,reference.stages[i].observed,{canvas,field,go,tab,tool,click,visible,key});
-    if(shapeCases[code]){
+    if(shapeCases[code]||themeCases[code]){
       const edit=['P051','P071','P072','P073','P081','P082','P113','P114','P118','P125'].includes(code)
         ? (await import('./pptx-handoff-content-ui.mjs')).editContent
         : (await import('./pptx-handoff-shapes-ui.mjs')).editShapes;
@@ -911,7 +903,7 @@ export async function checkHandoffUiStages(c){
       const cold=createPptxDocumentSession(saved.path,bytes);
       try{
         assert.deepEqual(await observed(cold.ast().presentation,path=>cold.readPreviewResource(path).bytes,cold),target.observed);
-        assert.equal(cold.state().legacyFallbackCount,0);assert.equal(cold.undo(),false);
+        assert.equal(cold.undo(),false);
       }finally{cold.close()}
       await reopenSavedOffice(name,code==='P115'?canvas+'[data-document-page="1"]':canvas);
       const reopened=await status();record.reopened=state(reopened);

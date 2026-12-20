@@ -1,3 +1,4 @@
+import { samePdfEditorNode, type PdfSelectedWidget, type PdfSelection } from './pdf-selection.js';
 import { preparePrintRegions } from './pdf-print-regions.js';
 import { renderPdfPageToCanvas } from '@mokrew/document/canvas/pdfCanvasDevice';
 import { pdfTextMarkupLine } from '@mokrew/document/canvas/pdfMarkupGeometry';
@@ -11,7 +12,6 @@ import { navigationItem } from '@mokrew/document/ui/office-workbench';
 import { mountPdfBookmarkPane } from './pdf-bookmark-pane.js';
 import { pdfCommentPopups } from './pdf-comment-popups.js';
 import { pdfReviewStates } from './pdf-review-panel.js';
-import type { PdfSelectedWidget, PdfSelection } from '@mokrew/document/ui/office-workbench';
 import { pdfAnnotationTransformHandle, pdfImageContains, pdfImagePlacementMatrix, pdfImageTransformHandle, pdfWidgetBox } from './pdf-selection-transform.js';
 import { mountPdfImageTools, pdfImageDimensions } from './pdf-image-tools.js';
 import { mountPdfImageCrop } from './pdf-image-crop.js';
@@ -28,7 +28,8 @@ import { pdfInsertionGap, pdfTextMarkupQuad, type PdfTextMarkup } from './pdf-te
 import type { PdfPagePlacement, PdfPointPlacementPreview } from './pdf-page-placement.js';
 import { pdfAlignmentGuides, pdfGeometryPreferences, type PdfGuidePositions } from './pdf-alignment-guides.js';
 import type { PdfTextBlockTransformChange } from './pdf-text-block-transform.js';
-import { officeLabel, stringValue } from '@mokrew/workbench/ui/values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { startPdfPresentation } from './pdf-presentation.js';
 import { bindPdfTouch } from './pdf-touch.js';
@@ -1200,10 +1201,10 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         if (item?.text !== saved.text || item?.x !== saved.x || item?.y !== saved.y
           || !(node instanceof Text) || offset < 0 || offset > node.length) continue;
         const address = object(item?.editTarget);
-        const key = typeof target.nodeId === 'string' && typeof address.nodeId === 'string'
-          ? ['nodeId','documentId','textOperandIndex']
-          : ['streamObjectNumber','streamGenerationNumber','operatorIndex','textOperandIndex'];
-        if (key.every(field => address[field] === target[field])) return {node,offset};
+        if (typeof target.nodeId === 'string' || typeof address.nodeId === 'string') {
+          if (samePdfEditorNode(target, address)) return {node,offset};
+        } else if (['streamObjectNumber','streamGenerationNumber','operatorIndex','textOperandIndex']
+          .every(field => address[field] === target[field])) return {node,offset};
       }
     };
     const anchor = find(selection.nativeTextRange.anchor), focus = find(selection.nativeTextRange.focus);
@@ -2736,10 +2737,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       const sourcePage=list(slot.snapshot?.pages)[0];
       const layoutForRun=(page:Fields,text:string,multiline=false)=>{
         const items=list(page.textItems);
-        const match=items.find(item=>{
-          const address=object(item.editTarget);
-          return address.nodeId===run.editTarget.nodeId && address.textOperandIndex===run.editTarget.textOperandIndex;
-        }) ?? (multiline ? items.find(item=>item.textBlockId===target?.block.id) : undefined);
+        const match=items.find(item=>samePdfEditorNode(item.editTarget,run.editTarget)) ?? (multiline ? items.find(item=>item.textBlockId===target?.block.id) : undefined);
         if (!match) return;
         if (multiline && typeof match.textBlockId==='string') {
           const runs=items.filter(item=>item.textBlockId===match.textBlockId)
@@ -3867,12 +3865,13 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         finished:()=>{
           imageCrop=undefined;
           delete viewport.dataset.pdfCroppingImage;
+          refreshContext();
           if (!signal.aborted && editingText() && options.objectSelection?.()?.image===image) {
             highlightImage(slot,image);viewport.focus({preventScroll:true});
           }
         },
       });
-      if (imageCrop) return true;
+      if (imageCrop) { refreshContext();return true }
       delete viewport.dataset.pdfCroppingImage;
       highlightImage(slot,image);
       return false;

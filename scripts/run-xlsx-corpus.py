@@ -3,96 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import argparse, csv, hashlib, json, os, platform, re, subprocess, time
 
-CASES = [
-    ('checklists', 'T', 409),
-    ('agent-read', 'T', 10),
-    ('core', 'T', 12),
-    ('ast-boundaries', 'T', 1),
-    ('ast-concurrency', 'T', 12),
-    ('layer-dependencies', 'Q', 0),
-    ('ast-details', 'Q', 8),
-    ('formula-priority', 'Q', 6),
-    ('source-transactions', 'T', 14),
-    ('scalar-functions', 'Q', 39),
-    ('source-ast', 'T', 5),
-    ('metadata-formulas', 'Q', 5),
-    ('spill-interop', 'Q', 2),
-    ('range-rules', 'Q', 2),
-    ('sheet-ops', 'Q', 3),
-    ('sort-and-filters', 'Q', 2),
-    ('protection', 'Q', 1),
-    ('save-atomicity', 'T', 3),
-    ('cut-range', 'Q', 2),
-    ('moved-references', 'Q', 2),
-    ('future-functions', 'Q', 1),
-    ('compatibility', 'Q', 1),
-    ('package-security', 'Q', 2),
-    ('formula-groups', 'Q', 1),
-    ('formula-workbench', 'Q', 2),
-    ('history-cleanup', 'Q', 1),
-    ('source-attributes', 'Q', 1),
-    ('source-elements', 'Q', 2),
-    ('rule-identities', 'Q', 8),
-    ('compound-revisions', 'Q', 2),
-    ('analysis-source', 'Q', 1),
-    ('authored-extensions', 'Q', 1),
-    ('camera', 'Q', 2),
-    ('chart-authoring', 'Q', 9),
-    ('chart-dashboard', 'Q', 1),
-    ('chart-format', 'Q', 5),
-    ('chart-sheet', 'Q', 2),
-    ('compatibility-lexicals', 'Q', 1),
-    ('csv-import', 'Q', 1),
-    ('directional-cells', 'Q', 2),
-    ('drawing-sources', 'Q', 22),
-    ('embedded-objects', 'Q', 1),
-    ('extension-elements', 'Q', 0),
-    ('external-data', 'Q', 1),
-    ('financial-errors', 'Q', 1),
-    ('find-replace', 'Q', 1),
-    ('form-controls', 'Q', 2),
-    ('formula-steps', 'Q', 1),
-    ('linked-workbooks', 'Q', 1),
-    ('local-cube', 'Q', 2),
-    ('mini-charts', 'Q', 4),
-    ('names', 'Q', 1),
-    ('native-shapes', 'Q', 3),
-    ('object-identities', 'Q', 7),
-    ('offline-formulas', 'Q', 1),
-    ('package', 'Q', 2),
-    ('paste-all', 'Q', 1),
-    ('pivot-date-groups', 'Q', 1),
-    ('pivot-formulas', 'Q', 3),
-    ('pivot-linked', 'Q', 3),
-    ('pivot-metadata', 'Q', 5),
-    ('pivot-rendering', 'Q', 5),
-    ('pivot-revision', 'Q', 2),
-    ('pivot-slicer-filter', 'Q', 1),
-    ('pivot-slicer-insertion', 'Q', 1),
-    ('pivot-timeline', 'Q', 1),
-    ('review', 'Q', 6),
-    ('revision-history', 'Q', 6),
-    ('rtd', 'Q', 1),
-    ('schema', 'Q', 1),
-    ('sheet-analysis', 'Q', 2),
-    ('sheet-distribution', 'Q', 1),
-    ('sheet-financial', 'Q', 1),
-    ('smart-fill', 'Q', 1),
-    ('solver', 'Q', 2),
-    ('specialized-charts', 'Q', 9),
-    ('spelling', 'Q', 2),
-    ('standard-parts', 'Q', 1),
-    ('what-if', 'Q', 1),
-    ('worksheet-attachments', 'Q', 2),
-    ('worksheet-images', 'Q', 7),
-    ('worksheet-transfer', 'Q', 3),
-    ('xml-maps', 'Q', 1),
-    ('engine-contract', 'T', 10),
-    ('command-matrix', 'T', 38),
-    ('core-properties', 'Q', 31),
-    ('recovery', 'T', 23),
-]
-
+SCRIPTS = json.loads(Path(__file__).with_name('xlsx-corpus.json').read_text(encoding='utf-8'))
+CASES = [(name, entry['input'], entry['minimum']) for name, entry in SCRIPTS.items()]
 
 # Audits re-execute each applicable script, not just the first example per command.
 COMPILE = set("""checklists core formula-priority source-transactions sheet-ops sort-and-filters protection
@@ -109,7 +21,6 @@ AUDITS = {
     '编译': (COMPILE, 'XLSX_AUDIT', '编译对照.jsonl', 'audit-xlsx-outputs'),
 }
 
-
 def sha(path):
     with path.open('rb') as source:
         h = hashlib.sha256()
@@ -117,44 +28,65 @@ def sha(path):
             h.update(block)
         return h.hexdigest()
 
-
 def run():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('library', type=Path, help='Parent of __echoink_document_fixtures__')
     cli.add_argument('output', type=Path, help='A new directory outside the fixture tree')
     cli.add_argument('--jobs', type=int, choices=range(1, 5), default=3)
     cli.add_argument('--full', action='store_true', help='also record normal, three-entry and compiler runs')
+    cli.add_argument('--suite', choices=['regular', 'history', 'standards', 'all'], default='regular',
+                     help='History uses the revision samples. Standards requires the local ECMA and ISO schema directories.')
     options = cli.parse_args()
+    selected = [case for case in CASES if options.suite == 'all' or
+                SCRIPTS[case[0]].get('suite', 'regular') == options.suite]
+    if not selected:
+        cli.error('No scripts registered for '+options.suite)
     library, out = options.library.resolve(), options.output.resolve()
     repo = Path(__file__).resolve().parents[1]
     corpus = library / '__echoink_document_fixtures__' / 'xlsx'
     if not corpus.is_dir() or corpus in out.parents:
         cli.error('Missing fixture tree or unsafe output path')
     out.mkdir(parents=True, exist_ok=False)
-    env = dict(os.environ, XLSX_FAILURES=str(out/'repro'))
+    tree = Path(os.environ.get('MOKREW_DOCUMENT_TREE', repo/'dist/tree')).resolve()
+    if len({v['script'] for v in SCRIPTS.values()}) != len(CASES):
+        cli.error('Duplicate corpus entry')
+    suites = {str(path.relative_to(repo)) for path in (repo/'scripts/xlsx-checks').glob('*.mjs')}
+    missing = suites.difference(entry['script'] for entry in SCRIPTS.values())
+    if missing:
+        cli.error('Unregistered workbook tests: ' + ', '.join(sorted(missing)))
+    for entry in SCRIPTS.values():
+        path = (repo/entry['script']).resolve()
+        if not path.is_relative_to(repo/'scripts') or not path.is_file() or entry['input'] not in ('fixtures', 'library', 'environment'):
+            cli.error('Invalid corpus entry '+entry['script'])
+    env = dict(os.environ, MOKREW_DOCUMENT_TREE=str(tree), MOKREW_TEST1_DIR=str(library), XLSX_FAILURES=str(out/'repro'))
     for key in ['NODE_OPTIONS', 'XLSX_TRACE', 'XLSX_AUDIT', 'XLSX_REPLAYS', 'XLSX_STRICT_TRACE']:
         env.pop(key, None)
 
     def inventory():
-        return {f.name: sha(f) for f in sorted(corpus.glob('xlsx-*')) if f.is_file()}
+        return {f.name: sha(f) for f in sorted(corpus.iterdir()) if f.is_file()}
 
     fixtures = inventory()
     meta = {'node': subprocess.check_output(['node', '--version'], text=True).strip(),
-            'platform': platform.platform(), 'cases': len(CASES), 'samples': fixtures,
+            'platform': platform.platform(), 'suite': options.suite, 'cases': len(selected), 'samples': fixtures,
+            'scripts': {name: sha(repo/SCRIPTS[name]['script']) for name, _, _ in selected},
+            'tree': (tree/'tree-lock.sha256').read_text().strip(),
             'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip(),
-            'build': sha(repo/'dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')}
+            'build': sha(tree/'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')}
     (out/'run.json').write_text(json.dumps(meta, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
 
     def check(spec):
         name, kind, minimum = spec
         log = folder/(name+'.log')
-        source = 'scripts/check-xlsx-'+name+'.mjs' if name!='checklists' else 'scripts/check-document-checklists.mjs'
+        source = SCRIPTS[name]['script']
         tokens = ['node'] + (['--test-name-pattern=^XLSX'] if name=='checklists' else []) + [source]
-        if name == 'extension-elements':
-            tokens.append('dist/tree')
+        args = [] if kind == 'environment' else [str(corpus if kind == 'fixtures' else library)]
+        artifacts = folder/'artifacts'/name
+        if args:
+            args.append(str(artifacts))
+        settings = dict(environment, MOKREW_CHECKLIST_SAVED=str(artifacts))
         start = time.monotonic()
         with log.open('wb') as stream:
-            code = subprocess.run(tokens+[str(corpus if kind=='Q' else library)], env=environment, cwd=repo,
+            code = subprocess.run(tokens+args, env=settings, cwd=repo,
                                   stdout=stream, stderr=subprocess.STDOUT, timeout=600).returncode
         seconds = round(time.monotonic()-start, 3)
         text = log.read_text(encoding='utf-8')
@@ -168,16 +100,17 @@ def run():
         print(area, name, 'ok' if ok else 'FAILED', passed, flush=True)
         if options.full:
             return [source, log.name, code if code else int(not ok), passed or '', seconds, sha(log)]
-        return [source, ' '.join(tokens)+' "$'+kind+'"', passed or '单独断言', '通过' if ok else '失败', log.name, sha(log)]
+        return [source, ' '.join(tokens) + {'library':' "$T"', 'fixtures':' "$Q"', 'environment':''}[kind], passed or '单独断言', '通过' if ok else '失败', log.name, sha(log)]
 
     for area in (AUDITS if options.full else ['轨迹']):
         selection, key, path, hook = AUDITS[area]
         folder = out/area if options.full else out
-        if options.full:
-            folder.mkdir()
-        cases = [c for c in CASES if selection is None or c[0] in selection]
-        if selection is not None and len(cases) != len(selection):
+        if selection is not None and selection.difference(SCRIPTS):
             raise RuntimeError('Unknown case in '+area)
+        cases = [c for c in selected if selection is None or c[0] in selection]
+        if not cases:
+            continue
+        folder.mkdir(exist_ok=True)
         environment = env.copy()
         if hook:
             environment[key] = str(out/path)
@@ -206,8 +139,10 @@ def run():
             raise RuntimeError(f'Check logs for {failed}')
         if path and not (out/path).stat().st_size:
             raise RuntimeError('Empty audit '+area)
+        if area in ('入口', '编译'):
+            subprocess.run(['node', str(repo/'scripts/xlsx-differential.mjs'), area, str(out/path)],
+                           cwd=repo, env=env, check=True)
         print(area, 'completed', len(rows), 'scripts with', total, 'tests', flush=True)
-
 
 if __name__ == '__main__':
     run()

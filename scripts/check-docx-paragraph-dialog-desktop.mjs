@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,statSync,writeFileSync} from 'node:fs';
@@ -12,7 +13,7 @@ const action=name=>ribbon+' button[aria-label="'+name+'"]:enabled';
 const button=name=>dialog+' button[aria-label="'+name+'"]';
 const field=k=>dialog+' [name="'+k+'"]';
 const sha=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId;
 const close=(a,b,tolerance=.2)=>assert.ok(Math.abs(a-b)<=tolerance,a+' differs from '+b);
 const fmt=b=>b.paragraphFormat??{};
 const round=n=>Math.round(n*100)/100;

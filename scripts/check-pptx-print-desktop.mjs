@@ -1,3 +1,4 @@
+import { finishedOutput } from './print-download.mjs';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -57,7 +58,7 @@ print(String(decoding: try JSONEncoder().encode(pages), as: UTF8.self))
     await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: download });
     try {
       await hit('download the actual ' + label + ' PDF', pdfAction);
-      await until(() => existsSync(path) && readFileSync(path).subarray(-32).includes(Buffer.from('%%EOF')), 'finish printing ' + label, 30_000);
+      await until(() => finishedOutput(path), 'finish printing ' + label, 30_000);
     } finally { await call('Page.setDownloadBehavior', { behavior: 'default' }) }
     assert.match(execFileSync('pdfinfo', [path], { encoding: 'utf8' }), new RegExp('^Pages:\\s+' + count + '$', 'mu'));
     copyFileSync(path, join(directory, label + '.pdf'));
@@ -265,7 +266,7 @@ export async function checkPptxPrintDesktop(context) {
   await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: handoutDirectory });
   try {
     await hit('export the same three-up handout shown in the paper preview', control('button', '导出 PDF'));
-    await until(() => existsSync(handoutPath), 'save the rendered two-page handout PDF', 30_000);
+    await until(() => finishedOutput(handoutPath), 'save the rendered two-page handout PDF', 30_000);
   } finally { await call('Page.setDownloadBehavior', { behavior: 'default' }) }
   const witness = { 1: 'Layout color mapping', 2: 'Local placeholder position', 3: 'Master strip hidden',
     5: 'Local background', 6: 'Master paper fallback' };
@@ -336,7 +337,7 @@ print(String(decoding: encoded, as: UTF8.self))
   await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
   try {
     await hit('export the displayed print range to PDF', control('button', '导出 PDF') + ':not(:disabled)');
-    await until(() => existsSync(pdfPath), 'presentation print PDF finished downloading', 30_000);
+    await until(() => finishedOutput(pdfPath), 'presentation print PDF finished downloading', 30_000);
   } finally { await call('Page.setDownloadBehavior', { behavior: 'default' }) }
   const pdf = parsePdfDocumentModel(readFileSync(pdfPath));
   assert.equal(pdf.getPages().length, 3);
@@ -436,7 +437,7 @@ export async function checkPptxPrintThemeDesktop(context) {
     await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
     try {
       await hit('export the live handout in the ' + mode + ' workbench', printAction);
-      await until(() => existsSync(pdf) && readFileSync(pdf).subarray(-32).includes(Buffer.from('%%EOF')),
+      await until(() => finishedOutput(pdf),
         'finish downloading the actual ' + mode + ' handout PDF', 30_000);
     } finally { await call('Page.setDownloadBehavior', { behavior: 'default' }) }
     const pages = parsePdfDocumentModel(readFileSync(pdf)).getPages();
@@ -652,7 +653,7 @@ export async function checkPptxPageProofDesktop(context) {
     await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
     try {
       await hit('export the '+mode+' PDF',pdfAction);
-      await until(()=>existsSync(pdf)&&readFileSync(pdf).subarray(-32).includes(Buffer.from('%%EOF')),'complete PDF',30000);
+      await until(()=>finishedOutput(pdf),'complete PDF',30000);
     } finally {await call('Page.setDownloadBehavior',{behavior:'default'})}
     const result=JSON.parse(execFileSync('swift',['-e',`
 import Foundation
@@ -731,7 +732,7 @@ export async function checkPptxPrintMatrixDesktop(context) {
       await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:output});
       try {
         await hit('export actual '+variant+' '+flow,control('button','导出 PDF')+':not(:disabled)');
-        await until(()=>existsSync(file)&&readFileSync(file).subarray(-32).includes(Buffer.from('%%EOF')),'complete '+variant,30000);
+        await until(()=>finishedOutput(file),'complete '+variant,30000);
       } finally { await call('Page.setDownloadBehavior',{behavior:'default'}) }
       const actual=JSON.parse(execFileSync('swift',['-e',`
 import Foundation

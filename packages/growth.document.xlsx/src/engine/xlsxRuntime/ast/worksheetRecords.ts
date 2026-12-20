@@ -1,3 +1,4 @@
+import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 
@@ -44,7 +45,7 @@ export function planWorksheetRecords(sheets:readonly Sheet[], views:ReadonlyMap<
     return {differences,rows,cols};
   }
   const name=String(request.name??'').trim();
-  if(!name || name.length>31 || /[\\/?*:\[\]]/u.test(name)||sheets.some(item=>item.name.toLowerCase()===name.toLowerCase()))
+  if(worksheetNameIssue(name) || sheets.some(item=>item.name.toLowerCase()===name.toLowerCase()))
     throw new RangeError('请为追加结果输入有效且唯一的工作表名。');
   const target='workbook:sheet:'+(Math.max(0,...sheets.map(sheet=>sheet.sheetId??0))+1);
   const commands:DocumentFields[]=[{kind:'workbook.addSheet',name}];

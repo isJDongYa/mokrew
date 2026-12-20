@@ -1,15 +1,16 @@
 import { downloadSheetCopy } from './sheet-copy-download.js';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {selectField} from './sheet-local-panels.js';
-import {pictureBitmap,decodePictureData} from '@mokrew/workbench/ui/picture';
-import type { Encoded } from '@mokrew/growth.document.xlsx/ui';
+import { pictureBitmap } from '@mokrew/workbench/ui/picture';
+import { compress, pictureBytes, type Encoded } from './sheet-picture-processing.js';
 
 type Read=(request:Fields)=>Promise<Fields>;
 const kb=(n:unknown)=>(Number(n)/1024).toFixed(2)+' KB';
 const view='sheet-compressed-copy';
-export function sheetCompressCopy({ compress, pictureBytes }: typeof import('@mokrew/growth.document.xlsx/ui'), tools:OfficeTools,read:Read):MenuAction{
+export function sheetCompressCopy(tools:OfficeTools,read:Read):MenuAction{
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const label=t('压缩工作簿','Compress workbook');
   return {label,run:()=>{
@@ -68,7 +69,7 @@ export function sheetCompressCopy({ compress, pictureBytes }: typeof import('@mo
           const payload=await read({view:'sheet-picture-source',sheetId,drawingId,expected});
           if(!current())return;
           const base64=stringValue(payload.base64),mime=stringValue(payload.mime);
-          const bitmap=await pictureBitmap(decodePictureData(base64),mime).catch(()=>null);
+          const bitmap=await pictureBitmap(decodeBase64(base64),mime).catch(()=>null);
           if(!bitmap){cache.set(key,null);skipped++;continue}
           try{
             const target=size?Math.max(1,Math.floor(Number(item.size)*(size-total+media)/media)):0;

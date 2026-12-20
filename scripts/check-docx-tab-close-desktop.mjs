@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -8,7 +9,7 @@ import {assertTestCopy} from './check-docx-t021-desktop.mjs';
 
 export const fixtures=['docx-01-operations-handbook.docx'];
 const [source]=fixtures;
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const modal='dialog.editor-close-dialog[open][data-word-close]';
 const menu='.menu[role=menu]';

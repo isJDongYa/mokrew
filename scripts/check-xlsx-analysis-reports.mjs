@@ -20,6 +20,21 @@ const subtotal={kind:'sheet.categorizedSubtotal',sheetId,range:'A1:C6',groupColu
 const consolidate={kind:'sheet.consolidateRanges',sheetId,destination:'K2',operation:'SUM',sources:[
   {sheetId,range:'B2'},{sheetId,range:'B3'},
 ]};
+test('subtotal profiles preserve a single exact operation and never combine unrelated options',async()=>{
+  const {checkXlsxProtocol}=await load('ast/contract');
+  const named={...subtotal,commandVersion:1,excludeHidden:false,
+    argumentProfile:'columns=array1,destination=string,excludeHidden=false,groupColumn=number,operation=SUM,range=area,sheetId=string'};
+  assert.doesNotThrow(()=>checkXlsxProtocol(named));
+  for(const patch of [{operation:'COUNT'},{operation:'sum'},{operation:'MEDIAN'},{excludeHidden:true},
+    {allowOverwrite:true},{columns:[1,2]},{useLeftColumn:true},{sourceEntries:[]}]){
+    assert.throws(()=>checkXlsxProtocol({...named,...patch}),{code:'XLSX_INVALID_ARGUMENT'});
+  }
+  const {subtotalFunction}=await load('spreadsheet/subtotalFunctions');
+  for(const value of [0,false,'',null,{},'MEDIAN','toString','sum']){
+    assert.throws(()=>subtotalFunction(value),/Unsupported aggregate/);
+  }
+});
+
 const preview=(s,command)=>s.readWorkbookView({...command,view:command.kind.slice(6)});
 const model=s=>s.ast().worksheets.get(sheetId);
 const agent=(s,selector)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{sheetId,...selector}}).xlsx;
@@ -59,7 +74,6 @@ for(const p of [true,false]){
         assert.deepEqual(result.blockers,[]);
       });
       s.apply(subtotal);
-      assert.equal(s.state().legacyFallbackCount,0);
       inspect(s,p,(doc,xml)=>{
         total(doc,6,56,62);
         assert.equal(cell(doc,'G13').formula.text,'SUBTOTAL(9,B2:B3)');
@@ -304,7 +318,6 @@ for(const conformance of ['strict','transitional']){
       });
       const cmd={...byLabel,allowOverwrite:true};
       s.apply(cmd);
-      assert.equal(s.state().legacyFallbackCount,0);
       const name=model(s).name;
       const worksheets=[];
       inspect(s,false,(doc,xml)=>{

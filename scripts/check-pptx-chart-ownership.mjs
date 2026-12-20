@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-chart-ownership');
 const load = (pkg, member) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', pkg, 'dist', member)));
@@ -271,7 +271,6 @@ for (const [mode, count] of [['part', 1], ['workbook', 2]]) {
       }
       assert.throws(()=>doc.apply(sourceCell(20,74)),/shared chart workbook/);
       assert.deepEqual(read(fixture),source);
-      assert.equal(doc.state().legacyFallbackCount,0);
       save(mode+'-shared.json',JSON.stringify(trace,null,2)+'\n');
     } finally { doc.close(); }
   });
@@ -330,7 +329,6 @@ test('AB-04 only overlapping worksheet addresses invalidate another chart cache'
         } finally { cold.close(); }
       }
     }
-    assert.equal(doc.state().legacyFallbackCount,0);
   } finally { doc.close(); }
   save('narrow-shared.json',JSON.stringify(evidence,null,2)+'\n');
 });

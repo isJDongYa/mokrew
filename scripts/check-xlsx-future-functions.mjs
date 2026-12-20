@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 import { xlsxFutureFunctionCases as cases } from './xlsx-future-function-cases.mjs';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const fixtures=resolve(process.argv[2]??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx');
 const output=resolve(process.argv[3]??'dist/test-results/xlsx-future-functions');
 const pathURL=part=>pathToFileURL(join(tree,'node_modules/@mokrew',part)).href;
@@ -88,7 +88,6 @@ test('XLSX V385 and V386 check all official future-function spellings and runtim
   try {
     await inventory(request=>direct.inspectPackage(request));
     assert.ok(direct.apply({kind:'workbook.recalculate'}).changed);
-    assert.equal(direct.state().legacyFallbackCount,0);
     verifySavedFormulas(direct.save());
   } finally {direct.close()}
 

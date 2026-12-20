@@ -1,5 +1,5 @@
 import { chartHit, chartSize } from '@mokrew/document/drawing/slide-chart-scene';
-import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent, shapeDrawingFrame } from '@mokrew/document/drawing/drawing-frame';
+import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent, shapeDrawingFrame } from '@mokrew/pptx-shared/drawing-frame';
 import { localToPage } from './textLayout.js';
 import { readPptxAgentView, selectPptxPage } from '../ast/agentView.js';
 import { area, clip, corners } from '../ast/frameGeometry.js';

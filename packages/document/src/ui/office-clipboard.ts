@@ -1,5 +1,5 @@
 import { allowedFormat, clipboardHref, type ClipboardRun } from '../clipboard.js';
-import { object, type Fields } from '@mokrew/workbench/ui/values';
+import { object, type Fields } from '@mokrew/contracts/field-values';
 
 export type OfficePasteMode = 'source' | 'destination' | 'plain';
 export type OfficeClipboardData = { plain: string; html?: string; images?: Blob[] };

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -9,7 +10,6 @@ import { strFromU8, unzipSync, zipSync } from 'fflate';
 const name = 'pptx-64-native-boolean-shapes.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-shape-merges');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { parsePptxDocument } = await load('growth.document.pptx/dist/engine/pptxRuntime/parser/document.js');
@@ -27,12 +27,11 @@ const mergeBatch = commands => ({ kind: 'document.batch', commands });
 
 function stage(data, command) {
   const { ast, entries } = parsePptxDocument(data);
-  const input = { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 };
+  const input = { ast, sourceEntries: entries, revision: 0 };
   const current = applyPptxTransaction(input, command, {}, 0);
   assert.strictEqual(current.sourceEntries, entries);
   assert.strictEqual(current.ast.source, ast.source);
   assert.deepEqual(current.sourceEntries, readOoxmlArchive(data));
-  assert.equal(current.legacyFallbackCount, 0);
   return current;
 }
 
@@ -59,7 +58,6 @@ for (const [page,kind,checklist,ids] of [
     if (kind === 'intersect') assert.equal(removed.rotation,30);
     const receipt = session.apply(command);
     assert.equal(receipt.changed,true);
-    assert.equal(session.state().legacyFallbackCount,0);
     assert.equal(session.state().canUndo,true);
     const live = shape(session, page, ids[0]);
     assert.deepEqual(live.meta.sourceAnchor, sourceAnchor);

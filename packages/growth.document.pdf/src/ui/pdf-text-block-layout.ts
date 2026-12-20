@@ -1,6 +1,6 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial:{text:string;width:number;height:number;fontSize:number;spacing?:number},

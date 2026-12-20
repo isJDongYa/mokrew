@@ -1,6 +1,6 @@
 import {formulaRestricted} from './protectionView.js';
 import {branchSummary,gridSourceState} from './worksheetBranches.js';
-import {editableXlsxFormula} from '@mokrew/document/xlsx/formula-entry';
+import {editableXlsxFormula} from '@mokrew/xlsx-shared/formula-entry';
 import {parseXlsxFormula,visitXlsxFormula} from '@mokrew/document/xlsx/formula-language';
 import { xlsxFilterVisibility } from './worksheetFilters.js';
 import { pivotSubtotalRows } from '../spreadsheet/pivotSubtotalSettings.js';

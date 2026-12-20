@@ -28,6 +28,7 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   };
   const shown = (ref,text) => until(() => evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(text)),ref+' shows '+text);
   const name = () => evaluate(ui(nameBox)+'?.value');
+  const selection = () => evaluate(ui(nameBox)+'.getAttribute("aria-description")');
   const change = async (ref,value,display=value) => {
     await select(ref);
     await pressEnter(formula,value);
@@ -82,12 +83,12 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   assert.deepEqual([(await read()).E10.textKind,(await read()).E10.value],['text','00087']);
   await shot('xlsx-57-keyboard-entry-explicit-text');
   await mouseClick(roleRow(2));
-  await until(async () => await name() === 'A2:XFD2','row heading selects the complete logical row');
+  await until(async () => await selection() === 'A2:XFD2','row heading selects the complete logical row');
   assert.equal(await evaluate(ui(cell('F2'))+'.getAttribute("aria-selected")'),'true');
   assert.equal(await evaluate(ui(cell('F3'))+'.hasAttribute("aria-selected")'),false);
   passed('XLSX-E046');
   await mouseClick(roleColumn(2));
-  await until(async () => await name() === 'B1:B1048576','column heading selects the complete logical column');
+  await until(async () => await selection() === 'B1:B1048576','column heading selects the complete logical column');
   assert.equal(await evaluate(ui(cell('B10'))+'.getAttribute("aria-selected")'),'true');
   assert.equal(await evaluate(ui(cell('C10'))+'.hasAttribute("aria-selected")'),false);
   passed('XLSX-E047');

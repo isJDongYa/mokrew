@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { pptxDiagramComposites, pptxDiagramLayoutId } from '@mokrew/document/drawing/pptx-diagram-layouts';
+import { pptxDiagramComposites, pptxDiagramLayoutId } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { readDiagramHierarchy } from '@mokrew/document/drawing/hierarchy-diagram';
 import { canDeleteProcessNode, canInsertProcessNode } from '@mokrew/document/drawing/process-diagram';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';

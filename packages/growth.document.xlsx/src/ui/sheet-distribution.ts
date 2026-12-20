@@ -1,6 +1,8 @@
+import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView, SheetSelection } from '@mokrew/growth.web/ui/web';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type SharedRange = { reference:string; sheet:string; height:number; width:number; protectedSheet:boolean; exportable:boolean;
   permissions:{name:string;ranges:string[];verifier?:string;descriptors:number}[] };
@@ -9,7 +11,7 @@ type Source = { id:string; part:string; title:string; sheet:string; range:string
 type Response = {id:string;answers:string[];missing:string[]};
 type Incoming = {source:Source;responses:Response[]};
 
-function dialogFor(view: OfficeView, anchor:HTMLElement, caption:Caption, css:string) {
+function dialogFor(view: SheetWorkbench, anchor:HTMLElement, caption:Caption, css:string) {
   const local = (value:Caption) => view.tools.label(value);
   const title = local(caption);
   const dialog = element('dialog','pdf-scan-preview worksheet-distribution '+css);
@@ -27,7 +29,7 @@ function dialogFor(view: OfficeView, anchor:HTMLElement, caption:Caption, css:st
   return {dialog,panel,status,report,local};
 }
 
-export function openSheetRangeSharing(view:OfficeView,anchor:HTMLElement,selection:SheetSelection,sheets:Fields[]) {
+export function openSheetRangeSharing(view:SheetWorkbench,anchor:HTMLElement,selection:SheetSelection,sheets:Fields[]) {
   const {dialog,panel,status,report,local}=dialogFor(view,anchor,['分享单元格范围','Share cell range'],'worksheet-share-range');
   const chooser=element('select');
   chooser.setAttribute('aria-label',local(['共享工作表','Worksheet to share']));
@@ -83,7 +85,7 @@ export function openSheetRangeSharing(view:OfficeView,anchor:HTMLElement,selecti
       const result=await view.sheetData('shareRange',{action:'export',sheet:chooser.value,range:address.value.trim()});
       if(!dialog.open)return;
       const name=String(result.name);
-      const payload=Uint8Array.from(atob(String(result.base64)),char=>char.charCodeAt(0));
+      const payload=decodeBase64(String(result.base64));
       const url=URL.createObjectURL(new Blob([payload],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
       const link=element('a');
       link.href=url;
@@ -96,7 +98,7 @@ export function openSheetRangeSharing(view:OfficeView,anchor:HTMLElement,selecti
   }
 }
 
-export function openSheetSurveyIntake(view:OfficeView,anchor:HTMLElement,selection:SheetSelection) {
+export function openSheetSurveyIntake(view:SheetWorkbench,anchor:HTMLElement,selection:SheetSelection) {
   const {dialog,panel,status,report,local}=dialogFor(view,anchor,['查看表单来料','View form responses'],'worksheet-survey-intake');
   const sourceField=element('select');
   const sourceLabel=local(['链接表单','Linked form']);

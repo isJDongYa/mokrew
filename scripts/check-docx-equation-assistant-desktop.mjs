@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -10,7 +11,7 @@ import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 export const fixtures=[localWordFixtures[0],...paperInlineEquationFixtures];
 const [book,flow,guarded]=fixtures;
 const ratio='E0000042',first='33000001',second='33000002',sequence='33000003';
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId;
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const q=JSON.stringify;
 const ribbon='.document-ribbon:not([hidden]) ';

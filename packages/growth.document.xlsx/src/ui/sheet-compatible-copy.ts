@@ -1,5 +1,5 @@
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { downloadSheetCopy } from './sheet-copy-download.js';
 

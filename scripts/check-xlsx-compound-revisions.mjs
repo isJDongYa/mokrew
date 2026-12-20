@@ -25,7 +25,6 @@ test('XLSX-E287 creates one native identity and one revision log for two accepte
   assert.ok(first.headers.trackRevisions);
   const result=document.apply({kind:'document.batch',commands:[typed('F4','Reviewed'),typed('F5','Reviewed')],revisionIdentity:identity});
   assert.equal(result.revision,1);
-  assert.equal(document.state().legacyFallbackCount,0);
   const pkg=document.ast().workbook.revisionHistory;
   assert.equal(pkg.batches.length,first.batches.length+1);
   const added=pkg.batches.at(-1);

@@ -1,7 +1,13 @@
-import { suppressSlideGestureClick } from './slide-canvas-controls.js';
+import { slideTargets, suppressSlideGestureClick } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
+
+export function selectedSlideTable(slide: Fields, ids: readonly string[]): Fields | undefined {
+  if (ids.length !== 1) return;
+  const shape = slideTargets(records(slide.elements)).find(({ shape }) => shape.id === ids[0])?.shape;
+  return shape?.type === 'table' ? shape : undefined;
+}
 
 export type SlideTableRange = {
   firstRow: number; lastRow: number; firstColumn: number; lastColumn: number; cells: Fields[];

@@ -1,5 +1,5 @@
-import { numeric, object, records, solidColor, stringValue } from './chart-values.js';
-import type { Fields } from './chart-values.js';
+import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { paintPptxChartFamily } from './pptx-chart-families.js';
 import { paintPptxChart } from './pptx-chart-rendering.js';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines } from './office-chart-special.js';

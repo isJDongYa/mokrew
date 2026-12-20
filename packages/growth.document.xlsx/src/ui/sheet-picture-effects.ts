@@ -1,4 +1,4 @@
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Effect='gray'|'warm'|'bright';
 export function imageEffect(ctx:CanvasRenderingContext2D,kind:Effect){

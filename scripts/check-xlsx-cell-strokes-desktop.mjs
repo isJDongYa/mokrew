@@ -160,10 +160,10 @@ export async function checkClearMenu(ctx){
     await ctx.resize(width,888);await frame();await frame();
     const open=async()=>{
       await wait(tool('清除'));
-      const loc=await evaluate('(()=>{const b='+ui(tool('清除'))+';return [b.closest(".office-tool-group").dataset.sheetHome,b.getBoundingClientRect().width,!!b.closest("[inert]")]})()');
+      const loc=await evaluate('(()=>{const b='+ui(tool('清除'))+';return [b.closest(".office-tool-group").dataset.officeGroupKey,b.getBoundingClientRect().width,!!b.closest("[inert]")]})()');
       assert.equal(loc[0],'font');
       if(loc[2]){
-        await click('.office-group-slot[data-sheet-home=font] > .office-group-trigger');
+        await click('.office-group-slot[data-office-group-key=font] > .office-group-trigger');
         await click('.office-group-popup button[aria-label="清除"]');
       }else await click(tool('清除'));
       await wait(menu('清除内容'));

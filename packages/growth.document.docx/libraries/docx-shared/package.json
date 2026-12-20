@@ -1,0 +1,70 @@
+{
+  "name": "@mokrew/docx-shared",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "mokrew": {
+    "linkedExports": true
+  },
+  "exports": {
+    "./bookmark-fields": {
+      "types": "./src/bookmark-fields.ts",
+      "default": "./dist/bookmark-fields.js"
+    },
+    "./chapter-move": {
+      "types": "./src/chapter-move.ts",
+      "default": "./dist/chapter-move.js"
+    },
+    "./chapter-numbering": {
+      "types": "./src/chapter-numbering.ts",
+      "default": "./dist/chapter-numbering.js"
+    },
+    "./clipboard-paste": {
+      "types": "./src/clipboard-paste.ts",
+      "default": "./dist/clipboard-paste.js"
+    },
+    "./note-numbering": {
+      "types": "./src/note-numbering.ts",
+      "default": "./dist/note-numbering.js"
+    },
+    "./open-type": {
+      "types": "./src/open-type.ts",
+      "default": "./dist/open-type.js"
+    },
+    "./pagination": {
+      "types": "./src/pagination.ts",
+      "default": "./dist/pagination.js"
+    },
+    "./positions": {
+      "types": "./src/positions.ts",
+      "default": "./dist/positions.js"
+    },
+    "./reference-number": {
+      "types": "./src/reference-number.ts",
+      "default": "./dist/reference-number.js"
+    },
+    "./reflow": {
+      "types": "./src/reflow.ts",
+      "default": "./dist/reflow.js"
+    },
+    "./revision-selection": {
+      "types": "./src/revision-selection.ts",
+      "default": "./dist/revision-selection.js"
+    },
+    "./static-svg": {
+      "types": "./src/static-svg.ts",
+      "default": "./dist/static-svg.js"
+    },
+    "./table-formula": {
+      "types": "./src/table-formula.ts",
+      "default": "./dist/table-formula.js"
+    },
+    "./word-statistics": {
+      "types": "./src/word-statistics.ts",
+      "default": "./dist/word-statistics.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/document": "0.5.0"
+  }
+}

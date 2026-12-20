@@ -1,5 +1,5 @@
-import { numeric, object, records } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const namespace = 'http://www.w3.org/2000/svg';
 type Region = { host: HTMLElement; width: number; height: number; x: number; y: number };

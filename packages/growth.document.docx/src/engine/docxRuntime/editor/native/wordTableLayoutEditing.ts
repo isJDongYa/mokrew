@@ -539,7 +539,7 @@ function resizeColumn(context, table, { column, delta, measuredColumns, growTabl
   }
 }
 
-function writeColumnWidths(context, table, columns, widths, left, right, width) {
+function writeColumnWidths(context, table, columns, widths, left, right, width?: {type: 'points'; value: number}) {
   columns.forEach((column, index) => {
     if (widths[index] !== undefined) setOoxmlAttribute(column, wordName(context, 'w'), String(widths[index]));
   });

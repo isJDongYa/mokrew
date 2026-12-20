@@ -1,6 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { officeFontFamily } from '@mokrew/document/ui/office-typography';
 
 function position(axis: Fields, leading: string, trailing: string): [string,number] {

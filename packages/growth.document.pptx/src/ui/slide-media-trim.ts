@@ -1,6 +1,7 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, type Caption, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import { numeric, object, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 
 export function openSlideMediaTrim(tools: OfficeTools, anchor: HTMLElement, shape: Fields,
   prepare: (signal: AbortSignal) => Promise<{ media: HTMLMediaElement; src: string }>,

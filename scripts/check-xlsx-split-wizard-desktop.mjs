@@ -1,3 +1,4 @@
+import { selectNameBoxRange } from './xlsx-name-box-selection.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -36,10 +37,7 @@ export async function checkSplitWizard({activeDocument,host,call,ui,evaluate,unt
   };
   const history={source:sha(readFileSync(join(project,file))),steps:[],saves:[]};
   const archive=()=>{if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'split.json'),JSON.stringify(history,null,2)+'\n')};
-  const select=async ref=>{
-    await pressEnter(box,ref);await frames();
-    await until(async()=>await get(box)===ref,'active '+ref);
-  };
+  const select=ref=>selectNameBoxRange({pressEnter,evaluate,ui,until},box,ref);
   const change=async(title,fn,delta=1)=>{
     const before=await status();await fn();
     const after=await until(async()=>{const state=await status();return state.revision!==before.revision&&state},title);

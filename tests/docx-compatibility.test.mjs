@@ -5,7 +5,7 @@ import { createDocxDocumentSession as open } from '../packages/growth.document.d
 import { rememberDocxLayout } from '../packages/growth.document.docx/dist/engine/docxRuntime/ast/layout.js';
 import { readDocxAgentView } from '../packages/growth.document.docx/dist/engine/docxRuntime/ast/agentView.js';
 import { docxCompatibility as review } from '../packages/growth.document.docx/dist/engine/docxRuntime/compatibility.js';
-import { docxLayoutProfiles,docxLayoutTarget } from '../packages/document/dist/docx/reflow.js';
+import { docxLayoutProfiles,docxLayoutTarget } from '../packages/growth.document.docx/libraries/docx-shared/dist/reflow.js';
 
 const word='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';

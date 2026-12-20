@@ -1,6 +1,6 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/growth.web/ui/web';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export const wordFillControlTypes = new Set(['plain-text', 'text', 'rich-text', 'date', 'checkbox', 'dropdown', 'combo-box']);
 const bindingTypes = new Set(['plain-text', 'text', 'date', 'checkbox', 'dropdown', 'combo-box']);
@@ -21,7 +21,7 @@ export function wordControlValue(control?:Fields):string {
   return stringValue(control.selectedValue ?? match?.value ?? control.text);
 }
 
-export function activateWordPaperControl(view: OfficeView, anchor: HTMLElement, control: Fields) {
+export function activateWordPaperControl(view: WordWorkbench, anchor: HTMLElement, control: Fields) {
   const { tools } = view;
   const write = (fields: Fields) => {
     const paper=anchor.closest('.document-body');
@@ -67,7 +67,7 @@ export function activateWordPaperControl(view: OfficeView, anchor: HTMLElement, 
 
 // Month navigation is transient. Only choosing a day or editing the date
 // field commits a value. Calendar arithmetic must not depend on DST.
-function wordDateCalendar({tools}:OfficeView, selected:string, commit:(date:string)=>void) {
+function wordDateCalendar({tools}:WordWorkbench, selected:string, commit:(date:string)=>void) {
   const grid=element('div','word-date-calendar');
   const caption=element('strong');
   caption.setAttribute('aria-live','polite');
@@ -131,7 +131,7 @@ export type WordControlSelection = {
   selectedGroup:()=>string|undefined;
 };
 
-export function renderWordControlProperties(view:OfficeView,word:Fields,selection:WordControlSelection) {
+export function renderWordControlProperties(view:WordWorkbench,word:Fields,selection:WordControlSelection) {
   const {tools}=view;
   const controls=records(word.contentControls);
   const find=(id?:string)=>controls.find(item=>item.contentControlId===id);
@@ -178,7 +178,7 @@ export function renderWordControlProperties(view:OfficeView,word:Fields,selectio
   return tools.group(['控件属性与组合','Control properties and grouping'],properties,group,unwrap);
 }
 
-export function renderWordControlDesigner(view: OfficeView, word: Fields, active: boolean, toggle: () => void, selectedControl: () => string | undefined) {
+export function renderWordControlDesigner(view: WordWorkbench, word: Fields, active: boolean, toggle: () => void, selectedControl: () => string | undefined) {
   const tools = view.tools;
   const stores = records(word.customXmlParts).filter(store => store.storeItemId && records(object(store.bindingTargets).targets).length);
   const controls = records(word.contentControls).filter(control => isWordFillControl(control) && bindingTypes.has(stringValue(control.type)));
@@ -223,7 +223,7 @@ export function renderWordControlDesigner(view: OfficeView, word: Fields, active
   return tools.group(['控件设计', 'Control design'], mode, prompt || undefined, mapping);
 }
 
-function openMapping(view: OfficeView, anchor: HTMLElement, stores: Fields[], controls: Fields[], current: string | undefined, locked: boolean) {
+function openMapping(view: WordWorkbench, anchor: HTMLElement, stores: Fields[], controls: Fields[], current: string | undefined, locked: boolean) {
   const tools = view.tools;
   const local = tools.label.bind(tools);
   const panel = element('div', 'menu word-xml-mapping');
@@ -299,7 +299,7 @@ function openMapping(view: OfficeView, anchor: HTMLElement, stores: Fields[], co
   tools.app.popups.open(anchor.getBoundingClientRect(), panel);
 }
 
-export function openWordProtectedControl(view: OfficeView, anchor: HTMLElement, control: Fields) {
+export function openWordProtectedControl(view: WordWorkbench, anchor: HTMLElement, control: Fields) {
   if (!isWordFillControl(control)) return;
   const tools = view.tools;
   const name = stringValue(control.title) || tools.label(['控件内容', 'Control value']);
@@ -324,7 +324,7 @@ export function openWordProtectedControl(view: OfficeView, anchor: HTMLElement, 
 
 type WordControlButtons = Record<'plain'|'rich'|'date'|'combo'|'dropdown'|'check'|'picture'|'buildingBlock'|'repeat',HTMLButtonElement>;
 
-export function renderWordControlIcons({tools}:OfficeView, controls:WordControlButtons) {
+export function renderWordControlIcons({tools}:WordWorkbench, controls:WordControlButtons) {
   const {plain,rich,date,combo,dropdown,check,picture,buildingBlock,repeat}=controls;
   const modern=tools.rows([rich,plain,picture,buildingBlock,check],[combo,dropdown,date,repeat]);
   modern.dataset.wordControlSet='content';

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-objects');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -242,7 +242,6 @@ test('PPTX-E176 PPTX-E177 PPTX-E179 PPTX-E180 saves shape paints and stroke thro
     ] } }).changed, true);
     assert.equal(target('6', { fill: { kind: 'pattern', preset: 'ltUpDiag', foreground: { color: '#603384' }, background: { color: '#FFF2ED' } } }).changed, true);
     assert.equal(target('4', { line: { color: '#3E5DA5', width: 5 } }).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const written = session.serialize();
     const saved = readOoxmlArchive(written);
     for (const [part,content] of source) {
@@ -311,7 +310,6 @@ test('PPTX-P182 preserves both conflicting cell edges through native save and re
   const change = tableSession.apply({ kind: 'presentation.setTableCellText', slideId: tableSlide.id,
     shapeId: table.id, cellId: editCell.id, paragraphs: [{ runs: [{ text: 'V-33 verified' }] }] });
   assert.equal(change.changed, true);
-  assert.equal(tableSession.state().legacyFallbackCount, 0);
   const written = tableSession.serialize();
   const reopened = open(tableName, written);
   try {

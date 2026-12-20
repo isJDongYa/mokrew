@@ -1,4 +1,4 @@
-import { freePaths, worksheetShapePresets, worksheetWordArt } from '@mokrew/document/drawing/worksheet-shapes';
+import { freePaths, worksheetShapePresets, worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Name = { prefix: string; namespace: string };

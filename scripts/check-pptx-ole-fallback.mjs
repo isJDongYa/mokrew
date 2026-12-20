@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-51-ole-embedded-linked-and-fallback.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-ole-fallback');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive,writeOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -57,7 +57,6 @@ test('Resizing native OLE, save and reopen preserve every embedded source, thumb
     const bounds = { ...workbook.bounds, x: workbook.bounds.x + 340000, y: workbook.bounds.y + 180000 };
     const result = session.apply({ kind: 'presentation.setShapeTransform', slideId: slides(session)[0].id, shapeId: workbook.id, bounds });
     assert.equal(result.changed,true);
-    assert.equal(session.state().legacyFallbackCount,0);
     const edited = session.serialize();
     const changed = readOoxmlArchive(edited);
     for (const [part, content] of archive) if (part !== 'ppt/slides/slide1.xml') assert.deepEqual(changed.get(part),content,part);

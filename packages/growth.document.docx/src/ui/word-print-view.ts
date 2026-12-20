@@ -1,9 +1,10 @@
-import type { PrintedPage } from '@mokrew/contracts/document-engine';
+import type { PrintDeviceSettings, PrintedPage } from '@mokrew/contracts/document-engine';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel, stringValue, records as items, object } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import { exportWordPrintImages, exportWordPrintPdf, printOfficePages, printableClone, printWordPagesWithSettings } from '@mokrew/document/ui/office-print';
-import type { PrintedWordImage, WordPrintSettings } from '@mokrew/document/ui/office-print';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { stringValue, records as items, object } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
+import { printOfficePages, printableClone, type PrintedImage } from '@mokrew/document/ui/office-print';
+import { exportWordPrintImages, exportWordPrintPdf, printWordPagesWithSettings } from './word-print-output.js';
 import { wordPrintSides } from './word-print-layout.js';
 import type { WordPrintBinding, WordPrintLayout, WordPrintPaper, WordPrintSide } from './word-print-layout.js';
 import { createPageControls } from '@mokrew/document/ui/document-pages';
@@ -102,7 +103,7 @@ type PrintOptions = {
   sectionIds?:string[];
   read: (markup: boolean, signal: AbortSignal, projection:Projection) => Promise<WordPrintSource>;
   finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>;
-  images: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>;
+  images: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedImage[]>;
 };
 type PrintThread = { id: string; messages: Fields[]; paragraph: HTMLElement };
 
@@ -427,10 +428,10 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
     print.remove();exportImages?.remove();
     if(exportPdf)exportPdf.lastChild!.textContent=title('开始输出','Export');
   }
-  function printSettings(): WordPrintSettings | undefined {
+  function printSettings(): PrintDeviceSettings | undefined {
     const number = copies.valueAsNumber;
     if (!Number.isInteger(number) || number < 1 || number > 99) return;
-    const duplex = duplexMode.value === 'manual' ? 'simplex' : duplexMode.value as WordPrintSettings['duplex'];
+    const duplex = duplexMode.value === 'manual' ? 'simplex' : duplexMode.value as PrintDeviceSettings['duplex'];
     return { deviceName: printer.value, copies: number, collate: Boolean(collate && collate.checked), duplex, background: background.checked };
   }
 
@@ -453,7 +454,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
     return {fronts:sides.filter((_,i)=>i%2===0),backs:sides.filter((_,i)=>i%2===1).reverse()};
   }
 
-  async function printManualDuplex(sides: readonly WordPrintSide[], job: WordPrintSettings): Promise<void> {
+  async function printManualDuplex(sides: readonly WordPrintSide[], job: PrintDeviceSettings): Promise<void> {
     // Pair the actual preview sides, after range, reversal and imposition.
     // Each pass is a simplex job. Never start the second pass on cancellation.
     const {fronts,backs}=manualPasses(sides);

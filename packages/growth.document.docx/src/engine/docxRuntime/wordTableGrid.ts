@@ -5,7 +5,7 @@ const gridLimit = 1000;
 
 // Table rows and cells may be wrapped, but nested tables own their own grid.
 // Keep the enclosing controls so a format change can respect content locks.
-export function wordTableMembers(parent, kind, wrappers, controls = []) {
+export function wordTableMembers(parent, kind, wrappers?: Map<object, object[]>, controls: object[] = []) {
   const ns = parent.name.namespaceUri;
   const members = [];
   for (const node of childOoxmlElements(parent)) {

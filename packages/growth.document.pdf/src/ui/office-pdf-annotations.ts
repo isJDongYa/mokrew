@@ -1,7 +1,9 @@
-import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { PdfSelection } from './pdf-selection.js';
+import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeFile, OfficeView, PdfSelection } from '@mokrew/document/ui/office-workbench';
+import type { OfficeFile, OfficeView } from '@mokrew/document/ui/office-workbench';
 import type { PdfDrawingCalibration, PdfDrawingMode, PdfDrawing, PdfDrawingSelection, PdfShapePreview, PdfShapeStyle } from './pdf-annotation-drawing.js';
 import type { PdfTextMarkup } from './pdf-text-markup.js';
 import type { PdfPagePlacement, PdfPointPlacementPreview } from './pdf-page-placement.js';

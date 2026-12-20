@@ -1,7 +1,7 @@
 import {seriesErrors,trendCurve,plotCurve} from './sheet-chart-statistics.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { renderOfficeChart as renderSlideChart } from '@mokrew/document/ui/office-chart';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines } from '@mokrew/document/ui/office-chart-special';
 import type { ChartSeries } from '@mokrew/document/ui/office-chart-special';

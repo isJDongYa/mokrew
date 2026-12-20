@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures=resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output=resolve(process.argv[3] ?? 'dist/test-results/pptx-native-model3d');
 const { createPptxDocumentSession }=await import(pathToFileURL(join(tree,
@@ -69,7 +69,6 @@ for (const sample of [file,dualFile]) test('PPTX-P198 preserves reusable model a
     assert.equal(scene.nodes[0].name,'Harbor pier survey prism');
     assert.equal(scene.accessors[0].count,4);
     assert.equal(session.apply({kind:'presentation.duplicateSlide',slideId:preview.presentation.slides[0].id}).changed,true);
-    assert.equal(session.state().legacyFallbackCount,0);
     verifyAgent(session,2);
     const saved=session.save(), parts=unzipSync(saved);
     assert.deepEqual(Buffer.from(compilePptxArchive(session.ast(),readOoxmlArchive(input)).bytes),Buffer.from(saved));

@@ -1,5 +1,5 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {picturePreview} from './sheet-drawing-source.js';
 import {effectMenu} from './sheet-object-format.js';

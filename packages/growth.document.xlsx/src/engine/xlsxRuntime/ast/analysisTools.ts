@@ -3,13 +3,11 @@ import { containsSubtotal, dataToolContext } from './dataToolsView.js';
 import { inPlaceSubtotalSettings, planInPlaceSubtotal } from './inPlaceSubtotal.js';
 import { assertXlsxPasteValues } from './foreignClipboard.js';
 import { XLSX_CELL_ERROR_CODES } from '../spreadsheet/cellContent.js';
-import { consolidationNames } from '../spreadsheet/consolidation.js';
+import { subtotalFunction } from '../spreadsheet/subtotalFunctions.js';
 import { xlsxFilterEffectRows } from './worksheetFilters.js';
 import { formatXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { evaluateNumericAggregate } from '../spreadsheet/formulaCalculation.js';
 
-const operations = new Map([['AVERAGE',1],['COUNT',2],['COUNTA',3],['MAX',4],['MIN',5],['PRODUCT',6],['STDEV',7],
-  ['STDEVP',8],['SUM',9],['VAR',10],['VARP',11]]);
 const maximumCells = 50_000;
 const ref = (row,column) => formatXlsxCellReference({row,column});
 const span = (start,end) => start===end ? start : start+':'+end;
@@ -22,12 +20,6 @@ const identity = cell => JSON.stringify([cell.kind,cell.kind==='text' ? cell.val
 const qualify = (sheet,cell) => "'"+sheet.name.replaceAll("'","''")+"'!"+cell;
 const typed = (result,formula) => result.kind === 'text' ? formula
   ? {kind:'formulaString',value:result.value} : {kind:'inlineString',value:{kind:'plain',text:result.value}} : result;
-
-const operationName = query => {
-  const name = query.operation ?? 'SUM';
-  if (!operations.has(name)) throw new Error('Unsupported aggregate function: '+name);
-  return name;
-};
 
 function aggregate(operation,values) {
   if (operation === 'COUNTA') return {kind:'number',value:values.filter(value=>value.kind!=='blank').length};
@@ -97,7 +89,7 @@ function summaryReferences(entries,column) {
 }
 
 export function planCategorizedSubtotal(ast, query, formulaEnvironment) {
-  const operation=operationName(query);
+  const {name:operation, code:baseCode}=subtotalFunction(query.operation ?? 'SUM');
   const source=dataToolContext(ast,query);
   const {sheet,range,value,width,height}=source;
   if (height<2 || width<2 || width*height>maximumCells) throw new Error('Select a header row and at least one row of category data');
@@ -115,7 +107,7 @@ export function planCategorizedSubtotal(ast, query, formulaEnvironment) {
   let contiguous=true, prior;
   const summaryBelow=sheet.properties?.summaryBelow!==false;
   const excludeHidden=query.excludeHidden===true;
-  const code=operations.get(operation)+(excludeHidden?100:0);
+  const code=baseCode+(excludeHidden?100:0);
   for(let row=range.start.row+1;row<=range.end.row;row+=1) {
     const values=headers.map((_,index)=>value(ref(row,range.start.column+index)));
     if (values.every(item=>item.kind==='blank')) continue;
@@ -219,7 +211,7 @@ function sourceFor(ast,from,formulaEnvironment) {
 }
 
 export function planMultiRangeConsolidation(ast,query,formulaEnvironment) {
-  const operation=operationName(query);
+  const {name:operation, consolidation}=subtotalFunction(query.operation ?? 'SUM');
   if (!Array.isArray(query.sources) || query.sources.length<1) throw new Error('Add at least one source range');
   for (const flag of ['useLeftColumn','useTopRow','link']) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
     throw new TypeError('Invalid consolidation option: '+flag);
@@ -288,7 +280,7 @@ export function planMultiRangeConsolidation(ast,query,formulaEnvironment) {
   if (external) return plan;
   const refs=inputs.map(({sheet,range})=>Object.freeze({sheet:sheet.name,ref:range.reference}));
   const xmlSpace=plan.sheet.dataConsolidate?.xmlSpace;
-  const dataConsolidate=Object.freeze({function:consolidationNames[operation],topLabels:top,startLabels:left,link:linked,
+  const dataConsolidate=Object.freeze({function:consolidation,topLabels:top,startLabels:left,link:linked,
     ...(xmlSpace!==undefined && {xmlSpace}),refs:Object.freeze(refs)});
   return {...plan,dataConsolidate};
 }

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -5,7 +6,6 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-ast-identity');
 const moduleUrl = path => pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime', path));
@@ -68,7 +68,6 @@ test('PPTX-A001–A005 keep one live revision and stable identities through nati
   assert.equal(copiedDrawing.text, originalDrawing.text);
   const moved = doc.apply({ kind: 'presentation.moveSlide', slideId: source.id, position: 1 });
   verifyVersion(moved);
-  assert.equal(doc.state().legacyFallbackCount, 0);
   const order = [blankId, source.id, copyId, ...initial.presentation.slides.slice(1).map(slide => slide.id)];
   assert.deepEqual(doc.preview().presentation.slides.map(slide => slide.id), order);
   const bytes = doc.save();
@@ -351,7 +350,6 @@ test('PPTX E516/E223 reserve copied inactive group identities before another dra
     assert.throws(() => session.apply(table(copy.id, copiedHidden[0])), /ID already exists or was retired/u);
     assert.equal(session.apply(table(copy.id)).changed, true);
     assert.strictEqual(session.ast().source, initial.source);
-    assert.equal(session.state().legacyFallbackCount, 0);
 
     const bytes = session.save();
     const reopened = open(file, bytes);

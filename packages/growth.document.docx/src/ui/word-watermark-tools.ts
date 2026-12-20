@@ -1,8 +1,8 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import {flag, openWordSettings, opt, unit} from './word-settings.js';
-import { records } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import { records } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const pictureTypes = ['png','jpeg','jpg','gif'];
 const textLabel = ['文字水印','Text watermark'] as const;
@@ -10,7 +10,7 @@ const imageLabel = ['图片水印','Picture watermark'] as const;
 const all = ['整个文档','Entire document'] as const;
 const current = ['当前节','Current section'] as const;
 
-export function wordWatermarkTools(view: OfficeView, section: Fields | undefined, id: string, editable: boolean, sections:Fields[]) {
+export function wordWatermarkTools(view: WordWorkbench, section: Fields | undefined, id: string, editable: boolean, sections:Fields[]) {
   const tools = view.tools;
   const canRemove = editable && id && records(section?.headers).some(item=>records(item.watermarks).length);
   const pickPicture = (anchor: HTMLElement, scope?: string, customize=false) => view.file(imageLabel, anchor, pictureTypes, async file => {

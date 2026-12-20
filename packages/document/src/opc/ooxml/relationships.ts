@@ -9,8 +9,7 @@ import { OOXML_NAMESPACE } from './namespaces.js';
 import { parseOoxmlPackageModel, resolveOoxmlInternalRelationshipTarget, } from './packageModel.js';
 import { isXmlNcName, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
 import type { OoxmlPartDrafts } from './xmlAst.js';
-export function inspectOoxmlRelationshipGraph(entries) {
-    const model = parseOoxmlPackageModel(entries);
+export function inspectOoxmlRelationshipGraph(entries, model = parseOoxmlPackageModel(entries)) {
     const issues = [];
     for (const relationshipSet of model.relationshipSets) {
         if (relationshipSet.sourcePart && !entries.has(relationshipSet.sourcePart)) {

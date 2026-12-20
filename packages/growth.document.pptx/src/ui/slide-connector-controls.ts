@@ -1,9 +1,10 @@
-import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
-import type { DrawingTransform } from '@mokrew/document/drawing/drawing-frame';
+import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/pptx-shared/drawing-line';
+import type { DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { slideShapeBounds, slideTargets, suppressSlideGestureClick } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { Workbench } from '@mokrew/growth.web/ui/web';

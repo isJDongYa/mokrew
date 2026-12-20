@@ -1,6 +1,7 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const svg='http://www.w3.org/2000/svg';
 type Point={x:number;y:number};

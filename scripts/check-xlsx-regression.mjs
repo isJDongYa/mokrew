@@ -1,8 +1,9 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
-import {createXlsxDocumentSession as open,createEmptyXlsxDocumentSession as blank} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {xlsxFunctionInventory as inventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
+const { createXlsxDocumentSession: open,createEmptyXlsxDocumentSession: blank } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { xlsxFunctionInventory: inventory } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js');
 import {additions,checkMatrix,checkTrace,localFunctions,modes,sha} from './xlsx-regression-contract.mjs';
 
 const sheet='workbook:sheet:1';

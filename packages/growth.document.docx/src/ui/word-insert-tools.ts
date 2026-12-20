@@ -1,11 +1,10 @@
-import { wordResultSwitch } from '@mokrew/document/docx/table-formula';
-import { wordPageFieldText } from './word/render/word-field-pagination.js';
+import { wordResultSwitch } from '@mokrew/docx-shared/table-formula';
 import { wordMenuBranch } from './word-native-menu.js';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import {openWordSettings,flag} from './word-settings.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import {wordSplitButton} from './word-split-button.js';
-import {wordPageAt,type WordPageMap} from '@mokrew/document/docx/pagination';
+import { wordPageAt, wordPageFieldText, type WordPageMap } from '@mokrew/docx-shared/pagination';
 
 const recent:{text:string;font:string}[]=[];
 const quickSymbols=[...'≠￥①②③№√×↓→↑←‰¾½¼'];

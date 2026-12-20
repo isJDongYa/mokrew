@@ -1,6 +1,7 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
-import type { ChartElement } from '@mokrew/document/ui/slide-chart-scene';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
+import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 
 export function chartElementOptions(chart:Fields, target:ChartElement|undefined, label:(name:Caption)=>string,
   apply:(kind:string,fields:Fields)=>void) {

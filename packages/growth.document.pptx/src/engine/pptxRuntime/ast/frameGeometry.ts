@@ -1,4 +1,4 @@
-import type { DrawingBounds, DrawingPoint as Point } from '@mokrew/document/drawing/drawing-frame';
+import type { DrawingBounds, DrawingPoint as Point } from '@mokrew/pptx-shared/drawing-frame';
 
 type Size = { width: number; height: number };
 

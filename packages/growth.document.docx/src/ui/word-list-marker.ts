@@ -1,6 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { officeFontFamily } from '@mokrew/document/ui/office-typography';
 import { wordSymbolGlyph } from './word-typography.js';
 import type { OfficeTypography } from '@mokrew/document/ui/office-typography';

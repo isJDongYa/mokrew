@@ -1,3 +1,216 @@
+.worksheet { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; overflow: hidden }
+.worksheet {
+  --sheet-surface: #fff;
+  --sheet-ink: #202126;
+  --sheet-heading: var(--raised);
+  --sheet-heading-ink: var(--text);
+  --sheet-heading-active: var(--accent-fill);
+  --sheet-grid-line: #cbc6bc;
+  --sheet-active-outline: #84461c;
+  --sheet-selection-fill: rgb(153 79 25 / 16%);
+  --sheet-selection-inactive: rgb(95 90 84 / 13%);
+  --sheet-fill-handle: #f3a43b;
+  --sheet-fill-preview: rgb(153 79 25 / 10%);
+  --sheet-copy-stroke: #50463b;
+  --sheet-contrast-halo: #f6eee2;
+  --sheet-freeze-line: #bcbcbc;
+  --sheet-split-line: #5e6875;
+  --sheet-page-break: #245a8e;
+  --sheet-note-mark: #8a571a;
+  --sheet-comment-mark: #74456f;
+  --sheet-error-ink: #9c352b;
+  --sheet-diff-stroke: #794a11;
+  --sheet-ref-0-text: #93c2ff; --sheet-ref-0-stroke: #3065a6;
+  --sheet-ref-1-text: #ffa9a2; --sheet-ref-1-stroke: #a94037;
+  --sheet-ref-2-text: #84d4ae; --sheet-ref-2-stroke: #246d4b;
+  --sheet-ref-3-text: #cdb6f9; --sheet-ref-3-stroke: #714b98;
+  --sheet-ref-4-text: #f8cf79; --sheet-ref-4-stroke: #886115;
+  --sheet-ref-5-text: #85dae5; --sheet-ref-5-stroke: #227281;
+  --sheet-ref-6-text: #f1aee3; --sheet-ref-6-stroke: #95447d;
+  --sheet-ref-7-text: #cddd87; --sheet-ref-7-stroke: #5b6b2d;
+}
+:root[data-theme="light"] .worksheet {
+  --sheet-grid-line: #d6dce4;
+  --sheet-active-outline: #924711;
+  --sheet-selection-fill: rgb(164 86 8 / 15%);
+  --sheet-selection-inactive: rgb(82 90 99 / 12%);
+  --sheet-fill-handle: #f1b370;
+  --sheet-fill-preview: rgb(164 86 8 / 9%);
+  --sheet-copy-stroke: #475263;
+  --sheet-contrast-halo: #fff9f0;
+  --sheet-freeze-line: #929292;
+  --sheet-split-line: #565f6b;
+  --sheet-page-break: #255684;
+  --sheet-note-mark: #82490c;
+  --sheet-comment-mark: #673f68;
+  --sheet-error-ink: #a62d26;
+  --sheet-diff-stroke: #7d490d;
+  --sheet-ref-0-text: #174b8b; --sheet-ref-0-stroke: #295b99;
+  --sheet-ref-1-text: #922924; --sheet-ref-1-stroke: #9c352f;
+  --sheet-ref-2-text: #1b5a37; --sheet-ref-2-stroke: #256943;
+  --sheet-ref-3-text: #593184; --sheet-ref-3-stroke: #69458c;
+  --sheet-ref-4-text: #6d4b08; --sheet-ref-4-stroke: #815612;
+  --sheet-ref-5-text: #185960; --sheet-ref-5-stroke: #266b77;
+  --sheet-ref-6-text: #7f2565; --sheet-ref-6-stroke: #883a71;
+  --sheet-ref-7-text: #485614; --sheet-ref-7-stroke: #536428;
+}
+@container dock (max-width: 690px) {
+  .office-center[data-sheet-companion] { grid-template-columns: minmax(0,1fr); grid-template-rows: repeat(2,minmax(0,1fr)) }
+  .worksheet-companion { border-inline-start: 0; border-block-start: 1px solid var(--line) }
+}
+@media (max-width: 700px) {
+  .worksheet-formula-actions .sheet-calculation-issue span:not(.icon) { display: none }
+}
+.pdf-scan-preview.sheet-function-wizard { inline-size: min(640px, 94vw); box-shadow: 0 10px 38px #0003 }
+@media (max-width:540px) {
+  .sheet-function-row { grid-template-columns: 1fr 26px }
+  .sheet-function-row output { grid-column: 1 / -1 }
+}
+.worksheet:fullscreen { position:relative; background:var(--chrome); inline-size:100%; block-size:100% }
+@media (prefers-reduced-motion:no-preference) {
+  .worksheet-freeze-spinner { animation:worksheet-freeze-spin 900ms linear infinite }
+}
+@keyframes worksheet-freeze-spin { to { transform:rotate(1turn) } }
+@media print { .worksheet-peer-selection, .worksheet-peer-name { display: none } }
+.worksheet { --sheet-data-source-stroke: #14756e }
+[data-theme="dark"] .worksheet { --sheet-data-source-stroke: #60c7ba }
+@media(max-width:600px){
+  .sheet-sort-labels { display:none }
+  .sheet-sort-level { grid-template-columns:5em minmax(0,1fr) minmax(0,1fr) }
+  .sheet-sort-order { grid-column:2 / -1 }
+  .sheet-sort-dialog .actions { flex-wrap:wrap }
+  .sheet-sort-main .sheet-sort-priority { border-top:1px solid var(--line) }
+}
+@media (min-width: 630px) {
+  .sheet-spelling-report:has(.sheet-spelling-location) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .sheet-spelling-location { grid-column: 1 / -1; }
+  .sheet-spelling-report .sheet-spelling-controls { display: grid; align-content: start; }
+  .sheet-spelling-report .sheet-spelling-excerpt { border: 1px solid var(--line); border-radius: 6px; padding: 7px; }
+}
+.worksheet-filter-dialog :is(select,input:not([type=radio])) { min-inline-size:0; width:100%; max-inline-size:none }
+@container dock (max-width: 600px) {
+  .sheet-ribbon .office-quick-print { display: none }
+  .sheet-ribbon .office-pinned-actions { max-inline-size: 15cqw }
+}
+/* A transform on the picker would make the fixed editor use panel coordinates. */
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-format-list.popup-enter:has(.sheet-in-place) { animation-name: sheet-editor-fade }
+}
+@keyframes sheet-editor-fade { from { opacity: 0 } to { opacity: 1 } }
+#sheet-cell-format-pane-number > .field { grid-column: 1 / -1 }
+#sheet-cell-format-pane-font { grid-template-columns: 1.5fr 1fr 1fr }
+@container (width < 990px) {
+  .worksheet-view-switches > button:not(:nth-child(2)),.zoom-controls input.worksheet-zoom-slider { display: none }
+}
+.worksheet, :root[data-theme="light"] .worksheet {
+  --sheet-active-outline:#16855d;
+  --sheet-selection-fill:rgb(34 147 100 / 14%);
+  --sheet-heading-active:color-mix(in srgb,#309b6e 24%,var(--sheet-heading));
+  --sheet-fill-handle:#1f985f;
+  --sheet-fill-preview:rgb(34 147 100 / 9%);
+  --sheet-contrast-halo:#f4fff8;
+}
+.sheet-ribbon, .worksheet, .sheet-cell-format, .sheet-page-setup {
+  --accent:light-dark(#11794f,#68d6a1);
+  --accent-fill:color-mix(in srgb,#23955f 16%,transparent);
+  --focus:var(--accent);
+}
+@media (max-width: 620px) { .sheet-border-editor { flex-wrap: wrap } }
+.pivot-style-gallery{max-height:min(500px,70vh);overflow:auto;max-width:95vw;padding:10px}
+.pivot-style-tile{padding:3px;border:1px solid transparent;background:white;border-radius:3px}
+.pivot-style-tile:hover,.pivot-style-tile[aria-pressed=true]{border-color:var(--pivot-tone);background:color-mix(in srgb,var(--pivot-tone) 10%,white)}
+.pivot-style-tile table{border-collapse:collapse;width:44px;max-width:100%;height:32px}
+.pivot-style-tile td{border:1px solid #dbe2ea;padding:0}
+.pivot-style-tile .pivot-edge{background:var(--pivot-tone)}
+.pivot-style-tile .pivot-stripe{background:color-mix(in srgb,var(--pivot-tone) 20%,white)}
+.pivot-style-tile[data-tone=Dark] td:not(.pivot-edge){background:color-mix(in srgb,var(--pivot-tone) 75%,black)}
+.pivot-style-tile[data-tone=Medium] td:not(.pivot-edge){background:color-mix(in srgb,var(--pivot-tone) 36%,white)}
+.pivot-calculations { display: grid; gap: 10px; width: min(380px,calc(100vw - 28px)); max-height: min(580px,70vh); overflow-y: auto; overflow-x: hidden; padding: 14px; }
+.pivot-calculations > * { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.pivot-calculations label { display: grid; gap: 4px; }
+.pivot-calculations :is(input,select) { width: 100%; min-width: 0; padding: 5px; }
+.pivot-operands { max-height: 140px; display: flex; flex-wrap: wrap; gap: 4px; overflow-y: auto; }
+.pivot-calculations button { padding: 5px 9px; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.pivot-calc-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.pivot-calculations .pivot-expression { user-select: text; font-variant-numeric: tabular-nums; }
+@media (max-width:760px) {
+  .sheet-picture-import .picture-placement { grid-template-columns:minmax(0,1fr); }
+  .sheet-picture-import .picture-empty { min-height:56px; padding:9px; }
+  .sheet-picture-import .picture-queue { max-height:28vh; padding:0; }
+}
+.sheet-file-commands button[aria-current] .icon, .sheet-file-panel .sheet-file-open .icon,
+.tab[data-pinned] .title .icon { color: light-dark(#197349, #8bdbb2) }
+@media (max-width: 540px) {
+  .menu.sheet-file-panel { grid-template-columns: minmax(0, 40%) minmax(0, 1fr) }
+  .sheet-file-commands, .sheet-file-open { padding: 8px }
+  .sheet-file-panel button { gap: 5px; padding-inline: 5px }
+  .sheet-file-recent .icon { inline-size: 16px; block-size: 16px }
+}
+@media(max-width:460px) {
+  .sheet-series-dialog .sheet-series-choices { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .sheet-series-dialog .sheet-series-parameters { grid-template-columns:minmax(0,1fr) }
+}
+@media (max-width:360px) {
+  .sheet-validation-dialog .sheet-validation-tab:not([hidden]) { padding:7px }
+  .sheet-valid-row,.sheet-valid-error-fields { grid-template-columns:minmax(0,1fr); gap:5px }
+  .sheet-validation-dialog .sheet-validation-tabs { gap:0; flex-wrap:wrap }
+  .sheet-validation-dialog .sheet-validation-tabs button { padding-inline:4px }
+}
+@media (max-width:510px) {
+  .sheet-split-output { gap:6px }
+  .sheet-split-delimiters { grid-template-columns:120px minmax(0,1fr) }
+  .sheet-split-wizard form { padding-inline:9px }
+  .sheet-split-actions { gap:4px }
+  .sheet-split-actions > button { min-width:0; padding-inline:8px }
+  .sheet-split-choice { flex-wrap:wrap }
+}
+@media (max-width:700px) {
+  .sheet-lookup { padding-inline:14px }
+  .sheet-lookup-pairs { grid-template-columns:minmax(0,1fr); gap:10px }
+  .sheet-lookup-illustrations td { font-size:10px; padding-inline:0 }
+  .sheet-lookup-illustrations > div { width:49% }
+  .sheet-lookup-illustrations > div+div { width:39% }
+}
+@media (max-width:540px) {
+  .sheet-link-main { grid-template-columns:minmax(0,1fr) }
+  .sheet-link-actions { display:grid; grid-template-columns:1fr 1fr }
+  .sheet-link-list span { white-space:normal; overflow-wrap:anywhere }
+}
+/* Local worksheet query editor. Scrolling stays in the data preview. */
+@media (max-width:850px) {
+  .sheet-query-editor[open] { overflow:auto; grid-template-rows:auto auto minmax(340px,1fr) auto }
+  .sheet-query-body { display:grid; grid-template-rows:auto minmax(180px,1fr) auto }
+  .sheet-query-list,.sheet-query-steps { width:auto; padding:4px; max-height:118px }
+  .sheet-query-list { display:flex; align-items:center; flex-wrap:wrap }
+  .sheet-query-list .text-button { width:auto; max-width:100% }
+  .sheet-query-steps:not([hidden]) { display:grid; grid-template-columns:1fr 1fr; grid-template-rows:auto 1fr; min-height:96px }
+  .sheet-query-steps > strong { display:none }
+  .sheet-query-steps .sheet-query-title { grid-column:1 / -1 }
+  .sheet-query-destination { grid-template-columns:minmax(0,1fr) }
+  .sheet-query-destination:first-child { display:none }
+}
+@media (max-width:410px) {
+  .sheet-source-list {grid-template-columns:1fr}
+  .sheet-source-buttons {flex-direction:row; flex-wrap:wrap}
+}
+@container (max-width: 560px) {
+  .sheet-beautify-pane {position:absolute; inset-block:0; inset-inline-end:0; inline-size:min(295px,100%); z-index:8}
+}
+@media(max-width:1599px){.sheet-table-strip-tools .sheet-table-sample:nth-child(n+8){display:none}}
+@media(max-width:1380px){.sheet-table-strip-tools .sheet-table-sample:nth-child(n+6){display:none}}
+@media(max-width:1100px){.sheet-table-strip-tools .sheet-table-sample:nth-child(n+4){display:none}}
+@media(max-width:560px){.sheet-recommend-cards{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:510px) {
+  .form-popover.sheet-link-dialog form { grid-template-columns:minmax(0,1fr) }
+  .sheet-link-destinations { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .sheet-link-destinations .flat-button { white-space:normal; padding:2px }
+}
+@media(max-width:540px) {
+  .sheet-chart-options.sheet-chart-browser { grid-template-columns:minmax(0,1fr) }
+  .sheet-chart-browser>.actions { grid-column:1 }
+  .sheet-chart-browser .sheet-chart-navigation { max-height:145px; overflow:auto; grid-template-columns:1fr 1fr }
+}
+
 .sheet-peer-status { min-block-size: 20px; padding-inline: 6px; color: var(--accent); font: inherit }
 .worksheet-summary { display: flex; min-inline-size: 0; gap: 8px; padding-inline: 6px; font-size: var(--ui-font-small); overflow: hidden }
 .worksheet-summary[hidden], .sheet-status-tools .zoom-controls[hidden] { display: none }
@@ -1347,7 +1560,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="bottom"] { bottom: 0 }
 .sheet-ribbon .office-file-menu { color: var(--text); font-weight: 600 }
 .sheet-ribbon .office-quick-actions { margin-inline-end: 6px }
-.sheet-ribbon .office-tool-group { padding-inline: 6px }
 
 .sheet-split { display: inline-flex; align-items: center; border-radius: 4px }
 .sheet-split:hover { box-shadow: inset 0 0 0 1px var(--line) }
@@ -1389,7 +1601,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-border-diagram button[data-edge^="diagonal"] { width: 192px; left: -16px; rotate: 36.87deg }
 .sheet-border-diagram button[data-edge="diagonalUp"] { rotate: -36.87deg }
 
-
 .worksheet-formula-arguments { inline-size: max-content; white-space: normal; max-inline-size: min(425px,93vw); z-index: 12; line-height: 1.6 }
 .worksheet-formula-arguments .icon-button { pointer-events: auto; display: inline-flex; vertical-align: middle; min-height: 18px; height: 18px; width: 22px }
 .worksheet-function-description { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; white-space: normal; overflow-wrap: anywhere }
@@ -1414,7 +1625,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 
 .worksheet-slicer-items [role=option][aria-selected=true] { background: #c7e3fa; color: #10375b; border-color: #89b8dc }
 .worksheet-slicer-items [role=option][aria-selected=true]:hover { background: #a7d6fb }
-
 
 .sheet-settings { inline-size:min(650px,94vw); max-height:90vh; background:var(--chrome); color:var(--text); padding:16px; border:1px solid var(--line); border-radius:7px; box-shadow: 0 12px 40px #0003 }
 .sheet-settings::backdrop { background:#1115 }
@@ -1462,7 +1672,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-slicer-dialog:is(.slicer-reports,.pivot-connections) label { grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) }
 .sheet-slicer-columns { grid-template-columns:repeat(2,minmax(0,1fr)); padding-inline-start:29px; border-bottom:1px solid var(--line); cursor:default }
 
-
 .worksheet:has(> .sheet-pivot-dock) { position:relative; padding-inline-end:min(365px,40%) }
 .sheet-pivot-dock { position:absolute; inset:0 0 0 auto; max-width:40%; background:var(--chrome); border-left:1px solid var(--line); overflow:auto; padding:10px; z-index:4 }
 .sheet-pivot-fields .sheet-pivot-preferences { max-height:min(32vh,310px); overflow:auto }
@@ -1474,7 +1683,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-pivot-field-list { max-height:128px; overflow:auto }
 .sheet-pivot-fields .sheet-data-actions { flex-wrap:wrap }
 
-
 .sheet-record-sources { max-height:40vh; overflow:auto }
 .sheet-record-source { display:grid; grid-template-columns:minmax(140px,1fr) minmax(80px,1fr) 28px 28px; gap:5px; margin-block:10px; align-items:end }
 .sheet-record-source :is(select,input) { width:100%; min-width:0 }
@@ -1482,7 +1690,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-record-result output[data-kind=left] { background:var(--warning-fill) }
 .sheet-record-tools.sheet-compare-floating { position:fixed; margin:0; left:auto; right:12px; top:18%; width:min(420px,45vw); z-index:9 }
 .sheet-compare-floating .sheet-record-sources { display:none }
-
 
 .sheet-symbols,.sheet-allowed-ranges { display:grid; width:min(375px,92vw); gap:8px; padding:10px }
 .sheet-symbol-set { display:grid; grid-template-columns:repeat(8,1fr); gap:3px }
@@ -1493,12 +1700,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-validation-dialog .field:has(> button.icon-button) > span { grid-column:1/-1 }
 .sheet-validation-dialog .field:has(> button.icon-button) input { width:100%; min-width:0 }
 
-
 .sheet-rule-presets { display:flex; gap:5px; align-items:center }
 .sheet-rule-presets > input { min-width:40px; width:95px }
 .sheet-rule-presets button { color:#332e29; border-radius:3px; min-width:48px }
 .worksheet-rule-sample { position:absolute; inset:0; mix-blend-mode:multiply; pointer-events:none }
-
 
 .worksheet-drawing .sheet-chart-shortcuts { display:none; position:absolute; inset-inline-start:calc(100% + 10px); inset-block-start:6px; gap:4px; z-index:5 }
 .worksheet-drawing.office-active-object .sheet-chart-shortcuts { display:grid }
@@ -1518,7 +1723,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-chart-swatch i { flex:1; height:30px }
 .sheet-chart-swatch i:nth-child(odd) { height:18px }
 
-
 .worksheet-slicer[data-slicer-style^="SlicerStyleDark"] { background:#27445a; color:white }
 .worksheet-slicer[data-slicer-style="SlicerStyleLight3"] .worksheet-slicer-item[aria-selected="true"] { background:#c3ebcc; color:#145e3c }
 .worksheet-slicer[data-slicer-style="SlicerStyleDark2"] .worksheet-slicer-item[aria-selected="true"] { background:#135d4d; color:white }
@@ -1532,9 +1736,8 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-chart-fields:has(.sheet-new-series) :is(.sheet-chart-sample,.sheet-new-series,small,.field:first-child) { grid-column:1 / -1 }
 .sheet-chart-fields input:not([type=checkbox]) { min-width:0; width:100% }
 
-
 /* XLSX local ribbon. Leave compact groups left aligned so the overflow menu stays reachable. */
-.sheet-ribbon .office-ribbon-head { min-height:34px; align-items:center; box-shadow:none }
+.sheet-ribbon .office-ribbon-head { min-block-size:38px; align-items:center; box-shadow:none }
 .sheet-ribbon .office-tab-track, .sheet-ribbon .office-group-track[data-fits] { margin-inline:auto }
 .sheet-ribbon .document-ribbon-tab { padding-inline:13px; font-size:13px; min-height:32px }
 .sheet-ribbon .document-ribbon-tab[aria-selected=true] {
@@ -1544,7 +1747,7 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   content:""; position:absolute; inset-inline:12px; bottom:1px; height:2px; background:currentColor; border-radius:2px
 }
 .sheet-ribbon .office-ribbon-body {
-  margin:2px 6px 5px; padding-inline:2px; border-radius:7px;
+  min-block-size:76px; margin:2px 12px 6px; padding-inline:2px; border-radius:7px;
   background:color-mix(in srgb,var(--chrome) 93%,var(--text));
   box-shadow:inset 0 0 0 1px var(--line)
 }
@@ -1559,7 +1762,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-ribbon .office-select { border:1px solid var(--line);border-radius:4px }
 .sheet-ribbon .office-font-family { max-inline-size:158px }
 .worksheet-formula { grid-template-columns:clamp(64px,18%,168px) auto minmax(0,1fr) 25px }
-
 
 .worksheet-drawing > textarea.sheet-shape-edit {
   position:absolute; inset:1px; width:calc(100% - 2px); height:calc(100% - 2px); z-index:8;
@@ -1664,7 +1866,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-ribbon .office-ribbon-body[hidden] { display:none }
 .sheet-ribbon .office-action.office-primary > .icon:first-child { width:23px;height:23px }
 .sheet-ribbon .office-action.office-primary { flex-direction:column;justify-content:center;gap:4px }
-
 
 .sheet-range-analysis { display:grid;gap:8px;min-inline-size:min(320px,90vw);padding:12px }
 .sheet-range-fields { display:grid;gap:6px }
@@ -1932,8 +2133,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 
 /* XLSX ribbon sizes follow the available dock, including in split editors. */
 .sheet-ribbon { container: sheetRibbon / inline-size }
-.sheet-ribbon .office-ribbon-head { min-block-size:38px }
-.sheet-ribbon .office-ribbon-body { min-block-size:76px; margin:2px 12px 6px }
 .worksheet-formula { margin:0 12px 7px }
 .worksheet-name-list { inset-inline-start:calc(clamp(64px,18%,168px) - 23px) }
 .sheet-ribbon .sheet-command-field {
@@ -1952,30 +2151,62 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-ribbon .office-font-family { inline-size:153px }
 .sheet-ribbon .office-font-size { inline-size:61px }
 .sheet-ribbon .office-font-family + .office-font-size { margin-inline-start:-1px }
-.sheet-ribbon [data-sheet-home] > .office-group-trigger { padding-inline:5px; font-size:12px; gap:3px }
-.sheet-ribbon [data-sheet-home] > .office-group-trigger > .icon:first-child { inline-size:19px; block-size:19px; color:var(--secondary) }
-.sheet-ribbon [data-sheet-home] > .office-group-trigger > .icon:last-child { block-size:10px }
-.sheet-ribbon .office-group-slot[data-sheet-home=data] { order:1; background:none }
-.sheet-ribbon .office-group-slot[data-sheet-home=edit] { background:linear-gradient(var(--line),var(--line)) right center / 1px calc(100% - 14px) no-repeat }
-.sheet-ribbon [data-sheet-home=clipboard] .office-action-label,
-.sheet-ribbon [data-sheet-home=cells] .office-action:not([data-office-command-id="Rows and columns"]):not([data-office-command-id="Worksheet"]) .office-action-label,
-.sheet-ribbon [data-sheet-home=styles] .office-action-label { display:none }
-.sheet-ribbon [data-sheet-home=clipboard] .office-group-controls { gap:2px }
-.sheet-ribbon [data-sheet-home=clipboard] .office-primary { min-inline-size:36px; padding-inline:4px }
-.sheet-ribbon [data-sheet-home=clipboard] .sheet-paste-split { grid-row:span 2; border:0; align-items:end; gap:0 }
-.sheet-ribbon [data-sheet-home=clipboard] .sheet-paste-split > .office-action + .office-action { border-inline-start:0 }
-.sheet-ribbon [data-sheet-home=clipboard] .office-primary .office-action-label { display:inline }
-.sheet-ribbon [data-sheet-home=clipboard] .sheet-paste-split > .office-compact { min-inline-size:14px; inline-size:14px; padding:0 }
-.sheet-ribbon [data-sheet-home=clipboard] .sheet-paste-split > .office-compact .icon { inline-size:10px }
-.sheet-ribbon [data-sheet-home=cells] .office-group-controls { column-gap:2px }
-.sheet-ribbon [data-sheet-home=styles] .office-group-controls { column-gap:2px }
-.sheet-ribbon [data-sheet-home=styles] .office-action:not(.sheet-split-arrow) { min-inline-size:23px; padding-inline:3px }
-.sheet-ribbon [data-sheet-home=styles] .office-select { inline-size:105px }
-.sheet-ribbon [data-sheet-home=alignment] .office-action:not(.sheet-split-arrow) { padding-inline:2px; min-inline-size:21px }
-.sheet-ribbon [data-sheet-home=numbers] .office-action:not(.sheet-split-arrow) { min-inline-size:21px; padding-inline:2px }
-.sheet-ribbon [data-sheet-home=data] .office-group-controls { gap:4px 2px }
-.sheet-ribbon [data-sheet-home=data] .sheet-split-arrow.icon-button { padding:0 }
-.sheet-ribbon [data-sheet-home=numbers] .office-select { inline-size:90px }
+.sheet-ribbon [data-office-group-key] > .office-group-trigger { padding-inline:5px; font-size:12px; gap:3px }
+.sheet-ribbon [data-office-group-key] > .office-group-trigger > .icon:first-child { inline-size:19px; block-size:19px; color:var(--secondary) }
+.sheet-ribbon [data-office-group-key] > .office-group-trigger > .icon:last-child { block-size:10px }
+.sheet-ribbon .office-group-slot[data-office-group-key=data] { order:1; background:none }
+.sheet-ribbon .office-group-slot[data-office-group-key=edit] { background:linear-gradient(var(--line),var(--line)) right center / 1px calc(100% - 14px) no-repeat }
+.sheet-ribbon [data-office-group-key=clipboard] .office-action-label,
+.sheet-ribbon [data-office-group-key=cells] .office-action:not([data-office-command-id="Rows and columns"]):not([data-office-command-id="Worksheet"]) .office-action-label,
+.sheet-ribbon [data-office-group-key=styles] .office-action-label { display:none }
+.sheet-ribbon [data-office-group-key=clipboard] .office-group-controls { gap:2px }
+.sheet-ribbon [data-office-group-key=clipboard] .office-primary { min-inline-size:36px; padding-inline:4px }
+.sheet-ribbon [data-office-group-key=clipboard] .sheet-paste-split { grid-row:span 2; border:0; align-items:end; gap:0 }
+.sheet-ribbon [data-office-group-key=clipboard] .sheet-paste-split > .office-action + .office-action { border-inline-start:0 }
+.sheet-ribbon [data-office-group-key=clipboard] .office-primary .office-action-label { display:inline }
+.sheet-ribbon [data-office-group-key=clipboard] .sheet-paste-split > .office-compact { min-inline-size:14px; inline-size:14px; padding:0 }
+.sheet-ribbon [data-office-group-key=clipboard] .sheet-paste-split > .office-compact .icon { inline-size:10px }
+.sheet-ribbon [data-office-group-key=cells] .office-group-controls { column-gap:2px }
+.sheet-ribbon [data-office-group-key=styles] .office-group-controls { column-gap:2px }
+.sheet-ribbon [data-office-group-key=styles] .office-action:not(.sheet-split-arrow) { min-inline-size:23px; padding-inline:3px }
+.sheet-ribbon [data-office-group-key=styles] .office-select { inline-size:105px }
+.sheet-ribbon [data-office-group-key=alignment] .office-action:not(.sheet-split-arrow) { padding-inline:2px; min-inline-size:21px }
+.sheet-ribbon [data-office-group-key=numbers] .office-action:not(.sheet-split-arrow) { min-inline-size:21px; padding-inline:2px }
+.sheet-ribbon [data-office-group-key=data] .office-group-controls { gap:4px 2px }
+.sheet-ribbon [data-office-group-key=data] .sheet-split-arrow.icon-button { padding:0 }
+.sheet-ribbon [data-office-group-key=numbers] .office-select { inline-size:90px }
+@container sheetRibbon (min-width:1640px) {
+  .sheet-ribbon [data-office-group-key=data] .office-group-controls { grid-template-rows:auto; column-gap:1px }
+  .sheet-ribbon [data-office-group-key=data] .sheet-split { align-items:end }
+  .sheet-ribbon [data-office-group-key=data] .office-action:not(.sheet-split-arrow) { flex-direction:column; justify-content:center; gap:5px; block-size:52px; min-inline-size:34px }
+  .sheet-ribbon [data-office-group-key=data] .office-action:not(.sheet-split-arrow) .icon { inline-size:21px; block-size:21px }
+  .sheet-ribbon [data-office-group-key=data] .office-action-label { font-size:12px }
+}
+@container sheetRibbon (max-width:1120px) {
+  .sheet-ribbon .sheet-command-field:not(.office-command-search) { background:transparent; box-shadow:none }
+  .sheet-command-field:not(.office-command-search) > input[type=search] { display:none }
+  .sheet-ribbon .document-ribbon-tab { padding-inline:7px }
+}
+@container sheetRibbon (max-width:930px) {
+  .sheet-ribbon :is([data-sheet-quick=undo],[data-sheet-quick=redo],.sheet-quick-customize) { display:none }
+  .sheet-ribbon .sheet-quick-overflow { display:inline-flex }
+}
+@container sheetRibbon (max-width:650px) {
+  .sheet-ribbon .office-ribbon-body { margin-inline:0 }
+  .sheet-ribbon .office-quick-actions [data-sheet-quick]:not([data-sheet-quick=save]) { display:none }
+}
+@container sheetRibbon (min-width:1240px) and (max-width:1459px) {
+  .sheet-ribbon .office-tool-group[data-office-group-key] { padding-inline-start:3px }
+  .sheet-ribbon [data-office-group-key=data] .office-action-label { display:none }
+  .sheet-ribbon [data-office-group-key=data] .office-action:not(.sheet-split-arrow) { padding-inline:3px; justify-content:center }
+}
+@container sheetRibbon (max-width:1639px) {
+  .sheet-ribbon [data-office-group-key=cells] .office-action-label { display:none }
+}
+@container sheetRibbon (min-width:1640px) {
+  .sheet-ribbon [data-office-group-key=clipboard] :is([data-office-command-id="Format painter"],[data-office-command-id="Paste"]) .office-action-label,
+  .sheet-ribbon [data-office-group-key=styles] [data-office-command-id="Format as table"] .office-action-label { display:inline }
+}
 .sheet-picker.menu.sheet-font-list { inline-size:290px }
 .sheet-picker.sheet-font-list .sheet-format-options { grid-template-columns:minmax(0,1fr); max-block-size:min(440px,60vh) }
 .sheet-picker.sheet-font-list .sheet-format-choice { min-height:30px; font-size:14px; white-space:normal; overflow-wrap:anywhere }
@@ -2343,7 +2574,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-outline-footer { display:flex; gap:8px; margin-top:16px; justify-content:flex-end; flex-wrap:wrap }
 .sheet-outline-footer button { min-width:72px; height:28px; justify-content:center }
 
-
 /* Goal Seek and native one-/two-variable data tables */
 dialog.sheet-what-entry { position:fixed; inset:0; margin:auto; inline-size:min(370px,94vw); z-index:1198; font-size:13px; box-sizing:border-box }
 .sheet-what-entry > strong { display:block; text-align:center; margin-bottom:13px }
@@ -2362,7 +2592,6 @@ dialog.sheet-what-entry { position:fixed; inset:0; margin:auto; inline-size:min(
 .sheet-what-message:not(:empty) { color:var(--error); margin:8px 0; overflow-wrap:anywhere }
 .worksheet-grid td[data-what-preview] > * { visibility:hidden }
 .worksheet-grid td[data-what-preview]::after { content:attr(data-what-preview); display:block; position:absolute; inset:0; text-align:end; color:inherit; padding-inline:4px; background:var(--accent-fill); pointer-events:none; z-index:2 }
-
 
 .menu.sheet-subtotal {
   inline-size:min(344px,calc(100vw - 18px)); max-block-size:calc(100vh - 16px); overflow:auto;
@@ -2500,7 +2729,6 @@ dialog.sheet-source-manager {
 .sheet-allowed-ranges .allowed-reference { display:grid; grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center }
 .sheet-allowed-ranges .allowed-editor :is(input,.field) { display:grid; width:100%; min-width:0; gap:6px }
 .sheet-allowed-ranges .allowed-editor input { min-height:28px }
-
 
 .sheet-connection-wizard.sheet-settings {
   width:min(512px,95vw); max-height:92vh; padding:16px; overflow:auto;
@@ -2823,7 +3051,6 @@ body:has(.sheet-table-resize-dialog) :is(.worksheet-table-boundary,.worksheet-ta
 .sheet-merge-confirm .actions .field { margin-right:auto; display:flex; align-items:center; flex-direction:row-reverse; gap:6px }
 .sheet-merge-confirm .actions .field input { min-inline-size:0; inline-size:16px }
 
-
 .sheet-axes-menu { min-inline-size:min(198px,calc(100vw - 12px)); padding:5px }
 .sheet-axes-menu [aria-haspopup] .icon:last-child { margin-inline-start:auto; inline-size:13px; block-size:13px }
 .sheet-axes-menu [aria-expanded=true] { background:var(--accent-fill) }
@@ -2969,3 +3196,12 @@ body:has(.sheet-table-resize-dialog) :is(.worksheet-table-boundary,.worksheet-ta
 .sheet-art-choices { display:flex; gap:2px }
 .sheet-art-choices button { inline-size:28px; padding:2px; font:bold 20px Georgia, serif }
 .sheet-drawing-shape>.sheet-vector-text { position:absolute; inset:0; overflow:hidden; pointer-events:none }
+
+/* The normal border shorthands must precede the non-colour cues. */
+@media (forced-colors: active) {
+  .worksheet .worksheet-grid .worksheet-window td.worksheet-active-cell { outline: 2px solid Highlight; outline-offset: -2px; }
+  .worksheet-window td[data-range-edges]::after { border-color: Highlight; }
+  .worksheet-grid td[data-sheet-reference-color]::before, .worksheet-secondary-reference { border-color: CanvasText; border-style: dashed; }
+  .worksheet-grid td[data-active-reference]::before { border-color: Highlight; border-style: solid; }
+  .worksheet-grid .worksheet-copy-outline { border-color: CanvasText; filter: none; }
+}

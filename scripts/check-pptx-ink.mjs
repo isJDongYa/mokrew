@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-ink');
 const name = 'pptx-68-editable-ink-and-show-annotations.pptx';
@@ -41,7 +41,6 @@ test('PPTX-P193 renders decodable native traces and preserves original InkML, re
         assert.deepEqual(reopened.entries().get(part), before.get(part), part);
       }
       assert.deepEqual(annotations(reopened)[0].ink, legacy.ink);
-      assert.equal(session.state().legacyFallbackCount, 0);
     } finally { reopened.close() }
   } finally { session.close() }
 });
@@ -79,7 +78,6 @@ test('PPTX-E210 PPTX-E211 insert and erase one native InkML stroke transactional
       const reopenedSource = reopened.ast().source;
       reopened.apply({ kind: 'presentation.eraseInk', slideId: slide.id, shapeId: native.id });
       assert.equal(reopened.ast().source, reopenedSource);
-      assert.equal(reopened.state().legacyFallbackCount, 0);
       assert.deepEqual(annotations(reopened).map(shape => shape.id), ['70']);
       assert.ok(!reopened.entries().has(native.partPath));
       assert.deepEqual(reopened.entries().get('ppt/ink/oldInk.xml'), original.get('ppt/ink/oldInk.xml'));

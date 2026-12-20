@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 // DG-044/064/074/286/287. Source variants and independently addressable
 // package probes are built here, every user edit goes through the live AST.
 import assert from 'node:assert/strict';
@@ -10,7 +11,6 @@ import {unzipSync,zipSync} from 'fflate';
 
 const fixtures=resolve(process.argv[2]),out=resolve(process.argv[3]);
 mkdirSync(out,{recursive:true});
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load=name=>import(pathToFileURL(join(tree,'node_modules/@mokrew',name)));
 const {createPptxDocumentSession:open}=await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const {readPptxAgentView}=await load('growth.document.pptx/dist/engine/pptxRuntime/ast/agentView.js');
@@ -35,7 +35,6 @@ const change=(doc,cmd)=>{
   const next=doc.ast();
   assert.ok(doc.undo());assert.strictEqual(doc.ast(),start);
   assert.ok(doc.redo());assert.strictEqual(doc.ast(),next);
-  assert.equal(doc.state().legacyFallbackCount,0);
   return edit.changedParts;
 };
 const inspect=doc=>{

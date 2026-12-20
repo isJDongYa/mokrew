@@ -32,9 +32,11 @@ export class Popups {
   private hintAnchor?: HTMLElement;
   private hintTimer?: number;
   constructor(readonly host: HTMLElement) {
+    let dismissedAtRest = false;
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229
         || event.target instanceof HTMLElement && event.target.hasAttribute('data-slide-format-input')) return;
+      if (this.hintAnchor) dismissedAtRest = true;
       this.hideHint();
       const layer = this.layers.at(-1);
       if (!layer) return;
@@ -46,7 +48,14 @@ export class Popups {
       if (!layer.busy()) this.remove(layer, !inOwner);
     }, { capture: true });
     document.addEventListener('pointerover', event => {
-      if (event.pointerType === 'mouse') this.scheduleHint(event.target, 450);
+      if (event.pointerType === 'mouse' && !dismissedAtRest) this.scheduleHint(event.target, 450);
+    });
+    // A ribbon redraw can fire pointerover without any mouse motion. Respect Escape
+    // until the pointer actually moves, even if the button underneath was replaced.
+    document.addEventListener('pointermove', event => {
+      if (!dismissedAtRest || event.pointerType !== 'mouse') return;
+      dismissedAtRest = false;
+      if (!event.buttons) this.scheduleHint(event.target, 450);
     });
     document.addEventListener('focusin', event => {
       if (event.target instanceof HTMLElement && event.target.matches(':focus-visible')) this.scheduleHint(event.target, 200);

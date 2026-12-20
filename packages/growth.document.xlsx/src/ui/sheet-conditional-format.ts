@@ -315,7 +315,7 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
         }
         if (underline.value && underline.value !== originalFont?.underline) format.underline = underline.value;
       }
-      run({ ...rule, kind: 'sheet.setConditionalFormattingRule', sheetId, ruleId: rule?.id,
+      run({ ...rule, kind: 'sheet.setConditionalFormattingRule', sheetId, ...(rule && {ruleId: rule.id}),
         ranges: addresses, type: type.value, priority: rule?.priority ?? 1,
         stopIfTrue: options.hidden ? rule?.stopIfTrue : stop.checked,
         ...(editableType ? { operator: type.value === 'cellIs' ? operator.value : undefined, formulas } : {}),

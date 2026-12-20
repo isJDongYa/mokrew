@@ -1,9 +1,9 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { paintOfficeChart } from '../drawing/office-chart.js';
-import { chartSize } from './slide-chart-scene.js';
-import type { ChartScene } from './slide-chart-scene.js';
+import { chartSize } from '../drawing/slide-chart-scene.js';
+import type { ChartScene } from '../drawing/slide-chart-scene.js';
 
 export function renderOfficeChart(chart: Fields, theme: Fields = {}, scene?: ChartScene,
   canvas = element('canvas', 'office-chart')): HTMLCanvasElement {

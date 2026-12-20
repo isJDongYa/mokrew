@@ -61,7 +61,18 @@ function splitCommentReferenceRuns(node) {
   return result;
 }
 
-function split(context, paragraph, start, end, allowAnnotations = false, expectedLength, beforeInlinePictureId, allowLinks = false, keepAnchors = false, besideChanges = false) {
+type SplitOptions = {
+  allowAnnotations?: boolean;
+  expectedLength?: number;
+  beforeInlinePictureId?: string;
+  allowLinks?: boolean;
+  keepAnchors?: boolean;
+  besideChanges?: boolean;
+};
+
+function split(context, paragraph, start, end, options: SplitOptions = {}) {
+  const { allowAnnotations = false, expectedLength, beforeInlinePictureId,
+    allowLinks = false, keepAnchors = false, besideChanges = false } = options;
   const markers = [];
   const annotations = [];
   let originalOffset = 0;
@@ -488,7 +499,7 @@ function transformText(context, source, props, command) {
     if (!['○','□','△','◇'].includes(symbol) || !/^[\p{L}\p{N}]{1,2}$/u.test(selected)) {
       throw new Error('带圈字符支持一至两个汉字、字母或数字。');
     }
-    const range = split(context,source,startOffset,endOffset,true,text.length);
+    const range = split(context, source, startOffset, endOffset, { allowAnnotations: true, expectedLength: text.length });
     if (range.annotations.length) throw new Error('带书签或批注的段落不支持带圈字符。');
     const field = wordElement(context,'fldSimple',[
       wordAttribute(context,'instr', ' EQ \\o\\ac(' + symbol + ',' + selected + ') '),
@@ -733,7 +744,7 @@ export function checkParagraphRemoval(context, paragraph) {
 // The legacy split/merge commands may also replace the runs. When they
 // supply only the original text, keep the XML runs, links and annotation
 // anchors rather than rebuilding them from the text projection.
-export function preserveParagraphBoundary(context, command, first, second) {
+export function preserveParagraphBoundary(context, command, first, second?: ReturnType<typeof requireParagraph>) {
   const runs = second ? command.runs : [...command.beforeRuns,...command.afterRuns];
   const text = wordVisibleTextValue(first) + (second ? wordVisibleTextValue(second) : '');
   if (command.paragraphFormat || !runs.every(run => typeof run.text === 'string' && Object.keys(run).length === 1)
@@ -773,7 +784,7 @@ function markerInsertionIndex(context, markers, offset) {
   return firstEnd < 0 ? markers.length : firstEnd;
 }
 
-export function writeWordTextSelectionEdit(context, command, paragraph) {
+export function writeWordTextSelectionEdit(context, command, paragraph?: ReturnType<typeof requireParagraph>) {
   if (command.kind === 'word.replaceFoundRanges') return replaceFoundRanges(context, command);
   const source = paragraph ?? requireParagraph(context, command.paragraphId);
   const props = directWordChild(source, 'pPr');
@@ -812,10 +823,15 @@ export function writeWordTextSelectionEdit(context, command, paragraph) {
   if (command.kind === 'word.editTextSelection' && !command.beforeInlinePictureId &&
     source.children.some(node=>node.kind==='element' && (isWord(node,'fldSimple') ||
       (isWord(node,'r') && directWordChild(node,'fldChar')))) && editBesideField(context,source,command)) return;
-  const expectedLength = command.kind === 'word.editTextSelection' ? command.expectedLength : undefined;
-  const range = split(context, source, command.startOffset, command.endOffset, true, expectedLength,
-    command.beforeInlinePictureId, splitting || command.kind === 'word.editTextSelection', splitting && command.startOffset === command.endOffset,
-    command.kind === 'word.editTextSelection');
+  const typing = command.kind === 'word.editTextSelection';
+  const range = split(context, source, command.startOffset, command.endOffset, {
+    allowAnnotations: true,
+    expectedLength: typing ? command.expectedLength : undefined,
+    beforeInlinePictureId: command.beforeInlinePictureId,
+    allowLinks: splitting || typing,
+    keepAnchors: splitting && command.startOffset === command.endOffset,
+    besideChanges: typing,
+  });
   if (splitting) {
     if (range.markers.length) throw new Error('请先移除编辑区间，再拆分带权限标记的段落。');
     const { before, after } = keepSplitAnnotations(context, range);

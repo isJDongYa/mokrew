@@ -1,5 +1,6 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { type Caption, type Fields, stringValue } from '@mokrew/workbench/ui/values';
+import { type Caption } from '@mokrew/workbench/ui/values';
+import { type Fields, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export type Values = Record<string,string>;

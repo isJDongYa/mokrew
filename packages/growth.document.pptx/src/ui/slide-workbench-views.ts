@@ -5,7 +5,8 @@ import type { SlideNavigationEdit } from './slide-navigation.js';
 import { mountSlideThumbnailDrag } from './slide-thumbnail-drag.js';
 import type { SlideInsertionPoint } from './slide-thumbnail-drag.js';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Page = { id: string; label: string; hidden: boolean };

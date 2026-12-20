@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookModel.mjs
+import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import { readCalculationFeatures } from './calculationFeatures.js';
 import { readXlsxFormulaSpace } from './formula.js';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -587,7 +587,7 @@ function sheetCapabilities(kind) {
     });
 }
 export function validateXlsxSheetName(name) {
-    if (!name || [...name].length > 31 || /[\u0000\u0003\\/*?:\[\]]/u.test(name) || name.startsWith("'") || name.endsWith("'")) {
+    if (worksheetNameIssue(name)) {
         throw new Error(`XLSX sheet name is invalid: ${name || '<empty>'}`);
     }
 }

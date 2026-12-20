@@ -1,5 +1,6 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],point:{x:number;y:number}) {

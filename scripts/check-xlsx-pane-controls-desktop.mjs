@@ -1,3 +1,4 @@
+import { frozenEdges } from './xlsx-pane-geometry.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -54,13 +55,11 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
     const g=${ui(grid)},base=g.getBoundingClientRect();
     const rect=n=>{if(!n)return null;const b=n.getBoundingClientRect();return [b.left-base.left,b.top-base.top,b.width,b.height]};
     const box=selector=>rect(g.querySelector(selector)),p=g.querySelector('.worksheet-scaled-pane');
-    const edge=which=>{const css=getComputedStyle(p,which);return css.content==='none'?null:
-      {left:parseFloat(css.left),top:parseFloat(css.top),width:parseFloat(css.width),height:parseFloat(css.height),events:css.pointerEvents}};
     return {name:${ui('.worksheet-formula > input:first-child')}.value,entry:${ui('.worksheet-formula-input')}.value,
       active:g.querySelector('[data-active-pane]')?.dataset.pane,
       ranges:[...new Set([...g.querySelectorAll('td[data-cell][aria-selected=true]')].map(td=>td.dataset.cell))],
       selected:[...new Set([...g.querySelectorAll('td.worksheet-active-cell')].map(td=>td.dataset.cell))],
-      origin:[base.x,base.y],viewport:[base.width,base.height],x:edge('::after'),y:edge('::before'),
+      origin:[base.x,base.y],viewport:[base.width,base.height],...(${frozenEdges})(p,base),
       fixed:Object.fromEntries(['A1','A3','B3','A4','B4','C3','C4','C5','D6','C49','AG49'].map(ref=>[ref,box('td[data-cell="'+ref+'"]')])),
       panes:[...g.querySelectorAll('.worksheet-pane')].map(n=>{
         const s=n.querySelector('.worksheet-scroll');
@@ -101,7 +100,7 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
       await choose('AG49');
       const layout=await snap(label);
       assert.ok(layout.panes[0].scroll.every(n=>n>0));
-      const x=layout.origin[0]+layout.x.left+1,y=layout.origin[1]+layout.y.top+1;
+      const x=layout.origin[0]+layout.x.left+layout.x.width,y=layout.origin[1]+layout.y.top+layout.y.height;
       const hits=[];
       for(const [dx,dy] of [[-4,-4],[4,-4],[-4,4],[4,4]]){
         // Keep the fill handle of the last clicked cell off the next boundary.
@@ -146,9 +145,15 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
     const drag=async (name,point,delay,address,range)=>{
       await choose('C5');await click(button('拆分窗口'));await mode('split');await wait(button('取消拆分'));
       const before=await status();
-      await pointer('mousePressed',d7,1);await pointer('mouseMoved',point,1);
-      if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
-      await pointer('mouseReleased',point,0);
+      await pointer('mousePressed',d7,1);
+      // Count from sending the move. Waiting for a full paint acknowledgement
+      // before starting the timer adds a second hold on a busy renderer.
+      const started = performance.now();
+      const move = pointer('mouseMoved',point,1);
+      if (delay) await new Promise(resolve => setTimeout(resolve,delay));
+      const held = performance.now() - started;
+      await Promise.all([move,pointer('mouseReleased',point,0)]);
+      console.log('pointer hold', name, { requested:delay, sent:held });
       const r=await snap(name);
       assert.equal(r.name,'D7');assert.equal(r.entry,'Reviewed');
       assert.deepEqual(r.selected,['D7']);assert.equal(r.active,'bottomRight');
@@ -187,7 +192,7 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
   const base=await snap('fixed');
   const near=(a,b)=>assert.ok(Math.abs(a-b)<1.1,JSON.stringify({a,b}));
   assert.equal(base.name,'C5');assert.equal(base.entry,'17.6');
-  near(base.x.left+1,base.fixed.C5[0]);near(base.y.top+1,base.fixed.C5[1]);
+  near(base.x.left+base.x.width,base.fixed.C5[0]);near(base.y.top+base.y.height,base.fixed.C5[1]);
   assert.ok(base.x.left>base.fixed.A1[0]&&base.x.left<base.fixed.A1[0]+base.fixed.A1[2]);
   assert.equal(base.x.top,0);assert.equal(base.y.left,0);
   for(const line of [base.x,base.y])assert.equal(line.events,'none');
@@ -225,7 +230,7 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
   const header=await mode('frozen');
   assert.equal(header.topLeftCell,'A4');assert.equal(header.ySplit,3);
   const head=await snap('header');assert.equal(head.filter,0);
-  near(head.fixed.A4[1],head.y.top+1);
+  near(head.fixed.A4[1],head.y.top+head.y.height);
   await save('header');
   await choose('C49');const after=await snap('header-far');
   assert.equal(after.filter,0);assert.deepEqual(head.fixed.B3,after.fixed.B3);

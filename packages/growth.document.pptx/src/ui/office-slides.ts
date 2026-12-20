@@ -1,34 +1,48 @@
+import { reviewBlocks } from './slide-review-text.js';
+import { pptxDrawing3dRibbon } from './pptx-drawing-3d-ribbon.js';
+import { slidePaletteCss, shapePaintShortcut, rememberSlideColor, slideColorPicker, slidePaletteColor } from './slide-color-picker.js';
+import { slideDesignMenu } from './slide-design-menu.js';
+import { slideDiagramGalleries } from './slide-diagram-gallery.js';
+import { slideDrawingTemplate } from './slide-diagram-templates.js';
+import { openDrawingActions, presentationAddress } from './slide-drawing-actions.js';
+import { slideFormatCombo } from './slide-format-combo.js';
+import { cropSplitButton, pictureAdjustments, pictureStyleTools } from './slide-picture-ribbon.js';
+import { matchingShapeSize, shapeGridSettings } from './slide-shape-arrangement.js';
+import { openSlideShapePicker } from './slide-shape-picker.js';
+import { slideCustomShows } from './slide-show-controls.js';
+import { openTransitionSounds } from './slide-transition-sounds.js';
 import { openPictureExport, type PictureExportMode } from './pptx-picture-export.js';
 import type { MotionDrawing } from './slide-motion-path.js';
 import { effectGallery } from './slide-effect-gallery.js';
-import { pptxTransitionPlayback } from '@mokrew/document/drawing/pptx-transition';
+import { pptxTransitionPlayback } from '@mokrew/pptx-shared/pptx-transition';
 import { finalCommand, finalPresentation } from './slide-local-review.js';
 import { slideDiagramPicker } from './slide-diagram-picker.js';
 import { slideShapeThemeStrip, slideStyleStrip, slideIconLibrary, slideWordArtPicker, slideEquationButton, slideSymbolPicker } from './slide-ribbon-gallery.js';
 import { slideCommentTools, type CommentRibbon } from './slide-comments.js';
 import { animationRibbon, transitionClock } from './slide-ribbon-timing.js';
 import { slideChartSelector, slideNumber, slideThemeGallery, slidePaletteGallery, slideCheck } from './slide-ribbon-fields.js';
-import type { ChartElement, ChartScene } from '@mokrew/document/ui/slide-chart-scene';
+import type { ChartElement, ChartScene } from '@mokrew/document/drawing/slide-chart-scene';
 import { attachmentThumbnail } from '@mokrew/document/ui/office-attachment-thumbnail';
-import type { SlideSvgPaint } from '@mokrew/growth.document.pptx/ui';
+import { type SlideSvgPaint } from './slide-svg-paint.js';
 import { pictureModes, type AdjustmentMode } from './pptx-picture-adjustment.js';
 import { canExportPictures, canProcessPictures } from './pptx-picture-batch.js';
 import type { PictureBatchSettings, PictureExportSettings } from './pptx-picture-batch.js';
-import { slidePictureResources, slideSvgFile } from '@mokrew/document/ui/slide-picture-resources';
+import { slidePictureResources, slideSvgFile } from './slide-picture-sources.js';
 import { button, element, field as controlField, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { openSlideContentPicker, openSlideLayoutPicker, slideContentInsertions } from './slide-insert-pickers.js';
 import { slideShapeOutline } from './slide-shape-outline.js';
-import type { SlideColor } from '@mokrew/growth.document.pptx/ui';
-import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/document/drawing/pptx-placeholders';
-import { numeric, object, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { type SlideColor } from './slide-color-picker.js';
+import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
+import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { alignments, fontSizes, officeViewTools, typefaces } from '@mokrew/document/ui/office-workbench';
-import type { OfficeView, OfficeFile, SlideSelection } from '@mokrew/document/ui/office-workbench';
+import type { OfficeView, OfficeFile } from '@mokrew/document/ui/office-workbench';
 import { slideSelectionRoots, slideShapeBounds, slideTargets } from './slide-canvas-controls.js';
 import type { SlideDrawingTool, SlideInspector } from './slide-canvas-controls.js';
-import type { SlideMergeOperation } from '@mokrew/growth.document.pptx/ui';
+import { type SlideMergeOperation } from './slide-shape-merge.js';
 import type { SlideWindowArrangement } from './slide-workbench-views.js';
 import type { SlideMasterKind } from './slide-master-view.js';
 import { animationPresets, animationStarts } from './slide-animation-pane.js';
@@ -43,6 +57,11 @@ import { slideTableRange } from './slide-table-selection.js';
 import type { SlideTableTool, TablePen } from './slide-table-tools.js';
 import { chartTypeGallery } from './slide-chart-type-gallery.js';
 import { slideChartGallery, slideChartSources, slideChartToolCaptions, type SlideChartTool } from './slide-chart-tools.js';
+
+type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly string[]; cellId?: string; cellEnd?: string; sectionId?: string;
+  chartElement?: ChartElement;
+  textRange?: { start: number; end: number }; textEditing?: boolean; insertionFormat?: Fields; selectedFormats?: Fields[];
+  inheritedTextFormat?: Fields; placedText?: Fields; editorParagraphs?: Fields[] };
 
 const lastNewSlideLayout = new WeakMap<OfficeView['tools'], string>();
 
@@ -227,7 +246,7 @@ export type SlideContextControls = {
   toggleFormat: (kind: 'bold' | 'italic' | 'underline', apply: boolean) => boolean;
 };
 
-export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'), view: OfficeView, presentation: Fields, target: SlideSelection,
+export function slidesRibbon(view: OfficeView, presentation: Fields, target: SlideSelection,
   present: (show: 'beginning' | 'current' | string[]) => void, enterMaster: (kind: SlideMasterKind) => void,
   inspect: (kind: SlideInspector) => void,
   clipboard: { copy: () => Promise<void>; cut: () => Promise<void>; paste: () => Promise<void>;
@@ -473,11 +492,11 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
     tools.item(['垂直分布', 'Distribute vertically'], keys.length >= 3 && movable && topLevel
       ? slideCommand('distributeShapes', { shapeIds: keys, direction: 'vertical' }) : undefined),
     tools.item(['等高','Same height'], sharedParent
-      ? ui.matchingShapeSize(target.shapes,target.shapeOrder?.[0] ?? keys[0],slideId,'height') : undefined),
+      ? matchingShapeSize(target.shapes,target.shapeOrder?.[0] ?? keys[0],slideId,'height') : undefined),
     tools.item(['等宽','Same width'], sharedParent
-      ? ui.matchingShapeSize(target.shapes,target.shapeOrder?.[0] ?? keys[0],slideId,'width') : undefined),
+      ? matchingShapeSize(target.shapes,target.shapeOrder?.[0] ?? keys[0],slideId,'width') : undefined),
     {label:tools.label(['网格和参考线','Grid and guides']),disabled:!slideId,separated:true,
-      run:()=>ui.shapeGridSettings(tools,viewProperties,editView,canvas.gridOptions)},
+      run:()=>shapeGridSettings(tools,viewProperties,editView,canvas.gridOptions)},
   ];
   const orderCommand = (position: number) =>
     keys.length === 1 && objectIndex >= 0 && position >= 0 && position < siblings.length && position !== objectIndex
@@ -685,7 +704,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
   const shapeMenu = tools.action(['形状', 'Shapes'], 'shapes', anchor => {
     if (shapeMenu.getAttribute('aria-expanded') === 'true') return;
     shapeMenu.setAttribute('aria-expanded', 'true');
-    tools.app.act(() => ui.openSlideShapePicker(tools, anchor, canvas.draw, () => shapeMenu.setAttribute('aria-expanded', 'false')));
+    tools.app.act(() => openSlideShapePicker(tools, anchor, canvas.draw, () => shapeMenu.setAttribute('aria-expanded', 'false')));
   }, { disabled: !slideId, pressed: ['preset', 'freeform', 'curve'].includes(canvas.drawing?.kind ?? '') });
   shapeMenu.setAttribute('aria-haspopup', 'menu');
   shapeMenu.setAttribute('aria-expanded', 'false');
@@ -730,7 +749,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
       run: () => runCommand(editView({ snapToObjects: viewProperties.snapToObjects !== true })) },
     { label: tools.label(['网格间距', 'Grid spacing']), icon: 'ruler', run: () => { setGridSpacing(anchor) } },
     { label: tools.label(['网格和参考线', 'Grid and guides']), icon: 'grid-2x2',
-      run: () => ui.shapeGridSettings(tools, viewProperties, editView, canvas.gridOptions) },
+      run: () => shapeGridSettings(tools, viewProperties, editView, canvas.gridOptions) },
   ]));
   snapSettings.setAttribute('aria-haspopup', 'menu');
   snapSettings.dataset.hint = tools.label([
@@ -794,7 +813,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
         ['',['使用地址','Use address']], ...slideLinkOptions,
       ]),
   ],shapeId && keys.length===1?values=>{
-    const link=values.page?{kind:'slide',targetSlideId:values.page}:ui.presentationAddress(values.target??'');
+    const link=values.page?{kind:'slide',targetSlideId:values.page}:presentationAddress(values.target??'');
     return shapeCommand('setShapeAction',{action:link?{...link,tooltip:values.tooltip?.trim()||null}:null})!;
   }:undefined);
   const link = linkRange ? tools.form(['文字超链接', 'Text hyperlink'], 'link', [
@@ -804,7 +823,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
       hyperlink: values.target?.trim() ? { kind: 'external', target: values.target.trim() } : null })! : undefined,
   'position', canvas.formatting) : objectLink();
   const actionSettings = tools.action(['动作设置','Action settings'],'mouse-pointer-2',anchor=>{
-    if(shape&&slide)ui.openDrawingActions(tools,anchor,shape,slide,slides,slideLinkOptions,
+    if(shape&&slide)openDrawingActions(tools,anchor,shape,slide,slides,slideLinkOptions,
       (event,action)=>shapeCommand('setShapeAction',{event,action})!);
   },{disabled:keys.length!==1||!shapeId});
   const size = object(presentation.slideSize);
@@ -945,8 +964,8 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
     palette?: { shortcut?: 'fill'|'line'|'font'|'highlight'; clearHighlight?:boolean; current?: SlideColor; automatic?: boolean; noFill?: boolean; transparency?: boolean; text?: boolean;
       apply: (paint: SlideColor) => void; preview: (paint: SlideColor) => (() => void) | undefined }) => {
     const control = tools.color(caption, value ?? '', change && (value => {
-      if (palette) ui.rememberSlideColor(tools.app, { kind: 'solid', color: value });
-      if (palette?.shortcut) ui.shapePaintShortcut(tools.app,palette.shortcut,{kind:'solid',color:value});
+      if (palette) rememberSlideColor(tools.app, { kind: 'solid', color: value });
+      if (palette?.shortcut) shapePaintShortcut(tools.app,palette.shortcut,{kind:'solid',color:value});
       change(value);
     }), glyph);
     if (value === null) {
@@ -958,15 +977,15 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
       const channel = palette.shortcut;
       const fallback:SlideColor|undefined=channel==='font'?{kind:'solid',color:'#FF0000'}:
         channel==='highlight'?{kind:'solid',color:'#FFFF00'}:undefined;
-      const saved = ui.shapePaintShortcut(tools.app,channel)??fallback;
+      const saved = shapePaintShortcut(tools.app,channel)??fallback;
       const resolve = (paint:SlideColor) => {
         if (paint.kind!=='solid' || !paint.scheme) return paint;
         const theme = object(canvas.currentSlide().theme);
         return {...paint,color:solidColor(object(theme.colors)[stringValue(object(theme.colorMap)[paint.scheme]) || paint.scheme]) || paint.color};
       };
-      if (saved) control.style.setProperty('--office-swatch',ui.slidePaletteCss(resolve(saved)));
+      if (saved) control.style.setProperty('--office-swatch',slidePaletteCss(resolve(saved)));
       control.addEventListener('click',event=>{
-        const paint = ui.shapePaintShortcut(tools.app,channel)??fallback;
+        const paint = shapePaintShortcut(tools.app,channel)??fallback;
         if (!paint) return;
         event.preventDefault();
         palette.apply(resolve(paint));
@@ -982,12 +1001,12 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
       const restoreFocus = canvas.overlayFocus(anchor);
       let reset: (() => void) | undefined;
       const clear = () => { reset?.(); reset = undefined };
-      const picker = ui.slideColorPicker(tools.app, {
+      const picker = slideColorPicker(tools.app, {
         ...palette, theme: object(canvas.currentSlide().theme), sample:palette.shortcut!=='highlight'&&(palette.shortcut || palette.text) ? canvas.pickSlideColor : undefined,
         choose: paint => {
           tools.app.popups.close();
-          ui.rememberSlideColor(tools.app, paint);
-          if (palette.shortcut) ui.shapePaintShortcut(tools.app,palette.shortcut,paint);
+          rememberSlideColor(tools.app, paint);
+          if (palette.shortcut) shapePaintShortcut(tools.app,palette.shortcut,paint);
           palette.apply(paint);
         },
         preview: paint => {
@@ -1039,7 +1058,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
     const themeFamilies = [...new Set(['majorLatin','majorEastAsian','minorLatin','minorEastAsian']
       .map(role=>stringValue(scheme[role])).filter(Boolean))];
     const combo = (caption: Caption, value: string | null | undefined, options: readonly OfficeOption[],
-      parse: (value: string) => string | undefined, invalid: Caption, style: (value: string) => Fields) => ui.slideFormatCombo({
+      parse: (value: string) => string | undefined, invalid: Caption, style: (value: string) => Fields) => slideFormatCombo({
       popups: tools.app.popups, label: tools.label(caption), value: value ?? '',
       placeholder: value === null ? tools.label(mixedCaption) : undefined,
       items: [...(options === typefaces ? themeFamilies : []),...options.map(([name]) => name)], parse, invalid: tools.label(invalid),
@@ -1067,7 +1086,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
     const highlight = sharedValue(formats, format => solidColor(format.highlight).toUpperCase());
     const textColor = sharedValue(formats, format => solidColor(format.color).toUpperCase());
     const textScheme = sharedValue(formats, format => stringValue(object(format.textPaint).scheme));
-    const activeColor = textColor === null ? undefined : ui.slidePaletteColor({
+    const activeColor = textColor === null ? undefined : slidePaletteColor({
       ...object(firstFormat.textPaint), ...(textScheme === null ? { scheme: '' } : {}),
     }, textColor);
     const styles = [
@@ -1122,7 +1141,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
     const width=numeric(characterOutline.width) || 1;
     const control = colorControl(['文字轮廓颜色','Text outline color'],solidColor(characterOutline.color),
       canFormat ? color=>applyFormat({textOutline:{kind:'solid',color,width}}) : undefined,'pen-tool',{
-        current:ui.slidePaletteColor(characterOutline), text:true, transparency:true,
+        current:slidePaletteColor(characterOutline), text:true, transparency:true,
         apply:paint=>{ if (paint.kind==='solid') applyFormat({textOutline:{...paint,width}}) },
         preview:paint=>{
           if (paint.kind!=='solid') return;
@@ -1346,7 +1365,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
     tools.item(['清除本页声音操作', 'Clear this slide’s sound action'], currentTransition.sound || currentTransition.stopSound
       ? slideCommand('setSlideTransitionSound', { action: null }) : undefined),
     tools.item(['停止上一段声音', 'Stop the previous sound'], slideCommand('setSlideTransitionSound', { action: { kind: 'stop' } })),
-    { label: tools.label(['预设声音', 'Sound presets']), run: () => ui.openTransitionSounds(tools,transitionSoundMenu,transitionSound,
+    { label: tools.label(['预设声音', 'Sound presets']), run: () => openTransitionSounds(tools,transitionSoundMenu,transitionSound,
       action => tools.dispatch(slideCommand('setSlideTransitionSound', { action }))) },
     { label: tools.label(['选择 WAV 声音', 'Choose WAV sound']), run: () => pickTransitionSound(transitionSoundMenu, false) },
     { label: tools.label(['选择循环 WAV 声音', 'Choose looping WAV sound']), run: () => pickTransitionSound(transitionSoundMenu, true) },
@@ -1409,7 +1428,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
     const colorLabel = tools.label(['背景颜色', 'Background color']);
     const color = input(colorLabel, solidColor(fill.foreground) || solidColor(fill) || gradientStart, 'color');
     if (solidColor(fill.background)) end.value = solidColor(fill.background);
-    let paint: SlideColor = ui.slidePaletteColor(object(object(current.background).fill), color.value) ?? { kind: 'solid', color: color.value };
+    let paint: SlideColor = slidePaletteColor(object(object(current.background).fill), color.value) ?? { kind: 'solid', color: color.value };
     let endPreview: (() => void) | undefined;
     const stop = () => { endPreview?.(); endPreview = undefined };
     const backgroundValue = (current: SlideColor) => {
@@ -1424,9 +1443,9 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
       stop();
       if (canvas.currentSlide().id !== pageId || type.value === 'image') return;
       const value = backgroundValue(current);
-      if (value) endPreview = canvas.previewBackground(value.kind === 'solid' ? ui.slidePaletteCss(value) : value);
+      if (value) endPreview = canvas.previewBackground(value.kind === 'solid' ? slidePaletteCss(value) : value);
     };
-    const palette = ui.slideColorPicker(tools.app, {
+    const palette = slideColorPicker(tools.app, {
       theme: object(current.theme), current: paint, automatic: true, transparency: true, custom: false,
       choose: selected => {
         paint = selected;
@@ -1500,7 +1519,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
       if (!pages?.length || canvas.currentSlide().id !== pageId || type.value === 'image') return;
       const background = backgroundValue(paint);
       const commands = pages.map(slideId => ({ kind: 'presentation.setSlideBackground', slideId, background }));
-      ui.rememberSlideColor(tools.app, paint);
+      rememberSlideColor(tools.app, paint);
       stop();
       if (!dock) tools.app.popups.close();
       tools.app.act(() => tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands }));
@@ -1643,13 +1662,13 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
   const shapeColors = () => [
     colorControl(['形状填充', 'Shape fill'], fillShapes ? sharedValue(target.shapes, item => solidColor(item.fill).toUpperCase()) : undefined,
       fillShapes ? value => runCommand(paintShapes({ fill: { color: value } })) : undefined, 'paint-bucket', {
-        shortcut:'fill', current: keys.length === 1 ? ui.slidePaletteColor(object(shape?.fill)) : undefined, noFill: true, transparency: true,
+        shortcut:'fill', current: keys.length === 1 ? slidePaletteColor(object(shape?.fill)) : undefined, noFill: true, transparency: true,
         apply: paint => runCommand(paintShapes({ fill: paint.kind === 'solid' ? paint : null })),
         preview: paint => canvas.previewObjectColor('fill', paint),
       }),
     colorControl(['形状轮廓', 'Shape outline'], outlineShapes ? sharedValue(target.shapes, item => solidColor(object(item.line).color).toUpperCase()) : undefined,
       outlineShapes ? value => runCommand(paintShapeOutline({color:value})) : undefined, 'pen-line', {
-        shortcut:'line', current: keys.length === 1 ? ui.slidePaletteColor(object(shape?.line)) : undefined, transparency: true,
+        shortcut:'line', current: keys.length === 1 ? slidePaletteColor(object(shape?.line)) : undefined, transparency: true,
         apply: paint => { if (paint.kind === 'solid') runCommand(paintShapeOutline(paint)) },
         preview: paint => canvas.previewObjectColor('line', paint),
       }),
@@ -1836,7 +1855,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
         { label: tools.label(['设置背景格式', 'Format background']), icon: 'palette', run: () => openBackground(anchor) },
         { label: tools.label(['背景另存为图片','Save background as picture']),icon:'image-down',run:()=>tools.app.act(canvas.exportBackground) },
         { label: tools.label(['网格和参考线', 'Grid and guides']), icon: 'grid-2x2', separated: true,
-          run: () => ui.shapeGridSettings(tools, viewProperties, editView, canvas.gridOptions) },
+          run: () => shapeGridSettings(tools, viewProperties, editView, canvas.gridOptions) },
         { label: tools.label(['标尺', 'Ruler']), checked: view.show('ruler'), checkedRole: 'menuitemcheckbox',
           run: () => view.toggle('ruler') },
         { label: tools.label(['新建批注', 'New comment']), icon: 'message-square-plus', separated: true,
@@ -1952,19 +1971,19 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
   const chinese = (toTraditional: boolean) => {
     const control = tools.action(toTraditional ? ['简转繁', 'Simplified to Traditional'] : ['繁转简', 'Traditional to Simplified'],
       'languages', () => tools.app.act(async () => {
-        const { slideChineseEdits } = await ui.loadChineseConversion();
+        const { slideChineseEdits } = await import('./slide-chinese-engine.js');
         if (!slide) return;
-        const blocks = ui.reviewBlocks(slide,keys.length ? target.shapes : undefined,tableRange?.cells ?? (textCell?[textCell]:undefined));
+        const blocks = reviewBlocks(slide,keys.length ? target.shapes : undefined,tableRange?.cells ?? (textCell?[textCell]:undefined));
         if (blocks.length===1 && target.editorParagraphs) blocks[0]!.paragraphs=target.editorParagraphs;
         const commands = slideChineseEdits(blocks, linkRange, toTraditional);
         if (commands.length) await tools.dispatch(commands.length===1 ? commands[0]! : {kind:'document.batch',commands});
       }), { disabled: !slideId || markedFinal || Boolean(target.placedText)
-        || (keys.length>0 && !ui.reviewBlocks(slide??{},target.shapes).length) });
+        || (keys.length>0 && !reviewBlocks(slide??{},target.shapes).length) });
     control.dataset.hint += tools.label(linkRange ? [' · 所选文字', ' · Selected text'] :
       keys.length ? [' · 所选对象', ' · Selected objects'] : [' · 当前页', ' · Current slide']);
     return control;
   };
-  const shows = ui.slideCustomShows(tools, customShows, slides, index + 1, showSlides, present);
+  const shows = slideCustomShows(tools, customShows, slides, index + 1, showSlides, present);
   const painter = (continuous: boolean) => {
     const cell = shape?.type === 'table';
     const color = solidColor(firstFormat.color);
@@ -2069,9 +2088,9 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
         tools.command(['将带说明的图片转换为图示', 'Convert captioned pictures to SmartArt'], 'images',
           canConvertPictures ? slideCommand('convertPicturesToDiagram', { shapeIds: target.shapes.map(item => stringValue(item.id)) }) : undefined)),
       tools.group(['关系图','Diagrams'], tools.rows(
-        [tools.action(['流程图','Flowchart'],'workflow',()=>applyAndCloseGroup(ui.slideDrawingTemplate('flow',slideId,nextShapeId(),
+        [tools.action(['流程图','Flowchart'],'workflow',()=>applyAndCloseGroup(slideDrawingTemplate('flow',slideId,nextShapeId(),
           availableObjectBounds(),{x:0,y:0,width,height},caption=>tools.label(caption))),{disabled:!slideId})],
-        [tools.action(['思维导图','Mind map'],'network',()=>applyAndCloseGroup(ui.slideDrawingTemplate('mind',slideId,nextShapeId(),
+        [tools.action(['思维导图','Mind map'],'network',()=>applyAndCloseGroup(slideDrawingTemplate('mind',slideId,nextShapeId(),
           availableObjectBounds(),{x:0,y:0,width,height},caption=>tools.label(caption))),{disabled:!slideId})])),
       tools.group(['页脚', 'Footer'],
         tools.form(['页眉和页脚', 'Header and footer'], 'panel-bottom', [
@@ -2181,7 +2200,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
         field('to', ['整份文稿的字体（保留符号字体）', 'Font for entire presentation (except symbol fonts)'], stringValue(object(masterTheme.fonts).minorLatin)),
       ], slides.length ? ({ to }) => ({ kind: 'presentation.replacePresentationFonts', all: true, to }) : undefined),
       replaceDeckFont()),
-      tools.group(['版式与母版', 'Layout and master'], layoutAction(), ui.slideDesignMenu(view, presentation, slide),
+      tools.group(['版式与母版', 'Layout and master'], layoutAction(), slideDesignMenu(view, presentation, slide),
         tools.action(['幻灯片母版', 'Slide Master'], 'panels-top-left', () => enterMaster('slide'), { disabled: !masterPartPath })),
       tools.group(['幻灯片大小', 'Slide size'], tools.menu(['宽高比', 'Aspect ratio'], 'ratio', [
         tools.item(['宽屏 16:9', 'Widescreen 16:9'], { kind: 'presentation.setSlideSize', width: 12_192_000, height: 6_858_000, type: 'screen16x9' }),
@@ -2493,7 +2512,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
         objectEffect('setShapeEffect','glow',['形状辉光','Shape glow'],'sun'),
         objectEffect('setShapeEffect','reflection',['形状倒影','Shape reflection'],'flip-vertical'),
       ]))] : []),
-      ...(shape?.type === 'shape' ? [ui.pptxDrawing3dRibbon(tools,shape,keys.length === 1,shapeCommand)] : []),
+      ...(shape?.type === 'shape' ? [pptxDrawing3dRibbon(tools,shape,keys.length === 1,shapeCommand)] : []),
       tools.group(['合并','Merge'],merge),
       ...(hasTextBody ? [tools.group(['艺术字', 'WordArt'],
         slideStyleStrip(tools, 'text', formats, formatCharacters),
@@ -2513,7 +2532,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
       rotation(),
       tools.form(['重命名对象', 'Rename object'], 'pencil', [field('name', ['名称', 'Name'], stringValue(shape?.name))], values => shapeCommand('setShapeName', { name: values.name })!),
       tools.action(['更改形状', 'Change shape'], 'shapes', anchor => {
-        tools.app.act(() => ui.openSlideShapePicker(tools, anchor, tool => {
+        tools.app.act(() => openSlideShapePicker(tools, anchor, tool => {
           if (tool.kind === 'preset') runCommand(shapeCommand('setShapePreset', { preset: tool.preset }));
         }, () => {}, true));
       }, { disabled: shape?.type !== 'shape' || !shape.geometry || object(shape.locks).noChangeShapeType === true
@@ -2764,7 +2783,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
         tools.group(['图片', 'Picture'],
           tools.action(['图片压缩', 'Compress pictures'], 'shrink', () => canvas.compressPictures(slideId, keys.map(stringValue))),
           replacePicture(), ...(single && object(object(shape?.pictureSources).vector).resourceId ? [svgAction(true)] : []),
-          ...(single ? [ui.cropSplitButton(tools, visualCrop(), crop),masks] : [crop]), insertContent('picture'), carousel,
+          ...(single ? [cropSplitButton(tools, visualCrop(), crop),masks] : [crop]), insertContent('picture'), carousel,
           rotation(),
           tools.command(['还原原始尺寸', 'Restore original size'], 'rotate-ccw', canResize ? shapeCommand('restoreImageSize') : undefined),
           tools.action(['下载图片源文件', 'Download picture source'], 'download', () => { if (shape) tools.app.act(() => canvas.exportSource(shape)) },
@@ -2777,9 +2796,9 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
           ...(single && model ? [tools.action(['下载三维模型', 'Download 3D model'], 'download', () => tools.app.act(() => canvas.exportModel(model)))] : []),
           tools.action(['识别图片文字', 'Recognize picture text'], 'scan-text', () => { if (shape) tools.app.act(() => canvas.recognizePicture(shape)) },
             { disabled: !canAdjust })),
-        tools.group(['调整', 'Adjust'], ui.pictureAdjustments(tools, canAdjust, luminance, shapeCommand, brightness, contrast),
+        tools.group(['调整', 'Adjust'], pictureAdjustments(tools, canAdjust, luminance, shapeCommand, brightness, contrast),
           tools.rows([transparentColor, clearColor], [removeBackground, compress]),tools.rows([recolor],[customMonochrome])),
-        tools.group(['图片样式', 'Picture styles'], single ? ui.pictureStyleTools(tools, shape!, shapeCommand) : undefined,
+        tools.group(['图片样式', 'Picture styles'], single ? pictureStyleTools(tools, shape!, shapeCommand) : undefined,
           tools.rows([outline], [transparency])),
         arrangement(true),
         tools.group(['批量处理','Picture batch'], batchMenu, tools.rows([rotateSelected, deskew], [watermark, stitch]), layoutPictures,
@@ -2787,7 +2806,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
             [adjust('resize', 'shrink'), adjust('text', 'type'), adjust('watermark', 'stamp')]),
           tools.rows([adjust('crop', 'crop')], [adjust('turn', 'rotate-cw')])),
         ...(vector ? [tools.group(['矢量样式', 'Graphic styles'], ...graphicPaint)] : []),
-        ...(single ? [ui.pptxDrawing3dRibbon(tools,shape,true,shapeCommand)] : []),
+        ...(single ? [pptxDrawing3dRibbon(tools,shape,true,shapeCommand)] : []),
         ...(single ? [tools.group(['图片效果','Picture effects'],tools.rows([
           objectEffect('setPictureEffect','outerShdw',['图片阴影','Picture shadow'],'square-dashed'),
           objectEffect('setPictureEffect','softEdge',['图片软边','Picture soft edges'],'blend'),
@@ -3406,7 +3425,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
           shapeId: stringValue(shape.id), nodeId: values.node, position: values.position, text: values.text,
         })! : undefined), levelEditor('promote'), levelEditor('demote')),
       tools.group(['版式与样式', 'Layout and style'],
-        ...ui.slideDiagramGalleries(tools,appearance,object(slide?.theme),hierarchy.find(node=>node.id===selectedNode?.id),
+        ...slideDiagramGalleries(tools,appearance,object(slide?.theme),hierarchy.find(node=>node.id===selectedNode?.id),
           (kind,fields)=>runCommand(slideCommand(kind,{shapeId:stringValue(shape.id),...fields}))),
         tools.select(['图示版式', 'Diagram layout'], stringValue(appearance.layout), [
           ['horizontal', ['横向流程', 'Horizontal process']], ['vertical', ['纵向流程', 'Vertical process']],
@@ -3451,7 +3470,7 @@ export function slidesRibbon(ui: typeof import('@mokrew/growth.document.pptx/ui'
       });
       const color = (key:string,caption:Caption,source:Fields,glyph:string) => colorControl(caption,
         solidColor(source),value=>runCommand(command({[key]:{color:value}})),glyph,{
-          current:ui.slidePaletteColor(source),noFill:key!=='textColor',transparency:true,
+          current:slidePaletteColor(source),noFill:key!=='textColor',transparency:true,
           apply:paint=>runCommand(command({[key]:paint.kind==='solid' ? paint : null})), preview:()=>undefined,
         });
       const alignment = (value:string,caption:Caption,glyph:string) => tools.command(caption,glyph,

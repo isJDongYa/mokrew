@@ -1,8 +1,7 @@
 import {isDeepStrictEqual} from 'node:util';
-import {readXlsxPartTree,writeXlsxPartTree} from '../opc/partTrees.js';
 import {processMarkupCompatibility} from '@mokrew/document/opc/ooxml/mce';
 import {OOXML_NAMESPACE as ns,SUPPORTED_XLSX_NAMESPACES} from '@mokrew/document/opc/ooxml/namespaces';
-import {createXlsxXmlPartDraft,type XlsxXmlPart} from './xmlPart.js';
+import {createXlsxXmlPartDraft,type XlsxXmlPart,type XlsxXmlTree} from './xmlPart.js';
 import type {XlsxPackageSource} from './packageSource.js';
 import {activeGrid,resolveXlsxCells,resolveXlsxRows} from '../spreadsheet/worksheetGridXml.js';
 import {formatXlsxCellReference,parseXlsxCellReference} from '../spreadsheet/cellReference.js';
@@ -345,39 +344,33 @@ function onlyRebasedFormulas(before:Element,peer:Element,grid:Element) {
 
 // Apply the same editor-approved grid projection to exact replicas. Resolve the
 // active node again in the draft because structural edits can insert siblings.
-export function synchronizeGridBranches(parts:ReadonlyMap<string,XlsxXmlPart>,entries:Map<string,Uint8Array>,
-    prior?:ReadonlyMap<string,XlsxXmlPart|Uint8Array>) {
-  for(const [path,original] of parts){
-    // Number formats and pending scalar edits are bound before a structural
-    // command. Compare the peer to the state just before that command.
-    const staged=prior?.get(path);
-    const part=staged&&!(staged instanceof Uint8Array)?staged:original;
-    const sourceRoot=part.tree.children.find((n:Element)=>n.kind==='element') as Element|undefined;
-    if(sourceRoot?.name.localName!=='worksheet'||!elements(sourceRoot).some(e=>mc(e,'AlternateContent')))continue;
-    let baseline;
-    try{ baseline=locate(part) }catch{ continue }
-    if(!baseline?.mirrors?.length || baseline.competing || !entries.has(path))continue;
-    const tree=readXlsxPartTree(entries,path);
-    const root:Element=tree.children.find((n:Element)=>n.kind==='element')!;
-    const grid=activeGrid(root,root.name.namespaceUri,false)?.originalData;
-    const wrapper=elements(root).find(e=>mc(e,'AlternateContent')&&elements(e).some(m=>elements(m).includes(grid)));
-    const fail=()=>Object.assign(new Error('工作表分支关系已改变，无法无损同步。'),{code:'XLSX_GRID_CONFLICT',path});
-    if(!grid||!wrapper)throw fail();
-    const members=elements(wrapper);
-    if(!members[baseline.branch]||!elements(members[baseline.branch]!).includes(grid))throw fail();
-    const source=elements(sourceRoot)[baseline.container]!;
-    let changed=false;
-    const data=(e:Element)=>e.name.localName==='sheetData'&&e.name.namespaceUri===root.name.namespaceUri;
-    for(const index of baseline.mirrors){
-      const member=members[index];
-      const before=elements(elements(source)[index]!).find(data);
-      const peer=member&&elements(member).find(data);
-      if(!member || !peer)throw fail();
-      if(isDeepStrictEqual(peer,grid))continue;
-      if(!before||!isDeepStrictEqual(peer,before)&&!onlyRebasedFormulas(before,peer,grid))throw fail();
-      member.children[member.children.indexOf(peer)]=structuredClone(grid);
-      changed=true;
-    }
-    if(changed)writeXlsxPartTree(entries,path,tree);
+export function synchronizeGridBranch(part:XlsxXmlPart, draft:()=>XlsxXmlTree):XlsxXmlTree|undefined {
+  const path=part.path;
+  const sourceRoot=part.tree.children.find((n:Element)=>n.kind==='element') as Element|undefined;
+  if(sourceRoot?.name.localName!=='worksheet'||!elements(sourceRoot).some(e=>mc(e,'AlternateContent')))return;
+  let baseline;
+  try{ baseline=locate(part) }catch{ return }
+  if(!baseline?.mirrors?.length || baseline.competing)return;
+  const tree=draft();
+  const root:Element=tree.children.find((n:Element)=>n.kind==='element')!;
+  const grid=activeGrid(root,root.name.namespaceUri,false)?.originalData;
+  const wrapper=elements(root).find(e=>mc(e,'AlternateContent')&&elements(e).some(m=>elements(m).includes(grid)));
+  const fail=()=>Object.assign(new Error('工作表分支关系已改变，无法无损同步。'),{code:'XLSX_GRID_CONFLICT',path});
+  if(!grid||!wrapper)throw fail();
+  const members=elements(wrapper);
+  if(!members[baseline.branch]||!elements(members[baseline.branch]!).includes(grid))throw fail();
+  const source=elements(sourceRoot)[baseline.container]!;
+  let changed=false;
+  const data=(e:Element)=>e.name.localName==='sheetData'&&e.name.namespaceUri===root.name.namespaceUri;
+  for(const index of baseline.mirrors){
+    const member=members[index];
+    const before=elements(elements(source)[index]!).find(data);
+    const peer=member&&elements(member).find(data);
+    if(!member || !peer)throw fail();
+    if(isDeepStrictEqual(peer,grid))continue;
+    if(!before||!isDeepStrictEqual(peer,before)&&!onlyRebasedFormulas(before,peer,grid))throw fail();
+    member.children[member.children.indexOf(peer)]=structuredClone(grid);
+    changed=true;
   }
+  return changed ? tree : undefined;
 }

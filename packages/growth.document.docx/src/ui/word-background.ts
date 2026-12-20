@@ -1,7 +1,7 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, solidColor, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import { object, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import {openWordSettings,opt} from './word-settings.js';
 import {wordSplitButton} from './word-split-button.js';
 
@@ -10,7 +10,7 @@ const gradient=['自定义渐变…','Custom gradient…'] as const;
 const tile=['平铺','Tile'] as const;
 const stretch=['拉伸','Stretch'] as const;
 
-function backgroundActions(view:OfficeView,word:Fields,anchor:HTMLElement) {
+function backgroundActions(view:WordWorkbench,word:Fields,anchor:HTMLElement) {
   const {tools}=view;
   const close=()=>tools.app.popups.close();
   const fill=solidColor(word.pageBackground)||'#ffffff';
@@ -50,7 +50,7 @@ function backgroundActions(view:OfficeView,word:Fields,anchor:HTMLElement) {
   return {choosePicture,chooseGradient};
 }
 
-export function wordBackgroundCommands(view:OfficeView, word:Fields, anchor:HTMLElement, watermark:(anchor:HTMLElement)=>void) {
+export function wordBackgroundCommands(view:WordWorkbench, word:Fields, anchor:HTMLElement, watermark:(anchor:HTMLElement)=>void) {
   const {tools}=view;
   const root=element('div','word-background-commands');
   const {choosePicture,chooseGradient}=backgroundActions(view,word,anchor);
@@ -100,7 +100,7 @@ function backgroundTile(texture:boolean,kind:string,paper:string,ink:string,scal
   return tile.toDataURL('image/png');
 }
 
-export function wordBackgroundMenu(view:OfficeView,word:Fields,owner:HTMLButtonElement){
+export function wordBackgroundMenu(view:WordWorkbench,word:Fields,owner:HTMLButtonElement){
   const {tools}=view;
   const {choosePicture,chooseGradient}=backgroundActions(view,word,owner);
   const group=tools.label(['背景','Background']);

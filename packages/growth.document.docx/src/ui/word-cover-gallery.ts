@@ -1,6 +1,6 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { type Fields, numeric, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import { type Fields, numeric, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 
 // Read the document's own glossary. A tile names an existing entry, not a copy
 // of its runs: the normal cover-page command imports the original relationships.

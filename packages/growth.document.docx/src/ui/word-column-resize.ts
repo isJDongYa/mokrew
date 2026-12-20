@@ -1,5 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import { wordTableContentBounds, wordTableMetrics, wordTablePointFactor } from './word-table-selection.js';
 import { measureWordTableContinuation, wordTableGeometry } from './word/render/word-table-pagination.js';

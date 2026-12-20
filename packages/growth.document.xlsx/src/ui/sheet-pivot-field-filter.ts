@@ -1,6 +1,6 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, textButton } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Member = { index:number; label:string|null; selected:boolean };

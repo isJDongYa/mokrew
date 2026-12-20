@@ -161,7 +161,7 @@ export async function checkPptxSlideTabsDesktop({ activeDocument, evaluate, hit,
   await openOffice(gridFile, stage);
   await single();
   await goTo(1);
-  const cells = page(1) + ' td[data-slide-cell="6:cell:1:1"] > .slide-table-paragraph';
+  const cells = page(1) + ' td[data-slide-cell="6:cell:1:1"] .slide-table-paragraph';
   const checkTable = async label => {
     const actual = await geometry(1, cells, [['LEFT','RIGHT'],['B','C'],['LEFT','RIGHT']]);
     assert.deepEqual(actual.map(line => line.text), manifest.tableCrossCheck.paragraphs.map(row => row.text));
@@ -231,6 +231,9 @@ export async function checkPptxSlideTabsDesktop({ activeDocument, evaluate, hit,
           const emuPerPoint = manifest.unit.emuPerPoint;
           for (const height of actualColumn.styledLineHeights) checkNear(height, specification.lineHeightEmu / emuPerPoint, 'authored line height', .25);
           let expected = authored.expectedFirstLineTopFromShapeEmu / emuPerPoint;
+          if (!vertical) for (const height of actualColumn.lineSizes) {
+            checkNear(height, specification.lineHeightEmu / emuPerPoint, 'rendered paragraph with fixed line height', .25);
+          }
           if (vertical) {
             checkNear(actualColumn.laneWidth, specification.laneWidthEmu / emuPerPoint, 'authored text lane width', .25);
             // Chromium's vertical line box can be wider than the computed line-height.

@@ -1,6 +1,6 @@
 import { element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export type PdfDecoration = 'header' | 'footer' | 'page-number' | 'bates' | 'watermark';

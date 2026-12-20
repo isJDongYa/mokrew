@@ -7,9 +7,9 @@ import {queryDesktopControls} from './check-xlsx-local-queries-desktop.mjs';
 const book='pivot-filter.xlsx',sheet='Station values (2)';
 const sha=data=>createHash('sha256').update(data).digest('hex');
 export const queryFilterFixtures=[{name:book,create(path){
-  const samples=process.env.MOKREW_XLSX_QUERY_SAMPLES;
-  assert.ok(samples,'MOKREW_XLSX_QUERY_SAMPLES must point to local-queries-20261216/external');
-  copyFileSync(join(samples,'../../query-fields-20261216/mokrew/retarget.xlsx'),path);
+  const sample=process.env.MOKREW_XLSX_QUERY_PIVOT_SAMPLE;
+  assert.ok(sample,'MOKREW_XLSX_QUERY_PIVOT_SAMPLE must point to the saved pivot fixture');
+  copyFileSync(sample,path);
 }}];
 
 export async function checkQueryFilter(context){

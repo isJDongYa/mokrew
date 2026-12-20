@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 // OX-071 / OX-075. All edits run on the live AST. XML is only used to build
 // additional hostile inputs and to check neighboring part bytes after save.
 import assert from 'node:assert/strict';
@@ -9,7 +10,6 @@ import {pathToFileURL} from 'node:url';
 import {unzipSync,zipSync} from 'fflate';
 
 const fixtures = resolve(process.argv[2]), out = resolve(process.argv[3]);
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = name => import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime',name+'.js')));
 const {createPptxDocumentSession:open} = await load('session');
 const {readPptxAgentView} = await load('ast/agentView');
@@ -76,7 +76,6 @@ function change(doc,command) {
   assert.strictEqual(doc.ast(),before);
   assert.ok(doc.redo());
   assert.strictEqual(doc.ast(),after);
-  assert.equal(doc.state().legacyFallbackCount,0);
   return edit.replayCommand ?? command;
 }
 

@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,statSync} from 'node:fs';
@@ -8,7 +9,7 @@ import {chooseWorkbenchTheme} from './check-docx-visual-desktop.mjs';
 export const fixtures=['docx-01-operations-handbook.docx'];
 const name=fixtures[0],table=w=>tables(w)[0],at=(w,r,c)=>table(w).rows[r].cells[c];
 const direct=(w,r,c)=>at(w,r,c).directCellProperties??{};
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId;
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const digest=v=>sha(JSON.stringify(v));
 const clean=v=>JSON.parse(JSON.stringify(v));

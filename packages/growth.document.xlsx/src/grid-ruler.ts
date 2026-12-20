@@ -1,5 +1,5 @@
 import type {CanvasEnvironment} from '@mokrew/contracts/environment';
-import {resolveSheetFont} from '@mokrew/document/xlsx/text-layout';
+import {resolveSheetFont} from '@mokrew/xlsx-shared/text-layout';
 
 type Typeface={name?:string;size?:number;bold?:boolean;italic?:boolean};
 type Canvas=Awaited<ReturnType<CanvasEnvironment['context']>>;

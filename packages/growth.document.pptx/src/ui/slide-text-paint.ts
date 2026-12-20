@@ -1,5 +1,5 @@
-import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { slideBackgroundPattern } from './slide-shape-geometry.js';
 import { slidePaintCss } from './slide-background.js';
 

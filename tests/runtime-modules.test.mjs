@@ -102,3 +102,27 @@ test('only reachable consumers can pull shared exports into an installation', ()
   staged.get(library.name).imports.delete('dist/helper.js');
   assert.throws(() => runtimeModules(staged, true), /入口缺失/);
 });
+
+test('packaging private libraries checks the installed owner and the exact locked declaration', () => {
+  const target = { platform:'darwin', arch:'arm64' };
+  const owner = { name:'@mokrew/editor', version:'1', dependencies:{'@mokrew/text-core':'2'} };
+  const lib = { name:'@mokrew/text-core', version:'2', dependencies:{ font:'1' } };
+  const path = 'packages/editor/libraries/text-core';
+  const lock = {
+    'node_modules/@mokrew/editor': { link:true, resolved:'packages/editor' },
+    'packages/editor': owner,
+    'node_modules/@mokrew/text-core': { link:true, resolved:path },
+    [path]: lib,
+    [path + '/node_modules/font']: { version:'1' },
+  };
+  assert.deepEqual(runtimeDependencies(lock, [owner, lib], target).map(d => d.to),
+    ['node_modules/@mokrew/text-core/node_modules/font']);
+  assert.throws(() => runtimeDependencies(lock, [lib], target), /所属包/u);
+  assert.throws(() => runtimeDependencies(lock, [{...owner, dependencies:{}}, lib], target), /所属包/u);
+  assert.throws(() => runtimeDependencies({...lock, 'packages/editor':{...owner, dependencies:{'@mokrew/text-core':'1'}}},
+    [owner, lib], target), /所属包/u);
+  for (const resolved of ['packages/editor/../text-core', 'packages/editor/libraries/wrong', 'packages/editor/libraries/text-core/more']) {
+    assert.throws(() => runtimeDependencies({...lock, [resolved]:lib, 'node_modules/@mokrew/text-core':{link:true,resolved}},
+      [owner, lib], target), /不一致/u);
+  }
+});

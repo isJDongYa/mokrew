@@ -24,7 +24,7 @@ import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
-import { checkXlsxProtocol, summarizeXlsxChange, xlsxCommands, xlsxProtocol } from './ast/contract.js';
+import { summarizeXlsxChange, xlsxCommands, xlsxProtocol } from './ast/contract.js';
 import { lookupCell, advanceHandles } from './editor/handles.js';
 import { scalarFailure, validateScalarInput } from './editor/workbook.js';
 import { projectWorksheetBranches } from './ast/worksheetBranches.js';
@@ -35,6 +35,7 @@ import { createCalculationRecord, changeLog } from './ast/sessionRecords.js';
 import { openXlsxPackage } from './parser/package.js';
 import { gridExpansionPlan, applyXlsxTransaction, validateDocumentBatch, validationFingerprint } from './editor/transaction.js';
 import { parseXlsxWorkbookAst } from './parser/workbook.js';
+import { xlsxPreviewSource } from './opc/partTrees.js';
 import { projectDeferredPrint } from './preview/index.js';
 import { withoutExcelRevisionPointer } from './compiler/revisionPointer.js';
 import { materializeXlsxWorkbookAst } from './compiler/workbook.js';
@@ -250,7 +251,7 @@ function openSession(filePath,originalBytes,options) {
   const printWorkbook = ast => {
     if (!ast.preview.deferred) return ast;
     if (printCache?.source === ast) return printCache.view;
-    const preview = withSourceView(draft => projectDeferredPrint(filePath, draft, ast), ast);
+    const preview = withSourceView(draft => projectDeferredPrint(filePath, draft, ast, xlsxPreviewSource(draft)), ast);
     return {...ast,preview};
   };
   const materializedEntries = () => preserveCompatibility(materializeXlsxWorkbookAst(documentAst, sourceEntries, options));
@@ -271,8 +272,6 @@ function openSession(filePath,originalBytes,options) {
     dirty: cursor !== cleanCursor,
     canUndo: cursor > 0,
     canRedo: cursor < history.length,
-    nativeAst: true,
-    legacyFallbackCount: 0,
   });
   const serializableAst = () => cursor === cleanCursor || documentAst.source.signatureParts.length
     ? documentAst : reserveXlsxWorkbookSheetIds(documentAst, issuedSheetIdCeiling);
@@ -369,7 +368,7 @@ function openSession(filePath,originalBytes,options) {
     checkRevision();
     const operationSignal = signal && options.signal ? AbortSignal.any([signal,options.signal]) : signal ?? options.signal;
     operationSignal?.throwIfAborted();
-    checkXlsxProtocol(command);
+    if (!command || typeof command.kind !== 'string') throw new TypeError('Invalid XLSX command');
     if(!replaying&&!planOnly) restoringHistory=false;
     const generation = validationGeneration;
     if (command.kind !== 'document.removeDigitalSignatures' && documentAst.source.signatureParts.length > 0) {

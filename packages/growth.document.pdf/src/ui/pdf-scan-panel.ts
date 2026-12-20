@@ -1,5 +1,5 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel } from '@mokrew/workbench/ui/values';
+import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import type { PdfOcrBox } from './pdf-ocr-panel.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -196,7 +196,7 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   async function download(mode: 'original' | 'page', signal: AbortSignal) {
     const data = await service.export(readPages(service.selection()), mode, template.value, signal);
     signal.throwIfAborted();
-    const bytes = Uint8Array.from(atob(data.base64), character => character.charCodeAt(0));
+    const bytes = decodeBase64(data.base64);
     const url = URL.createObjectURL(new Blob([bytes], { type: data.mimeType }));
     const file = element('a');
     file.href = url;

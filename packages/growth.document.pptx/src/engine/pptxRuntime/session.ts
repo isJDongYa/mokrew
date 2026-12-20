@@ -126,7 +126,6 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   let revision = 0;
   let cleanCursor = 0;
   let savedAst = documentAst, savedRevision = 0;
-  const legacyFallbackCount = 0;
   const liveSignatureParts = () => documentAst.presentation.package.specialParts.signatures;
   let digitalSignatureParts = liveSignatureParts();
   const sourceSigned = digitalSignatureParts.length > 0;
@@ -138,7 +137,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   const sessionId = 'pptx:' + randomBytes(16).toString('hex');
   const sourceDigest = sha256Hex(input);
 
-  const snapshot = () => Object.freeze({ ast: documentAst, sourceEntries, legacyFallbackCount, revision });
+  const snapshot = () => Object.freeze({ ast: documentAst, sourceEntries, revision });
   const restore = (value) => {
     lastPreflight.delete(documentAst);
     const lineage = retainPptxNodeIdentities(branchIdentityAst ?? documentAst, value.ast);
@@ -155,8 +154,6 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     dirty: cursor !== cleanCursor,
     canUndo: cursor > 0,
     canRedo: cursor < history.length,
-    nativeAst: true,
-    legacyFallbackCount,
   });
   const materializedEntries = () => materializePptxPresentationAst(documentAst, sourceEntries);
   let lastCompilation, lastDelivery;

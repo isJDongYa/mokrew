@@ -1,3 +1,4 @@
+import { buildId, installed } from './document-check.mjs';
 // Standalone fault injection. The child owns a fresh runtime, a disposable
 // workspace and its own files. No process outside that directory is stopped.
 import assert from 'node:assert/strict';
@@ -9,9 +10,8 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {after,test} from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {RunningTree} from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
-import {createDocxDocumentSession as open,createDocxDocumentSessionWithPassword as unlock,inspectDocxContainer}
-  from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { RunningTree } = await installed('tree/dist/startup.js');
+const { createDocxDocumentSession: open,createDocxDocumentSessionWithPassword: unlock,inspectDocxContainer } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 
 const fixtures=join(resolve(process.argv[2]??process.env.MOKREW_TEST1_DIR??'../../test_echo_code/test1'),'__echoink_document_fixtures__','docx');
 const source=name=>readFileSync(join(fixtures,name));
@@ -78,7 +78,7 @@ const child=process.argv[4];
 const root=child?resolve(process.argv[3]):realpathSync(mkdtempSync(join(tmpdir(),'docx-publish-')));
 const pathAt=(root,stage)=>stage.includes('link')||stage.startsWith('racer')?file(root,'new.docx'):file(root);
 const sources=Object.fromEntries([picture,form,...images,...protectedFiles].map(name=>[name,hash(source(name))]));
-const report={tree:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),sources,observations:[]};
+const report={tree:buildId(),sources,observations:[]};
 const note=(id,stage,detail)=>report.observations.push({id,stage,...detail});
 const prepare=(dir,name=picture)=>{
   mkdirSync(project(dir),{recursive:true});

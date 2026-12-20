@@ -1,4 +1,4 @@
-import { maxSvgBytes as maximum, svgNamespace as namespace, staticSvgSource, staticSvgElement, staticSvgAttribute } from '@mokrew/document/docx/static-svg';
+import { maxSvgBytes as maximum, svgNamespace as namespace, staticSvgSource, staticSvgElement, staticSvgAttribute } from '@mokrew/docx-shared/static-svg';
 import { childOoxmlElements, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 
 export const wordSvgMime = 'image/svg+xml';

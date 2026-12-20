@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/blockStructure.mjs
+import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
 export function prepareDocxBlockMove(ast, command) {
   if (command.kind === 'word.moveChapter') return prepareChapterMove(ast, command);
   if (command.kind !== 'word.moveParagraphs') return undefined;
@@ -63,50 +63,15 @@ export function prepareDocxBlockMove(ast, command) {
 }
 
 function prepareChapterMove(ast, command) {
-  const { blocks, sections, bookmarks, comments, settings, trackChanges } = ast.word;
-  if (trackChanges || settings?.documentProtection?.enforcement || !['before', 'after'].includes(command.position)) {
-    throw new Error('Choose an editable DOCX chapter and a location in the same section');
-  }
-  const heading = id => blocks.findIndex(block => block.type === 'paragraph' && block.id.toLowerCase() === normalizedId(id));
-  const start = heading(command.sourceHeadingId), target = heading(command.targetHeadingId);
-  const source = blocks[start], destination = blocks[target];
-  const level = source?.outlineLevel;
-  const section = sections.find(item => start >= item.startBlockIndex && start < item.endBlockIndex);
-  if (!section || typeof level !== 'number' || destination?.outlineLevel !== level || start === target
-    || source.parentContentControlId || destination.parentContentControlId
-    || target < section.startBlockIndex || target >= section.endBlockIndex) {
-    throw new Error('Move a DOCX chapter next to a heading of the same level in its section');
-  }
-  const endOf = index => {
-    const next = blocks.findIndex((block, position) => position > index && position < section.endBlockIndex
-      && typeof block.outlineLevel === 'number' && block.outlineLevel <= level);
-    return next < 0 ? section.endBlockIndex : next;
-  };
-  const end = endOf(start);
-  const insert = command.position === 'before' ? target : endOf(target);
-  if (insert >= start && insert <= end) throw new Error('The DOCX chapter is already at the requested position');
-  const locations = new Map();
-  function indexBlock(block, index) {
-    if (block.type === 'paragraph') locations.set(block.id, index);
-    if (block.type === 'table') for (const row of block.rows) for (const cell of row.cells) {
-      for (const child of cell.blocks) indexBlock(child, index);
-    }
-  }
-  blocks.forEach(indexBlock);
-  for (const marker of [...bookmarks ?? [], ...comments ?? []]) {
-    const from = locations.get(marker.startParagraphId), to = locations.get(marker.endParagraphId);
-    const includes = index => index >= start && index < end;
-    if (includes(from) !== includes(to)
-      || from < start && end <= to && (insert <= from || insert > to)) {
-      throw new Error('The selected chapter would split a DOCX bookmark or comment range');
-    }
-  }
+  const result = chapterMoves(ast.word).plan(normalizedId(command.sourceHeadingId),
+    normalizedId(command.targetHeadingId), command.position);
+  if ('error' in result) throw new Error(result.error);
+  const { start, end, endBeforeId, insertBeforeId } = result;
+  const { blocks } = ast.word;
   const changedNodeIds = blocks.slice(start, end).filter(block => !block.inParagraph && block.meta?.nodeId).map(block => block.meta.nodeId);
   return Object.freeze({
     ast, changed: true, changedNodeIds: Object.freeze(changedNodeIds),
-    writeCommand: Object.freeze({ ...command, sourceHeadingId: source.id, targetHeadingId: destination.id,
-      endBeforeId: end < section.endBlockIndex ? blocks[end].id : undefined,
-      insertBeforeId: insert < section.endBlockIndex ? blocks[insert].id : undefined }),
+    writeCommand: Object.freeze({ ...command, ...result.command, endBeforeId, insertBeforeId }),
     structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'move', nodeId }))),
     inverse: Object.freeze({ kind: 'docx.internal.restore', commandKind: command.kind }),
   });

@@ -1,8 +1,9 @@
-import { pictureCarousel, pictureCarouselSpeeds } from '@mokrew/document/drawing/pptx-picture-effects';
-import type { PictureCarouselOptions } from '@mokrew/document/drawing/pptx-picture-effects';
+import { pictureCarousel, pictureCarouselSpeeds } from '@mokrew/pptx-shared/pptx-picture-effects';
+import type { PictureCarouselOptions } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { playSlideEffect } from './slide-animation-playback.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 

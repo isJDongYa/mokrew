@@ -1,7 +1,9 @@
+import { editWorkbook } from './xlsx-edit-mode.mjs';
+import { downloadedZip, installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
-import {existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 import {unzipSync,strFromU8} from 'fflate';
 
 const controls=process.env.MOKREW_XLSX_BRANCH_GUARD?.split(',')??[];
@@ -19,9 +21,7 @@ export async function checkWorksheetBranches({openOffice,resize,gridValue,until,
     const before=readFileSync(join(project,file));
     await openOffice(file,'.worksheet-grid');
     await gridValue('Calibration','B4','14');
-    if(!await evaluate('Boolean('+ui('.worksheet-formula-editing')+')'))
-      await hit('edit workbook','button.document-mode[aria-label="编辑"]');
-    await until(()=>evaluate('Boolean('+ui('.worksheet-formula-editing')+')'),'editable grid');
+    await editWorkbook({ hit, evaluate, ui, until });
     await hit('open file menu','.document-ribbon .office-file-menu');
     await hit('preview the External copy','.sheet-file-panel'+button(panel));
     await until(()=>evaluate(ui(dialog)+'?.textContent.includes("Calibration!A1, A3, B3, A4, B4")'),'the five affected positions');
@@ -52,8 +52,7 @@ export async function checkWorksheetBranches({openOffice,resize,gridValue,until,
     await hit('accept active data only in copy',checkbox);
     await hit('save independent External copy',save);
     const path=join(output,file.replace('.xlsx','（兼容副本）.xlsx'));
-    await until(()=>existsSync(path),'downloaded copy');
-    const bytes=readFileSync(path);
+    const bytes=await until(()=>downloadedZip(path),'complete workbook download');
     if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,family+'.xlsx'),bytes);
     assert.doesNotMatch(strFromU8(unzipSync(bytes)['xl/worksheets/locked.xml']),/AlternateContent/);
     const b=open(file,bytes,{preview:false});

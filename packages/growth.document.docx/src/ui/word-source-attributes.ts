@@ -1,8 +1,10 @@
 import { appendWordSchemaNotes, schemaIssueLabel } from '@mokrew/document/ui/word-schema-notes';
 import type { WordSourceAttribute, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function mountWordSourceAttributes(app: Workbench, scope: Fields, view: HTMLElement, parent: AbortSignal): void {

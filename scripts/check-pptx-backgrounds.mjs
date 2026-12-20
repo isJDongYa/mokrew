@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-backgrounds');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const { parsePptxDocument } = await import(pathToFileURL(join(tree,
@@ -57,7 +57,6 @@ test('PPTX-E084–E087 read all fill sources and save picture, texture and patte
     assert.equal(source.apply({ kind: 'presentation.setSlideBackground', slideId: slideId(source, 3), background: {
       kind: 'pattern', preset: 'ltDnDiag', foreground: { color: '#7A1943' }, background: { color: '#E0F3EA' },
     } }).changed, true);
-    assert.equal(source.state().legacyFallbackCount, 0);
     saved = source.serialize();
   } finally { source.close(); }
   const archive = unzipSync(saved);
@@ -108,7 +107,6 @@ test('Staged background bytes follow a dirty duplicated slide through source del
     const before = [...parsed.entries];
     const applied = applyPptxTransaction({ ast: parsed.ast, sourceEntries: parsed.entries, revision: 0 }, command);
     assert.equal(applied.sourceEntries, parsed.entries);
-    assert.equal(applied.legacyFallbackCount, 0);
     assert.deepEqual([...applied.sourceEntries], before);
     const nextPart = applied.ast.presentation.slides[0].directBackground.fill.partPath;
     assert.equal(applied.ast.pictureFillAssets[nextPart].dataBase64, background.dataBase64);

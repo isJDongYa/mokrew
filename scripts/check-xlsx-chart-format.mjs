@@ -60,8 +60,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const labelState = drawing(source,'Series controls').chart.plots[0].series[0].dataLabels;
   assert.equal(labelState.showCategory,true);
   apply('setChartErrorBars','Series controls',{seriesIndex:0,amount:2,endCaps:true});
-  assert.equal(source.state().nativeAst,true);
-  assert.equal(source.state().legacyFallbackCount,0);
   const saved = source.save();
   const reopened = open(path,saved);
   verifyChartFormatArchive(original,saved);

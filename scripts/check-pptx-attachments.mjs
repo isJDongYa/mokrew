@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-51-ole-embedded-linked-and-fallback.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-attachments');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -41,7 +41,6 @@ test('PPTX-E212 inserts a native AST package attachment with Unicode, exact byte
     assert.equal(changed.changed,true);
     assert.strictEqual(session.ast().source, before.source);
     assert.strictEqual(session.ast().presentation.slides[1], before.presentation.slides[1]);
-    assert.equal(session.state().legacyFallbackCount,0);
     const live = findAttachment(firstSlide(session));
     assert.ok(Object.isFrozen(live.embeddedObject));
     const liveData = live.embeddedObject;

@@ -1,7 +1,8 @@
-import { newPptxChartSpec, pptxSeriesColors } from '@mokrew/document/drawing/pptx-chart-types';
+import { newPptxChartSpec, pptxSeriesColors } from '@mokrew/pptx-shared/pptx-chart-types';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const kinds: [string, Caption][] = [

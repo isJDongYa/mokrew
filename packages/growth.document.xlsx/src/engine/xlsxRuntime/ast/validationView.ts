@@ -11,6 +11,33 @@ import { xlsxRangeMoveBounds, sparseXlsxRangeCells } from '../spreadsheet/rangeM
 
 const unavailable = new Set(['list-source-unavailable', 'formula-not-calculated', 'constraint-unavailable']);
 
+// A relative validation formula is based at the first cell of the original sqref.
+function validationFormulasAt(rule, origin, start) {
+  const formulas = {};
+  for (const key of ['formula1', 'formula2']) {
+    if (rule[key] !== undefined) {
+      formulas[key] = translateXlsxFormulaA1References(
+        rule[key], start.row - origin.row, start.column - origin.column);
+    }
+  }
+  return formulas;
+}
+
+function remainingValidation(sheetId, rule, origin, keep) {
+  const ranges = keep.map(({start, end}) => {
+    const first = formatXlsxCellReference(start);
+    const last = formatXlsxCellReference(end);
+    return first === last ? first : first + ':' + last;
+  });
+  const command = {kind: 'sheet.setDataValidation', sheetId, validationId: rule.id, ranges,
+    ...validationFormulasAt(rule, origin, keep[0].start)};
+  for (const key of ['source', 'type', 'allowBlank', 'showDropDown', 'showInputMessage', 'showErrorMessage',
+    'errorStyle', 'operator', 'promptTitle', 'prompt', 'errorTitle', 'error', 'imeMode', 'referenceState', 'listText']) {
+    if (rule[key] !== undefined) command[key] = rule[key];
+  }
+  return command;
+}
+
 function applicable(sheet, cell) {
   const coordinate = parseXlsxCellReference(cell);
   return (sheet?.dataValidations ?? []).filter(rule => rule.ranges.some(range => rangeContains(range, coordinate)));
@@ -154,19 +181,10 @@ export function readXlsxValidationOptions(ast, request, options) {
       throw new RangeError('Select a range within the validation rule');
     const keep=areas.flatMap(area=>subtractXlsxRectangle(area,remove));
     if (!keep.length) return {};
-    const ranges=keep.map(({start,end})=>{
-      const a=formatXlsxCellReference(start),b=formatXlsxCellReference(end);
-      return a===b?a:a+':'+b;
-    });
-    // A relative rule is evaluated from the first cell in sqref, including after splitting it.
-    const shift=(formula,start)=>formula===undefined?undefined:translateXlsxFormulaA1References(
-      formula,start.row-areas[0].start.row,start.column-areas[0].start.column);
-    const formulas=start=>({formula1:shift(rule.formula1,start),formula2:shift(rule.formula2,start)});
-    const {source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
-      promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText}=rule;
-    return {anchor:formulas(remove.start),remaining:{kind:'sheet.setDataValidation',sheetId:request.sheet,validationId:rule.id,
-      ranges,source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
-      promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText,...formulas(keep[0].start)}};
+    return {
+      anchor: validationFormulasAt(rule, areas[0].start, remove.start),
+      remaining: remainingValidation(request.sheet, rule, areas[0].start, keep),
+    };
   }
   const rule = applicable(sheet, request.cell).find(rule => rule.type === 'list' && !rule.showDropDown);
   if (!rule) return { options: [], total: 0 };
@@ -254,13 +272,7 @@ export function selectionRemovalPlan(ast,request,environment) {
       const keep=outside(areas);
       if(same(areas,keep))continue;
       if(!keep.length){edit('deleteDataValidation',{validationId:rule.id});continue}
-      const shift=formula=>formula===undefined?undefined:translateXlsxFormulaA1References(formula,
-        keep[0].start.row-areas[0].start.row,keep[0].start.column-areas[0].start.column);
-      const {source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
-        promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText}=rule;
-      edit('setDataValidation',{validationId:rule.id,ranges:keep.map(format),source,type,allowBlank,showDropDown,
-        showInputMessage,showErrorMessage,errorStyle,operator,promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText,
-        formula1:shift(rule.formula1),formula2:shift(rule.formula2)});
+      commands.push(remainingValidation(sheetId, rule, areas[0].start, keep));
     }
   }
   if(all||scope==='styles'||scope==='conditions'||scope==='sheetConditions'||scope==='duplicates'){

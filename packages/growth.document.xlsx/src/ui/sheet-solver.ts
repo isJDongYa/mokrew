@@ -1,6 +1,7 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { officeLabel, type Caption, type Fields } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Result = { status: string; objective?: string; optimum?: number; original?: number|null;

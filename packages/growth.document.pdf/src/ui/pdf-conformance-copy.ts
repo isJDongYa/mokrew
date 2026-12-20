@@ -1,6 +1,7 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function showPdfConformanceCopy(app:Workbench,options:Fields,source:{name:string;revision:number},signal:AbortSignal,

@@ -1,8 +1,10 @@
-import { pptxEffectPreset,pptxEffectPresets } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxEffectPreset,pptxEffectPresets } from '@mokrew/pptx-shared/pptx-timeline';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { slideTargets } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';

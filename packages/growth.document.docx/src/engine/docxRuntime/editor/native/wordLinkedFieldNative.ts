@@ -73,10 +73,10 @@ export function writeWordLinkedFieldCache(entries, path, context, command) {
     container.children.splice(from + 1, to - from, ...makeRuns(), right);
   }
   setOoxmlAttribute(anchor, wordName(context, 'dirty'), undefined);
-  pruneOldPictureCaches(entries, path, context, removed);
+  pruneOldPictureCaches(path, context, removed);
 }
 
-function pruneOldPictureCaches(entries, path, context, removed) {
+function pruneOldPictureCaches(path, context, removed) {
   const ns = wordRelationshipNamespace(context);
   const ids = new Set();
   visitOoxmlElements({ children: removed }, node => {
@@ -88,7 +88,7 @@ function pruneOldPictureCaches(entries, path, context, removed) {
     for (const attr of node.attributes) if (attr.name.namespaceUri === ns) ids.delete(attr.value);
   });
   for (const id of ids) {
-    const rel = partRelationshipById(entries, path, id, true, context.partChanges);
-    if (rel?.type.endsWith('/image')) removeRelationshipAndUnusedPart(entries, path, id, context.partChanges);
+    const rel = partRelationshipById(context.partChanges, path, id, true);
+    if (rel?.type.endsWith('/image')) removeRelationshipAndUnusedPart(context.partChanges, path, id);
   }
 }

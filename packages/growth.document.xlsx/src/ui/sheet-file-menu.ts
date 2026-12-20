@@ -5,7 +5,8 @@ import { createDocumentFile } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-export type SheetTabAction = 'save' | 'saveAs' | 'versions' | 'properties' | 'pdf' | 'image';
+import type { SheetTabAction } from '@mokrew/contracts/workbook-window';
+import { canOpenDocument } from '@mokrew/workbench/ui/document-modules';
 
 // Keep path history within the same runtime, editor owner and local workspace.
 function recentKey(app: Workbench, tab: Tab): string {
@@ -16,7 +17,7 @@ function recentFiles(app: Workbench, tab: Tab): string[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(recentKey(app, tab)) ?? '[]');
     if (Array.isArray(saved)) return saved.filter((path: unknown): path is string =>
-      typeof path === 'string' && /\.xlsx$/iu.test(path)).slice(0, 20);
+      typeof path === 'string' && canOpenDocument(path, 'xlsx')).slice(0, 20);
   } catch { /* Browsing local files still works without persistent history. */ }
   return [];
 }

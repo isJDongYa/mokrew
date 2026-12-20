@@ -1,4 +1,4 @@
-import type { OfficeView } from '@mokrew/growth.web/ui/web';
+import type { SheetWorkbench } from './sheet-workbench.js';
 
 export type SheetOcrLine={text:string;rect:[number,number,number,number];confidence:number};
 export type SheetOcrResult={lines:SheetOcrLine[];text:string;table:string[][]};
@@ -35,7 +35,7 @@ export function sheetOcrResult(lines:readonly SheetOcrLine[]):SheetOcrResult {
   return {lines:rows.flat(),text,table};
 }
 
-export async function recognizeSheetImage(view:OfficeView,pngBase64:string,signal?:AbortSignal):Promise<SheetOcrResult>{
+export async function recognizeSheetImage(view:SheetWorkbench,pngBase64:string,signal?:AbortSignal):Promise<SheetOcrResult>{
   const {tools,localData}=view;
   if(!tools.app.localRuntime)throw new Error(tools.label(['文字识别需要本机连接。','Text recognition requires a local connection.']));
   // Do not route the selected pixels to a remote runtime, even if the active target changes.

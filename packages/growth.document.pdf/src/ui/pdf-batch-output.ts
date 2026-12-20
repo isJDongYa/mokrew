@@ -1,7 +1,8 @@
 import { pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { requestDocumentPassword } from '@mokrew/document/ui/document-protection';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import type { Workbench } from '@mokrew/growth.web/ui/web';

@@ -1,4 +1,4 @@
-import { numeric, solidColor, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, solidColor, type Fields } from '@mokrew/contracts/field-values';
 
 const namespace='http://www.w3.org/2000/svg';
 function primitive(tag:string,attrs:Record<string,string|number>) {

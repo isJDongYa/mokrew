@@ -1,7 +1,9 @@
 import { button, cursor, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
-import { object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { navigationItem } from '@mokrew/document/ui/office-workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { openSlideLayoutPicker } from './slide-insert-pickers.js';

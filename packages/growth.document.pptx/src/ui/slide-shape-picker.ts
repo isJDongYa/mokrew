@@ -1,8 +1,8 @@
-import { pptxInsertableConnectorPresets, pptxInsertableShapePresets } from '@mokrew/document/drawing/pptx-drawing-presets';
+import type { SlideDrawingTool } from './slide-canvas-controls.js';
+import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { pptxInsertableConnectorPresets, pptxInsertableShapePresets } from '@mokrew/pptx-shared/pptx-drawing-presets';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeOption, OfficeTools } from '@mokrew/growth.web/ui/web';
-import type { SlideDrawingTool } from '@mokrew/growth.web/ui/web';
 
 const catalog = [
   { label: ['基本形状', 'Basic shapes'], items: [

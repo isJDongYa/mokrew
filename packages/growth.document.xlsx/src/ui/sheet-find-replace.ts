@@ -1,8 +1,9 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { sheetFindConditions } from './sheet-find-conditions.js';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export type SheetFindHit = { sheet: string; name: string; ref: string; text: string; formula: boolean;

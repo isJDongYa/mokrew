@@ -1,8 +1,10 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { element } from '@mokrew/workbench/ui/elements';
 import {isWordFillControl} from './word-control-design.js';
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const methods = new Map([[4,'SHA-1'],[12,'SHA-256'],[13,'SHA-384'],[14,'SHA-512']]);
 const modes:Record<string,Caption> = {
@@ -27,7 +29,7 @@ export function stopWordProtection(tools:OfficeTools, protection:Fields, markup:
   ], enabled ? async values=>{
     if (!algorithm || !Array.from(methods.values()).includes(algorithm) || !salt || salt.length>512)
       throw new Error(tools.label(['不支持此文档的编辑限制验证方式。','This editing restriction is not supported.']));
-    const prefix = Uint8Array.from(atob(salt),c=>c.charCodeAt(0));
+    const prefix = decodeBase64(salt);
     const bytes = new Uint8Array(prefix.length+values.password!.length*2);
     bytes.set(prefix);
     const data = new DataView(bytes.buffer);

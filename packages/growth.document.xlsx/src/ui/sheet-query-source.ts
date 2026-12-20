@@ -1,3 +1,4 @@
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import {parseSheetDateEntry,sheetDateOrders,type SheetDateOrder} from './sheet-date-entry.js';
 import {sheetRange} from '@mokrew/document/sheet-layout';
 import {readDelimited,decodeDelimited,coerceDelimited} from './sheet-csv-import.js';
@@ -151,7 +152,7 @@ export function connectionMatrix(raw:string[][],settings:TextOptions){
 }
 export function decodeQueryText(base64:string,encoding:string){
   if(base64.length>7_000_000)throw Error('文本文件不能超过 5 MiB。');
-  const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+  const bytes=decodeBase64(base64);
   try{return decodeDelimited(bytes,encoding)}
   catch(e){if(encoding!=='auto')throw e;return decodeDelimited(bytes,'gb18030')}
 }

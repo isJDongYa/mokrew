@@ -1,3 +1,4 @@
+import { clickWordRibbon } from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,16 +23,7 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   const equals = (index, value) => until(() => evaluate(query(paragraph(index)) + '?.innerText === ' + JSON.stringify(value)), value);
   const readMarks = () => evaluate('[...document.querySelectorAll(' + JSON.stringify(excerpt) + ')].map(row=>row.dataset.wordFindResult)');
   const clickOpen = async label => {
-    await until(() => exists(ribbonButton(label)), label);
-    const state = await evaluate(query(ribbonButton(label)) + '.closest("[data-office-group]")?.dataset.officeGroup');
-    if (state === 'overflow') {
-      await click(activeRibbon + ' .office-group-overflow:not([hidden])');
-      await hit('Word Editing group in overflow','[role=menuitem][aria-label="编辑"]');
-      await click('.office-group-popup button[aria-label="' + label + '"]');
-    } else if (state === 'collapsed') {
-      await click(activeRibbon + ' .office-group-trigger[aria-label="编辑"]');
-      await click('.office-group-popup button[aria-label="' + label + '"]');
-    } else await click(ribbonButton(label));
+    await clickWordRibbon({evaluate,until,mouseClick}, 'button[aria-label='+JSON.stringify(label)+']:enabled');
     await until(() => exists(panel), label + ' dialog opens');
   };
   const set = (label, value) => evaluate('(() => {' +
@@ -225,4 +217,43 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   passed('DOCX-E065');
   await toggleMax(false);
   await resize(1280,900);
+}
+
+// Reader and ribbon share a file, but the reader advances directly on Enter.
+export async function checkReaderFind({ resize, openOffice, mouseClick, call, evaluate, until, shot, passed }) {
+  await resize(1580,960);
+  await openOffice(name,paper);
+  const field = '.document-reading-controls .document-find input';
+  const focus = async () => {
+    await mouseClick(field);
+    await until(() => evaluate('document.activeElement === ' + query(field)), 'reader search focus');
+  };
+  const press = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown','keyUp'])
+      await call('Input.dispatchKeyEvent', { type, key, code:key, windowsVirtualKeyCode });
+  };
+  await focus();
+  await call('Input.insertText', { text:'Valve' });
+  const position = () => evaluate(`(() => {
+    const mark = CSS.highlights.get('echo-word-find')?.values().next().value;
+    const p = ${query(paragraph(2))};
+    if (!mark || !p?.contains(mark.startContainer)) return null;
+    const prefix = document.createRange();
+    prefix.selectNodeContents(p);
+    prefix.setEnd(mark.startContainer,mark.startOffset);
+    return [mark.toString(),prefix.toString().length];
+  })()`);
+  for (const [word,offset] of [['Valve',0],['valve',6],['Valve',12]]) {
+    if (offset) await focus();
+    await press('Enter',13);
+    await until(async () => (await position())?.[1] === offset,'one Enter advances to offset '+offset);
+    await until(() => evaluate('Boolean(document.querySelector(".word-find-outline span"))'), 'visible match contour');
+    assert.deepEqual(await position(), [word,offset]);
+    await shot('docx-reader-single-enter-'+offset);
+  }
+  await focus();
+  await press('Escape',27);
+  await until(() => evaluate('!CSS.highlights.has("echo-word-find") && !document.querySelector(".word-find-outline")'),
+    'Escape closes the reader highlight');
+  passed('DOCX-reader-single-enter');
 }

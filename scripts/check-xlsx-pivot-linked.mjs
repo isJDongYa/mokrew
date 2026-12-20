@@ -28,9 +28,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const inspect = (book, [name, cell]) => book.readWorkbookView({ view: 'pivotDetails', sheet: sheet(name), cell });
   const metadata = reports.map(report => inspect(source, report));
 
-  assert.equal(source.state().nativeAst, true);
   source.apply({ kind: 'sheet.setTypedCell', sheetId: sheet('Formula checks'), cell: 'E2', content: { kind: 'number', value: 1 } });
-  assert.equal(source.state().legacyFallbackCount, 0);
   const saved = source.save();
   const reopened = open(file, saved);
   const [compact, outline, tabular] = reports.map(report => inspect(reopened, report));

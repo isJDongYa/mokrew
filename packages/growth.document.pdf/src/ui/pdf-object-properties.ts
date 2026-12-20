@@ -1,8 +1,10 @@
+import type { PdfSelection } from './pdf-selection.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { pdfAnnotationColor, pdfAnnotationUpdateOperation, pdfEditableAnnotation } from './office-pdf-annotations.js';
-import type { PdfSelection } from '@mokrew/document/ui/office-workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { pdfNativeEditNotice } from './pdf-inline-text.js';
 import { pdfNumberProperty } from './pdf-number-property.js';

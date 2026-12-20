@@ -1,6 +1,6 @@
-import { pptxTransitionDuration, pptxTransitionPlayback, type PptxTextMatch } from '@mokrew/document/drawing/pptx-transition';
-import { numeric, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { pptxTransitionDuration, pptxTransitionPlayback, type PptxTextMatch } from '@mokrew/pptx-shared/pptx-transition';
+import { numeric, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const playing = new WeakMap<HTMLElement, () => void>();
 export function previewUsesPreviousSlide(authored: Fields, fallback: Fields): boolean {

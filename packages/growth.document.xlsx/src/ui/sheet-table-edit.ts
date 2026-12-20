@@ -1,6 +1,6 @@
 import {sheetRange,sheetColumn} from '@mokrew/document/sheet-layout';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {gridPickButton} from './sheet-tool-controls.js';
 import type {RangePicker} from './sheet-page-setup.js';

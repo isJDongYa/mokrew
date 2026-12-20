@@ -1,5 +1,6 @@
-import { numeric, object, type Fields, type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { numeric, object, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 
 // Match the first picked object's physical size. The shape tree may be
 // ordered by z position, which is independent of the user's selection order.

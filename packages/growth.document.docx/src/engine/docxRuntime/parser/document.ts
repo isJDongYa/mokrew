@@ -1,7 +1,8 @@
-// @ts-nocheck
 import { bindPartInventory } from '../ast/preservation.js';
 import { docxStage } from '../diagnostics.js';
-import { createDocxDocumentAst } from '../ast/documentAst.js';
+import type { DocxArchiveReader, DocxXmlPart } from '../ast/xmlPart.js';
+import type { DocxWorkbook } from '../ast/chartWorkbook.js';
+import { createDocxDocumentAst, type DocxSourceState } from '../ast/documentAst.js';
 import { docxArchiveView } from '../opc/archiveView.js';
 import { readWordPackage } from './wordPackage.js';
 import { parseDocxWordContent } from './wordContent.js';
@@ -10,12 +11,25 @@ import { docxXmlSourceCharacters, readDocxXmlPart } from './xmlPart.js';
 // Keep malformed, retained XML opaque when an unrelated part is edited.
 // Identical paths with replacement bytes get an independent parse.
 const retainedErrors = new WeakMap<Uint8Array, Map<string, string>>();
-export function parseDocxDocumentAst(entries, filePath, parsedParts: readonly import('../ast/xmlPart.js').DocxXmlPart[] = [], sourceMissingTargets,
-  embeddedWorkbooks: readonly import('../ast/chartWorkbook.js').DocxWorkbook[] = [], sourceReferenceProblems?: readonly import('../ast/nativeReferences.js').ReferenceProblem[], signal?: AbortSignal) {
+
+type ParseOptions = {
+  xmlParts?: readonly DocxXmlPart[];
+  source?: DocxSourceState;
+  embeddedWorkbooks?: readonly DocxWorkbook[];
+  signal?: AbortSignal;
+};
+
+export function parseDocxDocumentAst(entries: DocxArchiveReader, filePath: string, options: ParseOptions = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options))
+    throw new TypeError('Expected named DOCX parsing options');
+  const { xmlParts = [], source, embeddedWorkbooks = source?.embeddedWorkbooks ?? [], signal } = options;
+  signal?.throwIfAborted();
   docxStage('project-document');
-  const parts = new Map(parsedParts.map(part => [part.path, part]));
+  const parts = new Map(xmlParts.map(part => [part.path, part]));
   const archive = docxArchiveView(entries, parts, embeddedWorkbooks);
-  const readXmlPart = (path, maxSourceCharacters) => {
+  function readXmlPart(path: string): DocxXmlPart;
+  function readXmlPart(path: string, maxSourceCharacters: number | undefined): DocxXmlPart | undefined;
+  function readXmlPart(path: string, maxSourceCharacters?: number) {
     signal?.throwIfAborted();
     let part = parts.get(path);
     if (!part) {
@@ -37,9 +51,9 @@ export function parseDocxDocumentAst(entries, filePath, parsedParts: readonly im
       return undefined;
     }
     return part;
-  };
+  }
   const container = readWordPackage(archive, readXmlPart);
   const mainPart = readXmlPart(container.documentPart);
   const content = parseDocxWordContent(archive, filePath, container, readXmlPart);
-  return bindPartInventory(createDocxDocumentAst(container, mainPart, parts, content, sourceMissingTargets, embeddedWorkbooks, sourceReferenceProblems), entries);
+  return bindPartInventory(createDocxDocumentAst(container, mainPart, parts, content, embeddedWorkbooks, source), entries);
 }

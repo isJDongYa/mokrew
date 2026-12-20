@@ -1,3 +1,23 @@
+import { worksheetScreen, worksheetSplitAt, type GridTypeface } from './sheet-screen.js';
+import type { SheetWorkbench, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
+import { sheetPictureTools } from './sheet-picture-tools.js';
+import { sheetAdvancedSplit } from './sheet-advanced-split.js';
+import { sheetBlankRows } from './sheet-blank-rows.js';
+import { chartControls } from './sheet-chart-controls.js';
+import { openSheetRangeSharing, openSheetSurveyIntake } from './sheet-distribution.js';
+import { cancelHeaderFreeze, queueHeaderFreeze } from './sheet-freeze.js';
+import { sheetMatchTools } from './sheet-match-tools.js';
+import { askMerge, mergePreference, mergeSettings } from './sheet-merge-actions.js';
+import { openSheetNames, createNamesFromLabels } from './sheet-names.js';
+import { sheetObjectRemoval } from './sheet-object-removal.js';
+import { sheetOrganizeTools } from './sheet-organize-tools.js';
+import { sheetPictureEffects } from './sheet-picture-effects.js';
+import { sheetPictureOcr } from './sheet-picture-ocr.js';
+import { openSpellingLanguage, openProofTools } from './sheet-proof-tools.js';
+import { seriesTools } from './sheet-series.js';
+import { openSheetSort, warnSortScope } from './sheet-sorting.js';
+import { tableStyleTools, tableStyleGallery } from './sheet-table-styles.js';
+import { openSheetXmlMaps } from './sheet-xml-maps.js';
 import {conditionalMenu} from './sheet-conditional-tools.js';
 import {axisMenu} from './sheet-axes-menu.js';
 import {sheetOutlineActions} from './sheet-outline-tools.js';
@@ -40,15 +60,15 @@ import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetCo
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
 import { splitTool, moneyFormat, numberActions, stepSize } from './sheet-style-actions.js';
 import { icon, input, element, button } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { alignments } from '@mokrew/document/ui/office-workbench';
-import type { OfficeView, SheetSelection, SheetSelectionEdit, SheetFillEdit } from '@mokrew/document/ui/office-workbench';
 import type { SheetDataTool } from './sheet-data-tools.js';
 import { sheetAxisFit, sheetAxisSizes, sheetAxisVisibility, sheetColumnFieldWidth } from './sheet-dimensions.js';
 import type { SheetAxis } from './sheet-dimensions.js';
-import type { SheetReviewRequest } from '@mokrew/growth.document.xlsx/ui';
+import { type SheetReviewRequest } from './sheet-review.js';
 import { openSheetCsvImport } from './sheet-csv-import.js';
 import { numericFilterCriteria } from './sheet-filter-tools.js';
 import {sparklineTab} from './sheet-sparkline-tools.js';
@@ -108,7 +128,7 @@ const themePalettes: { name: Caption; accent: string[] }[] = [
 
 export type SheetAuditAction = 'precedents' | 'dependents' | 'errors' | 'clear' | 'clearPrecedents' | 'clearDependents';
 
-export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui'), view: OfficeView, sheets: Fields[], selected: () => SheetSelection | undefined, drawing: Fields | undefined, calculation: Fields,
+export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: () => SheetSelection | undefined, drawing: Fields | undefined, calculation: Fields,
   namedStyles: Fields[], theme: Fields, workbookProtection: Fields, definedNames: () => Fields[], dateSystem: () => '1900' | '1904',
   audit: (action: SheetAuditAction, anchor: HTMLElement, list?:boolean) => void, hasTrace: boolean,
   editNumberFormat: (anchor: HTMLElement, selection: SheetSelection) => void,
@@ -232,7 +252,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
           const restore=Boolean(saved.reference===sortingRange||saved.reference===body)&&!saved.columnSort;
           const firstCondition=records(saved.conditions)[0];
           const remembered=restore&&firstCondition&&sheetRange(stringValue(firstCondition.reference));
-          ui.openSheetSort(tools.app,{sheetId:selection.sheet,range:sortingRange,tableId,headers,saved:restore?saved:{},preview:formulaTools.previewSort,
+          openSheetSort(tools.app,{sheetId:selection.sheet,range:sortingRange,tableId,headers,saved:restore?saved:{},preview:formulaTools.previewSort,
             hasHeader:structured?hasHeader:remembered?remembered.start.row>bounds.start.row:mode==='levels'||hasHeader,
             palette:(column,hasHeader)=>view.sheetData('selection-sort',{sheet:selection.sheet,palette:true,range:sortingRange,column,hasHeader}),
             dispatch:commit});
@@ -255,7 +275,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       if(!current&&ribbon)throw new Error(tools.label(['请选择要排序的数据。','Select data to sort.']));
       const range=current||selection.range;
       if(!expanded||expanded===range||(ribbon&&!selection.range.includes(':'))){open(expanded||range);return}
-      if(ribbon){ui.warnSortScope(tools.app,range,expanded,open);return}
+      if(ribbon){warnSortScope(tools.app,range,expanded,open);return}
       tools.app.popups.menu(position,[
         {label:tools.label(['扩展到 '+expanded,'Expand to '+expanded]),icon:'table-2',run:()=>open(expanded)},
         {label:tools.label(['仅排序 '+range,'Sort only '+range]),icon:'square-dashed',run:()=>open(range)},
@@ -313,7 +333,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
     run: () => {
       const selection = selected();
       if (!selection) return;
-      ui.cancelHeaderFreeze(formulaTools.drawingGrid());
+      cancelHeaderFreeze(formulaTools.drawingGrid());
       const [row, column] = anchor ?? [selection.row, selection.column];
       const activeView = object(sheets.find(entry => entry.id === selection.sheet)?.view);
       dispatch(command('setViewState', { sheetId: selection.sheet, workbookViewId: numeric(activeView.workbookViewId),
@@ -346,7 +366,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
     const tableHead={...headerCommand,run:()=>{
       const grid=formulaTools.drawingGrid(),active=selected();
       if(!grid||!active||active.sheet!==sheetId)return;
-      ui.queueHeaderFreeze(grid,tools.app.language.startsWith('zh'),()=>{
+      queueHeaderFreeze(grid,tools.app.language.startsWith('zh'),()=>{
         const current=selected();
         return current?.sheet===active.sheet && current.cell===active.cell && current.range===active.range &&
           grid===formulaTools.drawingGrid() && !grid.classList.contains('worksheet-editing');
@@ -366,18 +386,19 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       shortcuts:[freezeOptions().firstColumn,{label:tools.label(['冻结表头','Freeze header']),run:()=>freezeOptions().tableHead.run()}],
     } : {});
   const split = tools.action(pane.state==='split'?['取消拆分','Remove split']:['拆分窗口', 'Split window'], 'panels-top-left', () => {
-    ui.cancelHeaderFreeze(formulaTools.drawingGrid());
+    cancelHeaderFreeze(formulaTools.drawingGrid());
     const selection = selected();
     if (!selection) return;
     const source = sheets.find(entry => entry.id === selection.sheet);
     const activeView = object(source?.view);
     const existing = object(activeView.pane);
-    const axes = sheetAxes(object(source?.layout) as SheetLayout);
+    const screen = worksheetScreen(source?.layout as SheetLayout | undefined, source?.gridTypeface as GridTypeface | undefined,
+      navigator.platform.startsWith('Mac'));
     const { row, column } = selection.row === 1 && selection.column === 1
       ? { row: 2, column: 2 } : selection;
     dispatch(command('setViewState', { sheetId: selection.sheet, workbookViewId: numeric(activeView.workbookViewId),
-      pane: existing.state === 'split' ? null : { state: 'split', xSplit: Math.round(axes.columns.offset(column) * 15),
-        ySplit: Math.round(axes.rows.offset(row) * 15), topLeftCell: sheetColumn(column) + row,
+      pane: existing.state === 'split' ? null : { state: 'split',
+        ...worksheetSplitAt(screen,row,column,!!activeView.showFormulas), topLeftCell: sheetColumn(column) + row,
         activePane: row > 1 && column > 1 ? 'bottomRight' : row > 1 ? 'bottomLeft' : 'topRight' },
     }));
   }, { disabled: !target, pressed: pane.state === 'split' });
@@ -707,6 +728,12 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       }),
     ],({scheme,...colors})=>tools.dispatch({kind:'workbook.setThemeColors',name:scheme,colors}));
   }
+  const fontScheme = {
+    label: tools.label(['主题字体', 'Theme fonts']),
+    run: () => {},
+    children: themeFonts.map(fonts => tools.item([fonts.name+' · '+fonts.eastAsian, fonts.name],
+      {kind:'workbook.setThemeColors', fonts})),
+  };
   const themes=tools.menu(['主题','Themes'],'palette',[
     {label:tools.label(['主题样式','Theme styles']),run:()=>{},children:themePalettes.map((p,i)=>tools.item(p.name,{
       kind:'workbook.setThemeColors',themeName:p.name[1],name:p.name[1],fonts:themeFonts[i],effect:themeEffects[i],
@@ -718,11 +745,10 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       })),
       {label:tools.label(['自定义主题颜色','Custom theme colors']),run:customColors},
     ]},
-    {label:tools.label(['主题字体','Theme fonts']),run:()=>{},children:themeFonts.map(fonts=>
-      tools.item([fonts.name+' · '+fonts.eastAsian,fonts.name],{kind:'workbook.setThemeColors',fonts}))},
+    fontScheme,
     {label:tools.label(['主题效果','Theme effects']),run:()=>{},children:themeEffects.map((effect,i)=>
       tools.item([['无阴影','柔和','深色阴影'][i]!,effect],{kind:'workbook.setThemeColors',effect}))},
-  ]);
+  ], false, 'element', { shortcuts: [{ ...fontScheme, preferredFor: ['字体', 'Fonts'] }] });
   const selectionMerges = (selection: SheetSelection | undefined) => {
     if (!selection) return [];
     const ranges = (selection.ranges ?? [selection.range]).map(sheetRange);
@@ -769,7 +795,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
           {...tools.item(['跨列居中','Center across selection'],styleCommand({alignment:{horizontal:'centerContinuous'}})),separated:true},
         ]:[]),
       ]),
-      {label:tools.label(['设置默认合并方式…','Default merge actions…']),separated:true,run:()=>ui.mergeSettings(tools.app)},
+      {label:tools.label(['设置默认合并方式…','Default merge actions…']),separated:true,run:()=>mergeSettings(tools.app)},
     ]);
   },{disabled:!target||!canMerge(target)&&!selectionMerges(target).length,compact:true});
   if(blockedTable)for(const control of [mergeArrow,mergeControl]){
@@ -804,9 +830,9 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       dispatch(edits.length>1?{kind:'document.batch',commands:edits}:edits[0]);
     };
     if(interactive&&bounds&&bounds.start.column===bounds.end.column&&selection.value){
-      const pref=ui.mergePreference(tools.app,'split');
+      const pref=mergePreference(tools.app,'split');
       if(pref==='ask'){
-        ui.askMerge(tools.app,'split',stringValue(commands[0]?.range)+' · '+tools.label(['拆分合并单元格','Unmerge cells']),
+        askMerge(tools.app,'split',stringValue(commands[0]?.range)+' · '+tools.label(['拆分合并单元格','Unmerge cells']),
           tools.label(['常规拆分','Unmerge']),tools.label(['拆分并填充内容','Unmerge and fill']),apply);
         return;
       }
@@ -900,7 +926,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
   };
   const chooseTableStyle=(anchor:HTMLElement)=>{
     const selectedTable=activeTable();
-    ui.tableStyleGallery(tools,anchor,object(selectedTable?.style),tableColors,name=>{
+    tableStyleGallery(tools,anchor,object(selectedTable?.style),tableColors,name=>{
       if(selectedTable)dispatch(command('updateTable',{tableId:selectedTable.id,style:{...object(selectedTable.style),name}}));
       else tools.app.act(()=>makeTable(anchor,name));
     });
@@ -974,7 +1000,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
     const arrow=tools.action(['拼写检查菜单','Spelling menu'],'chevron-down',anchor=>tools.app.popups.menu(anchor.getBoundingClientRect(),[
       {label:tools.label(['拼写检查(S)…','Spelling…']),shortcut:'F7',icon:'spell-check',run:()=>check.click()},
       {label:tools.label(['设置拼写检查语言(C)…','Set proofing language…']),icon:'languages',
-        run:()=>ui.openSpellingLanguage(tools.app,anchor)},
+        run:()=>openSpellingLanguage(tools.app,anchor)},
     ],{minWidth:244}),{compact:true,disabled:check.disabled});
     arrow.setAttribute('aria-haspopup','menu');
     return splitTool(check,arrow);
@@ -1195,8 +1221,8 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
     const arrow=icon('chevron-down');arrow.classList.add('office-menu-arrow');open.append(arrow);
     return open;
   };
-  const pictureOcr=ui.sheetPictureOcr(view,selected,formulaTools.read,rangeTools.batch);
-  const imageEdits=ui.sheetPictureTools(tools,selected,formulaTools.read,rangeTools.batch,ui.sheetPictureEffects(tools),pictureExport.open,
+  const pictureOcr=sheetPictureOcr(view,selected,formulaTools.read,rangeTools.batch);
+  const imageEdits=sheetPictureTools(tools,selected,formulaTools.read,rangeTools.batch,sheetPictureEffects(tools),pictureExport.open,
     drawing?.kind==='image'?stringValue(drawing.id):undefined);
   const pictureEditMenu=()=>tools.menu(['批量处理','Batch pictures'],'images',[
     {label:tools.label(['批量导出','Export']),children:pictureExport.menus,run:()=>{}},
@@ -1204,10 +1230,10 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
     ...imageEdits.slice(0,4),
     {label:tools.label(['图片颜色','Picture colors']),children:imageEdits.slice(8),run:()=>{}},
   ]);
-  const objectRemoval=ui.sheetObjectRemoval(tools,selected,formulaTools.read,rangeTools.batch);
-  const clearPictures=ui.sheetObjectRemoval(tools,selected,formulaTools.read,rangeTools.batch,'pictures-and-text');
+  const objectRemoval=sheetObjectRemoval(tools,selected,formulaTools.read,rangeTools.batch);
+  const clearPictures=sheetObjectRemoval(tools,selected,formulaTools.read,rangeTools.batch,'pictures-and-text');
   const copyTools=sheetCopyTools(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);
-  const matchTables=ui.sheetMatchTools(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);
+  const matchTables=sheetMatchTools(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);
   const outputs=tools.menu(['整表拆分与合并','Split and merge whole worksheets'],'combine',()=>
     books.outputs(outputs).filter(entry=>entry.operation==='whole'||entry.operation==='byCount'));
   outputs.disabled=!target;
@@ -1224,7 +1250,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       {...output('combine','combine'),separated:true},output('regroup','files')];
   },false,'element',{});
   mergeTables.disabled=!target;
-  const advancedSplit=ui.sheetAdvancedSplit(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);
+  const advancedSplit=sheetAdvancedSplit(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);
   const textColumns=()=>{
     const disabled=!target||sheetProtected;
     const launch=(mode:'split'|'smartSplit',anchor:HTMLElement)=>{
@@ -1247,8 +1273,8 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       workspace:view.localData.scope.workspace,accept:tools.app.tr('confirm'),
       confirm:async paths=>{directory=paths[0]??''},accepted:()=>{if(directory)next(directory)}});
   },path=>tools.app.api<PathListing>('workspace.browse',{workspace:view.localData.scope.workspace,path,skipSymbolicLinks:true}));
-  const blankRows=ui.sheetBlankRows(tools,selected,formulaTools.read,rangeTools.batch);
-  const organization=ui.sheetOrganizeTools(tools,rangeTools.active,formulaTools.read,rangeTools.batch);
+  const blankRows=sheetBlankRows(tools,selected,formulaTools.read,rangeTools.batch);
+  const organization=sheetOrganizeTools(tools,rangeTools.active,formulaTools.read,rangeTools.batch);
   const assisted=sheetFormulaTools(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);
   const series=tools.action(['填充序列','Fill series'],'list-ordered',anchor=>tools.app.form(anchor,[
         {id:'mode',label:tools.label(['序列类型','Series type']),options:[
@@ -1268,7 +1294,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
         ]},
       ], values=>fillSelection({mode:values.mode as SheetFillEdit['mode'],step:Number(values.step),unit:values.unit,
         visibleOnly:values.visibility==='visible'})),{disabled:!target || (target.ranges?.length ?? 1)>1 && !target.visibleRange});
-  const fills=ui.seriesTools({tools,selected,grouped:formulaTools.groupedSheets,read:formulaTools.read});
+  const fills=seriesTools({tools,selected,grouped:formulaTools.groupedSheets,read:formulaTools.read});
   const directionFill=()=>{
     const directions=([
       ['down',['向下填充','Fill down']],['right',['向右填充','Fill right']],
@@ -1455,7 +1481,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
               && Array.isArray(rule.ranges) && rule.ranges.length === 1 && rule.ranges[0] === range
               && Array.isArray(rule.formulas) && rule.formulas[0] === formula);
             return command('setConditionalFormattingRule', { type: 'expression', priority: existing?.priority ?? 1,
-              ruleId: existing?.id, ranges: [range], formulas: [formula], format: { fill: color } });
+              ...(existing && { ruleId: existing.id }), ranges: [range], formulas: [formula], format: { fill: color } });
           } : undefined, 'position'),
         tools.command(['清除格式', 'Clear formatting'], 'eraser', styleCommand(null), { compact: true }),
         lockCell(),
@@ -1708,12 +1734,12 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       tools.action(['使用名称','Use a name'],'tag',formulaTools.names,
         {disabled:!sheetId||!formulaTools.drawingGrid()?.hasAttribute('data-name-paste')}),
       tools.action(['名称管理器','Name manager'],'tags',anchor => {
-        ui.openSheetNames(tools.app,anchor,sheets,escaped+rangePair.map(abs).join(':'),definedNames,fields=>tools.dispatch(fields),formulaTools.read);
+        openSheetNames(tools.app,anchor,sheets,escaped+rangePair.map(abs).join(':'),definedNames,fields=>tools.dispatch(fields),formulaTools.read);
       }),
       tools.action(['根据所选内容创建名称','Create names from selection'],'tags',anchor=>{
         const value=selected();
         if(!sheetId||!value||value.sheet!==sheetId)return;
-        ui.createNamesFromLabels(tools.app,anchor,value.range,sheetId,escaped,
+        createNamesFromLabels(tools.app,anchor,value.range,sheetId,escaped,
           [...definedNames().filter(n=>!n.scopeSheetId).map(n=>stringValue(n.name)),...sheets.flatMap(s=>records(s.tables).map(t=>stringValue(t.displayName)))],
           formulaTools.read,fields=>tools.dispatch(fields));
       },{disabled:!sheetId}),
@@ -1812,7 +1838,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       launchTool('cleanup', ['清理预览', 'Cleanup preview'], 'eraser')),
       tools.group(['表单', 'Forms'],tools.action(['查看表单来料','View form responses'],'clipboard-list',anchor=>{
         const selection=selected();
-        if (selection) ui.openSheetSurveyIntake(view,anchor,selection);
+        if (selection) openSheetSurveyIntake(view,anchor,selection);
       },{disabled:!target})),
       tools.group(['工作表整理','Worksheets'],tools.action(['拆分与合并','Split and combine'],'combine',anchor=>
         tools.app.popups.menu(anchor,[...books.outputs(anchor),matchTables]),{disabled:!target}),books.split(),books.merge(),tools.action(['分拆工作表','Split worksheet'],'table-properties',anchor=>{
@@ -1850,16 +1876,16 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
         field('maximum', ['最大值（含）', 'Maximum, inclusive'], '', 'number')],
       filterAllowed ? values => command('setAutoFilterColumn', { reference: values.range, columnId: Number(values.column) - 1,
         criteria: numericFilterCriteria(values.minimum, values.maximum) }) : undefined)),
-      tools.group(['XML', 'XML'],tools.action(['XML 映射','XML mappings'],'file-code',anchor => ui.openSheetXmlMaps(view,anchor)))),
+      tools.group(['XML', 'XML'],tools.action(['XML 映射','XML mappings'],'file-code',anchor => openSheetXmlMaps(view,anchor)))),
     tools.tab('review', ['审阅', 'Review'],
       tools.group(['校对','Proofing'],
-        tools.action(['校对','Proofing'],'book-check',anchor=>ui.openProofTools(tools.app,anchor,all=>{
+        tools.action(['校对','Proofing'],'book-check',anchor=>openProofTools(tools.app,anchor,all=>{
           const selection=selected();
           if(selection)dataTool('spelling',anchor,all?{...selection,ranges:undefined,range:'A1:XFD1048576'}:selection);
         }),{disabled:!sheetId||!window.mokrew?.checkSpelling}),spelling()),
       tools.group(['共享','Share'],tools.action(['分享单元格范围','Share cell range'],'share-2',anchor=>{
         const selection=selected();
-        if (selection) ui.openSheetRangeSharing(view,anchor,selection,sheets);
+        if (selection) openSheetRangeSharing(view,anchor,selection,sheets);
       },{disabled:!target})),
       tools.group(['修订', 'Revisions'], tools.action(['工作簿修订历史', 'Workbook revision history'], 'history',
         anchor => revisionHistory?.(anchor), { disabled: !revisionHistory })),
@@ -1918,13 +1944,13 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
         tools.menu(['文本处理','Text tools'],'type',[advancedSplit,...rangeTools.textMenus]),
         tools.menu(['批量编辑','Batch edit'],'table-2',[...copyTools,fileLinks,diagonalHeader,...annotationActions,blankRows,objectRemoval]),
         tools.menu(['批量填充','Batch fill'],'list-ordered',rangeTools.fillTools)),
-      tools.group(['工作表整理','Organize worksheets'],outputs,tools.menu(['文件转换','Convert files'],'file-text',[sheetPdfImport(view),sheetCompressCopy(ui, tools,formulaTools.read)]),tools.menu(['工作表管理','Manage worksheets'],'table-properties',organization),books.merge(),
+      tools.group(['工作表整理','Organize worksheets'],outputs,tools.menu(['文件转换','Convert files'],'file-text',[sheetPdfImport(view),sheetCompressCopy(tools,formulaTools.read)]),tools.menu(['工作表管理','Manage worksheets'],'table-properties',organization),books.merge(),
         launchTool('appendSheets',['按行追加工作表','Append worksheet rows'],'rows-3'),launchTool('consolidate',['合并计算','Consolidate'],'table-2')),
       tools.group(['数据处理','Data tools'],launchTool('smartFill',['智能填充','Smart fill'],'sparkles'),
         launchTool('compareRanges',['数据对比','Compare data'],'columns-2'),
         launchTool('cleanup',['清理预览','Cleanup preview'],'eraser'),launchTool('split',['分列','Text to columns'],'columns-2')),
       tools.group(['本地工具','Local tools'],launchTool('records',['录入记录单','Data form'],'clipboard'),
-        launchTool('spelling',['拼写检查','Spelling'],'spell-check'),tools.action(['XML 映射','XML mappings'],'file-code',anchor=>ui.openSheetXmlMaps(view,anchor)))),
+        launchTool('spelling',['拼写检查','Spelling'],'spell-check'),tools.action(['XML 映射','XML mappings'],'file-code',anchor=>openSheetXmlMaps(view,anchor)))),
   ];
   // Defer secondary precision forms until after the primary insertion groups.
   const insert=tabs.find(tab=>tab.id==='insert')!;
@@ -1940,11 +1966,20 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
   }
   insert.groups.push(tools.group(['其他插入选项','More insertion options'],...advanced));
   const home=tabs[0]!;
+  // Reserve group buttons before expanding the clipboard and font controls.
+  // On very narrow windows the general overflow menu takes over.
+  home.expandedGroups = width => width >= 1240 ? 7 : width >= 990 ? 3 : width >= 720 ? 2 : undefined;
   const homeGroups = [
     ['clipboard','clipboard-paste'], ['font','type'], ['alignment','align-center'], ['numbers','file-digit'],
     ['cells','grid-2x2'], ['styles','paintbrush'], ['data','sigma'], ['sheets','table-properties'], ['edit','pencil'],
   ] as const;
-  for (const [index, [key, glyph]] of homeGroups.entries()) home.groups[index]!.sheetHome = {key, glyph};
+  const headings: Record<string, string> = {alignment:'对齐方式', numbers:'数字格式', data:'数据处理'};
+  for (const [index, [key, glyph]] of homeGroups.entries()) {
+    const group = home.groups[index]!;
+    group.key = key;
+    group.compactIcon = glyph;
+    if (tools.app.language.startsWith('zh') && headings[key]) group.heading = headings[key];
+  }
   // Keep full command titles for tooltips, search and assistive technology.
   if (tools.app.language.startsWith('zh')) {
     const abbreviations: Record<string,string> = {AutoSum:'求和', AutoFilter:'筛选', 'Freeze panes':'冻结',
@@ -2013,7 +2048,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
       [option('showFirstColumn',['第一列','First column']),option('showLastColumn',['最后一列','Last column']),
         option('showColumnStripes',['镶边列','Banded columns'])]);
     styleOptions.classList.add('sheet-table-options');
-    const thumbnails=ui.tableStyleTools(tools,tableStyle,tableColors,
+    const thumbnails=tableStyleTools(tools,tableStyle,tableColors,
       name=>view.sheetData('table-style-preview',{sheet:sheetId,tableId:table.id,style:name}),
       name=>dispatch(patchTable({name})),localPanels.beautify());
     const slicer=tools.action(['插入表格切片器','Insert table slicer'],'list-filter',anchor=>{
@@ -2182,7 +2217,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
     };
     const openChart=(anchor:HTMLElement,mode:'data'|'layout'|'styles'|'format')=>
       sheetChartOptions(tools.app,anchor,mode,drawing,dataRef,byRows,canReshape,formulaTools.pickSheet,submitChart);
-    const chartUI=series.length&&!chart.pivotSource&&sheetId?ui.chartControls(tools,sheetId,drawing,formulaTools.drawingGrid,openChart,sheetProtected):undefined;
+    const chartUI=series.length&&!chart.pivotSource&&sheetId?chartControls(tools,sheetId,drawing,formulaTools.drawingGrid,openChart,sheetProtected):undefined;
     const chartTabs:OfficeTab[]=[];
     if(chartUI&&(!drawing.partKind||['chart','title'].includes(String(drawing.partKind)))){
       chartTabs.push({...tools.tab('chartText',['文本工具','Text tools'],tools.group(['图表标题','Chart title'],
@@ -2279,7 +2314,7 @@ export function sheetRibbon(ui: typeof import('@mokrew/growth.document.xlsx/ui')
     const inserts=shapeTools(tools,sheetId,formulaTools.drawingGrid,!sheetId||sheetProtected).shapes;
     tabs.push({ ...tools.tab('drawing', picture
       ? ['图片工具', 'Picture tools'] : attachment ? ['附件格式','Attachment format'] : ['绘图工具', 'Drawing tools'],
-      ...(chartUI&&sheetId?[ui.chartControls(tools,sheetId,drawing,formulaTools.drawingGrid,openChart,sheetProtected).current]:[]),
+      ...(chartUI&&sheetId?[chartControls(tools,sheetId,drawing,formulaTools.drawingGrid,openChart,sheetProtected).current]:[]),
       ...(picture?[tools.group(['图片','Picture'],
         tools.action(['更改图片','Replace picture'],'image',control=>
           view.file(['选择替换图片','Choose replacement picture'],control,['png','jpeg','jpg','gif'],data=>

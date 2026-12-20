@@ -1,5 +1,6 @@
 import { button } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 
 type HeadingRange = { first: number; end: number };
 

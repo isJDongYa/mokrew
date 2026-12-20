@@ -1,10 +1,8 @@
 // @ts-nocheck
 import { newWordPart } from '../../ast/wordNodes.js';
 import path from 'node:path';
-import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml,
-  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { cloneOoxmlNode, findRelatedWordPart } from './wordDocumentEditor.part03.js';
+import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { cloneOoxmlNode } from './wordDocumentEditor.part03.js';
 import { requireParagraph } from './wordDocumentEditor.part04.js';
 import { createListAbstract, nextNumericId } from './wordDocumentEditor.part05.js';
 import { directWordChild, ensureContentTypeOverride, ensureNamespace, ensurePartRelationship, ensureWordChild,
@@ -42,12 +40,10 @@ function appendNumberingInstance(context, create) {
   const { entries, partPath, wordNamespace, partChanges } = context;
   const folder = path.posix.dirname(partPath);
   const conventional = path.posix.join(folder, 'numbering.xml');
-  const relation = partChanges ? partChanges.definitionPart('numbering', conventional)
-    : findRelatedWordPart(entries, partPath, /\/numbering$/u);
+  const relation = partChanges.definitionPart('numbering', conventional);
   const target = relation ?? conventional;
-  const existing = entries.has(target);
-  const document = existing && partChanges ? partChanges.read(target)
-    : existing ? parseOoxmlXml(readArchiveText(entries, target), target) : newWordPart(wordNamespace, 'numbering');
+  const existing = partChanges.has(target);
+  const document = existing ? partChanges.read(target) : newWordPart(wordNamespace, 'numbering');
   const root = childOoxmlElements(document).find(node => isWord(node, 'numbering'));
   if (!root) throw new Error('Invalid DOCX numbering definitions part');
   const part = { ...context, root, wordPrefix: root.name.prefix || 'w' };
@@ -85,10 +81,9 @@ function appendNumberingInstance(context, create) {
   if (!relation) {
     const base = wordNamespace === OOXML_NAMESPACE.strictWordprocessingml ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
       : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-    ensurePartRelationship(entries, partPath, base + '/numbering', path.posix.relative(folder, target), undefined, partChanges);
+    ensurePartRelationship(partChanges, partPath, base + '/numbering', path.posix.relative(folder, target), undefined);
   }
-  if (!relation || !existing) ensureContentTypeOverride(entries, '/' + target, 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml', partChanges);
-  if (partChanges) partChanges.write(target, document);
-  else writeArchiveText(entries, target, serializeOoxmlXml(document));
+  if (!relation || !existing) ensureContentTypeOverride(partChanges, '/' + target, 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml');
+  partChanges.write(target, document);
   return id;
 }

@@ -1,4 +1,4 @@
-import { pptxSlideSchedule } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxSlideSchedule } from '@mokrew/pptx-shared/pptx-timeline';
 import type { Shape, Slide } from './agentView.js';
 
 type Fields = Readonly<Record<string, unknown>>;

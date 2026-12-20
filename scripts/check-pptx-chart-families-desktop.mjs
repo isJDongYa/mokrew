@@ -33,7 +33,6 @@ async function createFixture(path, tree) {
         name: chartType, chartType, series, title: 'CTY-' + number + ' · ' + chartType,
         bounds: bounds(.02 + .49 * (i % 2), .035 + .49 * (Math.floor(i / 2) % 2), .46, .435), ...options });
     }
-    assert.equal(doc.state().legacyFallbackCount, 0);
     writeFileSync(path, doc.serialize());
   } finally { doc.close() }
 }

@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-comments');
 const importFrom = (name, path) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', path)));
@@ -62,7 +62,6 @@ test('PPTX-E325/E326/E327/E328/E329/E330 performs typed comment edits and reopen
   const add = (page, target, text) => ({ kind: 'presentation.addModernComment', slideId: page, anchor: target, text, ...author });
   const submit = command => {
     assert.equal(session.apply(command).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
   };
   try {
     const baseline = readOoxmlArchive(original);
@@ -122,12 +121,11 @@ test('PPTX-E325/E326/E327/E328/E329/E330 performs typed comment edits and reopen
 
 test('PPTX commits review edits in immutable AST, keeps source bytes, and the compiler reopens the same identities', () => {
   const parsed = parsePptxDocument(original);
-  const current = { ast: parsed.ast, sourceEntries: parsed.entries, revision: 0, legacyFallbackCount: 0 };
+  const current = { ast: parsed.ast, sourceEntries: parsed.entries, revision: 0 };
   const originals = new Map([...parsed.entries].map(([part, bytes]) => [part, Buffer.from(bytes)]));
   const change = (snapshot, command) => {
     const next = applyPptxTransaction(snapshot, command);
     assert.equal(next.sourceEntries, parsed.entries);
-    assert.equal(next.legacyFallbackCount, 0);
     assert.equal(next.result.changed, true);
     return next;
   };

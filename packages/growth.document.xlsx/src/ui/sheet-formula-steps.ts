@@ -1,7 +1,7 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
   read:(request:Fields,signal:AbortSignal)=>Promise<unknown>):void {

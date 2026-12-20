@@ -1,6 +1,7 @@
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
-import { numeric, officeLabel, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function slideGuideLabel(app: Workbench, guide: Fields): string {

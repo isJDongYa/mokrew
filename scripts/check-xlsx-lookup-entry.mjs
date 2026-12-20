@@ -1,8 +1,9 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {lookupWorkbook} from './check-xlsx-lookup-entry-desktop.mjs';
 import {open,sheet,batch,read,range,formula} from './xlsx-function-roundtrip.mjs';
-import {defaultFields,lookupTables,planEntry} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-lookup-plan.js';
+const { defaultFields,lookupTables,planEntry } = await installed('growth.document.xlsx/dist/ui/sheet-lookup-plan.js');
 
 const t=zh=>zh;
 const withBook=async run=>{

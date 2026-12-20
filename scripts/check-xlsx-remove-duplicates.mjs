@@ -92,7 +92,6 @@ for (const p of [true,false]) {
         assert.equal(preview(s,{...op,columns:undefined}).removed,0);
       });
       s.apply(op);
-      assert.equal(s.state().legacyFallbackCount,0);
       inspect(s,p,doc=>{
         verify(doc);
         if(p) {

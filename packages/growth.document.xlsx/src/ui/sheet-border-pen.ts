@@ -1,7 +1,7 @@
 import {borderStyles,borderLineSample} from './sheet-border-styles.js';
 import {sheetAddress,sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, solidColor, type Fields } from '@mokrew/workbench/ui/values';
+import { records, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {standardColors} from './sheet-format-pickers.js';
 import {styleRanges,borderPreset} from './sheet-style-actions.js';

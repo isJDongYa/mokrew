@@ -1,4 +1,4 @@
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { ChartSeries } from './office-chart-special.js';
 import { sheetChartScale } from './sheet-chart-scale.js';
 

@@ -1,5 +1,4 @@
 import { reconcileWordNativeVersions } from './native/wordNativeVersions.js';
-import { refreshStoreChecksums } from '../wordBindingChecksum.js';
 import { assertProtectedControls } from './controlProtection.js';
 import { checkDerivedPlan } from './derivedPlan.js';
 import { checkDocxPropertyTarget } from '../ast/propertyValues.js';
@@ -24,7 +23,6 @@ import { freezeDocxTree } from '../ast/documentAst.js';
 import { docxStage, readDocxResourceInput } from '../diagnostics.js';
 import { inspectChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
 import { stagedOfficeChartWorksheet, type OfficeChartSeriesData } from '@mokrew/document/drawing/chart-creation';
-import { docxXmlPartBytes } from '../opc/xmlPartBytes.js';
 
 const nativeCommands = new Set([
   'word.setParagraph',
@@ -188,33 +186,24 @@ export function editDocxParts(
   docxStage('native-operation',command.kind);
   const parts = new Map(ast.xmlParts.map(part => [part.path, part]));
   const changedParts = new Set<string>();
-  const compiled = new WeakMap<DocxXmlPart, Uint8Array>();
   const entries = {
     get size() { return new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).size; },
     has: (path: string) => parts.has(path) || resources.has(path) || embedded.has(path),
     peekXmlTree: (path: string) => parts.get(path)?.tree,
     keys: () => new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).keys(),
     get(path: string) {
-      const part = parts.get(path);
-      const resource = resources.get(path);
-      if (!part || !part.modified && resource) return resource;
-      let bytes = compiled.get(part);
-      if (!bytes) {
-        bytes = docxXmlPartBytes(part);
-        compiled.set(part, bytes);
-      }
-      return bytes;
+      // Byte access is only for resources and retained input. Never compile
+      // an edited XML part just to satisfy a read inside a command.
+      if (parts.get(path)?.modified) throw new Error('Read editable DOCX XML through the part tree');
+      return resources.get(path);
     },
     set(path: string, bytes: Uint8Array) {
+      if (parts.has(path) || path === '[Content_Types].xml' || path.toLowerCase().endsWith('.rels'))
+        throw new Error('Write DOCX XML through a part draft');
       const previous = this.get(path);
       if (previous === bytes || previous && Buffer.from(previous).equals(bytes)) return this;
       embedded.delete(path);
       resources.set(path, bytes);
-      parts.delete(path);
-      if (path === '[Content_Types].xml' || path.toLowerCase().endsWith('.rels')) {
-        const parsed = readDocxXmlPart(path, this);
-        parts.set(path, changedDocxXmlPart(path, parsed.tree));
-      }
       changedParts.add(path);
       return this;
     },
@@ -331,9 +320,5 @@ export function editDocxParts(
     applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
     partChanges.write(main.path, draft.tree);
   }
-  refreshStoreChecksums(ast.word?.contentControls,path=>changedParts.has(path)?entries.get(path):undefined,{
-    readPart:partChanges.read,
-    write:(path,tree)=>partChanges.write(path,tree),
-  });
   return { xmlParts: [...parts.values()], entries: resources, embeddedWorkbooks: Object.freeze([...embedded.values()]), changedParts: Object.freeze([...changedParts].sort()) };
 }

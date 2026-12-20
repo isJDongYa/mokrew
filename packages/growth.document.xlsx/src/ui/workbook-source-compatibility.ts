@@ -1,7 +1,8 @@
 import type { WorkbookSourceRow, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { openOfficeSchemaValidation } from '@mokrew/document/ui/word-schema-dialog';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 

@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { exportSlideObjectImage } from '@mokrew/document/ui/slide-picture-resources';
+import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import {renderSheetCamera,type SheetCameraPage} from './sheet-camera.js';
 
 export type PictureChoice={print:boolean;bitmap:boolean};
@@ -97,7 +97,7 @@ async function pictureSvg(source:HTMLElement,frame:HTMLElement,page:SheetCameraP
   }
   if (hide.length) {
     for (const line of hide) line.style.visibility='hidden';
-    png=await exportSlideObjectImage(source,frame);
+    png=await exportOfficeObjectImage(source,frame);
   }
   const uri=await new Promise<string>((resolve,reject)=>{
     const reader=new FileReader();
@@ -118,7 +118,7 @@ export async function worksheetPicture(page:SheetCameraPage,pictureUrl:(id:strin
   try {
     await document.fonts.ready;
     signal.throwIfAborted();
-    const png=await exportSlideObjectImage(source,frame);
+    const png=await exportOfficeObjectImage(source,frame);
     const types:Record<string,Blob>={'image/png':png};
     if (!bitmap && ClipboardItem.supports?.('image/svg+xml')) types['image/svg+xml']=await pictureSvg(source,frame,page,png);
     signal.throwIfAborted();

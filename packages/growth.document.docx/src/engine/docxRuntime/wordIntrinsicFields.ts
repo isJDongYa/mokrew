@@ -1,4 +1,4 @@
-import { wordResultSwitch } from '@mokrew/document/docx/table-formula';
+import { wordResultSwitch } from '@mokrew/docx-shared/table-formula';
 import { parseWordFieldInstruction } from './wordFieldSyntax.js';
 
 type Field = {

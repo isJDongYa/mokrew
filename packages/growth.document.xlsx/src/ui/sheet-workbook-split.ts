@@ -1,10 +1,11 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { createDocumentFile } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { PathListing } from '@mokrew/contracts/paths';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { officeLabel, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Scope={id:string;workspace?:string};

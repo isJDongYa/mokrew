@@ -33,7 +33,6 @@ test('PPTX-V021 reports one source-located geometry violation in a 160-page comp
     assert.match(invalid.detail, /attribute 'cy'.*minInclusive/u);
     assert.equal(opened.apply({ kind: 'presentation.setShapeTransform', slideId: last.id, shapeId: marker.id,
       bounds: { ...marker.bounds, height: 1_097_280 } }).changed, true);
-    assert.equal(opened.state().legacyFallbackCount, 0);
     const written = opened.save();
     const decoded = unzipSync(written), original = unzipSync(bytes);
     assert.equal(Object.keys(decoded).length, 389);

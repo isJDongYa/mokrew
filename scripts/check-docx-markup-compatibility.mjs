@@ -1,3 +1,4 @@
+import { buildId, installed } from './document-check.mjs';
 // MC-03/05/06/08: real package copies, projected markup, native edits and conversion gates.
 import assert from 'node:assert/strict';
 import {test,after} from 'node:test';
@@ -6,11 +7,11 @@ import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {unzipSync,zipSync,strToU8,strFromU8} from 'fflate';
 import {SaxesParser} from 'saxes';
-import {createDocxDocumentSession as open,inspectDocxContainer} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { createDocxDocumentSession: open,inspectDocxContainer } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 const source=join(resolve(process.argv[2]??process.env.MOKREW_TEST1_DIR??'../../test_echo_code/test1'),'__echoink_document_fixtures__','docx');
 const output=resolve(process.argv[3]??'dist/test-results/docx-markup-compatibility');
 mkdirSync(output,{recursive:true});
-const report={build:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),samples:{},cases:[],inventory:[],refused:[],plans:[],saved:[]};
+const report={build:buildId(),samples:{},cases:[],inventory:[],refused:[],plans:[],saved:[]};
 const hash=data=>createHash('sha256').update(data).digest('hex');
 function read(name){
   const b=readFileSync(join(source,name));
@@ -19,7 +20,7 @@ function read(name){
 }
 after(()=>{
   for(const [name,digest] of Object.entries(report.samples))assert.equal(hash(readFileSync(join(source,name))),digest);
-  assert.equal(readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),report.build);
+  assert.equal(buildId(),report.build);
   writeFileSync(join(output,'markup-compatibility.json'),JSON.stringify(report,null,2)+'\n');
 });
 const brief='brief.xml',links='_rels/brief.xml.rels',types='[Content_Types].xml';
@@ -55,7 +56,6 @@ function edit(s,command){
 }
 function persist(s,label){
   const bytes=s.save();
-  assert.equal(s.state().legacyFallbackCount,0);
   s.close();
   const file=label+'.docx';
   writeFileSync(join(output,file),bytes);

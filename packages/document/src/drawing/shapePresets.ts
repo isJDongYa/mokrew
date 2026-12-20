@@ -11392,6 +11392,8 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
   // ISO/IEC 29500-1 Ed. 5, DrawingMLGeometries / presetShapeDefinitions.xml L18709.
   // The 2016 annex omitted this preset. SHA-256 of Ed. 5 XML
   // a546e36a44aa44cfdde6cd9d28380081bb232505490c98d21fa39bb193051843
+  // ISO/IEC 29500-1:2026 OfficeOpenXML-DrawingMLGeometries.zip, presetShapeDefinitions.xml, line 18709.
+  // SHA-256 a546e36a44aa44cfdde6cd9d28380081bb232505490c98d21fa39bb193051843
   "upArrow": {
     "connections": [{"angle": "3cd4", "position": {"x": "hc", "y": "t"}}, {"angle": "cd2", "position": {"x": "l", "y": "y2"}}, {"angle": "cd4", "position": {"x": "hc", "y": "b"}}, {"angle": "0", "position": {"x": "r", "y": "y2"}}],
     "textRectangle": {"l": "x1", "t": "y1", "r": "x2", "b": "b"},

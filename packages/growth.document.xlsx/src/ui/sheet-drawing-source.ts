@@ -2,7 +2,7 @@ import {paintPictureColors} from './sheet-picture-bitmap.js';
 import { shapePreview } from './sheet-shape-preview.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 
 type Fields = Record<string, unknown>;
 type GroupCanvas = { x: number; y: number; width: number; height: number };

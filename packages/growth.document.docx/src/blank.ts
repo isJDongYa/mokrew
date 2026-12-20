@@ -54,7 +54,7 @@ export function createBlankDocxAst() {
       indent(2),
     ])),
   ];
-  return parseDocxDocumentAst(new Map(), 'Untitled.docx', parts, []);
+  return parseDocxDocumentAst(new Map(), 'Untitled.docx', { xmlParts: parts, source: { sourceMissingTargets: [] } });
 }
 
 export function createBlankDocx(): Uint8Array {

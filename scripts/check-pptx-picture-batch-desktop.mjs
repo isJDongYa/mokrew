@@ -1,3 +1,4 @@
+import { downloadedZip } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,11 +43,6 @@ export function preparePptxPictureBatchCopies(project) {
 const selected = ['4', '5'];
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const asBuffer = bytes => Buffer.from(bytes);
-function downloadedZip(path) {
-  if (!existsSync(path)) return;
-  const bytes=readFileSync(path);
-  return bytes.length>=22 && bytes.readUInt32LE(bytes.length-22)===0x06054b50 && bytes;
-}
 const rgba = (canvas, x, y) => [...canvas.getImageData(x, y, 1, 1).data];
 async function canvasFor(bytes) {
   const image = await loadImage(asBuffer(bytes));

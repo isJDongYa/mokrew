@@ -1,7 +1,8 @@
+import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView, OfficeFile, SheetSelection } from '@mokrew/document/ui/office-workbench';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import type { RangePicker } from './sheet-page-setup.js';
 import { captureSheetCamera, type SheetCameraPage } from './sheet-camera.js';
 
@@ -179,14 +180,14 @@ export function pictureRangeLabel(value:string):string {
   return value;
 }
 
-export function sheetPictureImport(view:OfficeView,selected:()=>SheetSelection|undefined,read:Read,
+export function sheetPictureImport(view:SheetWorkbench,selected:()=>SheetSelection|undefined,read:Read,
   batch:Batch,pick?:RangePicker,pictureUrl?:Resource,sheetName?:string):MenuAction[]{
   return (['float','cell','output'] as const).map(mode=>
     pictureAction(view,selected,read,mode==='output'?{mode}:{mode,batch},pick,pictureUrl,sheetName));
 }
 
 // Keep the menu's range fixed while a picker is open. Only the active sheet may supply its data.
-export function sheetPictureContext(view:OfficeView,current:()=>SheetSelection|undefined,read:Read,
+export function sheetPictureContext(view:SheetWorkbench,current:()=>SheetSelection|undefined,read:Read,
   pick?:RangePicker,pictureUrl?:Resource) {
   return (sheet:string,ranges:readonly string[]):MenuAction=>{
     const selected=()=>{
@@ -198,7 +199,7 @@ export function sheetPictureContext(view:OfficeView,current:()=>SheetSelection|u
   };
 }
 
-function pictureAction(view:OfficeView,selected:()=>SheetSelection|undefined,read:Read,
+function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined,read:Read,
   action:PictureAction,pick?:RangePicker,pictureUrl?:Resource,sheetName?:string):MenuAction {
   const {tools}=view,{mode}=action;
   const t:Label=(zh,en)=>tools.label([zh,en]);

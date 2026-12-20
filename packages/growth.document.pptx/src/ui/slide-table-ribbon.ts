@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { slideTableAppearance } from './slide-table-appearance.js';
 import { alignments } from '@mokrew/document/ui/office-workbench';

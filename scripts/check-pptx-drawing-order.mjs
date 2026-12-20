@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-drawing-order');
 const load = (pkg, member) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', pkg, 'dist', member)));
@@ -63,7 +63,6 @@ for (const { file, slideId, shapeId, position, before, after, label } of cases) 
       assert.equal(next.structuralChanges[0].after, position);
       const agent = doc.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId, shapeId } });
       assert.equal(agent.pptx.shape.position, position);
-      assert.equal(doc.state().legacyFallbackCount, 0);
       const compiled = compilePptxArchive(doc.ast(), authored).bytes;
       assert.deepEqual(compiled, doc.serialize());
       const native = readOoxmlArchive(compiled);

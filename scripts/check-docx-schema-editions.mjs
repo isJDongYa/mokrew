@@ -1,20 +1,21 @@
+import { buildId, installed } from './document-check.mjs';
 // Exercise the native AST and compiler with both OOXML families in memory.
 import assert from 'node:assert/strict';
 import {test,after} from 'node:test';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
-import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
-import {compileDocxArchive} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
-import {readOoxmlArchive} from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
-import {parseOoxmlXml} from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
+const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+const { readOoxmlArchive } = await installed('document/dist/opc/opc/package.js');
+const { parseOoxmlXml } = await installed('document/dist/opc/ooxml/xmlAst.js');
 import {editionInputs,readSource,main,settings,sha} from './docx-edition-inputs.mjs';
 
 const samples = process.argv[2] ?? process.env.MOKREW_TEST1_DIR;
 assert.ok(samples, 'Set MOKREW_TEST1_DIR or pass a sample directory');
 const root = resolve(samples), out = process.argv[3];
 const source=readSource(root);
-const report={tree:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),source:sha(source),rows:[]};
+const report={tree:buildId(),source:sha(source),rows:[]};
 const rules={'hint-cs':'hint-cs','fmt-decimalFullWidth2':'strict-number-format','math-empty':'math-empty-delete','pict-office':'picture-office-lock'};
 const byType=new Set(['lexical','structure','xml']);
 if(out)mkdirSync(out,{recursive:true});

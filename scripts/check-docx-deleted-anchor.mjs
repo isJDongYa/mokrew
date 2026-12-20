@@ -1,10 +1,11 @@
+import { installed, buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {unzipSync} from 'fflate';
-import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 import {capture,independent} from './check-docx-compile-inputs.mjs';
 
 export const certificate=['docx-85-tidal-archive-certificate.docx'];
@@ -25,7 +26,6 @@ export function summary(s,accepted){
   if(accepted)assert.throws(()=>s.read(rev('30')),/失效/u);
   else assert.equal(s.read(rev('30')).word.item.text,'Northern register');
   assert.equal(s.read(rev('31')).word.item.text,'Western register');
-  assert.equal(s.state().legacyFallbackCount,0);
   return {fields,revisions,comments,breaks,paragraphs:blocks.map(p=>[p.id,p.text])};
 }
 export function compilePair(s,dir){
@@ -90,7 +90,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
     const result=compilePair(s,dir);
     assert.equal(hash(readFileSync(path)),hash(bytes));
     writeFileSync(join(dir,'pair.json'),JSON.stringify({name,original,hash:hash(bytes),
-      build:hash(readFileSync('dist/tree/tree-lock.json')),...result},null,2)+'\n');
+      build:buildId(),...result},null,2)+'\n');
     console.log('Verified deletion and four independent compilations');
   }finally{s.close()}
 }

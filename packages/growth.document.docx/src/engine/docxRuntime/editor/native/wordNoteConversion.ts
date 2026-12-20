@@ -12,17 +12,17 @@ import {
 const relationNamespaces = new Set([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes]);
 const officeVml = 'urn:schemas-microsoft-com:office:office';
 
-export function convertWordNote(entries, documentPart, context, noteId, reverse) {
+export function convertWordNote(documentPart, context, noteId, reverse) {
     const from = reverse ? 'endnote' : 'footnote';
     const to = reverse ? 'footnote' : 'endnote';
-    const footnotes = openWordNotesPart(entries, documentPart, context, from);
+    const footnotes = openWordNotesPart(documentPart, context, from);
     if (!footnotes) throw new Error('DOCX footnotes part is unavailable');
     const old = requireWordNote(footnotes.root, context, from, noteId);
     const active = activeWordElements(context);
     const references = findOoxmlElements(context.body, context.wordNamespace, from + 'Reference')
         .filter(reference => getOoxmlAttribute(reference, context.wordNamespace, 'id') === noteId);
     if (!references.some(reference => active.has(reference))) throw new Error('DOCX footnote has no active body reference');
-    const endnotes = ensureWordNotesPart(entries, documentPart, context, to);
+    const endnotes = ensureWordNotesPart(documentPart, context, to);
     const endnoteId = nextNoteId(endnotes.root, context, noteId, to);
     const moved = cloneOoxmlNode(old);
     rename(moved, to);
@@ -36,13 +36,13 @@ export function convertWordNote(entries, documentPart, context, noteId, reverse)
                 if (!attribute.value) continue;
                 const previous = attribute.value;
                 if (!copied.has(previous)) {
-                    const relationship = partRelationshipById(entries, footnotes.partPath, previous, true, context.partChanges);
+                    const relationship = partRelationshipById(context.partChanges, footnotes.partPath, previous, true);
                     if (!relationship?.type || !relationship.target) throw new Error('DOCX footnote references an unavailable part relationship');
                     const external = relationship.targetMode === 'External';
                     const address = external || relationship.target.startsWith('/') ? relationship.target
                         : posix.join('/', posix.dirname(footnotes.partPath), relationship.target);
-                    copied.set(previous, ensurePartRelationship(entries, endnotes.partPath, relationship.type, address,
-                        external ? 'External' : 'Internal', context.partChanges));
+                    copied.set(previous, ensurePartRelationship(context.partChanges, endnotes.partPath, relationship.type, address,
+                        external ? 'External' : 'Internal'));
                 }
                 attribute.value = copied.get(previous);
             }

@@ -1,7 +1,8 @@
+import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
+import type { SheetWorkbench } from './sheet-workbench.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 
@@ -61,7 +62,7 @@ export function pdfTableCommands(tables:Table[],name:string,model:Fields,t:Label
   if(!sheetId||model.locked)throw new Error(t('工作簿结构受保护，不能添加工作表','Cannot add a sheet to a protected workbook'));
   if(!tables.length)throw new Error(t('请至少勾选一个表区','Select at least one table'));
   const title=name.trim();
-  if(!title||title.length>31||/[\\/:?*\[\]]/u.test(title)||title.startsWith("'")||title.endsWith("'")||
+  if(worksheetNameIssue(title) ||
     records(model.sheets).some(s=>stringValue(s.name).toLowerCase()===title.toLowerCase()))
     throw new Error(t('请输入未使用的有效工作表名称','Choose an unused worksheet name'));
   const commands:Fields[]=[{kind:'workbook.addSheet',name:title}];
@@ -80,7 +81,7 @@ export function pdfTableCommands(tables:Table[],name:string,model:Fields,t:Label
   return commands;
 }
 
-export function sheetPdfImport(view:OfficeView):MenuAction {
+export function sheetPdfImport(view:SheetWorkbench):MenuAction {
   const {tools,localData}=view,{app}=tools;
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const label=t('PDF 转 Excel','PDF to Excel');

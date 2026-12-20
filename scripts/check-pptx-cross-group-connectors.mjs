@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-cross-group-connectors');
 const from = (name, target) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', target)));
@@ -162,7 +162,6 @@ if (process.argv.includes('--generate')) {
       checkBinding(session, copiedLine.id);
       assert.ok(session.redo());
       assert.strictEqual(session.ast(), after);
-      assert.equal(session.state().legacyFallbackCount, 0);
       await writeAndReopen(session, 'pptx-86-two-transformed-groups-reopened.pptx', saved => {
         checkBinding(saved, outerLine.id);
         checkBinding(saved, copiedLine.id);
@@ -208,7 +207,6 @@ if (process.argv.includes('--generate')) {
       assert.ok(distance(endpointPair(session, cross.id)[0], freeInPage) < 3);
       checkBinding(session, cross.id);
       checkBinding(session, inner.id);
-      assert.equal(session.state().legacyFallbackCount, 0);
       assert.strictEqual(session.ast().source, input.source);
       await writeAndReopen(session, 'pptx-86-single-end-cross-group-reopened.pptx', saved => {
         assert.equal(location(saved, cross.id).shape.startConnection, undefined);

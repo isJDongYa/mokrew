@@ -97,8 +97,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   assert.equal(cached.structuralChanges[0].property,'chartCaches');
   assert.deepEqual(cached.changedParts,[xlsxChartPart]);
   assert.equal(edit({kind:'sheet.refreshChartCaches',drawingId:source.drawings[0].id}).changed,false);
-  assert.equal(book.state().nativeAst,true);
-  assert.equal(book.state().legacyFallbackCount,0);
   const saved = save();
   assertMiniChartPackage(original,saved);
   const reopened = open(path,saved);

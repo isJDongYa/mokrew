@@ -54,7 +54,6 @@ test('XLSX-E111 copies one complete worksheet into a different native workbook w
   for(const part of selected.parts) assert.doesNotMatch(Buffer.from(part.base64,'base64').toString(),/UNRELATED-FIELD-NOTES/);
   const result=incoming.apply({kind:'workbook.importWorksheet',transfer:selected});
   assert.equal(result.changed,true);
-  assert.equal(incoming.state().legacyFallbackCount,0);
   checkReopened(incoming);
   incoming.undo();
   assert.deepEqual(incoming.serialize(),readFileSync(destination));

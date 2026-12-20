@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 // Exercise the installed macOS menu on a working copy. AX limits every route
 // to its owning test process; the Electron menu snapshot is evidence only.
 import assert from 'node:assert/strict';
@@ -23,7 +24,7 @@ const native=async(c,key,run)=>{
   const helper=process.env.MOKREW_DOCX_NATIVE_MENU_HELPER;
   assert.ok(helper&&process.platform==='darwin'&&process.env.DOCX_LOCAL_PAPER_MENU==='1'&&process.env.MOKREW_TEST_DESKTOP_VISIBLE==='1');
   const path=join(c.savedChecklistSamples,'menu-items.json'),report=join(c.savedChecklistSamples,'accessibility.json');
-  const info={key,build:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),events:[]};
+  const info={key,build:buildId(),events:[]};
   const log=event=>{info.events.push(event);writeFileSync(report,JSON.stringify(info,null,2))};
   const rows=group=>existsSync(path)?JSON.parse(readFileSync(path,'utf8')).filter(row=>
     (group==='中文版式'||group==='背景')?row.route[0]==='格式'&&row.route[1]===group:

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,6 @@ import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixture = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx/'
   + 'regressions/xsd-modify-verifier/pptx-strict-portable-modify-verifier.pptx');
 const evidence = resolve(process.argv[3] ?? 'dist/test-results/pptx-modify-verifier-lifecycle');

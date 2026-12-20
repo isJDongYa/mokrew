@@ -10,27 +10,36 @@ const nameBox='.worksheet-formula > input:first-child';
 const picker='.worksheet-name-list:not([hidden])';
 const message='.worksheet-name-error[role=alertdialog]';
 
+function readSelection(evaluate,ui) {
+  return evaluate(`(()=>{
+    const t=${ui(grid)};
+    return {name:${ui(nameBox)}?.value,input:${ui('.worksheet-formula-input')}?.value,
+      active:t.querySelector('td.worksheet-active-cell')?.dataset.cell,
+      selected:[...new Set([...t.querySelectorAll('td[aria-selected=true]')].map(td=>td.dataset.cell))]};
+  })()`);
+}
+
+export async function checkVisibleSelection({evaluate,ui,until},first,expected,name=first,label='select '+expected.join(',')) {
+  const snapshot=()=>readSelection(evaluate,ui);
+  await until(async()=>{const s=await snapshot();return s.name===name&&s.active===first&&s.selected.length===expected.length},label);
+  const state=await snapshot();
+  assert.deepEqual(state.selected.slice().sort(),expected.slice().sort());
+  return state;
+}
+
 export async function checkNameBoxRange({resize,host,activeDocument,openOffice,until,evaluate,ui,click,mouseClick,pressEnter,shot,
   saveDocument,project,savedChecklistSamples,reopenSavedOffice,call}) {
   const trace=[];
   const wait=selector=>until(()=>evaluate('Boolean('+ui(selector)+'?.getClientRects().length)'),selector);
   const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const frames=()=>evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
-  const snapshot=()=>evaluate(`(()=>{
-    const t=${ui(grid)};
-    return {name:${ui(nameBox)}?.value,input:${ui('.worksheet-formula-input')}?.value,
-      active:t.querySelector('td.worksheet-active-cell')?.dataset.cell,
-      selected:[...new Set([...t.querySelectorAll('td[aria-selected=true]')].map(td=>td.dataset.cell))]};
-  })()`);
   const enter=async ref=>{await pressEnter(nameBox,ref);await frames()};
   const check=async(label,name,first,end,input)=>{
     const expected=[];
     for(let r=Number(first.slice(1));r<=Number(end.slice(1));r++){
       for(let c=first.charCodeAt(0);c<=end.charCodeAt(0);c++)expected.push(String.fromCharCode(c)+r);
     }
-    await until(async()=>{const s=await snapshot();return s.name===name&&s.active===first&&s.selected.length===expected.length},label);
-    const state=await snapshot();
-    assert.deepEqual(state.selected.slice().sort(),expected.sort());
+    const state=await checkVisibleSelection({evaluate,ui,until},first,expected,name,label);
     assert.equal(state.input,input);
     const {revision,dirty}=await status();
     trace.push({label,...state,revision,dirty});

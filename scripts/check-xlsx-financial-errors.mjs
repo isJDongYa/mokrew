@@ -62,7 +62,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       }
       workbook.apply({kind: 'sheet.setCell', sheet: sheet.id, cell: 'B4', value: 0.1});
       workbook.apply({kind: 'sheet.setCell', sheet: sheet.id, cell: 'B14', value: 2});
-      assert.equal(workbook.state().legacyFallbackCount, 0);
       const corrected = workbook.save();
       reopened = open(fixture, corrected);
       verifyFinancialErrors(reopened, corrected, new Map([['E4', 2], ['E14', 0.1]]));

@@ -1,7 +1,7 @@
+import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView, SheetSelection } from '@mokrew/document/ui/office-workbench';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 const palettes=[
   ['黑色','Black','303640','E9EBEF'],['海蓝','Ocean','125A7C','E4F2FA'],['橙色','Orange','C24A12','FDE7D6'],
@@ -20,7 +20,7 @@ type Draft={palette:number;style:number;panel?:HTMLElement;sheet?:string;refresh
 const drafts=new WeakMap<HTMLElement,Draft>();
 type Area=NonNullable<ReturnType<typeof sheetRange>>;
 
-export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSelection|undefined,
+export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>SheetSelection|undefined,
   read:(fields:Fields)=>Promise<Fields>,disabled:boolean,automatic=false){
   const {tools}=view;
   const t=(zh:string,en:string)=>tools.label([zh,en]);

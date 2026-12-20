@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 // MS-XLSX §§2.3.3, 2.3.4 and MS-ODRAWXML §§2.6, 2.7, 2.22.
 // Build an offline non-worksheet PivotTable. The embedded worksheet is only the
 // chart fallback. The pivot itself is reached from x15:pivotTableReferences.
@@ -8,7 +9,6 @@ import {join,resolve} from 'node:path';
 import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const fixtures=resolve(process.argv[2]),out=resolve(process.argv[3]);
 const load=path=>import(pathToFileURL(join(tree,'node_modules/@mokrew',path)));
 const {createPptxDocumentSession:open}=await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
@@ -146,7 +146,6 @@ test('Non-worksheet PivotTable binding, legacy fallback and independent extensio
       }
       log.steps.push(step);
     }
-    assert.equal(doc.state().legacyFallbackCount,0);
   }finally{doc.close()}
   for(const [key,path,find,value] of [
     ['wrong-owner',book,'r:id="rTable"','r:id="rCache"'],['wrong-name',table,'PivotAudit','AnotherTable'],

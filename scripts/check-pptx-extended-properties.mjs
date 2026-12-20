@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {join,resolve} from 'node:path';
@@ -5,7 +6,6 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const load=path=>import(pathToFileURL(join(tree,'node_modules/@mokrew',path)));
 const runtime='growth.document.pptx/dist/engine/pptxRuntime/';
 const {createPptxDocumentSession}=await load(runtime+'session.js');

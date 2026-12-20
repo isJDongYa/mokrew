@@ -1,5 +1,4 @@
 import { drawingShapePresets } from './shapePresets.js';
-import { upArrow } from './upArrow.js';
 import { textWarpPresets } from './textWarpPresets.js';
 
 export type Guide = { name: string; formula: string };
@@ -120,7 +119,6 @@ export function hasDrawingShapePreset(name: string): boolean {
   return Object.hasOwn(drawingShapePresets, name);
 }
 const geometryDefinition = ({ preset, source }: DrawingGeometrySource) => source
-  ?? (preset === 'upArrow' ? upArrow : undefined)
   ?? (preset && hasDrawingShapePreset(preset) ? drawingShapePresets[preset] : undefined);
 
 export function resolveDrawingShapeGeometry(geometry: DrawingGeometrySource, width: number, height: number) {

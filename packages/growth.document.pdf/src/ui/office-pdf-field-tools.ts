@@ -1,7 +1,9 @@
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { PdfSelectedWidget } from './pdf-selection.js';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { OfficeView, PdfSelectedWidget } from '@mokrew/document/ui/office-workbench';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { openPdfPlacementForm, type PdfPagePlacement } from './pdf-page-placement.js';
 import { pdfWidgetBox } from './pdf-selection-transform.js';
 

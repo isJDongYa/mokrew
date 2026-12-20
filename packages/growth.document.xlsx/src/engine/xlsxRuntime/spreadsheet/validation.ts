@@ -1,6 +1,5 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/validation.mjs
-import { inspectXlsxPartTree } from '../opc/partTrees.js';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { validatePivotDynamicAnchors } from './pivotDynamicSource.js';
 import { validateXlsxPivotBindings } from './pivotBindings.js';
 import { validateXlsxLegacyDrawingParts } from './legacyDrawingValidation.js';
@@ -12,8 +11,8 @@ import { validateXlsxThumbnailRelationships } from './mediaResources.js';
 import { validateXlsxXmlStores } from './xmlStorage.js';
 import { validateXlsxDataSources } from './dataSourceBindings.js';
 import { collectXlsxDrawingOwners, validateXlsxDrawingOwners } from './spreadsheetDrawing.js';
-import { indexedGrid } from './gridSource.js';
-import { ooxmlContentTypeForPart, parseOoxmlPackageModel, } from '@mokrew/document/opc/ooxml/packageModel';
+import { indexedWorksheet } from './gridSource.js';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { inspectOoxmlRelationshipGraph } from '@mokrew/document/opc/ooxml/relationships';
 import { inspectXlsxPackage, XLSX_MACROSHEET_CONTENT_TYPES } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -33,8 +32,8 @@ const CONNECTIONS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.
 const PIVOT_CACHE_DEFINITION_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml';
 export function validateXlsxPackageForSave(entries) {
     try {
-        const model = parseOoxmlPackageModel(entries);
-        const inspection = inspectXlsxPackage(entries);
+        const model = readXlsxPackageGraph(entries);
+        const inspection = inspectXlsxPackage(entries, model);
         const workbook = parseXlsxWorkbookModel(entries);
         // Check the owner's declared type before looking for a second part with
         // that type. A mislabeled shared string table is not a spare stylesheet.
@@ -54,7 +53,7 @@ export function validateXlsxPackageForSave(entries) {
         const boundTables = new Map();
         for (const sheet of workbook.sheets) {
             if (sheet.kind === 'worksheet') {
-                const grid=indexedGrid(entries.get(sheet.partPath));
+                const grid = indexedWorksheet(entries, sheet.partPath);
                 // Check grid order and cardinality on the selected MCE branch in the worksheet parser.
                 const worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadata, {workbook,validateLayout:true,...(grid && {
                     readXmlPart: path => path===sheet.partPath ? grid.header() : inspectXlsxPartTree(entries,path),
@@ -82,7 +81,7 @@ export function validateXlsxPackageForSave(entries) {
         validateLinkedParts(workbook.extensions.python,'Python');
         validateFeaturePropertyBags(workbook.extensions.featureBags);
         validateXlsxPivotBindings(entries, model, inspection, workbook, boundTables);
-        const relationshipGraph = inspectOoxmlRelationshipGraph(entries);
+        const relationshipGraph = inspectOoxmlRelationshipGraph(entries, model);
         if (relationshipGraph.issues.length > 0) {
             const issues = relationshipGraph.issues.map((issue) => issue.kind === 'cycle'
                 ? `cycle ${issue.cycle?.join(' -> ')}`

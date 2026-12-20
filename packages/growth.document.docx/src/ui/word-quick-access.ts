@@ -1,20 +1,18 @@
+import type { QuickAction } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-export type WordQuickAction = {
-  id:string; control:HTMLButtonElement; label?:string; standard?:boolean; unavailable?:boolean;
-};
 type Preferences = {order:string[]; names:boolean; center:boolean; auto:boolean};
 
 export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTMLElement,
-  buttons:WordQuickAction[], folded:()=>boolean, fold:(value:boolean)=>void,
+  buttons:QuickAction[], folded:()=>boolean, fold:(value:boolean)=>void,
   fit:()=>void, hold?:()=>()=>void) {
   const l=(zh:string,en:string)=>app.language==='en'?en:zh;
   const storage=app.storage(':word-quick-toolbar');
   const usable=buttons.filter(b=>!b.unavailable);
   const defaults=usable.filter(b=>b.standard).map(b=>b.id);
   const known=(id:string)=>usable.some(b=>b.id===id);
-  const name=(b:WordQuickAction)=>b.label??b.control.getAttribute('aria-label')!;
+  const name=(b:QuickAction)=>b.label??b.control.getAttribute('aria-label')!;
   const fresh=():Preferences=>({order:[...defaults],names:false,center:true,auto:true});
   let state=fresh();
   const lastPositions=new Map<string,number>();
@@ -92,7 +90,7 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
       down.disabled=!chosen.value||chosen.selectedIndex===order.length-1;
     }
     function refresh(index=0) {
-      const option=(b:WordQuickAction)=>new Option(name(b),b.id);
+      const option=(b:QuickAction)=>new Option(name(b),b.id);
       source.replaceChildren(...usable.filter(b=>!order.includes(b.id)).map(option));
       chosen.replaceChildren(...order.map(id=>option(usable.find(b=>b.id===id)!)));
       source.selectedIndex=0;

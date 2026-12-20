@@ -1,11 +1,20 @@
 // @ts-nocheck
 import { assertDocxProjection, bindDocxProjection } from './projectionBinding.js';
-import { docxReferenceProblems } from './nativeReferences.js';
+import { docxReferenceProblems, type MissingDocxTarget, type ReferenceProblem } from './nativeReferences.js';
+import type { DocxWorkbook } from './chartWorkbook.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 export const DOCX_DOCUMENT_AST_KIND = 'docx.document-ast';
 
-export function createDocxDocumentAst(container, mainPart, parts, content, sourceMissingTargets = container.missingTargets, embeddedWorkbooks = [], sourceReferenceProblems) {
+// Carry the input reference diagnostics across projections. Recomputing the
+// baseline from a draft would turn a newly broken reference into a retained one.
+export type DocxSourceState = Readonly<{
+  sourceMissingTargets: readonly MissingDocxTarget[];
+  sourceReferenceProblems?: readonly ReferenceProblem[];
+  embeddedWorkbooks?: readonly DocxWorkbook[];
+}>;
+
+export function createDocxDocumentAst(container, mainPart, parts, content, embeddedWorkbooks: readonly DocxWorkbook[], source?: DocxSourceState) {
   const { documentPart } = container;
   const { word, standard, ...view } = content;
   const resourcePaths = Object.keys(view.resources).sort();
@@ -24,8 +33,8 @@ export function createDocxDocumentAst(container, mainPart, parts, content, sourc
     meta: nodeMeta('docx:document', documentPart),
     container: freezeDocxTree(container),
     source: freezeDocxTree({ standard, parts: sourceParts }),
-    sourceMissingTargets: freezeDocxTree(sourceMissingTargets),
-    sourceReferenceProblems: sourceReferenceProblems ?? docxReferenceProblems(parts.values(), container.relationshipSets, container.parts),
+    sourceMissingTargets: freezeDocxTree(source?.sourceMissingTargets ?? container.missingTargets),
+    sourceReferenceProblems: source?.sourceReferenceProblems ?? docxReferenceProblems(parts.values(), container.relationshipSets, container.parts),
     mainPart,
     embeddedWorkbooks: Object.freeze(embeddedWorkbooks),
     xmlParts: Object.freeze([...parts.values()]),

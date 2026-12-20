@@ -1,11 +1,13 @@
-import type { PresentationPrintSettings as PrintSettings } from '@mokrew/growth.document.pptx/ui';
+import { type PresentationPrintSettings as PrintSettings } from './pptx-publish.js';
 import { mountSlideGuides } from './slide-canvas-geometry.js';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { waitForSlideBackgrounds } from './slide-background.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import { exportSlidePrintPdf, printOfficePages, printSlidePagesWithDevice } from '@mokrew/document/ui/office-print';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
+import { exportOfficePdf, printOfficePages, printWithDevice } from '@mokrew/document/ui/office-print';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { slideComments } from './slide-comments.js';
 import { slideTitle } from './slide-navigation.js';
@@ -22,7 +24,6 @@ const layouts: readonly [string, Caption][] = [
 const colors: readonly [string, Caption][] = [
   ['clr', ['彩色', 'Color']], ['gray', ['灰度', 'Grayscale']], ['bw', ['黑白', 'Black and white']],
 ];
-
 
 type PrintSlide = { slide: Fields; index: number };
 type PaperSize = { width: number; height: number };
@@ -454,11 +455,11 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     const device = printer.value;
     const output = await readyPages();
     // An empty device requests the system panel with the plan's physical paper size.
-    if (window.mokrew?.wordPrint) await printSlidePagesWithDevice(options.name, output, controller.signal, device);
+    if (window.mokrew?.wordPrint) await printWithDevice('slide', options.name, output, controller.signal, device);
     else await printOfficePages(options.name, output, [], 'slide');
   }), 'printer');
   const pdf = button(local(['导出 PDF', 'Export PDF']), () => app.act(async () =>
-    exportSlidePrintPdf(options.name, await readyPages(), controller.signal)), 'download');
+    exportOfficePdf('slide', options.name, await readyPages(), controller.signal)), 'download');
   const save = options.writeSettings && button(local(['保存打印设置', 'Save print settings']), () =>
     app.act(() => options.writeSettings!(settings())), 'save');
   async function loadBitmaps(source: readonly PrintSlide[], planned: PrintablePage[], signal: AbortSignal) {

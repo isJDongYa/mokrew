@@ -1,5 +1,5 @@
 import { checkDocxReadScope,type DocxReadAccess } from './access.js';
-import { wordLogicalRevisions, wordRevisionMembers } from '@mokrew/document/docx/revision-selection';
+import { wordLogicalRevisions, wordRevisionMembers } from '@mokrew/docx-shared/revision-selection';
 import { docxReadScopes as scopes, docxReviewModes, wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
 import { checkDocxReference, docxNodeReference } from '@mokrew/contracts/docx-reference';
 import { packageDependencies, preservationDigest } from './preservation.js';

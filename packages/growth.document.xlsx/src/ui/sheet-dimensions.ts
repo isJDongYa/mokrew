@@ -1,6 +1,6 @@
 import { sheetColumn, sheetColumnPixels, sheetColumnWidth, sheetRowPixels, sheetRowPoints, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export type SheetAxis = 'row' | 'column';
 export type SheetAxisCommand = (command: Fields) => Promise<void>;

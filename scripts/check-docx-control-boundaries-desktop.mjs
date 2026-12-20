@@ -26,15 +26,28 @@ export async function checkControlEdges(ctx){
   const record=()=>test.report('boundaries',report);
   record();
   assert.equal(original.length,11);
-  const compare=async(label,index,state,reopened=false)=>{
+  const compare=async(label,index,state,reopened=false,caret)=>{
     await until(async()=>reopened||(await d.status()).cursor===start.cursor+index,'control history '+label);
     const word=await d.word(),items=controls(word);
     assert.deepEqual(items.map(({text,...rest})=>rest),original.map(({text,...rest})=>rest));
     const actual=summary(word);
     assert.deepEqual(actual,state);
     await idle(ctx);
-    const status=await d.status(),point=await d.cursor();
-    report.events.push({label,history:status.cursor,dirty:status.dirty,point,values:actual});record();
+    const status=await d.status();
+    let point=await d.cursor();
+    const event={label,history:status.cursor,dirty:status.dirty,point,values:actual};
+    report.events.push(event);record();
+    if (caret) {
+      // The transaction cursor advances before the replacement paper is painted.
+      // Wait for the real collapsed selection without moving or focusing it.
+      const start=Date.now();
+      await until(async()=>{
+        point=await d.cursor();
+        return point?.id===caret.id && point.offset===caret.offset && point.visible;
+      },'restored control caret after '+label);
+      event.settled={point,wait:Date.now()-start};
+      record();
+    }
     return point;
   };
   let state=summary(initial),step=0;
@@ -78,7 +91,7 @@ export async function checkControlEdges(ctx){
     const next=Object.fromEntries(Object.entries(state).map(([k,v])=>[k,
       [tag,'EastEntry','Entries'].includes(k)?v.replace(fragment,last?fragment.slice(0,-1):fragment.slice(1)):v]));
     await d.press(last?'Backspace':'Delete',last?'Backspace':'Delete',last?8:46);
-    const point=await compare(tag+' '+sel.edge+' removed',++step,next);
+    const point=await compare(tag+' '+sel.edge+' removed',++step,next,false,{id:sel.position.owner,offset:sel.from});
     assert.equal(point?.id,sel.position.owner);
     assert.equal(point?.offset,sel.from);
     await d.history('撤销');await compare(tag+' '+sel.edge+' undo',step-1,previous);

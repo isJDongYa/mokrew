@@ -159,7 +159,6 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
   const adjusted = direct.apply({kind:'sheet.insertRows',sheetId:field.id,beforeRow:3,count:1});
   assert.deepEqual(renamed.changedNodeIds,[`xlsx:worksheet:${field.id}`]);
   assert.deepEqual(adjusted.changedNodeIds,[`xlsx:worksheet:${field.id}:grid`]);
-  assert.equal(direct.state().legacyFallbackCount,0);
   assert.equal(nativeCell(after,field,'I4').formula.text,'SUM(C4*2)');
   await reopenSavedOffice(fixture,cell('B4'));
   await gridValue('Daily totals','B4','279');

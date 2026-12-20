@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-interactive-sequence');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -103,11 +103,9 @@ test('V016 compatibility native shape triggers conform to interactiveSeq on crea
       assert.equal(reopened.apply({kind:'presentation.removeAnimation',slideId,animationId:selected}).changed,true);
       assert.equal(gates(timing(reopened)).length,0);
       assert.deepEqual(slide(reopened).animations.map(item=>item.id),[first.id,last.id]);
-      assert.equal(reopened.state().legacyFallbackCount,0);
     } finally { reopened.close() }
     const ids=desc(timing(session)).filter(item=>item.name.localName==='cTn').map(item=>attr(item,'id'));
     assert.equal(new Set(ids).size,ids.length);
-    assert.equal(session.state().legacyFallbackCount,0);
     mkdirSync(output,{recursive:true});
     writeFileSync(join(output,'pptx-58-interactive-sequence-native-reopened.pptx'),saved);
   } finally { session.close() }
@@ -126,6 +124,5 @@ test('V016 compatibility an authored #19 gate and both source shape identities s
       assert.equal(slide(after).animations.find(item=>item.id==='2').targetShapeId,'5');
       assert.equal(nativeGate(after,'2','4',210),'50');
     } finally { after.close() }
-    assert.equal(session.state().legacyFallbackCount,0);
   } finally { session.close() }
 });

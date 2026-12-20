@@ -21,8 +21,6 @@ const readShape=session=>session.preview({view:'pptx-agent-ast',selector}).pptx.
 
 function slideState(session,title) {
   const {slides}=session.ast().presentation;
-  assert.equal(session.state().nativeAst,true);
-  assert.equal(session.state().legacyFallbackCount,0);
   assert.deepEqual(slides.map(s=>s.id),['256','257']);
   const [marker,angle]=slides[0].elements;
   assert.equal(marker.id,shapeId);

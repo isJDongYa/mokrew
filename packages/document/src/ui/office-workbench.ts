@@ -1,12 +1,6 @@
-import type { PdfObjectPick } from '@mokrew/growth.document.pdf/ui';
-import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
-import type { WordRevisionRange } from '../docx/revision-selection.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from './office-ribbon.js';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTypography } from './office-typography.js';
-import type { WordListRange } from '@mokrew/growth.document.docx/ui';
-import type { WordCellRange, WordTableMetrics } from '@mokrew/growth.document.docx/ui';
+import type { Caption } from '@mokrew/workbench/ui/values';
 
 export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'fieldShading' | 'layers' | 'notes';
 export type OfficeFile = { sourceSha256?: string; path: string; name: string; mime: string; base64: string };
@@ -16,130 +10,9 @@ export type OfficeView = {
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
   search: (replace?: boolean) => void;
-  wordObjects?: {
-    active: () => boolean; toggle: () => void; boxActive: () => boolean;
-    toggleBox: () => void; toggleCells: () => void;
-    arrangement: () => {
-      count:number; group?:Fields; ungroup?:Fields;
-      aligned:(axis:'x'|'y',edge:0|.5|1|'distribute')=>Fields|undefined;
-      turn:(by:number)=>Fields|undefined;
-    };
-  };
-  previewWordBackground?: (color?: string) => void;
-  previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
-  readonly wordTypography?: OfficeTypography;
-  previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
-  wordPictureImage?: (drawingId:string)=>HTMLImageElement|null;
-  previewWordWrap?: (drawingId: string, wrap?: string) => void;
-  wordStyles?: ReturnType<typeof import('@mokrew/growth.document.docx/ui').wordStylePane>;
-  wordTaskPane?:(name:'properties'|'styles'|'objects')=>void;
-  openWordBookmark?:(name:string)=>void;
-  wordLinkLocation?:()=>{path?:string;workspace?:string};
-  wordFullScreen?:()=>void;
-  wordClip?:(target:Fields)=>void;
-  pickWordColor?:import('@mokrew/growth.document.docx/ui').WordColorSampler;
-  wordPen?:ReturnType<typeof import('@mokrew/growth.document.docx/ui').bindWordPen>;
-  wordSectionNavigation?:()=>void;
-  wordExportPdf?:()=>void;
-  wordNavigationPane?:(mode:'outline'|'pages'|'sections'|'bookmarks'|'find')=>void;
-  wordNavigationPosition?:()=> 'left'|'right'|'hidden';
-  wordDockNavigation?:(position:'left'|'right'|'hidden')=>void;
-  wordSwitchTab?: (id:'mailings'|'reference'|'draw'|'review'|'layout'|'developer'|'tools')=>void;
-  wordStepNote?: (type:'footnote'|'endnote',direction:-1|1)=>void;
-  wordGoTo?: (anchor:HTMLElement)=>void;
-  selectWordTablePart?: (scope: 'cell' | 'row' | 'column' | 'table') => void;
-  holdWordColorTarget?: () => (() => void) | undefined;
-  sheetData: (kind:'protection-verifier'|'shareRange'|'surveyIntake'|'selection-sort'|'selection-region'|'table-style-preview'|'grid'|'delimitedTarget',request:Fields) => Promise<Fields>;
-  localData:import('@mokrew/growth.document.xlsx/ui').DataContext;
-  openSheetWindow?:()=>Promise<void>;
-  sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
-  placeSheetCamera: (selection: SheetSelection, control: HTMLElement) => void;
-  sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
-  sheetMerge: (anchor:HTMLElement,selection:SheetSelection,variant?:'all'|'rows'|'center'|'join'|'equal') => Promise<void>;
-  sheetRtd: (anchor: HTMLElement) => void;
-  xmlMap: {
-    sources: () => Promise<WorkbookXmlMap[]>;
-    import: (mapId: string, base64: string) => Promise<{ commands: WorkbookXmlValueCommand[]; matched: number }>;
-    export: (mapId: string) => Promise<{ name: string; xml: string }>;
-  };
   navigate: (page: number) => void;
-  file: (caption: Caption, anchor: HTMLElement, accept: readonly string[], run: (data: OfficeFile) => Promise<void>, purpose?: 'word-field') => void;
+  file: (caption: Caption, anchor: HTMLElement, accept: readonly string[], run: (data: OfficeFile) => Promise<void>) => void;
   files: (caption: Caption, accept: readonly string[], run: (data: OfficeFile[]) => Promise<void>, anchor?: HTMLElement) => void;
-};
-
-export type WordSelection = {
-  webLayout?: boolean;
-  paragraph?: Fields;
-  picture?: Fields;
-  chart?: Fields;
-  diagram?: Fields;
-  shape?: Fields;
-  textBox?: Fields;
-  textBoxes?: Fields[];
-  floatingPeers?: string[];
-  start?: number;
-  end?: number;
-  typingFormat?: Fields;
-  listRange?: WordListRange;
-  revisionRange?: WordRevisionRange;
-  nestedTextRange?: boolean;
-  backward?: boolean;
-  cellRange?: WordCellRange;
-  tableMetrics?: WordTableMetrics;
-  table?: Fields;
-  row?: Fields;
-  cell?: Fields;
-};
-
-export type SheetFillEdit = { mode: 'repeat' | 'linear' | 'growth' | 'date' | 'direction'; direction?:'down'|'right'|'up'|'left'; step?: number; unit?: string;
-  visibleOnly?: boolean; range?: string; source?: string };
-
-export type SheetSelectionEdit = { operation: 'to-number' | 'to-text' }
-  | { operation: 'insert-text'; text: string; placement: string };
-
-export type SheetSelection = {
-  writable?:boolean;
-  sheet: string;
-  cell: string;
-  range: string;
-  row: number;
-  column: number;
-  endRow: number;
-  endColumn: number;
-  ranges?: readonly string[];
-  visibleRange?: string;
-  value: string;
-  style?: Fields;
-  mixedStyles?: readonly string[];
-  hyperlink?:import('@mokrew/growth.document.xlsx/ui').Cell['hyperlink'];
-};
-
-export type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly string[]; cellId?: string; cellEnd?: string; sectionId?: string;
-  chartElement?: import('./slide-chart-scene.js').ChartElement;
-  textRange?: { start: number; end: number }; textEditing?: boolean; insertionFormat?: Fields; selectedFormats?: Fields[];
-  inheritedTextFormat?: Fields; placedText?: Fields; editorParagraphs?: Fields[] };
-
-export type PdfSelectedWidget = { field: Fields; widget: Fields };
-export type PdfSelection = {
-  page: number;
-  point?: { x: number; y: number };
-  box?: { x: number; y: number; width: number; height: number };
-  quadPoints?: number[];
-  selectedArea?: boolean;
-  selectedText?: boolean;
-  suggestionQuads?: number[];
-  textRange?: { start: number; end: number };
-  nativeTextRange?: { anchor:{ item: Fields; offset: number }; focus:{ item: Fields; offset: number } };
-  textStyleRanges?: readonly {text:Fields;start:number;end:number}[];
-  text?: Fields;
-  textBlocks?: readonly Fields[];
-  image?: Fields;
-  path?: Fields;
-  form?: Fields;
-  objects?: readonly PdfObjectPick[];
-  annotation?: Fields;
-  field?: Fields;
-  fieldWidgets?: readonly PdfSelectedWidget[];
 };
 
 export const typefaces = ['Aptos', 'Arial', 'Calibri', 'Cambria', 'Georgia', 'Helvetica', 'Times New Roman',

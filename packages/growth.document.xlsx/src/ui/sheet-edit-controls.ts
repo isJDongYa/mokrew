@@ -1,12 +1,13 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { borderControl, splitTool, styleRanges, sheetFontSizes } from './sheet-style-actions.js';
 import { element, button } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { typefaces } from '@mokrew/document/ui/office-workbench';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 import type { createSheetClipboard, SheetPasteMode } from './sheet-clipboard.js';
 import type { Cell } from './sheet-cell.js';
 import { sheetColorPicker, sheetFormatPicker } from './sheet-format-pickers.js';
@@ -14,8 +15,6 @@ import type { SheetPalette } from './sheet-format-pickers.js';
 
 type StyleCommand = (changes: Fields | null) => Fields | undefined;
 type Clipboard = ReturnType<typeof createSheetClipboard>;
-
-
 
 export function sheetFontFlags(style: Fields = {}) {
   return {bold:Boolean(style.bold || numeric(style.fontWeight)>=600),italic:style.fontStyle==='italic',

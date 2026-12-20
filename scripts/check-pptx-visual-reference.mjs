@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-visual-reference');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
@@ -56,7 +56,6 @@ test('PPTX-V131/V132/V133/V134 independently edits a six-page document with mast
       { kind: 'presentation.reorderShape', slideId: prior.slides[5].id, shapeId: '801', position: 0 },
     ];
     for (const command of commands) assert.ok(session.apply(command).changed, command.kind);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const bytes = session.save();
     const parts = unzipSync(bytes);
     const changed = new Set(['ppt/slides/_rels/slide1.xml.rels','ppt/slides/slide3.xml','ppt/slides/slide4.xml','ppt/slides/slide6.xml']);

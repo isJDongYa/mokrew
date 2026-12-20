@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, solidColor, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {discoverWordFonts,wordPointSizes,wordSizeValue} from './word-font-combo.js';
 import {fontSearchKeys} from './word-font-search.js';

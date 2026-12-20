@@ -1,0 +1,65 @@
+import type { Workbench } from '@mokrew/growth.web/ui/web';
+import type { mountSheetView, SheetInputChange, SheetInputResult, SheetViewAnchor } from './sheet-view.js';
+import type { Fields } from '@mokrew/contracts/field-values';
+import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
+import type { DataContext } from './sheet-local-data.js';
+import type { Cell } from './sheet-cell.js';
+
+export type SheetWrite = SheetInputChange & { result?: SheetInputResult };
+export type SelectionHost = {
+  ribbon: HTMLElement;
+  app: Workbench;
+  host: HTMLElement;
+  readonly document?: { id: string; revision: number; mode: string; format: string; cursor: number };
+  readonly selection?: SheetSelection;
+  readonly grid?: Pick<ReturnType<typeof mountSheetView>, 'selectionAnchor' | 'focus' | 'setPainter' | 'offerPainterChoice' | 'offerFillChoice' | 'locate' | 'trace' | 'hasDraft' | 'selectCellsByCondition'>;
+  readonly signal?: AbortSignal;
+  readonly workbook: Fields;
+  readonly pending: Promise<unknown>;
+  sheets(): Fields[];
+  read(fields: Fields, signal?: AbortSignal): Promise<{ document: { revision: number }; content: Fields }>;
+  write(command: Fields, selection?: SheetViewAnchor, input?: SheetWrite): Promise<void>;
+  dispatch(command: Fields): Promise<void>;
+  commitInput(wait?: boolean): Promise<void> | undefined;
+  scheduleRibbon(): void;
+};
+
+export type SheetWorkbench = OfficeView & {
+  sheetData: (kind:'protection-verifier'|'shareRange'|'surveyIntake'|'selection-sort'|'selection-region'|'table-style-preview'|'grid'|'delimitedTarget',request:Fields) => Promise<Fields>;
+  localData:DataContext;
+  openSheetWindow?:()=>Promise<void>;
+  sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
+  placeSheetCamera: (selection: SheetSelection, control: HTMLElement) => void;
+  sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
+  sheetMerge: (anchor:HTMLElement,selection:SheetSelection,variant?:'all'|'rows'|'center'|'join'|'equal') => Promise<void>;
+  sheetRtd: (anchor: HTMLElement) => void;
+  xmlMap: {
+    sources: () => Promise<WorkbookXmlMap[]>;
+    import: (mapId: string, base64: string) => Promise<{ commands: WorkbookXmlValueCommand[]; matched: number }>;
+    export: (mapId: string) => Promise<{ name: string; xml: string }>;
+  };
+};
+
+export type SheetFillEdit = { mode: 'repeat' | 'linear' | 'growth' | 'date' | 'direction'; direction?:'down'|'right'|'up'|'left'; step?: number; unit?: string;
+  visibleOnly?: boolean; range?: string; source?: string };
+
+export type SheetSelectionEdit = { operation: 'to-number' | 'to-text' }
+  | { operation: 'insert-text'; text: string; placement: string };
+
+export type SheetSelection = {
+  writable?:boolean;
+  sheet: string;
+  cell: string;
+  range: string;
+  row: number;
+  column: number;
+  endRow: number;
+  endColumn: number;
+  ranges?: readonly string[];
+  visibleRange?: string;
+  value: string;
+  style?: Fields;
+  mixedStyles?: readonly string[];
+  hyperlink?:Cell['hyperlink'];
+};

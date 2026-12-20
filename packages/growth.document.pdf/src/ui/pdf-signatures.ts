@@ -1,6 +1,8 @@
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { records, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 const integrityLabels: Record<string, Caption> = {

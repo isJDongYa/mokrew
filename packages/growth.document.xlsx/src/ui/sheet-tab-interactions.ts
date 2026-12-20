@@ -1,3 +1,4 @@
+import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -57,7 +58,7 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
         const name = edit.value.trim();
         if (cancel || name === sheet.name) { close(restore); return }
         const duplicate=allSheets.some(item=>item.id!==sheet.id&&item.name.toLocaleLowerCase('und')===name.toLocaleLowerCase('und'));
-        if(duplicate||!name||[...name].length>31||/[\u0000-\u001f\\/?*:\[\]]/u.test(name)||/^'|'$/u.test(name)){
+        if(duplicate || worksheetNameIssue(name) || /[\u0000-\u001f]/u.test(name)){
           if(!restore){close(false);return}
           const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
           const title=duplicate?t('工作表名称重复','Duplicate worksheet name'):t('工作表名称无效','Invalid worksheet name');

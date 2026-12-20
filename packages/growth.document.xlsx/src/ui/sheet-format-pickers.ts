@@ -1,10 +1,11 @@
 import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import { object, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { sheetTextFamily } from '@mokrew/document/xlsx/text-layout';
+import { sheetTextFamily } from '@mokrew/xlsx-shared/text-layout';
 import type { Cell } from './sheet-cell.js';
 
 type Paint = NonNullable<Cell['style']>;

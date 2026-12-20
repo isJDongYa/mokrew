@@ -62,7 +62,7 @@ export function patchWordPageBackground(context, color, options={}, entries, par
     else if (options.gradient && old) throw new Error('The DOCX page already contains a native drawing');
     if (picture && existing && childOoxmlElements(existing).length)
         throw new Error('Cannot replace a complex DOCX page background drawing');
-    if (replaced && !picture) retireWordPictureReference(entries, partPath, context, replaced);
+    if (replaced && !picture) retireWordPictureReference(partPath, context, replaced);
     if (color === null) {
         if (!existing) return;
         for (const key of colors) setOoxmlAttribute(existing, wordName(context, key), undefined);
@@ -87,7 +87,7 @@ export function patchWordPageBackground(context, color, options={}, entries, par
         ensureNamespace(shape,'v',OOXML_NAMESPACE.vml);
         ensureNamespace(shape,'r',ns);
         background.children.push(shape);
-        if (replaced) retireWordPictureReference(entries,partPath,context,replaced);
+        if (replaced) retireWordPictureReference(partPath,context,replaced);
     }
     if (options.gradient) {
         if (context.wordNamespace !== OOXML_NAMESPACE.wordprocessingml) throw new Error('Strict DOCX does not support VML background fills');

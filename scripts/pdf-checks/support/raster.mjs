@@ -1,0 +1,29 @@
+import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
+import { installed, packageFile } from '../../document-check.mjs';
+import { engine } from './runtime.mjs';
+
+const { renderPdfPageToCanvas: paint } = await installed('document/dist/canvas/pdfCanvasDevice.js');
+const { replacePdfImageUrls: images } = await installed('document/dist/canvas/images.js');
+const { createPdfPreviewDocumentSourceFromAst: reader } = await engine('pdfEngine');
+export const canvas = createRequire(packageFile('growth.document.pdf/dist/format.js'))('@napi-rs/canvas');
+const { createCanvas, Image, DOMMatrix } = canvas;
+
+export const environmentBonds={
+  requireById:id=>id==='mokrew.trait.environment.module'?{createRequire}:
+    id==='mokrew.trait.environment.process'?{environment:()=>({ECHO_PDF_SYSTEM_FONT_PATHS:process.env.MOKREW_PDF_TEST_FONT_MAP})}:
+    id==='mokrew.trait.environment.filesystem'?fs:undefined,
+};
+
+export async function raster(name,ast,pageNumber,scale,bonds=environmentBonds) {
+  const view=reader(name,ast,{environmentBonds:bonds});
+  const snapshot=await view.createPreviewSnapshot((_,key)=>'echo-resource:'+key,{pageOffset:pageNumber-1,pageLimit:1});
+  const page=await images(snapshot.pages[0],async id=>{
+    const {buffer,mimeType}=await view.readImageResourceBuffer(id);
+    return 'data:'+mimeType+';base64,'+buffer.toString('base64');
+  });
+  const canvas=createCanvas(1,1);
+  await paint({page,canvas,renderResources:snapshot.renderResources,scale,
+    browserRuntime:{window:{Image,DOMMatrix,DOMException},document:{createElement:()=>createCanvas(1,1)}}});
+  return canvas.toBuffer('image/png');
+}

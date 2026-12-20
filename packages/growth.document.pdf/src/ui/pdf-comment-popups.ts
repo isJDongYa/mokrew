@@ -1,6 +1,7 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { officeLabel, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Box=[number,number,number,number];

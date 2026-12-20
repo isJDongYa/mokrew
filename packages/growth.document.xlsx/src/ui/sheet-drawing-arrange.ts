@@ -1,5 +1,5 @@
 import { sheetAxes, sheetDrawingBox } from '@mokrew/document/sheet-layout';
-import { object, type Fields } from '@mokrew/workbench/ui/values';
+import { object, type Fields } from '@mokrew/contracts/field-values';
 
 type Axes=ReturnType<typeof sheetAxes>;
 export const arrangementActions=[

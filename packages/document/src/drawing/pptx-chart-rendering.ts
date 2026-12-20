@@ -1,6 +1,6 @@
 import { chartConnections, chartStatistics, paintChartStatistics } from './pptx-chart-line-features.js';
-import { numeric, object, records, solidColor, stringValue } from './chart-values.js';
-import type { Fields } from './chart-values.js';
+import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion, chartBoxIntersection, chartBoxUnion, chartManualPosition, chartTextAtLayout, chartTextBox } from './slide-chart-scene.js';
 import type { ChartBox, ChartElement, ChartRegion, ChartScene } from './slide-chart-scene.js';
 

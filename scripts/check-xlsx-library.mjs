@@ -1,8 +1,9 @@
+import { installed } from './document-check.mjs';
 // Read-only coverage of the local corpus. Never record source cell data.
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {createXlsxDocumentSession} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createXlsxDocumentSession } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 const [root,out]=process.argv.slice(2);
 const rows=[],counts={};
 for(const name of readdirSync(root).filter(n=>n.startsWith('xlsx-')).sort()){

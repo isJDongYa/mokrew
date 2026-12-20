@@ -25,7 +25,7 @@ import { readChartStyleChoice } from './chartSourceStyles.js';
 import { editChartLayout } from './chartManualLayout.js';
 import { drawingObjectProperties, worksheetDrawingObject } from './worksheetDrawingSource.js';
 import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.js';
-import { worksheetWordArt } from '@mokrew/document/drawing/worksheet-shapes';
+import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { createWorksheetShape, createShapeGeometry } from './worksheetShapeEditor.js';
 import { insertXlsxCheckbox, moveXlsxBoundObject } from './worksheetFormControls.js';
 import { slicerDrawingNamespace } from './pivotLinkedParts.js';

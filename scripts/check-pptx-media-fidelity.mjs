@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { test } from 'node:test';
 
 const [fixtureRoot, output] = process.argv.slice(2).map(path => resolve(path));
 assert.ok(fixtureRoot && output, 'Pass the authoritative test1 PPTX fixture root and the evidence output directory');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const importRuntime = path => import(pathToFileURL(join(runtime, path)).href);
 const { createPptxDocumentSession } = await importRuntime('session.js');
@@ -79,7 +79,6 @@ test('PPTX-P221 PPTX-P222 PPTX-P223 PPTX-P224 PPTX-P225 PPTX-P227 native and Age
     assert.deepEqual(receipt.changedNodeIds, [nodeId]);
     assert.strictEqual(session.ast().source, initial.source);
     assert.deepEqual(session.ast().dirtyFields[nodeId], ['playback']);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const live = inspect(session, 27.5);
     assert.deepEqual(readFileSync(fixture), source);
     const compiled = compilePptxArchive(session.ast(), original);

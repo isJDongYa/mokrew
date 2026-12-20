@@ -1,4 +1,4 @@
-import { startDocxReflow, type DocxPaginationCache, type LineGrid } from '@mokrew/document/docx/reflow';
+import { startDocxReflow, type DocxPaginationCache, type LineGrid } from '@mokrew/docx-shared/reflow';
 import type { WordTableGeometry } from './word-table-pagination.js';
 import type { captureWordTabs } from './word-tabs.js';
 

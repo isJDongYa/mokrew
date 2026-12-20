@@ -197,7 +197,7 @@ function paragraphRuns(paragraph) {
     return paragraph.children.filter(node => !isWord(node, 'pPr'));
 }
 
-function paragraphWithRuns(context, original, runs, reuse) {
+function paragraphWithRuns(context, original, runs, reuse?: ReturnType<typeof createParagraph>) {
     const paragraph = reuse ?? createParagraph(context, []);
     const properties = directWordChild(original, 'pPr');
     paragraph.children = properties ? [structuredClone(properties), ...runs] : runs;

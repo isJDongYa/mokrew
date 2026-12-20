@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 
 const [fixtures, output] = process.argv.slice(2).map(path => resolve(path));
 assert.ok(fixtures && output, 'Pass the test1 PPTX fixture directory and an evidence output directory');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const moduleRoot = join(tree, 'node_modules/@mokrew');
 const load = path => import(pathToFileURL(join(moduleRoot, path)).href);
 const runtime = 'growth.document.pptx/dist/engine/pptxRuntime/';
@@ -100,7 +100,6 @@ test('PPTX-P228 PPTX-P231 resolves typed click edges and preserves action state 
     const receipt = session.apply({ kind: 'presentation.setShapeAction', slideId, shapeId: '6',
       action: { kind: 'external', target: editedTarget, tooltip: 'Read the edited inert guide' } });
     assert.strictEqual(session.ast().source, initial.source);
-    assert.equal(session.state().legacyFallbackCount, 0);
     assert.deepEqual(receipt.changedNodeIds, [`pptx:shape:${slideId}:6`]);
     assert.deepEqual(session.ast().dirtyFields[`pptx:shape:${slideId}:6`], ['clickAction']);
     const live = project(session, editedTarget, 'Read the edited inert guide');

@@ -1,9 +1,9 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumnWidth, sheetRange, sheetRowPoints, type SheetLayout } from '@mokrew/document/sheet-layout';
-import { sheetTextFont } from '@mokrew/document/xlsx/text-layout';
+import { sheetTextFont } from '@mokrew/xlsx-shared/text-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 import { applySheetCell, diagonalHeaderLabels } from './sheet-cell.js';
 
 export function sheetDiagonalHeader(tools:OfficeTools, selected:()=>SheetSelection|undefined,

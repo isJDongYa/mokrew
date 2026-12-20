@@ -1,12 +1,14 @@
+import { reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
+import type { SheetSelection } from './sheet-workbench.js';
 import {openEditLinks} from './sheet-edit-links.js';
 import {bookOutputMenu} from './sheet-book-output.js';
 import type {PathListing} from '@mokrew/contracts/paths';
 import type {WorkbookDataSourceRecord} from '@mokrew/contracts/spreadsheet-package';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeFile, SheetSelection } from '@mokrew/document/ui/office-workbench';
+import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import {gridValue,localPanel,selectField} from './sheet-local-panels.js';
 import {localQueries} from './sheet-local-queries.js';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
@@ -27,11 +29,6 @@ const used=(s:Fields)=>{
   const end=object(s.usedCell);
   return 'A1:'+sheetColumn(Number(end.column)||1)+(Number(end.row)||1);
 };
-function unique(title:string,names:Set<string>){
-  let name=title.replace(/[\\/:?*\[\]]/gu,'_').slice(0,31)||'Sheet';
-  for(let i=2;names.has(name.toLowerCase());i++)name=title.slice(0,25)+'_'+i;
-  names.add(name.toLowerCase());return name;
-}
 function preview(matrix:Matrix){
   const table=element('table','sheet-table-style-preview');
   for(const line of matrix.slice(0,6)){
@@ -116,7 +113,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     const source=current();
     const which=selectField(t('数据来源','Source'),items.map((v,i)=>[String(i),v.name]));
     const area=input(t('读取范围','Range'),items[0]!.range);
-    const name=input(t('新工作表名称','New worksheet'),unique(items[0]!.name,titles()));
+    const name=input(t('新工作表名称','New worksheet'),reserveWorksheetName(items[0]!.name,titles(),'Sheet','query'));
     const sample=element('div');
     let data:Matrix|undefined,seq=0;
     const p=localPanel(tools,anchor,caption,t('输出到新工作表','Load to new sheet'),async()=>{
@@ -136,7 +133,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     };
     which.onchange=()=>{
       const item=items[which.selectedIndex]!;
-      area.value=item.range;area.disabled=!item.range;name.value=unique(item.name,titles());void render();
+      area.value=item.range;area.disabled=!item.range;name.value=reserveWorksheetName(item.name,titles(),'Sheet','query');void render();
     };
     area.oninput=()=>{seq++;p.action.disabled=true;sample.replaceChildren()};
     area.onchange=()=>void render();
@@ -309,14 +306,14 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
         if(mode.value==='allValues'){
           if(b.id===source.id)continue;
           const matrix=(await grid(b,sheet,used(sheet))).matrix;
-          commands.push({kind:'workbook.importDelimitedSheet',name:unique(title(sheet),uniqueNames),values:matrix});
+          commands.push({kind:'workbook.importDelimitedSheet',name:reserveWorksheetName(title(sheet),uniqueNames,'Sheet','query'),values:matrix});
           sample.append(element('strong','',title(sheet)),preview(matrix));
         }else if(mode.value==='all'){
           if(b.id===source.id)continue;
           const status=await app.api<State>('document.status',{...scope,id:b.id});
           if(status.revision!==b.revision)throw Error('来源工作簿已更改，请重新打开。');
           commands.push({kind:'workbook.copyWorksheetFrom',sourceId:b.id,sourceRevision:b.revision,sheetId:sheet.id,
-            name:unique(title(sheet),uniqueNames),position:sheets.length+commands.length});
+            name:reserveWorksheetName(title(sheet),uniqueNames,'Sheet','query'),position:sheets.length+commands.length});
         }else{
           const group=mode.value==='same'?title(sheet).toLowerCase():'';
           const value=(await grid(b,sheet,used(sheet))).matrix;
@@ -332,7 +329,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       for(const [group,values] of groups){
         if(values.length<2)continue;
         const merged=joinRows(values,mode.value==='match');
-        const label=unique(name.value+(group?'-'+title(active.find(i=>title(i.sheet).toLowerCase()===group)!.sheet):''),uniqueNames);
+        const label=reserveWorksheetName(name.value+(group?'-'+title(active.find(i=>title(i.sheet).toLowerCase()===group)!.sheet):''),uniqueNames,'Sheet','query');
         commands.push({kind:'workbook.importDelimitedSheet',name:label,values:merged});
         sample.append(element('strong','',label+' · '+merged.length+' × '+merged[0]!.length),preview(merged));
       }

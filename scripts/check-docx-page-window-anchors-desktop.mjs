@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +21,7 @@ const head='Daily status';
 const after='Daily status 2';
 
 async function seed(c,t){
-  const { createDocxDocumentSession:open }=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  const { createDocxDocumentSession:open }=await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
   const source=join(process.env.MOKREW_TEST1_DIR||process.env.MOKREW_TEST_FIXTURES,'__echoink_document_fixtures__','docx',name);
   const hash=sha(readFileSync(source)),file=join(c.project,name);
   assert.notEqual(source,file);

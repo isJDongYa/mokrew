@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { strFromU8, unzipSync, zipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-master-design');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const load = member => import(pathToFileURL(join(runtime, member + '.js')));
 const { parsePptxDocument } = await load('parser/document');
@@ -41,7 +41,6 @@ function stage(base, command) {
   const next = applyPptxTransaction(base, command, {}, base.revision);
   assert.strictEqual(next.sourceEntries, base.sourceEntries);
   assert.strictEqual(next.ast.source, base.ast.source);
-  assert.equal(next.legacyFallbackCount, 0);
   assert.equal(next.result.changed, true);
   return { ...next, revision: base.revision + 1 };
 }
@@ -52,7 +51,6 @@ async function witness(id, command, verify, source = bytes, base = snapshot) {
   const previous = session.ast();
   const change = session.apply(command);
   assert.deepEqual(change.changedParts, candidate.result.changedParts);
-  assert.equal(session.state().legacyFallbackCount, 0);
   verify(session.ast().presentation, undefined, false, session);
   assert.equal(session.undo(), true);
   assert.strictEqual(session.ast(), previous);

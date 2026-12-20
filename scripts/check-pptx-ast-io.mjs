@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,6 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const test1 = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-ast-io');
 const fixtures = join(test1, '__echoink_document_fixtures__', 'pptx');
@@ -91,7 +91,6 @@ test('PPTX-E520 C026 compiles chart data into the embedded workbook with its sou
   editor.apply({ kind: 'presentation.setChartData', slideId: '257', shapeId: '6',
     series: original.series.map(item => ({ index: item.index, values: item === control ? values : item.values })) });
   assert.deepEqual(shape(editor.ast(), '257', '6').series[0].values, values);
-  assert.equal(editor.state().legacyFallbackCount, 0);
   const snapshot = editor.ast();
   editor.close();
   const compilation = compilePptxArchive(snapshot, source.entries);

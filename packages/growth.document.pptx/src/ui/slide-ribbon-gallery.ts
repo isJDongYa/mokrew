@@ -1,8 +1,9 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { slideTextWarps } from './slide-word-art.js';
-import { object, solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { slideSvgFile } from '@mokrew/document/ui/slide-picture-resources';
+import { slideSvgFile } from './slide-picture-sources.js';
 
 const samples = [
   ['蓝色', 'Blue', '#27679D', '#133E67'],

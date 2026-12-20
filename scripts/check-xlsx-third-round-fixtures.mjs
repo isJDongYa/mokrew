@@ -1,3 +1,4 @@
+import { packageFile } from './document-check.mjs';
 // Run at the root of a built checkout. No desktop or external connection is needed.
 import assert from 'node:assert/strict';
 import {writeFileSync,existsSync,mkdirSync} from 'node:fs';
@@ -10,7 +11,7 @@ import {createHash} from 'node:crypto';
 const root=process.cwd();
 const req=createRequire(join(root,'package.json'));
 const {zipSync,unzipSync}=req('fflate');
-const toolsPath=join(root,'dist/tree/node_modules/@mokrew');
+const toolsPath=packageFile('');
 const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
 
 const sid='workbook:sheet:1';

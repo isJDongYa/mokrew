@@ -1,4 +1,4 @@
-import { wordLigatureSettings } from '@mokrew/document/docx/open-type';
+import { wordLigatureSettings } from '@mokrew/docx-shared/open-type';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { isGenericOfficeFont, officeFontAvailable, officeFontFamily, readOfficeTypography,
   type OfficeTypography, type FontFields, type FontAsset } from '@mokrew/document/ui/office-typography';

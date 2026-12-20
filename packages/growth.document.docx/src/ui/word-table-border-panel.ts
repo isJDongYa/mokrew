@@ -1,6 +1,7 @@
 import { wordSplitButton } from './word-split-button.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const edges = [

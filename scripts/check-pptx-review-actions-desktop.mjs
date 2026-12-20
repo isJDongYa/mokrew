@@ -97,11 +97,22 @@ export async function checkPptxReviewActionsDesktop(context) {
   await tab('放映');
   await mouseClick(action('从当前页放映'));
   const projected = id => show + ' [data-presentation-shape=' + JSON.stringify(id) + ']';
-  await mouseClick(projected(source.id));
   const stage = show + ' .office-slideshow-stage';
+  // A previous frame can remain visible while the next slide's pictures decode.
+  const pointOnFirst = id => until(() => evaluate(`(() => {
+    const stage = ${ui(stage)};
+    if (!stage || stage.dataset.slideId !== ${JSON.stringify(first.id)} || stage.hasAttribute('aria-busy')) return;
+    const node = ${ui(projected(id))};
+    if (!node) return;
+    const box = node.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    if (node.contains(document.elementFromPoint(x, y))) return {x, y};
+  })()`), 'the first slide accepts pointer input on ' + id);
+  await pointOnFirst(source.id);
+  await mouseClick(projected(source.id));
   await until(() => evaluate(ui(stage) + '?.dataset.slideId === ' + JSON.stringify(second.id)), 'actual click uses the native slide relationship');
   await mouseClick(show + ' button[aria-label="上一页"]');
-  const point = await evaluate(`(() => {const box=${ui(projected(hoverShape.id))}.getBoundingClientRect();return{x:box.left+box.width/2,y:box.top+box.height/2}})()`);
+  const point = await pointOnFirst(hoverShape.id);
   await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...point });
   await until(() => evaluate(ui(stage) + '?.dataset.slideId === ' + JSON.stringify(second.id)), 'actual mouse motion uses the saved hover relationship');
   await hit('close the show', show + ' button[aria-label="关闭"]');
@@ -161,12 +172,12 @@ export async function checkPptxReviewActionsDesktop(context) {
     await evaluate(selectSlideText(ui(input), 0, source.text.length));
     await until(() => evaluate('Boolean(' + ui(action('所选文字的翻译建议') + ':not([disabled])') + ')'), 'enable translation only with selected text');
     await hit('open translations for the selected native text', action('所选文字的翻译建议'));
-    const request = '.office-slide-language-assistance[open] button[aria-label="请求建议"]';
+    const request = '.office-selection-review[open] button[aria-label="请求建议"]';
     await until(() => evaluate('Boolean(' + ui(request + ':not([disabled])') + ')'), 'enable review with the configured loopback test provider');
     await hit('request translation for only the selected text', request);
-    await until(() => evaluate(ui('.office-slide-language-assistance[open] .word-assistance-results') + '?.textContent.includes(' + JSON.stringify(translation) + ')'), 'render the actual returned translation suggestion');
+    await until(() => evaluate(ui('.office-selection-review[open] .office-assistance-results') + '?.textContent.includes(' + JSON.stringify(translation) + ')'), 'render the actual returned translation suggestion');
     assert.ok(requestBody.includes(source.text) && !requestBody.includes(typo));
-    await hit('close the translation panel', '.office-slide-language-assistance[open] button[aria-label="关闭建议"]');
+    await hit('close the translation panel', '.office-selection-review[open] button[aria-label="关闭建议"]');
     if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'pptx-52-native-proofreading-reopened.pptx'));
     passed('PPTX-E339');
   } finally { server.close() }

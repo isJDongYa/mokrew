@@ -1,8 +1,9 @@
+import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
+import type { SheetSelection } from './sheet-workbench.js';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetAddress,sheetColumn,sheetLimits } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type Sheet = {
   id:string;name:string;visible:boolean;blank?:boolean;unavailable?:boolean;protectedSheet?:boolean;
@@ -17,8 +18,9 @@ const key=(name:string)=>name.toLocaleLowerCase('und');
 
 function checkName(name:string,names:Set<string>,t:Label){
   if(!name.trim())throw new Error(t('工作表名称不能为空','Sheet names cannot be empty'));
-  if([...name].length>31)throw new Error(t('名称不能超过 31 个字符','Limit names to 31 characters')+' · '+name);
-  if(/[\u0000-\u001f\\/*?:\[\]]/u.test(name)||name.startsWith("'")||name.endsWith("'"))
+  const issue = worksheetNameIssue(name);
+  if(issue==='length')throw new Error(t('名称不能超过 31 个字符','Limit names to 31 characters')+' · '+name);
+  if(issue==='characters' || /[\u0000-\u001f]/u.test(name))
     throw new Error(t('工作表名称包含禁用字符','Invalid characters in sheet name')+' · '+name);
   if(names.has(key(name)))throw new Error(t('工作表名称重复','Duplicate sheet name')+' · '+name);
   names.add(key(name));

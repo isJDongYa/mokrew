@@ -1,3 +1,4 @@
+import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetColumn, sheetRange, type SheetLayout, type SheetMerge } from '@mokrew/document/sheet-layout';
 
@@ -24,6 +25,7 @@ export function planXlsxWorksheetSplit(sheets: readonly Sheet[], sheet: Sheet,
   const groupBy = range.start.column+column-1;
   const files=request.files===true;
   const names = new Set((files?[]:sheets).map(row=>row.name.toLocaleLowerCase('und')));
+  names.add('history');
   const prefix = typeof request.prefix==='string' ? request.prefix.trim() : '';
   const groups = new Map<string,Group>();
   for (let row=first; row<=range.end.row; row++) {
@@ -35,14 +37,8 @@ export function planXlsxWorksheetSplit(sheets: readonly Sheet[], sheet: Sheet,
     if (!group) {
       const caption = (prefix ? prefix+' '+key : key).replace(/[\\/?:*\[\]\u0000-\u001f]+/gu,' ')
         .trim().replace(/^'+|'+$/gu,'');
-      const base = (caption || 'Blank').slice(0,31).trimEnd().replace(/'+$/u,'');
-      let name = base.toLocaleLowerCase('und')==='history' ? 'History (2)' : base;
-      let suffix = 2;
-      while (names.has(name.toLocaleLowerCase('und'))) {
-        const extension = ' ('+suffix+')';
-        suffix += 1;
-        name = base.slice(0,31-extension.length)+extension;
-      }
+      const base = Array.from(caption || 'Blank').slice(0,31).join('').trimEnd().replace(/'+$/u,'');
+      const name = availableWorksheetName(base, names);
       names.add(name.toLocaleLowerCase('und'));
       group = {name,rows:0,ranges:[]};
       groups.set(key,group);

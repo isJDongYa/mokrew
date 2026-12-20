@@ -1,21 +1,21 @@
+import { installed, buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
-import { docxClipboardFragment } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/clipboardFragment.js';
-import { wordPasteCommands, rememberWordFragment } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/ui/word-clipboard.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
+const { docxClipboardFragment } = await installed('growth.document.docx/dist/engine/docxRuntime/ast/clipboardFragment.js');
+const { wordPasteCommands, rememberWordFragment } = await installed('growth.document.docx/dist/ui/word-clipboard.js');
 
 const root=join(resolve(process.argv[2] ?? process.env.MOKREW_TEST1_DIR),'__echoink_document_fixtures__','docx');
 const out=resolve(process.argv[3] ?? 'dist/test-results/docx-cross-paste');
 mkdirSync(out,{recursive:true});
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
 const name='docx-04-multilingual-formatting.docx', media='docx-72-berth-route.png';
 const file=f=>readFileSync(join(root,f));
 const bytes=file(name),png=file(media),existing=file('docx-87-fallback-certificate.png');
-const report={build:build(),docx:hash(bytes),png:hash(png),existing:hash(existing),results:[]};
+const report={build:buildId(),docx:hash(bytes),png:hash(png),existing:hash(existing),results:[]};
 assert.ok(report.docx.startsWith('629a721c6698'));
 const copy=(n,data)=>{ const p=join(out,n); writeFileSync(p,data); return readFileSync(p); };
 const session=(data=copy(name,bytes))=>open(name,data);
@@ -151,7 +151,6 @@ async function persist(s,label,op,index,count){
   const input=s.serialize(),prior=await issues(s),before=s.ast();
   const receipt=s.apply(op),after=s.ast();
   assert.equal(receipt.changed,true);
-  assert.equal(s.state().legacyFallbackCount,0);
   assert.deepEqual(receipt.positionChanges.map(item=>item.kind),['text','split']);
   const checked=verify(s,index,count);
   assert.ok(s.undo());
@@ -230,7 +229,7 @@ for(const styleMode of ['source','destination']) {
   (report.partial??=[]).push({styleMode,text,parts:result.changedParts,undo:true,redo:true,reopen:true,saved:hash(data)});
   console.log('partial-'+styleMode,'OK');
 }
-assert.equal(report.build,build());
+assert.equal(report.build,buildId());
 assert.equal(report.docx,hash(file(name)));
 assert.equal(report.png,hash(file(media)));
 assert.equal(report.existing,hash(file('docx-87-fallback-certificate.png')));

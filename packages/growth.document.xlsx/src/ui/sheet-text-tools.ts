@@ -1,9 +1,9 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { diagnoseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 
 const partial = [['removeFirst','删除开头文本','Delete first characters'],['removeMid','删除中间文本','Delete middle characters'],
   ['removeLast','删除结尾文本','Delete last characters']] as const;

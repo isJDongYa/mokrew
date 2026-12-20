@@ -2,7 +2,7 @@
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { cellImageRelationship, calculatedDisplayImage } from '../spreadsheet/displayImages.js';
-import { indexedGrid } from '../spreadsheet/gridSource.js';
+import { indexedWorksheet } from '../spreadsheet/gridSource.js';
 import { XlsxRowPages } from '../ast/rowPages.js';
 import { xlsxArchiveView } from '../opc/archiveView.js';
 import { readXlsxPackageSource } from './package.js';
@@ -11,6 +11,7 @@ import { readXlsxXmlPart } from './xmlPart.js';
 import { deriveUncachedXlsxSpillErrors } from '../ast/calculation.js';
 import { bindXlsxControlRanges } from '../ast/formControlLinks.js';
 import { xlsxTextResources } from '../preview/spreadsheet.js';
+import { xlsxPreviewSource } from '../opc/partTrees.js';
 import { parseXlsxPreviewArchive } from '../preview/index.js';
 import { parseXlsxMetadataModel } from '../spreadsheet/metadata.js';
 import { parseXlsxSharedStringTable } from '../spreadsheet/sharedStrings.js';
@@ -77,7 +78,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
   for (const sheet of workbookModel.sheets) {
     if (sheet.kind !== 'worksheet' || xmlParts.has(sheet.partPath)) continue;
     if (options.paged === false || !options.paged && resources.get(sheet.partPath)?.byteLength < 20*1024*1024) continue;
-    const grid = indexedGrid(resources.get(sheet.partPath),options.signal);
+    const grid = indexedWorksheet(resources, sheet.partPath, options.signal);
     if (grid) grids.set(sheet.partPath,grid);
   }
   const reuse = new Map();
@@ -214,7 +215,8 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       ? freezeXlsxTree({...minimalPreview(filePath,workbookModel),warnings:[],deferred:true})
       : freezeXlsxTree(parseXlsxPreviewArchive(filePath, entries, {
       resourceUrlBuilder: () => '',
-      parsed: { workbookModel:workbook, worksheets, sharedStrings, textResources, readXmlPart, reuse },
+      source: xlsxPreviewSource(entries, readXmlPart),
+      parsed: { workbookModel:workbook, worksheets, sharedStrings, textResources, reuse },
     }));
   } catch (error) {
     parseDiagnostics.push(Object.freeze({ partPath: 'preview', message: error.message }));

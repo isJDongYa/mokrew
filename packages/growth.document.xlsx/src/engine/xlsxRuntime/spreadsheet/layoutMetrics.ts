@@ -5,7 +5,7 @@ import { applyXlsxWorksheetColumnPropertiesEdits, applyXlsxWorksheetRowPropertie
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { sheetAxes, sheetColumnPixels, sheetColumnWidth } from '@mokrew/document/sheet-layout';
 
-import { sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
+import { sheetTextLayout, sheetTextPadding } from '@mokrew/xlsx-shared/text-layout';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { previewCellStyle, previewTextDetails } from './cellPresentation.js';
 

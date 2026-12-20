@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { localDocxDriver } from './check-docx-visual-desktop.mjs';
@@ -119,7 +120,7 @@ export async function checkDocxPackage(context) {
   if (process.env.MOKREW_DOCX_UNLOCK_CASE==='pair') {
     const summarize=bytes=>createHash('sha256').update(bytes).digest('hex');
     const provider=host.runtime.tree.startById('mokrew.document.docx');
-    const {inspectDocxContainer}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+    const {inspectDocxContainer}=await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
     const scans=()=>{
       const files=new Map();
       for(const entry of readdirSync(dirname(project),{recursive:true,withFileTypes:true})) {

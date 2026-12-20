@@ -1,13 +1,12 @@
 import {findOoxmlElements, getOoxmlAttribute, setOoxmlAttribute, OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/index';
-import type {DocxXmlPart} from './ast/xmlPart.js';
+import {originalDocxXmlPartBytes, type DocxXmlPart} from './ast/xmlPart.js';
 import {wordControlBinding} from './wordControlBinding.js';
 
 export const bindingChecksumNamespace='http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash';
 type Name={namespaceUri:string;localName:string};
 type Xml={name:Name;attributes:{name:Name;value:string}[]};
 type Store={storeItemId?:string;customXmlPartPath?:string;storeItemChecksum?:string;checksumStatus?:string;checksumEncoding?:string};
-type Control={sourcePartPath?:string;dataBinding?:unknown};
-type Bytes=(path:string)=>Uint8Array|undefined;
+export type BindingControl={sourcePartPath?:string;dataBinding?:Store};
 
 // MS-OSHARED §2.4.3 uses a non-reflected 0xAF polynomial, independent of
 // the ZIP CRC. Derive the caller's initial value and byte order only when
@@ -31,41 +30,61 @@ function encodings(bytes:Uint8Array) {
   return values;
 }
 
-export function checkStoreChecksums(controls:Control[],read:Bytes) {
-  const cached=new Map<string,ReturnType<typeof encodings>>();
+// The value describes the encoded bytes of one immutable XML tree. A draft
+// has no value until the compiler has accepted the entire edit batch.
+type Checksums=ReturnType<typeof encodings>;
+const encoded=new WeakMap<DocxXmlPart['tree'],Checksums>();
+function checksums(part?:DocxXmlPart) {
+  if(!part)return;
+  const known=encoded.get(part.tree);
+  if(known)return known;
+  const bytes=originalDocxXmlPartBytes(part);
+  if(!bytes)return;
+  const values=encodings(bytes);
+  encoded.set(part.tree,values);
+  return values;
+}
+
+function matchingEncodings(values:Checksums|undefined,mark:string) {
+  return values ? [...values].filter(([,value])=>value===mark.trim()) : [];
+}
+
+export function checkStoreChecksums(controls:BindingControl[],readPart:(path:string)=>DocxXmlPart|undefined) {
   for(const {dataBinding} of controls){
-    const bound=dataBinding as Store|undefined;
+    const bound=dataBinding;
     if(bound?.storeItemChecksum===undefined)continue;
     const path=bound.customXmlPartPath;
     bound.checksumStatus='unavailable';
     if(!path)continue;
-    let values=cached.get(path);
-    if(!values){
-      const bytes=read(path);
-      if(!bytes)continue;
-      values=encodings(bytes);cached.set(path,values);
-    }
-    const valid=[...values].filter(([,value])=>value===bound.storeItemChecksum?.trim());
+    const values=checksums(readPart(path));
+    if(!values)continue;
+    const valid=matchingEncodings(values,bound.storeItemChecksum);
     bound.checksumStatus=valid.length?'match':'mismatch';
     if(valid.length===1)bound.checksumEncoding=valid[0]![0];
   }
 }
 
 type Updated={readPart:(path:string)=>DocxXmlPart['tree'];write:(path:string,tree:DocxXmlPart['tree'])=>void};
-export function refreshStoreChecksums(controls:readonly Control[]|undefined,changed:Bytes,edits:Updated){
-  const compiled=new Map<string,ReturnType<typeof encodings>>();
+type Compilation={bytes:Uint8Array; before?:DocxXmlPart; incremental?:DocxXmlPart};
+export function refreshStoreChecksums(controls:readonly BindingControl[]|undefined,changed:(path:string)=>Compilation|undefined,edits:Updated){
+  const compiled=new Map<string,{before:Checksums|undefined;after:Checksums}>();
   const byPart=new Map<string,Map<string,string|undefined>>();
   for(const {dataBinding,sourcePartPath} of controls??[]){
-    const bound=dataBinding as Store|undefined;
+    const bound=dataBinding;
     if(!sourcePartPath||bound?.storeItemChecksum===undefined || !bound.customXmlPartPath || !bound.storeItemId)continue;
     const path=bound.customXmlPartPath;
     let values=compiled.get(path);
     if(!values){
-      const bytes=changed(path);
-      if(!bytes)continue;
-      values=encodings(bytes);compiled.set(path,values);
+      const result=changed(path);
+      if(!result)continue;
+      values={before:checksums(result.before),after:encodings(result.bytes)};
+      compiled.set(path,values);
+      // Full compilation may normalize the XML. Never bind that alternate
+      // byte representation to the live incremental tree.
+      if(result.incremental)encoded.set(result.incremental.tree,values.after);
     }
-    const next=values.get(bound.checksumEncoding??'');
+    const valid=matchingEncodings(values.before,bound.storeItemChecksum);
+    const next=valid.length===1 ? values.after.get(valid[0]![0]) : undefined;
     if(next===bound.storeItemChecksum)continue;
     const updates=byPart.get(sourcePartPath)??new Map<string,string|undefined>();
     updates.set(bound.storeItemId.toUpperCase()+':'+bound.storeItemChecksum,next);

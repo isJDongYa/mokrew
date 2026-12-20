@@ -1,7 +1,8 @@
+import { availableWorksheetName, reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import type {PathListing} from '@mokrew/contracts/paths';
 import {sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {localPanel,selectField} from './sheet-local-panels.js';
 
@@ -18,14 +19,6 @@ type Services={current:()=>Source;active:()=>string|undefined;read:Read;check:(b
   add:(next:(books:Source[])=>void)=>void;folder:(next:(dir:PathListing)=>void)=>void;
   native:(sheets:Fields[],path?:string)=>Promise<void>;create:(path:string)=>Promise<OutputTarget>};
 
-function uniqueTab(value:string,names:Set<string>){
-  const root=value.replace(/[\\/:?*\[\]]/gu,'_').replace(/^'+|'+$/gu,'').trim()||'Sheet';
-  for(let i=1;;i++){
-    const suffix=i===1?'':' ('+i+')';
-    const name=root.slice(0,31-suffix.length).replace(/[\uD800-\uDBFF']$/u,'')+suffix;
-    if(!names.has(name.toLowerCase())){names.add(name.toLowerCase());return name}
-  }
-}
 const outputError=(error:unknown)=>String(error).replace(/^(?:Error:\s*)+/u,'');
 const stem=(file:string)=>file.replace(/\.[^.]+$/u,'');
 const sourceName=({sheet}:Selection)=>String(sheet.name);
@@ -50,7 +43,7 @@ export function outputPlan(mode:Mode,active:Selection[],start:number,prefix:stri
       let target=native?undefined:targets.get(key);
       if(!target){
         const preferred=mode==='append'?t('总表','Combined'):mode==='regroup'?stem(row.book.name):sourceName(row);
-        target={name:uniqueTab(preferred,names),row:1};
+        target={name:reserveWorksheetName(preferred, names, 'Sheet'),row:1};
         targets.set(key,target);
       }
       const end=object(row.sheet.usedCell);
@@ -63,7 +56,7 @@ export function outputPlan(mode:Mode,active:Selection[],start:number,prefix:stri
       const range=native?'A1':'B'+output+':'+sheetColumn(width+1)+(target.row-1);
       return {...row,name:target.name,output,range,height,width,start};
     });
-    const report=mode==='combine'||!native?uniqueTab(t('合并报告','Merge report'),names):undefined;
+    const report=mode==='combine'||!native?reserveWorksheetName(t('合并报告','Merge report'), names, 'Sheet'):undefined;
     return {file,parts,report,native};
   });
 }
@@ -121,7 +114,7 @@ async function appendParts(part:Part,id:string,target:OutputTarget,read:Read,t:L
 }
 export async function writeOutput(job:Job,target:OutputTarget,read:Read,check:Services['check'],t:Label){
   const names=[...new Set(job.parts.map(p=>p.name))];
-  const temp=job.report??uniqueTab('_Blank',new Set(names.map(n=>n.toLowerCase())));
+  const temp=job.report??availableWorksheetName('_Blank', new Set(names.map(n=>n.toLowerCase())));
   const commands:Fields[]=[{kind:'workbook.renameSheet',sheetId:target.first,name:temp}];
   if(job.native){
     for(const [i,p] of job.parts.entries()){

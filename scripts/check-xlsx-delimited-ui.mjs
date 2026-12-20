@@ -1,3 +1,4 @@
+import { installed, packageFile } from './document-check.mjs';
 import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -8,9 +9,9 @@ import {join,resolve} from 'node:path';
 import {test} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {build} from 'esbuild';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 
-const worksheet=resolve('dist/tree/node_modules/@mokrew/growth.document.xlsx'),sheet='workbook:sheet:1',name='controls.xlsx';
+const worksheet=packageFile('growth.document.xlsx'),sheet='workbook:sheet:1',name='controls.xlsx';
 
 // Run both real dialogs in a private headless profile. Each read and edit
 // is handled by the Node workbook session, never by a canned preview.

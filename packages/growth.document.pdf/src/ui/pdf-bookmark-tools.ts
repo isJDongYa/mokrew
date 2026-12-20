@@ -1,5 +1,5 @@
-import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export function pdfBookmarkTools(tools: OfficeTools, outline: unknown, currentPage: number) {

@@ -85,6 +85,14 @@ export async function checkPdfCoreWordDesktop(ctx){
     await hit('open Word options','button[aria-label="预览文字转 Word"]');
     await valueOf('.form-popover input[aria-label="转换页码范围"]',range);
     await valueOf('.form-popover select[aria-label="版面模式"]',mode);
+    await resize(1190, 795);
+    const form = '.form-popover';
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    assert.deepEqual(await evaluate('Array.from(' + ui(form) + '.querySelectorAll("input,select"), field => field.value)'), [range, mode]);
+    await shot('conversion-' + mode + '-resized');
+    await resize(1640, 1000);
+    await until(() => evaluate('Boolean(' + ui(form + ' button[type=submit]:enabled') + ')'),
+      'retain the conversion request while the ribbon reflows');
     await hit('build native Word model and reopen it','.form-popover button[type=submit]');
     await waitForForm();
     await until(()=>evaluate('Boolean('+ui(modal+' .office-page')+')'),'render the reopened model');
@@ -93,8 +101,11 @@ export async function checkPdfCoreWordDesktop(ctx){
   await convert(pdfCoreWordFixtures[1],'1-2','fixed');
   await until(()=>evaluate(`[...document.querySelectorAll('${modal} img')].filter(i=>i.naturalWidth>0).length===2`),
     'display both physical images from Word media');
+  const activeStyles = () => evaluate("Array.from(document.head.querySelectorAll('style[data-document-ui]'), s=>s.dataset.documentUi).sort().join(',')");
+  assert.equal(await activeStyles(), 'docx,pdf');
   await shot('word-page-images');
   await hit('close fixed layout',modal+' button[aria-label="关闭"]');
+  await until(async () => await activeStyles() === 'pdf', 'unmount the converted preview and retain the PDF editor');
   await toggleMax(false);
   const original=readFileSync(join(project,tableFile));
   await convert(tableFile,'1','flow');

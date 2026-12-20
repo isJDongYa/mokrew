@@ -8,7 +8,11 @@ function shape(value,key) {
   if(value===null)return 'null';
   if(Array.isArray(value))return 'array'+(value.length===0?'0':value.length===1?'1':'N');
   if(typeof value==='boolean')return String(value);
-  if(typeof value==='number'&&key==='count')return value===1?'one':'many';
+  if(typeof value==='number'){
+    if(!Number.isFinite(value))return 'invalid';
+    if(key==='count')return value===1?'one':'many';
+  }
+  if(typeof value==='string'&&key==='dateSystem')return ['1900','1904'].includes(value)?value:'invalid';
   if(typeof value==='string'&&enumFields.has(key)&&/^[a-zA-Z-]{1,30}$/u.test(value))return value;
   if(typeof value==='string'&&['range','reference'].includes(key))return value.includes(':')?'area':'cell';
   if(typeof value==='object'&&value&&typeof value.kind==='string'&&/^[a-zA-Z-]{1,32}$/u.test(value.kind))return value.kind;
@@ -54,9 +58,10 @@ export function assertCommandBoundary(command,check) {
   assert.throws(()=>check({...strict,commandVersion:2}),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
   for(const field of keys.filter(k=>enumFields.has(k)))
     assert.throws(()=>check({...strict,[field]:'WrongEnum'}),{code:'XLSX_INVALID_ARGUMENT'});
-  for(const patch of [bad,{sourceEntries:[]}]){
-    assert.throws(()=>check({...command,...patch,commandVersion:1}),{code:'XLSX_INVALID_ARGUMENT'});
-  }
+  assert.throws(()=>check({...command,...bad,commandVersion:1}),{code:'XLSX_INVALID_ARGUMENT'});
+  assert.throws(()=>check({...strict,sourceEntries:[]}),{code:'XLSX_INVALID_ARGUMENT'});
+  const {argumentProfile,requires,...local}=command;
+  assert.throws(()=>check({...local,sourceEntries:[]}),{code:'XLSX_OWNERSHIP_CONFLICT',fields:['sourceEntries']});
   assert.throws(()=>check({...command,requires:['missing-feature']}),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
   const result=signature+'~'+Object.keys(bad)[0];
   verified.set(key,result);

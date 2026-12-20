@@ -1,6 +1,6 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export type WordConnectorEnd = 'start' | 'end';
 export type WordConnection = { targetId: string; index: number };

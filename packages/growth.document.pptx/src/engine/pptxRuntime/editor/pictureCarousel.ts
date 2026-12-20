@@ -1,4 +1,4 @@
-import { pictureCarousel, type PictureCarouselOptions } from '@mokrew/document/drawing/pptx-picture-effects';
+import { pictureCarousel, type PictureCarouselOptions } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { resolvePptxPictureSelection } from '../ast/pictureBatch.js';
 
 type Snapshot = Parameters<typeof resolvePptxPictureSelection>[0] & {

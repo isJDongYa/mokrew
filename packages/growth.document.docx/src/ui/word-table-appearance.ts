@@ -1,9 +1,8 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records } from '@mokrew/contracts/field-values';
+import { officePoints as points } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { wordVerticalParagraph } from './word/render/word-typography-layout.js';
-
-const points = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value + 'pt' : '';
 
 export function wordTableDirectionOption(value: unknown) {
   const flow = wordVerticalParagraph(String(value));

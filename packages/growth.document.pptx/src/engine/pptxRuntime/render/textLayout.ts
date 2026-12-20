@@ -1,8 +1,8 @@
 import { measuredRegularFace } from './fitPolicy.js';
 import { solveJointFit, jointAdvance, jointGrowthHeight, jointLineHeight } from './jointFit.js';
-import { solvePptxTextFit } from '@mokrew/document/drawing/pptx-text-fit';
+import { solvePptxTextFit } from '@mokrew/pptx-shared/pptx-text-fit';
 import { visualPositions, shapedClusters } from './shapedText.js';
-import type { DrawingFrame } from '@mokrew/document/drawing/drawing-frame';
+import type { DrawingFrame } from '@mokrew/pptx-shared/drawing-frame';
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import { drawMath, layoutMath } from './mathLayout.js';
 import { effectivePptxRun } from '../ast/textCascade.js';

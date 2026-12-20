@@ -1,7 +1,9 @@
+import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
+import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView, SheetSelection } from '@mokrew/growth.web/ui/web';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { recognizeSheetImage, type SheetOcrResult } from './sheet-local-ocr.js';
 
 type Page={text:string;table:string[][];merges:string[];review:Set<string>};
@@ -20,7 +22,7 @@ function sheetValue(value:string){
 
 // Vision sometimes omits isolated glyphs. Recheck only gaps with a reliable row and
 // column location. Require agreement across four copies of the same ink before suggesting a value.
-async function checkSingleGlyphs(view:OfficeView,canvas:HTMLCanvasElement,result:SheetOcrResult,signal:AbortSignal,review:Set<string>){
+async function checkSingleGlyphs(view:SheetWorkbench,canvas:HTMLCanvasElement,result:SheetOcrResult,signal:AbortSignal,review:Set<string>){
   const {table,lines}=result;
   if(!table.some(row=>row.includes(''))||table.length*(table[0]?.length??0)>500)return;
   let position=0;
@@ -76,7 +78,7 @@ async function checkSingleGlyphs(view:OfficeView,canvas:HTMLCanvasElement,result
 }
 
 // The image is decoded only in the renderer. Keep the resulting text, never the bitmap or a file path.
-async function scan(view:OfficeView,blob:Blob,signal:AbortSignal,table:boolean){
+async function scan(view:SheetWorkbench,blob:Blob,signal:AbortSignal,table:boolean){
   if(!/^image\/(?:png|jpeg|webp|bmp|gif)$/iu.test(blob.type))throw new Error(view.tools.label(['请选择 PNG、JPEG、WebP、BMP 或 GIF 图片。','Choose a PNG, JPEG, WebP, BMP or GIF image.']));
   const bitmap=await createImageBitmap(blob);
   const canvas=element('canvas');
@@ -97,7 +99,7 @@ async function scan(view:OfficeView,blob:Blob,signal:AbortSignal,table:boolean){
   }
 }
 
-export function sheetPictureOcr(view:OfficeView,selected:()=>SheetSelection|undefined,read:Read,batch:Batch):MenuAction[]{
+export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|undefined,read:Read,batch:Batch):MenuAction[]{
   const {tools}=view;
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   return captions.map(([mode,zh,en])=>({label:t(zh,en),disabled:!tools.app.localRuntime,run:()=>tools.app.act(()=>open(mode,t(zh,en)))}));
@@ -176,7 +178,7 @@ export function sheetPictureOcr(view:OfficeView,selected:()=>SheetSelection|unde
       files.value='';
       if(!selectedFiles.length&&choice.value){
         const data=await read({view:'sheet-picture-source',sheetId:sheet,drawingId:choice.value,expected});
-        selectedFiles.push(new File([Uint8Array.from(atob(stringValue(data.base64)),v=>v.charCodeAt(0))],'image',{type:stringValue(data.mime)}));
+        selectedFiles.push(new File([decodeBase64(stringValue(data.base64))],'image',{type:stringValue(data.mime)}));
       }
       if(!selectedFiles.length)throw new Error(t('请选择本地图片。','Select a local image.'));
       pages=[];result.replaceChildren();index=0;overwrite.checked=false;
@@ -284,7 +286,7 @@ export function sheetPictureOcr(view:OfficeView,selected:()=>SheetSelection|unde
         const snapshot=await read({view:'sheet-organization'});
         const sheetId=snapshot.nextSheetId;
         const title=name.value.trim();
-        if(!title||title.length>31||/[\\/?:*\[\]]/u.test(title)||records(snapshot.sheets).some(s=>stringValue(s.name).toLowerCase()===title.toLowerCase()))
+        if(worksheetNameIssue(title) || records(snapshot.sheets).some(s=>stringValue(s.name).toLowerCase()===title.toLowerCase()))
           throw new Error(t('请输入有效且未使用的工作表名。','Choose an unused worksheet name.'));
         commands.push({kind:'workbook.addSheet',name:title});
         let offset=0;

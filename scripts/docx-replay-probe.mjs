@@ -2,8 +2,9 @@
 // per kind. After the test completes replay it in a separate session on a
 // freshly opened copy. Never persist command payloads, paths or document text.
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { registerHooks } from 'node:module';
 import { threadId } from 'node:worker_threads';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,6 +12,19 @@ import { unzipSync } from 'fflate';
 
 const dest=process.env.MOKREW_DOCX_REPLAY_DIR;
 if(!dest) throw new Error('Set MOKREW_DOCX_REPLAY_DIR for isolated replay');
+// Replay against a second real installation only when a reference was supplied.
+// Load it before the capture hook to avoid capturing its own commands.
+const referenceTree = process.env.MOKREW_DOCX_REFERENCE_TREE;
+let reference;
+if (referenceTree) {
+  const path = realpathSync(referenceTree);
+  if (path === realpathSync(process.env.MOKREW_DOCUMENT_TREE)) throw new Error('Choose two distinct installations');
+  const session = join(path, 'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  reference = {
+    open: (await import(pathToFileURL(session))).createDocxDocumentSession,
+    build: readFileSync(join(path,'tree-lock.sha256'),'utf8').trim(),
+  };
+}
 const key=Symbol.for('mokrew.docx.capture-replay');
 const cases=new Map();
 let replaying=false;
@@ -49,6 +63,23 @@ function firstDifference(a,b,path=''){
   }
   return path||'/';
 }
+function compareInstalled(entry, bytes) {
+  const clock = { now: () => new Date('2026-02-03T04:05:06Z') };
+  function project(open) {
+    const session = open(entry.filePath,Buffer.from(bytes),{clock,sourceByteLength:entry.sourceByteLength});
+    try {
+      const result = session.apply(structuredClone(entry.command));
+      const output = session.save();
+      const cold = open(entry.filePath,output,{clock});
+      try {
+        return {changed:result.changed, parts:[...result.changedParts].sort(),
+          projection:normalized(cold.preview().word), relations:cold.ast().container.relationshipSets};
+      } finally { cold.close(); }
+    } finally { session.close(); }
+  }
+  const previous = project(reference.open), current = project(entry.open);
+  return {build:reference.build, source:hash(bytes), difference:firstDifference(previous,current) ?? null};
+}
 function verify(entry){
   const {before,after,command,receipt,filePath,clock,original,compile,open}=entry;
   const row={sample:basename(filePath),commands:entry.kinds,changed:receipt.changedParts,states:[]};
@@ -65,6 +96,11 @@ function verify(entry){
     row.step='baseline';
     const input=original??compile(before.ast,before.sourceEntries,'incremental');
     row.sourceHash=hash(input);
+    if (reference) {
+      row.step='compare-installations';
+      row.comparison=compareInstalled(entry,input);
+      check(!row.comparison.difference,'installation-mismatch');
+    }
     // FILESIZE reads the last acknowledged file, even if the replay
     // bootstrap had to compile an unsaved intermediate AST.
     session=open(filePath,input,{clock,sourceByteLength:entry.sourceByteLength});
@@ -75,8 +111,7 @@ function verify(entry){
     check(actual.changed,'replay-noop');
     const applied=session.ast();
     mark('read');
-    row.legacyFallbackCount=session.state().legacyFallbackCount;
-    check(row.legacyFallbackCount===0,'unexpected-legacy-fallback');
+    check(applied !== originalAst && session.state().dirty,'ast-not-published');
     row.sameParts=isDeepStrictEqual([...actual.changedParts].sort(),[...receipt.changedParts].sort());
     row.sameSource=firstDifference(normalized(after.ast.word),normalized(applied.word));
     check(session.undo()&&session.ast()===originalAst,'undo');

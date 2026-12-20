@@ -1,11 +1,12 @@
+import type { SheetSelection } from './sheet-workbench.js';
+import { reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import type {WorkbookDataSourceRecord as RecordRow} from '@mokrew/contracts/spreadsheet-package';
 import type {PathListing} from '@mokrew/contracts/paths';
 import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type {DataContext} from './sheet-local-data.js';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
-import { records, object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { records, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import {openQueryEditor,type QueryItem,type QueryResult} from './sheet-query-editor.js';
@@ -32,15 +33,6 @@ const contains=(range:string,selection:SheetSelection)=>{
   const b=sheetRange(range),p=sheetAddress(selection.cell);
   return b&&p&&p.row>=b.start.row&&p.row<=b.end.row&&p.column>=b.start.column&&p.column<=b.end.column;
 };
-function freshName(name:string,names:Set<string>,moved=false){
-  const base=name.replace(/[\\/*?:\[\]]/gu,'_').trim().replace(/^'+|'+$/gu,'')||'Query';
-  let candidate=base.slice(0,31);
-  for(let i=2;names.has(candidate.toLowerCase());i++){
-    const suffix=moved?' ('+i+')':'_'+i;
-    candidate=base.slice(0,31-suffix.length)+suffix;
-  }
-  names.add(candidate.toLowerCase());return candidate;
-}
 const used=(s:Fields)=>{
   const end=object(s.usedCell);
   return 'A1:'+sheetColumn(Number(end.column)||1)+(Number(end.row)||1);
@@ -216,7 +208,7 @@ export function localQueries(host:Host){
         parseQuerySource(serialized);
         const matrix=checkedQuery(await acquire(spec,input.path),result.steps);
         if(!equals(matrix,result.matrix))throw Error(t('来源内容已变化，请在编辑器中立即更新。','Source changed. Refresh the preview.'));
-        const name=freshName(result.name,names,!!replace);
+        const name=reserveWorksheetName(result.name, names, 'Query', replace ? 'copy' : 'query');
         const reuse=replace?{connectionId:Number(replace.row.connection)}:{};
         const localQuery={name:replace?replace.row.title:name,spec:serialized,...reuse,...(result.onlyConnection?{onlyConnection:true}:{})};
         if(replace){
@@ -238,7 +230,7 @@ export function localQueries(host:Host){
           const names=matrix[0]!;
           const cell=target?.startCell??'A1';
           commands.push({kind:'sheet.createPivotTable',name:'',range:'A1:'+sheetColumn(names.length)+matrix.length,
-            querySource:{spec:serialized,values:matrix,...reuse,...(replace?{blank:true}:{})},sourceSheetId:'',sheetId:target?.sheetId??'@new:'+name,
+            querySource:{spec:serialized,values:matrix,...reuse,...(replace?{blank:true}:{})},sheetId:target?.sheetId??'@new:'+name,
             destination:cell,rowField:names.indexOf(row),columnField:column?names.indexOf(column):null,
             valueField:names.indexOf(value),subtotal:op});
           destination={sheet:present?title(present):name,ref:cell};
@@ -304,7 +296,6 @@ export function localQueries(host:Host){
       add:locked?undefined:async kind=>{guard(initial);return fromFiles(kind==='folder')},
       update:locked?undefined:changeExisting});
   }
-
 
   async function fromFiles(folder=false,supplied?:string[]):Promise<boolean>{
     const state=current();
@@ -469,7 +460,6 @@ export function localQueries(host:Host){
     }else p.status.textContent=t('没有可刷新来源','No refreshable sources');
     p.show();
   }
-
 
   async function textSetup(path:string,previous?:QuerySource){
     return openTextConnection(tools,leaf(path),(await context.file(path,texts)).base64,previous);

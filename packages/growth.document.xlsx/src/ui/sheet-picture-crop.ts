@@ -1,7 +1,7 @@
-import {worksheetShapeGroups} from '@mokrew/document/drawing/worksheet-shapes';
+import {worksheetShapeGroups} from '@mokrew/xlsx-shared/worksheet-shapes';
 import {sheetAxes,sheetDrawingBox,type SheetLayout} from '@mokrew/document/sheet-layout';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {shapePreview} from './sheet-shape-preview.js';
 

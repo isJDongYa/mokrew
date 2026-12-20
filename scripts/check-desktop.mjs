@@ -13,8 +13,6 @@ import { promisify } from 'node:util';
 import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { checkWindowHeaders } from './check-window-headers.mjs';
-import { checkPptxPictureAppearanceDesktop, checkPptxPicturesDesktop, checkPptxPictureResourcesDesktop,
-  pptxPictureAstFixtures } from './check-pptx-picture-ast-desktop.mjs';
 
 const app = resolve(process.argv[2] ?? '.');
 const bundled = process.platform === 'darwin' && app.endsWith('.app');
@@ -22,6 +20,10 @@ const pdfWeb = process.env.MOKREW_PDF_WEB_EXECUTABLE;
 const tree = bundled ? join(app, 'Contents/Resources/app')
   : process.env.MOKREW_DOCUMENT_TREE ? resolve(process.env.MOKREW_DOCUMENT_TREE)
     : fileURLToPath(new URL('../dist/tree', import.meta.url));
+process.env.MOKREW_DOCUMENT_TREE = tree;
+const { checkPptxPictureAppearanceDesktop, checkPptxPicturesDesktop, checkPptxPictureResourcesDesktop,
+  pptxPictureAstFixtures } = await import('./check-pptx-picture-ast-desktop.mjs');
+
 const program = pdfWeb ?? process.env.MOKREW_ELECTRON
   ?? (bundled ? join(app, 'Contents/MacOS/mokrew') : (await import('electron')).default);
 assert.ok(existsSync(program), 'Electron executable unavailable');
@@ -32,9 +34,9 @@ const { Host } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/tre
 const directory = mkdtempSync(join(process.env.MOKREW_TEST_DESKTOP_TEMP_DIR ?? tmpdir(), 'mokrew-desktop-'));
 const profile = join(directory, 'profile');
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(directory, 'mokrew');
-// Keep a focused DOCX regression independent of other worktrees' desktop
-// services. The host and its Electron child share only this run's lock.
-if (process.env.MOKREW_DOCX_SCENARIO_ONLY==='1' && !process.env.MOKREW_TEST_RUNTIME_LOCK_PORT) {
+// The host and its Electron child share a run-specific lock when no port was assigned.
+if (!process.env.MOKREW_TEST_RUNTIME_LOCK_PORT &&
+    ['DOCX', 'XLSX', 'PPTX', 'PDF'].some(format => process.env['MOKREW_' + format + '_SCENARIO_ONLY'] === '1')) {
   const probe=createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');
   process.env.MOKREW_TEST_RUNTIME_LOCK_PORT=String(probe.address().port);
@@ -1415,6 +1417,7 @@ try {
       references: ['./check-docx-reference-entries-desktop.mjs', 'referenceEntryFixtures', 'checkDocxReferenceEntries'],
       contents: ['./check-docx-heading-contents-desktop.mjs', 'headingContentsFixtures', 'checkDocxHeadingContents'],
       find: ['./check-docx-find-desktop.mjs', 'findFixtures', 'checkDocxFind'],
+      readerFind: ['./check-docx-find-desktop.mjs', 'findFixtures', 'checkReaderFind'],
     } : docxBatch === '39' ? {
       diagram: ['./check-docx-diagram-desktop.mjs', 'diagramFixtures', 'checkDocxDiagram'],
       annotations: ['./check-docx-caption-notes-desktop.mjs', 'captionNoteFixtures', 'checkDocxCaptionNotes'],
@@ -1889,6 +1892,7 @@ try {
       revisionHistory: ['./check-xlsx-revision-history-desktop.mjs', 'xlsxRevisionHistoryFixtures', 'checkXlsxRevisionHistory'],
       protection: ['./check-xlsx-protection-desktop.mjs', 'xlsxProtectionFixtures', 'checkXlsxProtection'],
       workbookWindows: ['./check-xlsx-workbook-windows-desktop.mjs', 'workbookWindowFixtures', 'checkWorkbookWindows'],
+      windowIdentities: ['./check-xlsx-workbook-windows-desktop.mjs', 'windowIdentityFixtures', 'checkWindowIdentities'],
       pairedViews: ['./check-xlsx-paired-desktop.mjs', 'xlsxPairedFixtures', 'checkXlsxPaired'],
       toolEntries: ['./check-xlsx-tool-entries-desktop.mjs', 'toolEntryFixtures', 'checkToolEntries'],
       queryFilter: ['./check-xlsx-query-filter-desktop.mjs','queryFilterFixtures','checkQueryFilter'],
@@ -3510,9 +3514,10 @@ try {
   const args = [...(visible ? [] : ['--headless']), ...(fixedDocxScale?['--force-device-scale-factor='+renderScale]:[]),
     ...(process.env.MOKREW_XLSX_SCENARIO?.split(',').includes('workbookWindows')&&!nativeXlsxWindow?['--screen-info={1728x1080}']:[]),
     '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
-  // Hidden windows otherwise throttle requestAnimationFrame to one frame per second.
-  // Keep the same paint cadence as the visible editor without taking macOS focus.
-  if (docxScenarioOnly && !visible) args.push('--disable-background-timer-throttling',
+  // Frame-based assertions and screenshots need a live compositor even when a
+  // test window is covered. Bringing it forward can close another window's menu.
+  const focusedPptx = process.env.MOKREW_PPTX_SCENARIO_ONLY === '1' && pptxScenarios.length > 0;
+  if (docxScenarioOnly || focusedPptx || focusedXlsx) args.push('--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding');
   if (docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO.startsWith('coreJob')) {
     assert.ok(!bundled,'Print capture requires an isolated test launcher');
@@ -3564,7 +3569,9 @@ try {
   const call = (method, params, sessionId) => {
     const request = ++id;
     return new Promise((resolve, reject) => {
-      const timedOut = setTimeout(() => { socket.removeEventListener('message', answer); reject(new Error('Window script timed out: ' + method)) }, uiBenchmark?60000:8000);
+      // Preserve the operation's call site when a renderer stops responding.
+      const timeout = new Error('Window script timed out: ' + method);
+      const timedOut = setTimeout(() => { socket.removeEventListener('message', answer); reject(timeout) }, uiBenchmark?60000:8000);
       const answer = event => {
         const message = JSON.parse(event.data);
         if (message.id !== request) return;
@@ -3625,7 +3632,9 @@ try {
   const shot = async name => {
     if (!process.env.MOKREW_TEST_SCREENSHOTS) return;
     await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))');
-    const capture = await call('Page.captureScreenshot', { format: 'png' });
+    // On visible Retina windows a surface capture can rescale the viewport, synthesize a
+    // pointer leave and cancel an in-progress drag. Capture the native view at its own scale.
+    const capture = await call('Page.captureScreenshot', { format: 'png', fromSurface: !(visible && process.platform === 'darwin') });
     const frame=join(process.env.MOKREW_TEST_SCREENSHOTS, 'desktop-' + name + '.png');
     writeFileSync(frame, Buffer.from(capture.data, 'base64'));
     if (docxScenarioOnly) recordDocx('screenshot',{file:basename(frame),sha256:sha256(frame)});
@@ -3638,7 +3647,6 @@ try {
     ? 'document.querySelector(".dock[data-window=sessions]") && document.querySelector(".dock[data-window=editor]")'
     : 'document.querySelectorAll(".dock").length === 2';
   const expectedPreload = pdfWeb ? '!window.mokrew' : 'window.mokrew';
-  const focusedPptx = process.env.MOKREW_PPTX_SCENARIO_ONLY === '1' && pptxScenarios.length > 0;
   try {
     if (fixedDocxScale && renderScale===2)await resize(1570,910);
     const workbenchReady = docxScenarioOnly || focusedPptx || directPdfEditor
@@ -6885,7 +6893,6 @@ try {
       assert.equal(rule(saved,r => r.promptTitle === '核验方法 / Method').prompt,'从受控清单中选择。\nChoose a controlled inspection method.');
       assert.equal(rule(saved,r => r.promptTitle === 'Torque window').errorStyle,'information');
       assert.equal(rule(saved,r => r.source === 'x14').uid,'{5EC38DA3-30B6-4983-9266-65D288C00B52}');
-      assert.equal((await status()).legacyFallbackCount ?? 0,0);
       await resetMax();
 
       await openOffice(compared,grid);

@@ -1,7 +1,9 @@
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { canEmbedEditablePdfFont, inspectPdfFontEmbedding } from '@mokrew/contracts/pdf-font-embedding';
 import type { PdfFontEmbeddingPermission } from '@mokrew/contracts/pdf-font-embedding';
 import { button, element, field, textButton } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 
@@ -25,7 +27,7 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
   dialog.setAttribute('aria-label', title);
   const header = element('header');
   header.append(element('strong', '', title), button(label(['关闭', 'Close']), () => dialog.close(), 'x'));
-  const data = Uint8Array.from(atob(file.base64), char => char.charCodeAt(0));
+  const data = decodeBase64(file.base64);
   const permission = inspectPdfFontEmbedding(data);
   const allowed = canEmbedEditablePdfFont(permission);
   const status = element('p', 'muted', file.name + ' · ' + label(permissionText[permission]));

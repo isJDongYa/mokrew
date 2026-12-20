@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {after} from 'node:test';
 import {createHash} from 'node:crypto';
@@ -6,9 +7,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {strFromU8,unzipSync} from 'fflate';
-import {RunningTree} from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
-  from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { RunningTree } = await installed('tree/dist/startup.js');
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 
 const fixtures=process.argv[2]??process.env.MOKREW_XLSX_FIXTURES;
 const editions=[process.env.MOKREW_XLSX_SCHEMA_ROOT,process.env.MOKREW_XLSX_2026_SCHEMA_ROOT];

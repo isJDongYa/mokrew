@@ -1,15 +1,16 @@
+import { workbookFiles } from './xlsx-revision-files.mjs';
 // Exercise equivalent worksheet gestures and authorized AST commands on the built workbench.
 import assert from 'node:assert/strict';
 import {checkSessionDesktop} from './check-document-session-desktop.mjs';
 const scalar={
-  syntax:['syntax-fe4741dde0b1','D3',8,9],
-  cycle:['input-2c48c867e20f','A1',4,12],
-  group:['group-601712a61d8a','D24',44,66],
-  spill:['xlsx-130-already-blocked-dynamic-array','E11','Occupied cell',60],
-  remote:['row-pages-078d53cfc936','A1048576',1048576,4],
-  row:['rich-pair-b5a43a48196c','C3',12,27],
-  shared:['rich-pair-b5a43a48196c','A1',' ALPHA  417 ','revised'],
-  blank:['blank-kinds-8805625f6144','A3',null,25],
+  syntax:['arch07-syntax-fe4741dde0b1.xlsx','D3',8,9],
+  cycle:['arch07-input-2c48c867e20f.xlsx','A1',4,12],
+  group:[workbookFiles.group,'D24',44,66],
+  spill:['xlsx-130-already-blocked-dynamic-array.xlsx','E11','Occupied cell',60],
+  remote:[workbookFiles['row-pages'],'A1048576',1048576,4],
+  row:[workbookFiles['rich-pair'],'C3',12,27],
+  shared:[workbookFiles['rich-pair'],'A1',' ALPHA  417 ','revised'],
+  blank:[workbookFiles['blank-kinds'],'A3',null,25],
 };
 const tag=process.env.MOKREW_XLSX_STORAGE;
 const intents={
@@ -19,9 +20,10 @@ const intents={
   delete:['A3',17,25,'#REF!*2','#REF!','#REF!'],
   clear:['A3',17,null,'A3*2',0,1],
 };
-const [key,ref,initial,changed]=scalar[tag]??['row-intent-63e12eadf285',...(intents[tag]??[])];
+assert.ok(Object.hasOwn(scalar,tag) || Object.hasOwn(intents,tag),'Set MOKREW_XLSX_STORAGE to the case to exercise');
+const [key,ref,initial,changed]=scalar[tag]??[workbookFiles['row-intent'],...(intents[tag]??[])];
 const page=['cycle','group'].includes(tag)?'Results':tag==='spill'?'Spill Lab':'Data';
-export const storageFixtures=[(key.startsWith('xlsx-')?'':'arch07-')+key+'.xlsx'];
+export const storageFixtures=[key];
 export async function checkStorage(ctx){
   const {until,pressEnter,evaluate,ui,gridValue,hit,mouseClick,call}=ctx;
   const select=async cell=>{

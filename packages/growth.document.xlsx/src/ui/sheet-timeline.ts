@@ -1,5 +1,5 @@
 import { element, field, textButton } from '@mokrew/workbench/ui/elements';
-import { object, stringValue } from '@mokrew/workbench/ui/values';
+import { object, stringValue } from '@mokrew/contracts/field-values';
 
 type Fields=Record<string,unknown>;
 

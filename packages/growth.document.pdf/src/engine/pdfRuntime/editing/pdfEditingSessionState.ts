@@ -11,7 +11,6 @@ export function pdfEditingSessionState(session) {
         dirty: session.cursor !== session.cleanCursor,
         canUndo: session.cursor > 0,
         canRedo: session.cursor < session.history.length,
-        nativeAst: true,
         encrypted: session.model.security.encrypted,
         signatureCount: session.signatureCount,
     });

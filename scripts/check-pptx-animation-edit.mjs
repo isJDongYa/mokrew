@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-animation-edit');
 const fixture = join(fixtures, 'pptx-58-native-animation-cues-and-paragraphs.pptx');
@@ -81,7 +81,6 @@ test('PPTX-E281 PPTX-E289 PPTX-E290 PPTX-E292 edit the live timing AST, compile 
       assert.equal(rebuilt[1].color, '#215FAA');
       assert.equal(rebuilt[2].repeatTimes, 2);
       assert.equal(rebuilt[3].paragraphBuild, 'p');
-      assert.equal(session.state().legacyFallbackCount, 0);
     } finally { reopened.close() }
     edit('removeAnimation', { animationId: paragraph.id });
     assert.doesNotMatch(Buffer.from(session.entries().get(entryPath)).toString(), /<p:bldP /u);

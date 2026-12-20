@@ -58,7 +58,6 @@ async function checkEngine(fixtures,out){
         assert.ok(!changed.changedParts.includes(key==='lastView'?advice:view),JSON.stringify(changed.changedParts));
         edits.push({key,parts:changed.changedParts});
       }
-      assert.equal(session.state().legacyFallbackCount,0);
       for(const archiveMode of ['incremental','full']){
         const path=join(out,id+'-'+archiveMode+'.pptx');
         writeFileSync(path,session.serialize({archiveMode}));

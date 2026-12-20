@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import { clickWordRibbon } from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -563,6 +564,7 @@ export async function checkDocxPaperPasteSplit(context) {
   const main = action('粘贴'), arrow = action('粘贴选项');
   const line = paragraph('10');
   const keepPlain = '.menu [role=menuitem][aria-label="仅保留文本"]';
+  const keepSource = '.menu [role=menuitem][aria-label="保留源格式"]';
   const setClipboard = label => evaluate(`navigator.clipboard.write([new ClipboardItem({
     'text/plain': new Blob([${JSON.stringify(label)}], {type: 'text/plain'}),
     'text/html': new Blob([${JSON.stringify('<b style="font-family:Georgia;color:#8b1266">' + label + '</b>')}], {type: 'text/html'})
@@ -583,23 +585,25 @@ export async function checkDocxPaperPasteSplit(context) {
     'Escape closes only the split menu and restores its arrow focus');
   await setClipboard('First clip ');
   await mouseClick(arrow);
+  await observe(keepPlain);
   await mouseClick(keepPlain);
   const first = original.slice(0, origin.offset) + 'First clip ' + original.slice(origin.offset);
   await expect(line, first);
   await until(async () => (await status()).cursor === baseline + 1, 'choosing one paste mode updates history once');
+  assert.equal(await evaluate(ui(line) + '.innerHTML.includes("139, 18, 102")'), false);
   await clickGlyph(line, first.length);
   const secondOrigin = await cursor();
   await setClipboard('Second clip ');
   await mouseClick(arrow);
-  await until(() => evaluate('Boolean(' + ui(keepPlain) + '?.querySelector(\'.icon[style*="check.svg"]\'))'),
-    'the arrow menu marks its last selected paste mode');
+  await until(() => evaluate('Boolean(' + ui(keepSource) + '?.querySelector(\'.icon[style*="check.svg"]\'))'),
+    'a single plain paste preserves the configured source format default');
   await shot('docx-paste-split-current-mode');
   await press('Escape', 'Escape', 27);
   await mouseClick(main);
   const expected = first.slice(0, secondOrigin.offset) + 'Second clip ' + first.slice(secondOrigin.offset);
   await expect(line, expected);
-  await until(async () => (await status()).cursor === baseline + 2, 'the primary half reuses the last mode as one commit');
-  assert.equal(await evaluate(ui(line) + '.innerHTML.includes("139, 18, 102")'), false);
+  await until(async () => (await status()).cursor === baseline + 2, 'the primary half applies the configured default as one commit');
+  assert.equal(await evaluate(ui(line) + '.innerHTML.includes("139, 18, 102")'), true);
   await history('撤销');
   await expect(line, first);
   await history('撤销');
@@ -613,12 +617,14 @@ export async function checkDocxPaperPasteSplit(context) {
     .match(/<w:p\b[^>]*w14:paraId="00004610"[^>]*>[\s\S]*?<\/w:p>/u)?.[0];
   assert.match(native, /First clip/u);
   assert.match(native, /Second clip/u);
-  assert.doesNotMatch(native, /8b1266/iu);
+  const runs = native.match(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/gu);
+  assert.doesNotMatch(runs.find(run => run.includes('First clip')), /8b1266/iu);
+  assert.match(runs.find(run => run.includes('Second clip')), /8b1266/iu);
   await reopenSavedOffice(source, line);
   await expect(line, expected);
   await shot('docx-paste-split-native-reopened');
   record('paper-paste-split', source, { source, origin, secondOrigin, original, expected, native });
-  passed('DOCX-UI-015-split-paste-last-option-and-focus');
+  passed('DOCX-UI-015-split-paste-temporary-option-default-and-focus');
 }
 
 export async function checkDocxPaperRibbon(context) {
@@ -1392,7 +1398,7 @@ export async function checkDocxPaperAuthoredTheme(context) {
   await scenario(authoredPage);
   // Compare the live document with two independent, unmodified native opens.
   // Page fingerprints are view-derived. The document hashes must not change.
-  const {createDocxDocumentSession:open}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  const {createDocxDocumentSession:open}=await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
   const file=join(project,authoredPage);
   const original=readFileSync(file);
   const a=open(authoredPage,original),b=open(authoredPage,original);
@@ -3635,7 +3641,7 @@ export const coreActorFixtures=['docx-04-multilingual-formatting.docx','docx-16-
 export async function checkDocxCoreActors(context){
   const { host,workspace,activeDocument,project,evaluate,until,resize,saveDocument,reopenSavedOffice,shot,toggleMax,passed }=context;
   const { scenario,clickGlyph,typing,select,history,status,expect,record }=localDocxDriver(context);
-  const { createDocxDocumentSession:open }=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  const { createDocxDocumentSession:open }=await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
   const shape=r=>JSON.parse(JSON.stringify([r.changedParts,r.changedNodeIds,r.structuralChanges,r.positionChanges]));
   const tool=async (name,input)=>{
     let result=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name,input});
@@ -5497,9 +5503,13 @@ export async function checkDocxPaperExistingBox(context) {
     const box = ${ui(shape)};
     box.scrollIntoView({ block: 'center' });
     const bounds = box.getBoundingClientRect();
-    return [1, 3, 5].map(distance => ({ x: bounds.left + bounds.width / 2, y: bounds.top + distance }))
-      .find(at => document.elementFromPoint(at.x, at.y)?.closest('.word-text-box') === box
-        && !document.elementFromPoint(at.x, at.y).closest('.word-text-box-story'));
+    // Escape keeps the object selected. Its resize handles then cover the midpoint.
+    return [.5, .25, .75].flatMap(ratio => [1, 3, 5].map(distance => ({
+      x: bounds.left + bounds.width * ratio, y: bounds.top + distance,
+    }))).find(at => {
+      const hit = document.elementFromPoint(at.x, at.y);
+      return hit?.closest('.word-text-box') === box && !hit.closest('.word-text-box-story,button,[data-word-anchor-target]');
+    });
   })()`);
   await resize(1510, 920);
   await scenario(fixture);
@@ -5898,7 +5908,7 @@ export async function checkDocxPaperShapeBox(context) {
   const before = groupCount(native());
   await mouseClick(tool);
   await observe('.document-body[data-word-object-box]');
-  const group = await until(() => evaluate(`(() => {
+  const measure = () => until(() => evaluate(`(() => {
     const groups = new Map();
     for (const node of document.querySelectorAll(${JSON.stringify(member)})) {
       const page = node.closest('[data-document-page]');
@@ -5917,7 +5927,15 @@ export async function checkDocxPaperShapeBox(context) {
     if (from.y <= view.top || to.y >= view.bottom) return;
     return { from, to, ids: targets.map(node => node.dataset.wordGroupMember).sort() };
   })()`), 'a native compatible group fits the reachable paper rectangle');
+  const group = await measure();
   const drag = async () => {
+    // Contextual tabs and additive selection can scroll the page. Re-read the
+    // rectangle for the same native objects immediately before pressing.
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    const current = await measure();
+    assert.deepEqual(current.ids, group.ids);
+    group.from = current.from;
+    group.to = current.to;
     await call('Input.dispatchMouseEvent', { type:'mousePressed', ...group.from, button:'left', buttons:1, clickCount:1 });
     await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...group.to, button:'left', buttons:1 });
     await observe(ghost);
@@ -6468,6 +6486,35 @@ export async function checkDocxPaperObjectPane(context) {
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(frame('2'))}).hasAttribute('data-selected')`), true);
   const begin = (await status()).cursor;
   const source = unzipSync(readFileSync(join(project, fixture)));
+  // A repaint after a layer command must retain the same keyboard control,
+  // even when that object has moved to a different row in the list.
+  const handle = row('2') + ' [aria-label="调整叠放顺序"]';
+  const focused = () => evaluate('document.activeElement === document.querySelector(' + JSON.stringify(handle) + ')');
+  const layerKey = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown','keyUp']) {
+      await call('Input.dispatchKeyEvent', {type, key, code:key, windowsVirtualKeyCode});
+    }
+  };
+  await evaluate('document.querySelector(' + JSON.stringify(handle) + ').focus()');
+  await until(focused, 'focus begins on the stacking handle for drawing 2');
+  const ids = rows => rows.map(item => item.id).join(',');
+  const original = ids(previousOrder);
+  assert.ok(original.includes('4,3,2,1'));
+  await layerKey('ArrowUp',38);
+  await until(async () => ids(await stack()) === original.replace('4,3,2,1','4,2,3,1') && await focused(),
+    'moving a picture up keeps keyboard focus on the same stacking handle');
+  assert.equal((await status()).cursor, begin + 1);
+  await shot('docx-object-pane-keyboard');
+  await layerKey('ArrowDown',40);
+  await until(async () => ids(await stack()) === original && await focused(),
+    'the same handle accepts the next arrow without a new click');
+  assert.equal((await status()).cursor, begin + 2);
+  for (const cursor of [begin + 1, begin]) {
+    await mouseClick(action('撤销'));
+    await until(async () => (await status()).cursor === cursor, 'undo keyboard ordering');
+  }
+  await until(async () => JSON.stringify(await stack()) === JSON.stringify(previousOrder),
+    'undo restores every original layer value after keyboard ordering');
   await mouseClick(row('3') + ' [aria-label="隐藏对象"]');
   await until(async () => !(await visible('3')), 'the eye hides only the requested drawing');
   assert.equal(await active('2'), true);
@@ -10754,7 +10801,6 @@ export async function checkDocxLocalVisibleReview(context) {
   passed('DOCX-L2-139-authors-and-types');
 }
 
-
 export async function checkDocxLocalReviewOrientation(context) {
   const {resize,mouseClick,evaluate,ui,shot,until,call,saveDocument,reopenSavedOffice,passed}=context;
   const {scenario,word,record,roundtrip,observe,press,typing,clickGlyph}=localDocxDriver(context);
@@ -11522,7 +11568,6 @@ export async function checkDocxLocalCrossNumbers(context) {
   await record('docx-cross-numbers',name,{previews,before,after});
   passed('DOCX-L2-133-numbers');
 }
-
 
 export const localCompositionFocusFixtures=[localTypographyFixtures[0],localBoundaryFixtures[0],tableIme,linkedBoxes];
 export async function checkDocxLocalCompositionFocus(context) {
@@ -18199,7 +18244,7 @@ export async function checkDocxLocalShapePlacement(context) {
   const placement='.document-body[data-word-place-text-box]';
   const shape=async()=>{
     await mouseClick(insert);
-    await mouseClick(action('插入形状'));
+    await clickWordRibbon(context,'button[aria-label="插入形状"]:enabled');
     const item='[role=menuitem][aria-label=椭圆]';
     await observe(item);await mouseClick(item);
     await observe(placement+'[data-word-place-text-box="word.insertShape"]');
@@ -18207,9 +18252,9 @@ export async function checkDocxLocalShapePlacement(context) {
   const clean=async()=>until(()=>evaluate('!document.querySelector(".word-text-box-placement,[data-word-place-text-box]")'),'clear the previous placement mode');
   await clickGlyph(line('00009201'),2);
   await shape();
-  await mouseClick(action('竖排文本框'));
+  await clickWordRibbon(context,'button[aria-label="竖排文本框"]:enabled');
   await observe(placement+'[data-word-place-text-box=vertical]');
-  await mouseClick(action('插入文本框'));
+  await clickWordRibbon(context,'button[aria-label="插入文本框"]:enabled');
   await observe(placement+'[data-word-place-text-box=horizontal]');
   await mouseClick(ribbon+' [data-office-tab=home]');
   await clean();
@@ -23167,7 +23212,6 @@ export async function checkDocxCoreTextBoxEdges(context){
   record('k162-box',name,samples);
   passed('DOCX-K-162');
 }
-
 
 export async function checkDocxCoreOverlayTargets(context) {
   const {mouseClick, mousePoint, evaluate, until, call, shot, resize, saveDocument, reopenSavedOffice, passed}=context;

@@ -127,6 +127,8 @@ export async function checkPdfCoreSlidesDesktop(ctx){
   await waitForForm();
   await until(()=>evaluate(`${ui(modal+' .slide-surface')}?.textContent.includes('Quay lift briefing')`),'render the native slide preview');
   assert.match(await evaluate(ui(modal+' summary')+'.textContent'),/文本框 6 · 路径 2/);
+  const activeStyles = () => evaluate("Array.from(document.head.querySelectorAll('style[data-document-ui]'), s=>s.dataset.documentUi).sort().join(',')");
+  assert.equal(await activeStyles(), 'pdf,pptx');
   await shot('editable-native-preview');
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
   await hit('download editable presentation',modal+' button[aria-label="下载 PPTX"]');
@@ -134,6 +136,7 @@ export async function checkPdfCoreSlidesDesktop(ctx){
   await call('Page.setDownloadBehavior',{behavior:'default'});
   if(savedChecklistSamples)copyFileSync(path,join(savedChecklistSamples,'before-'+name));
   await hit('close preview',modal+' button[aria-label="关闭"]');
+  await until(async () => await activeStyles() === 'pdf', 'unmount the converted preview and retain the PDF editor');
   await toggleMax(false);
   await valueOf('select[aria-label="文件工作区"]',workspace.id);
   await openOffice(name,nativeSlide);

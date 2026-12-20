@@ -1,6 +1,6 @@
+import type { PdfSelection } from './pdf-selection.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { PdfSelection } from '@mokrew/document/ui/office-workbench';
 import type { PdfCanvasTool } from './pdf-reader.js';
 
 type Fields = Record<string,unknown>;

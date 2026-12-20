@@ -1,9 +1,10 @@
 import { allowedFormat } from '@mokrew/document/clipboard';
 import { officeClipboardRuns, normalizeNewlines, qualifiedImages, type OfficePasteMode, type OfficeClipboardData } from '@mokrew/document/ui/office-clipboard';
 import { clipboardList, serializeList, pasteLists, importedRuns, planWordFragment,
-  type ClipboardList, type Fragment, type SelectedWordRange, type WordClipboardStyle } from '@mokrew/document/docx/clipboard-paste';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import { officeLabel, object } from '@mokrew/workbench/ui/values';
+  type ClipboardList, type Fragment, type SelectedWordRange, type WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
+import type { Fields } from '@mokrew/contracts/field-values';
+import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
+import { object } from '@mokrew/contracts/field-values';
 import { countWordText, plainWordRange } from './word-reading-tools.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -31,7 +32,7 @@ export async function wordPasteFormats(allowImages: boolean) {
 // second DOCX tab recover the authored metrics without trusting HTML fields.
 let pictureCopy:{token:string;properties:Fields}|undefined;
 export async function copyWordPicture(picture:Fields,asset:{mime:string;base64:string}){
-  const bytes=Uint8Array.from(atob(asset.base64),ch=>ch.charCodeAt(0));
+  const bytes=decodeBase64(asset.base64);
   let png=new Blob([bytes],{type:asset.mime});
   if(png.type!=='image/png'){
     const image=await createImageBitmap(png);

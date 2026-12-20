@@ -1,8 +1,9 @@
-import { balanceDocxColumns, docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
-import { docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/document/docx/reflow';
+import { balanceDocxColumns, docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/docx-shared/reflow';
+import { docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/docx-shared/reflow';
 import { continueNote, continueParagraph, continueTable, noteCursor, tableCursor, type WordPageState, type WordPageTransfer } from './word-continuation.js';
 import { wordFragmentStart } from './word-paragraph-flow.js';
-import { pageNumberText, wordChapterNumbers } from '@mokrew/document/docx/pagination';
+import { wordChapterNumbers } from '@mokrew/docx-shared/chapter-numbering';
+import { pageNumberText, wordFootnoteCounter, wordFootnotesRestartByPage } from '@mokrew/docx-shared/note-numbering';
 import { startWordReflow, type WordReflowCache, type WordReflowPass } from './word-reflow.js';
 import { recordWordBreak, recordWordPageUsage, wordDeviceScale } from './word-page-metrics.js';
 import { paintWordDropCaps } from './word-typography-layout.js';
@@ -17,8 +18,8 @@ import { floatingWordPlacements, paintFloatingWordObjects } from './word-floatin
 import type { WordFloatingFrame, WordFloatingPlacement } from './word-floating-layout.js';
 import { planWordWrappedParagraph } from './word-wrapped-paragraph.js';
 import { wordFloatingTableOrigin } from './word-floating-table.js';
-import { paintWordReferencePageFields, wordPageFieldText } from './word-field-pagination.js';
-import { wordFootnoteCounter, wordFootnotesRestartByPage } from './word-footnote-numbering.js';
+import { wordPageFieldText } from '@mokrew/docx-shared/pagination';
+import { paintWordReferencePageFields } from './word-field-pagination.js';
 
 type Fields = Record<string, unknown>;
 type RenderBlock = (block: Fields, story?: true) => HTMLElement;

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,6 @@ import { pathToFileURL } from 'node:url';
 const test1 = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const name = 'pptx-02-shapes-groups-and-layering.pptx';
 const original = join(test1, '__echoink_document_fixtures__/pptx', name);
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { RunningTree } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/tree/dist/startup.js')));
 
 test('PPTX A012 A014 workbench, search, timing and Agent coherently project the same current AST', async () => {

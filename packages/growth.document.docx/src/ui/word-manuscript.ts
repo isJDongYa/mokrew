@@ -1,5 +1,5 @@
-import { numeric, object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boolean, section: (props: Fields) => Fields) {
   const grid = object(layout.grid), original = object(grid.manuscript);

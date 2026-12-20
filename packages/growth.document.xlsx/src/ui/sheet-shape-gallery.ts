@@ -1,10 +1,10 @@
 import { splitTool } from './sheet-style-actions.js';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
 import { sheetAddress,sheetColumn } from '@mokrew/document/sheet-layout';
-import { worksheetShapeGroups, worksheetWordArt, type ShapeTile } from '@mokrew/document/drawing/worksheet-shapes';
+import { worksheetShapeGroups, worksheetWordArt, type ShapeTile } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { shapePreview } from './sheet-shape-preview.js';
 
 type Host=()=>HTMLElement|undefined;

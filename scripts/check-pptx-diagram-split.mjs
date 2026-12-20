@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-diagram-split');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const name = 'pptx-66-smartart-split-picture-relationships.pptx';
@@ -35,7 +35,6 @@ test('PPTX-E221 replaces native SmartArt with native editable shapes and remaps 
     assert.deepEqual(picture.bounds, before.bounds);
     assert.ok(item.children.some(shape => shape.text === 'Pressure log'));
     assert.ok(item.children.some(shape => shape.geometry.preset === 'rightArrow'));
-    assert.equal(source.state().legacyFallbackCount, 0);
     assert.strictEqual(source.ast().source,initial.source);
     assert.strictEqual(source.ast().presentation.slides[1],initial.presentation.slides[1]);
     assert.equal(source.ast().shapeStructureEdits.at(-1).kind,'splitDiagram');

@@ -1,13 +1,13 @@
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { chartElementOptions } from './slide-chart-element-options.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
 import { chartElementCaption } from './slide-chart-controls.js';
 import { mountSlideStyleGallery, slideStyleThumbnail } from './slide-style-gallery.js';
-import type { ChartElement } from '@mokrew/document/ui/slide-chart-scene';
+import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export const slideChartToolCaptions = {
@@ -86,6 +86,10 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
       return box;
     });
     const preview = element('div', 'office-slide-chart-filter-preview');
+    // Reserve the same footprint for a chart and its warning. The popover is sized
+    // to its contents on open, so collapsing the chart would clip the next preview.
+    const chartPreview = element('canvas', 'office-chart');
+    preview.append(chartPreview, status);
     const filtered = () => checks.flatMap((box, index) => box.checked ? [] : [series[index]!.index]);
     const submit = button(label(['应用筛选', 'Apply filters']), () => apply('setChartSeriesFilter', { hiddenSeries: filtered() }),
       undefined, 'office-slide-chart-tool-apply');
@@ -97,9 +101,10 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
       status.textContent = valid ? '' : surface
         ? label(['曲面图至少显示两个数据系列', 'Keep at least two series visible for a surface chart'])
         : label(['至少显示一个数据系列', 'Keep at least one data series visible']);
+      if (!valid) return;
       const candidate = filter.canFilterSeries ? { ...chart, seriesFilter: { ...filter, hiddenSeries } }
         : { ...chart, chartAppearance: { ...appearance, hiddenSeries } };
-      preview.replaceChildren(...(valid ? [renderOfficeChart(candidate, options.theme)] : []));
+      renderOfficeChart(candidate, options.theme, undefined, chartPreview);
     };
     choices.addEventListener('change', update);
     panel.append(choices, preview, submit);
@@ -221,7 +226,7 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
     if (!form.childElementCount) status.textContent = label(['当前元素没有可编辑格式', 'This element has no editable settings']);
     panel.append(form,chartElementOptions(chart,target,label,apply));
   }
-  panel.append(status);
+  if (!status.parentElement) panel.append(status);
   dismiss = app.popups.open(anchor, panel, true, false, 'bottom', options.closed);
   requestAnimationFrame(() => {
     if (panel.isConnected) panel.querySelector<HTMLElement>('input:not([readonly]), button:not(:disabled)')?.focus({ preventScroll: true });

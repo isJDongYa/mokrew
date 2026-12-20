@@ -1,11 +1,12 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {unzipSync,zipSync} from 'fflate';
-import {createXlsxDocumentSession as open,createEmptyXlsxDocumentSession as blank} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {xlsxFunctionInventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
-import {functions} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-function-catalog.js';
-import {parseOoxmlXml,findOoxmlElements,firstOoxmlElement,getOoxmlAttribute} from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
+const { createXlsxDocumentSession: open,createEmptyXlsxDocumentSession: blank } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { xlsxFunctionInventory } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js');
+const { functions } = await installed('growth.document.xlsx/dist/ui/sheet-function-catalog.js');
+const { parseOoxmlXml,findOoxmlElements,firstOoxmlElement,getOoxmlAttribute } = await installed('document/dist/opc/ooxml/xmlAst.js');
 import {xlsxFutureFunctionCases} from './xlsx-future-function-cases.mjs';
 
 const sheet='workbook:sheet:1', second='workbook:sheet:2';
@@ -693,7 +694,7 @@ test('B13 only edited dynamic anchors publish lower-case XLDAPR identifiers',()=
 });
 
 test('MS-XLSX 2.3.6.1.3 rich errors require typed fields and never mask unrelated caches',async()=>{
-  const {resolveRichError}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/metadata.js');
+  const {resolveRichError}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/metadata.js');
   const legacy={kind:'error',code:'#VALUE!'};
   const key=(key,value,valueType='integer')=>({key,valueType,value});
   const resolve=(type,extra=[],content=legacy,kind='_error')=>resolveRichError(content,

@@ -1,6 +1,7 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, type Caption, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 
 type PictureCommand = (kind: string, patch: Fields) => Fields | undefined;
 

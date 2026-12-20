@@ -1,4 +1,4 @@
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { officeClipboardRuns, readOfficeClipboard } from '@mokrew/document/ui/office-clipboard';
 
 export type SlidePasteMode = 'source' | 'destination' | 'plain';

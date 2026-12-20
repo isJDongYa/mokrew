@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-43-native-contours-and-fills.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-shape-adjustments');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { parsePptxDocument } = await load('growth.document.pptx/dist/engine/pptxRuntime/parser/document.js');
@@ -63,7 +63,6 @@ test('PPTX-E169 edits native preset and custom adjustment formulas with source p
     assert.equal(apply(round,adjustment).changed,true);
     assert.equal(apply(custom,{ adjX:75000 }).changed,true);
     assert.equal(apply(round,adjustment).changed,false);
-    assert.equal(session.state().legacyFallbackCount,0);
     const detail = id => session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', detail: true, page: 1, shapeId: id, limit: 1 } });
     const preset = detail('5');
     assert.equal(preset.revision, session.state().revision);
@@ -156,7 +155,6 @@ test('Change shape preserves the text frame and reattaches a connector to the ne
     try {
       check(cold);
       assert.deepEqual(element(cold,'4').geometry,element(session,'4').geometry);
-      assert.equal(session.state().legacyFallbackCount,0);
     } finally {cold.close()}
     const edited = readOoxmlArchive(saved);
     for (const [part,data] of archive) if (part!=='ppt/slides/slide1.xml') assert.deepEqual(data,edited.get(part));

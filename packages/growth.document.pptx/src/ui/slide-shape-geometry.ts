@@ -1,7 +1,7 @@
-import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
-import { pptxBayer as bayer, pptxHatchPaths as hatchPaths } from '@mokrew/document/drawing/pptx-table-style';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { isStraightDrawingLinePreset } from '@mokrew/pptx-shared/drawing-line';
+import { pptxBayer as bayer, pptxHatchPaths as hatchPaths } from '@mokrew/pptx-shared/pptx-table-style';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { slideGradientPaint } from './slide-gradient.js';
 
 const namespace = 'http://www.w3.org/2000/svg';

@@ -1,10 +1,12 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import {borderStyles, borderLineGrid} from './sheet-border-styles.js';
 import { angleDial, borderDiagram, numberCategories } from './sheet-format-widgets.js';
 import { fontSizes, typefaces } from '@mokrew/document/ui/office-workbench';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, officeLabel, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
+import { numeric, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Preview = { text: string; color?: string; sample?: boolean };
@@ -13,7 +15,6 @@ const fontStyles: readonly [string, Caption][] = [
   ['none',['无','None']], ['single',['单下划线','Single']], ['double',['双下划线','Double']],
 ];
 const colors = (value: string) => ({ kind: 'rgb', rgb: 'FF' + value.slice(1).toUpperCase() });
-
 
 export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
   preview: (code: string, signal: AbortSignal) => Promise<Preview>, apply: (style: Fields) => Promise<void>,

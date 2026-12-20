@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -9,7 +10,6 @@ import { unzipSync, zipSync } from 'fflate';
 
 // Test the emitted runtime used by the desktop and the Agent. A missing
 // instrumented export is a test failure, even when a counter stays at zero.
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = join(resolve(process.argv[2] ?? '../../test_echo_code/test1'), '__echoink_document_fixtures__', 'pptx');
 const probes = new Set(['materializePptxPresentationAst', 'compilePptxArchive',
   'parsePptxPresentationAst', 'readPptxAgentView']);
@@ -105,7 +105,6 @@ test('07 | AST-only changes, pinned reads, rollback and full/incremental compila
     assert.equal(d.state().dirty, false);
     assert.ok(d.redo());
     assert.equal(text(d), cmd.replacement);
-    assert.equal(d.state().legacyFallbackCount, 0);
     assert.ok(calls.includes('readPptxAgentView'));
   });
   guard = true;
@@ -450,6 +449,7 @@ test('K032 | every PPTX query scope reads both live and saved snapshots, includi
     };
     const query = async (target, pptx) => JSON.parse((await invoke('document_read', { ...target, pptx })).text);
     const documents = new Map();
+    const playback = {scope:'playback', page:1, timeMs:0, history:[]};
     const cases = [
       ['07', undefined], ['07', { scope: 'slides', limit: 1 }], ['07', { scope: 'slide', page: 1 }],
       ['07', { scope: 'shape', page: 1, shapeId: '2' }], ['07', heading], ['07', { scope: 'table', ...tableTarget }],
@@ -480,6 +480,14 @@ test('K032 | every PPTX query scope reads both live and saved snapshots, includi
       assert.equal(saved.document.readSource, 'saved');
       assert.equal(live.content.pptx.scope, selector?.scope ?? 'overview');
       assert.deepEqual(live.content.pptx, saved.content.pptx);
+      if (selector?.scope === 'timing') {
+        const view=await query({id},{...playback,snapshot:live.content.snapshot});
+        const disk=await query({path},{...playback,snapshot:saved.content.snapshot});
+        assert.equal(view.content.pptx.basis,'playback-events');
+        assert.deepEqual(view.content.pptx,disk.content.pptx);
+        assert.equal(disk.document.readSource,'saved');
+        assert.equal(view.document.readSource,'live');
+      }
       if (selector?.scope === 'chart') assert.equal(live.content.pptx.chart.sourceCell.value, 39);
       if (selector?.scope === 'search') assert.equal(live.content.pptx.matches.items[0].cell, tableTarget.cellId);
       if (selector?.scope === 'slides') {
@@ -545,12 +553,16 @@ test('K032 | every PPTX query scope reads both live and saved snapshots, includi
     // Require an exercised, pinned read for every public selector, including
     // newly added scopes. The original files are no longer reachable here.
     const index = await engine.dispatch('tool.catalog', { workspace });
-    const declared = index.find(t => t.name === 'document_read').parameters.properties.pptx.properties.scope.enum;
+    const modelSelector = index.find(t => t.name === 'document_read').parameters.properties.pptx;
+    assert.equal(modelSelector.properties.scope.type,'string');
+    const { documentContracts } = await from('growth.documents','tools/contracts.js');
+    const declared = documentContracts.document_read.properties.pptx.properties.scope.enum;
     const id = documents.get('07');
     const last = await query({ id }, heading);
     await invoke('document_edit', { id, enterEdit:true, revision: last.document.revision, command:replace(original, 'Title available only in memory') });
     for (const n of documents.keys()) rmSync(join(area, n + '.pptx'));
     const more = [
+      ['55', playback],
       ['07', { scope:'layout', page:1, shapeId:'2' }],
       ['07', { scope:'comparison' }], ['07', { scope:'delivery', page:1 }],
       ['07', { scope:'region', page:1, detail:true, region:{ x:4300000,y:3000000,width:20000,height:20000 } }],
@@ -2650,7 +2662,7 @@ test('K114/116 | independent anchor, rotation and empty text area, previewed res
 });
 
 test('K186 | medium transition default and native explicit duration share the presentation timing resolver', async () => {
-  const { pptxTransitionDuration } = await from('document', 'drawing/pptx-transition.js');
+  const { pptxTransitionDuration } = await from('pptx-shared', 'pptx-transition.js');
   const d = doc('55');
   const original = d.ast().presentation.slides[0].transition;
   assert.equal(original.durationMs, undefined);
@@ -3755,7 +3767,7 @@ test('K069/213 | the real service preserves encrypted files across cancellation,
   }));
 
 test('K123 | fixture 85 group corners, inverse mapping, rotated nested flips and zero extent', async () => {
-  const {pageFrame,childDrawingFrame,convertDrawingPoint}=await from('document','drawing/drawing-frame.js');
+  const {pageFrame,childDrawingFrame,convertDrawingPoint}=await from('pptx-shared','drawing-frame.js');
   const d=doc('85');
   const close=(a,b)=>assert.ok(Math.hypot(a.x-b.x,a.y-b.y)<0.0001);
   const transform=(p,g)=>{
@@ -4453,7 +4465,7 @@ test('K075 deletion lists incoming jumps, custom shows, sections, notes and one-
 });
 
 test('K077 K179 assistive order and Agent speech agree for groups, hidden and decorative objects', async () => {
-  const {pptxReadingText} = await from('document','drawing/pptx-reading-order.js');
+  const {pptxReadingText} = await from('pptx-shared','pptx-reading-order.js');
   const d = doc('27'), tables = doc('07'), slideId = '256', first = deck => deck.ast().presentation.slides[0].elements;
   const order = deck => read(deck,{scope:'slide',slideId,detail:true,limit:100}).pptx.readingOrder;
   const bounds = deck => Object.fromEntries(first(deck).map(el=>[el.id,el.bounds]));
@@ -5029,7 +5041,7 @@ test('K070 K189 posters share no ownership with source video and off-screen dama
 });
 
 test('K183 K185 K187 manual and automatic events have stable logical times, independent occurrences and paragraph steps',async()=>{
-  const {pptxEffectTimeline,pptxAdvanceClock,pptxAdvanceSettings,pptxSlideSchedule} = await from('document','drawing/pptx-timeline.js');
+  const {pptxEffectTimeline,pptxAdvanceClock,pptxAdvanceSettings,pptxSlideSchedule} = await from('pptx-shared','pptx-timeline.js');
   const d=doc('55'), first=d.ast().presentation.slides[0].transition, second=d.ast().presentation.slides[1].transition;
   const advance=read(d,{scope:'timing',page:2,detail:true}).pptx.advance;
   assert.deepEqual(advance,{click:true,auto:true,delay:3500,origin:'slide-entry',disabled:false});
@@ -6546,7 +6558,7 @@ test('K088 40 live theme mapping reaches text, shapes, cells and chart tints but
 });
 
 test('K188 47/48 authored compatibility, deterministic matching and usable native transition are independently queryable', async()=>{
-  const {pptxTransitionPlayback:playback}=await from('document','drawing/pptx-transition.js');
+  const {pptxTransitionPlayback:playback}=await from('pptx-shared','pptx-transition.js');
   const d=doc('47');
   const plan=(deck,page=3)=>read(deck,{scope:'timing',detail:true,page}).pptx.transitionPlayback;
   for (const [option,mode,total] of [['byWord','word',48],['byChar','character',223]]) {
@@ -6621,7 +6633,7 @@ test('K184 58 native auto-reverse, repeat, easing and cancellation round trip th
   d.undo();
   const cold=reopen(d);
   assert.deepEqual(timing(cold).animations,live.animations);
-  const {pptxEffectPlayback:mode}=await from('document','drawing/pptx-timeline.js');
+  const {pptxEffectPlayback:mode}=await from('pptx-shared','pptx-timeline.js');
   for(const presetSubtype of [1,2,3,4,6,8,9,12]) {
     assert.equal(mode({...effect,presetSubtype}),'direct');
     withoutArchives(()=>d.apply({...update,presetSubtype}));
@@ -6636,7 +6648,7 @@ test('K184 58 native auto-reverse, repeat, easing and cancellation round trip th
 });
 
 test('K275 finite routes align pausing movie frames and the mixed sample stream across pages and over repeats',async()=>{
-  const {pptxVideoRoute:route,pptxVideoTime:time,pptxInsertAudioPauses:insert}=await from('document','drawing/pptx-timeline.js');
+  const {pptxVideoRoute:route,pptxVideoTime:time,pptxInsertAudioPauses:insert}=await from('pptx-shared','pptx-timeline.js');
   const result=route('route 2 1 2;pause 1 1 2;pause 1 3 1;pause 2 0 2;end 3 2;1.5 1 2',[3,4],2);
   assert.equal(result.total,28);
   assert.deepEqual(result.pages.map(p=>[p.page,p.duration,p.output]),[[1,4,7],[0,3,5],[1,2,2]]);

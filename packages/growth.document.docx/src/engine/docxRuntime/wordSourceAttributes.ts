@@ -3,7 +3,6 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { originalDocxXmlPartBytes, type DocxXmlPart } from './ast/xmlPart.js';
 import { sourceAttributeLocations } from './parser/xmlPart.js';
 import { decodeOoxmlXmlSource } from '@mokrew/document/opc/ooxml/xmlAst';
-export { decodeOoxmlXmlSource as decodeWordSourceXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Name = { qualifiedName: string; namespaceUri: string; localName: string };
 type Attribute = { name: Name; value: string };

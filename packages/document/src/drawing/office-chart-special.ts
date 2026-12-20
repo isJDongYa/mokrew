@@ -1,4 +1,4 @@
-import { object, records, stringValue } from './chart-values.js';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
 import type { ChartBox, ChartScene } from './slide-chart-scene.js';
 

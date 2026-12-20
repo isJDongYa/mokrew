@@ -1,7 +1,7 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import {mountQueryPivot,type QueryReport} from './sheet-query-pivot.js';
 

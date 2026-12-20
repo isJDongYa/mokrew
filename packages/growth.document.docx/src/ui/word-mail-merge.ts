@@ -1,8 +1,9 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings } from './word-settings.js';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
 type MergeSource = { kind: string; recipientProblem: string; sourceName: string; partPath: string; columns: string[]; rows: string[][]; mappings: Fields; excluded: Set<number> };
 type MergeActions = {
@@ -34,7 +35,7 @@ function readSource(value: Fields): MergeSource {
   };
 }
 
-export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
+export function createWordMailMerge(view: WordWorkbench, actions: MergeActions) {
   const tools = view.tools;
   const local = tools.label.bind(tools);
   let sourcePath = '';
@@ -161,7 +162,7 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
   }
 
   function download(output: Fields) {
-    const bytes = Uint8Array.from(atob(stringValue(output.base64)), character => character.charCodeAt(0));
+    const bytes = decodeBase64(stringValue(output.base64));
     const file = new Blob([bytes], { type: stringValue(output.mime) });
     const url = URL.createObjectURL(file);
     const link = element('a');

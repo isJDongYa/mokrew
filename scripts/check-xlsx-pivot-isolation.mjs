@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -5,7 +6,6 @@ import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
 const fixtures=resolve(process.env.MOKREW_XLSX_FIXTURES??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx');
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const {createXlsxDocumentSession:open}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
 const name='xlsx-117-shared-harbor-pivot.xlsx';
 const source=readFileSync(join(fixtures,name));

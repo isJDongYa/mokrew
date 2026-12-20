@@ -1,7 +1,7 @@
-import { countWordText, hiddenFromWordCount, omittedFromWordCount, wordStatistics, type CountPart } from '@mokrew/document/docx/word-statistics';
+import { countWordText, hiddenFromWordCount, omittedFromWordCount, wordStatistics, type CountPart } from '@mokrew/docx-shared/word-statistics';
 export { countWordText, wordStatistics };
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { type Fields, records, stringValue, object } from '@mokrew/workbench/ui/values';
+import { type Fields, records, stringValue, object } from '@mokrew/contracts/field-values';
 import { type OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type TextCursor = Pick<Range, 'endContainer' | 'endOffset'>;

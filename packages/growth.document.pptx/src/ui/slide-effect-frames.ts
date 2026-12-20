@@ -1,4 +1,4 @@
-import { pptxNumericLabel,type PptxEffectPreset,type PptxEffectTracks } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxNumericLabel,type PptxEffectPreset,type PptxEffectTracks } from '@mokrew/pptx-shared/pptx-timeline';
 import { transitionStart } from './slide-transition-player.js';
 
 // Interpolate every property at the union of the authored key times. Combining

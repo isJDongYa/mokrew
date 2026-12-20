@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-slide-relationships');
 const load = (module, target) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module, 'dist', target)));
@@ -35,7 +35,6 @@ test('PPTX-V009 deletes the exact native page references and retains remaining c
     assert.deepEqual(list.slideIds, ['256', '259', '260']);
     const removed = source.slides.find(slide => slide.id === '259');
     assert.equal(session.apply({ kind: 'presentation.deleteSlide', slideId: removed.id }).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const draft = session.preview().presentation;
     assert.deepEqual(draft.customShows[0].slideIds, ['256', '260']);
     assert.deepEqual(draft.customShows[0].relationshipIds, list.relationshipIds.filter(item => item !== removed.relationshipId));
@@ -68,7 +67,6 @@ for (const [fixture, role] of [[review, 'modern comments'], [chart, 'chart'], [n
       if (fixture === review) assert.equal(session.apply({ kind: 'presentation.replaceText', slideId: source.id,
         search: 'Picture size and selection', replacement: revised }).changed, true);
       assert.equal(session.apply({ kind: 'presentation.duplicateSlide', slideId: source.id, name: 'Native relationship review' }).changed, true);
-      assert.equal(session.state().legacyFallbackCount, 0);
       const copiedDraft = session.preview().presentation.slides.at(-1);
       assert.notEqual(source.id, copiedDraft.id);
       assert.equal(copiedDraft.name, 'Native relationship review');

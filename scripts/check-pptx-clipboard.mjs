@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-clipboard');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const runtime = 'growth.document.pptx/dist/engine/pptxRuntime';
 const { createPptxDocumentSession } = await load(runtime + '/session.js');
@@ -58,7 +58,6 @@ test('Copies a committed AST subtree across pages and preserves source map, timi
     assert.equal(edited.sourceEntries, entries);
     assert.deepEqual(entries, prior);
     assert.equal(edited.ast.presentation.slides[0], origin);
-    assert.equal(edited.legacyFallbackCount, 0);
     const pasted = edited.ast.presentation.slides[1];
     const items = accept(pasted);
     assert.deepEqual(items.map(shape => [shape.name, shape.bounds]), accept(origin).map(shape => [shape.name, shape.bounds]));

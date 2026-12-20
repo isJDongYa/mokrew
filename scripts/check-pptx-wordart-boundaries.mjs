@@ -1,12 +1,13 @@
+import { installed, treeLock } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {unzipSync} from 'fflate';
-import {createPptxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
-import {readPptxSelection} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/ast/agentView.js';
-import {drawingTextWarpPaths} from '../dist/tree/node_modules/@mokrew/document/dist/drawing/shape-geometry-core.js';
+const { createPptxDocumentSession: open } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { readPptxSelection } = await installed('growth.document.pptx/dist/engine/pptxRuntime/ast/agentView.js');
+const { drawingTextWarpPaths } = await installed('document/dist/drawing/shape-geometry-core.js');
 
 export const file='pptx-74-native-text-warp-and-wordart.pptx';
 export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -72,7 +73,7 @@ async function run(){
   const src=resolve(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__/pptx',file);
   const out=resolve(process.argv[2]);
   mkdirSync(out,{recursive:true});
-  const build=sha(readFileSync('dist/tree/tree-lock.json'));
+  const build=sha(readFileSync(treeLock));
   const input=readFileSync(src),original=sha(input),doc=open(file,input);
   const report={build,file,original,initial:astView(doc,0),steps:[]};
   try{
@@ -99,7 +100,7 @@ async function run(){
     }
   }finally{doc.close()}
   assert.equal(sha(readFileSync(src)),original);
-  assert.equal(sha(readFileSync('dist/tree/tree-lock.json')),build);
+  assert.equal(sha(readFileSync(treeLock)),build);
   writeFileSync(join(out,'word.json'),JSON.stringify(report,null,2)+'\n');
 }
 if(import.meta.url===pathToFileURL(process.argv[1]).href)await run();

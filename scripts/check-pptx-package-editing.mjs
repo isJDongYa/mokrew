@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -5,7 +6,6 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-package-editing');
 const packageModule = (name, file) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', file)));
@@ -97,7 +97,6 @@ test('PPTX-V017 retains exact opaque fallback bytes after an edit to the active 
   try {
     const result = opened.apply(revise(title, edited));
     assert.equal(result.changed, true);
-    assert.equal(opened.state().legacyFallbackCount, 0);
     const written = opened.serialize();
     const after = readArchiveText(readOoxmlArchive(written), slidePart);
     assert.notEqual(before, after);
@@ -144,7 +143,6 @@ test('PPTX-E337 creates, updates and removes native typed custom properties with
     assert.equal(opened.apply(property('Reviewed rows', 'i4', 21)).changed, false);
     assert.throws(() => opened.apply(property('Reviewed rows', 'i4', 2 ** 31)), /值与选定类型不匹配/u);
     assert.equal(opened.apply({ kind: 'presentation.setCustomProperty', name: 'Checks complete', remove: true }).changed, true);
-    assert.equal(opened.state().legacyFallbackCount, 0);
     const file = opened.serialize();
     artifact('pptx-37-native-custom-properties-reopened.pptx', file);
     const entries = readOoxmlArchive(file);

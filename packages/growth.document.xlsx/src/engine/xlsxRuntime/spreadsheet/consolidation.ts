@@ -11,11 +11,6 @@ export type DataConsolidation = {
 type Element = { name:{prefix:string;localName:string;namespaceUri:string}; children:Node[] };
 type Node = Element & {kind:string};
 
-// ECMA-376-1 §18.18.17 uses count for nonblank cells and countNums for numbers.
-export const consolidationNames:Readonly<Record<string,string>>=Object.freeze({
-  AVERAGE:'average', COUNT:'countNums', COUNTA:'count', MAX:'max', MIN:'min', PRODUCT:'product',
-  STDEV:'stdDev', STDEVP:'stdDevp', SUM:'sum', VAR:'var', VARP:'varp',
-});
 const attr=(node:Element,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
 const flag=(value?:string)=>value==='true'||value==='1';
 const assign=(node:Element,key:string,value:string|undefined)=>setOoxmlAttribute(node,ooxmlName('',key,''),value);

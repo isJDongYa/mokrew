@@ -1,0 +1,93 @@
+export { pptxSeriesColors, chartTypes, newPptxChartSpec, type PptxNewChart } from './pptx-chart-specification.js';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+
+export const pptxChartTypes = ['bar','horizontal','line','radar','stock','area','combo','pie','scatter','bubble'] as const;
+export type PptxChartType = typeof pptxChartTypes[number];
+export type ChartTypeRestriction = 'source' | 'hidden' | 'categories' | 'features' | 'stock' | 'combo' | 'radar' | 'pie' | 'scatter' | 'bubble';
+
+export function pptxChartType(chart: Fields): string {
+  const plots = records(chart.plots);
+  if (plots.length) return plots.length === 2 && plots[0]?.type === 'bar' && plots[1]?.type === 'line' ? 'combo' : '';
+  if (chart.chartType === 'bar' && chart.direction === 'bar') return 'horizontal';
+  return stringValue(chart.chartType);
+}
+
+// The editor and preview both decide from the presentation AST. A change of
+// plot family must not silently drop series or guess which column contains X.
+export function pptxChartRestriction(chart: Fields, target: PptxChartType): ChartTypeRestriction | undefined {
+  const appearance = object(chart.chartAppearance);
+  if (Array.isArray(appearance.hiddenSeries) && appearance.hiddenSeries.length) return 'hidden';
+  if (!appearance.plot || !chart.canChangeChartType) return 'source';
+  if (target === 'bar' || target === 'line') return;
+  const series = records(chart.series);
+  const categories = series[0]?.categories;
+  if (!Array.isArray(categories) || !categories.length || series.some(s => !Array.isArray(s.values)
+    || s.values.length !== categories.length || !Array.isArray(s.categories)
+    || s.categories.length !== categories.length || s.categories.some((x,i) => x !== categories[i]))) return 'categories';
+  const axes = records(chart.axes);
+  if (axes.length !== 2 || !axes.some(axis => axis.type === 'category' || axis.type === 'date')
+    || !axes.some(axis => axis.type === 'value') || !Array.isArray(chart.plotAxisIds) || chart.plotAxisIds.length !== 2) return 'source';
+  if (appearance.labels || appearance.dataTable || appearance.hiddenDataTable
+    || records(appearance.series).some(item => item.trend || item.complexTrend || item.errors
+      || item.complexErrors || item.labels || item.marker || item.pointMarkers || item.pointColors || item.pointPaints)) return 'features';
+  if (target === 'combo' && series.length < 2) return 'combo';
+  if (target === 'radar' && categories.length < 3) return 'radar';
+  if (target === 'pie' && (series.length !== 1 || !Array.isArray(series[0]?.values)
+    || series[0].values.some(v => !Number.isFinite(v) || v < 0) || !series[0].values.some(v => v > 0))) return 'pie';
+  if (target === 'stock' || target === 'scatter' || target === 'bubble') {
+    if (categories.some(value => !String(value).trim() || !Number.isFinite(Number(value)))
+      || series.some(s => !Array.isArray(s.values) || !s.values.every(Number.isFinite)
+        || !['numRef','numLit'].includes(stringValue(object(object(s.sources).categories).kind)))) return target;
+    if (target === 'stock') {
+      const [high,low,close] = series.map(s => s.values as number[]);
+      if (series.length !== 3 || !high || !low || !close || high.some((v,i) => v < close[i]! || low[i]! > close[i]!)) return 'stock';
+    }
+    if (target === 'bubble' && (series.length !== 2 || !Array.isArray(series[1]?.values)
+      || series[1].values.some(v => v < 0) || !series[1].values.some(v => v > 0))) return 'bubble';
+  }
+}
+
+// Keep workbook ownership, expressions, cache records, axis identifiers and
+// stable series IDs as authored. The compiler only changes their chart roles.
+export function pptxChartPreview(chart: Fields, target: PptxChartType): Fields {
+  if (target === pptxChartType(chart)) return chart;
+  const { axes, plotAxisIds, chartAppearance, ...rest } = chart;
+  if (target === 'bar' || target === 'line') return { ...chart, chartType: target,
+    chartAppearance: { ...object(chartAppearance), plot: target === 'bar' ? 'column' : 'line' },
+    plotOptions:{grouping: target === 'bar' ? 'clustered' : 'standard'} };
+  const series = records(chart.series);
+  const paints: Fields = {};
+  for (const style of records(object(chartAppearance).series)) {
+    if (target === 'bubble' && style.index !== series[0]?.index) continue;
+    const paint = style.fillPaint ?? (style.fillColor ? Object.freeze({color:style.fillColor}) : undefined);
+    if (paint) paints[String(style.index)] = paint;
+  }
+  const base = { ...rest, chartType:target, chartAppearance:undefined, canChangeChartType:false, plotOptions:Object.freeze({}),
+    ...(Object.keys(paints).length ? { seriesPaints:Object.freeze(paints) } : {}) };
+  if (target === 'pie') return { ...base, axes:undefined, plotAxisIds:undefined, plotOptions:Object.freeze({ showLabels:false }) };
+  if (target === 'combo') {
+    const columns = Object.freeze(series.slice(0,1));
+    return { ...base, axes, plotAxisIds:undefined, chartType:'bar', editableData:false, series:columns, plotOptions:Object.freeze({grouping:'clustered'}),
+      plots:Object.freeze([Object.freeze({type:'bar', axisIds:plotAxisIds, series:columns}),
+        Object.freeze({type:'line', axisIds:plotAxisIds, series:Object.freeze(series.slice(1))})]) };
+  }
+  const result = { ...base, axes, plotAxisIds };
+  if (target === 'horizontal') return { ...result, chartType:'bar', direction:'bar',
+    plotOptions:Object.freeze({ grouping:'clustered' }), axes:Object.freeze(records(axes).map(axis =>
+      Object.freeze({ ...axis, position:axis.type === 'value' ? 'bottom' : 'left' }))) };
+  if (target === 'area') return { ...result, plotOptions:Object.freeze({ grouping:'standard' }) };
+  if (target === 'radar') return { ...result, plotOptions:Object.freeze({ radarStyle:'standard' }) };
+  if (target === 'scatter' || target === 'bubble') {
+    const sizes = target === 'bubble' ? series[1] : undefined;
+    const points = (sizes ? series.slice(0,1) : series).map(s => {
+      const { categories, values, ...sources } = object(s.sources);
+      return Object.freeze({ ...s, xValues:Object.freeze((s.categories as string[]).map(Number)),
+        ...(sizes ? { bubbleSizes:sizes.values, ...(sizes.valueFormula ? { bubbleFormula:sizes.valueFormula } : {}) } : {}),
+        sources:Object.freeze({ ...sources, xValues:categories, yValues:values,
+          ...(sizes ? { bubbleSizes:object(sizes.sources).values } : {}) }) });
+    });
+    return { ...result, series:Object.freeze(points),
+      axes:Object.freeze(records(axes).map(axis => axis.type === 'value' ? axis : Object.freeze({ ...axis, type:'value' }))) };
+  }
+  return result;
+}

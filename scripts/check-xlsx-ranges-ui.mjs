@@ -2,14 +2,13 @@
 // Load both the model and the controls from MOKREW_DOCUMENT_TREE. The renderer
 // can only request workbook views and submit commands to the test process.
 import { app, BrowserWindow } from 'electron';
-import { build } from 'esbuild';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
-import { publishedSheetModule } from './xlsx-sheet-dialog.mjs';
+import { publishedSheetBundle } from './xlsx-sheet-dialog.mjs';
 import * as clear from './xlsx-range-cases/clear.mjs';
 import * as duplicates from './xlsx-range-cases/duplicates.mjs';
 import * as diagonal from './xlsx-range-cases/diagonal.mjs';
@@ -65,11 +64,7 @@ async function main() {
     'ui/sheet-cell': 'applySheetCell',
     'sheet-layout': 'sheetAxes',
   };
-  const { browser } = JSON.parse(readFileSync(join(root, 'tree-lock.json'), 'utf8'));
-  const contents = Object.entries(entries).map(([module, symbol]) =>
-    'export { ' + symbol + ' } from ' + JSON.stringify('./' + publishedSheetModule(browser, module)) + ';').join('\n');
-  const bundle = await build({ stdin: { contents, resolveDir: root },
-    globalName: 'sheetControls', format: 'iife', platform: 'browser', bundle: true, write: false });
+  const bundle = await publishedSheetBundle(root, entries);
   for (const [name, scene] of Object.entries({ clear, duplicates, diagonal, fill, text })) {
     const { width, height, body, mount, check } = scene;
     const window = new BrowserWindow({ show: false, width, height,
@@ -87,7 +82,7 @@ async function main() {
       const html = '<!doctype html><html lang="zh-CN"><body>' + body + '</body></html>';
       await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
       await window.webContents.insertCSS(css);
-      await run(bundle.outputFiles[0].text + '\n(' + connect + ')(sheetControls, ' + mount + ')');
+      await run(bundle + '\n(' + connect + ')(sheetControls, ' + mount + ')');
       await check({ run, respond, open, blank, file, fixture });
       assert.deepEqual(await run('window.errors'), []);
       assert.equal(await run('window.request ?? null'), null);

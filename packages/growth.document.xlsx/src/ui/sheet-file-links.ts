@@ -1,9 +1,9 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import type {PathEntry,PathListing} from '@mokrew/contracts/paths';
 import {sheetAddress,sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 import {annotationObjects} from './sheet-annotation-tools.js';
 
 type Read=(request:Fields)=>Promise<Fields>;

@@ -1,12 +1,13 @@
 import {BrowserWindow,ipcMain,screen,type IpcMainInvokeEvent} from 'electron';
 import {randomUUID} from 'node:crypto';
+import { documentFormat } from '@mokrew/contracts/file-format';
+import type { SheetWindowFrame, SheetWindowInfo } from '@mokrew/contracts/workbook-window';
 
 type TabInfo={type:'document';resource:string;name:string};
-type Frame={slot:number;tab:TabInfo};
 export function installSheetWindows(primary:BrowserWindow,authorize:(event:IpcMainInvokeEvent)=>BrowserWindow,
   create:()=>BrowserWindow,load:(child:BrowserWindow)=>Promise<void>,flush:(child:BrowserWindow)=>unknown,
   reveal:(child:BrowserWindow)=>void,headless:boolean,finished:()=>boolean){
-  const children=new Map<BrowserWindow,Frame>();
+  const children=new Map<BrowserWindow,SheetWindowFrame<TabInfo>>();
   const windowGroup=randomUUID();
   const workbooks=new Map<BrowserWindow,TabInfo>();
   type Placement={window:BrowserWindow;bounds:Electron.Rectangle;maximized:boolean;minimized:boolean};
@@ -14,7 +15,7 @@ export function installSheetWindows(primary:BrowserWindow,authorize:(event:IpcMa
   let comparison:{placements:Placement[];linked:boolean}|undefined;
   const participants=()=>[...(!primaryHidden?[primary]:[]),...children.keys()].filter(w=>!w.isDestroyed());
   const comparing=(owner:BrowserWindow)=>comparison?.placements.some(p=>p.window===owner)??false;
-  function report(owner:BrowserWindow) {
+  function report(owner:BrowserWindow):SheetWindowInfo[] {
     const windows=participants();
     return windows.map(w=>{
       const tab=workbooks.get(w);
@@ -65,7 +66,7 @@ export function installSheetWindows(primary:BrowserWindow,authorize:(event:IpcMa
   }
   function tabInfo(arg:unknown) {
     const tab=arg as TabInfo;
-    if(tab?.type!=='document'||typeof tab.resource!=='string'||!tab.resource||typeof tab.name!=='string'||!tab.name.toLowerCase().endsWith('.xlsx'))
+    if(tab?.type!=='document'||typeof tab.resource!=='string'||!tab.resource||typeof tab.name!=='string'||documentFormat(tab.name)!=='xlsx')
       throw Error('请选择打开的本地工作簿。');
     return tab;
   }
@@ -148,7 +149,7 @@ export function installSheetWindows(primary:BrowserWindow,authorize:(event:IpcMa
         if(peer!==owner&&workbooks.get(peer)?.resource===tab.resource)
           peer.webContents.send('mokrew/sheet-scroll',{revision:arg});
       return [];
-    }
+    }else if(action!=='list')throw Error('未知的工作簿窗口操作。');
     return report(owner);
   });
   return {children,linked:()=>!!comparison?.linked,hidePrimary:async()=>{

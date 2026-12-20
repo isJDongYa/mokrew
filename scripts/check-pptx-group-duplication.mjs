@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-group-duplication');
 const from = (name, target) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', target)));
@@ -99,7 +99,7 @@ if (process.argv.includes('--generate')) {
       changed(session, 'addShape', { shapeId: retired, name: 'Temporary allocator witness', preset: 'rect', bounds: bounds(50,50,200,200) });
       changed(session, 'deleteShape', { shapeId: retired });
       assert.ok(session.ast().retiredIdentities.shapes[page(session).id].includes(retired));
-      const baseline = session.ast(), fallbacks = session.state().legacyFallbackCount;
+      const baseline = session.ast();
       const receipt = action(session, 'duplicateShape', { shapeId: outer.id, name: 'Copied checkpoint assembly', offsetX: 2250000, offsetY: 2600000 });
       const copy = byName(session, 'Copied checkpoint assembly');
       const ids = flatten([copy]).map(item => item.id);
@@ -109,7 +109,6 @@ if (process.argv.includes('--generate')) {
       assert.strictEqual(session.ast().source, baseline.source);
       assert.strictEqual(session.ast().presentation.slides[0], baseline.presentation.slides[0]);
       assert.strictEqual(baseline.source, initialSource, 'inserting and retiring an identity must preserve the source snapshot');
-      assert.equal(session.state().legacyFallbackCount, fallbacks);
       assert.deepEqual([copy.bounds.x - outer.bounds.x, copy.bounds.y - outer.bounds.y], [2250000,2600000]);
       const duplicated = connections(copy);
       assert.notEqual(duplicated.internal.startConnection.shapeId, source.internal.startConnection.shapeId);
@@ -122,7 +121,6 @@ if (process.argv.includes('--generate')) {
       const nested = byName(session, 'Duplicated nested workflow');
       assert.equal(byName(session, outerName).children.some(item => item.id === nested.id), true);
       connections(nested);
-      assert.equal(session.state().legacyFallbackCount, fallbacks);
       await roundTrip(session, 'pptx-85-copied-nested-connector-groups.pptx', current => {
         connections(byName(current, outerName));
         connections(byName(current, 'Copied checkpoint assembly'));

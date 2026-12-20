@@ -1,12 +1,13 @@
+import { installed, treeLock } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {unzipSync} from 'fflate';
-import {createPptxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
-import {readPptxSelection} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/ast/agentView.js';
-import {childDrawingFrame,shapeDrawingFrame,convertDrawingPoint,pageFrame} from '../dist/tree/node_modules/@mokrew/document/dist/drawing/drawing-frame.js';
+const { createPptxDocumentSession: open } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { readPptxSelection } = await installed('growth.document.pptx/dist/engine/pptxRuntime/ast/agentView.js');
+const { childDrawingFrame,shapeDrawingFrame,convertDrawingPoint,pageFrame } = await installed('pptx-shared/dist/drawing-frame.js');
 
 export const files=['pptx-86-cross-group-connector-frames.pptx','pptx-mokrew-20261211-horizontal-native-line.pptx'];
 export const sha=input=>createHash('sha256').update(input).digest('hex');
@@ -100,7 +101,7 @@ async function run(){
   const fixture=resolve(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__/pptx');
   const out=resolve(process.argv[2]);
   mkdirSync(out,{recursive:true});
-  const build=sha(readFileSync('dist/tree/tree-lock.json'));
+  const build=sha(readFileSync(treeLock));
   for(const [index,name] of files.entries()){
     const body=readFileSync(join(fixture,name)),original=sha(body),doc=open(name,body);
     const number=index===0?3:1;
@@ -193,7 +194,7 @@ async function run(){
       }
     }finally{doc.close()}
     assert.equal(sha(readFileSync(join(fixture,name))),original);
-    assert.equal(build,sha(readFileSync('dist/tree/tree-lock.json')));
+    assert.equal(build,sha(readFileSync(treeLock)));
     publish(out,index?'flat':'groups',report);
     console.log(name,report.steps.length,'edits, undo/redo and validated cold opens');
   }

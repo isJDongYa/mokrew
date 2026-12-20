@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-80-native-picture-processing.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-picture-processing');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -73,7 +73,6 @@ test('PPTX-E188 imports pictures in selection order onto individual native slide
         assert.ok(Buffer.from(entries.get(part)).equals(Buffer.from(bytes)),part);
       }
     } finally { reopened.close() }
-    assert.equal(session.state().legacyFallbackCount,0);
     out('pptx-80-picture-slides-native-reopened.pptx',saved);
   } finally { session.close() }
 });
@@ -101,7 +100,6 @@ test('PPTX-E192 sets a native exact color key with an unchanged embedded bitmap'
       assert.deepEqual(effect.to,{color:'#E13373',transparency:100});
       assert.deepEqual(image.crop,target.crop);
     } finally { reopened.close() }
-    assert.equal(session.state().legacyFallbackCount,0);
     assert.equal(apply(null).changed,true);
     out('pptx-80-picture-color-key-native-reopened.pptx',output);
   } finally { session.close() }

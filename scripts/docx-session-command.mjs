@@ -1,32 +1,42 @@
+import { documentTestProject } from './document-test-project.mjs';
+import { installed, buildId, documentCheck } from './document-check.mjs';
+const checkFiles = documentCheck('docx', 'commands-' + basename(process.argv[1], '.mjs'));
 // Invoke editor and Agent on independent copies through the same built tree.
 // A fixture extension can seed a private copy. Edits always use typed commands.
 import assert from 'node:assert/strict';
-import {test,before,after} from 'node:test';
+import { test } from 'node:test';
 import {createHash} from 'node:crypto';
-import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,realpathSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
-import {compileDocxArchive} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
-import {readOoxmlArchive} from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
-import {RunningTree} from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
-import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+const { readOoxmlArchive } = await installed('document/dist/opc/opc/package.js');
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 
 const fixtures={
   D008: ['docx-01-operations-handbook.docx', '07aca519153f'],
   D009: ['docx-02-mixed-sections.docx', '65aa9f687c30'],
+  D010: ['docx-03-repeated-table-headers.docx', '61b42412d548'],
   D011: ['docx-04-multilingual-formatting.docx', '629a721c6698'],
   D012: ['docx-05-tracked-changes-comments.docx', 'fd9122f61300'],
   D013: ['docx-06-content-controls.docx', '11de8aee09a6'],
+  D023: ['docx-12-footnotes-across-pages.docx', '9d52ea333e1d'],
+  D032: ['docx-21-valve-handover-table-layout.docx', 'fc35d3f94c47'],
   D033: ['docx-22-relay-cabinet-stories.docx', 'a87c042b7a22'],
   D035: ['docx-24-gantry-clearance-anchors.docx', 'bd0262fa9ac9'],
   D052: ['docx-39-west-reach-calibration-release.docx', '1bc40bcbcb26'],
+  D067: ['docx-43-east-canal-shift-register.docx', '9d0919499897'],
   D069: ['docx-45-pressure-trends-during-drawdown.docx', '7979e6e6903c'],
+  D072: ['docx-47-bibliography-register.docx', '9a3a82329f85'],
   D082: ['docx-51-heading-contents.docx', '2eef563838e1'],
+  D083: ['docx-52-caption-note-register.docx', 'c755eb38cba6'],
+  D085: ['docx-54-editable-ranges.docx', '4a0ee85e4089'],
   D086: ['docx-54-inspection-register.docx', 'd0e7a34e23b6'],
   D088: ['docx-55-canal-operation-smartart.docx', '47e00f93372f'],
+  D092: ['docx-59-interactive-field-register.docx', 'd72aa2e4470e'],
   D108: ['docx-69-tidal-intake-headers.docx', '94443539c57e'],
   D110: ['docx-71-spillway-textbox-dispatch.docx', 'bbe7a7fff9b3'],
+  D114: ['docx-73-south-reach-theme-schemes.docx', '3f61bde2b971'],
   D116: ['docx-75-gantry-word-group.docx', '8bfec9c385fb'],
   D119: ['docx-76-xml-control-mapping.docx', '518e41906a90'],
   D126: ['docx-82-vml-anchor-survey.docx', 'db76e0e6e9f1'],
@@ -36,34 +46,19 @@ const fixtures={
   D145: ['docx-97-basin-native-groups.docx', '670e30226c96'],
   D146: ['docx-98-pumping-station-wordart.docx', '7c5f4966f4b8'],
 };
-const build=()=>readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
-const source=join(resolve(process.argv[2]??process.env.MOKREW_TEST1_DIR),'__echoink_document_fixtures__','docx');
-const out=resolve(process.argv[3]??'tmp/docx-commands');
+const source=checkFiles.fixtures;
+const out=checkFiles.output;
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const digest=x=>sha(canonical(x));
 const clean=x=>JSON.parse(JSON.stringify(x));
 const canonical=x=>JSON.stringify(x,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)
   ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
-const report={build:build(),sources:{},edits:[],refused:[]};
-const home=process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
-const dir=realpathSync(mkdtempSync(join(tmpdir(),'docx-commands-'))),project=join(dir,'project');
+const report={build:buildId(),sources:{},edits:[],refused:[]};
 const file=id=>join(source,fixtures[id][0]);
-let runtime,workspace;
-before(async()=>{
-  mkdirSync(out,{recursive:true});mkdirSync(project);
-  process.env.MOKREW_DEFAULT_WORKSPACE_DIR=join(dir,'workspace');
-  runtime=new RunningTree(join(dir,'runtime'));
-  workspace=(await runtime.dispatch('workspace.add',{path:project,name:'DOCX writing'})).id;
-});
-after(async()=>{
-  try{
-    report.end=build();assert.equal(report.end,report.build);
-    for(const [id,{hash}] of Object.entries(report.sources))assert.equal(sha(readFileSync(file(id))),hash);
-    writeFileSync(join(out,'commands.json'),JSON.stringify(report,null,2)+'\n');
-  }finally{
-    await runtime?.close();rmSync(dir,{recursive:true,force:true});
-    if(home===undefined)delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;else process.env.MOKREW_DEFAULT_WORKSPACE_DIR=home;
-  }
+const suite = documentTestProject(checkFiles.output, 'DOCX writing', () => {
+  report.end=buildId();assert.equal(report.end,report.build);
+  for(const [id,{hash}] of Object.entries(report.sources))assert.equal(sha(readFileSync(file(id))),hash);
+  writeFileSync(join(checkFiles.output,'commands.json'),JSON.stringify(report,null,2)+'\n');
 });
 function changes(a,b){
   const left=unzipSync(a),right=unzipSync(b);
@@ -75,8 +70,12 @@ const setup=(s,command)=>{assert.ok(s.apply(command).changed)};
 const xmlPart=(bytes,part)=>strFromU8(unzipSync(bytes)[part]);
 const stale=/版本|revision|过期/iu;
 
-
 const omitRefs=x=>JSON.parse(JSON.stringify(x,(k,v)=>k==='nodeRef'||k==='nextCursor'?undefined:v));
+const get=(w,pid)=>w.blocks.find(b=>b.id===pid);
+const kind=(k,args)=>({kind:'word.'+k,...args});
+const missing='word:para:EEEEEEEA';
+const section=(w,n=0)=>w.sections[n].pageLayout;
+const set=(p,text)=>({kind:'word.setParagraph',paragraphId:p.id,runs:[{text}]});
 const select=(key,doc,label,prepare,fixture=bytes=>bytes)=>{
   test([key,doc,label].join(' '),async()=>{
     const [name,prefix]=fixtures[doc],input=readFileSync(file(doc));
@@ -92,20 +91,15 @@ const select=(key,doc,label,prepare,fixture=bytes=>bytes)=>{
     const {command,invalid,read,verify}=plan;
     const actors=[];
     for(const actor of ['editor','agent']){
-      const path=join(project,[key,label,actor].join('-')+'.docx');
+      const path=join(suite.path,[key,label,actor].join('-')+'.docx');
       writeFileSync(path,bytes);
       let id;
-      const call=(method,args)=>runtime.dispatch('document.'+method,{workspace,id,...args});
-      const service=()=>runtime.tree.startById('mokrew.document.docx').get(id).native;
+      const call=(method,args)=>suite.call(method,{id,...args});
+      const service=()=>suite.session('docx',id);
       const attach=async()=>{
         ({id}=await call('open',{path,editor:true}));await call('mode',{edit:true});
       };
-      const agent=async(name,input)=>{
-        let res=await runtime.dispatch('tool.invoke',{workspace,name,input:{id,...input}});
-        if(res.detailResource)res=JSON.parse(runtime.resources.bytes(res.detailResource).toString());
-        if(!res.ok)throw new Error(res.text);
-        return JSON.parse(res.text);
-      };
+      const agent=(name,input)=>suite.tool(id,name,input);
       const run=(command,revision)=>actor==='editor'?call('command',{command,revision}):agent('document_edit',{command,revision});
       const hash=()=>sha(readFileSync(path));
       const states=[],slip={key,doc,label,actor};
@@ -188,4 +182,4 @@ const select=(key,doc,label,prepare,fixture=bytes=>bytes)=>{
     assert.deepEqual(actors[0],actors[1]);
   });
 };
-export { clean, setup, xmlPart, select, open };
+export { body, clean, digest, get, kind, missing, open, section, select, set, setup, sha, source, xmlPart };

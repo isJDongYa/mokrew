@@ -64,7 +64,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
   assert.throws(()=>doc.apply({...attach,dataBase64:'invalid bytes'}),/Attachment bytes/u);
   const inserted=doc.apply(attach);
   assert.equal(inserted.structuralChanges[0].property,'drawings');
-  assert.equal(doc.state().legacyFallbackCount,0);
   const bytes=doc.save();
   testLinkAttachmentPackage(original,bytes,payload);
   const saved=open(file,bytes), [linked,destination]=workbook(saved);

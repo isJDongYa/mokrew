@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-vml-source-inspection');
 const load = (name, path) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', path)));
@@ -80,7 +80,6 @@ test('inspect native VML elements and attributes at their exact source paths bef
     const originalParts = session.entries();
     assert.equal(session.apply({ kind: 'presentation.replaceText', slideId: slide.id,
       search: 'Legacy intake panel', replacement: 'Legacy VML source verified' }).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const compiled = compilePptxArchive(session.ast(), originalParts);
     assert.deepEqual(compiled.changedParts, [slidePart]);
     const bytes = session.save();

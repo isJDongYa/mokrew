@@ -1,9 +1,11 @@
+import { sheetPrintSeries } from './sheet-print-series.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { exportSheetPrintPdf, officeArchive, printableClone } from '@mokrew/document/ui/office-print';
+import { exportOfficePdf, officeArchive, printableClone } from '@mokrew/document/ui/office-print';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
-import { stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { resolveSheetPaper } from './sheet-print-view.js';
-import { exportSlideObjectImage } from '@mokrew/document/ui/slide-picture-resources';
+import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { renderSheetCamera } from './sheet-camera.js';
 import { planPictureExport } from './sheet-picture-import.js';
 
@@ -53,10 +55,9 @@ async function sources(context:Context,options:Options,signal:AbortSignal){
       papers.push({node,width:capture.page.width,height:capture.page.height,label:name+' · '+capture.area});
       continue;
     }
-    let total=1;
-    for(let index=1;index<=total;index++){
-      const page=await read({view:'print',sheet:id,page:index,...(range&&{range})}) as unknown as Parameters<typeof resolveSheetPaper>[0];
-      if(index===1)total=page.count;
+    const series = await sheetPrintSeries(read, id, range);
+    for (let index = 1; index <= series.count; index++) {
+      const page = await series.page(index);
       signal.throwIfAborted();
       papers.push({node:await resolveSheetPaper(page,resource),width:page.width,height:page.height,label:name+' · '+index});
     }
@@ -74,7 +75,7 @@ async function raster(page:OutputPage,options:Options,signal:AbortSignal):Promis
   const pixelWidth=Math.max(1,Math.round(page.width*options.scale)),pixelHeight=Math.max(1,Math.round(page.height*options.scale));
   try{
     await document.fonts.ready;signal.throwIfAborted();
-    const blob=await exportSlideObjectImage(page.node,frame);
+    const blob=await exportOfficeObjectImage(page.node,frame);
     const bitmap=await createImageBitmap(blob);
     const canvas=element('canvas');
     canvas.width=pixelWidth;canvas.height=pixelHeight;
@@ -120,14 +121,14 @@ export async function prepareSheetOutput(context:Context,options:Options,signal:
 
 export async function saveSheetOutput(name:string,pages:OutputPage[],format:Options['format'],signal:AbortSignal){
   signal.throwIfAborted();
-  if(!imageFormat(format))return exportSheetPrintPdf(name,pages,signal);
+  if(!imageFormat(format))return exportOfficePdf('sheet', name, pages, signal);
   const base=safeName(name.replace(/\.[^.]+$/u,''));
   const entries:Record<string,Uint8Array>={};
   for(const [index,page] of pages.entries()){
     const encoded=page.image?.split(',')[1];
     if(!encoded)throw new Error('Missing image preview');
     const file=String(index+1).padStart(3,'0')+'-'+safeName(page.label)+'.'+format;
-    entries[file]=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+    entries[file]=decodeBase64(encoded);
   }
   const single=pages.length===1;
   const bytes=single?Object.values(entries)[0]!:officeArchive(entries);

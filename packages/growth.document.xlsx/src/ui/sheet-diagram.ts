@@ -1,8 +1,8 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import {sheetAxes,sheetRange,type SheetLayout} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, type Fields } from '@mokrew/workbench/ui/values';
+import { object, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 import {localPanel,selectField} from './sheet-local-panels.js';
 
 type Vertex={text:string;geometry:string;x:number;y:number;parent?:Vertex};

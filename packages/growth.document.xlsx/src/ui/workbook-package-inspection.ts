@@ -1,12 +1,13 @@
+import type { SheetWorkbench } from './sheet-workbench.js';
 import type { WorkbookAuthoredExtension, WorkbookCompatibilityLexical, WorkbookDataSourceRecord, WorkbookCompatibilityResource, WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageOverview, WorkbookPackagePart, WorkbookPackageRelationship,
   WorkbookPackageSection, WorkbookPackageView, WorkbookSignature, WorkbookUnreferencedPart, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { OfficeView } from '@mokrew/growth.web/ui/web';
 
-type DataSourceEdits = { file: OfficeView['file']; dispatch: (command:Fields,sheet?:string)=>Promise<void> };
+type DataSourceEdits = { file: SheetWorkbench['file']; dispatch: (command:Fields,sheet?:string)=>Promise<void> };
 
 export function openWorkbookPackageInspection(app: Workbench, scope: Fields, name: string, signal: AbortSignal, edits?: DataSourceEdits, locate?: (sheet:string,cell:string)=>void): void {
   if (signal.aborted || document.querySelector('.workbook-package-dialog[open]')) return;

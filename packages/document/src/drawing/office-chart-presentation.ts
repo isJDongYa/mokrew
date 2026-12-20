@@ -1,4 +1,4 @@
-import { object, records, stringValue } from './chart-values.js';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { ChartSeries } from './office-chart-special.js';
 
 type Fields = Record<string, unknown>;

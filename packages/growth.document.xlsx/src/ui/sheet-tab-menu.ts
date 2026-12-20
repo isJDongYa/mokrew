@@ -1,13 +1,13 @@
+import type { SheetWorkbench } from './sheet-workbench.js';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, stringValue, solidColor, type Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import {standardColors} from './sheet-format-pickers.js';
 import {protectionAction} from './sheet-protection.js';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
 type Commands={move(id:string,n:number):Promise<void>;copy(id:string,n:number):Promise<void>;rename(id:string,name:string):Promise<void>};
 type Sheet={id:string;name:string;tabColorRgb?:string};
 type TabTools={
-  view:OfficeView;commands?:Commands;order:Fields[];finalized:boolean;theme:Fields;
+  view:SheetWorkbench;commands?:Commands;order:Fields[];finalized:boolean;theme:Fields;
   copyTo:(id:string,anchor:HTMLElement,move?:boolean)=>void;duplicateName:(name:string)=>string;
   tabSize:()=>number;setTabSize:(n:number)=>void;
 };

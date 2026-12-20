@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { test } from 'node:test';
 
 const fixtures = resolve(process.argv[2]);
 const output = resolve(process.argv[3]);
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const load = path => import(pathToFileURL(join(runtime, path)).href);
 const [{ createPptxDocumentSession }, { parsePptxDocument }, { applyPptxTransaction }, { compilePptxArchive }] = await Promise.all([
@@ -30,7 +30,6 @@ async function check(filename, target, gradient, lexical) {
     const result = applyPptxTransaction({ ast, sourceEntries: entries }, {
       kind: 'presentation.setShapeStyle', slideId: first.id, shapeId: target, fill,
     });
-    assert.equal(result.legacyFallbackCount, 0);
     assert.equal(result.sourceEntries, entries);
     assert.deepEqual(entries, original);
     assert.equal(result.ast.presentation.slides[1], ast.presentation.slides[1]);

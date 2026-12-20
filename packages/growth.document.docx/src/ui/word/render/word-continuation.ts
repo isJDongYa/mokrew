@@ -1,4 +1,4 @@
-import type {DocxPageCheckpoint,DocxPageCursor,DocxRemainder,DocxTableCursor} from '@mokrew/document/docx/reflow';
+import type {DocxPageCheckpoint,DocxPageCursor,DocxRemainder,DocxTableCursor} from '@mokrew/docx-shared/reflow';
 import type {WordFloatingPlacement} from './word-floating-layout.js';
 import {markWordFootnoteContinuation} from './word-footnotes.js';
 import {markWordContinuation,wordFragmentStart,wordFragmentEnd,wordTextPoint} from './word-paragraph-flow.js';

@@ -1,7 +1,7 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type GroupInfo={kind:'shared'|'array';master:string;expression:string;range:string};
 

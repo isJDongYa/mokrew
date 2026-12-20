@@ -67,8 +67,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const fit = open(path, original.save());
   assert.deepEqual(chart(fit, 'Trendline case').chart.plots[0].series[0].trendlines.map(t => [t.type,t.displayEquation]), [['linear',false]]);
   apply('sheet.setChartTrendline', 'Trendline case', { drawingId: trend.id, seriesIndex: 0, displayEquation: true });
-  assert.equal(original.state().nativeAst, true);
-  assert.equal(original.state().legacyFallbackCount, 0);
 
   const saved = original.save();
   verifySpecializedChartArchive(bytes, saved);

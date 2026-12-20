@@ -1,6 +1,6 @@
 import { wordMenuBranch } from './word-native-menu.js';
-import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const sectionEdges: OfficeOption[] = [

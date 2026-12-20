@@ -9,7 +9,8 @@ import { bundleDocumentSkill } from './bundle-document-skill.mjs';
 import { includeHelper, prepareTerminalRuntime } from './package-runtime.mjs';
 import { nativeTarget } from './native-target.mjs';
 import { selectTree, selectedDeclaration, pruneOmittedModules, writeSelectedDeclaration } from './tree-selection.mjs';
-import { browserMaterials } from './browser-materials.mjs';
+import { workspacePackages } from './workspace-packages.mjs';
+import { browserImportMap, browserMaterials } from './browser-materials.mjs';
 import { runtimeModules } from './runtime-modules.mjs';
 import { growthBoundary } from './growth-boundaries.mjs';
 
@@ -22,12 +23,7 @@ const root = read(join(base, 'package.json'));
 prepareTerminalRuntime(join(base, 'node_modules/node-pty'), target);
 const source = join(base, 'packages');
 const dist = join(base, 'dist');
-const packageNames = new Map(readdirSync(source, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => {
-  const directory = join(source, entry.name);
-  const manifest = read(join(directory, 'package.json'));
-  if (manifest.name !== '@mokrew/' + entry.name) throw new Error('包名称与目录不符 ' + entry.name);
-  return [manifest.name, { manifest, directory }];
-}));
+const packageNames = workspacePackages(source);
 const assembly = selectTree(read(join(base, 'tree.json')), packageNames, process.argv.slice(2));
 const kinds = ['sand', 'soil', 'seed', 'growth'];
 const platformAdapters = {
@@ -361,22 +357,35 @@ try {
     prepared.set(name, { manifest, part, relativeDirectory, destination, imports });
   }
   const modules = runtimeModules(prepared, assembly.selection.browser);
-  for (const [name, { manifest, part, relativeDirectory, destination, imports }] of prepared) {
+  for (const [name, { manifest, part, destination, imports }] of prepared) {
     const runtime = modules.get(name);
     for (const file of imports.keys()) {
       if (!runtime.entries.has(file)) rmSync(join(destination, file));
     }
     writeFileSync(join(destination, 'package.json'), JSON.stringify(runtime.metadata, null, 2) + '\n');
-    const fenced = files(destination).map(file => [slash(relative(destination, file)), hash(readFileSync(file))]).sort(([a], [b]) => a.localeCompare(b));
-    if (part) componentEntries(part.declaration, part.kind, fenced.map(([file]) => file));
+    const members = files(destination).map(file => slash(relative(destination, file))).sort((a,b) => a.localeCompare(b));
+    if (part) componentEntries(part.declaration, part.kind, members);
+    lock.packages[name] = { version: manifest.version, files: members };
+  }
+  lock.browser = browserMaterials(stage, lock);
+  if (assembly.selection.browser) {
+    const page = join(prepared.get('@mokrew/growth.web').destination, 'assets/index.html');
+    const html = readFileSync(page, 'utf8');
+    const marker = '<script type="importmap"></script>';
+    if (html.split(marker).length !== 2) throw new Error('工作台缺少唯一模块映射入口');
+    const map = browserImportMap(lock.browser, modules, components);
+    writeFileSync(page, html.replace(marker, '<script type="importmap">' + JSON.stringify(map) + '</script>'));
+  }
+  for (const [name, { relativeDirectory, destination }] of prepared) {
+    const entry = lock.packages[name];
+    const fenced = entry.files.map(file => [file, hash(readFileSync(join(destination, file)))]);
     for (const [file, checksum] of fenced) lock.materials[relativeDirectory + '/' + file] = checksum;
-    lock.packages[name] = { version: manifest.version, files: fenced.map(([file]) => file), evidence: hash(JSON.stringify(fenced)) };
+    entry.evidence = hash(JSON.stringify(fenced));
   }
   for (const member of files(stage)) {
     const file = slash(relative(stage, member));
     if (!Object.hasOwn(lock.materials, file)) lock.materials[file] = hash(readFileSync(member));
   }
-  lock.browser = browserMaterials(stage, lock);
   const payload = JSON.stringify(lock, null, 2) + '\n';
   write('tree-lock.json', payload);
   write('tree-lock.sha256', hash(payload) + '\n');

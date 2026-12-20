@@ -1,10 +1,11 @@
+import { buildId, installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync,writeFileSync,mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync,strFromU8 } from 'fflate';
-import { createPptxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
-import { effectivePptxRun } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/ast/textCascade.js';
+const { createPptxDocumentSession: open } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { effectivePptxRun } = await installed('growth.document.pptx/dist/engine/pptxRuntime/ast/textCascade.js');
 
 export const masterPairFiles=['pptx-17-master-layout-design.pptx'];
 const name=masterPairFiles[0];
@@ -20,7 +21,6 @@ export const makePair=()=>{
     s.apply({kind:'presentation.duplicateSlide',slideId:'256',name:'Direct title'});
     const b=s.ast().presentation.slides.at(-1);
     for(const cmd of [title('256'),title(b.id,'Calibri')])s.apply(cmd);
-    assert.equal(s.state().legacyFallbackCount,0);
     return s.serialize();
   }finally{s.close()}
 };
@@ -74,7 +74,7 @@ if(import.meta.main){
   writeFileSync(root,input);
   const session=open(name,input);
   const trace={name,hash:sha(readFileSync(source)),initial:sha(input),
-    build:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),start:inspectPair(session,0),rounds:[]};
+    build:buildId(),start:inspectPair(session,0),rounds:[]};
   let prior=input;
   try{
     for(const step of [1,2]){
@@ -104,7 +104,6 @@ if(import.meta.main){
       trace.rounds.push(row);
       console.log(step,live.map(s=>[s.origin,s.face]),row.untouched);
     }
-    assert.equal(session.state().legacyFallbackCount,0);
     writeFileSync(join(dir,'pairs.json'),JSON.stringify(trace,null,2)+'\n');
   }finally{session.close()}
 }

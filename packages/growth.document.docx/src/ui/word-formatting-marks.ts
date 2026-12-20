@@ -1,5 +1,7 @@
+import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import { wordPaperPoint, type WordPaperPoint } from './word-paper-input.js';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
 
@@ -61,12 +63,12 @@ export function wordBookmarkMarks(word: Fields) {
 export function wordMissingReferences(word: Fields) {
   const names = new Set(records(word.bookmarks).map(bookmark => stringValue(bookmark.name).toLowerCase()));
   const fields = records(word.fields).flatMap(field => {
-    const match = /^\s*(REF|PAGEREF|NOTEREF|ASK|SET)\s+(?:"([^"]+)"|([^\s\\]+))/iu.exec(stringValue(field.instruction));
-    return match && typeof field.id === 'string' ? [{ id: field.id, command: match[1]!.toUpperCase(),
-      name: (match[2] ?? match[3])! }] : [];
+    const target = wordFieldTarget(field.instruction);
+    return target && typeof field.id === 'string' && (target.variable || ['REF','PAGEREF','NOTEREF'].includes(target.command))
+      ? [{ id: field.id, ...target }] : [];
   });
-  const variables = new Set(fields.filter(field => ['ASK', 'SET'].includes(field.command)).map(field => field.name.toLowerCase()));
-  const missing = new Map(fields.filter(field => !['ASK', 'SET'].includes(field.command) && !names.has(field.name.toLowerCase())
+  const variables = new Set(fields.filter(field => field.variable).map(field => field.name.toLowerCase()));
+  const missing = new Map(fields.filter(field => !field.variable && !names.has(field.name.toLowerCase())
     && (field.command !== 'REF' || !variables.has(field.name.toLowerCase()))).map(field => [field.id, field.name]));
   const bibliography=object(word.bibliography);
   const tags=new Set(records(bibliography.sources).map(source=>source.tag));
@@ -128,7 +130,22 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
   layer.addEventListener('pointerdown', event => {
     const address = event.target instanceof Element && targets.get(event.target);
     if (event.button !== 0 || !address) return;
-    const point = wordPaperPoint(root, address.node, address.offset);
+    let offset = address.offset;
+    if (event.target instanceof HTMLElement && event.target.dataset.wordFormatMark === 'space'
+        && address.node instanceof Text && address.node.data[offset] === ' ') {
+      // The dot can be wider than the space and cover the following caret.
+      // Compare actual text edges so RTL spaces use their own writing direction.
+      const edge = document.createRange();
+      edge.setStart(address.node,offset);
+      edge.collapse(true);
+      const start = edge.getBoundingClientRect();
+      edge.setStart(address.node,offset + 1);
+      edge.collapse(true);
+      const end = edge.getBoundingClientRect();
+      const distance = (box:DOMRect) => Math.hypot(event.clientX-box.left,event.clientY-box.top-box.height/2);
+      if (end.height && distance(end) + 1 < distance(start)) offset++;
+    }
+    const point = wordPaperPoint(root, address.node, offset);
     if (!point) return;
     event.preventDefault();
     event.stopPropagation();

@@ -1,7 +1,7 @@
 import { isGenericOfficeFont, officeFontAvailable, officeFontList, officeFontSubstitutes, readOfficeTypography } from '@mokrew/document/ui/office-typography';
 import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
-import { object } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export type SlideTypography = OfficeTypography & { substitutions: Map<string,string> };
 

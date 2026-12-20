@@ -1,6 +1,6 @@
 import { officeArchive } from '@mokrew/document/ui/office-print';
-import { object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type SlideNotes = { number: number; title: string; outline: Fields[]; notes: string };
 

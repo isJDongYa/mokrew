@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {test,after} from 'node:test';
+import {strFromU8 as text,strToU8 as xml,unzipSync,zipSync} from 'fflate';
+
+import { createXlsxDocumentSession as open, xlsxReference } from '../xlsx-session.mjs';
+import { documentCheck } from '../document-check.mjs';
+
+const {fixtures:root, output}=documentCheck('xlsx', 'control-properties');
+const refs=xlsxReference('controls');
+const reportFile=join(output, 'report.json');
+const fixture='xlsx-107-native-form-controls.xlsx',source=readFileSync(join(root,fixture));
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const report={source:{fixture,sha256:sha(source)},references:[],variants:[]};
+after(()=>{writeFileSync(reportFile,JSON.stringify(report,null,2)+'\n')});
+const page='xl/worksheets/sheet1.xml',links='xl/worksheets/_rels/sheet1.xml.rels',types='[Content_Types].xml';
+const property='xl/ctrlProps/ctrlProp.xml',sheet='workbook:sheet:1';
+const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const x14='http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+const workbook=(t,bytes)=>{const b=open(fixture,bytes,{preview:false});t.after(()=>b.close());return b};
+const model=b=>b.ast().worksheets.get(sheet);
+const controls=b=>model(b).drawings.map(d=>d.control).filter(Boolean);
+const control=(b,index=0)=>controls(b)[index];
+const apply=(b,kind,args)=>b.apply({kind:'sheet.'+kind,sheetId:sheet,...args});
+const agent=b=>b.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'objects',sheetId:sheet,limit:100}}).xlsx.items;
+const cell=b=>model(b).cells.find(c=>c.reference==='N20')?.content?.value;
+const unrelated=b=>apply(b,'setTypedCell',{cell:'N20',content:{kind:'number',value:314}});
+const mutate=(parts,path,from,to)=>{
+  const before=text(parts[path]),after=before.replace(from,to);
+  assert.notEqual(before,after,path+' '+from);
+  parts[path]=xml(after);
+};
+function round(b,verify,guard=[]){
+  verify(b);
+  for(const mode of ['incremental','full']){
+    const bytes=b.compile({mode}).bytes;
+    const parts=unzipSync(bytes);
+    for(const [path,before] of guard){
+      const digest=value=>mode==='incremental'?sha(value):sha(text(value).replaceAll('\r\n','\n'));
+      assert.equal(digest(parts[path]),digest(before),mode+' '+path);
+    }
+    const doc=open(fixture,bytes,{preview:false});
+    try{verify(doc)}finally{doc.close()}
+  }
+}
+const repositories={
+  lo:'https://raw.githubusercontent.com/LibreOffice/core/master/sc/qa/unit/data/xlsx/',
+  closed:'https://raw.githubusercontent.com/ClosedXML/ClosedXML/develop/ClosedXML.Tests/Resource/Other/Shapes/',
+};
+for(const [repo,file,blob,expected] of [
+  ['lo','button-form-control','c5e9fe65a2453a7c2465c168f112b0613e1f8e1e',['button']],
+  ['lo','checkbox-form-control-align','e2acf07b00b7655cfd14686390a7a3b78dccadfa',['checkbox','checkbox']],
+  ['lo','checkbox-form-control-font','0a94ded90322ff635f6896bfa6cf6133771fb420',['checkbox','checkbox']],
+  ['lo','checkbox-form-control','ad761a573aae9651a04ac52c51e22aca2dce5bb3',['checkbox']],
+  ['lo','singlecontrol','513c05bd3c13d179bc20fbbd58b6f24f6a3f8071',['checkbox']],
+  ['closed','sheet-with-form-controls-input','7bdad3a3dcffd6f579b8f5efe2fe616448dcc6d8',['radio','radio','group']],
+  ['closed','sheet-with-form-controls-output','3973ed3f563f62b80b1db05c8376d540f6c7fcfa',['radio','radio','group']],
+])test('S-M01 public sample '+file,t=>{
+  const data=readFileSync(join(refs,file+'.xlsx'));
+  assert.equal(createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex'),blob);
+  const pkg=unzipSync(data);
+  const b=workbook(t,data);
+  assert.equal(model(b).opaqueSource,undefined,JSON.stringify(b.ast().parseDiagnostics));
+  assert.deepEqual(controls(b).map(c=>c.kind),expected);
+  const list=controls(b).map(({id,kind,checked,relationshipId,propertyPartPath})=>({
+    id,kind,checked,relationshipId,propertyPartPath,propertySha256:sha(pkg[propertyPartPath]),
+  }));
+  assert.ok(list.every(i=>text(pkg[links]).includes(i.relationshipId)));
+  const verify=doc=>{
+    assert.deepEqual(controls(doc).map(c=>c.kind),expected);
+    assert.deepEqual(agent(doc).filter(d=>d.control).map(d=>d.control.propertyPartPath),list.map(c=>c.propertyPartPath));
+    assert.deepEqual(controls(doc).map(c=>c.checked),list.map(c=>c.checked));
+    assert.equal(cell(doc),314);
+  };
+  if(expected[0]==='button'){
+    assert.equal(control(b).readOnly,true);
+    assert.throws(()=>apply(b,'setFormControlProperties',{controlId:control(b).id,name:'disabled'}),/宏/u);
+  }
+  if(expected[0]==='radio')assert.equal(control(b).firstButton,true);
+  unrelated(b);
+  round(b,verify,[links,...list.map(c=>c.propertyPartPath)].map(path=>[path,pkg[path]]));
+  if(expected[0]==='checkbox'){
+    const {id,checked}=control(b);
+    apply(b,'setFormCheckboxState',{controlId:id,checked:!checked});
+    assert.ok(b.undo());verify(b);assert.ok(b.redo());
+    round(b,doc=>{
+      assert.equal(control(doc).checked,!checked);
+      assert.equal(cell(doc),314);
+      assert.deepEqual(controls(doc).slice(1).map(c=>c.checked),list.slice(1).map(c=>c.checked));
+    });
+  }
+  report.references.push({file:file+'.xlsx',source:repositories[repo]+file+'.xlsx',gitBlob:blob,sha256:sha(data),controls:list});
+});
+
+const bases=new Map();
+function make(kind='checkbox'){
+  if(!bases.has(kind)){
+    const b=open(fixture,source,{preview:false});
+    try{
+      apply(b,'addFormControl',{controlType:kind,name:'Source',cell:'B5'});
+      bases.set(kind,b.serialize());
+    }finally{b.close()}
+  }
+  return unzipSync(bases.get(kind));
+}
+const props=(pkg,fields,inside='')=>{pkg[property]=xml(`<formControlPr xmlns="${x14}" ${fields}>${inside}</formControlPr>`)};
+const list='<itemLst><item val="First"/><item val="Second"/><item val="Third"/></itemLst>';
+const good=(t,pkg)=>{const b=workbook(t,zipSync(pkg));assert.equal(model(b).opaqueSource,undefined,JSON.stringify(b.ast().parseDiagnostics));return b};
+
+
+for(const [kind,fields,expected,items=''] of [
+  ['checkbox','objectType="CheckBox" checked="Mixed" fmlaLink="$J$11"',{checked:false,mixed:true,linkedCell:'$J$11'}],
+  ['radio','objectType="Radio" checked="Checked" firstButton="true"',{checked:true,firstButton:true}],
+  ['combo','objectType="Drop" sel="0" val="2" dropLines="30000"',{value:0,scrollPosition:2,dropLines:30000},list],
+  ['list','objectType="List" sel="2"',{value:2,items:['First','Second','Third'],selection:'single'},list],
+  ['list','objectType="List" seltype="multi" multiSel="1,3" fmlaLink="J1"',{selectedIndices:[1,3],selection:'multi',readOnly:true,linkedCell:undefined,ignoredLinkedCell:'J1'},list],
+  ['list','objectType="List" seltype="extended" sel="1" fmlaLink="J1"',{selection:'extended',readOnly:true,linkedCell:undefined},list],
+  ['spin','objectType="Spin" max="30000" val="30000" inc="0"',{min:0,max:30000,step:0,value:30000}],
+  ['scroll','objectType="Scroll" min="3" max="90" page="30000" horiz="true" val="3"',{min:3,max:90,step:1,value:3,page:30000,horizontal:true}],
+  ['label','objectType="Label" fmlaTxbx="B5:C7"',{textCell:'$B$5',textSource:'B5:C7'}],
+  ['group','objectType="GBox" fmlaGroup="$H$5"',{groupLink:'$H$5'}],
+  ['editBox','objectType="EditBox" fmlaTxbx="B2:D3" editVal="integer" passwordEdit="1"',{textCell:'$B$2',readOnly:true}],
+  ['dialog','objectType="Dialog"',{readOnly:true}],
+  ['unspecified','',{readOnly:true}],
+])test('S-M01 '+(fields||'objectType omitted'),t=>{
+  const pkg=make(['editBox','dialog','unspecified'].includes(kind)?'label':kind);
+  props(pkg,fields,items);
+  const b=good(t,pkg);
+  const verify=doc=>{
+    const c=control(doc);
+    assert.equal(c.kind,kind,JSON.stringify(c.resourceDiagnostic));
+    assert.equal(c.propertyPartPath,property);
+    assert.equal(c.relationshipId,'rIdFormControl');
+    for(const [field,value] of Object.entries(expected))assert.deepEqual(c[field],value,field);
+    const node=agent(doc).find(d=>d.control)?.control;
+    assert.equal(node.kind,kind);
+    assert.equal(node.propertyPartPath,property);
+  };
+  verify(b);
+  if(control(b).selection==='multi'){
+    assert.throws(()=>apply(b,'setFormControlValue',{controlId:control(b).id,value:2}),/只读/u);
+    apply(b,'setTypedCell',{cell:'J1',content:{kind:'number',value:2}});
+  }
+  unrelated(b);
+  round(b,verify,[[property,pkg[property]]]);
+  report.variants.push({kind,fields,expected});
+});
+
+test('S-M01 numeric endpoints and zero step survive changes to the linked cell',t=>{
+  const b=good(t,make('spin')),controlId=control(b).id;
+  apply(b,'setFormControlProperties',{controlId,min:0,max:30000,value:30000,step:0});
+  apply(b,'setFormControlLink',{controlId,linkedCell:'L20'});
+  apply(b,'setTypedCell',{cell:'L20',content:{kind:'number',value:0}});
+  for(const invalid of [{min:-1},{max:30001},{step:30001},{min:10,max:4}]){
+    const before=sha(b.serialize());
+    assert.throws(()=>apply(b,'setFormControlProperties',{controlId,...invalid}));
+    assert.equal(sha(b.serialize()),before);
+  }
+  round(b,doc=>assert.deepEqual([control(doc).min,control(doc).max,control(doc).step,control(doc).value],[0,30000,0,0]));
+});
+test('S-M01 range takes priority and zero represents no selection',t=>{
+  const pkg=make('list');
+  props(pkg,'objectType="List" fmlaRange="K20:K21" sel="0"',list);
+  const b=good(t,pkg),controlId=control(b).id;
+  assert.deepEqual(control(b).items,['','']);
+  apply(b,'setRange',{sheet,startCell:'K20',values:[['a'],['b']]});
+  apply(b,'setFormControlLink',{controlId,linkedCell:'L20'});
+  apply(b,'setFormControlValue',{controlId,value:2});
+  apply(b,'setTypedCell',{cell:'L20',content:{kind:'number',value:0}});
+  assert.throws(()=>apply(b,'setFormControlValue',{controlId,value:3}));
+  round(b,doc=>{
+    assert.deepEqual(control(doc).items,['a','b']);
+    assert.equal(control(doc).value,0);
+    assert.equal(control(doc).linkedCell,'$L$20');
+  });
+});
+test('S-M01 nonconventional property path and shape-less record remain addressable',t=>{
+  const pkg=make();
+  const path='xl/native-controls/current.xml';
+  pkg[path]=pkg[property];delete pkg[property];
+  mutate(pkg,types,property,path);
+  mutate(pkg,links,'../ctrlProps/ctrlProp.xml','../native-controls/current.xml');
+  mutate(pkg,page,/<(?:\w+:)?drawing [^>]+\/>/u,'');
+  mutate(pkg,links,/<Relationship [^>]*\/drawing"[^>]*\/>/u,'');
+  mutate(pkg,types,/<Override [^>]*\/xl\/drawings\/drawing1.xml"[^>]*\/>/u,'');
+  delete pkg['xl/drawings/drawing1.xml'];
+  const b=good(t,pkg);
+  const controlId=agent(b).find(d=>d.kind==='control').control.id;
+  assert.throws(()=>apply(b,'setFormCheckboxState',{controlId,checked:true}),/读取/u);
+  unrelated(b);
+  round(b,doc=>{
+    const node=agent(doc).find(d=>d.kind==='control');
+    assert.ok(node);
+    assert.equal(node.control.propertyPartPath,path);
+    const detail=doc.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'object',sheetId:sheet,query:node.id}}).xlsx;
+    assert.equal(detail.control.relationshipId,'rIdFormControl');
+    assert.equal(detail.control.readOnly,true);
+  },[[path,pkg[path]]]);
+});
+
+test('S-M01 a unique enclosing group overrides the radio link without writing either cell',t=>{
+  const source=good(t,make('group'));
+  apply(source,'addFormControl',{name:'Option',controlType:'radio',cell:'B6'});
+  const pkg=unzipSync(source.serialize());
+  const other=control(source,1).propertyPartPath;
+  props(pkg,'objectType="GBox" fmlaGroup="$M$2"');
+  mutate(pkg,other,'objectType="Radio"','objectType="Radio" fmlaLink="$M$3"');
+  const b=good(t,pkg),controlId=control(b,1).id;
+  assert.throws(()=>apply(b,'setFormControlValue',{controlId,checked:true}),/组/u);
+  unrelated(b);
+  round(b,doc=>{
+    const radio=control(doc,1);
+    assert.equal(radio.groupControlId,control(doc).id);
+    assert.equal(radio.linkedCell,'$M$2');
+    assert.equal(radio.ignoredLinkedCell,'$M$3');
+    assert.equal(radio.readOnly,true);
+  },[[property,pkg[property]],[other,pkg[other]]]);
+});
+
+
+for(const [name,kind,fields,children=''] of [
+  ['invalid state','checkbox','objectType="CheckBox" checked="Maybe"'],
+  ['broken cell link','checkbox','objectType="CheckBox" fmlaLink="SUM(A1)"'],
+  ['multiple return cells','checkbox','objectType="CheckBox" fmlaLink="B2:B3"'],
+  ['negative minimum','spin','objectType="Spin" min="-1"'],
+  ['maximum overflow','scroll','objectType="Scroll" max="30001"'],
+  ['step overflow','scroll','objectType="Scroll" inc="30001"'],
+  ['page overflow','scroll','objectType="Scroll" page="30001"'],
+  ['position out of range','spin','objectType="Spin" min="3" max="90" val="2"'],
+  ['inverted range','spin','objectType="Spin" min="30" max="8"'],
+  ['dropdown height','combo','objectType="Drop" dropLines="30001"'],
+  ['unsigned overflow','list','objectType="List" val="4294967296"'],
+  ['unknown selection mode','list','objectType="List" seltype="plural"'],
+  ['multiple values on single','list','objectType="List" multiSel="1,2"',list],
+  ['zero in one-based list','list','objectType="List" seltype="multi" multiSel="0,1"',list],
+  ['missing list item','list','objectType="List" sel="4"',list],
+  ['missing item value','list','objectType="List" sel="1"','<itemLst><item/></itemLst>'],
+  ['foreign cache item','list','objectType="List" sel="1"','<extLst><itemLst><item val="fake"/></itemLst></extLst>'],
+  ['bad boolean','radio','objectType="Radio" firstButton="enabled"'],
+])test('S-M01 isolates '+name,t=>{
+  const pkg=make(kind);
+  props(pkg,fields,children);
+  const b=good(t,pkg),invalid=control(b);
+  assert.equal(invalid.resourceDiagnostic?.code,'XLSX_CONTROL_PROPERTY');
+  assert.equal(invalid.readOnly,true);
+  assert.equal(invalid.linkedCell,undefined);
+  assert.equal(agent(b).find(d=>d.control).control.resourceDiagnostic.partPath,property);
+  const before=sha(b.serialize());
+  assert.throws(()=>apply(b,'setFormControlProperties',{controlId:invalid.id,name:'Invalid'}));
+  assert.equal(sha(b.serialize()),before);
+  report.variants.push({invalid:name,reason:invalid.resourceDiagnostic.message});
+});
+for(const [name,path,from,to] of [
+  ['incorrect content type',types,'vnd.ms-excel.controlproperties+xml','vnd.ms-office.chartex+xml'],
+  ['different vocabulary',property,x14,'urn:unrelated'],
+  ['different root',property,'formControlPr','anotherRoot'],
+])test('S-M01 preserves opaque properties for '+name,t=>{
+  const pkg=make();
+  mutate(pkg,path,from,to);
+  const b=good(t,pkg);
+  assert.equal(control(b).resourceDiagnostic?.code,'XLSX_CONTROL_PROPERTY');
+  unrelated(b);
+  round(b,doc=>assert.equal(control(doc).readOnly,true),[[property,pkg[property]]]);
+});
+for(const [name,mutator] of [
+  ['unbound relationship',pkg=>mutate(pkg,page,/<(?:\w+:)?controls>.*?<\/(?:\w+:)?controls>/su,'')],
+  ['missing target',pkg=>{delete pkg[property]}],
+  ['wrong relationship',pkg=>mutate(pkg,links,'/ctrlProp"','/image"')],
+  ['external target',pkg=>mutate(pkg,links,'Target="../ctrlProps/ctrlProp.xml"','TargetMode="External" Target="https://example.invalid/control.xml"')],
+  ['control persistence and properties',pkg=>{
+    mutate(pkg,links,'</Relationships>',`<Relationship Id="persistence" Type="${office}/control" Target="../ctrlProps/ctrlProp.xml"/></Relationships>`);
+    mutate(pkg,page,'controlPr ','controlPr r:id="persistence" ');
+  }],
+])test('S-M01 rejects '+name,t=>{
+  const pkg=make();
+  mutator(pkg);
+  const bytes=zipSync(pkg),b=workbook(t,bytes);
+  assert.equal(model(b).opaqueSource,true);
+  const diagnostics=b.ast().parseDiagnostics;
+  assert.ok(diagnostics.some(d=>d.partPath===page&&/control relationship|ctrlProp/u.test(d.message)),JSON.stringify(diagnostics));
+  assert.equal(sha(b.serialize()),sha(bytes));
+  report.variants.push({invalid:name,reason:diagnostics[0].message});
+});

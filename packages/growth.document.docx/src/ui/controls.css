@@ -1,4 +1,3 @@
-.word-review-assistance { inline-size: min(294px, 38%); flex: 0 0 min(294px, 38%) }
 .word-find-outline { position: fixed; inset: 0; pointer-events: none; z-index: 2 }
 .word-find-outline > span { position: fixed; border: 1px solid var(--word-find-current); border-radius: 2px }
 .word-inspector-number { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) minmax(45px, 72px) auto; gap: 4px; }

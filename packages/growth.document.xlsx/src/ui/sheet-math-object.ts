@@ -1,7 +1,7 @@
 import {splitTool} from './sheet-style-actions.js';
 import {sheetAddress,sheetColumn} from '@mokrew/document/sheet-layout';
 import { element, input, field, button } from '@mokrew/workbench/ui/elements';
-import { object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {localPanel} from './sheet-local-panels.js';
 

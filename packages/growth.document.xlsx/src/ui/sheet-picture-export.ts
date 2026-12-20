@@ -1,13 +1,14 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import {selectField} from './sheet-local-panels.js';
-import { records, type Fields } from '@mokrew/workbench/ui/values';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 
 export type SheetPicture={name:string;mime:string;base64:string};
 type Format='png'|'jpg'|'bmp';
 const extensions:Record<string,string>={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp','image/bmp':'bmp'};
-const decode=(source:string)=>Uint8Array.from(atob(source),c=>c.charCodeAt(0));
+const decode=(source:string)=>decodeBase64(source);
 function imageBytes(canvas:HTMLCanvasElement,mime='image/png'){
   const url=canvas.toDataURL(mime,0.95);
   if(!url.startsWith('data:'+mime+';'))throw Error('Cannot encode image');

@@ -1,10 +1,11 @@
+import { buildId, installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {strFromU8,unzipSync} from 'fflate';
-import {create} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/format.js';
-import {createPptxDocumentSession as createSession} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
+const { create } = await installed('growth.document.pptx/dist/format.js');
+const { createPptxDocumentSession: createSession } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 
 const dir=resolve(process.argv[2]),source=resolve(process.argv[3]);
 const folder=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','pptx');
@@ -12,7 +13,7 @@ const hash=data=>createHash('sha256').update(data).digest('hex');
 const digits=n=>'1234567890'.repeat(Math.ceil(n/10)).slice(0,n);
 const record=(name,data)=>writeFileSync(join(dir,name+'.json'),JSON.stringify(data,null,2)+'\n');
 const write=(name,data)=>{writeFileSync(join(dir,name),data);return hash(data)};
-const build=readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId();
 const input='arch07-input-b0d15b5a6861.pptx',matrix='R3-T.pptx';
 const office={product:'powerpoint',version:'16.118.26121439',language:'zh-CN',platform:'macos',fonts:'Courier New',purpose:'display'};
 const stepped={...office,product:'desktop-slides',version:'12.1.29182'};

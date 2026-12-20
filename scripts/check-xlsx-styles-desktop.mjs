@@ -1,3 +1,5 @@
+import { startContinuousPainter } from './xlsx-edit-mode.mjs';
+import { selectNameBoxRange } from './xlsx-name-box-selection.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -409,7 +411,6 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
   const sheetId = model(native).id;
   const edit = { kind: 'sheet.setRangeStyle', sheetId, range: 'B9', style: { font: { bold: true } } };
   assert.deepEqual(native.apply(edit).changedNodeIds, [`xlsx:range-format:${sheetId}:B9`]);
-  assert.equal(native.state().legacyFallbackCount, 0);
   assert.equal(cellStyle(native, 'B9').font.bold, true);
   assert.equal(native.undo(), true);
   assert.equal(cellStyle(native, 'B9').font.bold, false);
@@ -424,11 +425,24 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
     const css = getComputedStyle(cell), font = getComputedStyle(text);
     return { value: text.textContent, color: font.color, family: font.fontFamily, size: font.fontSize,
       weight: font.fontWeight, slant: font.fontStyle, decoration: font.textDecorationLine,
-      background: css.backgroundColor, image: css.backgroundImage, line: css.borderLeftWidth,
+      background: css.backgroundColor, image: css.backgroundImage, line: cell.style.borderLeftWidth,
+      stroke: css.borderLeftWidth, strokeStyle: css.borderLeftStyle, zoom: cell.currentCSSZoom,
       lines: text.childElementCount, left: parseFloat(text.style.left), top: parseFloat(text.style.top),
       align: text.firstElementChild.dataset.alignment, transform: text.style.transform, script: text.dataset.fontScript,
       diagonals: [...cell.querySelectorAll('.worksheet-cell-diagonal line')].map(line => line.dataset.direction) };
   })()`);
+  // The desktop driver can emulate a different pixel ratio from the native display.
+  // Compare against the browser's rendering of an independent edge at the same CSS zoom.
+  const border = async ({ line, stroke, strokeStyle, zoom }, width) => {
+    if (line !== width + 'px' || !(parseFloat(stroke) > 0) || strokeStyle !== 'solid') return false;
+    const expected = await evaluate(`(() => {
+      const control = document.createElement('span');
+      control.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;zoom:${zoom};border-left:${width}px solid';
+      document.body.append(control);
+      try { return getComputedStyle(control).borderLeftWidth } finally { control.remove() }
+    })()`);
+    return expected === stroke;
+  };
   const originalPaint = async () => {
     assert.deepEqual((await paint('B2')).diagonals, ['up', 'down']);
     assert.equal((await paint('B2')).background, 'rgb(216, 238, 231)');
@@ -439,7 +453,8 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
     assert.match((await paint('C3')).family, /Carlito/);
     assert.match((await paint('B4')).image, /repeating-linear-gradient/);
     assert.match((await paint('C4')).image, /linear-gradient/);
-    assert.equal((await paint('B5')).line, '2px');
+    const medium = await paint('B5');
+    assert.ok(await border(medium, 2), JSON.stringify(medium));
     assert.ok((await paint('B6')).left > 18);
     assert.equal((await paint('B6')).align, 'left');
     assert.match((await paint('C6')).transform, /rotate\(-45deg\)/);
@@ -502,10 +517,10 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
   await pick('更多字体格式', '上标', async () => (await b9()).script === 'superscript');
   await choose('字体颜色', '#912d38', async () => (await b9()).color === 'rgb(145, 45, 56)');
   await choose('填充颜色', '#edf5e6', async () => (await b9()).background === 'rgb(237, 245, 230)');
-  await toggle('边框', async () => (await b9()).line === '1px');
+  await toggle('边框', async () => border(await b9(), 1));
   await toggle('右对齐', async () => (await b9()).align === 'right');
   const previousTop = (await b9()).top;
-  await pick('垂直对齐', '顶部对齐', async () => (await b9()).top < previousTop);
+  await toggle('顶部对齐', async () => (await b9()).top < previousTop);
   const previousLeft = (await b9()).left;
   await toggle('增加缩进', async () => (await b9()).left < previousLeft);
   await toggle('自动换行', async () => (await b9()).lines > 1);
@@ -533,10 +548,8 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
     return Object.fromEntries(preview.content.rows.flatMap(row=>row.cells).map(cell=>[cell.ref,cell]));
   };
   const beforePaint = await region();
-  await pressEnter('.worksheet-formula > input:first-child','B9:C9');
-  await until(()=>evaluate(ui('.worksheet-formula > input:first-child')+'?.value === "B9:C9"'),'select two different source formats for the brush');
-  await hit('activate the continuous native formatting brush',command('持续格式刷'));
-  await until(()=>evaluate(ui('.worksheet-grid')+"?.dataset.formatPainter === 'persistent'"),'the continuous brush is active');
+  await selectNameBoxRange({ pressEnter, evaluate, ui, until }, '.worksheet-formula-editing > input:first-child', 'B9:C9');
+  await startContinuousPainter({ mousePoint, call, evaluate, until, ui });
   await until(()=>evaluate('Boolean('+ui(address('B9')+' .worksheet-paint-source')+')'),'the source range has its own visible marker');
   assert.equal(await evaluate('getComputedStyle('+ui(address('B9')+' .worksheet-paint-source')+').borderTopStyle'),'dotted');
   assert.match(await evaluate('getComputedStyle('+ui(address('D11'))+').cursor'),/paintbrush/u);

@@ -2,7 +2,6 @@ const PNG = 'image/png';
 const JPEG = 'image/jpeg';
 const maxAxis = 4096;
 
-export const decodePictureData = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0));
 
 function animatedPng(bytes: Uint8Array): boolean {
   const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);

@@ -1,8 +1,9 @@
 import { reviewBlocks, reviewCommand, reviewEdits } from "./slide-review-text.js";
-import { pptxReadingText } from '@mokrew/document/drawing/pptx-reading-order';
+import { pptxReadingText } from '@mokrew/pptx-shared/pptx-reading-order';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { officeLabel, records } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { records } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function slideReadingText(slide: Fields): string {

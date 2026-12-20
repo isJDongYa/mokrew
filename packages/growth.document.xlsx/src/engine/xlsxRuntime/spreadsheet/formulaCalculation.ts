@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { subtotalFunctions } from './subtotalFunctions.js';
 import { demandedPredecessors, canonicalCell, cellKey, reverseDependencies, formulaDependents, affectedFormulaCells, executionOrder } from './dependencySchedule.js';
 import { xlsxCalendarSystem } from './dateSerial.js';
 import { localCall, localFunctions } from './formulaLocal.js';
@@ -1859,9 +1860,7 @@ function evaluateAggregate(name, operands, args) {
     return evaluateNumericAggregate(operation, numbers);
 }
 
-const subtotalOperations = [undefined, 'AVERAGE', 'COUNT', 'COUNTA', 'MAX', 'MIN', 'PRODUCT',
-    'STDEV', 'STDEVP', 'SUM', 'VAR', 'VARP'];
-
+const subtotalOperations = [undefined, ...subtotalFunctions.map(entry => entry.name)];
 const aggregateOperations = [...subtotalOperations,'MEDIAN','MODE.SNGL','LARGE','SMALL',
     'PERCENTILE.INC','QUARTILE.INC','PERCENTILE.EXC','QUARTILE.EXC'];
 

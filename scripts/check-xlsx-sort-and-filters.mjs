@@ -98,7 +98,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.deepEqual([...readGridCells(book,1).values()].filter(cell=>cell.column===3&&cell.row>=4).map(cell=>cell.content.value.text),singleOrder);
     book.apply({...sorting,keys:[{column:1,order:'ascending'},{column:2,order:'descending'},{column:3,order:'descending'}]});
     book.apply({...filter,criteria:{kind:'color',cellColor:true},color:'#72bb7f'});
-    assert.equal(book.state().legacyFallbackCount,0);
     const bytes=book.save();
     const saved=open(path,bytes);
     verifyWorkbook(saved,source,bytes);
@@ -121,7 +120,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     book.apply({kind:'document.batch',commands:[
       {...filter,criteria:{kind:'color',cellColor:true},color:'#72bb7f'},condition,
     ]});
-    assert.equal(book.state().legacyFallbackCount,0);
     const saved=open(path,book.save());
     assert.equal(sheet(saved,1).conditionalFormattingRules[0].dxfId,2);
     assert.equal(sheet(saved,3).autoFilter.columns[0].criteria.differentialFormatId,1);

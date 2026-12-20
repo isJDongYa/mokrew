@@ -10,7 +10,7 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
   const name = '.worksheet-formula-editing > input:first-child';
   const button = label => ' button[aria-label="'+label+'"]';
   const tool = label => '.sheet-ribbon'+button(label);
-  const group = key => '.office-group-slot[data-sheet-home='+key+'] > .office-group-trigger';
+  const group = key => '.office-group-slot[data-office-group-key='+key+'] > .office-group-trigger';
   const panel = '.office-group-popup';
   const popups = '#overlays .menu:not(.hint)';
   const item = label => '[role=menu]'+button(label);
@@ -64,13 +64,13 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
     const layout = await evaluate(`(()=>{
       const node=s=>document.querySelector(s), rect=s=>node(s).getBoundingClientRect();
       const body=rect('.office-ribbon-body');
-      const groups=Array.from(document.querySelectorAll('.office-group-slot[data-sheet-home]'));
+      const groups=Array.from(document.querySelectorAll('.office-group-slot[data-office-group-key]'));
       return {
         width:rect('.sheet-ribbon').width, vertical:[body.top,body.bottom,rect('.worksheet-formula').top,rect('.worksheet-grid').top],
         fonts:['.office-font-family','.office-font-size'].map(s=>[node(s).textContent,rect(s).width,node(s+' span').scrollWidth<=node(s+' span').clientWidth+1]),
-        compact:groups.filter(n=>n.dataset.officeGroup==='compact').map(n=>n.dataset.sheetHome),
+        compact:groups.filter(n=>n.dataset.officeGroup==='compact').map(n=>n.dataset.officeGroupKey),
         hidden:groups.filter(n=>n.inert).length,
-        rows:new Set(Array.from(node('.office-tool-group[data-sheet-home=data]').querySelectorAll('.sheet-split'),n=>n.offsetTop)).size,
+        rows:new Set(Array.from(node('.office-tool-group[data-office-group-key=data]').querySelectorAll('.sheet-split'),n=>n.offsetTop)).size,
         search:rect('.sheet-command-field input').width>0,
         prompt:node('.sheet-command-field input').placeholder,
         clipped:['.sheet-ribbon','.office-ribbon-head','.office-ribbon-body'].filter(s=>node(s).scrollWidth>node(s).clientWidth+1),
@@ -111,9 +111,9 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
       await wait('.sheet-picker');
       await inspect();
       if (action==='字体') {
-        await evaluate('document.querySelector(".sheet-format-options").scrollTop=9999');
-        await delay(100);
-        const last='.sheet-format-choice:last-child .sheet-family-arrow';
+        const last='.sheet-format-options > .sheet-font-row:last-child .sheet-format-choice .sheet-family-arrow';
+        await evaluate('(() => {const list=document.querySelector(".sheet-format-options");list.scrollTop=list.scrollHeight})()');
+        await until(()=>evaluate('(() => {const list=document.querySelector(".sheet-format-options");return Math.abs(list.scrollTop+list.clientHeight-list.scrollHeight)<2})()'),'last available font row');
         await mousePoint(last);
         const long='.sheet-format-choice[data-style-choice="Times New Roman"]';
         await evaluate(ui(long)+'.scrollIntoView({block:"nearest"})');
@@ -161,8 +161,11 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
     await key('ArrowDown',40);await key('Enter',13);
     await wait(item('冻结首行'));await escape();
     await invoke(tool('查找命令'));await type('字体');
+    const fontScheme='.office-command-result[aria-label="主题字体"][aria-haspopup=menu]';
+    await wait(fontScheme);
     await key('ArrowDown',40);
-    await key('ArrowRight',39);
+    await wait(fontScheme+'[aria-selected=true]');
+    await key(width===886?'Enter':'ArrowRight',width===886?13:39);
     await wait(item('Office · 等线'));
     await inspect();
     if (width===886) await shot('xlsx-fit-theme-fonts');

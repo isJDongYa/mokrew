@@ -7,7 +7,7 @@ import { renderOfficeChart } from './sheet-chart-render.js';
 import { applySheetCell } from './sheet-cell.js';
 import type { Cell, SheetRows } from './sheet-cell.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import { sheetTextCanOverflow, sheetTextFamily } from '@mokrew/document/xlsx/text-layout';
+import { sheetTextCanOverflow, sheetTextFamily } from '@mokrew/xlsx-shared/text-layout';
 
 export type PrintRuns = Record<'left' | 'center' | 'right', { text?: string; name?: string; points?: number; color?: string;
   image?: { resourceId: string; width?: number; height?: number };

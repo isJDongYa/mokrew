@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {docxConstraintOrigins,docxLayoutProfiles,docxLineRules,docxOrphanLines,paragraphPlacement,startDocxReflow,reflowKeys,exactLineExtent,exactLineGrid,fragmentRoom} from '../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js';
+import {docxConstraintOrigins,docxLayoutProfiles,docxLineRules,docxOrphanLines,paragraphPlacement,startDocxReflow,reflowKeys,exactLineExtent,exactLineGrid,fragmentRoom} from '../dist/tree/node_modules/@mokrew/docx-shared/dist/reflow.js';
 
 test('DOCX bands move a feasible keep chain before relaxing the rule on an empty page',()=>{
   const size={height:40,before:0,after:4};
@@ -120,7 +120,7 @@ test('DOCX print packaging survives a save of the pinned node only',async()=>{
 
 test('DOCX serialized page checkpoints are detached and bound to the exact flow and environment',async()=>{
   const {docxCheckpointIdentity,saveDocxPageCheckpoint,resumeDocxPageCheckpoint}=
-    await import('../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js');
+    await import('../dist/tree/node_modules/@mokrew/docx-shared/dist/reflow.js');
   const word={blocks:[{id:'body',text:'北门闸'}]};
   const id=docxCheckpointIdentity(word,5,{font:'A',dpi:144});
   const state={completed:3,section:0,sectionId:'sect',previousColumn:1,nextColumn:0,widths:[500,500],
@@ -144,7 +144,7 @@ test('DOCX serialized page checkpoints are detached and bound to the exact flow 
 });
 
 test('a moving Word float pins its later measured page without moving stable peers',async()=>{
-  const {docxFloatFeedback}=await import('../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js');
+  const {docxFloatFeedback}=await import('../dist/tree/node_modules/@mokrew/docx-shared/dist/reflow.js');
   const box=(page,y)=>({id:'picture',page,x:25,y,width:55,height:30});
   const peer={...box(1,30),id:'other'};
   const first=[box(0,250),peer],next=[box(1,30),peer];
@@ -162,7 +162,7 @@ test('a moving Word float pins its later measured page without moving stable pee
 });
 
 test('a later vertical section or drop cap disallows even an earlier hard-page prefix',async()=>{
-  const {docxContinuationLimit,docxVerticalParagraph,initialDocxExtent}=await import('../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js');
+  const {docxContinuationLimit,docxVerticalParagraph,initialDocxExtent}=await import('../dist/tree/node_modules/@mokrew/docx-shared/dist/reflow.js');
   const blocks=Array.from({length:120},(_,index)=>({type:'paragraph',paragraphFormat:{pageBreakBefore:index%5===0}}));
   const ordinary={sections:[{pageLayout:{}}],blocks};
   assert.equal(initialDocxExtent(ordinary),15);
@@ -176,7 +176,7 @@ test('a later vertical section or drop cap disallows even an earlier hard-page p
 });
 
 test('DOCX continuous columns respect the destination widths and the tallest feasible height',async()=>{
-  const {balanceDocxColumns}=await import('../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js');
+  const {balanceDocxColumns}=await import('../dist/tree/node_modules/@mokrew/docx-shared/dist/reflow.js');
   const byWidth=[[20,30,20,40,20,50],[20,10,20,10,20,10]];
   const measured=byWidth.map(c=>c.map(height=>({height,before:2,after:5})));
   assert.deepEqual(balanceDocxColumns(measured,70),[{start:0,end:2,height:48},{start:2,end:6,height:54}]);

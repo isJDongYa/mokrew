@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { installed } from './document-check.mjs';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
@@ -132,12 +133,20 @@ export async function checkDocxNoteAst({ activeDocument, evaluate, hit, host, op
   await saveDocument();
 
   const parts = unzipSync(readFileSync(file));
-  const xml = path => Buffer.from(parts[path]).toString();
-  assert.match(xml('word/document.xml'), /footnoteReference w:id="4"/u);
-  assert.doesNotMatch(xml('word/document.xml'), /footnoteReference w:id="3"/u);
-  assert.doesNotMatch(xml('word/footnotes.xml'), /Temporary calibration note/u);
-  assert.match(xml('word/footnotes.xml'), new RegExp(retainedText, 'u'));
-  assert.ok(xml('word/endnotes.xml').includes(endText));
+  const { parseOoxmlXml, findOoxmlElements, getOoxmlAttribute } = await installed('document/dist/opc/ooxml/xmlAst.js');
+  const { OOXML_NAMESPACE } = await installed('document/dist/opc/ooxml/namespaces.js');
+  const ns = OOXML_NAMESPACE.wordprocessingml;
+  const nodes = (path, name) => findOoxmlElements(parseOoxmlXml(Buffer.from(parts[path]).toString(), path), ns, name);
+  const idOf = node => getOoxmlAttribute(node, ns, 'id');
+  const referencesOnDisk = nodes('word/document.xml', 'footnoteReference').map(idOf);
+  assert.deepEqual(referencesOnDisk, ['1', '2', '4']);
+  const textOf = note => findOoxmlElements(note, ns, 't')
+    .flatMap(run => run.children.filter(child => child.kind === 'text').map(child => child.value)).join('');
+  const footnotes = nodes('word/footnotes.xml', 'footnote');
+  assert.ok(footnotes.every(note => idOf(note) !== '3' && !textOf(note).includes('Temporary calibration note')));
+  assert.deepEqual(footnotes.filter(note => idOf(note) === '4').map(textOf), [retainedText]);
+  const endnotes = nodes('word/endnotes.xml', 'endnote');
+  assert.deepEqual(endnotes.filter(note => idOf(note) === '1').map(textOf), [endText]);
   await reopenSavedOffice(name, paper);
   await verifyPage();
   await hit('Follow the retained note reference', marker('footnote', '4'));

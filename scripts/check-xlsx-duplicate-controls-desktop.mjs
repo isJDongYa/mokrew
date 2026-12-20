@@ -1,3 +1,4 @@
+import { selectNameBoxRange } from './xlsx-name-box-selection.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -65,11 +66,7 @@ async function exercise({project,tree,activeDocument,host,ui,evaluate,until,open
     if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,tag+'.xlsx'),data);
     report.saved.push({tag,sha256:hash(data)});persist();
   };
-  const choose=async address=>{
-    await pressEnter(name,address);
-    await frames();
-    await until(async()=>await read(name)===address,'selected '+address);
-  };
+  const choose=address=>selectNameBoxRange({pressEnter,evaluate,ui,until},name,address);
   const pick=async(index,screen)=>{
     await tap(tool('重复项'));
     await wait(menu+label(titles[index]));
@@ -143,7 +140,9 @@ async function exercise({project,tree,activeDocument,host,ui,evaluate,until,open
     await choose('B4:B10');await pick(2);await shot('du-count');
     await change('统计和饼图',()=>tap(submit));
     await wait(tab(anchor)+'[aria-selected=true]');
-    assert.ok(await evaluate(ui(cell('A4'))+'.getBoundingClientRect().width>90'));
+    const size=await evaluate('(() => { const cell='+ui(cell('A4'))+';return {width:cell.offsetWidth,overflow:cell.scrollWidth-cell.clientWidth} })()');
+    assert.ok(size.width>90,'report width in worksheet CSS pixels');
+    assert.equal(size.overflow,0,'the complete label fits the visible column');
     for(const [i,site] of ['North Pier','Outer Bay','Tide Beacon'].entries()){
       await gridValue(anchor,'A'+(i+2),site);await gridValue(anchor,'B'+(i+2),i===0?'3':'2');
     }
@@ -151,6 +150,7 @@ async function exercise({project,tree,activeDocument,host,ui,evaluate,until,open
     await wait(canvas);await shot('du-count-chart');
     await save('du-chart',sheets=>{
       assert.equal(sheets[1].name,anchor);assert.equal(sheets[1].cells.length,8);
+      assert.equal(sheets[1].layout.columns.get(1).width,14);
       assert.equal(sheets[0].cells.length,168);
     });
     await undo();await gone(tab(anchor));await gridValue('Review','C5','17.6');

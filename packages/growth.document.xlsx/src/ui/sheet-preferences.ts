@@ -1,8 +1,8 @@
+import type { SheetSelection } from './sheet-workbench.js';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type Page = 'calculation' | 'series' | 'backup';
 type Options = {

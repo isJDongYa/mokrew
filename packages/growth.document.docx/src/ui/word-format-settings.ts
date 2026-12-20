@@ -1,8 +1,10 @@
-import { wordLigatures } from '@mokrew/document/docx/open-type';
+import type { WordWorkbench } from './word-workbench.js';
+import { wordLigatures } from '@mokrew/docx-shared/open-type';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import {attachWordFontFields} from './word-font-fields.js';
-import { type Fields, type Caption, numeric, object, records, stringValue, solidColor } from '@mokrew/workbench/ui/values';
+import { type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { type Field, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
 import { isGenericOfficeFont, officeFontAvailable } from '@mokrew/document/ui/office-typography';
@@ -10,7 +12,6 @@ import { paintWordEmphasis, paintWordRunFonts, wordFontReplacement } from './wor
 import { wordSizeValue } from './word-font-combo.js';
 import { decorateWordRun, quickUnderlines } from './word-run-decoration.js';
 import { lastWordFormat, type wordRunFormatting } from './word-format-controls.js';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
 function fontSamples(selection:ReturnType<typeof wordRunFormatting>, sample:string) {
   const trimmed=sample.trim();
@@ -31,7 +32,7 @@ function fontSamples(selection:ReturnType<typeof wordRunFormatting>, sample:stri
   return samples;
 }
 
-export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wordRunFormatting>, sample:string, word:Fields) {
+export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof wordRunFormatting>, sample:string, word:Fields) {
   const {tools} = view;
   const {format,uniform,canFormat,patch} = selection;
   const currentLigatures=object(format.openType).ligatures;
@@ -390,7 +391,7 @@ function arrangeParagraphSettings(dialog:HTMLDialogElement,tools:OfficeTools) {
   dialog.classList.add('word-paragraph-settings');
 }
 
-export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[],
+export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
   pairedView?:ReturnType<typeof import('./word-paired-view.js').createWordPairedView>) {
   const {tools} = view;
   const title:Caption = ['段落设置','Paragraph settings'];

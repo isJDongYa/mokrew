@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { subtotalFunction, subtotalFunctions } from '../spreadsheet/subtotalFunctions.js';
 import { dataToolContext } from './dataToolsView.js';
 import { assertXlsxPasteValues } from './foreignClipboard.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from '../spreadsheet/cellReference.js';
@@ -16,7 +17,6 @@ const labels = {
   COUNT:['计数值','总计数值','Count Numbers'], STDEV:['标准偏差','总标准偏差','StdDev'],
   STDEVP:['总体标准偏差','总总体标准偏差','StdDevp'], VAR:['方差','总方差','Var'], VARP:['总体方差','总总体方差','Varp'],
 };
-const codes=['','AVERAGE','COUNT','COUNTA','MAX','MIN','PRODUCT','STDEV','STDEVP','SUM','VAR','VARP'];
 const budget=50_000;
 const conflict=()=>new Error('选区有其他分级、汇总或已编辑的汇总行。请先选中完整数据区域，并保留原汇总公式与标签。');
 
@@ -99,7 +99,7 @@ function readRows(source,below) {
       if (record.first && (record.first!==first || record.last!==last)) throw conflict();
       Object.assign(record,{first,last});
     }
-    const names=labels[codes[code]];
+    const names=labels[subtotalFunctions[code-1]?.name];
     if (!names || typeof title!=='string') throw conflict();
     record.grand=record.level===0;
     if(record.grand ? title!==names[1] && title!=='Grand '+names[2] :
@@ -145,8 +145,7 @@ export function planInPlaceSubtotal(ast,query,environment) {
   const remove=query.remove===true;
   const keep=!remove && query.replace===false && summaries.length>0;
   const below=keep||remove ? settings.summaryBelow : query.summaryBelow??settings.summaryBelow;
-  const operation=query.operation??'SUM', code=codes.indexOf(operation);
-  if (code<1) throw Error('Unsupported aggregate function: '+operation);
+  const {name:operation, code}=subtotalFunction(query.operation ?? 'SUM');
   const group=query.groupColumn??1, fields=query.columns??[width];
   const valid=i=>Number.isSafeInteger(i)&&i>=1&&i<=width;
   if(!remove && (!valid(group)||!Array.isArray(fields)||!fields.length||!fields.every(valid)||new Set(fields).size!==fields.length))

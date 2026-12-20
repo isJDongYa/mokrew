@@ -1,5 +1,6 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes } from './word-settings.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';

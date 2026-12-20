@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-49-native-office-math-and-subexpressions.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-office-math');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { compilePptxArchive } = await load('growth.document.pptx/dist/engine/pptxRuntime/compiler/package.js');
@@ -102,7 +102,6 @@ test('PPTX-E129 PPTX-E130 add OMML and edit selected subexpressions through nati
     assert.equal(read(session, addedId, { equation: 0, address: '0.1' }).pptx.node.expected, '9');
     assert.strictEqual(session.ast().source, initial.source);
     assert.strictEqual(slides(session)[1], otherSlide);
-    assert.equal(session.state().legacyFallbackCount,0);
     assert.equal(session.state().canUndo,true);
     assert.deepEqual(readFileSync(path), bytes);
     const compiled = compilePptxArchive(session.ast(), archive);

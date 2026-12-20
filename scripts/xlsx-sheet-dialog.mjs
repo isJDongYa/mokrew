@@ -7,6 +7,18 @@ export function publishedSheetModule(browser, module) {
   return owners[0];
 }
 
+export async function publishedSheetBundle(root, entries) {
+  const { build } = await import('esbuild');
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { browser } = JSON.parse(readFileSync(join(root, 'tree-lock.json'), 'utf8'));
+  const contents = Object.entries(entries).map(([module, symbol]) =>
+    'export { ' + symbol + ' } from ' + JSON.stringify('./' + publishedSheetModule(browser, module)) + ';').join('\n');
+  const bundle = await build({ stdin: { contents, resolveDir: root },
+    globalName: 'sheetControls', format: 'iife', platform: 'browser', bundle: true, write: false });
+  return bundle.outputFiles[0].text;
+}
+
 export async function checkDialogs(module,run){
   const {build}=await import('esbuild');
   const {mkdtempSync,rmSync,readFileSync,writeFileSync}=await import('node:fs');

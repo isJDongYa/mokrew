@@ -1,6 +1,7 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type WordSearchSource = { id?: string; text: string; nodes: HTMLElement[]; editable?: boolean; runs?: { text: string; format: Fields }[] };

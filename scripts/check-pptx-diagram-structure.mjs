@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-diagram-structure');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
 const name = 'pptx-65-smartart-node-placement-and-levels.pptx';
@@ -40,7 +40,6 @@ test('PPTX-E214 inserts beside a selected node and rewrites ordered semantic, re
     assert.strictEqual(session.ast().source,initial.source);
     assert.strictEqual(session.ast().presentation.slides[1],initial.presentation.slides[1]);
     assert.deepEqual(agent(session,1,{limit:1,snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset:1}).nodes.items.map(value=>value.text),['Recheck pressure']);
-    assert.equal(session.state().legacyFallbackCount, 0);
     saved = session.serialize();
   } finally { session.close(); }
 
@@ -77,7 +76,6 @@ test('PPTX-E215 PPTX-E216 promote and demote different hierarchy nodes while ret
     assert.ok(card(current, 'Gauge audit').bounds.y < begin.gauge);
     assert.ok(card(current, 'Gauge log').bounds.y > begin.log);
     assert.equal(current.drawing.length, starting.drawing.length);
-    assert.equal(session.state().legacyFallbackCount, 0);
     saved = session.serialize();
   } finally { session.close(); }
 

@@ -198,6 +198,7 @@ export async function checkXlsxPasteSpecial({activeDocument,call,evaluate,gridVa
   await until(()=>evaluate('!'+ui(formulas)+' && document.activeElement === '+ui(arrow)+' && '+ui(arrow)+'?.getAttribute("aria-expanded") === "false"'),
     'Escape closes the options and restores focus to the arrow');
   await mouseClick(arrow);
+  await wait(formulas,'the paste options reopen after Escape');
   await mouseClick(formulas);
   await until(async()=>(await read()).J7?.formula==='E4+F5','the option writes the translated formula once');
   assert.notEqual((await read()).J7.style?.fontWeight,700,'formulas only leaves the destination unformatted');

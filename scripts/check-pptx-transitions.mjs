@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-47-transition-directions-and-morph.pptx';
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx', name);
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-transitions');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const modulePath = path => pathToFileURL(join(tree, 'node_modules/@mokrew', path));
 const { createPptxDocumentSession } = await import(modulePath('growth.document.pptx/dist/engine/pptxRuntime/session.js'));
 const { readOoxmlArchive, readArchiveText } = await import(modulePath('document/dist/opc/opc/package.js'));
@@ -26,7 +26,6 @@ function open(path = source, bytes = original) {
 }
 
 function save(session, label) {
-  assert.equal(session.state().legacyFallbackCount, 0);
   const result = session.serialize();
   mkdirSync(output, { recursive: true });
   const path = join(output, label + '.pptx');

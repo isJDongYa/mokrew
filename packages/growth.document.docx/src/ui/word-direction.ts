@@ -1,6 +1,7 @@
 import { wordMenuBranch } from './word-native-menu.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings } from './word-settings.js';
 import { paintWordEastAsianLayout, wordVerticalParagraph } from './word/render/word-typography-layout.js';

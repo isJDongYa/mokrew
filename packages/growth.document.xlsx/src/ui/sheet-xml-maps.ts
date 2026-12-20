@@ -1,9 +1,9 @@
+import type { SheetWorkbench } from './sheet-workbench.js';
 import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/growth.web/ui/web';
 
-export function openSheetXmlMaps(view: OfficeView, anchor: HTMLElement): void {
+export function openSheetXmlMaps(view: SheetWorkbench, anchor: HTMLElement): void {
   const local = (caption: Caption) => view.tools.label(caption);
   const title = local(['XML 映射','XML mappings']);
   const dialog = element('dialog','pdf-scan-preview worksheet-xml-maps');

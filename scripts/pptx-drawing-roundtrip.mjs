@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync,readFileSync,writeFileSync } from 'node:fs';
 import { resolve,join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const fixtures=resolve(process.argv[2]??'../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output=resolve(process.argv[3]??'dist/test-results/'+process.argv[1].split('/').at(-1).replace('.mjs',''));
 const {createPptxDocumentSession:open}=await import(pathToFileURL(join(tree,

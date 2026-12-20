@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-native-picture-effects');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const engine = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(engine, 'session.js')));
 const { compilePptxArchive } = await import(pathToFileURL(join(engine, 'compiler/package.js')));
@@ -62,7 +62,6 @@ test('PPTX-E192/E193/E194/E198 share one live picture effect AST and compile onl
     assert.equal(document.undo(), true);
     assert.strictEqual(document.ast(), initial);
     assert.equal(document.redo(), true);
-    assert.equal(document.state().legacyFallbackCount, 0);
     const bytes = document.save();
     assert.deepEqual(compilePptxArchive(document.ast(), before).bytes, bytes);
     const after = readOoxmlArchive(bytes);
@@ -147,7 +146,6 @@ test('PPTX-P176 authored HSL, signed tint and overlay preserve order and native 
     const from = 'Authored color effect witnesses', to = 'Reviewed authored color effect witnesses';
     assert.equal(document.apply({ kind: 'presentation.replaceText', slideId: authored, search: from, replacement: to }).changed, true);
     assert.strictEqual(document.ast().source, original.source);
-    assert.equal(document.state().legacyFallbackCount, 0);
     assert.deepEqual(effects(document), initial);
     const bytes = document.save();
     assert.deepEqual(compilePptxArchive(document.ast(), before).bytes, bytes);

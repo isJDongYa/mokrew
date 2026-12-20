@@ -14,9 +14,11 @@ export function hasDocumentEditor(format: string): boolean {
   return Object.hasOwn(editors, format);
 }
 
-export function canOpenDocument(name: string): boolean {
+export function canOpenDocument(name: string, format?: keyof Interfaces): boolean {
   const dot = name.lastIndexOf('.');
-  return dot >= 0 && extensions.has(name.slice(dot).toLowerCase());
+  if (dot < 0) return false;
+  const extension = name.slice(dot).toLowerCase();
+  return format === undefined ? extensions.has(extension) : hasDocumentEditor(format) && editors[format]!.includes(extension);
 }
 
 export async function loadDocumentClient<F extends keyof Interfaces>(format: F): Promise<Interfaces[F]> {

@@ -1,11 +1,12 @@
+import { installed } from './document-check.mjs';
 import {xlsxFutureFunctionCases} from './xlsx-future-function-cases.mjs';
 import {readFileSync, writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {localFunctions,legacyNames,sha} from './xlsx-regression-contract.mjs';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {xlsxFunctionInventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
-import {parseXlsxFormula,visitXlsxFormula} from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/formula-language.js';
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { xlsxFunctionInventory } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js');
+const { parseXlsxFormula,visitXlsxFormula } = await installed('document/dist/xlsx/formula-language.js');
 const [output,mode='check']=process.argv.slice(2);
 const file=name=>join(output,name);
 const manual={

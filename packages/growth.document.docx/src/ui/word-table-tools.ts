@@ -1,14 +1,15 @@
+import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import { wordTableSubmenu } from './word-table-menu.js';
 import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { changes, flag, openWordSettings, opt } from './word-settings.js';
 import { wordColorPicker, wordShadingColor } from './word-color-picker.js';
 import { tableFormPreview, tableProperties, tableSizeControls } from './word-table-settings.js';
 import { wordTableDirectionOption } from './word-table-appearance.js';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeView, WordSelection } from '@mokrew/document/ui/office-workbench';
 import type { WordTableBorderMode } from './word-table-border-tool.js';
 import { openWordTableBorderPanel, wordTableBorderSplit, type WordTablePen, type WordPreviewTableBorder } from './word-table-border-panel.js';
 
@@ -472,7 +473,7 @@ export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelect
 
 export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readOnly: boolean,
   drawing?: { pen: WordTablePen; mode?: WordTableBorderMode; toggle: (mode: WordTableBorderMode) => void; preview: WordPreviewTableBorder },
-  holdTarget?: () => (() => void) | undefined, word:Fields={}, selectPart?:OfficeView['selectWordTablePart']) {
+  holdTarget?: () => (() => void) | undefined, word:Fields={}, selectPart?:WordWorkbench['selectWordTablePart']) {
   const table = target.table;
   if (!table) return;
   const tableId = table.id;

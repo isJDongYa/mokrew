@@ -1,6 +1,7 @@
-import { object, solidColor, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeField, OfficeTools } from '@mokrew/growth.web/ui/web';
+import type { OfficeField, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { object, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const colorRoles: readonly (readonly [string, Caption])[] = [
   ['dk1',['深色 1','Dark 1']], ['lt1',['浅色 1','Light 1']], ['dk2',['深色 2','Dark 2']], ['lt2',['浅色 2','Light 2']],

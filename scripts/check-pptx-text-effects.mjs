@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-text-effects');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const packages = join(tree, 'node_modules/@mokrew');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(packages,
   'growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
@@ -23,7 +23,6 @@ function mutate(session, number, operation) {
   const slide = session.ast().presentation.slides[number - 1];
   const payload = { slideId: slide.id, shapeId: slide.elements[0].id };
   assert.equal(session.apply({ ...payload, ...operation }).changed, true);
-  assert.equal(session.state().legacyFallbackCount, 0);
 }
 const shadow = { radius: .5, distance: 19, direction: 8, color: '#932F78', opacity: 100 };
 const glow = { radius: 13, color: '#DE7B19', opacity: 95 };

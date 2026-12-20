@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, stringValue } from '@mokrew/workbench/ui/values';
+import { object, stringValue } from '@mokrew/contracts/field-values';
 
 type Fields = Record<string, unknown>;
 const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;

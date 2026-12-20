@@ -269,7 +269,7 @@ def provenance(capture):
     def git(*args):
         return subprocess.check_output(['git',*args],text=True).strip()
     check(not git('status','--porcelain','--untracked-files=normal'),'build requires clean source')
-    base=Path('dist/tree/node_modules/@mokrew')
+    base=Path(os.environ.get('MOKREW_DOCUMENT_TREE', 'dist/tree'))/'node_modules/@mokrew'
     packages=['document','growth.document.xlsx','growth.documents','contracts']
     build={}
     for package in packages:

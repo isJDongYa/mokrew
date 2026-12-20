@@ -1,8 +1,8 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { mountWordPathPoints, type WordPathPoint } from './word-path-points.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { rememberWordShape } from './word-shape-connections.js';

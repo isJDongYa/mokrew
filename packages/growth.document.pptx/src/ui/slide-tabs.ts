@@ -1,5 +1,5 @@
-import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type Stop = { position: number; alignment: string };
 type Tab = { marker: HTMLSpanElement; following: Text[] };

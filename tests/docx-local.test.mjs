@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strToU8, unzipSync, zipSync, strFromU8 } from 'fflate';
-import { createDocxDocumentSession as open } from '../packages/growth.document.docx/dist/engine/docxRuntime/session.js';
-import { latexFromUnicode, unicodeFromLatex } from '../packages/document/dist/docx/equation-latex.js';
-import { wordTableFormula, wordTableFormulaDetails } from '../packages/document/dist/docx/table-formula.js';
+import { installed } from '../scripts/document-check.mjs';
+
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
+const { latexFromUnicode, unicodeFromLatex } = await installed('growth.document.docx/dist/ui/equation-latex.js');
+const { wordTableFormula, wordTableFormulaDetails } = await installed('docx-shared/dist/table-formula.js');
 
 test('LaTeX input preserves supported equation structures and rejects unbalanced expressions',()=>{
   for (const eq of ['a/b','x^2','√(x)','s+(x+y)/2','(a+b)/(c-d)']) assert.equal(unicodeFromLatex(latexFromUnicode(eq)),eq);
@@ -33,7 +35,6 @@ test('DOCX directional formulas use native table cells and bounded numeric forma
   rows[1].cells[0].colSpan=2;
   assert.equal(evaluate('=SUM(ABOVE)'),undefined);
 });
-
 
 test('DOCX keeps the explicit body level outside navigation, including after undo and reopen',()=>{
   const session=open('outline.docx',documentBytes());
@@ -478,7 +479,6 @@ test('DOCX clears character shading independently of the run border and highligh
   assert.equal(runs[0].border,undefined);
   assert.equal(runs[2].highlightName,undefined);
 });
-
 
 test('DOCX field sort uses all three keys without moving a header or reversing equal records',()=>{
   const values=['Key|Count|Date','乙|10|2024-05-02','甲|3|2026-01-02','乙|10|2024-03-01','乙|10|2024-03-01','乙|3|2024-03-01'];

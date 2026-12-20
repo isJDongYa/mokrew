@@ -1,4 +1,4 @@
-import { object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { wordRunFormatting, type WordFormatRange } from './word-format-controls.js';
 
 export type WordFormatSample = { format: Fields; paragraph?: Fields };

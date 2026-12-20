@@ -1,6 +1,7 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { wordMenuBranch } from './word-native-menu.js';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
-import { numeric, object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import { cm, pts, changes, flag, openWordSettings, opt, unit, wordCentimeters, wordLauncher, type Field, type Values } from './word-settings.js';
 
 // Centimeters, short edge first. The menu and page setup dialog use the same
@@ -20,7 +21,7 @@ const sides = [
 ] as const;
 const title:Caption = ['页面设置','Page setup'];
 
-export function wordPageControls(view:OfficeView, sections:Fields[], id:string, layout:Fields,
+export function wordPageControls(view:WordWorkbench, sections:Fields[], id:string, layout:Fields,
   enabled:boolean, selection:boolean, sectionBreak:Fields|undefined, context:{flags:Fields;oddEven:boolean;index:number;length:number;fontSize:number;
     selected?:{from:number;to:number;start:number;end:number;blocks:Fields[]}}) {
   const {tools} = view;

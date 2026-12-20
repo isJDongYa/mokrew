@@ -1,10 +1,12 @@
+import { downloadFile } from '@mokrew/workbench/ui/download';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:AbortSignal,
-  download:(blob:Blob,filename:string)=>void,render:(slide:Fields,container:HTMLElement,signal:AbortSignal)=>Promise<void>) {
+  render:(slide:Fields,container:HTMLElement,signal:AbortSignal)=>Promise<void>) {
   if(lifetime.aborted) return;
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const title=local('PDF 转 PowerPoint','PDF to PowerPoint');
@@ -25,7 +27,7 @@ export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:Abort
   const next=button(local('下一张幻灯片','Next slide'),()=>void show(current+1),'chevron-right');
   const save=button(local('下载 PPTX','Download PPTX'),()=>app.act(async()=>{
     const blob=await app.resourceBlob(stringValue(result.resource));
-    if(preview.open && !lifetime.aborted) download(blob,stringValue(result.filename));
+    if(preview.open && !lifetime.aborted) downloadFile(blob,stringValue(result.filename));
   }),'download');
   save.append(element('span','',local('下载 PPTX','Download PPTX')));
   let current=0, request=0;
@@ -106,4 +108,5 @@ export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:Abort
   document.body.append(preview);
   preview.showModal();
   void show(0);
+  return preview;
 }

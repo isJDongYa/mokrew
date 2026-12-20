@@ -1,6 +1,6 @@
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import { stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type {RangePicker} from './sheet-page-setup.js';
 import {defaultFields,fieldTitle,lookupTables,planEntry,type LookupTable,type Mode,type Pair} from './sheet-lookup-plan.js';

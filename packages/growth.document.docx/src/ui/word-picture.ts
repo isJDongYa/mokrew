@@ -1,12 +1,12 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js';
 import { rasterizeWordSvg } from './word-vector-icon.js';
 import { paintPictureStyle,pictureStyleTool } from './word-picture-style.js';
 import { cm, wordCentimeters } from './word-settings.js';
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
 const pictureTypes = ['png', 'jpeg', 'jpg', 'gif'];
 const pictureAndVectorTypes=[...pictureTypes,'svg'];
@@ -27,7 +27,7 @@ export type WordPictureCropActions = {
   cancel: () => void;
 };
 
-export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target: Fields, contentControl = false,
+export function chooseWordPicture(view: WordWorkbench, anchor: HTMLElement, target: Fields, contentControl = false,
   place?:(command:Fields)=>void): void {
   const caption = contentControl ? ['图片内容控件', 'Picture content control'] as const : ['插入图片', 'Insert picture'] as const;
   const prepare=async (file:FileData)=>{
@@ -52,7 +52,7 @@ export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target:
   });
 }
 
-async function pictureFile(view:OfficeView,file:FileData) {
+async function pictureFile(view:WordWorkbench,file:FileData) {
   if (/\.svg$/iu.test(file.name)) {
     const {pngBase64,width,height}=await rasterizeWordSvg(view,file.base64);
     return {width,height,media:{fileName:file.name,svgBase64:file.base64,mimeType:'image/png',base64:pngBase64}};
@@ -63,12 +63,12 @@ async function pictureFile(view:OfficeView,file:FileData) {
   return {width:sample.naturalWidth,height:sample.naturalHeight,media:{fileName:file.name,mimeType:file.mime,base64:file.base64}};
 }
 
-export function replaceWordPicture(view: OfficeView, anchor: HTMLElement, drawingId: string) {
+export function replaceWordPicture(view: WordWorkbench, anchor: HTMLElement, drawingId: string) {
   view.file(['替换图片', 'Replace picture'], anchor, pictureAndVectorTypes, async file =>
     view.tools.dispatch({kind:'word.replaceImage',drawingId,...(await pictureFile(view,file)).media}));
 }
 
-export function wordPictureTurns(view: OfficeView, picture: Fields) {
+export function wordPictureTurns(view: WordWorkbench, picture: Fields) {
   const command=(angle:number)=>({kind:'word.setImageProperties',drawingId:picture.drawingId,
     rotation:(numeric(picture.rotation)+angle+360)%360});
   return [view.tools.item(['向左旋转 90°','Rotate left 90°'],command(-90),'rotate-ccw'),
@@ -77,7 +77,7 @@ export function wordPictureTurns(view: OfficeView, picture: Fields) {
     view.tools.item(['垂直翻转','Flip vertically'],{kind:'word.setImageProperties',drawingId:picture.drawingId,flipV:!picture.flipV},'flip-vertical')];
 }
 
-export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: boolean, peers: readonly string[] = [],
+export function wordPictureRibbon(view: WordWorkbench, picture: Fields, readOnly: boolean, peers: readonly string[] = [],
   cropActions?: WordPictureCropActions): OfficeTab {
   const tools = view.tools;
   const drawingId = stringValue(picture.drawingId);
@@ -266,7 +266,7 @@ function tightPictureOutline(image:HTMLImageElement|undefined|null,picture:Field
   return points;
 }
 
-export function wordPictureWrapActions(view: OfficeView, picture: Fields, radio: boolean) {
+export function wordPictureWrapActions(view: WordWorkbench, picture: Fields, radio: boolean) {
   const tools = view.tools;
   const anchor = object(picture.anchor);
   const authored=picture.savedWrapOutline===true || Array.isArray(object(anchor.polygon).points);

@@ -1,5 +1,5 @@
 // @ts-nocheck
-import {assertGridBranchEdit,synchronizeGridBranches} from '../ast/worksheetBranches.js';
+import { assertGridBranchEdit } from '../ast/worksheetBranches.js';
 import { hasXlsxSheetSpans } from '../spreadsheet/formulaReferences.js';
 import { promotePagePart } from './promotePages.js';
 import { readXlsxXmlPart } from '../parser/xmlPart.js';
@@ -26,7 +26,7 @@ import { retainXlsxFilterVisibility } from '../ast/worksheetFilters.js';
 import { xlsxArchiveView } from '../opc/archiveView.js';
 import { planWorkbookParts } from './partPlan.js';
 import { diffXlsxPartState, snapshotXlsxPartState, xlsxPartDrafts } from '../opc/partTrees.js';
-import { bindXlsxDomainEdits } from '../opc/workbookPartEdits.js';
+import { bindXlsxDomainEdits, synchronizeGridBranches } from '../opc/workbookPartEdits.js';
 import { refreshPythonBindings } from '../spreadsheet/pythonBindings.js';
 import { bindXlsxSourceChanges } from '../parser/workbook.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
@@ -220,7 +220,6 @@ function sourceCellTargets(ast, input) {
 }
 
 function applyOne(working, input, { filePath, options, calculateFeed, allocateObjectIdentity }) {
-  assertXlsxOwnership(working.ast,input);
   if (input.kind==='sheet.setRange' && input.queryRefresh!==undefined)input=projectQueryRefresh(working.ast,input);
   if (input.kind==='sheet.setRange' && input.delimitedTarget!==undefined) {
     checkDelimitedTarget(delimitedTarget(working.ast,{sheetId:input.sheet,startCell:input.startCell,
@@ -376,8 +375,7 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
 }
 
 export function applyXlsxTransaction(initial, command, { filePath, options, validationGeneration, calculateFeed, allocateObjectIdentity, collectValidation, replaying, planValidation }) {
-  checkXlsxProtocol(command);
-  if (command.kind === 'document.batch') assertXlsxOwnership(initial.ast,command);
+  if (command.kind === 'document.batch') checkXlsxProtocol(command);
   const mergeReview = [];
   // A late observation can be rebased through one semantic operation without
   // re-running volatile formulas or changing the reviewed candidate.
@@ -451,7 +449,11 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     let recalculateAll = false;
     try {
       options.signal?.throwIfAborted();
-      checkXlsxProtocol(nested,command.commandVersion);
+      // Authorize before inspecting the working AST. Keep field diagnostics in
+      // this step's error boundary for both single edits and batch members.
+      if (options.authorize && !options.authorize(nested.kind)) throw Object.assign(new Error('XLSX action is not authorized'),{code:'XLSX_FORBIDDEN'});
+      checkXlsxProtocol(nested);
+      assertXlsxOwnership(working.ast,nested);
       // Bind only to a sheet added earlier in this same transaction.
       // The workbook allocates sheet IDs while it applies the preceding commands.
       if(((nested.kind==='sheet.createPivotTable' && (nested.querySource||nested.sourceTableId)) || nested.kind==='sheet.createPivotChart')
@@ -468,7 +470,6 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
         throw Object.assign(new Error('此工作簿已定稿。请先在审阅页选择“仍然编辑”。'),{code:'XLSX_FINAL'});
       const readPolicy=commandReadPolicy(nested.kind);
 
-      if (options.authorize && !options.authorize(nested.kind)) throw Object.assign(new Error('XLSX action is not authorized'),{code:'XLSX_FORBIDDEN'});
       if (nested.preconditions || readPolicy!=='replace') {
         flushCalculations(true);
         precedingReferences = 0;
@@ -502,7 +503,6 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
         commands.splice(commandIndex+1,0,clear);
       }
       if (nested.kind==='sheet.categorizedSubtotal' && nested.inPlace===true) {
-        assertXlsxOwnership(working.ast,nested);
         const plan=planInPlaceSubtotal(working.ast,nested,options.formulaEnvironment);
         if (plan.commands.length+commands.length-1>1_000) throw RangeError('分类汇总操作过多，请缩小选区。');
         commands.splice(commandIndex,1,...plan.commands);

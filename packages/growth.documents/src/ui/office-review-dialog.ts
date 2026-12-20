@@ -1,6 +1,7 @@
 import type { CompatibilityReport, DocumentTarget } from '@mokrew/contracts/document-engine';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { type Fields } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 

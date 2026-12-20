@@ -1,8 +1,9 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { attachmentThumbnail } from '@mokrew/document/ui/office-attachment-thumbnail';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const fallbackFormats = ['png', 'jpg', 'jpeg', 'gif'];
 const inserted: Caption = ['插入附件', 'Insert attachment'];
@@ -27,7 +28,7 @@ export function renderWordEmbeddedObject(object: Fields, image: (resource: strin
   return surface;
 }
 
-export function wordEmbeddedObjectTools(view: OfficeView, word: Fields, afterParagraphId: string | undefined,
+export function wordEmbeddedObjectTools(view: WordWorkbench, word: Fields, afterParagraphId: string | undefined,
   editable: boolean, inTable: boolean): HTMLButtonElement[] {
   const { tools } = view;
   const add = tools.action(inserted, 'paperclip', anchor => view.file(inserted, anchor, [], async data => {

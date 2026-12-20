@@ -1,6 +1,6 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { pictureScope, type LocatedPicture } from './pptx-picture-scope.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 

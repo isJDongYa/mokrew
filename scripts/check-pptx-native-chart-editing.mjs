@@ -26,11 +26,10 @@ const batch = (...commands) => ({ kind: 'document.batch', commands });
 
 function stage(name, command, select = ast => ast.chartDataEdits.at(-1)) {
   const { ast, entries } = parsePptxDocument(source(name));
-  const state = { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 };
+  const state = { ast, sourceEntries: entries, revision: 0 };
   const result = applyPptxTransaction(state, command);
   assert.strictEqual(result.sourceEntries, state.sourceEntries);
   assert.strictEqual(result.ast.source, ast.source);
-  assert.equal(result.legacyFallbackCount, 0);
   return select(result.ast);
 }
 

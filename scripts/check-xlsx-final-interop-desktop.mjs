@@ -1,3 +1,4 @@
+import { checkVisibleSelection } from './check-xlsx-name-box-desktop.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ const grid = '.worksheet-grid:not([hidden])';
 const formula = '.worksheet-formula:not([hidden])';
 const nameBox = formula + ' > input:first-child';
 const expression = formula + ' > .worksheet-formula-input';
-const modal = '.form-popover';
+const modal = 'dialog.sheet-page-setup[open]';
 const printControls = '.worksheet-print-controls:not([hidden])';
 const pageInput = printControls + ' input[type="number"]';
 const toolbar = '.document-ribbon:not([hidden])';
@@ -33,7 +34,7 @@ const wholeFormula = "SUM('Q2 data'!$B:$B)";
 const workbookSheet = (book, name) => book.ast().workbook.sheets.find(sheet => sheet.name === name).id;
 
 export async function checkXlsxFinalInterop({ openOffice, reopenSavedOffice, saveDocument, activeDocument, evaluate, until, shot,
-  hit, resize, toggleMax, project, savedChecklistSamples, host, pressEnter, valueOf, ui, gridValue, tree, waitForForm, mouseClick, passed }) {
+  hit, resize, toggleMax, project, savedChecklistSamples, host, pressEnter, valueOf, ui, gridValue, tree, mouseClick, passed }) {
   const { createXlsxDocumentSession } = await import(pathToFileURL(join(tree,
     'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
   const wait = (selector, message) => until(() => evaluate('Boolean(' + ui(selector) + ')'), message);
@@ -118,11 +119,12 @@ export async function checkXlsxFinalInterop({ openOffice, reopenSavedOffice, sav
     await edit();
     await selectSheet('Load Map');
     await hit('show Home commands', enabledTab('开始'));
-    await select('H12:I13', 'I13');
-    await chooseMenu('合并单元格', '其他单元格为空时合并');
+    await select('H12:I13', 'H12');
+    await checkVisibleSelection({evaluate,ui,until},'H12',['H12','I12','H13','I13']);
+    await chooseMenu('合并选项', '合并单元格');
     await wait(cell('H12') + '[rowspan="2"][colspan="2"]', 'H12:I13 is rendered as one merged cell');
     await shot('xlsx-124-axis-interop-merged');
-    await hit('unmerge the selected cells', button(toolbar, '取消合并') + ':not(:disabled)');
+    await chooseMenu('合并选项', '取消合并');
     await wait(cell('I13'), 'the merged region splits into individual cells again');
     await select('A4');
     await changeAxis('插入行', 'B5');
@@ -136,11 +138,13 @@ export async function checkXlsxFinalInterop({ openOffice, reopenSavedOffice, sav
     await reopenSavedOffice(axis, grid);
     await verifyAxisFormulas();
     const nativeAxis = read(axis);
-    const checks = nativeAxis.readWorkbookView({ view: 'grid', sheet: workbookSheet(nativeAxis, 'Checks'),
-      rowStart: 2, rowCount: 6, columnStart: 2, columnCount: 1 });
-    assert.deepEqual(checks.rows.flatMap(row => row.cells.map(item => [item.ref, item.formula, item.value])), axisFormulas);
-    assert.equal(nativeAxis.ast().worksheets.get(workbookSheet(nativeAxis, 'Load Map')).mergedRanges
-      .some(item => item.reference === 'H12:I13'), false);
+    try {
+      const checks = nativeAxis.readWorkbookView({ view: 'grid', sheet: workbookSheet(nativeAxis, 'Checks'),
+        rowStart: 2, rowCount: 6, columnStart: 2, columnCount: 1 });
+      assert.deepEqual(checks.rows.flatMap(row => row.cells.map(item => [item.ref, item.formula, item.value])), axisFormulas);
+      assert.equal(nativeAxis.ast().worksheets.get(workbookSheet(nativeAxis, 'Load Map')).mergedRanges
+        .some(item => item.reference === 'H12:I13'), false);
+    } finally { nativeAxis.close() }
     archive(axis, 'xlsx-124-axis-formulas-desktop.xlsx');
     await shot('xlsx-124-axis-formulas-reopened');
     console.log('Mokrew desktop source for XLSX-V024 verified: merge and split, native row and column changes, six saved formula references');
@@ -153,15 +157,16 @@ export async function checkXlsxFinalInterop({ openOffice, reopenSavedOffice, sav
     const updatedTitle = "'Dispatch register'!$1:$2";
     assert.equal((await workbench()).sheets[0].printTitles, originalTitle);
     await edit();
-    await hit('show Page Layout commands', enabledTab('页面布局'));
-    await hit('configure the workbook print titles', button(toolbar, '重复打印标题') + ':not(:disabled)');
-    const rowRange = modal + ' input[aria-label="行范围"]';
+    await hit('show Page Layout commands', toolbar + ' [data-office-tab=layout]');
+    await hit('configure the workbook print titles', button(toolbar, '打印标题') + ':not(:disabled)');
+    const rowRange = modal + ' input[aria-label="顶端标题行"]';
     await wait(rowRange, 'the print-title editor is mounted');
     assert.equal(await evaluate(ui(rowRange) + '.value'), '$1:$1');
     const prior = (await status()).revision;
     await valueOf(rowRange, '$1:$2');
-    await evaluate(ui(modal + ' form') + '.requestSubmit()');
-    await waitForForm();
+    await evaluate(ui(rowRange) + '.dispatchEvent(new Event("input",{bubbles:true}))');
+    await hit('save both title rows', button(modal, '确定'));
+    await until(() => evaluate('!' + ui(modal)), 'the page setup dialog closes');
     await until(async () => (await status()).revision > prior && (await workbench()).sheets[0].printTitles === updatedTitle,
       'rows 1 and 2 are now the native print title');
     await saveDocument();
@@ -170,24 +175,26 @@ export async function checkXlsxFinalInterop({ openOffice, reopenSavedOffice, sav
     await hit('open the saved worksheet print view', button('.worksheet-grid-controls:not([hidden])', '打印预览'));
     await hit('use the single-page print view', button(printControls, '单页查看'));
     const reopenedPrint = read(printing);
-    const sheetId = workbookSheet(reopenedPrint, 'Dispatch register');
-    for (let page = 1; page <= 6; page++) {
-      const model = reopenedPrint.readWorkbookView({ view: 'print', sheet: sheetId, page });
-      assert.equal(model.count, 6);
-      assert.deepEqual(model.rows.slice(0, 2).map(row => row.index), [1, 2]);
-      await valueOf(pageInput, String(page));
-      const paper = '.worksheet-print:not([hidden]) .sheet-paper[data-document-page="' + page + '"] .sheet-paper-grid tbody';
-      await until(() => evaluate(`Boolean(${ui(paper)}) && ${ui(pageInput)}?.value === ${JSON.stringify(String(page))}`),
-        'the reopened print view paints page ' + page);
-      assert.equal(await evaluate(ui(pageInput) + '.max'), '6');
-      const titles = await evaluate(`[...${ui(paper)}.rows].slice(0, 2).map(row => [...row.querySelectorAll('td[title]')]
-        .map(cell => [Number(cell.title.match(/\\d+$/u)?.[0]), cell.textContent.trim()]))`);
-      for (let row = 0; row < 2; row++) {
-        assert.ok(titles[row].length && titles[row].every(([index]) => index === row + 1), JSON.stringify(titles));
-        assert.ok(titles[row].some(([, text]) => text), JSON.stringify(titles));
+    try {
+      const sheetId = workbookSheet(reopenedPrint, 'Dispatch register');
+      for (let page = 1; page <= 6; page++) {
+        const model = reopenedPrint.readWorkbookView({ view: 'print', sheet: sheetId, page });
+        assert.equal(model.count, 6);
+        assert.deepEqual(model.rows.slice(0, 2).map(row => row.index), [1, 2]);
+        await valueOf(pageInput, String(page));
+        const paper = '.worksheet-print:not([hidden]) .sheet-paper[data-document-page="' + page + '"] .sheet-paper-grid tbody';
+        await until(() => evaluate(`Boolean(${ui(paper)}) && ${ui(pageInput)}?.value === ${JSON.stringify(String(page))}`),
+          'the reopened print view paints page ' + page);
+        assert.equal(await evaluate(ui(pageInput) + '.max'), '6');
+        const titles = await evaluate(`[...${ui(paper)}.rows].slice(0, 2).map(row => [...row.querySelectorAll('td[title]')]
+          .map(cell => [Number(cell.title.match(/\\d+$/u)?.[0]), cell.textContent.trim()]))`);
+        for (let row = 0; row < 2; row++) {
+          assert.ok(titles[row].length && titles[row].every(([index]) => index === row + 1), JSON.stringify(titles));
+          assert.ok(titles[row].some(([, text]) => text), JSON.stringify(titles));
+        }
+        await shot('xlsx-126-reopened-print-page-' + page);
       }
-      await shot('xlsx-126-reopened-print-page-' + page);
-    }
+    } finally { reopenedPrint.close() }
     archive(printing, 'xlsx-126-print-title-desktop.xlsx');
     console.log('Mokrew desktop source for XLSX-V028 verified: print-title rows 1 and 2 survive and are displayed on six saved pages');
     await closeDock();
@@ -219,14 +226,16 @@ export async function checkXlsxFinalInterop({ openOffice, reopenSavedOffice, sav
     await gridValue('Q2 data', 'B70000', '23');
     await shot('xlsx-10-whole-column-reopened-source');
     const nativeWhole = read(wholeColumn);
-    const nativeSource = nativeWhole.readWorkbookView({ view: 'grid', sheet: workbookSheet(nativeWhole, 'Q2 data'),
-      rowStart: 70000, rowCount: 1, columnStart: 2, columnCount: 1 });
-    assert.equal(nativeSource.rows[0].cells[0].ref, 'B70000');
-    assert.equal(nativeSource.rows[0].cells[0].rawValue, '23');
-    const nativeFormula = nativeWhole.readWorkbookView({ view: 'grid', sheet: workbookSheet(nativeWhole, 'Reference audit'),
-      rowStart: 5, rowCount: 1, columnStart: 2, columnCount: 1 }).rows[0].cells[0];
-    assert.equal(nativeFormula.formula, wholeFormula);
-    assert.equal(nativeFormula.value, '43');
+    try {
+      const nativeSource = nativeWhole.readWorkbookView({ view: 'grid', sheet: workbookSheet(nativeWhole, 'Q2 data'),
+        rowStart: 70000, rowCount: 1, columnStart: 2, columnCount: 1 });
+      assert.equal(nativeSource.rows[0].cells[0].ref, 'B70000');
+      assert.equal(nativeSource.rows[0].cells[0].rawValue, '23');
+      const nativeFormula = nativeWhole.readWorkbookView({ view: 'grid', sheet: workbookSheet(nativeWhole, 'Reference audit'),
+        rowStart: 5, rowCount: 1, columnStart: 2, columnCount: 1 }).rows[0].cells[0];
+      assert.equal(nativeFormula.formula, wholeFormula);
+      assert.equal(nativeFormula.value, '43');
+    } finally { nativeWhole.close() }
     archive(wholeColumn, 'xlsx-10-whole-column-expanded-reopened.xlsx');
     passed('XLSX-V018');
   }

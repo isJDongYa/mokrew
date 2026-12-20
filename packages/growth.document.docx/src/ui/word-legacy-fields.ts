@@ -1,6 +1,7 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 
 const kinds: Record<string, Caption> = {
   text: ['文本', 'Text'],

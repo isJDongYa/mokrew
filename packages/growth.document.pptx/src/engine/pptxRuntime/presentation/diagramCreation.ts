@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { isPptxDiagramComposite, pptxDiagramComposite } from '@mokrew/document/drawing/pptx-diagram-layouts';
+import { isPptxDiagramComposite, pptxDiagramComposite } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-vml-group-clip');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const packages = join(tree, 'node_modules/@mokrew');
 const load = path => import(pathToFileURL(join(packages, path)).href);
 const runtime = 'growth.document.pptx/dist/engine/pptxRuntime/';
@@ -47,7 +47,6 @@ test('PPTX-P139 preserves explicit Transitional VML group clips and regular Draw
     const title = page.elements.find(shape => shape.id === '2');
     assert.equal(session.apply({ kind: 'presentation.setShapeText', slideId: page.id, shapeId: title.id,
       paragraphs: [{ runs: [{ text: 'Verified legacy group clip', fontSize: 34, color: '#15364E' }] }] }).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     saved = session.serialize();
   } finally { session.close(); }
   const before = unzipSync(original), after = unzipSync(saved);

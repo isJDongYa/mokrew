@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -6,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync,zipSync } from 'fflate';
-import { createXlsxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import { Documents } from '../dist/tree/node_modules/@mokrew/growth.documents/dist/documents.js';
-import { Store, atomicWrite, atomicWriteNew } from '../dist/tree/node_modules/@mokrew/storage/dist/index.js';
-import { create } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/format.js';
+const { createXlsxDocumentSession } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { Documents } = await installed('growth.documents/dist/documents.js');
+const { Store, atomicWrite, atomicWriteNew } = await installed('storage/dist/index.js');
+const { create } = await installed('growth.document.xlsx/dist/format.js');
 
 const samples=join(resolve(process.argv[2] ?? '../../test_echo_code/test1'),'__echoink_document_fixtures__','xlsx');
 const second='workbook:sheet:2';

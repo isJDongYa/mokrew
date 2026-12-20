@@ -1,9 +1,10 @@
-import { pptxEffectPresets,pptxNumericLabel,pptxNumberEffect } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxEffectPresets,pptxNumericLabel,pptxNumberEffect } from '@mokrew/pptx-shared/pptx-timeline';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { effectCaption, recentAnimationKeys, rememberAnimation } from './slide-animation-pane.js';
 import { motionPresetPath,motionPresets,type MotionSample } from './slide-motion-presets.js';
 import type { MotionDrawing } from './slide-motion-path.js';
-import { records, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { records, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 function thumbnail(motion:MotionSample) {

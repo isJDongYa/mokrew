@@ -1,3 +1,4 @@
+import { packageFile } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync } from 'node:fs';
@@ -5,7 +6,7 @@ import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 export const wordAnnexFArtFixtures = ['docx-99-strict-annex-f-art-borders.docx', 'docx-99-transitional-annex-f-art-borders.docx'];
-const artPath = 'dist/tree/node_modules/@mokrew/growth.document.docx/assets/ooxml-art-borders/OfficeOpenXML-WordprocessingMLArtBorders.zip';
+const artPath = packageFile('growth.document.docx/assets/ooxml-art-borders/OfficeOpenXML-WordprocessingMLArtBorders.zip');
 const positions = ['bottom', 'bottomLeft', 'bottomRight', 'left', 'right', 'top', 'topLeft', 'topRight'];
 const named = [['apples','apples'], ['palmsColor','palmsColo'], ['waveline','waveLine']];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');

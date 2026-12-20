@@ -29,7 +29,6 @@ test('PPTX native workbench text and picture transactions retain shape identity,
     assert.equal(contents.count, 1);
     const pasted = opened.apply({ kind: 'presentation.pasteShapes', slideId: secondSlide.id, sameDocument: true, dataBase64: contents.dataBase64 });
     assert.equal(pasted.changed, true);
-    assert.equal(opened.state().legacyFallbackCount, 0);
     const elements = opened.ast().presentation.slides[1].elements;
     const generated = elements.find(item => !secondSlide.elements.some(old => old.id === item.id));
     assert.equal(generated.type, 'image');

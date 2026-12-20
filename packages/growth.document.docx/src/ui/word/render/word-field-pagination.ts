@@ -1,8 +1,6 @@
-import { wordPageFieldText, wordRunningHeading, wordPageAt, type WordPageFragment } from '@mokrew/document/docx/pagination';
+import { wordPageFieldText, wordRunningHeading, wordPageAt, type WordPageFragment } from '@mokrew/docx-shared/pagination';
 import { wordFragmentStart, wordFragmentEnd } from './word-paragraph-flow.js';
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-
-export { wordPageFieldText } from '@mokrew/document/docx/pagination';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 function pageSections(pages: readonly HTMLElement[], sections: readonly Fields[]) {
   const counts = new Map<string, number>();

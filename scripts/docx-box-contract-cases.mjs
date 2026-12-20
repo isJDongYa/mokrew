@@ -1,6 +1,7 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
-import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 
 export const boxText='Alpha\nBravo\nGamma';
 export const margins={left:15,right:6,top:5,bottom:3};

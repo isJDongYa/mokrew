@@ -1,8 +1,10 @@
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { navigationItem } from '@mokrew/document/ui/office-workbench';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';

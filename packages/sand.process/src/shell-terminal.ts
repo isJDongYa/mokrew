@@ -34,12 +34,12 @@ export async function openShellTerminal(launch: ShellLaunch, kind: ShellKind, cw
   // Bash 3.2. An empty submission can instead replace the last human entry.
   const trigger = shell === 'bash' || shell === 'sh' ? ' \r' : '\r';
   const ready = 'command printf "%s%s\\a" ' + shQuote(marker + 'cwd;') + ' "$PWD"';
-  const prompt = (remember: string) =>
+  const prompt = (remember: string, announce = ready) =>
     '__mokrew_ready() {\n'
     + '  if ' + pending + '; then\n'
     + '    ' + remember + '\n'
     + '    ' + launchRunner + '\n'
-    + '  fi\n  ' + ready + '\n}\n';
+    + '  fi\n  ' + announce + '\n}\n';
   // Newer Bash appends history -s instead of replacing the blank trigger.
   // Ignore that exact blank without dropping the user's commands with leading spaces.
   const bashHook = 'if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then HISTIGNORE=" ${HISTIGNORE:+:}${HISTIGNORE-}"; fi\n'
@@ -79,7 +79,16 @@ export async function openShellTerminal(launch: ShellLaunch, kind: ShellKind, cw
       Object.assign(env, { ZDOTDIR: directory });
       writeFileSync(join(directory, '.zshenv'), sourceIfPresent(join(dot, '.zshenv')) + 'ZDOTDIR=' + shQuote(directory) + '\n');
       writeFileSync(join(directory, '.zshrc'), 'ZDOTDIR=' + shQuote(dot) + '\n' + sourceIfPresent(join(dot, '.zshrc'))
-        + 'autoload -Uz add-zsh-hook\n' + prompt('builtin print -rs -- "$(< ' + shQuote(history) + ')"')
+        // precmd runs before prompt expansion and before ZLE takes the tty
+        // out of canonical mode. A control key sent then can be eaten by the
+        // line discipline. Only signal once for the primary editable line.
+        + 'autoload -Uz add-zsh-hook add-zle-hook-widget\n'
+        + '__mokrew_line_init() {\n'
+        + '  if [[ $CONTEXT == start && -n ${__mokrew_prompt_pending-} ]]; then\n'
+        + '    unset __mokrew_prompt_pending\n    ' + ready + '\n  fi\n}\n'
+        + 'if add-zle-hook-widget line-init __mokrew_line_init; then __mokrew_zle=1; fi\n'
+        + prompt('builtin print -rs -- "$(< ' + shQuote(history) + ')"',
+          'if [[ -o zle && -n ${__mokrew_zle-} ]]; then __mokrew_prompt_pending=1; else ' + ready + '; fi')
         + 'add-zsh-hook precmd __mokrew_ready\n');
       args = ['-i'];
     } else if (shell === 'bash') {

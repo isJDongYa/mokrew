@@ -1,5 +1,5 @@
 import { docxStage } from '../diagnostics.js';
-import { serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { decodeOoxmlXmlSource, encodeOoxmlXmlSource, ooxmlXmlEncoding, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { docxXmlPartLocations, docxXmlPartSource, originalDocxXmlPartBytes, type DocxXmlPart } from '../ast/xmlPart.js';
 
 export function docxXmlPartBytes(part: DocxXmlPart) {
@@ -46,9 +46,11 @@ function sameTag(a:XmlNode,b:XmlNode) {
 function serializeChanges(part:DocxXmlPart,source:DocxXmlPart) {
   const original=originalDocxXmlPartBytes(source),locations=docxXmlPartLocations(source);
   const before:XmlNode=source.tree,after:XmlNode=part.tree;
-  if (!original || !locations || original[0]===0 || original[1]===0 || original[0]===0xff || original[0]===0xfe ||
-      (before.declaration?.encoding && !/^utf-?8$/iu.test(before.declaration.encoding)) ||
-      JSON.stringify(before.declaration)!==JSON.stringify(after.declaration))return;
+  if (!original || !locations || JSON.stringify(before.declaration)!==JSON.stringify(after.declaration))return;
+  const encoding = ooxmlXmlEncoding(original);
+  const declared = before.declaration?.encoding?.toLowerCase().replace(/^utf-?/, 'utf-');
+  if (declared && declared !== encoding.charset &&
+      !(declared === 'utf-16' && encoding.bom && encoding.charset !== 'utf-8')) return;
   const changes:{start:number;end:number;node:XmlNode}[]=[];
   const visit=(a:XmlNode,b:XmlNode):boolean=>{
     if(a===b)return true;
@@ -63,9 +65,8 @@ function serializeChanges(part:DocxXmlPart,source:DocxXmlPart) {
   };
   if (!visit(before,after))return;
   if (!changes.length)return Buffer.from(original);
-  const bom=original[0]===0xef&&original[1]===0xbb&&original[2]===0xbf;
-  const text=new TextDecoder('utf-8',{fatal:true}).decode(original);
-  const chunks:string[]=bom?['\ufeff']:[];
+  const text=decodeOoxmlXmlSource(original);
+  const chunks:string[]=[];
   let cursor=0;
   for(const {start,end,node} of changes) {
     if(start<cursor || end<=start || text[start]!=='<' || text[end-1]!=='>')return;
@@ -74,5 +75,5 @@ function serializeChanges(part:DocxXmlPart,source:DocxXmlPart) {
     cursor=end;
   }
   chunks.push(text.slice(cursor));
-  return Buffer.from(chunks.join(''),'utf8');
+  return encodeOoxmlXmlSource(chunks.join(''),encoding);
 }

@@ -1,5 +1,5 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { type Fields, records, stringValue, numeric } from '@mokrew/workbench/ui/values';
+import { type Fields, records, stringValue, numeric } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordStyleControls, type WordStyleSource } from './word-style-controls.js';
 import { wordStyleShortcuts } from './word-paragraph-layout.js';

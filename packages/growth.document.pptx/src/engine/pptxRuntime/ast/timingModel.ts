@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { pptxEffectById,pptxNumberProperty } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxEffectById,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
 import { effectivePptxTimingValue } from './timingDefaults.js';
 import { isDeepStrictEqual } from 'node:util';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';

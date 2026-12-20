@@ -8,6 +8,7 @@
   },
   "mokrew": { "browserDirectory": "dist/ui" },
   "exports": {
+    "./ui/download": { "types": "./src/ui/download.ts", "default": "./dist/ui/download.js" },
     "./ui/document-modules": { "types": "./src/ui/document-modules.ts", "default": "./dist/ui/document-modules.js" },
     "./ui/panel-tools": { "types": "./src/ui/panel-tools.ts", "default": "./dist/ui/panel-tools.js" },
     "./ui/path-picker": { "types": "./src/ui/path-picker.ts", "default": "./dist/ui/path-picker.js" },

@@ -1,12 +1,13 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { element, button } from '@mokrew/workbench/ui/elements';
 import { renderWordChart } from './word-chart.js';
 import { renderWordInk } from '@mokrew/document/ui/word-ink';
 import { wordShapeOutline } from './word-shape-geometry.js';
 import { renderWordPicture } from './word-picture.js';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields, Caption } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
 const percentage = (ratio: number) => (ratio * 100) + '%';
 type Rect = { x: number; y: number; width: number; height: number };
@@ -198,7 +199,7 @@ export function bindDiagramNodes(frame: HTMLElement, drawing: Fields, selected: 
   });
 }
 
-export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: boolean): OfficeTab {
+export function wordDiagramRibbon(view: WordWorkbench, drawing: Fields, readOnly: boolean): OfficeTab {
   const tools = view.tools;
   const diagram = object(drawing.diagram);
   const drawingId = stringValue(drawing.drawingId);
@@ -255,7 +256,7 @@ function editableEntries(drawing:Fields):DiagramEntry[]{
   return result;
 }
 
-export function wordDiagramEditor(view:OfficeView,layout:DiagramLayout,afterParagraphId:string,disabled:boolean,drawing?:Fields){
+export function wordDiagramEditor(view:WordWorkbench,layout:DiagramLayout,afterParagraphId:string,disabled:boolean,drawing?:Fields){
   const {tools}=view;
   const name=diagramLabels[layout];
   const L=(zh:string,en:string)=>tools.label([zh,en]);

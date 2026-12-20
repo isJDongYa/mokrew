@@ -1,7 +1,8 @@
-import { object, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { WordWorkbench } from './word-workbench.js';
+import { object, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordFloatingOffset, wordFloatingPlacement } from './word/render/word-floating-layout.js';
 
@@ -353,7 +354,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
         ? {kind:'word.ungroupShapes',drawingId:ids[0]} : undefined };
   }
 
-  function ribbon(view: OfficeView): OfficeTab | undefined {
+  function ribbon(view: WordWorkbench): OfficeTab | undefined {
     const active = [...selected].filter(node => root.contains(node));
     if (!active.length || active.length===1 && active[0]?.hasAttribute('data-word-picture')) return;
     const ids = active.map(node=>stringValue(node.dataset.wordGroupMember));
@@ -401,7 +402,15 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
         tools.command(['向左旋转 90°','Rotate left 90°'],'rotate-ccw',turn(-90)))), contextual:true };
   }
 
-  return { clear, ribbon, homeArrangement, choose, chooseChild, childIds:()=>[...children].map(n=>n.dataset.wordGroupChild!), boxActive, cancelBox, toggleBox(mode:'objects'|'cells') {
+  function focusSelection(): void {
+    const target = [...selected].reverse().find(node => root.contains(node));
+    if (!target) return;
+    if (selected.size > 1) root.focus({ preventScroll: true });
+    else target.focus({ preventScroll: true });
+    showOutline();
+  }
+
+  return { clear, ribbon, homeArrangement, choose, chooseChild, focusSelection, showOutline, childIds:()=>[...children].map(n=>n.dataset.wordGroupChild!), boxActive, cancelBox, toggleBox(mode:'objects'|'cells') {
     if (!editable()) return;
     const cancel=root.dataset.wordObjectBox===mode;
     cancelBox();

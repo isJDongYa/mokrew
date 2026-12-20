@@ -1,3 +1,105 @@
+.word-properties-grip.pdf-navigation-grip:not([hidden]) { display: block; margin-inline-start: -2px; margin-inline-end: -3px }
+.pdf-scan-preview.pdf-embedded-font { inline-size: min(480px, 92vw); }
+.pdf-scan-preview.pdf-text-block-layout { inline-size: min(640px, 94vw); }
+@media print {
+  .pdf-document .pdf-redaction-mark[data-reading], .pdf-pending-redactions { display: none }
+}
+.pdf-review-reply.pdf-scan-preview { inline-size: min(420px, 92vw) }
+.pdf-signatures-dialog { inline-size: min(590px, 94vw) }
+.pdf-signatures-body { display: grid; gap: 12px; padding: 12px; overflow: auto }
+.pdf-signatures-body > p, .pdf-signature-entry :is(h3, p, dl) { margin: 0 }
+.pdf-signing-timestamp > summary, .pdf-signing-enrollment > summary { cursor: pointer }
+.pdf-signing-timestamp .field { margin-block: 6px }
+.pdf-signing-enrollment p { overflow-wrap: anywhere }
+.pdf-signing-policy { display: grid; gap: 6px; min-inline-size: 0; margin: 0; padding: 6px 10px 9px;
+  border: 1px solid var(--line); border-radius: 6px }
+.pdf-signing-policy[hidden] { display: none }
+.pdf-signing-policy :is(p, code) { overflow-wrap: anywhere }
+.pdf-signing-policy-confirmation { display: flex; align-items: center; gap: 6px; margin-block-start: 2px }
+.pdf-signing-policy-confirmation input { margin: 0 }
+.pdf-pptx-conversion-paper > .slide-surface { inline-size: 100%; margin: 0; pointer-events: none }
+:root {
+  --pdf-page-surface: #fff;
+  --pdf-crop-scrim: rgb(16 12 9 / .48);
+  --pdf-find-fill: rgb(181 132 38 / .21);
+  --pdf-find-active-stroke: #855a15;
+  --pdf-page-edge: #8a8278;
+  --pdf-text-boundary: #756d65;
+  --pdf-hover-stroke: #315f87;
+  --pdf-active-stroke: #84461c;
+  --pdf-handle-fill: #f3a43b;
+  --pdf-form-stroke: #246649;
+  --pdf-form-fill: rgb(36 102 73 / .12);
+  --pdf-link-stroke: #375690;
+  --pdf-draw-preview-stroke: #205d8d;
+  --pdf-annotation-stroke: #72476f;
+  --pdf-ocr-stroke: #296476;
+  --pdf-redaction-stroke: #922f38;
+  --pdf-redaction-fill: rgb(146 47 56 / .17);
+  --pdf-contrast-halo: #f6eee2;
+  --pdf-select-fill: rgb(44 100 151 / .24);
+  --pdf-inactive-fill: rgb(101 93 83 / .16);
+  --pdf-guide-stroke: #88641f;
+  --pdf-measure-stroke: #3b6250;
+  --pdf-diff-added-stroke: #24664e;
+  --pdf-diff-removed-stroke: #9b3d4c;
+  --pdf-error-stroke: #9c352b;
+}
+:root[data-theme="light"] {
+  --pdf-crop-scrim: rgb(26 35 45 / .37);
+  --pdf-find-fill: rgb(166 114 27 / .18);
+  --pdf-find-active-stroke: #794911;
+  --pdf-page-edge: #6d7784;
+  --pdf-text-boundary: #646d7a;
+  --pdf-hover-stroke: #295982;
+  --pdf-active-stroke: #924711;
+  --pdf-handle-fill: #f1b370;
+  --pdf-form-stroke: #285f46;
+  --pdf-form-fill: rgb(40 95 70 / .10);
+  --pdf-link-stroke: #304e80;
+  --pdf-draw-preview-stroke: #275588;
+  --pdf-annotation-stroke: #673f68;
+  --pdf-ocr-stroke: #24566e;
+  --pdf-redaction-stroke: #8d2835;
+  --pdf-redaction-fill: rgb(141 40 53 / .15);
+  --pdf-contrast-halo: #fff9f0;
+  --pdf-select-fill: rgb(37 94 151 / .20);
+  --pdf-inactive-fill: rgb(84 95 109 / .14);
+  --pdf-guide-stroke: #875614;
+  --pdf-measure-stroke: #355741;
+  --pdf-diff-added-stroke: #225b45;
+  --pdf-diff-removed-stroke: #873040;
+  --pdf-error-stroke: #a62d26;
+}
+@media (forced-colors: active) {
+  .pdf-document, .pdf-reading-selection-tools {
+    --pdf-active-stroke: Highlight;
+    --pdf-form-stroke: Highlight;
+    --pdf-inactive-stroke: CanvasText;
+    --pdf-draw-preview-stroke: Highlight;
+  }
+  .pdf-document .pdf-page-widget:focus-within, .pdf-document .pdf-selected-annotation { outline: 2px solid Highlight }
+  .pdf-reading-selection-tools { border: 1px solid CanvasText }
+  .pdf-document .pdf-inline-selection { fill: Highlight; opacity: .55 }
+  .pdf-document :is(canvas.pdf-page,.pdf-inline-page-preview) { forced-color-adjust: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pdf-document :is(.pdf-page-widget,.pdf-object-selection,.pdf-selected-annotation,.pdf-inline-text), .pdf-reading-selection-tools {
+    transition: none; animation: none;
+  }
+}
+@container (max-width: 540px) {
+  .pdf-context:not([hidden]) { gap: 3px; padding-inline: 4px }
+  .pdf-context .pdf-context-common { gap: 1px }
+  .pdf-context .pdf-context-details { flex-basis: 0 }
+  .pdf-context .pdf-context-finish > button { padding-inline: 4px }
+}
+@container (max-width: 660px) {
+  .pdf-results:not([hidden]) { position: absolute; z-index: 5; inset: 0 0 0 auto; inline-size: min(230px, 75%); box-shadow: var(--popup-shadow) }
+}
+@container (max-width: 725px) { .pdf-status-zoom-slider {display:none} }
+@container (max-width: 725px) { .pdf-zoom-step { display: none } }
+
 .pdf-print-preview .office-print-sheets { align-items: safe center }
 .pdf-print-preview .pdf-print-surface { flex: none; box-shadow: 0 1px 5px #0003 }
 .pdf-print-range { inline-size: 110px }

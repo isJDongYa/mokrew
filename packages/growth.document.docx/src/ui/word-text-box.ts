@@ -1,13 +1,13 @@
+import type { WordWorkbench } from './word-workbench.js';
 import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordSplitButton } from './word-split-button.js';
 import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { renderWordArt, wordInsertArtTool, wordArtRibbon } from '@mokrew/document/ui/word-art';
 export { wordInsertArtTool };
 
@@ -234,7 +234,7 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   return frame;
 }
 
-export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterParagraphId: string, place?: (vertical?:boolean) => void, vertical=false) {
+export function wordInsertTextBox(view: WordWorkbench, disabled: boolean, afterParagraphId: string, place?: (vertical?:boolean) => void, vertical=false) {
   const tools = view.tools;
   const caption = vertical ? ['竖排文本框','Vertical text box'] as const : ['插入文本框','Insert text box'] as const;
   if (place) {
@@ -263,7 +263,7 @@ export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterPara
     width: Number(values.width), height: Number(values.height), ...(afterParagraphId ? { afterParagraphId } : {}) }));
 }
 
-export function wordTextBoxRibbon(view: OfficeView, drawing: Fields, candidates: Fields[], readOnly: boolean): OfficeTab {
+export function wordTextBoxRibbon(view: WordWorkbench, drawing: Fields, candidates: Fields[], readOnly: boolean): OfficeTab {
   if (object(drawing.box).wordArtPreset) return wordArtRibbon(view, drawing, readOnly);
   const tools = view.tools;
   const drawingId = stringValue(drawing.drawingId);

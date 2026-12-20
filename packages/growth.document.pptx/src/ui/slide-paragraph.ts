@@ -1,4 +1,4 @@
-import { object as obj, records as list, numeric as number, stringValue as text, solidColor as color, type Fields } from '@mokrew/workbench/ui/values';
+import { object as obj, records as list, numeric as number, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { paintSlideTypeface, type SlideTypography } from './slide-typography.js';
 import { paintSlideText } from './slide-text-paint.js';
 import { paintSlideTextEffects } from './slide-text-effects.js';
@@ -32,6 +32,19 @@ export function applySlideParagraphStyle(line: HTMLElement, paragraph: Fields, p
   const after = obj(paragraph.spaceAfter);
   if (before.kind === 'points') line.style.marginBlockStart = pointSize(number(before.value));
   if (after.kind === 'points') line.style.marginBlockEnd = pointSize(number(after.value));
+}
+
+// A CSS line also contains an invisible run in the paragraph font. With
+// fixed leading, different ascent metrics on that run can add extra height
+// to every line and shift the anchor of the whole text body.
+export function matchFixedLineFont(line: HTMLElement, paragraph: Fields): void {
+  if (obj(paragraph.lineSpacing).kind !== 'points') return;
+  const family = (line.firstElementChild as HTMLElement | null)?.style.fontFamily;
+  if (!family) return;
+  for (const child of line.children) {
+    if (!(child instanceof HTMLElement) || child.style.fontFamily !== family || child.hasAttribute('data-slide-font-missing')) return;
+  }
+  line.style.fontFamily = family;
 }
 
 export function applySlideRunStyle(segment: HTMLElement, run: Fields, defaults: Fields, pointSize: (value: number) => string,

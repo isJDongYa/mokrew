@@ -109,7 +109,6 @@ async function checkWorkbook(context, filename, sheets) {
   // The checklist's native tests independently compare these cases with the standard's
   // expected results. This check also ties each rendered row to its typed, freshly parsed cache.
   reference.apply({ kind: 'workbook.recalculate' });
-  assert.equal(reference.state().legacyFallbackCount, 0);
   const expected = initial.map(({ name, sheetId, column, cases }) => {
     const first = cases[0].row;
     const rendered = reference.readWorkbookView({

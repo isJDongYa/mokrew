@@ -1,6 +1,8 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { staticPdfPresentationImage } from './pdf-alternate-presentation.js';
 
@@ -485,7 +487,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
     void readMedia(stringValue(resourceId),controller.signal).then(assetBytes => {
       controller.signal.throwIfAborted();
       if (assetBytes.mime !== mime) throw new Error('The PDF media type changed.');
-      const bytes = Uint8Array.from(atob(assetBytes.base64), char => char.charCodeAt(0));
+      const bytes = decodeBase64(assetBytes.base64);
       mediaUrl = URL.createObjectURL(new Blob([bytes], {type:mime}));
       media.src = mediaUrl;
       const surface=mediaSurface(object(asset.presentation),asset,slot);

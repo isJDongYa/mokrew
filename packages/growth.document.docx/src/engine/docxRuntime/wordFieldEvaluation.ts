@@ -1,9 +1,10 @@
 import { wordSymbolField } from './wordIntrinsicFields.js';
 import { metadataFields, namedProperties } from './wordPropertyFields.js';
-import { wordStatistics } from '@mokrew/document/docx/word-statistics';
-import { wordPageAt, pageNumberText, wordFootnoteCounter, type WordPageMap } from '@mokrew/document/docx/pagination';
-import { referenceNumber } from '@mokrew/document/docx/reference-number';
-import { evaluateWordFormula, wordNumberPicture, wordResultSwitch } from '@mokrew/document/docx/table-formula';
+import { wordStatistics } from '@mokrew/docx-shared/word-statistics';
+import { pageNumberText, wordFootnoteCounter } from '@mokrew/docx-shared/note-numbering';
+import { wordPageAt, type WordPageMap } from '@mokrew/docx-shared/pagination';
+import { referenceNumber } from '@mokrew/docx-shared/reference-number';
+import { evaluateWordFormula, wordNumberPicture, wordResultSwitch } from '@mokrew/docx-shared/table-formula';
 import { readWordInteractiveField } from './wordInteractiveFields.js';
 import { createWordMailMergeCursor, wordMergeOpcodes, wordMergeSwitches, type WordMergeRequest } from './wordMailMergeRules.js';
 import type { WordMailMergeSource } from './wordMailMergeSource.js';

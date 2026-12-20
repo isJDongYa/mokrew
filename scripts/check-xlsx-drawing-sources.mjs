@@ -34,8 +34,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   assert.equal(info(source,'Chart records').drawings[0].chart.title,'Regional release figures');
   source.apply({kind:'sheet.setTypedCell',sheetId:info(source,'Chart records').id,cell:'A2',
     content:{kind:'inlineString',value:{kind:'plain',text:updatedChartTitle}}});
-  assert.equal(source.state().nativeAst,true);
-  assert.equal(source.state().legacyFallbackCount,0);
   const saved = source.save();
   verifyDrawingSourceArchive(original,saved);
   const reopened = open(path,saved);

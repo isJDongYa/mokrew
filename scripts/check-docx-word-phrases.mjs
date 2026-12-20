@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 // Compare joined text to the configured dictionaries, then check formatting
 // and range endpoints through both running document interfaces.
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import {test} from 'node:test';
 import {Converter,Locale} from 'opencc-js';
 import {strToU8,strFromU8,unzipSync,zipSync} from 'fflate';
 import {select,setup} from './docx-session-command.mjs';
-import {wordPhraseConverter} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/editor/native/wordPhrases.js';
+const { wordPhraseConverter } = await installed('growth.document.docx/dist/engine/docxRuntime/editor/native/wordPhrases.js');
 
 for(const [from,to] of [['cn','twp'],['twp','cn']]){
   test('term boundary and scalar parity '+from+' to '+to,()=>{

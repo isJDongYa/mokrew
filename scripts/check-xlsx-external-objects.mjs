@@ -1,8 +1,9 @@
+import { installed } from './document-check.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 const [library,out,mode='check']=process.argv.slice(2);
 const name='xlsx-91-drawing-sources.xlsx';
 const path=join(out,'External-对象往返.xlsx'),base=join(out,'Mokrew-对象输入.xlsx');

@@ -1,4 +1,4 @@
-import { pictureLayout, pictureStitchPlan } from '@mokrew/document/drawing/pptx-picture-effects';
+import { pictureLayout, pictureStitchPlan } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import type { Image } from '@napi-rs/canvas';
 import {

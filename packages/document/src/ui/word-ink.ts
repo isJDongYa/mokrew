@@ -1,6 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const svg = 'http://www.w3.org/2000/svg';
 const lengths: Record<string, number> = { pt:1, mm:72/25.4, cm:72/2.54, in:72, px:0.75 };

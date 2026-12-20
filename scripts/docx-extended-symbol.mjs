@@ -1,7 +1,8 @@
+import { installed } from './document-check.mjs';
 import {unzipSync,strFromU8,strToU8,zipSync} from 'fflate';
 import assert from 'node:assert/strict';
-import {processMarkupCompatibility} from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/mce.js';
-import {OOXML_NAMESPACE as ns,SUPPORTED_DOCX_NAMESPACES,parseOoxmlXml} from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/index.js';
+const { processMarkupCompatibility } = await installed('document/dist/opc/ooxml/mce.js');
+const { OOXML_NAMESPACE: ns,SUPPORTED_DOCX_NAMESPACES,parseOoxmlXml } = await installed('document/dist/opc/ooxml/index.js');
 export const name='docx-04-multilingual-formatting.docx',main='word/document.xml';
 export const source='word:para:21AD0011',destination='word:para:21AD0012';
 export const font='Apple Color Emoji',glyph='🌊',replacement='🌎';

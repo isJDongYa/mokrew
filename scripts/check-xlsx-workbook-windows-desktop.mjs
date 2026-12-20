@@ -47,12 +47,8 @@ async function connectChild({debugHttp,call,until}){
   return {call:invoke,evaluate,close:()=>socket.close()};
 }
 
-export async function checkWorkbookWindows(context){
-  const {openOffice,activeDocument,host,ui,until,project,savedChecklistSamples,saveDocument,passed}=context;
-  const path=join(project,file),before=sha(readFileSync(path));
-  const list=()=>context.evaluate('window.mokrew.sheetWindow("list")');
-  const trace={file,before,steps:[]};
-  function driver({call,evaluate}){
+function windowDriver({ui,until}){
+  return function driver({call,evaluate}){
     const wait=s=>until(()=>evaluate('!!'+ui(s)),'rendered '+s);
     const visible=s=>evaluate('Boolean('+ui(s)+'?.getClientRects().length && !'+ui(s)+'.closest("[inert]"))');
     const frames=()=>evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
@@ -105,7 +101,15 @@ export async function checkWorkbookWindows(context){
     };
     const move=async(x,y)=>{await evaluate(ui(scroll)+'.scrollBy('+x+','+y+')');await frames()};
     return {wait,visible,frames,tap,showWindowGroup,invoke,select,enter,value,status,check,shot,move,evaluate,call};
-  }
+  };
+}
+
+export async function checkWorkbookWindows(context){
+  const {openOffice,activeDocument,host,until,project,savedChecklistSamples,saveDocument,passed}=context;
+  const path=join(project,file),before=sha(readFileSync(path));
+  const list=()=>context.evaluate('window.mokrew.sheetWindow("list")');
+  const trace={file,before,steps:[]};
+  const driver=windowDriver(context);
   const first=driver(context);
   let second,child;
   const status=async()=>{
@@ -290,4 +294,57 @@ export async function checkWorkbookWindows(context){
     }
     throw error;
   }finally{child?.close()}
+}
+
+export const windowIdentityFixtures=['xlsm','xltx','xltm'].map(kind=>'xlsx-36-survey-register.'+kind);
+
+export async function checkWindowIdentities(context) {
+  const {call,host,activeDocument,until,openOffice,toggleMax,project,savedChecklistSamples}=context;
+  const driver=windowDriver(context),first=driver(context);
+  await call('Emulation.clearDeviceMetricsOverride');
+  const list=page=>page.evaluate('window.mokrew.sheetWindow("list")');
+  const result=[];
+  for(const name of windowIdentityFixtures){
+    const path=join(project,name),before=sha(readFileSync(path)),kind=name.split('.').pop();
+    await openOffice(name,grid);
+    if(!await first.visible(names))await first.tap('.document-mode[aria-label="编辑"]');
+    const id=await activeDocument();
+    const status=()=>host.runtime.dispatch('document.status',{id});
+    const original=await status();
+    const {content}=await host.runtime.dispatch('document.preview',{id,view:'workbook-package'});
+    assert.equal(content.identity,kind);
+    await first.check({title:name+' — Mokrew',documentId:id});
+    const [primary]=await list(first);
+    assert.ok(primary.current&&primary.ready&&primary.windowGroup);
+    for(const request of [['invalid'],['bind',{type:'document',resource:id,name:'foreign.docx'}]]){
+      const message=await first.evaluate('window.mokrew.sheetWindow(...'+JSON.stringify(request)+').then(()=>null,e=>e.message)');
+      assert.match(message,/工作簿/u);
+    }
+    assert.equal((await list(first))[0].title,name);
+    await first.tap(view);
+    await first.invoke('新建窗口');
+    const child=await connectChild(context);
+    try{
+      const second=driver(child);
+      await second.wait(grid);
+      await first.check({title:name+':1 — Mokrew',documentId:id});
+      await second.check({title:name+':2 — Mokrew',documentId:id});
+      const frames=await list(second);
+      assert.equal(frames.length,2);
+      assert.ok(frames.every(f=>f.ready));
+      assert.equal(frames.find(f=>f.current).windowGroup,primary.windowGroup);
+      await first.shot(kind+'-first');
+      await second.shot(kind+'-second');
+      await second.evaluate('window.close()');
+      await until(async()=>(await list(first)).length===1,'closed '+kind+' view');
+      await first.check({title:name+' — Mokrew',documentId:id});
+      const current=await status();
+      for(const key of ['revision','dirty','cursor','version'])assert.equal(current[key],original[key]);
+      assert.equal(sha(readFileSync(path)),before);
+      result.push({name,before,id,kind,frames,revision:current.revision,dirty:current.dirty});
+      if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'window-identities.json'),JSON.stringify(result,null,2)+'\n');
+    }finally{child.close()}
+    await toggleMax(false);
+  }
+  console.log('Verified native workbook windows',result.map(x=>x.kind).join(' '));
 }

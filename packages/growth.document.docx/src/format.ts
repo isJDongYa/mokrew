@@ -1,4 +1,4 @@
-import { docxLayoutTarget, docxLayoutProfiles } from '@mokrew/document/docx/reflow';
+import { docxLayoutTarget, docxLayoutProfiles } from '@mokrew/docx-shared/reflow';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
 import type { WordConformance, WordConversion, WordSourceAttributes } from '@mokrew/contracts/word-conformance';

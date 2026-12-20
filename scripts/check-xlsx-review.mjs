@@ -31,7 +31,7 @@ async function verify() {
   const fixedTime = '2026-12-02T12:15:00.000Z';
   const author = { displayName: 'Local Reviewer', userId: 'local.reviewer', providerId: 'None' };
   const command = (kind, fields) => ({ kind, sheetId: inventory, ...fields });
-  const add = (cell, text, parentId) => command('sheet.addThreadedComment', { cell, text, parentId, author, createdAt: fixedTime });
+  const add = (cell, text, parentId) => command('sheet.addThreadedComment', { cell, text, ...(parentId === undefined ? {} : {parentId}), author, createdAt: fixedTime });
   const status = done => command('sheet.setThreadedCommentDone', { commentId: root, done });
   const setNote = (cell, text) => command('sheet.setComment', { cell, author: 'Mira Lee', text: { kind: 'plain', text } });
   assert.throws(() => source.apply(add('B4', 'Cannot replace original note')), /legacy note/u);
@@ -51,7 +51,6 @@ async function verify() {
   assert.equal(conversation(source).done, false);
   assert.equal(source.redo(), true);
   assert.equal(conversation(source).done, true);
-  assert.equal(source.state().legacyFallbackCount, 0);
   const outputBytes = source.save();
   const reopened = open(path, outputBytes);
   const after = worksheet(reopened);

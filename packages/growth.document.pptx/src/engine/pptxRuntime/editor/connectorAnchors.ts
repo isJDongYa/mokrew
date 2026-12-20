@@ -1,4 +1,4 @@
-import { fitDrawingLine } from '@mokrew/document/drawing/drawing-line';
+import { fitDrawingLine } from '@mokrew/pptx-shared/drawing-line';
 import type { PptxPresentationSnapshot } from '../ast/model.js';
 import {
   childDrawingFrame, convertDrawingPoint, isInDrawingGroup, pageFrame, pointInParent,

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { unzipSync } from 'fflate';
 
 const root = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-table-style-presence');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(runtime, 'session.js')));
 const { readPptxAgentView } = await import(pathToFileURL(join(runtime, 'ast/agentView.js')));
@@ -72,7 +72,6 @@ for (const [variant, defaultId] of [['colored', coloredStyle], ['empty', emptySt
           shapeId:table.id, cellId:table.rows[0].cells[0].id, paragraphs:[{ runs:[{ text:'Verified table ' + (index + 1) }] }] });
         assert.ok(edit.changed);
       }
-      assert.equal(session.state().legacyFallbackCount, 0);
       assert.equal(session.ast().sourceEntries, ast.sourceEntries);
       assert.deepEqual(readFileSync(fixture), bytes);
       const after = session.serialize();
@@ -97,7 +96,7 @@ for (const [variant, defaultId] of [['colored', coloredStyle], ['empty', emptySt
         writeFileSync(join(output, `pptx-87-${variant}-default-native-reopened.pptx`), after);
         writeFileSync(join(output, `pptx-87-${variant}-default-native.json`), JSON.stringify({
           changes, nodes, sourceSchemaParts:initial.checkedParts, reopenedSchemaParts:saved.checkedParts,
-          invalidParts:saved.invalidParts, defaultId, unavailableStyle, legacyFallbackCount:session.state().legacyFallbackCount,
+          invalidParts:saved.invalidParts, defaultId, unavailableStyle,
         }, null, 2) + '\n');
       } finally { reopened.close() }
     } finally { session.close() }

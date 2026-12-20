@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-ast-transactions');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)).href);
 const engine = 'growth.document.pptx/dist/engine/pptxRuntime/';
 const { createPptxDocumentSession } = await load(engine + 'session.js');
@@ -59,7 +59,6 @@ test('PPTX-E501 PPTX-E502 PPTX-E504 PPTX-E505 PPTX-E506 PPTX-E507 PPTX-E512 PPTX
     const edited = doc.ast();
     assert.equal(result.revision, initialState.revision + 1);
     assert.equal(doc.state().revision, result.revision);
-    assert.equal(doc.state().legacyFallbackCount, 0);
     assert.ok(result.structuralChanges.some(change => change.nodeId === connector.meta.nodeId && change.property === 'connections'));
     assert.ok(result.structuralChanges.some(change => change.nodeId === connector.meta.nodeId && change.property === 'transform'));
     assert.ok(result.structuralChanges.some(change => change.nodeId === target.meta.nodeId && change.property === 'name'));
@@ -175,7 +174,6 @@ for (const [fixture, capability, kind] of [
       assert.notStrictEqual(edited, initial);
       assert.equal(receipt.changed, true);
       assert.ok(receipt.structuralChanges.some(change => change.nodeId === selected.meta.nodeId && change.property === 'effects'));
-      assert.equal(doc.state().legacyFallbackCount, 0);
       assert.equal(doc.apply(command).changed, false);
       assert.equal(doc.state().revision, receipt.revision);
       assert.deepEqual(readFileSync(path), original);

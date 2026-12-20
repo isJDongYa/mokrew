@@ -1,6 +1,6 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel, type Fields } from '@mokrew/workbench/ui/values';
-import { decodePictureData } from '@mokrew/workbench/ui/picture';
+import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
+import { type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Plan = { before: number; after: number; state: 'already'|'unreachable'|'unchanged'|'ready'; skipped: number;
@@ -134,7 +134,7 @@ export function openPresentationCompression(app: Workbench, scope: { id: string;
         {...scope,view:'presentation-compression',...plan,output},signal);
       if (!dialog.open || signal.aborted) return;
       if (output==='apply') await apply!(content.commands,document.revision);
-      else download(new Blob([decodePictureData(content.base64)],{
+      else download(new Blob([decodeBase64(content.base64)],{
         type:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       }),content.name);
       dialog.close();

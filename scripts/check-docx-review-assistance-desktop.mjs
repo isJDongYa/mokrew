@@ -72,9 +72,9 @@ export async function checkDocxReviewAssistance(context) {
   async function inspect(surface) {
     await idle();
     const hits = await evaluate(`[...document.querySelectorAll(
-      '.word-review-assistance, [data-office-command-id="Proofread and translate"], [data-office-pinned="review / Proofread and translate"], ' +
+      '.office-review-assistance, [data-office-command-id="Proofread and translate"], [data-office-pinned="review / Proofread and translate"], ' +
       '.document-ribbon button, .menu [role^="menuitem"], .office-command-result, .document-pane button, .office-group-popup button'
-    )].filter(node=>node.matches('.word-review-assistance, [data-office-command-id="Proofread and translate"], [data-office-pinned="review / Proofread and translate"]')
+    )].filter(node=>node.matches('.office-review-assistance, [data-office-command-id="Proofread and translate"], [data-office-pinned="review / Proofread and translate"]')
       || /翻译|请求建议|插为修订|AI\\s*校对|Proofread and translate|Request suggestions/i.test(node.getAttribute('aria-label')||node.textContent))
       .map(node=>node.getAttribute('aria-label')||node.className)`);
     assert.deepEqual(hits, [], surface);

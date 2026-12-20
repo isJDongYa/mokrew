@@ -1,3 +1,4 @@
+import { selectNameBoxRange } from './xlsx-name-box-selection.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import { copyFileSync,mkdirSync,readFileSync } from 'node:fs';
@@ -136,7 +137,9 @@ export async function checkXlsxProtection(context) {
       // The first tab cannot move further left even after unprotecting.
       assert.equal(await evaluate(ui(action(label))+'.disabled'),locked || label==='向左移动工作表',label);
     }
-    assert.equal(await evaluate('Boolean('+ui(action('工作簿结构受保护'))+')'),locked);
+    const caption=await evaluate('(() => { const label='+ui(action('新建工作表'))+
+      '.closest("[role=menu]").querySelector(".menu-label");return label?.getClientRects().length ? label.textContent : null })()');
+    assert.equal(caption,locked?'工作簿结构受保护':null);
     await capturePopup(locked?'xlsx-visual-082-structure-protection-tab-menu':'xlsx-53-structure-unlocked');
     await pressKey('Escape',27);
   };
@@ -163,8 +166,7 @@ export async function checkXlsxProtection(context) {
   await isReadOnly(false);
   await pressEnter(formula,'17');
   await gridValue('Intake Ledger','D9','115');
-  await pressEnter(sheetAddress,'B7:C7');
-  await until(()=>evaluate(ui(sheetAddress)+'?.value === "B7:C7"'),'source contains two native numeric cells');
+  await selectNameBoxRange({pressEnter,evaluate,ui,until},sheetAddress,'B7:C7');
   await mouseClick(button('复制选区'));
   await until(()=>evaluate('Boolean('+ui('.worksheet-copy-outline')+')'),'the protected sheet can copy its selected cells');
   await locate('B5');

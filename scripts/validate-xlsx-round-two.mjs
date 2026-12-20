@@ -1,3 +1,6 @@
+import {checkEntries,checkOutputs} from './xlsx-differential.mjs';
+import corpus from './xlsx-corpus.json' with {type:'json'};
+import { installed } from './document-check.mjs';
 // Second-round verifier. Validate measured results before deriving the
 // coverage index. Never regenerate an expected workbook or review here.
 import {createHash} from 'node:crypto';
@@ -7,8 +10,8 @@ import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {checkMatrix,checkTrace,legacyNames,localFunctions,modes,sha} from './xlsx-regression-contract.mjs';
 import {negativeControls} from './xlsx-interop-gate.mjs';
-import {xlsxCommands} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js';
-import {xlsxFunctionInventory as inventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
+const { xlsxCommands } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js');
+const { xlsxFunctionInventory: inventory } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js');
 
 // Validate declarations independently of the evidence directory. A source
 // trace for the transaction envelope is not a second edit implementation.
@@ -21,9 +24,8 @@ function readSourceContract(){
     assert.ok(kind&&fields.length===6&&fields.every(field=>field.trim()),'Incomplete source contract '+kind);
     assert.ok(!contract.has(kind),'Duplicate source contract '+kind);
     for(const replay of fields[5].split(',')){
-      const file=replay==='checklists.log'?'check-document-checklists.mjs':
-        replay.endsWith('.log')?'check-xlsx-'+replay.slice(0,-4)+'.mjs':replay;
-      assert.match(file,/^check-(?:document-checklists|xlsx-[a-z-]+)\.mjs$/u,kind);
+      const file=replay.endsWith('.log') ? corpus[replay.slice(0,-4)]?.script.slice('scripts/'.length) : replay;
+      assert.match(file,/^(?:check-(?:document-checklists|xlsx-[a-z-]+)|xlsx-checks\/[a-z-]+)\.mjs$/u,kind);
       assert.ok(existsSync(new URL(file,import.meta.url)),'Unknown source replay '+kind+' '+file);
     }
     contract.set(kind,fields);
@@ -82,13 +84,14 @@ for(const [area,count] of [['回归',87],['轨迹',87],['入口',44],['编译',3
   assert.equal(new Set(runs.map(r=>r[0])).size,runs.length,area+' duplicate script');
   assert.equal(new Set(runs.map(r=>r[1])).size,runs.length,area+' duplicate log');
   for(const [cmd,log,status,passed,,digest] of runs){
-    assert.match(cmd,/^scripts\/check-(?:document-checklists|xlsx-[a-z-]+)\.mjs$/u);
-    assert.equal(log,cmd==='scripts/check-document-checklists.mjs'?'checklists.log':cmd.slice('scripts/check-xlsx-'.length,-4)+'.log',cmd);
+    const entry=corpus[log.slice(0,-4)];
+    assert.ok(log.endsWith('.log') && entry && entry.script===cmd,cmd);
+    assert.ok(Number(passed || 0)>=entry.minimum,cmd);
     assert.equal(status,'0',area+cmd);
     const path=area+'/'+log;
     assert.equal(digest,hash(path),path);
     const text=read(path);
-    if(['layer-dependencies.log','extension-elements.log'].includes(log)){
+    if(!entry.minimum){
       assert.match(text,/passed|occurrences restored/u,path);
     }else{
       assert.ok(Number(passed)>0&&Number(text.match(/^(?:ℹ |# )pass (\d+)$/mu)?.[1])===Number(passed),path);
@@ -102,30 +105,9 @@ assert.ok(Number(read('second.log').match(/ℹ pass (\d+)/u)?.[1])>=20);
 const trace=[...lines('transactions.tsv'),...lines('专项轨迹.tsv')].map(line=>line.split('\t'));
 const observed=checkTrace(trace,inventory,legacy);
 const compiled=lines('编译对照.jsonl').map(JSON.parse);
-assert.ok(compiled.length>=231);
-for(const row of compiled){
-  assert.deepEqual(row.unplanned,[],row.kinds.join(','));
-  assert.ok(row.ast&&row.ast===row.incremental&&row.ast===row.full,row.kinds.join(','));
-}
+const controls=checkOutputs(compiled,!legacy);
 const actors=lines('三入口对照.jsonl').map(JSON.parse);
-assert.ok(actors.length>=211);
-for(const row of actors){
-  assert.ok(row.passed&&row.session.hash,row.kinds.join(','));
-  assert.deepEqual(row.session,row.agent);
-  assert.deepEqual(row.session,row.human);
-  assert.equal(row.branches.permission,'denied');
-  assert.equal(row.branches.invalid,'rejected');
-  assert.equal(row.branches.stale,'rejected');
-  for(const actor of ['agent','human']){
-    const branch=row.branches[actor];
-    assert.equal(branch.history,actor==='agent'?'human':'agent');
-    assert.equal(branch.invalid,'XLSX_UNSUPPORTED_PROTOCOL');
-    assert.equal(branch.stale,'XLSX_STALE_REVISION');
-    assert.equal(branch.reuse,'XLSX_REQUEST_REUSED');
-    assert.equal(branch.retry,'one-edit');
-    assert.ok(branch.permission);
-  }
-}
+const entryControls=checkEntries(actors,!legacy);
 const index=[['命令','路径','读取策略','语义归属','读取出口','变更影响','保留理由','逆操作','实参分支','拒绝','无变化','三入口行','双编译行','测试文件']];
 // The hash-verified K2 archive predates 22 commands, the source routes for
 // moveSheet and setProperties and the current pivot read policies. Still reconstruct every
@@ -139,7 +121,7 @@ if(legacy){
   assert.equal(contract.size,123);
 }
 const sources=new Set();
-const replay=(items,name)=>items.flatMap((r,i)=>r.kinds.includes(name)?[i+1]:[]).join(',');
+const replay=(items,name)=>items.flatMap((r,i)=>!r.failures&&!r.control&&r.kinds.includes(name)?[i+1]:[]).join(',');
 for(const c of commands){
   const rows=trace.filter(r=>r[1]===c.kind);
   const paths=[...new Set(rows.filter(r=>r[3]==='change'&&['domain','source'].includes(r[2])).map(r=>r[2]))].sort();
@@ -164,7 +146,7 @@ for(const c of commands){
 assert.deepEqual([...sources].sort(),[...contract.keys()].sort());
 for(const row of trace)if(row[2]==='source'&&row[3]==='change')
   assert.ok(commands.some(c=>c.kind===row[1]),'Unregistered source handler '+row[1]);
-console.log('commands',commands.length,'source and mixed',sources.size,'compiled',compiled.length,'replays',actors.length);
+console.log('commands',commands.length,'source and mixed',sources.size,'compiled',compiled.length-controls,'expected refusals',controls,'replays',actors.length-entryControls,'refusal replays',entryControls);
 const matrix=json('参数矩阵.json');
 checkMatrix(matrix,local,{legacy});
 const ref=json('本轮对照.json');

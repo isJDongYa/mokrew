@@ -1,5 +1,5 @@
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
 
 export type WordColorSampler = (apply:(hex:string)=>void,release?:()=>void)=>void;
 

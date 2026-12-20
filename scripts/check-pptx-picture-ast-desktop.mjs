@@ -1,3 +1,4 @@
+import { installed as installedModule } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -429,7 +430,7 @@ export async function checkPptxPictureExportDesktop({ activeDocument, evaluate, 
   const { createHash } = await import('node:crypto');
   const { resolve } = await import('node:path');
   const { pathToFileURL } = await import('node:url');
-  const { createPptxDocumentSession } = await import(pathToFileURL(resolve('dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
+  const { createPptxDocumentSession } = await installedModule('growth.document.pptx/dist/engine/pptxRuntime/session.js');
   const name=pptxPictureExportFixtures[0], path=join(project,name);
   const source=readFileSync(path);
   const d=createPptxDocumentSession(name,source);

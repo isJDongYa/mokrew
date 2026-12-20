@@ -1,10 +1,13 @@
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { PdfSelection } from './pdf-selection.js';
+import { hasDocumentEditor } from '@mokrew/workbench/ui/document-modules';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { pdfTableEditor } from './pdf-table.js';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { officeViewTools } from '@mokrew/document/ui/office-workbench';
-import type { OfficeView, PdfSelection } from '@mokrew/document/ui/office-workbench';
+import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { pdfTransitionChoices } from './pdf-presentation.js';
 import { pdfStructureControls } from './office-pdf-structure.js';
 import { showPdfCatalogDetails } from './office-pdf-catalog.js';
@@ -1266,11 +1269,11 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.action(['图像转 PDF', 'Images to PDF'], 'file-image', () => review?.composeScan(), { disabled: !review })),
     tools.group(['输出', 'Export'],
       tools.action(['预览转 PowerPoint', 'Preview PowerPoint conversion'], 'presentation', anchor => review?.previewOffice?.('pptx',anchor),
-        {disabled:!review?.previewOffice}),
+        {disabled:!review?.previewOffice || !hasDocumentEditor('pptx')}),
       tools.action(['预览文字转 Word', 'Preview text conversion to Word'], 'file-text', anchor => review?.previewOffice?.('docx',anchor),
-        {disabled:!review?.previewOffice}),
+        {disabled:!review?.previewOffice || !hasDocumentEditor('docx')}),
       tools.action(['预览表格转 Excel', 'Preview table conversion to Excel'], 'table-2', anchor => review?.previewOffice?.('xlsx',anchor),
-        {disabled:!review?.previewOffice}),
+        {disabled:!review?.previewOffice || !hasDocumentEditor('xlsx')}),
       tools.action(['批量转换','Batch conversion'],'files',()=>review?.batchOutput?.('office'),{disabled:!review?.batchOutput}),
       tools.action(['当前页转图片', 'Export current page as image'], 'file-image', () => tools.app.act(() => output('page-image'))),
       tools.action(['导出全文纯文本', 'Export full text'], 'file-text', () => tools.app.act(() => output('text'))),

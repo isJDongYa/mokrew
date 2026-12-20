@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 // Run from a built format worktree with <format> and the 417 fixture directory.
 // Only this test's child processes exit abruptly, and only disposable copies are edited.
 import assert from 'node:assert/strict';
@@ -10,7 +11,6 @@ import { pathToFileURL } from 'node:url';
 const [format,folder,phase,dir]=process.argv.slice(2);
 const name={docx:'D417.docx',xlsx:'X417.xlsx',pptx:'P417.pptx',pdf:'R417.pdf'}[format];
 assert.ok(name);
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const root=realpathSync('tmp/arch07');
 const out=dir ?? mkdtempSync(join(root,'recovery-'));
 assert.ok(out.startsWith(root+'/recovery-') && realpathSync(out)===out);

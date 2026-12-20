@@ -1,8 +1,9 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 import {assertTestCopy} from './check-docx-t021-desktop.mjs';
 import {formValues,pop,splitSubmit} from './check-docx-table-ribbon-desktop.mjs';

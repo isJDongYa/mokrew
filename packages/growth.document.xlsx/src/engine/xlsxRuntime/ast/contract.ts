@@ -1,3 +1,4 @@
+import { checkRangeStyleInput } from './rangeStyle.js';
 import { checkArgumentProfile,commandProfiles } from './commandProfiles.js';
 import { XLSX_COMMAND_CATALOG } from '../spreadsheet/commandProtocol.js';
 
@@ -25,8 +26,9 @@ export const xlsxOwnership = Object.freeze({
     'resourceHandle','sourceSpan','sourceSha256','changedNodeIds','dirtyNodeIds','changedParts','linkIndex','xml']),
 });
 const features = Object.freeze(['typedCells','astQueries','cellPreconditions','atomicBatches','preparedEdits','changePages','ruleDetails','objectFields','commandAvailability','argumentProfiles','changeLog','calculation','compatibility','dependencies']);
+const commandVersion = 1;
 export const xlsxProtocol = Object.freeze({
-  modelVersion:1, commandVersion:1, ownership:xlsxOwnership, accepts:Object.freeze([0,1]), features,
+  modelVersion:1, commandVersion, ownership:xlsxOwnership, accepts:Object.freeze([commandVersion]), features,
   limits:Object.freeze({ batch:1000, read:100, summary:32 }),
 });
 
@@ -46,11 +48,26 @@ function validateFields(command:Record<string,unknown>) {
     {code:'XLSX_INVALID_ARGUMENT',field,commandKind:command.kind})};
   if(command.argumentProfile!==undefined || Array.isArray(command.requires)&&command.requires.includes('argumentProfiles'))
     checkArgumentProfile(command,fail);
+  const conflicts: string[] = [];
+  const inspect = (object:object, prefix:string) => {
+    for (const key of xlsxOwnership.readOnly) {
+      if (!prefix && key==='sourceSha256' && ['workbook.importDelimitedSheet','workbook.refreshLinkedWorkbook','workbook.replaceLinkedWorkbook'].includes(String(command.kind))) continue;
+      if (Object.hasOwn(object,key)) conflicts.push(prefix+key);
+    }
+  };
+  inspect(command,'');
+  for (const key of ['style','anchor','colors','drawing','content','formula','image','rule','protection','theme','media']) {
+    const value = command[key];
+    if (value && typeof value === 'object') inspect(value,key+'.');
+  }
+  const unsupported = command.kind === 'sheet.setTypedCell' ? ['value']
+    : command.kind === 'sheet.setCell' ? ['content'] : command.kind === 'sheet.setRange' ? ['value','content','formula'] : [];
+  for (const key of unsupported) if (Object.hasOwn(command,key)) conflicts.push(key);
+  if(conflicts.length) throw Object.assign(new Error('Conflicting XLSX representations · '+conflicts.join(', ')),
+    {code:'XLSX_OWNERSHIP_CONFLICT',fields:conflicts});
+
   const text=(key:string)=>{if(typeof command[key]!=='string'||!command[key])fail(key)};
   const scalar=(value:unknown)=>value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value);
-  for (const key of xlsxOwnership.readOnly) {
-    if (Object.hasOwn(command,key) && key!=='sourceSha256' && key!=='xml') fail(key);
-  }
   for (const key of ['sheet','sheetId','sourceSheetId','destinationSheetId','cell','startCell','destinationCell','sourceCell'])
     if (command[key]!==undefined) text(key);
   const object=(value:unknown):value is Record<string,unknown>=>!!value && typeof value==='object' && !Array.isArray(value);
@@ -91,7 +108,9 @@ function validateFields(command:Record<string,unknown>) {
          k.order!==undefined&&!['ascending','descending'].includes(k.order)))fail('keys');
       break;
     case 'sheet.setRangeStyle':
-      text('range');if(!object(command.style))fail('style');break;
+      text('range');
+      checkRangeStyleInput(command,fail);
+      break;
     case 'sheet.setComment':
       text('cell');if(!object(command.text))fail('text');break;
     case 'workbook.renameDefinedName':
@@ -125,17 +144,15 @@ export const xlsxCommands = Object.freeze([...new Set([
       : service ? {reason:'Requires two authorized document sessions.'} : {})});
 }));
 
-// Version zero is the unversioned local history format. Both versions use
-// the same cell and range addressing. Never guess at required extensions.
-export function checkXlsxProtocol(command:{kind?:unknown; commandVersion?:unknown; requires?:unknown; argumentProfile?:unknown},parentVersion?:number) {
+// Local and serialized edits share the same contract. Omission selects the current version.
+export function checkXlsxProtocol(command:{kind?:unknown; commandVersion?:unknown; requires?:unknown; argumentProfile?:unknown}) {
   if (!command || typeof command.kind !== 'string') throw new TypeError('Invalid XLSX command');
-  if (command.commandVersion !== undefined && command.commandVersion !== 0 && command.commandVersion !== 1 ||
+  if (command.commandVersion !== undefined && command.commandVersion !== xlsxProtocol.commandVersion ||
     command.requires !== undefined && (!Array.isArray(command.requires) ||
       command.requires.some(x => typeof x !== 'string' || !features.includes(x)))) {
     throw Object.assign(new Error('Unsupported XLSX command version or required feature'), {code:'XLSX_UNSUPPORTED_PROTOCOL'});
   }
-  if (command.commandVersion===1 || parentVersion===1 || command.argumentProfile!==undefined ||
-      Array.isArray(command.requires)&&command.requires.includes('argumentProfiles')) validateFields(command);
+  validateFields(command);
 }
 
 export function summarizeXlsxChange(change:{changed:boolean; changedParts?:string[]; changedNodeIds?:string[];referenceChanges?:readonly unknown[];imports?:readonly unknown[]}) {

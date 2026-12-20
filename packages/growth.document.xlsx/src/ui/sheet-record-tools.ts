@@ -1,7 +1,7 @@
+import type { SheetSelection } from './sheet-workbench.js';
+import type { RangePicker } from './sheet-page-setup.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import type { RangePicker } from '@mokrew/growth.web/ui/web';
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function openRecordTools(app:Workbench, compare:boolean, sheets:Fields[], selection:SheetSelection, pick:RangePicker,

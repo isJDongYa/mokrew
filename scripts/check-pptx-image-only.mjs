@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-image-only');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
@@ -25,7 +25,6 @@ test('PPTX-V019 retains two picture-only pages, exact media bytes, and a native 
     const [first, second] = before.slides;
     const originalAssets = sources.map(resource => session.readPart(resource));
     assert.equal(session.apply({ kind: 'presentation.setSlideBackground', slideId: second.id, background: { color: '#D9EEE7' } }).changed, true);
-    assert.equal(session.state().legacyFallbackCount, 0);
     const saved = session.save();
     const parts = unzipSync(saved);
     for (const [path, value] of Object.entries(unzipSync(original))) if (path !== second.partPath) assert.deepEqual(parts[path], value, path);

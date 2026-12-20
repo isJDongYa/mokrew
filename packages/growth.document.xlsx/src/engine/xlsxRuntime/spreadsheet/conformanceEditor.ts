@@ -282,7 +282,8 @@ export function convertXlsxConformance(entries, target, ast) {
     if (!strict) addMissingDateFormats(entries,ast,changedParts);
 
     // Re-resolve the transformed graph (date formatting may have created a
-    // stylesheet), then validate actual serialized drafts before publishing.
+    // stylesheet). Check the edited trees before the transaction can publish.
+    // Package serialization belongs to the compiler.
     let converted, result;
     try {
         converted = readXlsxPackageGraph(entries);
@@ -293,9 +294,10 @@ export function convertXlsxConformance(entries, target, ast) {
     }
     if (result.profile.conformance!==target) throw new Error('XLSX conversion did not produce '+target);
     const outputs = reachableParts(entries,converted,result.profile,issues);
+    const readDraft = path => inspectXlsxPartTree(entries, path);
     for (const part of outputs.values()) {
         if (part.relationships || part.custom) continue;
-        const report = validateOoxmlSchema(entries,[part],target);
+        const report = validateOoxmlSchema(readDraft, [part], target);
         issues.push(...report.issues);
         if (part.schema && !report.checkedParts) issues.push({part:part.path,detail:'no target schema for '+part.schema});
     }

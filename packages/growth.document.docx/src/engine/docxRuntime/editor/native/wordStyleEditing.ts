@@ -1,8 +1,7 @@
 // @ts-nocheck
 import { newWordPart } from '../../ast/wordNodes.js';
 import path from 'node:path';
-import { OOXML_NAMESPACE, childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, ooxmlName, parseOoxmlXml,
-    setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { effectiveWordStyleParent } from '../../styleInheritance.js';
 import { cloneOoxmlNode, findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { patchParagraphFormat } from './wordDocumentEditor.part05.js';
@@ -25,9 +24,9 @@ const references = new Set(['pStyle', 'rStyle', 'tblStyle', 'basedOn', 'next', '
 export const isWordStyleEdit = command => styleCommands.has(command.kind);
 
 export function editWordStyles(entries, context, command) {
-    const primary = openStyles(entries, context, false, command.kind === 'word.createStyle');
+    const primary = openStyles(context, false, command.kind === 'word.createStyle');
     if (!primary) throw new Error('DOCX document has no style definitions');
-    const companion = openStyles(entries, context, true, false);
+    const companion = openStyles(context, true, false);
     const parts = companion ? [primary, companion] : [primary];
     const graph = new Map(primary.nodes);
     const creating = command.kind === 'word.createStyle';
@@ -88,10 +87,10 @@ export function editWordStyles(entries, context, command) {
     }
 }
 
-function openStyles(entries, context, companion, create) {
+function openStyles(context, companion, create) {
     const changes = context.partChanges;
     const ordinary = path.posix.join(path.posix.dirname(context.partPath), 'styles.xml');
-    const relation = companion ? findRelatedWordPart(entries, context.partPath, /\/stylesWithEffects$/u, changes)
+    const relation = companion ? findRelatedWordPart(changes, context.partPath, /\/stylesWithEffects$/u)
         : changes.definitionPart('styles', ordinary);
     const partPath = relation ?? (companion || !create ? undefined : ordinary);
     if (!partPath) return undefined;
@@ -112,10 +111,10 @@ function openStyles(entries, context, companion, create) {
     if (!relation && !companion) {
         const base = namespace === OOXML_NAMESPACE.strictWordprocessingml ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
             : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-        ensurePartRelationship(entries, context.partPath, `${base}/styles`, path.posix.relative(path.posix.dirname(context.partPath), partPath), undefined, changes);
+        ensurePartRelationship(changes, context.partPath, `${base}/styles`, path.posix.relative(path.posix.dirname(context.partPath), partPath), undefined);
     }
     if (!companion && (!relation || !existing)) {
-        ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml', changes);
+        ensureContentTypeOverride(changes, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml');
     }
     return { root, nodes, duplicates, document, partPath, context: { ...context, root, wordPrefix: root.name.prefix || 'w' } };
 }

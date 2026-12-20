@@ -106,6 +106,14 @@ export interface CreatePdfEngine {
 export const createPdfEngine = trait<CreatePdfEngine>('mokrew.document.create-pdf', 'call', 'createBlankPdf', 'createPdfFromTemplate');
 
 export type WordPdfProperties = { title?: string; author?: string; subject?: string; keywords?: string };
+export type PrintDeviceSettings = {
+  deviceName: string;
+  copies: number;
+  collate: boolean;
+  duplex: 'simplex' | 'longEdge' | 'shortEdge';
+  background: boolean;
+};
+
 export type PrintedPage = {
   label: string; width: number; height: number;
   wordProperties?: WordPdfProperties;

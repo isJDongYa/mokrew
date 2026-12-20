@@ -56,8 +56,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.equal(change.structuralChanges[0].property,'drawings');
     assert.ok(change.changedParts.includes('xl/drawings/drawing1.xml'));
   }
-  assert.equal(document.state().legacyFallbackCount,0);
-  assert.equal(document.state().nativeAst,true);
   const bytes=document.save();
   assertShapeNativePackage(original,bytes);
   const [result,preserved]=sheets(open(path,bytes));

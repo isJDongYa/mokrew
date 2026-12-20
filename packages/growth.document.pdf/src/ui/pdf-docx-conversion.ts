@@ -1,10 +1,12 @@
+import { downloadFile } from '@mokrew/workbench/ui/download';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function showPdfDocxConversion(app:Workbench,result:Fields,lifetime:AbortSignal,
-  download:(blob:Blob,filename:string)=>void,render:(word:Fields,viewport:HTMLElement)=>HTMLElement[]) {
+  render:(word:Fields,viewport:HTMLElement)=>HTMLElement[]) {
   if(lifetime.aborted) return;
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const title=local('PDF 文字转 Word','PDF text to Word');
@@ -18,7 +20,7 @@ export function showPdfDocxConversion(app:Workbench,result:Fields,lifetime:Abort
     'Reading order inferred from position on '+count+(count===1?' page':' pages'))));
   const save=button(local('下载 DOCX','Download DOCX'),()=>app.act(async()=>{
     const blob=await app.resourceBlob(stringValue(result.resource));
-    if(preview.open && !lifetime.aborted) download(blob,stringValue(result.filename));
+    if(preview.open && !lifetime.aborted) downloadFile(blob,stringValue(result.filename));
   }),'download');
   save.append(element('span','',local('下载 DOCX','Download DOCX')));
   tools.append(save);
@@ -79,4 +81,5 @@ export function showPdfDocxConversion(app:Workbench,result:Fields,lifetime:Abort
     preview.close();
     throw error;
   }
+  return preview;
 }

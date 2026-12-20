@@ -1,5 +1,6 @@
+import { finishedOutput } from './print-download.mjs';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
@@ -85,7 +86,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
     const file=join(directory,name.replace(/\.xlsx$/u,'.pdf'));
     await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
     await hit('export the printed area at '+label,preview+' button[aria-label="导出 PDF"]');
-    await until(()=>existsSync(file),'worksheet PDF at '+label,30000);
+    await until(()=>finishedOutput(file),'worksheet PDF at '+label,30000);
     const output=await host.runtime.dispatch('document.open',{path:file});
     const pages=(await host.runtime.dispatch('document.preview',{id:output.id,view:'text'})).content.pages;
     assert.equal(pages.length,5);
@@ -132,7 +133,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:allDownloads});
   const allPdf = join(allDownloads,name.replace(/\.xlsx$/u,'.pdf'));
   await hit('export the actual six-page workbook PDF',preview+' button[aria-label="导出 PDF"]');
-  await until(()=>existsSync(allPdf),'whole workbook PDF downloads',30_000);
+  await until(()=>finishedOutput(allPdf),'whole workbook PDF downloads',30_000);
   const wholeOutput = await host.runtime.dispatch('document.open',{path:allPdf});
   const printed = (await host.runtime.dispatch('document.preview',{id:wholeOutput.id,view:'text'})).content.pages;
   assert.equal(printed.length,6);
@@ -146,7 +147,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
   const pdf = join(downloads, name.replace(/\.xlsx$/u, '.pdf'));
   await hit('export the same preview to PDF', preview + ' button[aria-label="导出 PDF"]');
-  await until(() => existsSync(pdf), 'spreadsheet PDF has downloaded', 30000);
+  await until(() => finishedOutput(pdf), 'spreadsheet PDF has downloaded', 30000);
   if (savedChecklistSamples) copyFileSync(pdf, join(savedChecklistSamples, 'xlsx-49-rendered-selection.pdf'));
   const exported = await host.runtime.dispatch('document.open', { path: pdf });
   const exportedPages = (await host.runtime.dispatch('document.preview', { id: exported.id, view: 'text' })).content.pages;
@@ -263,7 +264,6 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   const native = createXlsxDocumentSession(file, source);
   const change = native.apply({ kind: 'sheet.setPrintSettings', sheetId, pageSetup: { orientation:'portrait' } });
   assert.deepEqual(change.changedNodeIds, [`xlsx:worksheet:${sheetId}:print`]);
-  assert.equal(native.state().legacyFallbackCount, 0);
   assert.equal(createXlsxDocumentSession(file, native.save()).ast().worksheets.get(sheetId).pageSetup.orientation, 'portrait');
   await reopenSavedOffice(name, sheetGrid);
   await hit('reopened print editor', 'button.document-mode[aria-label="编辑"]');

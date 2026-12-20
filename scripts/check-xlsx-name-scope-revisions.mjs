@@ -1,14 +1,15 @@
+import { installed, treeLock } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {strFromU8,unzipSync} from 'fflate';
-import {create} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/format.js';
+const { create } = await installed('growth.document.xlsx/dist/format.js');
 
 const id='names',sheet='workbook:sheet:1',out=resolve(process.argv[2]);
 const name='arch07-X417-73b932fb.xlsx',src=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','xlsx',name);
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const build=hash(readFileSync('dist/tree/tree-lock.json')),original=hash(readFileSync(src));
+const build=hash(readFileSync(treeLock)),original=hash(readFileSync(src));
 mkdirSync(out,{recursive:true});
 const f=create();
 const open=async (file,path)=>{

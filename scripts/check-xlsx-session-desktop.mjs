@@ -1,11 +1,12 @@
+import { workbookFiles } from './xlsx-revision-files.mjs';
 import assert from 'node:assert/strict';
 import { checkSessionDesktop } from './check-document-session-desktop.mjs';
 
-export const sessionFixtures=['arch07-X417-73b932fb.xlsx'];
+export const sessionFixtures=[workbookFiles.X417];
 export async function checkSession417(ctx) {
   const {until,evaluate,ui,gridValue,pressEnter}=ctx;
   await checkSessionDesktop(ctx,{
-    name:sessionFixtures[0],surface:'.worksheet-grid:not([hidden])',initial:417,changed:4172,
+    name:workbookFiles.X417,surface:'.worksheet-grid:not([hidden])',initial:417,changed:4172,
     async show(expected) {
       await gridValue('Data','A1',String(expected));
       await gridValue('Data','B1',String(expected+1));

@@ -16,7 +16,7 @@ const officeName = (name: string) => ooxmlName('o', name, OOXML_NAMESPACE.office
 type XmlName = { qualifiedName: string; prefix: string; localName: string; namespaceUri: string };
 type XmlAttribute = { name: XmlName; value: string };
 type XmlElement = { kind: 'element'; name: XmlName; attributes: XmlAttribute[]; children: XmlElement[] };
-type Context = { root: XmlElement; wordNamespace: string; partChanges?: OoxmlPartDrafts };
+type Context = { root: XmlElement; wordNamespace: string; partChanges: OoxmlPartDrafts };
 type Archive = Map<string, Uint8Array>;
 type Picture = { fileName: string; mimeType: string; base64: string };
 type Insertion = { fileName: string; base64: string; previewImage: Picture; afterParagraphId?: string };
@@ -42,8 +42,8 @@ export function replaceWordFileAttachment(entries:Archive,documentPart:string,co
     const target=requireWordLegacyDrawing(context,command.drawingId);
     const object=target.object;
     const rel=object?.attributes.find((a:XmlAttribute)=>a.name.namespaceUri===base&&a.name.localName==='id');
-    const link=rel && partRelationshipById(entries,documentPart,rel.value,false,context.partChanges);
-    const path=link?.type===base+'/oleObject' && relationshipTargetById(entries,documentPart,rel.value,context.partChanges);
+    const link=rel && partRelationshipById(context.partChanges,documentPart,rel.value,false);
+    const path=link?.type===base+'/oleObject' && relationshipTargetById(context.partChanges,documentPart,rel.value);
     const previous=path && entries.get(path);
     if(!object||object.name.namespaceUri!==OOXML_NAMESPACE.officeVml||!rel||!previous
         ||getOoxmlAttribute(object,undefined,'Type')?.toLowerCase()!=='embed'
@@ -54,14 +54,14 @@ export function replaceWordFileAttachment(entries:Archive,documentPart:string,co
     const folder=posix.dirname(documentPart);
     const part=uniquePartPath(entries,posix.join(folder,'embeddings'),'oleObject.bin');
     entries.set(part,createOfficeFileAttachment(command.fileName,bytes));
-    ensureContentTypeOverride(entries,'/'+part,oleContentType,context.partChanges);
-    const id=ensurePartRelationship(entries,documentPart,base+'/oleObject',posix.relative(folder,part),undefined,context.partChanges);
+    ensureContentTypeOverride(context.partChanges,'/'+part,oleContentType);
+    const id=ensurePartRelationship(context.partChanges,documentPart,base+'/oleObject',posix.relative(folder,part),undefined);
     setOoxmlAttribute(object,rel.name,id);
     setOoxmlAttribute(target.shape,ooxmlName('','alt',''),command.fileName);
     if(command.previewImage !== undefined)replaceWordOlePreview(entries,documentPart,context,target.shape,command.previewImage);
     const referenced=(node:XmlElement):boolean=>node.attributes.some(a=>a.name.namespaceUri===base&&a.value===oldId)||
         node.children.some(c=>c.kind==='element'&&referenced(c));
-    if(!referenced(context.root))removeRelationshipAndUnusedPart(entries,documentPart,oldId,context.partChanges);
+    if(!referenced(context.root))removeRelationshipAndUnusedPart(context.partChanges,documentPart,oldId);
 }
 
 export function insertWordFileAttachment(entries: Archive, documentPart: string, context: Context, command: Insertion): void {
@@ -73,8 +73,8 @@ export function insertWordFileAttachment(entries: Archive, documentPart: string,
     const directory = posix.dirname(documentPart);
     const part = uniquePartPath(entries, posix.join(directory, 'embeddings'), 'oleObject.bin');
     entries.set(part, createOfficeFileAttachment(fileName, bytes));
-    ensureContentTypeOverride(entries, '/' + part, oleContentType, context.partChanges);
-    const relation = ensurePartRelationship(entries, documentPart, base + '/oleObject', posix.relative(directory, part), undefined, context.partChanges);
+    ensureContentTypeOverride(context.partChanges, '/' + part, oleContentType);
+    const relation = ensurePartRelationship(context.partChanges, documentPart, base + '/oleObject', posix.relative(directory, part), undefined);
 
     ensureStableAttachmentNamespaces(context);
     const shapeIds = new Set(descendantElementsByLocalName(context.root, 'shape').map((shape: XmlElement) => getOoxmlAttribute(shape, '', 'id')));

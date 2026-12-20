@@ -23,7 +23,13 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
     const control=${ui(checkbox)};
     if (!control || control.checked!==${checked} || control.disabled!==${disabled}) return false;
     const box=control.getBoundingClientRect(), drawing=${ui(drawing)}.getBoundingClientRect(), cell=${ui(cell('B4'))}.getBoundingClientRect();
-    return box.width>=13 && box.height>=13 && box.x>=drawing.x && box.y>=drawing.y
+    // Client rects include both the sheet zoom and the grid's font density.
+    const scale=control.currentCSSZoom;
+    const center=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+    return scale>0 && control.offsetWidth>=13 && control.offsetHeight>=13
+      && Math.abs(box.width-14*scale)<0.1 && Math.abs(box.height-14*scale)<0.1
+      && box.x>=drawing.x && box.y>=drawing.y && box.right<=drawing.right && box.bottom<=drawing.bottom
+      && (control.disabled || center===control)
       && Math.abs(drawing.x-cell.x)<2 && Math.abs(drawing.y-cell.y)<2
       && control.getAttribute('aria-label')===${JSON.stringify(checkboxLabel)};
   })()`),'paint the '+(checked?'checked':'unchecked')+' native control in cell B4');

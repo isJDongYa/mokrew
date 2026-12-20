@@ -4,7 +4,6 @@ import { sheetRange } from '@mokrew/document/sheet-layout';
 import type { XlsxPackageSource } from '../ast/packageSource.js';
 
 import { richSortAnchors } from '../spreadsheet/richFilterSort.js';
-import { xlsxOwnership } from '../ast/contract.js';
 
 type Command = {kind:string;range?:string;direction?:string;sheetId?:string;beforeRow?:number;beforeColumn?:number;startRow?:number;startColumn?:number};
 type Model = {source:XlsxPackageSource;worksheets:ReadonlyMap<string,{partPath:string;opaqueSource?:boolean}>};
@@ -34,23 +33,6 @@ function foreignBindings(tree:object) {
 }
 
 export function assertXlsxOwnership(ast:Model,command:Command) {
-  const conflicts: string[] = [];
-  const inspect = (object:object, prefix:string) => {
-    for (const key of xlsxOwnership.readOnly) {
-      if (!prefix && key==='sourceSha256' && ['workbook.importDelimitedSheet','workbook.refreshLinkedWorkbook','workbook.replaceLinkedWorkbook'].includes(command.kind)) continue;
-      if (Object.hasOwn(object,key)) conflicts.push(prefix+key);
-    }
-  };
-  inspect(command,'');
-  for (const key of ['style','anchor','colors','drawing','content','formula','image','rule','protection','theme','media']) {
-    const value = (command as Record<string,unknown>)[key];
-    if (value && typeof value === 'object') inspect(value,key+'.');
-  }
-  const unsupported = command.kind === 'sheet.setTypedCell' ? ['value']
-    : command.kind === 'sheet.setCell' ? ['content'] : command.kind === 'sheet.setRange' ? ['value','content','formula'] : [];
-  for (const key of unsupported) if (Object.hasOwn(command,key)) conflicts.push(key);
-  if(conflicts.length) throw Object.assign(new Error('Conflicting XLSX representations · '+conflicts.join(', ')),
-    {code:'XLSX_OWNERSHIP_CONFLICT',fields:conflicts});
   if (!command.sheetId || !/^sheet\.(insert|delete|move)(Rows|Columns|Cells)$/u.test(command.kind)) return;
   const model=ast.worksheets.get(command.sheetId);
   if(!model) return;

@@ -51,7 +51,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
     change(book,'array','H3',arrayExpression,'H3:I5');
     const final=book.save();
     const reopen=open(file,final);
-    assert.equal(book.state().legacyFallbackCount,0);
     verifyFormulaGroups(reopen,final);
     mkdirSync(out,{recursive:true});
     writeFileSync(join(out,'xlsx-109-native-formula-groups-reopened.xlsx'),final);

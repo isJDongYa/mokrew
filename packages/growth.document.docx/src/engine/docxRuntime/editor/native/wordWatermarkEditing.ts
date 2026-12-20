@@ -131,8 +131,8 @@ export function updateWordHeaderWatermark(entries: Map<string,Uint8Array>,path: 
   return [...new Set(marks.flatMap(mark=>mark.relationshipId ? [mark.relationshipId] : []))];
 }
 
-export function cleanUnusedWatermarkParts(entries: Map<string,Uint8Array>,path: string,
-  root: WordWatermarkXmlElement, relationships: readonly string[], partChanges: OoxmlPartDrafts & { delete(path: string): boolean }): void {
+export function cleanUnusedWatermarkParts(partChanges: OoxmlPartDrafts & { delete(path: string): boolean },path: string,
+  root: WordWatermarkXmlElement, relationships: readonly string[]): void {
   if (!relationships.length) return;
   const used=new Set<string>();
   const scan=(node: WordWatermarkXmlElement) => {
@@ -142,5 +142,5 @@ export function cleanUnusedWatermarkParts(entries: Map<string,Uint8Array>,path: 
     childElements(node).forEach(scan);
   };
   scan(root);
-  for (const id of relationships) if (!used.has(id)) removeRelationshipAndUnusedPart(entries, path, id, partChanges);
+  for (const id of relationships) if (!used.has(id)) removeRelationshipAndUnusedPart(partChanges, path, id);
 }

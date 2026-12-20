@@ -1,3 +1,4 @@
+import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync,writeFileSync } from 'node:fs';
@@ -34,7 +35,7 @@ function seed(context,key,tables,extraStyles=''){
   parts['word/styles.xml']=strToU8(styles);
   writeFileSync(file,zipSync(parts));
   const d=localDocxDriver(context);
-  const report={source,fixture:name,build:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),seed:sha(readFileSync(file))};
+  const report={source,fixture:name,build:buildId(),seed:sha(readFileSync(file))};
   const note=(tag,v)=>{ report[tag]=v;d.record(key,null,report) };
   const open=async()=>{
     await context.resize(1520,975);

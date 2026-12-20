@@ -10,7 +10,7 @@ import type { NativeSession,ReviewContext,ReviewResult } from '@mokrew/document/
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import type { CanvasEnvironment, FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
-import { resolveSheetFont, sheetTextFont } from '@mokrew/document/xlsx/text-layout';
+import { resolveSheetFont, sheetTextFont } from '@mokrew/xlsx-shared/text-layout';
 
 type WorkbookSession=NativeSession & {
   checkWorkbookSave():void;

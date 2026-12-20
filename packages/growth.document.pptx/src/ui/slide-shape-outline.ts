@@ -1,5 +1,6 @@
 import { isSlideLineShape } from './slide-connector-controls.js';
-import { numeric, object, type Fields, type Caption } from '@mokrew/workbench/ui/values';
+import { numeric, object, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const arrows: readonly [string,Caption][] = [

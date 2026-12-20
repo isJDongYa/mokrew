@@ -1,9 +1,10 @@
+import type { SheetSelection } from './sheet-workbench.js';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetAddress,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
-import { decodePictureData,pictureBitmap } from '@mokrew/workbench/ui/picture';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 import { pictureBytes,processPicture,type Encoded,type ImageEffect,type PictureMode,
   type Result,type Settings,type Source } from './sheet-picture-processing.js';
 
@@ -98,7 +99,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
           const data=await read({view:'sheet-picture-source',sheetId,drawingId:id,expected});
           encoded={mime:stringValue(data.mime).toLowerCase(),base64:stringValue(data.base64)};cached.set(path,encoded);
         }
-        const bitmap=await pictureBitmap(decodePictureData(encoded.base64),encoded.mime);
+        const bitmap=await pictureBitmap(decodeBase64(encoded.base64),encoded.mime);
         if(!dialog.open){bitmap.close();return}
         if(pixels+bitmap.width*bitmap.height>64_000_000){bitmap.close();throw new Error(t('图片过多，请分批处理','Too many decoded pixels'))}
         pixels+=bitmap.width*bitmap.height;
@@ -191,7 +192,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     ready=true;refresh();
     async function paint(row:Row){
       const result=original?undefined:row.result;
-      const bitmap=result?await createImageBitmap(new Blob([decodePictureData(result.base64)],{type:result.mime})):row.source.bitmap;
+      const bitmap=result?await createImageBitmap(new Blob([decodeBase64(result.base64)],{type:result.mime})):row.source.bitmap;
       if(active===row&&(original?undefined:row.result)===result&&dialog.open){
         preview.width=bitmap.width;preview.height=bitmap.height;
         preview.style.width='min(100%, '+(46*bitmap.width/bitmap.height)+'vh)';

@@ -1,25 +1,21 @@
+import { choosePdfPrintFiles, pdfPrintPaperSizes, type PdfPaper, type PdfPrintSource, type PrintBatch } from './pdf-print-sources.js';
+import type { PrintPreviews } from '@mokrew/document/ui/office-print';
 import { printSheet } from './pdf-print-regions.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { exportPdfPrintLayout, printOfficePages, printPdfPagesWithDevice } from '@mokrew/document/ui/office-print';
+import { downloadPrintedFile, printOfficePages, printWithDevice, withPrintPages } from '@mokrew/document/ui/office-print';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-type PaperSize = { width:number; height:number };
-type PdfPaper = PaperSize & { label?: string; boxes?:Record<string,PaperSize> };
-type Preview = { dialog: HTMLDialogElement; toolbar: HTMLElement; sheets: HTMLElement; progress: HTMLElement;
-  print: HTMLButtonElement; signal: AbortSignal };
-type Render = (page: number, comments: boolean, signal: AbortSignal, forms:boolean,area:PaperSize & {box:string}) => Promise<Blob>;
-export type PdfPrintSource = { key: string; name: string; sizes: PdfPaper[]; render: Render; failure?: string };
 type PrintFile=PdfPrintSource & {
   range:string;
   job?:AbortController;
   state?:'waiting'|'rendering'|'ready'|'failed'|'cancelled';
   issue?:string;
 };
-type Batch = { key:string; selectedPages:number[]; choose:(receive:(files:PdfPrintSource[])=>void,signal:AbortSignal)=>void };
 const pointsToCss = 4 / 3;
 const pagePaper = {
   a4: [210 / 25.4 * 96, 297 / 25.4 * 96],
@@ -42,20 +38,37 @@ function printPageRange(value:string,sizes:PdfPaper[]):number[] {
   return pdfPageRange(resolved.join(','),sizes.length,sizes.length);
 }
 
-// Once the complete sheets have been accepted for output, the preview owns
-// their URLs and cancellation signal until publication or explicit cancel.
-const publishing=new WeakMap<HTMLDialogElement,{detached:boolean}>();
-export function detachPdfOutput(dialog:HTMLDialogElement){
-  const job=publishing.get(dialog);
-  if(job)job.detached=true;
-  return !!job;
+export function openPdfPrintLayout(app: Workbench, previews: PrintPreviews, name: string,
+  content: Fields, render: PdfPrintSource['render'], batch: PrintBatch) {
+  const sizes = pdfPrintPaperSizes(content);
+  if (!sizes.length) return;
+  const pages: PrintablePage[] = [];
+  // Once accepted, the publication owns its prepared pages until completion
+  // or explicit cancellation, without a live document or an editor import.
+  let publishing: { detached: boolean } | undefined;
+  const preview = previews.open(() => print(), {
+    detach() {
+      if (!publishing) return false;
+      publishing.detached = true;
+      return true;
+    },
+  });
+  let print: () => Promise<void>;
+  try {
+    print = mountPdfPrintLayout(app, preview, pages, name, sizes, render, job => { publishing = job; }, batch);
+  } catch (error) {
+    preview.dialog.close();
+    throw error;
+  }
+  return preview.closed;
 }
 
-export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:PrintablePage[],name:string,sizes:PdfPaper[],render:Render,batch?:Batch) {
+function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['open']>, pages: PrintablePage[],
+  name: string, sizes: PdfPaper[], render: PdfPrintSource['render'], publish: (job?: { detached: boolean }) => void, batch: PrintBatch) {
   const local=(caption:Caption)=>officeLabel(app,caption);
   const {dialog,toolbar,sheets,progress,print,signal}=preview;
   dialog.classList.add('pdf-print-preview');
-  const files:PrintFile[]=[{key:batch?.key ?? name,name,sizes,render,range:defaultRange(sizes)}];
+  const files:PrintFile[]=[{key:batch.key,name,sizes,render,range:defaultRange(sizes)}];
   let active = files[0]!;
   let build:AbortController|undefined;
   const range=input(local(['打印页码范围','Print page range']),active.range);
@@ -65,7 +78,7 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
   const rangeMode=element('select','office-select');
   rangeMode.setAttribute('aria-label',local(['打印页范围预设','Print range preset']));
   const selectedOption=new Option(local(['所选页','Selected pages']),'selected');
-  selectedOption.disabled=!batch?.selectedPages.length;
+  selectedOption.disabled=!batch.selectedPages.length;
   rangeMode.append(new Option(local(['自定义','Custom']),'custom'),new Option(local(['全部页','All pages']),'all'),
     new Option(local(['奇数页','Odd pages']),'odd'),new Option(local(['偶数页','Even pages']),'even'),selectedOption);
   const area=element('select','office-select');
@@ -144,13 +157,13 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     queue.inert=true;
     for(const control of held) control.disabled=true;
     const job={detached:false};
-    publishing.set(dialog,job);
+    publish(job);
     try { await operation() }
     catch (error) {
       if (!signal.aborted) progress.textContent=error instanceof Error ? error.message : String(error);
     }
     finally {
-      publishing.delete(dialog);
+      publish();
       if (job.detached) {
         if(dialog.open)dialog.close();
       } else if (!signal.aborted) {
@@ -162,12 +175,10 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
   }
   exportCopy.disabled=!window.mokrew?.wordPrintPdf;
   for(const control of [rangeMode,range,area,paper,orientation,geometry,commentsField,formsField,reload]) toolbar.insertBefore(control,progress);
-  if(batch) {
-    const add=button(local(['添加打印文件…','Add PDF files…']),()=>batch.choose(addFiles,signal),'file-plus');
-    toolbar.insertBefore(add,progress);
-    held.push(add);
-    dialog.insertBefore(queue,sheets);
-  }
+  const add=button(local(['添加打印文件…','Add PDF files…']),()=>choosePdfPrintFiles(app, batch, addFiles, signal),'file-plus');
+  toolbar.insertBefore(add,progress);
+  held.push(add);
+  dialog.insertBefore(queue,sheets);
   toolbar.insertBefore(exportCopy,print);
   range.addEventListener('keydown',event=>{
     if (event.key==='Enter' && !event.isComposing) { event.preventDefault(); void load() }
@@ -177,7 +188,7 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     const mode=rangeMode.value;
     if (mode==='custom') { range.focus(); return }
     if (mode==='all') range.value=defaultRange(active.sizes);
-    else if (mode==='selected') range.value=batch!.selectedPages.join(', ');
+    else if (mode==='selected') range.value=batch.selectedPages.join(', ');
     else range.value=active.sizes.flatMap((_,index)=>(index+1)%2===Number(mode==='odd') ? [index+1] : []).join(', ');
     void load();
   },{signal});
@@ -203,7 +214,7 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     range.value = file.range;
     range.title = file.name;
     rangeMode.value='custom';
-    selectedOption.disabled=file.key!==batch?.key || !batch?.selectedPages.length;
+    selectedOption.disabled=file.key!==batch.key || !batch.selectedPages.length;
   }
   function move(file:PrintFile,delta:number) {
     const index=files.indexOf(file), next=index+delta;
@@ -392,6 +403,23 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     updateActions();
   }
   void load();
-  return { print: () => runOutput(() => printer.value
-    ? printPdfPagesWithDevice(printTitle(), pages, signal, printer.value) : printOfficePages(printTitle(), pages, [], 'pdf')) };
+  return () => runOutput(() => printer.value
+    ? printWithDevice('pdf', printTitle(), pages, signal, printer.value) : printOfficePages(printTitle(), pages, [], 'pdf'));
+}
+
+async function exportPdfPrintLayout(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
+  if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('PDF print layout is unavailable.');
+  const start = performance.now();
+  const bytes = await withPrintPages(name, pages, signal, async () => {
+    const mounted = performance.now();
+    performance.measure('mokrew.pdf.print.mount', { start, end: mounted, detail: { pages: pages.length } });
+    signal.throwIfAborted();
+    const data = await window.mokrew!.wordPrintPdf();
+    performance.measure('mokrew.pdf.print.encode', { start: mounted, detail: { bytes: data.byteLength } });
+    return data;
+  }, 'pdf');
+  if (signal.aborted) return;
+  const publish = performance.now();
+  downloadPrintedFile(name.replace(/\.pdf$/iu, '') + '-print.pdf', 'application/pdf', new Uint8Array(bytes));
+  performance.measure('mokrew.pdf.print.publish', { start: publish, detail: { bytes: bytes.byteLength } });
 }

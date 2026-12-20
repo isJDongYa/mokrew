@@ -1,12 +1,13 @@
+import { buildId, installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {join,basename,resolve} from 'node:path';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
-import {createPptxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
-import {pptxSlideRemoval as removal} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/ast/slideRemoval.js';
+const { createPptxDocumentSession: open } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { pptxSlideRemoval: removal } = await installed('growth.document.pptx/dist/engine/pptxRuntime/ast/slideRemoval.js');
 import {unzipSync} from 'fflate';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-const build=readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+const build=buildId();
 const fixtures=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','pptx');
 export const inputs={
   alternate:'regressions/drawing-order/pptx-02-multi-shape-compatibility-order.pptx',
@@ -57,7 +58,6 @@ export function prepare(test){
   const s=open(basename(path),raw);
   try{
     assert.ok(s.apply(link(test==='copy'?'257':'259')).changed);
-    assert.equal(s.state().legacyFallbackCount,0);
     return s.serialize();
   }finally{s.close()}
 }
@@ -129,7 +129,6 @@ async function run(test,out){
   assert.ok(record.changed);
   const b=s.ast();
   result.live=checkState(test,a,b);
-  assert.equal(s.state().legacyFallbackCount,0);
   assert.ok(s.undo());assert.equal(s.ast(),a);
   assert.ok(s.redo());assert.equal(s.ast(),b);
   for(const archiveMode of ['incremental','full']){

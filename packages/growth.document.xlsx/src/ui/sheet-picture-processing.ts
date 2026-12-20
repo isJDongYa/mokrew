@@ -1,6 +1,6 @@
 import { zlibSync } from 'fflate';
 import { pictureSurface } from '@mokrew/workbench/ui/picture';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export type ImageEffect={label:string;paint:(ctx:CanvasRenderingContext2D)=>void|Promise<void>};
 export type Encoded={mime:string;base64:string};

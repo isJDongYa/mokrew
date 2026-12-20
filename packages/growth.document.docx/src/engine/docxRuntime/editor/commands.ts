@@ -6,7 +6,7 @@ import { fieldSourceStamp } from '../fieldCache.js';
 import { checkDocxPageInstance } from '../ast/layout.js';
 import { checkWordGridEdit } from '../ast/tableGrid.js';
 import { equivalentWordMathLinear } from '../wordMathLinear.js';
-import { wordRevisionsInScope } from '@mokrew/document/docx/revision-selection';
+import { wordRevisionsInScope } from '@mokrew/docx-shared/revision-selection';
 import { isWordTextBoxCommand } from './native/wordTextBoxEditing.js';
 import { isWordShapeGroupCommand, bindGroupOrigins, groupOrigins } from './native/wordShapeGrouping.js';
 import { wordThemeRequest } from './native/wordThemeEditing.js';

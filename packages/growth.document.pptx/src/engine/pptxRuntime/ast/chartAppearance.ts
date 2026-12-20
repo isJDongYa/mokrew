@@ -36,8 +36,8 @@ export type PptxChartValueAxis = Readonly<{
 }>;
 export type PptxAxisBounds = Readonly<Partial<Record<'minimum'|'maximum'|'majorUnit'|'minorUnit',number|null>>>;
 export type PptxChartAxisRole = 'category' | 'value';
-export type { PptxChartType } from '@mokrew/document/drawing/pptx-chart-types';
-import type { PptxChartType } from '@mokrew/document/drawing/pptx-chart-types';
+export type { PptxChartType } from '@mokrew/pptx-shared/pptx-chart-types';
+import type { PptxChartType } from '@mokrew/pptx-shared/pptx-chart-types';
 type LegendPosition = (typeof PPTX_CHART_LEGEND_POSITIONS)[number];
 type ChartLabels = Readonly<Partial<Record<(typeof PPTX_CHART_LABEL_FLAGS)[number], boolean>> & {
   separator?: string; position?: string; hidden?: boolean;

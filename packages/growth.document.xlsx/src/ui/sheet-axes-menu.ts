@@ -1,8 +1,9 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import {sheetLimits,sheetRange,type SheetLayout} from '@mokrew/document/sheet-layout';
 import { button, element, icon, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 import {sheetAxisFit,sheetAxisSizes,sheetAxisVisibility,sheetColumnFieldWidth,type SheetAxis} from './sheet-dimensions.js';
 import {sheetNumberField} from './sheet-number-field.js';
 

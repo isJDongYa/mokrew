@@ -1,8 +1,9 @@
-import { pptxChartTypes, pptxChartType, pptxChartRestriction, pptxChartPreview } from '@mokrew/document/drawing/pptx-chart-types';
-import type { PptxChartType, ChartTypeRestriction } from '@mokrew/document/drawing/pptx-chart-types';
+import { pptxChartTypes, pptxChartType, pptxChartRestriction, pptxChartPreview } from '@mokrew/pptx-shared/pptx-chart-types';
+import type { PptxChartType, ChartTypeRestriction } from '@mokrew/pptx-shared/pptx-chart-types';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const types: Record<PptxChartType, Caption> = {

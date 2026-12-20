@@ -1,6 +1,5 @@
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel } from '@mokrew/workbench/ui/values';
-import { decodePictureData } from '@mokrew/workbench/ui/picture';
+import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Plan = {
@@ -57,7 +56,7 @@ export function openSlideDeliveryCopy(app: Workbench, scope: { id: string; works
       const { content } = await app.api<{content: Export}>('document.preview',
         { ...scope,view:'presentation-export-copy',...confirmed },signal);
       if (!signal.aborted && dialog.open) {
-        download(new Blob([decodePictureData(content.base64)],{type:content.mime}),content.name);
+        download(new Blob([decodeBase64(content.base64)],{type:content.mime}),content.name);
         close();
       }
     } catch (error) {

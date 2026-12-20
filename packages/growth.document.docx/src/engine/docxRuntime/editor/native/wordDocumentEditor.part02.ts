@@ -1,22 +1,23 @@
 // @ts-nocheck
+import { replaceBookmarkTarget } from '@mokrew/docx-shared/bookmark-fields';
 import { commentDurableId as normalizeDurableId } from '../../wordDurableId.js';
 import { docxStage } from '../../diagnostics.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part02.mjs
 import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import * as path from 'node:path';
-import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
-import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
-import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
-import { wordNamespaces, applyWordDocumentCommand, materializeWordAltChunk, deleteWordAltChunk, createAltChunkMaterializedBlock, altChunkRunEdit, requireWordAltChunkTarget, updateWordContentControl, insertWordRepeatingSectionItem, deleteWordRepeatingSectionItem, openWordContentControl, wordContentControlType, assertWordContentControlEditable, parseContentControlBoolean, patchWordCheckbox, setExistingOrWordAttribute, replaceWordContentControlText, wordDataBinding, repeatingSectionItemIndex, requireWordRepeatingSection, wordRepeatingSectionItems, assertRepeatingSectionItemMutationAllowed, assertArrayIndex, resolveRepeatingSectionBinding, renumberClonedContentControls, clearClonedRepeatingSectionItem, clearCustomXmlLeafValues } from './wordDocumentEditor.part01.js';
-import { protectedComplexFieldBoundary, descendantFieldControlTypes, insertWordField, updateWordField, deleteWordField, createComplexFieldNodes, fieldControlRun, fieldTextRun, enumerateWordFieldTargets, requireWordFieldTarget, insertBeforeComplexFieldBoundary, topLevelFieldChild, containsNode, setFieldText, setOptionalWordBooleanAttribute, validatedFieldInstruction, validatedFieldResult, insertWordSymbol, updateWordSymbol, deleteWordSymbol, createWordSymbolRun, setWordSymbolRunFont, requireWordSymbolAtOffset, validatedWordSymbol, wordSymbolCharacter, insertWordMath, updateWordMath, deleteWordMath, requireWordMathTarget, enumerateWordMathTargets, createWordMathExpression, validatedMathMatrix, validateMathDelimiterPair, mathTextRun, mathElement, mathAttribute, wordMathNamespace, validatedMathText, cloneWordElement, cloneOoxmlNode, wordVisibleTextLength, isMathRoot, isMathTextElement, isWordTextElement, removeWordCommentAnchors, findRelatedWordPart, validatedTextOffset, moveWordText, moveWordParagraphs, wordParagraphHasUnresolvedTextRevision, markMovedParagraph } from './wordDocumentEditor.part03.js';
-import { replaceMovedParagraphKind, resolveWordRevision, resolveWordTableStructureRevision, unwrapWordMoveRange, unwrapWordMoveRevisions, collectWordMoveRanges, pairedWordMoveRevision, wordPropertyRevisionKind, resolveWordPropertyRevision, wordTrackChangesEnabled, setWordTrackChanges, openWordSettingsPart, ensureWordSettingsPart, wordRevisionContainerKind, restoreRejectedDeletionText, parseWordAst, wordParagraphs, requireParagraph, requireTable, structuralWordNodeId, tableRows, requireTableRowIndex, requireTableCellPosition, replaceWordText, setWordLastRenderedPageBreaks, stripWordLastRenderedPageBreaks, literalTextMatches, wholeWordMatch, isWordCharacter, createReplacementRun, paragraphId, ensureStableParagraphIdentifiers, ensureStableContextStructuralIdentifiers, replaceEditableParagraphContent, replaceTrackedParagraphContent, replaceTrackedRunFormatting, replaceEditableParagraphNodes, assertWordNoteReferencesPreserved, assertWordDynamicBlocksPreserved, assertWordLastRenderedPageBreaksPreserved, wordLastRenderedPageBreakCountFromEdit, wordLastRenderedPageBreakCount, isWordLastRenderedPageBreakContainer, wordDynamicBlockKeysFromEdit, wordDynamicBlockKeysFromNode, isWordDynamicBlockContainer, wordDynamicBlockKindFromElementName, wordNoteReferenceKeysFromEdit, validatedWordNoteReferenceKey, wordNoteReferenceKeysFromNode, isWordNoteReferenceContainer } from './wordDocumentEditor.part04.js';
-import { repositionWordProtectedZeroWidthRuns, stripWordProtectedZeroWidthRuns, splitWordCurrentNodesAtOffset, wordCurrentTextLength, commonTextAffixes, isLowSurrogate, isHighSurrogate, sliceWordTextRunEdits, wordVisibleTextValue, revisionRuns, deletedWordRun, usedWordRevisionIds, wordRevisionElement, validatedRevisionMetadata, isEditableTextContainer, containsProtectedRunContent, patchParagraphFormat, patchTabStops, patchTrackedParagraphFormat, wordPropertyState, requireListNumberingId, requireParagraphListNumberingId, ensureWordListDefinitions, ensureWordCustomListDefinition, validateWordListDefinition, findMatchingListDefinition, addNumberingPictureBullet, pruneGeneratedWordListDefinitions, referencedWordNumberingIds, isGeneratedListId, collectPictureRelationshipIds, hasInternalRelationshipTarget, findCompatibleNumbering, createListAbstract, nextNumericId, createParagraph, createEditableRunNode, validateWordStructuredInlineElementExclusivity, validateWordStoryReferenceMark, wordStoryReferenceMarkElementName, validateWordNoteSeparatorMark, wordNoteSeparatorMarkElementName, createWordMathAstExpression } from './wordDocumentEditor.part05.js';
-import { importWordMathAstNode, importedMathQualifiedName, existingNamespacePrefix, stableNamespacePrefix, validXmlLocalName, validatedWordHyperlink, createRun, validateWordLastRenderedPageBreakEdit, validateWordDynamicBlockEdit, wordDynamicBlockElementName, validateWordHyphenEdit, validateWordPositionalTabEdit, validateWordRubyEdit, createWordRuby, validateWordBreakEdit, createTable, setWordTableProperties, setWordTableRowProperties, setWordTableCellProperties, patchTrackedWordProperties, patchWordTableProperties, patchWordTableRowProperties, patchWordTableCellProperties, patchWordPropertyValue, patchWordPropertyToggle, patchWordTableWidth, patchWordPointMeasure, patchWordShading, patchWordBorders, patchWordCellMargins, validatedPointValue, validatedShortToken, validatedOoxmlColor, validateWordTableTextDirection, insertWordPropertyChild, insertWordTableRow, deleteWordTableRow, insertWordTableColumn, deleteWordTableColumn, nextWordStructuralRevision, markWordTableRowRevision, markWordTableCellRevision, markWordTableColumnDeletion, mergeWordTableCells, splitWordTableCell } from './wordDocumentEditor.part06.js';
-import { tableCellsForExactGridRange, tableCellAtGridColumn, setTableCellVerticalMerge, tableCellVerticalMerge, ensureWordTableGrid, tableRowGridColumnCount, tableCellGridSpan, setTableCellGridSpan, insertWordTableCellAtGridColumn, deleteWordTableCellAtGridColumn, createTableCell, validatedStructureIndex, createPageBreak, insertBodyBlock, patchSectionLayout, insertWordSectionBreak, deleteWordSectionBreak, setWordHeaderFooter, wordPageNumberField, deleteWordHeaderFooter, wordStoryReferenceInsertionIndex, insertWordNote, updateWordNote, updateWordNoteSpecialStory, nextWordSpecialNoteId, deleteWordNote, openWordNotesPart, ensureWordNotesPart, ensureWordSpecialNoteSettings, createWordNoteElement, createWordSpecialNote, requireWordNote, directWordChildrenInEngine, validatedWordNoteText, validatedWordSectionIndex, validatedPageLength, addWordImage, patchWordImageProperties, updateWordChart, updateWordChartEx } from './wordDocumentEditor.part07.js';
-import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension, replaceChartExLevelPoints, insertBeforeDrawingChildren, updateWordDiagram, WORDPROCESSING_INK_URI, INKML_NAMESPACE, insertWordInk, updateWordInk, deleteWordInkDrawing, requireWordInkTarget, findWordInkTargets, validateWordInkEdit, createInkMlPart, patchInkMlBrush, patchInkMlTraces, inkBrushProperties, inkTraceFormatChannels, inkChannelsForTraces, inkTraceText, formatInkNumber, validatedOptionalDrawingText, updateWordLegacyDrawing, deleteWordLegacyDrawing, requireWordLegacyDrawing, patchVmlShapeStyle, vmlParentGroupCoordinateSpace, vmlGroupCoordinateSpace, parseVmlStyleDeclarations, engineVmlLayoutLength, roundVmlCoordinate, patchVmlTextBoxProperties, patchVmlTextBoxText, patchVmlWrap, patchVmlStyleAttribute, replaceWordOlePart, replaceWordOleLinkTarget, replaceWordOlePreview, replacePartRelationshipTarget, removeRelationshipAndUnusedPart, removePartIfUnreferenced, archivePartIsReferenced, sourcePartPathFromRelationships, getRelationshipId, closestAncestor, closestAncestorByLocalName, pruneEmptyLegacyContainers, validatedDrawingLength, validatedDrawingOffset, validatedDrawingRotation, validatedDrawingColor, validatedMimeType, decodeBinaryPart } from './wordDocumentEditor.part08.js';
-import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension, escapeXml } from './wordDocumentEditor.part09.js';
+import { wordNamespaces } from './wordDocumentEditor.part01.js';
+import { protectedComplexFieldBoundary, cloneWordElement, cloneOoxmlNode, wordVisibleTextLength, isMathRoot,
+  isWordTextElement, removeWordCommentAnchors, findRelatedWordPart, validatedTextOffset,
+  wordParagraphHasUnresolvedTextRevision } from './wordDocumentEditor.part03.js';
+import { wordTrackChangesEnabled, wordParagraphs, requireParagraph, paragraphId, replaceEditableParagraphContent,
+  replaceTrackedParagraphContent, assertWordNoteReferencesPreserved, assertWordDynamicBlocksPreserved,
+  assertWordLastRenderedPageBreaksPreserved } from './wordDocumentEditor.part04.js';
+import { isLowSurrogate, isHighSurrogate, patchParagraphFormat, nextNumericId, createParagraph } from './wordDocumentEditor.part05.js';
+import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
+import { textNode, ensurePartRelationship, ensureContentTypeOverride, ensureWordChild, directWordChild, wordElement,
+  wordAttribute, wordName, attribute, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode,
+  findParent, visit, descendantElementsByLocalName, randomWordId } from './wordDocumentEditor.part09.js';
 
 // Copying or deleting a tracked paragraph mark would duplicate its
 // revision ID or resolve it silently. Require an explicit review action.
@@ -83,7 +84,7 @@ function pasteWordParagraphs(context, entries, partPath, command) {
     assertWordNoteReferencesPreserved(context, [paragraph, ...removalTargets], replacementRuns);
     assertWordDynamicBlocksPreserved([paragraph, ...removalTargets], replacementRuns);
     assertWordLastRenderedPageBreaksPreserved([paragraph, ...removalTargets], replacementRuns);
-    if (wordTrackChangesEnabled(entries, partPath, context.partChanges)) {
+    if (wordTrackChangesEnabled(context.partChanges, partPath)) {
         replaceTrackedParagraphContent(context, paragraph, firstRuns, {
             author: command.revisionAuthor,
             date: command.revisionDate,
@@ -123,7 +124,7 @@ function pasteWordParagraphs(context, entries, partPath, command) {
         insertWordPropertyChild(context, ensureWordChild(context, previous, 'pPr', 0), section);
 }
 
-function addWordComment(entries, documentPartPath, context, command, clock) {
+function addWordComment(documentPartPath, context, command, clock) {
     const parts = context.partChanges;
     let startParagraph = requireParagraph(context, command.startParagraphId);
     let endParagraph = requireParagraph(context, command.endParagraphId);
@@ -140,7 +141,7 @@ function addWordComment(entries, documentPartPath, context, command, clock) {
     const commentText = command.text.trim();
     const author = command.author.trim();
     validateWordCommentTextAndAuthor(commentText, author, command.initials, command.date);
-    const relatedPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts);
+    const relatedPartPath = findRelatedWordPart(parts, documentPartPath, /\/comments$/u);
     const commentsPartPath = relatedPartPath ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
     const commentsDocument = parts.has(commentsPartPath)
         ? parts.read(commentsPartPath)
@@ -179,13 +180,13 @@ function addWordComment(entries, documentPartPath, context, command, clock) {
         const rangeEndIndex = endParagraph.children.indexOf(rangeEndMarker);
         endParagraph.children.splice(rangeEndIndex + 1, 0, reference);
     }
-    if (!relatedPartPath) ensurePartRelationship(entries, documentPartPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
+    if (!relatedPartPath) ensurePartRelationship(parts, documentPartPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/comments'
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments',
-        path.posix.relative(path.posix.dirname(documentPartPath), commentsPartPath), undefined, parts);
-    ensureContentTypeOverride(entries, `/${commentsPartPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml', parts);
-    if (openCommentsIdsPart(entries, documentPartPath, parts)) {
-        ensureWordCommentDurableId(entries, documentPartPath, context, id);
+        path.posix.relative(path.posix.dirname(documentPartPath), commentsPartPath), undefined);
+    ensureContentTypeOverride(parts, `/${commentsPartPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml');
+    if (openCommentsIdsPart(parts, documentPartPath)) {
+        ensureWordCommentDurableId(documentPartPath, context, id);
     }
 }
 
@@ -201,7 +202,7 @@ function createReviewPart(prefix, localName, namespace) {
     return { kind: 'document', children: [root] };
 }
 
-function insertWordBookmark(context, command, localParagraph, reserved = []) {
+function insertWordBookmark(context, command, localParagraph?: ReturnType<typeof requireParagraph>, reserved: string[] = []) {
     let startParagraph = localParagraph ?? requireParagraph(context, command.startParagraphId);
     let endParagraph = localParagraph ?? requireParagraph(context, command.endParagraphId);
     const paragraphs = localParagraph ? [localParagraph] : wordParagraphs(context);
@@ -241,7 +242,7 @@ function insertWordBookmark(context, command, localParagraph, reserved = []) {
     insertCommentBoundary(context, startParagraph, start, startMarker);
 }
 
-function deleteWordBookmark(context, bookmarkId, rename) {
+function deleteWordBookmark(context, bookmarkId, rename?: string) {
     const id = bookmarkId.trim();
     if (!/^\d+$/u.test(id))
         throw new TypeError('DOCX bookmark id must be a non-negative decimal number');
@@ -258,8 +259,8 @@ function deleteWordBookmark(context, bookmarkId, rename) {
         const name=validatedWordBookmarkName(rename);
         const ns=context.wordNamespace;
         const previous=getOoxmlAttribute(starts[0],ns,'name');
-        const replace=code=>code.replace(/(^\s*(?:REF|PAGEREF|NOTEREF|GOTOBUTTON)\s+"?|\\[lb]\s+"?)([\p{L}\p{N}_]+)(?="|\s|$)/giu,
-            (all,prefix,target)=>target.toLowerCase()===previous?.toLowerCase() ? prefix+name : all);
+        const replace = code => replaceBookmarkTarget(code, target =>
+            target.toLowerCase() === previous?.toLowerCase() ? name : undefined);
         setOoxmlAttribute(starts[0],wordName(context,'name'),name);
         for(const [kind,key] of [['hyperlink','anchor'],['fldSimple','instr']]) {
             for(const element of findOoxmlElements(context.root,ns,kind)) {
@@ -306,7 +307,7 @@ function validatedWordBookmarkName(value) {
     return name;
 }
 
-function updateWordComment(entries, documentPartPath, context, command) {
+function updateWordComment(documentPartPath, context, command) {
     const parts = context.partChanges;
     const id = command.commentId.trim();
     if (!id)
@@ -315,7 +316,7 @@ function updateWordComment(entries, documentPartPath, context, command) {
         .filter((field) => command[field] !== undefined);
     if (changedFields.length === 0)
         throw new TypeError('DOCX comment update must contain at least one change');
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
+    const commentsPartPath = findRelatedWordPart(parts, documentPartPath, /\/comments$/u)
         ?? (parts.has(path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml'))
             ? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml')
             : undefined);
@@ -354,7 +355,7 @@ function updateWordComment(entries, documentPartPath, context, command) {
     parts.write(commentsPartPath, commentsDocument);
 }
 
-function deleteWordComment(entries, documentPartPath, context, commentId) {
+function deleteWordComment(documentPartPath, context, commentId) {
     const parts = context.partChanges;
     // Table cells can contain both the thread anchor and mirrored reply anchors.
     // Resolve all IDs against the original part and remove the whole set once.
@@ -362,7 +363,7 @@ function deleteWordComment(entries, documentPartPath, context, commentId) {
     const deletedIds = new Set((tableRemoval ? commentId : [commentId]).map(value => value.trim()));
     if (!deletedIds.size || deletedIds.has(''))
         throw new TypeError('DOCX comment id must not be empty');
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
+    const commentsPartPath = findRelatedWordPart(parts, documentPartPath, /\/comments$/u)
         ?? (parts.has(path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml'))
             ? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml')
             : undefined);
@@ -384,7 +385,7 @@ function deleteWordComment(entries, documentPartPath, context, commentId) {
     for (const id of deletedIds) {
         if (!existingIds.has(id)) throw new Error(`DOCX comment was not found: ${id}`);
     }
-    const extended = openCommentsExtended(entries, documentPartPath, parts);
+    const extended = openCommentsExtended(parts, documentPartPath);
     const commentIdByParagraphId = new Map([...paragraphIdByCommentId].map(([commentIdentifier, paragraphIdentifier]) => [paragraphIdentifier, commentIdentifier]));
     if (commentIdByParagraphId.size !== paragraphIdByCommentId.size)
         throw new Error('Ambiguous DOCX comment paragraph identifiers');
@@ -431,11 +432,11 @@ function deleteWordComment(entries, documentPartPath, context, commentId) {
             && deletedParagraphIds.has((getOoxmlAttribute(node, OOXML_NAMESPACE.word2012, 'paraId') ?? '').toUpperCase())));
         parts.write(extended.partPath, extended.document);
     }
-    deleteWordCommentTaskMetadata(entries, documentPartPath, parts, deletedParagraphIds);
+    deleteWordCommentTaskMetadata(documentPartPath, parts, deletedParagraphIds);
     parts.write(commentsPartPath, commentsDocument);
 }
 
-function replyWordComment(entries, documentPartPath, context, command, clock) {
+function replyWordComment(documentPartPath, context, command, clock) {
     const parts = context.partChanges;
     const parentId = command.commentId.trim();
     const text = command.text.trim();
@@ -443,7 +444,7 @@ function replyWordComment(entries, documentPartPath, context, command, clock) {
     if (!parentId)
         throw new TypeError('DOCX parent comment id must not be empty');
     validateWordCommentTextAndAuthor(text, author, command.initials, command.date);
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
+    const commentsPartPath = findRelatedWordPart(parts, documentPartPath, /\/comments$/u)
         ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
     if (!parts.has(commentsPartPath))
         throw new Error(`DOCX comment was not found: ${parentId}`);
@@ -471,14 +472,14 @@ function replyWordComment(entries, documentPartPath, context, command, clock) {
         wordAttribute(commentContext, 'date', command.date ?? requireDocumentClock(clock).now().toISOString()),
     ], [replyParagraph]));
     parts.write(commentsPartPath, commentsDocument);
-    const extended = ensureCommentsExtended(entries, documentPartPath, parts);
+    const extended = ensureCommentsExtended(parts, documentPartPath);
     ensureCommentExtension(extended.root, parentParagraphId);
     const replyExtension = ensureCommentExtension(extended.root, replyParagraphId);
     setOoxmlAttribute(replyExtension, ooxmlName('w15', 'paraIdParent', OOXML_NAMESPACE.word2012), parentParagraphId);
     parts.write(extended.partPath, extended.document);
     mirrorWordCommentAnchors(context, parentId, id);
-    if (openCommentsIdsPart(entries, documentPartPath, parts)) {
-        ensureWordCommentDurableId(entries, documentPartPath, context, id);
+    if (openCommentsIdsPart(parts, documentPartPath)) {
+        ensureWordCommentDurableId(documentPartPath, context, id);
     }
 }
 
@@ -509,12 +510,12 @@ function mirrorWordCommentAnchors(context, parentId, replyId) {
     visit(context.body);
 }
 
-function setWordCommentResolved(entries, documentPartPath, context, commentId, resolved) {
+function setWordCommentResolved(documentPartPath, context, commentId, resolved) {
     const parts = context.partChanges;
     const id = commentId.trim();
     if (!id)
         throw new TypeError('DOCX comment id must not be empty');
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
+    const commentsPartPath = findRelatedWordPart(parts, documentPartPath, /\/comments$/u)
         ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
     if (!parts.has(commentsPartPath))
         throw new Error(`DOCX comment was not found: ${id}`);
@@ -527,7 +528,7 @@ function setWordCommentResolved(entries, documentPartPath, context, commentId, r
         throw new Error(`DOCX comment was not found: ${id}`);
     const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment);
     parts.write(commentsPartPath, commentsDocument);
-    const extended = ensureCommentsExtended(entries, documentPartPath, parts);
+    const extended = ensureCommentsExtended(parts, documentPartPath);
     const extension = ensureCommentExtension(extended.root, paragraphId);
     setOoxmlAttribute(extension, ooxmlName('w15', 'done', OOXML_NAMESPACE.word2012), resolved ? '1' : '0');
     parts.write(extended.partPath, extended.document);
@@ -597,9 +598,9 @@ const documentTasksPart = {
     contentType: 'application/vnd.ms-office.documenttasks+xml',
 };
 
-function openWordReviewPart(entries, documentPartPath, parts, spec, ensure = false) {
+function openWordReviewPart(documentPartPath, parts, spec, ensure = false) {
     const directory = path.posix.dirname(documentPartPath);
-    const relatedPart = findRelatedWordPart(entries, documentPartPath, spec.match, parts);
+    const relatedPart = findRelatedWordPart(parts, documentPartPath, spec.match);
     const partPath = relatedPart ?? path.posix.join(directory, spec.fileName);
     const exists = parts.has(partPath);
     if (!exists && !ensure) return undefined;
@@ -607,19 +608,19 @@ function openWordReviewPart(entries, documentPartPath, parts, spec, ensure = fal
     const root = document.children.find(node => node.kind === 'element' && node.name.localName === spec.localName);
     if (!root) throw new Error(`DOCX ${spec.localName} root is missing: ${partPath}`);
     if (ensure) {
-        if (!relatedPart) ensurePartRelationship(entries, documentPartPath, spec.relationship,
-            path.posix.relative(directory, partPath), undefined, parts);
-        ensureContentTypeOverride(entries, `/${partPath}`, spec.contentType, parts);
+        if (!relatedPart) ensurePartRelationship(parts, documentPartPath, spec.relationship,
+            path.posix.relative(directory, partPath), undefined);
+        ensureContentTypeOverride(parts, `/${partPath}`, spec.contentType);
     }
     return { partPath, document, root };
 }
 
-function openCommentsExtended(entries, documentPartPath, parts) {
-    return openWordReviewPart(entries, documentPartPath, parts, commentsExtendedPart);
+function openCommentsExtended(parts, documentPartPath) {
+    return openWordReviewPart(documentPartPath, parts, commentsExtendedPart);
 }
 
-function ensureCommentsExtended(entries, documentPartPath, parts) {
-    return openWordReviewPart(entries, documentPartPath, parts, commentsExtendedPart, true);
+function ensureCommentsExtended(parts, documentPartPath) {
+    return openWordReviewPart(documentPartPath, parts, commentsExtendedPart, true);
 }
 
 function ensureCommentExtension(root, paragraphId) {
@@ -635,7 +636,7 @@ function ensureCommentExtension(root, paragraphId) {
     return extension;
 }
 
-function createWordCommentTask(entries, documentPartPath, context, command, clock) {
+function createWordCommentTask(documentPartPath, context, command, clock) {
     const parts = context.partChanges;
     validateCommentTaskUser(command.actor, 'actor');
     validateCommentTaskTitle(command.title);
@@ -643,9 +644,9 @@ function createWordCommentTask(entries, documentPartPath, context, command, cloc
     validateCommentTaskPriority(command.priority);
     const assignees = validateCommentTaskUsers(command.assignees ?? []);
     const timestamp = commentTaskTimestamp(command.time, clock);
-    const durableId = ensureWordCommentDurableId(entries, documentPartPath, context, command.commentId);
+    const durableId = ensureWordCommentDurableId(documentPartPath, context, command.commentId);
     const signedCommentId = durableIdToSignedDecimal(durableId);
-    const part = ensureDocumentTasksPart(entries, documentPartPath, parts);
+    const part = ensureDocumentTasksPart(parts, documentPartPath);
     const taskId = randomTaskGuid();
     const task = taskElement('Task', [taskAttribute('id', taskId)]);
     task.children.push(commentTaskAnchor(signedCommentId));
@@ -675,7 +676,7 @@ function createWordCommentTask(entries, documentPartPath, context, command, cloc
     parts.write(part.partPath, part.document);
 }
 
-function updateWordCommentTask(entries, documentPartPath, context, command, clock) {
+function updateWordCommentTask(documentPartPath, context, command, clock) {
     const parts = context.partChanges;
     validateCommentTaskUser(command.actor, 'actor');
     validateCommentTaskTitle(command.title);
@@ -684,7 +685,7 @@ function updateWordCommentTask(entries, documentPartPath, context, command, cloc
     const assignees = command.assignees === undefined
         ? undefined
         : validateCommentTaskUsers(command.assignees);
-    const part = openDocumentTasksPart(entries, documentPartPath, parts);
+    const part = openDocumentTasksPart(parts, documentPartPath);
     if (!part)
         throw new Error(`DOCX comment task was not found: ${command.taskId}`);
     const task = findDocumentTask(part.root, command.taskId);
@@ -705,7 +706,7 @@ function updateWordCommentTask(entries, documentPartPath, context, command, cloc
     }
     const timestamp = commentTaskTimestamp(command.time, clock);
     let changed = false;
-    const append = (name, attributes) => {
+    const append = (name, attributes?: ReturnType<typeof taskAttribute>[]) => {
         history.children.push(commentTaskEvent(command.actor, timestamp, name, attributes));
         changed = true;
     };
@@ -735,10 +736,10 @@ function updateWordCommentTask(entries, documentPartPath, context, command, cloc
     parts.write(part.partPath, part.document);
 }
 
-function undoWordCommentTaskEvent(entries, documentPartPath, context, command, clock) {
+function undoWordCommentTaskEvent(documentPartPath, context, command, clock) {
     const parts = context.partChanges;
     validateCommentTaskUser(command.actor, 'actor');
-    const part = openDocumentTasksPart(entries, documentPartPath, parts);
+    const part = openDocumentTasksPart(parts, documentPartPath);
     const task = part && findDocumentTask(part.root, command.taskId);
     if (!part || !task)
         throw new Error(`DOCX comment task was not found: ${command.taskId}`);
@@ -760,12 +761,12 @@ function undoWordCommentTaskEvent(entries, documentPartPath, context, command, c
     parts.write(part.partPath, part.document);
 }
 
-function ensureWordCommentDurableId(entries, documentPartPath, context, commentId) {
+function ensureWordCommentDurableId(documentPartPath, context, commentId) {
     const parts = context.partChanges;
     const id = commentId.trim();
     if (!id)
         throw new TypeError('DOCX comment id must not be empty');
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
+    const commentsPartPath = findRelatedWordPart(parts, documentPartPath, /\/comments$/u)
         ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
     if (!parts.has(commentsPartPath))
         throw new Error(`DOCX comment was not found: ${id}`);
@@ -778,7 +779,7 @@ function ensureWordCommentDurableId(entries, documentPartPath, context, commentI
         throw new Error(`DOCX comment was not found: ${id}`);
     const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment).toUpperCase();
     parts.write(commentsPartPath, commentsDocument);
-    const ids = ensureCommentsIdsPart(entries, documentPartPath, parts);
+    const ids = ensureCommentsIdsPart(parts, documentPartPath);
     const ns = OOXML_NAMESPACE.word2016Cid;
     const rows = childOoxmlElements(ids.root, ns, 'commentId');
     const linked = rows.filter(node => getOoxmlAttribute(node, ns, 'paraId')?.toUpperCase() === paragraphId);
@@ -800,24 +801,24 @@ function ensureWordCommentDurableId(entries, documentPartPath, context, commentI
     return durableId;
 }
 
-function openCommentsIdsPart(entries, documentPartPath, parts) {
-    return openWordReviewPart(entries, documentPartPath, parts, commentsIdsPart);
+function openCommentsIdsPart(parts, documentPartPath) {
+    return openWordReviewPart(documentPartPath, parts, commentsIdsPart);
 }
 
-function ensureCommentsIdsPart(entries, documentPartPath, parts) {
-    return openWordReviewPart(entries, documentPartPath, parts, commentsIdsPart, true);
+function ensureCommentsIdsPart(parts, documentPartPath) {
+    return openWordReviewPart(documentPartPath, parts, commentsIdsPart, true);
 }
 
-function openDocumentTasksPart(entries, documentPartPath, parts) {
-    return openWordReviewPart(entries, documentPartPath, parts, documentTasksPart);
+function openDocumentTasksPart(parts, documentPartPath) {
+    return openWordReviewPart(documentPartPath, parts, documentTasksPart);
 }
 
-function ensureDocumentTasksPart(entries, documentPartPath, parts) {
-    return openWordReviewPart(entries, documentPartPath, parts, documentTasksPart, true);
+function ensureDocumentTasksPart(parts, documentPartPath) {
+    return openWordReviewPart(documentPartPath, parts, documentTasksPart, true);
 }
 
-function deleteWordCommentTaskMetadata(entries, documentPartPath, parts, paragraphIds) {
-    const commentsIds = openCommentsIdsPart(entries, documentPartPath, parts);
+function deleteWordCommentTaskMetadata(documentPartPath, parts, paragraphIds) {
+    const commentsIds = openCommentsIdsPart(parts, documentPartPath);
     if (!commentsIds)
         return;
     const durableIds = new Set();
@@ -845,7 +846,7 @@ function deleteWordCommentTaskMetadata(entries, documentPartPath, parts, paragra
     }
     // Follow the relationship. A conventionally named unrelated part may
     // contain records from another owner and must not be pruned.
-    const extraPath = findRelatedWordPart(entries, documentPartPath, /\/commentsExtensible$/u, parts);
+    const extraPath = findRelatedWordPart(parts, documentPartPath, /\/commentsExtensible$/u);
     if (extraPath && parts.has(extraPath)) {
         const extra = parts.read(extraPath);
         const ns = OOXML_NAMESPACE.word2018Cid;
@@ -859,7 +860,7 @@ function deleteWordCommentTaskMetadata(entries, documentPartPath, parts, paragra
             parts.write(extraPath, extra);
         }
     }
-    const tasks = openDocumentTasksPart(entries, documentPartPath, parts);
+    const tasks = openDocumentTasksPart(parts, documentPartPath);
     if (!tasks)
         return;
     tasks.root.children = tasks.root.children.filter((node) => {
@@ -972,7 +973,7 @@ const DOCUMENT_TASK_ACTIONS = new Set([
     'Priority', 'Delete', 'Undelete', 'Undo',
 ]);
 
-function commentTaskEvent(actor, time, actionName, actionAttributes, signedCommentId) {
+function commentTaskEvent(actor, time, actionName, actionAttributes, signedCommentId?: string) {
     return taskElement('Event', [taskAttribute('id', randomTaskGuid()), taskAttribute('time', time)], [
         taskElement('Attribution', taskUserAttributes(actor)),
         ...(signedCommentId ? [commentTaskAnchor(signedCommentId)] : []),

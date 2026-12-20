@@ -1,3 +1,4 @@
+import { installed, treeLock } from './document-check.mjs';
 // A live onProgress callback re-enters the real evaluator. The first result
 // must neither replace newer edits nor reach the XML cache on disk.
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync as read,writeFileSync as write,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
-import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 const name='arch07-input-2c48c867e20f.xlsx',sheet='workbook:sheet:1';
 const file=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','xlsx',name),input=read(file);
 const sha=data=>createHash('sha256').update(data).digest('hex');
@@ -80,4 +81,4 @@ for(const mode of ['abort','stale','abort-only']){
   }finally{s.close()}
 }
 assert.equal(sha(read(file)),sha(input));
-write(join(out,'cycles.json'),JSON.stringify({name,original:sha(input),build:sha(read('dist/tree/tree-lock.json')),outputs},null,2)+'\n');
+write(join(out,'cycles.json'),JSON.stringify({name,original:sha(input),build:sha(read(treeLock)),outputs},null,2)+'\n');

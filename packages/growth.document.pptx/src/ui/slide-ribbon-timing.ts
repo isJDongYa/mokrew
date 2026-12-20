@@ -1,8 +1,9 @@
-import { pptxTransitionDuration } from '@mokrew/document/drawing/pptx-transition';
+import { pptxTransitionDuration } from '@mokrew/pptx-shared/pptx-transition';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { slideTargets } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import { numeric, object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { animationGallery } from './slide-animation-gallery.js';
 import type { MotionDrawing } from './slide-motion-path.js';

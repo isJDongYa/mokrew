@@ -1,8 +1,8 @@
+import type { SheetSelection } from './sheet-workbench.js';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { records, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
+import { records, type Fields } from '@mokrew/contracts/field-values';
 import {sheetRange} from '@mokrew/document/sheet-layout';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
 
 type Options = {
   tools:OfficeTools;

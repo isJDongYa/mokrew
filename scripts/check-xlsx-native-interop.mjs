@@ -1,8 +1,9 @@
+import { installed } from './document-check.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {createXlsxDocumentSession} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createXlsxDocumentSession } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 
 const [folder,mode='check']=process.argv.slice(2);
 const load=name=>readFileSync(join(folder,name));

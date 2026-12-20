@@ -1,5 +1,5 @@
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/growth.web/ui/web';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
 export function slideDesignMenu(view: OfficeView, presentation: Fields, slide?: Fields) {
   const { tools } = view;

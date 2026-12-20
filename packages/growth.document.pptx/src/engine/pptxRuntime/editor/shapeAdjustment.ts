@@ -1,7 +1,7 @@
 import { drawingShapeHandleAxes, editDrawingCustomPath, resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource, DrawingPathEdit, Guide } from '@mokrew/document/drawing/shape-geometry-core';
 
-import { pptxInsertableShapePresets, pptxInsertableConnectorPresets } from '@mokrew/document/drawing/pptx-drawing-presets';
+import { pptxInsertableShapePresets, pptxInsertableConnectorPresets } from '@mokrew/pptx-shared/pptx-drawing-presets';
 
 type Shape = {
   type?: string;

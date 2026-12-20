@@ -1,4 +1,4 @@
-import { pageFrame } from '@mokrew/document/drawing/drawing-frame';
+import { pageFrame } from '@mokrew/pptx-shared/drawing-frame';
 import { pptxPictureCanvas } from '../presentation/pictureRaster.js';
 import { measurePptxText, type Props } from './textLayout.js';
 import { pageFonts } from './pageFonts.js';

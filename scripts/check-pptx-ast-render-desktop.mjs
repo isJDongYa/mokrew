@@ -246,14 +246,26 @@ export async function checkPptxAstRenderDesktop({
     const native = createPptxDocumentSession(path, readFileSync(path));
     // Give the detached tree an image absent from the on-disk document and
     // the reader cache. Rendering must resolve its live handle through Editor.
-    const source = native.ast().resourcePaths.find(path => path.endsWith('.png'));
-    const image = native.readPreviewResource(source);
+    // Exact bytes already in the package intentionally reuse their part. Draw
+    // distinct pixels so this check also exercises a genuinely new handle.
+    const dataBase64 = await evaluate(`(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 19;
+      canvas.height = 13;
+      const brush = canvas.getContext('2d');
+      brush.fillStyle = '#8751bb';
+      brush.fillRect(0, 0, 19, 13);
+      brush.fillStyle = '#fff';
+      brush.fillRect(3, 4, 5, 8);
+      return canvas.toDataURL('image/png').split(',')[1];
+    })()`);
     const receipt = native.apply({ kind:'presentation.addImage', slideId:native.ast().presentation.slides[0].id,
       name:'Detached image', bounds:{ x:200000, y:200000, width:1200000, height:900000 },
-      mimeType:image.mimeType, dataBase64:image.bytes.toString('base64') });
+      mimeType:'image/png', dataBase64 });
     const ast = native.ast();
     const inserted = ast.presentation.slides[0].elements.find(item => item.name === 'Detached image');
-    assert.ok(receipt.resourceChanges.added.includes(inserted.resourceId));
+    assert.deepEqual(receipt.resourceChanges.added, [inserted.resourceId]);
+    assert.equal(native.readPreviewResource(inserted.resourceId).bytes.toString('base64'), dataBase64);
     const usable = new Map(ast.resourcePaths.map(id => {
       const resource = native.readPreviewResource(id);
       return [id, { mime:resource.mimeType, base64:resource.bytes.toString('base64') }];

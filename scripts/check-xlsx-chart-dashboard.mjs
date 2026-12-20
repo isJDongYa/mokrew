@@ -78,7 +78,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.deepEqual(charts(doc).map(chart=>[chart.title, chart.plots[0].series[0].values[0]]),[['Verified flow',20],['Reserve',40]]);
     const cache = doc.apply({kind:'sheet.refreshWorksheetCharts',sheetId:dashboard.id});
     assert.equal(cache.changed,false,'both charts were synchronized by the precedent edit');
-    assert.equal(doc.state().legacyFallbackCount,0);
     const saved = doc.save();
     assertDashboardPackage(original,saved);
     const reopened = open(file,saved);

@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 
 const fixtures=resolve(process.argv[2]??process.env.MOKREW_XLSX_FIXTURES??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx');
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const load=name=>import(pathToFileURL(join(tree,'node_modules/@mokrew',name)));
 const runtime='growth.document.xlsx/dist/engine/xlsxRuntime/';
 const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await load(runtime+'session.js');
@@ -33,7 +33,7 @@ function reopens(book,verify) {
   for (const mode of ['incremental','full']) {
     const bytes=book.compile({mode}).bytes;
     const reopened=open('formula-syntax.xlsx',bytes);
-    try {verify(reopened,xml(bytes),mode);assert.equal(reopened.state().legacyFallbackCount,0)}
+    try {verify(reopened,xml(bytes),mode);}
     finally {reopened.close()}
   }
 }

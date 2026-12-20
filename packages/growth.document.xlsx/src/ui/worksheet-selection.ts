@@ -1,5 +1,5 @@
-import { records as list, stringValue as text, type Fields } from '@mokrew/workbench/ui/values';
-import type { SheetViewAnchor } from '@mokrew/growth.web/ui/web';
+import type { SheetViewAnchor } from './sheet-view.js';
+import { records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 
 export function newWorksheetSelection(mutation: Fields, sheets: Fields[]): SheetViewAnchor | undefined {
   const [create, write, ...more] = mutation.kind === 'document.batch' ? list(mutation.commands) : [mutation];

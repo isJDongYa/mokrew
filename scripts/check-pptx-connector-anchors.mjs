@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-43-native-contours-and-fills.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-connector-anchors');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -57,7 +57,6 @@ test('PPTX-A023 and E175 keep the native connector associated with its selected 
     assert.ok(move.changedNodeIds.some(id => id.endsWith(':8')));
     checkFinalConnections(session);
     assert.equal(locate(locate('8').startConnection.shapeId).nodeId,targetId);
-    assert.equal(session.state().legacyFallbackCount,0);
     const written = session.serialize();
     const updated = readOoxmlArchive(written);
     for (const [part,data] of archive) if (part !== 'ppt/slides/slide1.xml') assert.deepEqual(updated.get(part),data,part);

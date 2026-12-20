@@ -24,7 +24,6 @@ async function verify() {
   const view = (session, fields) => session.readWorkbookView({ view: 'revisionHistory', ...fields });
   const check = source.apply({ kind: 'sheet.setTypedCell', sheetId: revenue, cell: 'B4', content: { kind: 'number', value: 183 } });
   assert.ok(check.changed);
-  assert.equal(source.state().legacyFallbackCount, 0);
   const saved = source.save();
   const reopened = open(sourcePath, saved);
   const after = reopened.ast().workbook.revisionHistory;

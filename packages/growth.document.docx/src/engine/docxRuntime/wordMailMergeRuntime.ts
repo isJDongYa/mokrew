@@ -122,7 +122,8 @@ export function documentBytesAfterMerge(record, filePath, clock) {
 function editMergeSnapshot(ast, entries, filePath, command, clock) {
   const next = editDocxParts(ast, entries, command, clock);
   return next.changedParts.length ? {
-    entries: next.entries, ast: parseDocxDocumentAst(next.entries, filePath, next.xmlParts, ast.sourceMissingTargets, next.embeddedWorkbooks, ast.sourceReferenceProblems),
+    entries: next.entries, ast: parseDocxDocumentAst(next.entries, filePath,
+      { xmlParts: next.xmlParts, source: ast, embeddedWorkbooks: next.embeddedWorkbooks }),
   }
     : { entries, ast };
 }

@@ -95,7 +95,6 @@ function round(doc,check,label,paths=[page]){
     const again=open('Rules.xlsx',saved,{preview:false});
     try{check(again)}finally{again.close()}
   }
-  assert.equal(doc.state().legacyFallbackCount,0);
 }
 for(const [file,sheets]of Object.entries(files))test('S-G003-008 source '+file,t=>{
   const raw=read(file),doc=start(t,raw),initial=unzipSync(raw);

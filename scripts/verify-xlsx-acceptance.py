@@ -3,6 +3,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -12,34 +13,27 @@ import shutil
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-
 def require(ok, message):
     if not ok:
         raise ValueError(message)
 
-
 def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
-
 def data(path):
     return json.loads(path.read_bytes())
-
 
 def rows(path):
     with path.open(encoding='utf-8-sig', newline='') as stream:
         return list(csv.reader(stream, delimiter='\t'))[1:]
 
-
 def git(*args):
     return subprocess.check_output(['git', *args]).decode().strip()
-
 
 def checked_file(base, name, *, allow_empty=False):
     path = (base/name).resolve()
     require(base in path.parents and path.is_file() and (allow_empty or path.stat().st_size), 'missing evidence '+name)
     return path
-
 
 def verify_runs(folder):
     suite = runpy.run_path(str(Path(__file__).with_name('run-xlsx-corpus.py')))
@@ -51,7 +45,7 @@ def verify_runs(folder):
         total = 0
         for script, log, code, count, seconds, sha in runs:
             name = log.removesuffix('.log')
-            source = 'scripts/check-document-checklists.mjs' if name == 'checklists' else 'scripts/check-xlsx-'+name+'.mjs'
+            source = suite['SCRIPTS'].get(name, {}).get('script')
             require(script == source and name in expected and log == name+'.log', 'unexpected '+script)
             require(code == '0' and int(count or 0) >= expected.pop(name) and float(seconds) > 0, 'incomplete '+script)
             require(digest(folder/area/log) == sha, area+' log mismatch '+log)
@@ -59,7 +53,6 @@ def verify_runs(folder):
         results[area] = [len(runs), total]
     require(results['回归'] == results['轨迹'], 'trace run lost tests')
     return results
-
 
 def check_external(folder, history):
     capture = data(folder/'本轮对照.json')
@@ -101,7 +94,6 @@ def check_external(folder, history):
             {'injected':477,'before':477,'sourceCounts':{'calculated':477},'differences':[]}, 'poisoned cache')
     return semantics['counts']
 
-
 def verify_disclosure(design):
     folder = design/'XLSX差异清单'
     md = folder/'XLSX差异清单.md'
@@ -131,7 +123,6 @@ def verify_disclosure(design):
             require(digest(path) == sha and path.stat().st_size == int(size), 'difference evidence '+name)
             files.append(path)
     return files
-
 
 def checklist(folder, first, second):
     labels = {r[4] for r in rows(first/'回归索引.tsv')}
@@ -182,7 +173,6 @@ def checklist(folder, first, second):
             result.append([ident,priority,title,'通过',links,';'.join(dict.fromkeys(mapped)),note])
     return ''.join('\t'.join(row)+'\n' for row in result)
 
-
 def archives(design, first, second):
     # The old receipt includes the public, evolving difference list. Its original
     # bytes now live under the dated archive and must still match the old receipt.
@@ -200,7 +190,6 @@ def archives(design, first, second):
     for _, _, _, status, name, sha in rows(first/'回归索引.tsv'):
         require(status=='通过' and digest(checked_file(first,name))==sha, name)
     print('Historical K1 logs and K2 / K3 receipts verified')
-
 
 def negative(folder):
     # Use real copies, not hard links into a sealed or user-owned folder.
@@ -229,7 +218,6 @@ def negative(folder):
             print('rejected',name)
         subprocess.run(args,check=True)
         print(len(cases),'negative controls passed')
-
 
 def run(folder, mode):
     design = folder.parents[2]
@@ -260,7 +248,7 @@ def run(folder, mode):
     current = {n:digest(Path(n)) for n in sorted(set(tracked)) if n and Path(n).is_file()}
     require(current==source, 'worktree differs from independent build')
     require((folder/'基准提交.txt').read_text().strip()==git('rev-parse','HEAD'), 'checkout changed during the run')
-    packages = Path('dist/tree/node_modules/@mokrew')
+    packages = Path(os.environ.get('MOKREW_DOCUMENT_TREE', 'dist/tree'))/'node_modules/@mokrew'
     build = {}
     for name in ('contracts','document','growth.document.xlsx','growth.documents'):
         files = sorted((packages/name/'dist').rglob('*.js'))
@@ -302,7 +290,6 @@ def run(folder, mode):
         require(not git('status','--porcelain'), 'release requires clean source')
     print('K1 160 + K2 64 checked, %d samples, %d evidence hashes, %d built modules'%(len(library),len(files),len(build)))
     print(results, semantics)
-
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)

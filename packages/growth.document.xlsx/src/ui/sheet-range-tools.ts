@@ -1,12 +1,13 @@
+import type { SheetSelection } from './sheet-workbench.js';
 import { openAdvancedFilter } from './sheet-advanced-filter.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { sheetTextTools } from './sheet-text-tools.js';
 import { sheetFillTools } from './sheet-fill-tools.js';
 import { sheetAddress,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { SheetSelection } from '@mokrew/document/ui/office-workbench';
 
 type Read=(request:Fields)=>Promise<Fields>;
 type Operation='rank'|'count'|'markDuplicate'|'markUnique'|'extractDuplicate'|'extractUnique';

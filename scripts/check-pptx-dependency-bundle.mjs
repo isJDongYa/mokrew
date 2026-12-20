@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -8,7 +9,6 @@ import { pathToFileURL } from 'node:url';
 const name = 'pptx-83-licensed-presentation-dependencies.pptx';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-dependency-bundle');
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
@@ -76,7 +76,6 @@ test('PPTX-E205/E352 reads native alternative text and packages only dependencie
       assert.deepEqual(getAssets(reopened),items);
       assert.equal(reopened.preview({view:'presentation-dependency-bundle',selected:request}).base64,result.base64);
     } finally { reopened.close() }
-    assert.equal(session.state().legacyFallbackCount,0);
     session.apply({kind:'presentation.deleteShape',slideId,shapeId:'4'});
     session.apply({kind:'presentation.deleteShape',slideId,shapeId:'6'});
     assert.equal(getAssets(session).some(item=>item.id===image),false);

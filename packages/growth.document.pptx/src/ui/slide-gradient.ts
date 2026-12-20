@@ -1,5 +1,5 @@
-import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 type Point = { x: number; y: number };
 type Region = { x: number; y: number; width: number; height: number };

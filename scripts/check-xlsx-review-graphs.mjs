@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 // The checking paths here operate only on captured outputs. Build the expected
 // integer values independently of the workbook's evaluator and scheduling order.
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
-import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+const { createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 import {fixture,patch,sheet,set,formula} from './xlsx-review-fixtures.mjs';
 const folder=process.argv[2],targets=process.argv.slice(3);
 const hash=data=>createHash('sha256').update(data).digest('hex');

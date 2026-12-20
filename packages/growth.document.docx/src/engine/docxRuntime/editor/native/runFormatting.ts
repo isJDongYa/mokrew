@@ -1,5 +1,5 @@
 // @ts-nocheck
-import {wordLigatures} from '@mokrew/document/docx/open-type';
+import {wordLigatures} from '@mokrew/docx-shared/open-type';
 import { OOXML_NAMESPACE, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import {nextDocumentIdentifierBytes} from './wordIdentifiers.js';
 import { patchWordShading } from './wordDocumentEditor.part06.js';

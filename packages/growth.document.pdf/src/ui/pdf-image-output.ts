@@ -1,6 +1,6 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
-import { officeLabel } from '@mokrew/workbench/ui/values';
+import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { ScanExport } from './pdf-scan-panel.js';
 
@@ -82,7 +82,7 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
         background:background.value,color:color.value,turn:Number(turn.value),crop:margins.map(node=>node.valueAsNumber),printComments:comments.checked,printForms:forms.checked},cancel);
       cancel.throwIfAborted();
       if (download) {
-        save(new Blob([Uint8Array.from(atob(file.base64),letter=>letter.charCodeAt(0))],{type:file.mimeType}),file.name);
+        save(new Blob([decodeBase64(file.base64)],{type:file.mimeType}),file.name);
         dialog.close();
         return;
       }

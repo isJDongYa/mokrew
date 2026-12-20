@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 // Run from a format's checkout: node <this script> <format> <417 fixture directory>
 import { fixtureEngine } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
@@ -8,7 +9,6 @@ import {pathToFileURL} from 'node:url';
 
 const [format,folder]=process.argv.slice(2);
 const name={docx:'D417.docx',xlsx:'X417.xlsx',pptx:'P417.pptx',pdf:'R417.pdf'}[format];
-const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load=(pkg,module)=>import(pathToFileURL(join(tree,'node_modules/@mokrew',pkg,'dist',module+'.js')));
 const {RunningTree}=await load('tree','startup');
 const {documentEngine}=await load('contracts','document-engine');

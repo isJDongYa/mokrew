@@ -1,9 +1,10 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { probe } from './check-docx-page-geometry-desktop.mjs';
-import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 
 export const coreFixtures = ['docx-04-multilingual-formatting.docx','docx-32-river-gate-asset-register.docx'];
 

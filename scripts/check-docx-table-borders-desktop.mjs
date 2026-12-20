@@ -1,3 +1,4 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -106,7 +107,7 @@ export async function checkDocxTableBorders(context) {
 async function checkStrictCell(context) {
   const {evaluate,mouseClick,resize,project,saveDocument,reopenSavedOffice,shot,passed,until}=context;
   const {scenario,word,clickGlyph,fill,submit,modal,roundtrip,observe,record}=localDocxDriver(context);
-  const {createDocxDocumentSession:open}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  const {createDocxDocumentSession:open}=await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
   const path=join(project,strictName);
   const grid=w=>w.blocks.find(b=>b.type==='table');
   const cell=w=>grid(w).rows[0].cells[0];

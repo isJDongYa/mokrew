@@ -1,6 +1,7 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, officeLabel, records } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import { numeric, object, records } from '@mokrew/contracts/field-values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 import { slideShapeBounds, suppressSlideGestureClick } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { slideGestureReadout, slidePointerCoordinates } from './slide-canvas-coordinates.js';

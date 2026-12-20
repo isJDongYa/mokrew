@@ -28,12 +28,7 @@ const DEFAULT_XML_LIMITS = Object.freeze({
     maxTotalTextCharacters: 256 * 1024 * 1024,
     maxNameCharacters: 4_096,
 });
-export function decodeOoxmlXmlSource(bytes: Uint8Array): string {
-    const [first, second] = bytes;
-    const utf16Le = first === 0xFF && second === 0xFE || first === 0x3C && second === 0;
-    const utf16Be = first === 0xFE && second === 0xFF || first === 0 && second === 0x3C;
-    return new TextDecoder(utf16Le ? 'utf-16le' : utf16Be ? 'utf-16be' : 'utf-8', { fatal: true }).decode(bytes);
-}
+export { decodeOoxmlXmlSource, ooxmlXmlEncoding, encodeOoxmlXmlSource } from './xmlEncoding.js';
 
 export function parseOoxmlXml(source, fileName, limits = {}) {
     const request = activeOoxmlBudget();
@@ -216,7 +211,7 @@ export function visitOoxmlElements(parent, visitor) {
 export function firstOoxmlElement(parent, namespaceUri, localName) {
     return parent.children.find((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri && node.name.localName === localName);
 }
-export function childOoxmlElements(parent, namespaceUri, localName) {
+export function childOoxmlElements(parent, namespaceUri?: string, localName?: string) {
     return parent.children.filter((node) => node.kind === 'element'
         && (namespaceUri === undefined || node.name.namespaceUri === namespaceUri)
         && (localName === undefined || node.name.localName === localName));

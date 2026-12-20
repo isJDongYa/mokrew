@@ -1,8 +1,9 @@
+import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { OfficeView, WordSelection } from '@mokrew/document/ui/office-workbench';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import { wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
 import { openWordSurfaceBorders, type SurfaceTarget } from './word-borders.js';
@@ -19,7 +20,7 @@ const positions = [
 ] as const;
 type Choice = { side:string; stroke:Fields; shading:Fields|null };
 const choices=new WeakMap<OfficeTools,Choice>();
-export function wordParagraphPaint(view:OfficeView,word:Fields,paragraphs:Fields[],allowed:boolean,
+export function wordParagraphPaint(view:WordWorkbench,word:Fields,paragraphs:Fields[],allowed:boolean,
   command:(properties:Fields)=>Fields|undefined,target:WordSelection,pen?:WordTablePen,
   text?:{format:Fields;patch:(values:Fields)=>Fields|undefined}) {
   const tools=view.tools;

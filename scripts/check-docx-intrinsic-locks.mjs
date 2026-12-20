@@ -1,10 +1,11 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
-import {evaluateWordFieldResults} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/wordFieldEvaluation.js';
+const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
+const { evaluateWordFieldResults } = await installed('growth.document.docx/dist/engine/docxRuntime/wordFieldEvaluation.js');
 import {fixture,groups,filename,values,verify} from './docx-intrinsic-fields.mjs';
 const [root,out]=process.argv.slice(2);
 const source=join(root,'__echoink_document_fixtures__','docx',filename);

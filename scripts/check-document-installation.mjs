@@ -10,14 +10,43 @@ import { fileAssociations } from './file-associations.mjs';
 const tree = resolve(process.argv[2] ?? 'dist/tree');
 const manifest = JSON.parse(readFileSync(join(tree, 'tree-lock.json')));
 const formats = manifest.selection.formats;
+for (const format of ['docx', 'xlsx', 'pptx']) {
+  const name = '@mokrew/' + format + '-shared';
+  assert.equal(Boolean(manifest.packages[name]), formats.includes(format), name);
+  assert.equal(existsSync(join(tree, 'node_modules', name)), formats.includes(format), name);
+  assert.equal(manifest.components.some(part => part.package === name), false, name);
+}
 if (manifest.selection.browser) {
   const { documentExtensions } = await import('@mokrew/contracts/file-format');
   const page = readFileSync(join(tree, 'node_modules/@mokrew/growth.web/assets/index.html'), 'utf8');
   const panels = readFileSync(join(tree, 'node_modules/@mokrew/growth.web/assets/panels.css'), 'utf8');
   assert.equal(panels.includes('.document-find '), formats.length > 0);
-  for (const [format, selector] of Object.entries({ docx: '.word-zoom-slider', xlsx: '.worksheet-paste-special',
-    pptx: '.office-slide-sorter-card', pdf: '.pdf-object-panel' })) {
-    assert.equal(panels.includes(selector), formats.includes(format), selector);
+  for (const selector of ['.word-properties-grip {', '.pdf-scan-preview > footer', '.word-comment-card {']) {
+    assert.equal(panels.includes(selector), formats.length > 0, selector);
+  }
+  for (const [format, selectors] of Object.entries({
+    docx: ['.word-zoom-slider', '.word-paragraph-settings fieldset', '--word-paper-ink:'],
+    xlsx: ['.worksheet-paste-special', '.worksheet-filter-dialog', '--sheet-surface:'],
+    pptx: ['.office-slide-sorter-card', '.office-slide-chart-filter-preview', '--slide-page-edge:'],
+    pdf: ['.pdf-object-panel', '.pdf-navigation-grip', '--pdf-page-surface:'],
+  })) {
+    for (const selector of selectors) assert.equal(panels.includes(selector), formats.includes(format), selector);
+  }
+  const map = JSON.parse(page.match(/<script type="importmap">([\s\S]*?)<\/script>/u)[1]);
+  const imports = {};
+  for (const name of Object.keys(manifest.packages)) {
+    if (manifest.components.some(part => part.package === name)) continue;
+    const pkg = JSON.parse(readFileSync(join(tree, 'node_modules', name, 'package.json'), 'utf8'));
+    for (const [key, entry] of Object.entries(pkg.exports ?? {})) {
+      const path = entry.default.slice(2);
+      if (manifest.browser.includes('node_modules/' + name + '/' + path)) {
+        imports[name + key.slice(1)] = '/_pkg/' + name.slice('@mokrew/'.length) + '/' + path;
+      }
+    }
+  }
+  assert.deepEqual(map, { imports });
+  for (const format of ['docx', 'xlsx', 'pptx']) {
+    assert.equal(Object.keys(imports).some(key => key.startsWith('@mokrew/' + format + '-shared/')), formats.includes(format), format);
   }
   const editors = JSON.parse(page.match(/data-document-editors='([^']+)'/u)[1]);
   assert.deepEqual(editors, Object.fromEntries(formats.map(format => [format, documentExtensions[format]])));

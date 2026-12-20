@@ -1,4 +1,4 @@
-import { numeric, object, records, type Fields } from './chart-values.js';
+import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
 
 type Series = { index:number; values:number[]; missing?:Set<number> };
 type Datum = { x:number; y:number };

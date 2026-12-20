@@ -113,7 +113,7 @@ export async function checkDocxFlow(ctx) {
   const input=await check('device');
   const first=await status();
   assert.equal(first.mode,'edit');
-  const module=join(tree,'node_modules/@mokrew/document/dist/docx/reflow.js');
+  const module=join(tree,'node_modules/@mokrew/docx-shared/dist/reflow.js');
   const predict=(capacity,file)=>{
     write('input-'+file+'.json',{capacity,metrics:input.metrics});
     execFileSync(process.execPath,['--input-type=module','-e',solver,module,join(out,'input-'+file+'.json'),join(out,file+'.json')]);

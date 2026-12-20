@@ -17,6 +17,16 @@ const frame=id=>stage+' [data-presentation-shape="'+id+'"] .office-slide-media-f
 const form='.form-popover form';
 export const pptxTransportFixtures=[name];
 
+async function closePlayer({ ui, call, evaluate, until, mouseClick }) {
+  const point = await evaluate('(() => { const r = '+ui(close)+'.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()');
+  // The controls auto-hide during playback. Move the pointer before checking the click target.
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x - 2, y: point.y });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  await until(() => evaluate(ui(close)+'.contains(document.elementFromPoint('+point.x+','+point.y+'))'),
+    'reveal the playback toolbar and hit the close button');
+  await mouseClick(close);
+}
+
 export async function checkPptxAudioSpanDesktop(context){
   const {evaluate,ui,hit,shot,until,mouseClick,valueOf}=context;
   const snapshot=shapes=>{
@@ -96,7 +106,7 @@ export async function checkPptxAudioSpanDesktop(context){
     await go(1);
     await until(()=>evaluate('(()=>{const a='+ui(source)+';return a&&a!==music&&!a.paused})()'),'restart once on the originating page');
     assert.equal(await evaluate(ui(stage)+'.querySelectorAll("audio.office-slide-media").length'),1);
-    await mouseClick(close);await until(()=>evaluate('!'+ui(stage)),'finish the show and release the audio');
+    await closePlayer(context);await until(()=>evaluate('!'+ui(stage)),'finish the show and release the audio');
     readings[label]=trace;
   };
   await travel('live');
@@ -227,7 +237,7 @@ export async function checkPptxVideoTracksDesktop(context){
       cues.push(actual);
       await shot('pptx-videoTracks-'+expected.length+'-'+actual.language);
     }
-    await mouseClick(close);await until(()=>evaluate('!'+ui(stage)),'return from showing the movie');return cues;
+    await closePlayer(context);await until(()=>evaluate('!'+ui(stage)),'return from showing the movie');return cues;
   };
   await finish([],{},(changed,before,after)=>{
     const rels=strFromU8(after['ppt/slides/_rels/slide1.xml.rels']);
@@ -293,7 +303,7 @@ export async function checkPptxLinkedVideoDesktop(context){
   await tab('放映');await tool('从头放映');await wait(frame(video.id)+' .office-slide-play','enable the confirmed link');
   await mouseClick(frame(video.id)+' .office-slide-play');
   await until(()=>evaluate(ui(frame(video.id)+' video')+'?.currentTime>.05'),'decode the authorized file during the show');
-  await shot('pptx-linkedVideo-open-authorized');await mouseClick(close);
+  await shot('pptx-linkedVideo-open-authorized');await closePlayer(context);
   context.passed('U-D13','U-D14');
 }
 

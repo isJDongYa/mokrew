@@ -70,8 +70,8 @@ export async function checkClipboardCut(ctx){
   for(const width of [1820,1050]){
     await ctx.resize(width,930);await frame();await frame();
     const first=tool('格式刷');
-    if(!await evaluate('Boolean('+ui(first)+'?.getClientRects().length)')) await click('.office-group-slot[data-sheet-home=clipboard] .office-group-trigger');
-    const layout=await evaluate('Array.from(document.querySelectorAll(".sheet-ribbon [data-sheet-home=clipboard] .office-action"),b=>{const r=b.getBoundingClientRect();return [b.ariaLabel,Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]})');
+    if(!await evaluate('Boolean('+ui(first)+'?.getClientRects().length)')) await click('.office-group-slot[data-office-group-key=clipboard] .office-group-trigger');
+    const layout=await evaluate('Array.from(document.querySelectorAll(".sheet-ribbon [data-office-group-key=clipboard] .office-action"),b=>{const r=b.getBoundingClientRect();return [b.ariaLabel,Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]})');
     assert.deepEqual(layout.map(([id])=>id),toolNames);
     const [brush,main,options,cut,copy,arrow]=layout;
     assert.ok(brush[1]>0&&brush[1]<main[1]&&main[1]<options[1]&&options[1]<cut[1]);
@@ -212,7 +212,7 @@ export async function checkClipboardSettings(ctx){
   await put('K4','Keep me');await settings('F4','K4');await use('comments');
   await roundtrip(false,true,hasReview);
   assert.deepEqual(await get('K4'),['Keep me']);
-  await put('J4','=C4+3');await select('J4');await painted();await click('.sheet-ribbon [data-sheet-home=numbers] button[aria-label="百分比"]');await painted();
+  await put('J4','=C4+3');await select('J4');await painted();await click('.sheet-ribbon [data-office-group-key=numbers] button[aria-label="百分比"]');await painted();
   const code=async ref=>(await read())[ref]?.style.numberFormat;
   await roundtrip('General','0%',()=>code('J4'));
   assert.ok(!(await read()).J5?.occupied && (await code('J5')??'General')==='General','a name-box jump must not style the previous cell');

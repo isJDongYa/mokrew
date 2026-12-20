@@ -1,4 +1,4 @@
-import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export type ReviewBlock = {
   slideId: string; shapeId: string; cellId?: string; paragraphs: Fields[];

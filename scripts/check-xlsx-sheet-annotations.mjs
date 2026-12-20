@@ -1,12 +1,11 @@
+import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync} from 'fflate';
-import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
-  from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {annotationObjects,insertNotes,removeAnnotations,sheetAnnotationTools}
-  from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-annotation-tools.js';
+const { createEmptyXlsxDocumentSession: blank,createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+const { annotationObjects,insertNotes,removeAnnotations,sheetAnnotationTools } = await installed('growth.document.xlsx/dist/ui/sheet-annotation-tools.js');
 
 const sheet='workbook:sheet:1',zh=(s)=>s;
 const options={preview:false};

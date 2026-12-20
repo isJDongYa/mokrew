@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,6 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtureFolder = join(resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx'), 'regressions/timing-deletion');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-delete-shape');
 const metadata = JSON.parse(readFileSync(join(fixtureFolder, 'target-and-cue-fixture.json'), 'utf8'));
@@ -35,7 +35,6 @@ test('PPTX E518/C025 remove the targeted timing tree branches and compile the re
     assert.deepEqual(deleted.changedParts, [metadata.shapePart]);
     assert.ok(deleted.structuralChanges.some(change => change.kind === 'delete' && change.nodeId.endsWith(':' + metadata.deletedShape)));
     assert.ok(deleted.structuralChanges.some(change => change.property === 'connections'));
-    assert.equal(session.state().legacyFallbackCount, 0);
     const draft = session.ast();
     const slide = select(draft);
     assert.equal(draft.source, baseline.source);
@@ -83,7 +82,7 @@ test('PPTX E518/C025 remove the targeted timing tree branches and compile the re
       writeFileSync(join(output,'e518-target-removal-native-proof.json'), JSON.stringify({
         changedParts:deleted.changedParts, deletedNodes:deleted.changedNodeIds, keptAnimations:slide.animations,
         originalSchema:{ checked:originalSchema.checkedParts, invalid:originalSchema.invalidParts },
-        reopenedSchema:{ checked:checked.checkedParts, invalid:checked.invalidParts }, fallbackCount:session.state().legacyFallbackCount,
+        reopenedSchema:{ checked:checked.checkedParts, invalid:checked.invalidParts },
       },null,2)+'\n');
     } finally { reopened.close() }
   } finally { session.close() }
@@ -136,7 +135,6 @@ test('Deleting an unsaved video after reordering removes its staged media and ca
     const beforeDelete = session.entries();
     assert.ok(removedAssets.every(path => beforeDelete.has(path)));
     assert.equal(change('deleteShape').changed,true);
-    assert.equal(session.state().legacyFallbackCount,0);
     assert.ok(removedAssets.every(path => !session.ast().resourcePaths.includes(path)));
     const saved = session.serialize();
     const entries = readOoxmlArchive(saved);
@@ -150,7 +148,6 @@ test('Deleting an unsaved video after reordering removes its staged media and ca
       mkdirSync(output,{ recursive:true });
       writeFileSync(join(output,'transient-media-deletion-proof.json'),JSON.stringify({
         retiredShape:shapeId, removedAssets, schema:{ checked:schema.checkedParts, invalid:schema.invalidParts },
-        fallbackCount:session.state().legacyFallbackCount,
       },null,2)+'\n');
     } finally { reopened.close() }
   } finally { session.close() }
@@ -172,7 +169,6 @@ test('Deleting an authored group removes effects on its descendants and retains 
     assert.ok(session.apply({ kind:'presentation.deleteShape', slideId, shapeId:group.id }).changed);
     assert.equal(element(page(),group.id),undefined);
     assert.deepEqual(page().animations,[independent]);
-    assert.equal(session.state().legacyFallbackCount,0);
     const bytes = session.serialize();
     const reopened = createPptxDocumentSession(inputPath,bytes);
     try {

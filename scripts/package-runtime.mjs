@@ -16,12 +16,20 @@ function runtimeDependency(entry, target) {
 export function runtimeDependencies(packages, manifests, target) {
   const files = new Map();
   const pending = [];
+  const installed = new Map(manifests.map(pkg => [pkg.name, pkg]));
   for (const { name, version, dependencies } of manifests) {
     const path = 'node_modules/' + name;
     const owner = packages[path]?.resolved;
-    if (!packages[path]?.link || !/^packages\/[a-z][a-z0-9.]*$/u.test(owner)
+    const match = /^packages\/([a-z][a-z0-9.-]*)(?:\/libraries\/([a-z][a-z0-9.-]*))?$/u.exec(owner);
+    if (!packages[path]?.link || !match || name !== '@mokrew/' + (match[2] ?? match[1])
         || packages[owner]?.name !== name || packages[owner].version !== version) {
       throw new Error('安装组件与依赖锁不一致 ' + name);
+    }
+    if (match[2]) {
+      const parent = installed.get('@mokrew/' + match[1]);
+      if (parent?.dependencies?.[name] !== version || packages['packages/' + match[1]]?.dependencies?.[name] !== version) {
+        throw new Error('私有库未由已安装的所属包引用 ' + name);
+      }
     }
     pending.push({ from: owner, to: path, entry: { dependencies } });
   }

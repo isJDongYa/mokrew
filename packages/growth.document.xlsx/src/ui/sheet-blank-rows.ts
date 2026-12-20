@@ -1,7 +1,7 @@
+import type { SheetSelection } from './sheet-workbench.js';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/growth.web/ui/web';
-import type { SheetSelection } from '@mokrew/growth.web/ui/web';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 export function sheetBlankRows(tools:OfficeTools,selected:()=>SheetSelection|undefined,
   read:(r:Fields)=>Promise<Fields>,batch:(commands:Fields[])=>Promise<void>):MenuAction {

@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const words=new Intl.Segmenter(undefined,{granularity:'word'});
@@ -69,7 +69,7 @@ const brackets = new Map([
   ['none', ['','']], ['round',['(',')']], ['square',['[',']']], ['angle',['〈','〉']], ['curly',['{','}']],
 ]);
 
-export { docxVerticalParagraph as wordVerticalParagraph } from '@mokrew/document/docx/reflow';
+export { docxVerticalParagraph as wordVerticalParagraph } from '@mokrew/docx-shared/reflow';
 
 export function paintWordEastAsianLayout(node: HTMLElement, layout: Fields, verticalParagraph: boolean, turnedGlyphs: boolean): void {
   const content = node.textContent;

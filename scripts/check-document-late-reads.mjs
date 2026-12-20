@@ -1,3 +1,4 @@
+import { tree } from './document-check.mjs';
 // Run from the format tree after the session417 desktop scenario. Delay only
 // delivery of already-computed results. The provider, AST and edits are real.
 import { fixtureEngine } from './document-service-fixture.mjs';
@@ -9,7 +10,6 @@ import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 
 const [format] = process.argv.slice(2);
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const data = realpathSync('tmp/arch07');
 const out = mkdtempSync(join(data, 'late-'));
 console.log(out);

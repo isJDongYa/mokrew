@@ -1,14 +1,15 @@
+import { packageFile } from './document-check.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
-import {join,resolve} from 'node:path';
+import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 const root=process.cwd();
 const req=createRequire(join(root,'package.json'));
 const {zipSync,unzipSync}=req('fflate');
-const toolsPath=join(root,'dist/tree/node_modules/@mokrew');
+const toolsPath=packageFile('');
 import {registerHooks} from 'node:module';
 // This process can deliberately omit a changed worksheet from the compiler's
 // declared plan. No compiled file on disk or product option is modified.
@@ -278,9 +279,45 @@ test('K2-019 protection, permissions and preflight are pinned to the same revisi
   }
 });
 
-test('K2-024 v0 and v1 replay reject malformed subcommands and read-only metadata',()=>{
+test('K2-024 format source and explicit patches are mutually exclusive across replay and reopen',()=>{
   const s=blank();
-  s.apply({...set('A1',1),commandVersion:0});
+  const edit={kind:'sheet.setRangeStyle',sheetId:sid};
+  run(s,set('A1',12),set('B1',42),{...edit,range:'A1',style:{font:{bold:true}}});
+  const bold=(session,address)=>session.ast().worksheets.get(sid).cellPresentations.get(address)?.resolvedStyle?.font?.bold===true;
+  const copy={...edit,range:'B1',source:{cell:'A1',range:'A1',sheetId:sid}};
+  for(const malformed of [{style:null},{style:{}},{source:{}},{source:{cell:'A1',range:1}},{source:{cell:9}},{source:{cell:'A1',sheetId:null}}]){
+    const before=s.ast();
+    assert.throws(()=>run(s,set('A1',7),{...copy,...malformed}),{code:'XLSX_INVALID_ARGUMENT',commandIndex:1});
+    assert.equal(s.ast(),before);
+  }
+  assert.equal(bold(s,'A1'),true);
+  assert.equal(bold(s,'B1'),false);
+  s.apply(copy);
+  assert.equal(bold(s,'B1'),true);
+  assert.ok(s.undo());
+  assert.equal(bold(s,'B1'),false);
+  assert.ok(s.redo());
+  const saved=reopen(s);
+  assert.equal(bold(saved,'B1'),true);
+  assert.equal(val(saved,'B1'),42);
+  s.apply({...edit,range:'B1',style:null});
+  assert.equal(bold(reopen(s),'B1'),false);
+});
+
+test('K2-024 local and explicit edits share validation and reject obsolete envelopes before mutation',()=>{
+  const s=blank();
+  const initial=s.ast();
+  assert.throws(()=>s.apply({...set('A1',1),commandVersion:0}),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
+  const injected={...set('A1',1),sourceEntries:[]};
+  assert.throws(()=>s.apply(injected),{code:'XLSX_OWNERSHIP_CONFLICT',fields:['sourceEntries'],commandIndex:0});
+  const denied=blank(undefined,{authorize:()=>false});
+  const original=denied.ast();
+  for(const action of [injected,{kind:'document.batch',commands:[injected]}]){
+    assert.throws(()=>denied.apply(action),{code:'XLSX_FORBIDDEN',commandIndex:0});
+    assert.equal(denied.ast(),original);
+  }
+  assert.equal(s.ast(),initial);
+  s.apply(set('A1',1));
   s.apply({...formula('B1','A1*3'),commandVersion:1,requires:['atomicBatches']});
   const before=s.state();
   for(const bad of [{...set('A1',1),formula:{kind:'normal',text:3}},
@@ -289,7 +326,9 @@ test('K2-024 v0 and v1 replay reject malformed subcommands and read-only metadat
     {kind:'sheet.sortRange',range:'A1:B2',sheetId:sid,keys:[{column:1,order:3}]},
     {kind:'sheet.setRangeStyle',range:'A1',sheetId:sid,style:{sourceTree:[]}},
     {kind:'workbook.renameSheet',sheetId:sid,name:78},
-    {...set('B1',1),commandVersion:7}]){
+    {...set('B1',1),commandVersion:0}, {...set('B1',1),commandVersion:7}]){
+    assert.throws(()=>s.apply({kind:'document.batch',commands:[set('A1',4),bad]}));
+    assert.deepEqual(s.state(),before);
     assert.throws(()=>s.apply({kind:'document.batch',commandVersion:1,commands:[set('A1',4),bad]}));
     assert.deepEqual(s.state(),before);
   }

@@ -1,7 +1,9 @@
-import { maxSvgBytes, staticSvgSource, staticSvgElement, staticSvgAttribute } from '@mokrew/document/docx/static-svg';
+import type { WordWorkbench } from './word-workbench.js';
+import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { maxSvgBytes, staticSvgSource, staticSvgElement, staticSvgAttribute } from '@mokrew/docx-shared/static-svg';
 import { rasterizeOfficeSvg } from '@mokrew/document/ui/office-svg-file';
-import type { Caption, Fields } from '@mokrew/workbench/ui/values';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/contracts/field-values';
 
 const library: Array<[string, Caption]> = [
   ['circle-check', ['勾选', 'Checked']], ['triangle-alert', ['警告', 'Warning']],
@@ -12,11 +14,11 @@ const library: Array<[string, Caption]> = [
 const pickFile: Caption = ['从 SVG 文件插入', 'Insert from SVG file'];
 
 // Validate before Image.decode or preview creation. Never add parsed nodes to the live document.
-export async function rasterizeWordSvg(view:OfficeView,base64:string) {
+export async function rasterizeWordSvg(view:WordWorkbench,base64:string) {
   const error=()=>new Error(view.tools.label(['仅可使用不含外部引用或脚本的静态 SVG。','Choose a static SVG with only local references.']));
   if (base64.length>Math.ceil(maxSvgBytes/3)*4)
     throw new Error(view.tools.label(['矢量图标不能超过 2 MiB','SVG icons must be at most 2 MiB']));
-  const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+  const bytes=decodeBase64(base64);
   const source=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
   if (bytes.length>maxSvgBytes || !staticSvgSource(source)) throw error();
   const root=new DOMParser().parseFromString(source,'image/svg+xml').documentElement;
@@ -32,7 +34,7 @@ export async function rasterizeWordSvg(view:OfficeView,base64:string) {
   return rasterizeOfficeSvg(base64);
 }
 
-export function wordVectorIconTool(view: OfficeView, target: Fields, editable: boolean): HTMLButtonElement {
+export function wordVectorIconTool(view: WordWorkbench, target: Fields, editable: boolean): HTMLButtonElement {
   const tools = view.tools;
   const insert = async (fileName: string, alt: string, svgBase64: string, limit: number) => {
     const { width, height, pngBase64 } = await rasterizeWordSvg(view,svgBase64);

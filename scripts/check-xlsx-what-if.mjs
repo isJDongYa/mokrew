@@ -82,7 +82,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
     assert.equal(preview('seek',{...goal,goal:10000}).found,false);
     assert.throws(()=>invoke('sheet.applyGoalSeek',{...goal,proposed:41}),/重新预览/u);
     invoke('sheet.applyGoalSeek',{...goal,proposed:40});
-    assert.equal(source.state().legacyFallbackCount,0);
     const result=source.save();
     const reopened=open(path,result);
     verifyWhatIf(reopened,result);

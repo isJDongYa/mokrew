@@ -1,11 +1,12 @@
+import type { SheetWorkbench } from './sheet-workbench.js';
 import { arrangementActions, arrangeDrawings, minimumObjects, canGroup, anchorCommand } from './sheet-drawing-arrange.js';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import {objectFonts,effectMenu,objectPaint} from './sheet-object-format.js';
 import { sheetAxes, sheetDrawingBox, type SheetLayout } from '@mokrew/document/sheet-layout';
-import { worksheetWordArt } from '@mokrew/document/drawing/worksheet-shapes';
+import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { button, element, field, input, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { sheetNoteObjects } from './sheet-note-bubble.js';
-import { object, records, stringValue, numeric, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, numeric, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { openShapeGallery } from './sheet-shape-gallery.js';
 import { editDrawingVertices } from './sheet-drawing-vertices.js';
@@ -16,7 +17,7 @@ const palette=['#347b68','#4472c4','#ed7d31','#7030a0','#87929e','#efb941','#ca5
 const sizeLocks=new WeakMap<OfficeTools['app'],string>();
 const paintJobs=new WeakMap<HTMLElement,AbortController>();
 
-export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fields,grid:()=>HTMLElement|undefined,locked:boolean,file:OfficeView['file'],showPane:()=>void) {
+export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fields,grid:()=>HTMLElement|undefined,locked:boolean,file:SheetWorkbench['file'],showPane:()=>void) {
   const sheetId=stringValue(sheet.id),tree=object(drawing.tree),transform=object(tree.transform);
   const id=stringValue(drawing.id);
   const shape=drawing.kind==='shape',isGroup=drawing.kind==='group';
@@ -239,7 +240,7 @@ const lastPane=new WeakMap<HTMLElement,ToolPane>();
 const bindings=new WeakMap<HTMLElement,()=>void>();
 const removeUpdates=new WeakMap<HTMLElement,()=>void>();
 
-export function sheetTaskPanes(view:OfficeView,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,
+export function sheetTaskPanes(view:SheetWorkbench,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,
   locate:(id:string,ref:string)=>void,drawing?:Fields){
   const {tools}=view;
   const workspace=()=>grid()?.closest<HTMLElement>('.office-workspace');

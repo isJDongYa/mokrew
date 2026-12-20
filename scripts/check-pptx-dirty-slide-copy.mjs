@@ -1,10 +1,10 @@
+import { tree } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-dirty-slide-copy');
 const from = (name, target) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', target)));
@@ -17,7 +17,6 @@ const slide = (session, id) => session.ast().presentation.slides.find(item => it
 const shape = (session, slideId, shapeId) => slide(session, slideId).elements.find(item => item.id === shapeId);
 const act = (session, command) => {
   assert.equal(session.apply(command).changed, true);
-  assert.equal(session.state().legacyFallbackCount, 0);
 };
 const copy = (session, source, name) => {
   act(session, { kind: 'presentation.duplicateSlide', slideId: source, name });

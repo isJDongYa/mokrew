@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {checkSessionDesktop} from './check-document-session-desktop.mjs';
 import {commitSlideText,selectSlideText} from './check-pptx-text-input.mjs';
-const n=Number(process.env.MOKREW_PPTX_FIT_LENGTH);
+const n=Number(process.env.MOKREW_PPTX_FIT_LENGTH ?? 17);
 const base={17:'shrink-16-0e740cc2b025',41:'shrink-40-39e1fdab30d1'};
 const parts={17:1,41:1,320:4,1280:16};
+assert.ok(Object.hasOwn(parts, n), "MOKREW_PPTX_FIT_LENGTH must be 17, 41, 320 or 1280");
 export const fitFixtures=['arch07-'+(base[n]??'input-b0d15b5a6861')+'.pptx'];
 export async function checkFitRevisions(ctx){
   const {call,until,evaluate,ui}=ctx;

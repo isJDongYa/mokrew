@@ -1,9 +1,15 @@
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
-export type WordObjectItem = { id: string; name: string; layer: number; plane?: 'front' | 'behind'; hidden: boolean; locked: boolean };
+import { object as obj, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { WordSelection } from './word-workbench.js';
+import type { WordHistorySelection } from './word-paper-input.js';
+import type { wordGroupSelection } from './word-grouping.js';
 
-export function wordObjectPane(items: WordObjectItem[], selected: string | undefined, options: {
+type WordObjectItem = { id: string; name: string; layer: number; plane?: 'front' | 'behind'; hidden: boolean; locked: boolean };
+
+function wordObjectPane(items: WordObjectItem[], selected: string | undefined, options: {
   label: (caption: Caption) => string;
   select: (id: string, additive: boolean) => void;
   grouped?: readonly string[];
@@ -47,6 +53,9 @@ export function wordObjectPane(items: WordObjectItem[], selected: string | undef
       locked.title = locked.getAttribute('aria-label')!;
     }
     const grip = button(options.label(['调整叠放顺序', 'Change stacking order']), () => {}, 'grip-vertical');
+    grip.dataset.wordObjectControl = 'order';
+    name.dataset.wordObjectControl = 'name';
+    visibility.dataset.wordObjectControl = 'visibility';
     grip.disabled = !item.plane || item.locked || !options.reorder || !items.some(peer => peer !== item && peer.plane === item.plane);
     grip.addEventListener('pointerdown', event => {
       if (event.button !== 0 || drag || grip.disabled) return;
@@ -108,4 +117,75 @@ export function wordObjectPane(items: WordObjectItem[], selected: string | undef
     finish();
   });
   return list;
+}
+
+export function renderWordObjects(options: {
+  inspector: HTMLElement; documentRoot: HTMLElement; wordTarget: WordSelection; tools: OfficeTools;
+  grouping: ReturnType<typeof wordGroupSelection>;
+  wordPictures: ReadonlyMap<string, Fields>; wordGraphics: ReadonlyMap<string, Fields>;
+  word: Fields; editable: boolean; selectWord: (object: HTMLElement) => void;
+  currentWordRange: () => WordHistorySelection | undefined;
+  apply: (command: Fields, range?: WordHistorySelection) => Promise<void>;
+}): void {
+  const { inspector, documentRoot, wordTarget, tools, grouping, wordPictures, wordGraphics,
+    word, editable, selectWord, currentWordRange, apply } = options;
+  const local = (caption: Caption) => tools.label(caption);
+  const permitted = editable && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true;
+  const current = text(wordTarget.picture?.drawingId ?? wordTarget.shape?.drawingId ?? wordTarget.chart?.drawingId
+    ?? wordTarget.diagram?.drawingId ?? wordTarget.textBox?.drawingId
+    ?? documentRoot.querySelector<HTMLElement>('[data-word-graphic][data-selected]')?.dataset.wordGraphic);
+  const frame = (id: string) => documentRoot.querySelector<HTMLElement>('[data-word-picture="' + CSS.escape(id) + '"],'
+    + '[data-word-graphic="' + CSS.escape(id) + '"]');
+  const items: WordObjectItem[] = [...wordPictures, ...wordGraphics].map(([id, drawing]) => {
+    const anchor = obj(drawing.anchor);
+    return { id, name: text(drawing.name) || text(drawing.alt) || local(['对象', 'Object']) + ' ' + id,
+      layer: number(anchor.relativeHeight), plane: drawing.placement === 'floating' ? anchor.behindText === true ? 'behind' : 'front' : undefined,
+      hidden: drawing.hidden === true, locked: anchor.locked === true };
+  });
+  const planeOrder = { front: 0, behind: 2 } as const;
+  items.sort((a, b) => (a.plane ? planeOrder[a.plane] : 1) - (b.plane ? planeOrder[b.plane] : 1) || b.layer - a.layer);
+  const focus = inspector.querySelector<HTMLElement>('[data-word-object-control]:focus');
+  const focused = focus?.closest<HTMLElement>('[data-word-object]')?.dataset.wordObject;
+  const control = focus?.dataset.wordObjectControl;
+  const update = (drawingId: string, fields: Fields) => {
+    if (permitted) tools.app.act(() => apply({ kind: 'word.setImageProperties', drawingId, ...fields }, currentWordRange()));
+  };
+  const list = wordObjectPane(items, current, {
+    label: local,
+    grouped: grouping.ids(),
+    children:item=>{
+      const parent=frame(item.id);
+      if (!parent?.matches('[data-word-group-kind="shape-group"]')) return [];
+      return [...parent.querySelectorAll<HTMLElement>('[data-word-group-child]')].map(child=>({
+        id:child.dataset.wordGroupChild!,name:child.dataset.wordGroupLabel!,selected:child.hasAttribute('data-word-child-selected'),
+      }));
+    },
+    selectChild:(id,member,additive)=>{
+      const object=frame(id);
+      if (!object || object.hidden) return;
+      object.scrollIntoView({block:'nearest'});
+      selectWord(object);
+      grouping.chooseChild(object,member,additive);
+    },
+    select: (drawingId, additive) => {
+      const object = frame(drawingId);
+      if (!object || object.hidden) return;
+      object.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      selectWord(object);
+      grouping.choose(object, additive);
+      object.focus({ preventScroll: true });
+    },
+    visibility: item => update(item.id, { hidden: !item.hidden }),
+    reorder: permitted ? (id, target, above) => update(id, { layerTarget: target, layerPosition: above ? 'above' : 'below' }) : undefined,
+  });
+  inspector.replaceChildren(list);
+  list.querySelector<HTMLElement>('[data-word-object-active="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (focused && control) {
+    const row = list.querySelector<HTMLElement>('[data-word-object="' + CSS.escape(focused) + '"]');
+    const button = row?.querySelector<HTMLButtonElement>('[data-word-object-control="' + CSS.escape(control) + '"]');
+    if (button && !button.disabled) {
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      button.focus({ preventScroll: true });
+    }
+  }
 }

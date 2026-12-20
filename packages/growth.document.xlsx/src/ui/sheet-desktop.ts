@@ -1,10 +1,11 @@
+import type { SheetArrangement } from '@mokrew/contracts/workbook-window';
+import type { SheetWorkbench } from './sheet-workbench.js';
 import {sheetWindows,windowAction,windowZoom} from './sheet-window-state.js';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
-export function windowTools(view:OfficeView){
+export function windowTools(view:SheetWorkbench){
   const {tools}=view;
   const invoke=window.mokrew?.sheetWindow;
-  const act=(mode:string)=>tools.app.act(async()=>{await invoke?.(mode)});
+  const act=(mode:SheetArrangement|'sync'|'reset')=>tools.app.act(async()=>{await invoke?.(mode)});
   const disabled=!view.openSheetWindow||!invoke;
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const pair=windowAction(tools.action(['并排比较','View side by side'],'columns-2',anchor=>{
@@ -19,8 +20,8 @@ export function windowTools(view:OfficeView){
   return [
     tools.action(['新建窗口','New window'],'app-window',()=>tools.app.act(view.openSheetWindow!),{disabled}),
     tools.menu(['重排窗口','Arrange windows'],'panels-top-left',[
-      ...[['horizontal','水平平铺','Tile horizontally'],['vertical','垂直平铺','Tile vertically'],['cascade','层叠','Cascade']].map(
-        ([mode,zh,en])=>({label:t(zh!,en!),run:()=>act(mode!),disabled}))]),
+      ...([['horizontal','水平平铺','Tile horizontally'],['vertical','垂直平铺','Tile vertically'],['cascade','层叠','Cascade']] as const).map(
+        ([mode,zh,en])=>({label:t(zh,en),run:()=>act(mode),disabled}))]),
     pair,sync,reset,
     ...(tools.app.sheetWindow?[tools.action(['关闭窗口','Close window'],'x',()=>window.close())]:[]),
     tools.action(['切换窗口','Switch window'],'panels-top-left',anchor=>tools.app.act(async()=>{

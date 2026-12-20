@@ -119,10 +119,10 @@ export function wordThemeRequest(command: Record<string,unknown>) {
     fontName: typeof command.fontName === 'string' ? command.fontName.trim() : undefined };
 }
 
-export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemePartChanges,
+export function writeWordTheme(changes: ThemePartChanges,
   main: string, strict: boolean, command: Record<string,unknown>): void {
   const update = wordThemeRequest(command);
-  let path = findRelatedWordPart(entries, main, /\/theme$/u, changes);
+  let path = findRelatedWordPart(changes, main, /\/theme$/u);
   const namespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   if (command.drawingOptions !== undefined) {
     if (!path || !changes.has(path)) throw new Error('The DOCX theme no longer exists');
@@ -138,11 +138,11 @@ export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemeP
     let index = 1;
     do { path = posix.join(parent, 'theme', 'theme' + String(index++) + '.xml') } while (changes.has(path));
     const office = strict ? 'http://purl.oclc.org/ooxml/officeDocument/relationships' : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-    ensurePartRelationship(entries, main, office + '/theme', posix.relative(parent, path), undefined, changes);
+    ensurePartRelationship(changes, main, office + '/theme', posix.relative(parent, path), undefined);
   }
   const existing = changes.has(path);
   const theme = existing ? changes.read(path) : defaults(namespace);
-  if (!existing) ensureContentTypeOverride(entries, '/' + path, themeMime, changes);
+  if (!existing) ensureContentTypeOverride(changes, '/' + path, themeMime);
   const root = wordThemeRoot(theme);
   if (!root) throw new Error('The DOCX theme part has no DrawingML theme root');
   const ns = root.name.namespaceUri;
