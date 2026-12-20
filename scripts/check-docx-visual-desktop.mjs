@@ -2492,7 +2492,7 @@ export async function checkDocxPaperInspector(context) {
   await mouseClick(ribbon + ' .office-file-menu');
   await hit('open DOCX properties', '[role=menuitem][aria-label="文档属性"]');
   const pane = '.office-properties:not([hidden])';
-  const grip = '.word-properties-grip:not([hidden])';
+  const grip = '.office-pane-grip:not([hidden])';
   const field = pane + ' input[aria-label="段前间距"]';
   await observe(field);
   const width = () => evaluate(ui(pane) + '.getBoundingClientRect().width');

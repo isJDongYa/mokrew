@@ -3759,7 +3759,15 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     }
     pump();
   }, { root: viewport, rootMargin: '300px 0px' });
-  const resizeObserver = new ResizeObserver(() => { if (mounted && !presenting) resize() });
+  // Fitting the page can change the viewport's scrollbar and its observed size.
+  let resizeFrame: number | undefined;
+  const resizeObserver = new ResizeObserver(() => {
+    if (!mounted || presenting || resizeFrame !== undefined) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = undefined;
+      if (mounted && !presenting && !signal.aborted && viewport.isConnected) resize();
+    });
+  });
   let densityMedia:MediaQueryList;
   function watchDensity() {
     densityMedia=window.matchMedia('(resolution: '+window.devicePixelRatio+'dppx)');
@@ -3785,6 +3793,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     viewport.removeAttribute('data-pdf-panning');
     viewport.removeAttribute('data-pdf-highlight-fields');
     resizeObserver.disconnect();
+    if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
     window.clearInterval(resolutionTimer);
     densityMedia.removeEventListener('change',watchDensity);
     placementObserver.disconnect();

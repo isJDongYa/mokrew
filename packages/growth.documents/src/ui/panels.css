@@ -155,11 +155,12 @@
 
 .office-side { flex: none; inline-size: clamp(100px, 19cqw, 190px); overflow: auto; background: var(--chrome) }
 .office-nav { border-inline-end: 1px solid var(--line) }
-.word-properties-grip { flex: none; inline-size: 5px; margin-inline-end: -2px; z-index: 3; touch-action: none; cursor: col-resize }
-.word-properties-grip:is(:hover, :focus-visible, :active) { background: var(--focus) }
-.word-properties-grip[hidden] { display: none }
+.office-pane-grip { flex: none; inline-size: 5px; margin-inline-end: -2px; z-index: 3; touch-action: none; cursor: col-resize }
+.office-pane-grip:is(:hover, :focus-visible, :active) { background: var(--focus) }
+.office-pane-grip[hidden] { display: none }
 
 .office-properties { inline-size: clamp(135px, 22cqw, 230px); border-inline-start: 1px solid var(--line) }
+.office-workspace > .office-pane-grip:not([hidden]) + .office-properties { inline-size: min(44%, var(--office-properties-width, clamp(135px, 22cqw, 230px))) }
 .office-side-title { position: sticky; inset-block-start: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 4px; min-block-size: 27px; padding-inline: 8px 3px; color: var(--secondary); background: var(--chrome); box-shadow: inset 0 -1px var(--line); font-size: 11px }
 .office-side-title .icon-button { min-block-size: 23px; inline-size: 23px; border-radius: 0 }
 .office-side-content { display: flex; flex-direction: column; gap: 4px; padding: 5px }
@@ -192,7 +193,7 @@
 .word-page-status, .word-count-status, .word-dirty-status, .pdf-page-status, .pdf-zoom-status, .pdf-dirty-status { white-space: nowrap }
 .office-pinned-actions { display: flex; min-inline-size: 0; max-inline-size: min(24cqw, 216px); overflow: auto; scrollbar-width: none }
 .office-pinned-actions:empty, .office-pinned-actions[hidden] { display: none }
-@container dock (max-width: 490px) { .word-properties-grip { display: none } }
+@container dock (max-width: 490px) { .office-pane-grip { display: none } }
 .office-nav-index { flex: none; min-inline-size: 14px; font-size: 10px; color: var(--muted); text-align: center }
 .office-nav-item :is(.slide-surface, canvas, .office-pdf-thumbnail) { inline-size: min(100%, 158px); flex: 1; min-inline-size: 0; margin: 0; background: white; pointer-events: none }
 

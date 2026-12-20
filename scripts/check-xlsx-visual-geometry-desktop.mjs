@@ -418,7 +418,7 @@ export async function checkXlsxAccessibleSelection({activeDocument,call,evaluate
   await hit('reopen the properties from the same sheet',propertyToggle);
   await until(()=>evaluate(ui(section)+'?.open === false'),'the properties group keeps the chosen folded state');
   await select('D4');
-  const grip = '.word-properties-grip:not([hidden])';
+  const grip = '.office-pane-grip:not([hidden])';
   const width = ()=>evaluate(ui(propertyPane)+'?.getBoundingClientRect().width');
   const priorWidth = await width();
   const at = await mousePoint(grip);

@@ -16,7 +16,7 @@ export type PdfPageDestination = number | {
   target?: PdfSelection;
 };
 
-type OrganizationHost = PdfOutputHost & {
+export type OrganizationHost = PdfOutputHost & {
   readonly document?: { mode: 'read' | 'edit' };
   readonly reader?: ReturnType<typeof mountPdfReader>;
   documentRoot: HTMLElement;

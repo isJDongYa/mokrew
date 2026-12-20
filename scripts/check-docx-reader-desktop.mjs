@@ -368,9 +368,9 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await select(paragraph(6), 0, 8);
   await click(tab('视图'));
   await hit('show Word properties pane', button('属性窗格'));
-  await wait('.word-properties-grip:not([hidden])', 'editable properties grip');
+  await wait('.office-pane-grip:not([hidden])', 'editable properties grip');
   const paintWidth = await evaluate(query('.document-body') + '.clientWidth');
-  const grip = await xy('.word-properties-grip:not([hidden])');
+  const grip = await xy('.office-pane-grip:not([hidden])');
   await pointer(grip, {x: grip.x - 80, y: grip.y});
   await until(() => evaluate(query('.document-body') + '.clientWidth < ' + (paintWidth - 66)), 'dragged properties pane takes genuine width from the document viewport');
   await click('.office-properties:not([hidden]) .office-side-title button');
@@ -568,15 +568,20 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   assert.ok(cellSelectors > 1);
   const cells = await evaluate(`[...document.querySelectorAll('.document-body [data-word-table]')][0].rows[0] && [...[...document.querySelectorAll('.document-body [data-word-table]')][0].rows[0].cells].slice(0,2).map(cell=>cell.dataset.wordCell)`);
   const cell = id => '.document-body [data-word-cell="' + id + '"]';
-  await evaluate(`(() => {
-    const node = ${query(cell(cells[0]))};
-    const p = node.querySelector('[data-inline-editable]') ?? node;
-    p.tabIndex = 0; p.focus({preventScroll:true});
+  const caretCell = () => evaluate(`(() => {
+    const selection = getSelection();
+    const owner = selection?.focusNode;
+    if (!selection?.isCollapsed || !document.activeElement?.matches('.document-body')) return;
+    return (owner instanceof Element ? owner : owner?.parentElement)?.closest('[data-word-cell]')?.dataset.wordCell;
   })()`);
+  await evaluate(`${query(cell(cells[0]))}.scrollIntoView({block:'center'})`);
+  await frame();
+  await mouseClick(cell(cells[0])+' [data-inline-editable]');
+  await until(async () => await caretCell() === cells[0], 'click sets the editing caret in the first table cell');
   await key('Tab');
-  assert.equal(await evaluate('document.activeElement.closest("[data-word-cell]")?.dataset.wordCell'), cells[1]);
+  await until(async () => await caretCell() === cells[1], 'Tab places the caret in the next cell');
   await key('Tab',8);
-  assert.equal(await evaluate('document.activeElement.closest("[data-word-cell]")?.dataset.wordCell'), cells[0]);
+  await until(async () => await caretCell() === cells[0], 'Shift+Tab returns to the previous cell');
   await jump(editPage, 2);
   await shot('docx-21-reopened-table-header');
   passed('DOCX-R050', 'DOCX-R412', 'DOCX-V108', 'DOCX-E045');

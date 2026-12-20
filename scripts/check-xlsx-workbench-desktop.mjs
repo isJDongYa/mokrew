@@ -285,7 +285,8 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   assert.equal(await evaluate(`${ui(cell('B4'))}.getAttribute('aria-selected')`),'true');
   passed('XLSX-E044');
   await pointer(await xy(cell('B6')),await xy(cell('C6')),4);
-  assert.equal(await value(nameBox),'B2:C4,B6:C6');
+  assert.equal(await value(nameBox),'B6');
+  assert.equal(await evaluate(`${ui(nameBox)}.getAttribute('aria-description')`),'B2:C4,B6:C6');
   assert.equal(await evaluate(`${ui(cell('B4'))}.getAttribute('aria-selected')`),'true');
   assert.equal(await evaluate(`${ui(cell('C6'))}.getAttribute('aria-selected')`),'true');
   assert.equal(await evaluate(`${ui(cell('B5'))}.hasAttribute('aria-selected')`),false);
@@ -342,14 +343,16 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await wait('.office-properties:not([hidden])','command search actually opens the worksheet properties panel');
   passed('XLSX-E013');
 
-  assert.equal(await evaluate('Boolean(' + ui(tab('drawing')) + ')'), false, 'a cell selection has no chart ribbon');
+  for (const id of ['drawing','chartText','chartDesign']) {
+    assert.equal(await evaluate('Boolean(' + ui(tab(id)) + ')'), false, 'a cell selection has no chart ribbon');
+  }
   await mouseClick(chart);
-  await until(() => evaluate(`${ui(tab('drawing'))}?.getAttribute('aria-selected') === 'true' && ${ui(chart)}?.classList.contains('office-active-object')`),
+  await until(() => evaluate(`${ui(tab('chartDesign'))}?.getAttribute('aria-selected') === 'true' && ${ui(chart)}?.classList.contains('office-active-object')`),
     'chart selection brings native chart ribbon to the foreground');
   passed('XLSX-E006','XLSX-U011');
-  await mouseClick(chart+'.office-active-object .sheet-chart-shortcuts button[aria-label="选择数据"]');
+  await hit('open data for the selected chart',tool('选择数据'));
   const sourceDialog='.sheet-chart-options[role="dialog"]';
-  await wait(sourceDialog,'selection shortcuts open chart data');
+  await wait(sourceDialog,'the chart tools open chart data');
   assert.equal(await evaluate(ui(sourceDialog+' input[aria-label="图表数据区域"]')+'.value'),"='Dispatch shifts'!$A$2:$C$4");
   await wait(sourceDialog+' input[aria-label="Water intake"]','source lists the original first series');
   await wait(sourceDialog+' input[aria-label="Return flow"]','source lists the second series');
@@ -358,7 +361,10 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await mouseClick(sourceDialog+' button[aria-label="取消"]');
   assert.deepEqual((await chartSeries())[0].categories,['Morning','Evening']);
   passed('XLSX-L-103','XLSX-L-107');
-  const showHidden=async()=>hit('toggle hidden data on selected chart',tool('显示隐藏数据'));
+  const showHidden=async()=>{
+    await hit('open drawing tools for the selected chart',tab('drawing'));
+    await hit('toggle hidden data on selected chart',tool('显示隐藏数据'));
+  };
   await showHidden();
   await until(async()=> (await chartSeries())[0].categories.length===3,'include the hidden data on the chart');
   assert.deepEqual((await chartSeries()).map(item=>item.values),[[10,40,34],[20,80,50]]);
@@ -372,7 +378,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await wait(chart+'.office-active-object','selected chart retained after display changes');
   passed('XLSX-L-102','XLSX-L-106');
   const initialWidth = await evaluate(ui('.office-center') + '.clientWidth');
-  const grip = await xy('.word-properties-grip:not([hidden])');
+  const grip = await xy('.office-pane-grip:not([hidden])');
   await pointer(grip,{x:grip.x-80,y:grip.y});
   await until(() => evaluate(ui('.office-center') + '.clientWidth < ' + (initialWidth - 60)), 'dragged properties pane leaves less sheet canvas');
   await hit('close the properties pane','.office-properties:not([hidden]) .office-side-title button');

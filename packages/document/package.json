@@ -17,6 +17,7 @@
     "./ui/office-property-dialog": { "types": "./src/ui/office-property-dialog.ts", "default": "./dist/ui/office-property-dialog.js" },
     "./ui/office-images": { "types": "./src/ui/office-images.ts", "default": "./dist/ui/office-images.js" },
     "./ui/document-pages": { "types": "./src/ui/document-pages.ts", "default": "./dist/ui/document-pages.js" },
+    "./ui/pane-width": { "types": "./src/ui/pane-width.ts", "default": "./dist/ui/pane-width.js" },
     "./ui/office-attachment-thumbnail": { "types": "./src/ui/office-attachment-thumbnail.ts", "default": "./dist/ui/office-attachment-thumbnail.js" },
     "./ui/office-chart-hit": { "types": "./src/ui/office-chart-hit.ts", "default": "./dist/ui/office-chart-hit.js" },
     "./ui/office-chart-presentation": { "types": "./src/ui/office-chart-presentation.ts", "default": "./dist/ui/office-chart-presentation.js" },

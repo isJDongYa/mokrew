@@ -201,7 +201,7 @@ export async function checkPdfNumericPropertiesDesktop({activeDocument,call,eval
   await shot('pdf-fit-width-navigation-divider-and-unchanged-widget-anchor');
   await evaluate(ui(width)+'.scrollIntoView({block:"center",inline:"nearest"})');
   await mouseClick(width);
-  const separator='.word-properties-grip[aria-label="调整属性窗格宽度"]:not([hidden])';
+  const separator='.office-pane-grip[aria-label="调整属性窗格宽度"]:not([hidden])';
   const paneWidth=()=>evaluate(ui('.office-properties:not([hidden])')+'?.getBoundingClientRect().width');
   if(visualWidth===416){
     assert.equal(await evaluate(ui(separator)+'.offsetWidth'),0,'the property grip is hidden at 416 DIP');

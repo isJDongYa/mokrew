@@ -7,7 +7,7 @@
     position: static; box-shadow: none; inline-size: min(40%, 150px);
   }
 }
-.word-properties-grip.pdf-navigation-grip:not([hidden]) { display: block; margin-inline-start: -2px; margin-inline-end: -3px }
+.office-pane-grip.pdf-navigation-grip:not([hidden]) { display: block; margin-inline-start: -2px; margin-inline-end: -3px }
 .pdf-scan-preview.pdf-embedded-font { inline-size: min(480px, 92vw); }
 .pdf-scan-preview.pdf-text-block-layout { inline-size: min(640px, 94vw); }
 @media print {

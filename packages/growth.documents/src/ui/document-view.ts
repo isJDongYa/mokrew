@@ -1,3 +1,4 @@
+import { mountPaneWidth } from '@mokrew/document/ui/pane-width';
 import { projectOfficePages } from './office-page-source.js';
 import { openOfficeCustomProperties } from '@mokrew/document/ui/office-property-dialog';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
@@ -47,7 +48,7 @@ import type { SheetTabAction } from '@mokrew/contracts/workbook-window';
 import { createOfficeRibbon, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { createPdfPageOrganization, PdfNavigationSection, PdfPageDestination, PdfSelection } from '@mokrew/growth.document.pdf/ui';
+import type { createPdfNavigation, PdfNavigationSection, PdfPageDestination, PdfSelection } from '@mokrew/growth.document.pdf/ui';
 import type { WordWorkbench, WordSelection } from '@mokrew/growth.document.docx/ui';
 import type { SheetWorkbench, SheetSelection } from '@mokrew/growth.document.xlsx/ui';
 import type { OfficeDisplay, OfficeFile, OfficeView } from '@mokrew/document/ui/office-workbench';
@@ -86,7 +87,7 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 
 import type {
-  PdfWorkQueue, PdfWork, createPdfLayers, createPdfSearch, PdfSearchState, createPdfObjectEditing,
+  PdfWorkQueue, PdfWork, createPdfSearch, PdfSearchState, createPdfObjectEditing,
   createPdfTransfers, createPdfOutput, createPdfTextClipboard, PdfRedactionMark, createPdfContext,
   mountPdfReader, PdfCanvasTool, PdfViewLocation, PdfTextMarkup,
   PdfReviewDisplay, createPdfOcrPanel, PdfOcrBox, PdfOcrResult, createPdfScanPanel,
@@ -221,12 +222,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const navigation = element('aside', 'office-side office-nav');
   const properties = element('aside', 'office-side office-properties');
   const navContent = element('div', 'office-side-content');
-  const pdfBookmarkPane = element('div','office-side-content pdf-bookmark-pane');
-  const pdfBookmarkExpansion = new Map<string,boolean>();
   const pdfCommentVisibility=new Map<string,boolean>();
-  const pdfAttachments = element('div', 'office-side-content pdf-attachments');
-  const closedPdfAttachmentFolders = new Set<number>();
-  let pdfLayers: ReturnType<typeof createPdfLayers>;
   const inspector = element('div', 'office-side-content');
   center.append(documentRoot, notes);
   workspace.append(navigation, center, properties);
@@ -537,7 +533,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfSelectionHistory = new SelectionHistory<ReturnType<typeof pdfHistoryAnchor>>();
   let pdfHistoryFocus: { page:number; revision:number; caret:number; owner:Element|null } | undefined;
   function pdfHistoryAnchor() {
-    return { target:pdfTarget, location:pdfReader?.location(), ...pageOrganization.capture(),
+    return { target:pdfTarget, location:pdfReader?.location(), ...pdfNavigation.pages.capture(),
       caret:undefined as number | undefined };
   }
   let pdfReviewVisible = false;
@@ -593,8 +589,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let pdfObjects: ReturnType<typeof createPdfObjectEditing>;
   let pdfClipboard: ReturnType<typeof createPdfTextClipboard>;
   let pdfFind: ReturnType<typeof createPdfSearch>;
-  let pdfReadNavigation: PdfNavigationSection | undefined;
-  let pageOrganization: ReturnType<typeof createPdfPageOrganization>;
+  let pdfNavigation: ReturnType<typeof createPdfNavigation>;
   let pendingMutation: Promise<void> = Promise.resolve();
   let pendingWordSize: { paragraph: string; base: number; committed?: number } | undefined;
   let lastAcceptedSlideRevision = -1;
@@ -669,7 +664,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       ...(mountedFormat !== 'docx' || wordReview.mode === 'markup' ? {} : { reviewMode: wordReview.projection }),
       ...(document?.format === 'pptx' ? slideTextEditing?.request(fields.view) : undefined),
       ...(document?.format === 'pdf' && hidePdfReview && !fields.print && (!fields.view || fields.view === 'workbench') ? {hideReview:true} : {}),
-      ...(document?.format !== 'pdf' ? {} : pdfLayers.preview(document.mode === 'read')),
+      ...(document?.format !== 'pdf' ? {} : pdfNavigation.preview(document.mode === 'read')),
       ...fields,
     }, cancellation);
     if(document?.format!=='pdf')return read(signal);
@@ -1065,13 +1060,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           pdfTarget = restored.target;
           pdfReselect = restored.target;
           pdfRestoreLocation = restored.location?.page === pdf ? restored.location : undefined;
-          pageOrganization.restore(restored.pages, restored.pivot);
+          pdfNavigation.pages.restore(restored.pages, restored.pivot);
           localStorage.setItem(savedPage, String(pdf));
         } else if (selectedPdfPage !== undefined) {
           const selection = typeof selectedPdfPage === 'number' ? { page:selectedPdfPage, group:[selectedPdfPage] } : selectedPdfPage;
           pdf = selection.page;
           localStorage.setItem(savedPage, String(pdf));
-          pageOrganization.restore(selection.group, pdf);
+          pdfNavigation.pages.restore(selection.group, pdf);
           if (selection.location) pdfRestoreLocation = selection.location;
           if (selection.target?.page===pdf) pdfReselect=selection.target;
           pdfTarget = { page: pdf };
@@ -3604,26 +3599,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   });
   function show(area: OfficeDisplay): boolean {
-    if (area === 'layers') return pdfReadNavigation === 'layers';
+    if (area === 'layers') return pdfNavigation?.section === 'layers';
     if (document?.format === 'pptx' && (area === 'notes' || area === 'navigation')) return display[area] ?? document.mode === 'edit';
     return display[area] ?? (area === 'navigation' && document?.format === 'pdf');
   }
   function toggle(area: OfficeDisplay): void {
     const closingPdfPane=document?.format==='pdf' && (area==='properties' || area==='navigation') && show(area);
     if (area === 'layers') {
-      pdfReadNavigation = pdfReadNavigation === 'layers' ? undefined : 'layers';
+      pdfNavigation.section = pdfNavigation.section === 'layers' ? undefined : 'layers';
       syncDisplay();
       syncRibbon();
       return;
     }
     if (area === 'navigation' && document?.format === 'pdf' && document.mode === 'read') {
-      pdfReadNavigation = pdfReadNavigation ? undefined : 'thumbnails';
+      pdfNavigation.section = pdfNavigation.section ? undefined : 'thumbnails';
       syncDisplay();
       if (navigation.hidden) documentRoot.focus({preventScroll:true});
       return;
     }
-    if (area==='navigation' && document?.format==='pdf' && pdfReadNavigation) {
-      pdfReadNavigation=undefined;
+    if (area==='navigation' && document?.format==='pdf' && pdfNavigation.section) {
+      pdfNavigation.section=undefined;
       display.navigation=false;
       localStorage.setItem(displayKey,JSON.stringify(display));
       syncDisplay();
@@ -3692,74 +3687,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return title;
   }
   const navigationTitle = sideTitle(['导航', 'Navigation'], 'navigation');
-  navigation.append(navigationTitle, navContent, pdfBookmarkPane, pdfAttachments);
+  navigation.append(navigationTitle, navContent);
   let showSlideNavigationWidth: ReturnType<typeof mountSlideNavigationWidth> | undefined;
-  const pdfNavigationGrip=element('div','word-properties-grip pdf-navigation-grip');
-  pdfNavigationGrip.tabIndex=0;
-  pdfNavigationGrip.setAttribute('role','separator');
-  pdfNavigationGrip.setAttribute('aria-orientation','vertical');
-  pdfNavigationGrip.setAttribute('aria-label',local(['调整 PDF 导航窗格宽度','Resize PDF navigation pane']));
-  pdfNavigationGrip.hidden=true;
-  workspace.insertBefore(pdfNavigationGrip,center);
-  const pdfNavigationWidthKey=app.storage(':pdf-navigation-width');
-  function resizePdfNavigation(width:number):void {
-    const next=Math.round(Math.min(workspace.clientWidth*.45,Math.max(120,width)));
-    navigation.style.setProperty('--pdf-navigation-width',next+'px');
-    pdfNavigationGrip.setAttribute('aria-valuenow',String(next));
-    localStorage.setItem(pdfNavigationWidthKey,String(next));
-  }
-  let pdfNavigationDrag:{pointer:number;origin:number;width:number}|undefined;
-  pdfNavigationGrip.addEventListener('pointerdown',event=>{
-    if (event.button!==0) return;
-    event.preventDefault();
-    pdfNavigationGrip.focus({preventScroll:true});
-    pdfNavigationGrip.setPointerCapture(event.pointerId);
-    pdfNavigationDrag={pointer:event.pointerId,origin:event.clientX,width:navigation.getBoundingClientRect().width};
-  });
-  pdfNavigationGrip.addEventListener('pointermove',event=>{
-    if (pdfNavigationDrag?.pointer===event.pointerId) resizePdfNavigation(pdfNavigationDrag.width+event.clientX-pdfNavigationDrag.origin);
-  });
-  for (const type of ['pointerup','pointercancel','lostpointercapture'] as const) {
-    pdfNavigationGrip.addEventListener(type,()=>{ pdfNavigationDrag=undefined });
-  }
-  pdfNavigationGrip.addEventListener('keydown',event=>{
-    if (event.key!=='ArrowLeft' && event.key!=='ArrowRight') return;
-    event.preventDefault();
-    resizePdfNavigation(navigation.getBoundingClientRect().width+(event.key==='ArrowRight' ? 16 : -16));
-  });
   const propertiesTitle = sideTitle(['属性', 'Properties'], 'properties');
   let wordFold: ReturnType<typeof mountWordPropertyFold> | undefined;
   inspector.id = 'office-properties-' + crypto.randomUUID();
   properties.append(propertiesTitle, inspector);
-  const propertiesGrip = element('div', 'word-properties-grip');
-  propertiesGrip.tabIndex = 0;
-  propertiesGrip.setAttribute('role', 'separator');
-  propertiesGrip.setAttribute('aria-orientation', 'vertical');
-  propertiesGrip.setAttribute('aria-label', local(['调整属性窗格宽度', 'Resize properties pane']));
-  propertiesGrip.hidden = true;
-  workspace.insertBefore(propertiesGrip, properties);
-  const paneWidthKey = () => app.storage(document?.format === 'xlsx' ? ':sheet-properties-width'
-    : document?.format === 'pptx' ? ':slide-properties-width' : document?.format === 'pdf' ? ':pdf-properties-width' : ':word-properties-width');
-  function updatePaneWidth(width: number): void {
-    const next = Math.round(Math.min(workspace.clientWidth * .44, Math.max(135, width)));
-    properties.style.setProperty('--word-properties-width', next + 'px');
-    localStorage.setItem(paneWidthKey(), String(next));
-  }
-  let paneDrag: { origin: number; width: number; pointer: number } | undefined;
-  propertiesGrip.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    propertiesGrip.setPointerCapture(event.pointerId);
-    paneDrag = { origin: event.clientX, width: properties.getBoundingClientRect().width, pointer: event.pointerId };
-  });
-  propertiesGrip.addEventListener('pointermove', event => {
-    if (paneDrag?.pointer === event.pointerId) updatePaneWidth(paneDrag.width + paneDrag.origin - event.clientX);
-  });
-  for (const type of ['pointerup', 'pointercancel'] as const) propertiesGrip.addEventListener(type, () => { paneDrag = undefined });
-  propertiesGrip.addEventListener('keydown', event => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    event.preventDefault();
-    updatePaneWidth(properties.getBoundingClientRect().width + (event.key === 'ArrowLeft' ? 16 : -16));
+  const showPropertiesWidth = mountPaneWidth(workspace, properties, viewEvents.signal, {
+    key: () => app.storage(document?.format === 'xlsx' ? ':sheet-properties-width'
+      : document?.format === 'pptx' ? ':slide-properties-width' : document?.format === 'pdf' ? ':pdf-properties-width' : ':word-properties-width'),
+    label: () => local(['调整属性窗格宽度', 'Resize properties pane']),
+    className: 'office-pane-grip', property: '--office-properties-width',
+    side: 'end', pointerFocus: 'preserve', minWidth: 135, maxWidth: available => available * .44,
   });
   host.addEventListener('keydown',event=>{
     if (document?.format!=='xlsx' || !sheetView || event.defaultPrevented || event.isComposing || sheetView.hasComposition()
@@ -3776,45 +3715,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const rulerTrack = element('div', 'office-ruler-track');
   rulerTrack.append(...Array.from({ length: 40 }, (_, index) => element('span', '', String(index))));
   ruler.append(rulerTrack);
-  const pdfNavigation = (target: PdfNavigationSection, caption: Caption, glyph: string) =>
-    button(local(caption), () => {
-      pdfReadNavigation = pdfReadNavigation === target ? undefined : target;
-      syncDisplay();
-    }, glyph);
-  const pdfThumbnails = pdfNavigation('thumbnails', ['缩略图', 'Thumbnails'], 'panel-left');
-  const pdfBookmarksButton = pdfNavigation('bookmarks', ['书签导航', 'Bookmark navigation'], 'book-open');
-  const pdfAttachmentButton = pdfNavigation('attachments', ['附件', 'Attachments'], 'paperclip');
-  const pdfLayerButton = pdfNavigation('layers', ['图层', 'Layers'], 'layers');
-  const pdfNavigationSections=element('div','pdf-navigation-sections');
-  const pdfNavigationChoices=[
-    {section:'thumbnails',caption:['导航缩略图','Navigation thumbnails'],glyph:'panel-left'},
-    {section:'bookmarks',caption:['导航书签','Navigation bookmarks'],glyph:'book-open'},
-    {section:'attachments',caption:['导航附件','Navigation attachments'],glyph:'paperclip'},
-    {section:'layers',caption:['导航图层','Navigation layers'],glyph:'layers'},
-  ] as const;
-  const pdfNavigationButtons=pdfNavigationChoices.map(({section,caption,glyph})=>({
-    section,caption,glyph,control:button(local(caption),()=>{
-      pdfReadNavigation=section;
-      syncDisplay();
-    },glyph),
-  }));
-  const thumbnailScale=input(local(['缩略图大小','Thumbnail size']),'100','range');
-  thumbnailScale.className='pdf-thumbnail-size';
-  thumbnailScale.min='45';
-  thumbnailScale.max='100';
-  thumbnailScale.step='5';
-  thumbnailScale.title=thumbnailScale.getAttribute('aria-label')!;
-  thumbnailScale.addEventListener('input',()=>{
-    navigation.style.setProperty('--pdf-thumbnail-scale',thumbnailScale.value+'%');
-    const selected=navContent.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!selected) return;
-    const rect=selected.getBoundingClientRect(), top=pdfNavigationSections.getBoundingClientRect().bottom;
-    const bottom=navigation.getBoundingClientRect().bottom;
-    if(rect.top<top)navigation.scrollTop+=rect.top-top;
-    else if(rect.bottom>bottom)navigation.scrollTop+=rect.bottom-bottom;
-  });
-  pdfNavigationSections.append(...pdfNavigationButtons.map(({control})=>control),thumbnailScale);
-  navigation.insertBefore(pdfNavigationSections,navContent);
   const pdfEditContent=button(local(['编辑内容','Edit content']),()=>app.act(async()=>{
     if(document?.format!=='pdf' || document.mode!=='read')return;
     if(mode.disabled || tab.readOnly || snapshot.pdfLegacyPageReorderOnly===true || obj(snapshot.pdfAccess).modify===false
@@ -3921,7 +3821,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
   function previewPdfOffice(format: 'docx' | 'pptx' | 'xlsx', anchor: HTMLElement) {
-    const source = pageOrganization.outputSource();
+    const source = pdfNavigation.pages.outputSource();
     if (!source) return;
     const { signal } = source;
     editorUI.get('pdf').openPdfConversion(source, format, anchor, {
@@ -4103,43 +4003,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (closeNavigation) closeNavigation.hidden = Boolean(masterView);
     const navigationWasHidden = navigation.hidden;
     workspace.toggleAttribute('data-word-nav-right',document?.format==='docx' && wordNav.side==='right');
-    const isPdf=document?.format==='pdf';
-    const availablePdfNavigation={
-      thumbnails:true,bookmarks:list(snapshot.outline).length>0,
-      attachments:obj(snapshot.pdfAccess).copy!==false && list(snapshot.attachments).length>0,
-      layers:list(obj(snapshot.optionalContent).groups).length>0,
-    };
-    const pdfSection=edit && isPdf && pageOrganization?.expanded ? 'thumbnails' : isPdf && pdfReadNavigation && availablePdfNavigation[pdfReadNavigation] ? pdfReadNavigation : undefined;
-    const layers=pdfSection==='layers', bookmarks=pdfSection==='bookmarks', attachments=pdfSection==='attachments';
-    navigation.hidden = edit ? (!show('navigation') && !pdfSection && !masterView) || document?.format === 'xlsx'
-      : document?.format === 'docx' || document?.format === 'pptx' ? !show('navigation') : document?.format !== 'pdf' || !pdfReadNavigation;
+    if (document?.format === 'pdf') pdfNavigation.sync(edit, show('navigation'));
+    else navigation.hidden = edit ? !show('navigation') && !masterView || document?.format === 'xlsx'
+      : document?.format === 'docx' || document?.format === 'pptx' ? !show('navigation') : true;
     if (document?.format === 'pptx') {
       showSlideNavigationWidth ??= editorUI.get('pptx').mountSlideNavigationWidth(app, workspace, navigation, viewEvents.signal);
       showSlideNavigationWidth(!masterView && !navigation.hidden);
       if (navigationWasHidden && !navigation.hidden && !masterView) slideNavigationView?.sync(text(currentSlide().id), false);
     }
-    navContent.hidden = attachments || layers || bookmarks;
-    pdfBookmarkPane.hidden=!bookmarks;
-    pdfAttachments.hidden = !attachments;
-    if (pdfLayers) pdfLayers.root.hidden = !layers;
-    navigation.toggleAttribute('data-pdf-navigation-pane',isPdf);
-    pdfNavigationSections.hidden=!isPdf;
-    thumbnailScale.hidden=navContent.hidden || !!pageOrganization?.expanded;
-    pdfNavigationGrip.hidden=!isPdf || navigation.hidden;
-    if (!pdfNavigationGrip.hidden) {
-      const width=Number(localStorage.getItem(pdfNavigationWidthKey));
-      if (width>0) navigation.style.setProperty('--pdf-navigation-width',width+'px');
-    }
-    for (const {section,control} of pdfNavigationButtons) {
-      control.hidden=!availablePdfNavigation[section];
-      control.setAttribute('aria-pressed',String((pdfSection ?? 'thumbnails')===section));
-    }
-    if (isPdf && !navigation.hidden && !navContent.hidden) pdfReader?.thumbnails();
-    pageOrganization?.sync(edit);
-    pdfThumbnails.setAttribute('aria-pressed', String(pdfReadNavigation === 'thumbnails'));
-    pdfBookmarksButton.setAttribute('aria-pressed',String(bookmarks));
-    pdfAttachmentButton.setAttribute('aria-pressed', String(pdfReadNavigation === 'attachments'));
-    pdfLayerButton.setAttribute('aria-pressed', String(pdfReadNavigation === 'layers'));
     wordNavigation.setAttribute('aria-pressed', String(document?.format === 'docx' && show('navigation')));
     if (document?.format === 'docx') wordPairButton.setAttribute('aria-pressed',String(wordPair.paired()));
     wordWebLayout.setAttribute('aria-pressed', String(wordLayout === 'web'));
@@ -4163,9 +4034,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     properties.toggleAttribute('data-word-properties-collapsed', foldedProperties);
     inspector.hidden = foldedProperties;
     if (properties.hidden && pdfOcrVisible) {pdfOcr?.stop();pdfReader?.clearOcrRegion()}
-    propertiesGrip.hidden = properties.hidden || foldedProperties;
-    const width = Number(localStorage.getItem(paneWidthKey()));
-    if (!propertiesGrip.hidden && width > 0) properties.style.setProperty('--word-properties-width', width + 'px');
+    showPropertiesWidth(!properties.hidden && !foldedProperties);
     ruler.hidden = snapshot.pdfLegacyPageReorderOnly === true || !edit || !show('ruler');
     rulerTrack.hidden = document?.format === 'docx' || document?.format === 'pptx' && !masterView;
     updateSlideRulers?.();
@@ -5925,7 +5794,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         placeText: pdfReader && (() => app.act(() => pdfReader?.beginTextPlacement())),
         eraseArea: pdfReader && obj(snapshot.pdfAccess).copy!==false && obj(snapshot.pdfAccess).modify!==false
           && !snapshot.pdfCertifiedAnnotationsOnly && !snapshot.pdfLegacyPageReorderOnly ? () => app.act(pdfOutput.eraseArea) : undefined,
-        cropPage: pdfReader && obj(snapshot.pdfAccess).assemble !== false ? () => app.act(() => pdfReader?.beginPageCrop(pageOrganization.selected(),
+        cropPage: pdfReader && obj(snapshot.pdfAccess).assemble !== false ? () => app.act(() => pdfReader?.beginPageCrop(pdfNavigation.pages.selected(),
           edits => applyCommand({ edit:edits.length===1 ? edits[0] : { operation:'batch', edits } }))) : undefined,
         markupText: pdfReader && obj(snapshot.pdfAccess).annotate !== false ? startPdfMarkup : undefined,
         continuous:repeatPdfComments,
@@ -5967,7 +5836,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           pdfReader?.beginPagePlacement('widget-area',label,setup);
         }) : undefined,
         deletePage: obj(snapshot.pdfAccess).assemble!==false && snapshot.pdfLegacyPageReorderOnly!==true
-          ? (anchor,page)=>pageOrganization.confirmDeletion(anchor,[page]) : undefined,
+          ? (anchor,page)=>pdfNavigation.pages.confirmDeletion(anchor,[page]) : undefined,
         duplicatePage:page=>applyCommand({edit:{operation:'duplicatePage',pageNumber:page,position:page+1}},page+1),
         runCommand:officeRibbon.runCommand,
         insertAnnotation:launch=>{
@@ -5984,11 +5853,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           app.popups.closeAll();
           await pdfReader?.commitTextEdit();
           await pendingMutation;
-          if (owner && document?.id===owner && document.format==='pdf') pageOrganization.openGrid();
+          if (owner && document?.id===owner && document.format==='pdf') pdfNavigation.pages.openGrid();
         }),
-        selectedPages:()=>pageOrganization.organizing ? pageOrganization.selected():[],
+        selectedPages:()=>pdfNavigation.pages.organizing ? pdfNavigation.pages.selected():[],
         pageSample:(page,signal)=>pdfReader?.pageSample(page,signal),
-        reversePages:obj(snapshot.pdfAccess).assemble!==false ? pageOrganization.reverse : undefined,
+        reversePages:obj(snapshot.pdfAccess).assemble!==false ? pdfNavigation.pages.reverse : undefined,
         ...pdfTransfers(),
         pageViewRotation:()=>pdfReader?.location().rotation ?? 0,
         linkToolActive:pdfLinkEditing,filling:pdfFilling,
@@ -6154,7 +6023,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if(!document || !request) return;
           const total=number(snapshot.pageCount);
           const range=purpose.startsWith('watermark-')&&total<=200?'1–'+total:
-            pageOrganization.selected().join(',') || (total<=(purpose==='office'?80:200) ? '1–'+total : String(pdf));
+            pdfNavigation.pages.selected().join(',') || (total<=(purpose==='office'?80:200) ? '1–'+total : String(pdf));
           editorUI.get('pdf').showPdfBatchOutput(app,scope,document,range,
             Boolean(tab.localFile),request.signal,purpose);
         },
@@ -6337,9 +6206,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         compare: choosePdfComparison,
         composeScan: () => editorUI.get('pdf').openPdfScanComposer(app, scope.workspace, tab),
         scanCopy:obj(snapshot.pdfAccess).copy===false ? undefined : () => app.act(pdfOutput.scanCopy),
-        extractText:obj(snapshot.pdfAccess).copy===false ? undefined : () => pdfOutput.extractText(pageOrganization.selected()),
+        extractText:obj(snapshot.pdfAccess).copy===false ? undefined : () => pdfOutput.extractText(pdfNavigation.pages.selected()),
         exportPageText: () => {
-          const pages = pageOrganization.selected();
+          const pages = pdfNavigation.pages.selected();
           return pdfOutput.exportData('text', { pageNumbers: pages.length ? pages : [pdf] });
         },
         next: () => {
@@ -6369,7 +6238,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           const chosen = pdfTarget.annotation;
           if (onlySelected && chosen?.id) return pdfOutput.exportData('annotation-data', { pageNumbers: [number(chosen.pageNumber) || pdf], annotationIds: [chosen.id] });
-          const pages = pageOrganization.selected();
+          const pages = pdfNavigation.pages.selected();
           return pdfOutput.exportData('annotation-data', { pageNumbers: pages.length ? pages : [pdf] });
         },
       });
@@ -6723,7 +6592,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const bounds = pdfTarget.page === pdf && pdfTarget.selectedArea ? pdfTarget.box : undefined;
         const region: PdfOcrBox | undefined = bounds ? [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height] : undefined;
         const image = pdfTarget.page === pdf ? text(pdfTarget.image?.resourceId) : '';
-        return { page: pdf, total: number(snapshot.pageCount), pages: pageOrganization.selected(), region, image: image || undefined };
+        return { page: pdf, total: number(snapshot.pageCount), pages: pdfNavigation.pages.selected(), region, image: image || undefined };
       },
       revision: () => document?.revision ?? -1,
       preview: async (source, filter, signal) => {
@@ -7554,7 +7423,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const reader = pdfReader;
     const name = document.name;
-    const selected=pageOrganization.selected();
+    const selected=pdfNavigation.pages.selected();
     await editorUI.get('pdf').openPdfPrintLayout(app, printPreviews, name, snapshot,
       (page, comments, signal, forms, area) => reader.image(page, true, signal, comments, forms, area),
       { key: document.id, tab, impose, selectedPages: selected.length ? selected : [reader.location().page] });
@@ -7774,11 +7643,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         ...(list(obj(snapshot.word).revisions).length || list(obj(snapshot.word).comments).length ? [wordReview.modeButton()] : [])] : document.format === 'xlsx'
         ? [sheetFind, ...(hasSheetAnnotations() ? [sheetAnnotations] : []),
           ...(obj(snapshot.workbook).revisionHistory ? [sheetRevisionHistory] : [])] : document.format === 'pdf'
-        ? [pdfEditContent,pdfThumbnails, ...(list(snapshot.outline).length ? [pdfBookmarksButton] : []), pdfPrintButton,
+        ? [pdfEditContent,...pdfNavigation.controls('thumbnails'),...pdfNavigation.controls('bookmarks'), pdfPrintButton,
           ...(hasPdfProcessScreen() ? [pdfProcessScreen] : []), pdfCompareButton, pdfProtectionButton, ...(signedPdf ? [pdfCleanupImpact] : []),
-          ...(access.copy !== false && list(snapshot.attachments).length ? [pdfAttachmentButton] : []),
+          ...pdfNavigation.controls('attachments'),
           ...(list(snapshot.annotationIndex).some(annotation => annotation.specialized) ? [pdfMediaButton] : []),
-          ...(list(obj(snapshot.optionalContent).groups).length ? [pdfLayerButton] : [])] : [];
+          ...pdfNavigation.controls('layers')] : [];
       reading.replaceChildren(findField, ...extra, pageTools);
     }
     else reading.replaceChildren();
@@ -9380,8 +9249,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       wordNav.remember();
     }
     navContent.replaceChildren();
-    pdfAttachments.replaceChildren();
-    pdfBookmarkPane.replaceChildren();
+    pdfNavigation?.clear();
     wordNodes.clear();
     wordTextBoxParagraphs.clear();
     wordControlParagraphs.clear();
@@ -10221,25 +10089,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         pdfViewLanguage = app.language;
         const viewerRevision = document.revision;
         const viewerAstRevision = obj(snapshot.astRevision);
-        pdfLayers.render(snapshot, editable);
-        editorUI.get('pdf').mountPdfAttachments(pdfAttachments,list(snapshot.attachments),obj(obj(snapshot.catalogResources).collection),
-          (filename,resource)=>app.act(async () => {
-            const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource, revision:viewerRevision }, controller.signal);
-            controller.signal.throwIfAborted();
-            const bytes = decodeBase64(asset.base64);
-            const url = URL.createObjectURL(new Blob([bytes], { type: asset.mime }));
-            const download = element('a');
-            download.href = url;
-            download.download = filename;
-            download.click();
-            setTimeout(() => URL.revokeObjectURL(url), 2000);
-          }),closedPdfAttachmentFolders, {
-            signal:controller.signal,
-            load: async resource => {
-              const asset=await app.api<{ mime:string; base64:string }>('document.resource', {...scope,resource,revision:viewerRevision},controller.signal);
-              return asset.mime==='image/png' ? 'data:image/png;base64,'+asset.base64 : '';
-            },
-          });
+        pdfNavigation.render(editable, viewerRevision, controller.signal);
         pdfDraftDirty=false;
         refreshPdfSaveStatus();
         pdfReader = editorUI.get('pdf').mountPdfReader(app, documentRoot, pageTools, {
@@ -10351,14 +10201,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if(region)pdfOcr?.selectRegion();
           }:undefined,
           openSignatures:()=>app.act(inspectPdfSignatures),
-          bookmarks:{pane:pdfBookmarkPane,expanded:pdfBookmarkExpansion,
+          bookmarks:{...pdfNavigation.bookmarks,
             ...(editable && snapshot.pdfCertifiedAnnotationsOnly!==true && snapshot.pdfLegacyPageReorderOnly!==true
               && obj(snapshot.pdfAccess).modify!==false ? {edit:(edit:Fields)=>{
                 const location=pdfReader?.location();
-                return applyCommand({edit},location ? {page:location.page,group:pageOrganization.selected(),location} : undefined);
+                return applyCommand({edit},location ? {page:location.page,group:pdfNavigation.pages.selected(),location} : undefined);
               }} : {})},
           commentPopups:pdfCommentVisibility,
-          ...(editable ? { selectThumbnail: pageOrganization.selectThumbnail } : {}),
+          ...(editable ? { selectThumbnail: pdfNavigation.pages.selectThumbnail } : {}),
           ...(editable && snapshot.pdfLegacyPageReorderOnly !== true ? {
             ready: (page,projection) => {
               if (page === pdf) {
@@ -10434,7 +10284,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             editText: (edit,target) => {
               if (document?.revision !== viewerRevision) return Promise.reject(new Error(local(
                 ['PDF 已修改，请重新选择文字','The PDF changed. Select the text again.'])));
-              return applyCommand({edit},target ? {page:target.page,group:pageOrganization.selected(),location:pdfReader?.location(),target} : undefined);
+              return applyCommand({edit},target ? {page:target.page,group:pdfNavigation.pages.selected(),location:pdfReader?.location(),target} : undefined);
             },
             chooseReplacementFont(anchor,draft,source,target,signal,restore) {
               chooseFile(['选择可嵌入的 TrueType 字体','Choose an embeddable TrueType font'],anchor,['ttf'],async file=>{
@@ -10670,9 +10520,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     updateIconButton(quickSave,app.tr('save'),'save');
     updateIconButton(undo,app.tr('undo'),'undo-2');
     updateIconButton(redo,app.tr('redo'),'redo-2');
-    updateIconButton(pdfBookmarksButton,local(['书签导航','Bookmark navigation']),'book-open');
-    for (const {control,caption,glyph} of pdfNavigationButtons) updateIconButton(control,local(caption),glyph);
-    pdfNavigationGrip.setAttribute('aria-label',local(['调整 PDF 导航窗格宽度','Resize PDF navigation pane']));
+    pdfNavigation.relabel();
     pdfFind.relabel(()=>{controls();content()});
   }
   const pdfLanguageObserver = new MutationObserver(relabelPdfView);
@@ -11366,8 +11214,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     if (format === 'pdf') {
       const pdfUI = editorUI.get('pdf');
-      pdfLayers = pdfUI.createPdfLayers(app, load, edit => applyCommand({ edit }));
-      navigation.append(pdfLayers.root);
       const pdfHost = {
         app, host, documentRoot, find, read: get, lifetime: viewEvents.signal, referenceAction,
         get document() { return document?.format === 'pdf' ? document : undefined },
@@ -11382,7 +11228,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         openPage(page: number) { openPage?.(page) },
         apply: (edit: Fields, destination?: PdfPageDestination) => applyCommand({ edit }, destination),
         status: (signal: AbortSignal) => app.api<View>('document.status', scope, signal),
-        pageCaption: (page: number) => pageOrganization.caption(page),
+        pageCaption: (page: number) => pdfNavigation.pages.caption(page),
         commandControl: officeRibbon.commandControl,
         runCommand: officeRibbon.runCommand,
         get filling() { return pdfFilling },
@@ -11392,12 +11238,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         reveal() { if (!show('properties')) toggle('properties'); else renderInspector() },
         officePages: (file: OfficeFile, signal: AbortSignal) => projectOfficePages(app, scope, file, Boolean(tab.localFile), editorUI, signal),
       };
-      pageOrganization = pdfUI.createPdfPageOrganization(pdfHost, {
-        navigation, navContent, workspace, syncDisplay,
-        get section() { return pdfReadNavigation },
-        set section(value) { pdfReadNavigation = value },
+      pdfNavigation=pdfUI.createPdfNavigation(pdfHost,{
+        navigation,navContent,workspace,syncDisplay,load,
+        resource: (resource, revision, signal) => app.api('document.resource', { ...scope, resource, revision }, signal),
       });
-      navigation.insertBefore(pageOrganization.root, navContent);
       pdfTransfers = pdfUI.createPdfTransfers(pdfHost);
       pdfOutput = pdfUI.createPdfOutput(pdfHost);
       pdfClipboard = pdfUI.createPdfTextClipboard(pdfHost, pdfOutput);
@@ -11628,7 +11472,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if(sameRevision)pdfRestoreLocation=restored.location;
         if(sameRevision)pdf=pdfRestoreLocation?.page??restored.target.page;
         pdfFilling=restored.filling;
-        pdfReadNavigation=restored.section;
+        pdfNavigation.section=restored.section;
         pdfTarget=sameRevision && restored.target.page===pdf?restored.target:{page:pdf};
       }
       // A verified single-paragraph patch cannot change the view mode,
@@ -11875,7 +11719,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       slideViewport?.remember();
       if(document?.format==='pdf' && pdfReader){
         pdfTabViews.set(tab,{id,revision:document.revision,mode:document.mode,ribbon:officeRibbon.selectedTab,target:pdfTarget,location:pdfReader.location(),
-          section:pdfReadNavigation,filling:pdfFilling,search:pdfFind.capture()});
+          section:pdfNavigation.section,filling:pdfFilling,search:pdfFind.capture()});
       }
       closeSlideViewOptions?.();
       const editingWord = document?.format === 'docx' && wordEditable();

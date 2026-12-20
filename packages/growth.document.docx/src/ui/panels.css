@@ -699,7 +699,6 @@
 .word-proofing-status { border: 0; background: transparent; padding: 1px 4px; color: var(--muted); white-space: nowrap }
 .word-proofing-status:not(:disabled):is(:hover, :focus-visible) { color: var(--text); background: var(--accent-fill) }
 .word-proofing-status[hidden] { display: none }
-.office-workspace:has(.word-properties-grip:not([hidden])) .office-properties { inline-size: min(44%, var(--word-properties-width, clamp(135px, 22cqw, 230px))) }
 .office-workspace .office-properties[data-word-properties-collapsed] { inline-size: max-content; max-inline-size: 35% }
 .office-properties .word-properties-fold { margin-inline-start: auto }
 .office-properties .word-properties-fold[aria-expanded="false"] .icon { rotate: -90deg }
@@ -2356,7 +2355,7 @@ dialog.word-diagram-editor {inline-size:min(620px,92vw);padding:20px}
 
 /* Per-document view preferences stay outside the printed paper and the AST. */
 .document-pane[data-office-format="docx"][data-word-hide-status]:not([data-word-writing]) > .document-toolbar,
-.document-pane[data-office-format="docx"][data-word-hide-panels] > .office-workspace > :is(.office-side,.word-local-review,.word-style-pane,.word-properties-grip),
+.document-pane[data-office-format="docx"][data-word-hide-panels] > .office-workspace > :is(.office-side,.word-local-review,.word-style-pane,.office-pane-grip),
 .document-pane[data-office-format="docx"][data-word-hide-panels] .office-center > .word-local-review {display:none !important}
 .word-zoom-preview {display:flex; align-items:center; gap:12px; min-height:82px}
 .word-zoom-preview > div {

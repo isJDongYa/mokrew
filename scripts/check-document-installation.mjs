@@ -21,7 +21,7 @@ if (manifest.selection.browser) {
   const page = readFileSync(join(tree, 'node_modules/@mokrew/growth.web/assets/index.html'), 'utf8');
   const panels = readFileSync(join(tree, 'node_modules/@mokrew/growth.web/assets/panels.css'), 'utf8');
   assert.equal(panels.includes('.document-find '), formats.length > 0);
-  for (const selector of ['.word-properties-grip {', '.pdf-scan-preview > footer', '.word-comment-card {']) {
+  for (const selector of ['.office-pane-grip {', '.pdf-scan-preview > footer', '.word-comment-card {']) {
     assert.equal(panels.includes(selector), formats.length > 0, selector);
   }
   for (const [format, selectors] of Object.entries({

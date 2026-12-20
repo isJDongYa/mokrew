@@ -19,7 +19,7 @@ const openProperties = command('属性窗格');
 const pictureTab = ribbon + ' [role=tab][aria-label="图片工具"]';
 const imageTools = command('下载图片源文件');
 const properties = '.office-properties:not([hidden])';
-const resizePane = '.word-properties-grip:not([hidden])';
+const resizePane = '.office-pane-grip:not([hidden])';
 const note = '.slide-dirty-status:not([hidden])';
 const readerPicker = '.document-reading-controls:not([hidden]) select.slide-picker';
 const popup = '.office-group-popup';
@@ -62,12 +62,15 @@ export async function checkPptxNarrowHomeDesktop(context) {
   const unavailable = () => evaluate(`(() => {
     const header = ${ui(ribbon)};
     return ${JSON.stringify(required)}.filter(label => {
-      const control = header.querySelector('[aria-label="' + label + '"]');
+      const control = header.querySelector(label === '字体'
+        ? '.office-font-family input[data-office-command="字体"]'
+        : '[aria-label="' + label + '"]');
       if (!control || control.closest('[inert]') || getComputedStyle(control).visibility !== 'visible') return true;
       const outer = header.getBoundingClientRect(), bounds = control.getBoundingClientRect();
       return !bounds.width || bounds.left < outer.left - 1 || bounds.right > outer.right + 1;
     });
   })()`);
+  await until(async () => !(await unavailable()).length, 'fit the common Home commands after resizing the Dock');
   assert.deepEqual(await unavailable(), [], 'keep the common Home commands visible at ' + width + ' CSS px');
   assert.equal(await evaluate('Boolean(' + ui(active) + ' && ' + ui(target) + ')'), true);
   await shot('pptx-ui-014-narrow-home');

@@ -1,3 +1,4 @@
+import { mountPaneWidth } from '@mokrew/document/ui/pane-width';
 import { button, cursor, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -62,82 +63,16 @@ export type SlideNavigation = {
 };
 
 export function mountSlideNavigationWidth(app: Workbench, workspace: HTMLElement, pane: HTMLElement, signal: AbortSignal) {
-  const key = app.storage(':slide-navigation-width');
-  const minWidth = 88;
-  const maxWidth = () => Math.max(minWidth, Math.min(324, Math.floor(workspace.clientWidth * .43)));
-  const separator = element('div', 'office-slide-navigation-grip');
-  let requested = Number(localStorage.getItem(key)) || undefined;
-  let drag: { pointer: number; start: number; from: number; previous?: number; direction: number } | undefined;
-  pane.id = 'slide-navigation-' + crypto.randomUUID();
-  separator.tabIndex = 0;
-  separator.hidden = true;
-  separator.setAttribute('role', 'separator');
-  separator.setAttribute('aria-label', officeLabel(app, ['调整幻灯片导航宽度', 'Resize slide navigation']));
-  separator.setAttribute('aria-orientation', 'vertical');
-  separator.setAttribute('aria-controls', pane.id);
-  separator.setAttribute('aria-valuemin', String(minWidth));
-  pane.after(separator);
-
-  function paint(): void {
-    const maximum = maxWidth();
-    pane.style.setProperty('--slide-navigation-limit', maximum + 'px');
-    if (requested) pane.style.setProperty('--slide-navigation-width', requested + 'px');
-    else pane.style.removeProperty('--slide-navigation-width');
-    separator.setAttribute('aria-valuemax', String(maximum));
-    separator.setAttribute('aria-valuenow', String(Math.round(pane.getBoundingClientRect().width)));
-  }
-
-  function resize(width: number): void {
-    requested = Math.round(Math.max(minWidth, Math.min(maxWidth(), width)));
-    paint();
-  }
-  function finish(cancel = false): void {
-    if (!drag) return;
-    const { pointer, previous } = drag;
-    drag = undefined;
-    if (cancel) {
-      requested = previous;
-      paint();
-    } else if (requested !== undefined) localStorage.setItem(key, String(requested));
-    if (separator.hasPointerCapture(pointer)) separator.releasePointerCapture(pointer);
-  }
-  const observer = new ResizeObserver(() => { if (!separator.hidden) paint() });
-  observer.observe(workspace);
-  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
-  separator.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || drag) return;
-    event.preventDefault();
-    separator.focus({ preventScroll: true });
-    separator.setPointerCapture(event.pointerId);
-    drag = { pointer: event.pointerId, start: event.clientX, from: pane.getBoundingClientRect().width, previous: requested,
-      direction: getComputedStyle(workspace).direction === 'rtl' ? -1 : 1 };
-  }, { signal });
-  separator.addEventListener('pointermove', event => {
-    if (drag?.pointer === event.pointerId) resize(drag.from + (event.clientX - drag.start) * drag.direction);
-  }, { signal });
-  separator.addEventListener('pointerup', event => { if (drag?.pointer === event.pointerId) finish() }, { signal });
-  separator.addEventListener('lostpointercapture', event => { if (drag?.pointer === event.pointerId) finish(true) }, { signal });
-  separator.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && drag) {
-      event.preventDefault();
-      finish(true);
-      return;
-    }
-    const direction = getComputedStyle(workspace).direction === 'rtl' ? -1 : 1;
-    const width = pane.getBoundingClientRect().width;
-    const sizes: Record<string, number> = { Home: minWidth, End: maxWidth(),
-      ArrowLeft: width - 16 * direction, ArrowRight: width + 16 * direction };
-    if (!(event.key in sizes) || drag) return;
-    event.preventDefault();
-    resize(sizes[event.key]!);
-    localStorage.setItem(key, String(requested));
-  }, { signal });
+  const resize = mountPaneWidth(workspace, pane, signal, {
+    key: () => app.storage(':slide-navigation-width'),
+    label: () => officeLabel(app, ['调整幻灯片导航宽度', 'Resize slide navigation']),
+    className: 'office-slide-navigation-grip',
+    property: '--slide-navigation-width', limitProperty: '--slide-navigation-limit',
+    side: 'start', pointerFocus: 'separator', minWidth: 88, maxWidth: available => Math.min(324, available * .43),
+  });
   return (visible: boolean) => {
-    if (separator.hidden === !visible) return;
-    if (!visible) finish(true);
-    separator.hidden = !visible;
     pane.toggleAttribute('data-slide-navigation-resizable', visible);
-    if (visible) paint();
+    resize(visible);
   };
 }
 
