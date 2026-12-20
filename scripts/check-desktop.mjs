@@ -1531,6 +1531,7 @@ try {
       wordCharacteristics: ['./check-docx-linked-settings-desktop.mjs','registerFiles','wordCharacteristics'],
       retainedMedia: ['./check-docx-linked-settings-desktop.mjs','mediaFiles','retainedMedia'],
       legacyFields: ['./check-docx-legacy-field-copy-desktop.mjs','files','legacyFields'],
+      scriptFonts: ['./check-docx-script-fonts-desktop.mjs','files','mixedFonts'],
       directTheme: ['./check-docx-theme-desktop.mjs','directFiles','direct'],
       surfaceColors: ['./check-docx-border-surfaces-desktop.mjs','files','surfaces'],
       drawingEditions: ['./check-docx-drawing-editions-desktop.mjs','files','editions'],
