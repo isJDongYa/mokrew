@@ -11,6 +11,7 @@ import { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
 import { wordPaperSelection } from './word-paper-input.js';
 import { wordViewShortcuts } from './word-status.js';
 import type { createWordEditing, WordEditingContext } from './word-editing.js';
+import type { createWordFileSession } from './word-file-session.js';
 import type { WordFileAction } from './word-file-menu.js';
 import type { WordWorkbench } from './word-workbench.js';
 import type { createWordReview } from './word-review.js';
@@ -21,7 +22,7 @@ import type { wordStylePane } from './word-style-pane.js';
 type WindowCommands = {
   wordPair: ReturnType<typeof createWordPairedView>;
   drawing: Pick<ReturnType<typeof createWordDrawingTools>, 'placeTextBox' | 'toggleBox'>;
-  openLocalWordDocument(path: string): Promise<void>;
+  files: Pick<ReturnType<typeof createWordFileSession>, 'openLocalWordDocument' | 'chooseLocalWordDocument' | 'newWordDraft'>;
   wordVersions(page: 'backup' | 'manage'): () => void;
   wordView: WordWorkbench;
   wordSearch: ReturnType<typeof createWordSearch>;
@@ -282,7 +283,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
         local(['护眼模式','Paper tint']),local(['显示格式标记','Show formatting marks'])]);
       entries.push(...commands.filter(item=>!promoted.has(item)&&item!==markup&&(item.section!==section||!direct.has(item.label))));
     }
-    entries.push(...wordDocumentMenus(app, tab.workspaceId, context.scope.id, ops.openLocalWordDocument));
+    entries.push(...wordDocumentMenus(app, tab.workspaceId, context.scope.id, ops.files.openLocalWordDocument));
     const windows=local(['窗口','Window']);
     entries.push(...wordPair.workspaceCommands().map(action=>({...action,section:windows})));
     const group=local(['拆分窗口','Split window']);
@@ -311,7 +312,42 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
       ops.flush();
       return true;
     });
+  function handlesShortcut(event: KeyboardEvent): boolean {
+    if (event.isComposing || event.defaultPrevented || host.querySelector('dialog[open]')) return false;
+    if (event.key === 'Escape' && host.ownerDocument.fullscreenElement === host && !documentRoot.hasAttribute('data-word-pen')) {
+      event.preventDefault();
+      app.act(() => host.ownerDocument.exitFullscreen());
+      return true;
+    }
+    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return false;
+    const key = event.key.toLowerCase();
+    if (key === 'o' || key === 'n') {
+      event.preventDefault();
+      if (key === 'n') ops.files.newWordDraft();
+      else {
+        event.stopPropagation();
+        ops.files.chooseLocalWordDocument();
+      }
+      return true;
+    }
+    const target = event.target;
+    if (context.document?.mode !== 'edit' || !(key === 'f' || key === 'g' || key === 'h' && event.ctrlKey)
+      || !(target instanceof Element && (documentRoot.contains(target) || ribbon.contains(target)))
+      || (target.closest('input,textarea,select') && !target.hasAttribute('data-word-paper-text'))) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    wordSearch.advanced(key === 'h', true, key === 'g');
+    return true;
+  }
+
+  function ownsHistoryTarget(target?: Element): boolean {
+    return target === documentRoot || target instanceof HTMLElement && documentRoot.contains(target)
+      && (target.hasAttribute('data-word-paper-text') || !target.closest('input,textarea,select,[contenteditable=true]:not(.document-body)')
+        && !!target.closest('[data-word-picture],[data-word-graphic],[data-word-group-member]'));
+  }
+
   return {
+    handlesShortcut, ownsHistoryTarget,
     mount: status.mount,
     sync(clipboardChanged = false) {
       status.sync();

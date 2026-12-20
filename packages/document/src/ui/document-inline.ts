@@ -3,7 +3,25 @@ import { element } from '@mokrew/workbench/ui/elements';
 type Run = Record<string, unknown>;
 const runText = (run: Run) => typeof run.text === 'string' ? run.text : '';
 
-export function textReplacement(original: string, value: string): { start: number; end: number; text: string } {
+function characterBoundary(text: string, offset: number): boolean {
+  const left = text.charCodeAt(offset - 1);
+  const right = text.charCodeAt(offset);
+  return !(left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff);
+}
+
+export function textReplacement(original: string, value: string, target?: { start: number; end: number }): { start: number; end: number; text: string } {
+  // A content diff alone cannot distinguish identical text in different runs.
+  // Accept a captured target only when its surroundings still match.
+  if (target) {
+    const { start, end } = target;
+    const next = end + value.length - original.length;
+    if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= original.length && next >= start &&
+        characterBoundary(original, start) && characterBoundary(original, end) &&
+        characterBoundary(value, start) && characterBoundary(value, next) &&
+        value.startsWith(original.slice(0, start)) && value.endsWith(original.slice(end))) {
+      return { start, end, text: value.slice(start, next) };
+    }
+  }
   const before = Array.from(original);
   const after = Array.from(value);
   let left = 0;

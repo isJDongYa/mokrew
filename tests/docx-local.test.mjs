@@ -72,6 +72,46 @@ const documentSession = () => open('edits.docx', documentBytes());
 const reload = session => open('saved.docx',session.serialize()).ast().word;
 const textOf = word => word.blocks.map(p=>p.text);
 
+test('generated Word addresses survive native serialization, while existing private IDs remain addressable', async () => {
+  const { newWordParagraphId } = await installed('growth.document.docx/dist/ui/word-paragraphs.js');
+  const { nativeWordIdValue } = await installed('docx-shared/dist/positions.js');
+  for (const input of [0, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff]) {
+    const id = nativeWordIdValue(input);
+    assert.ok(Number.isInteger(id) && id > 0 && id <= 0x7fff_ffff);
+  }
+  const s = documentSession();
+  const anchor = s.ast().word.blocks[0].id;
+  const privateId = 'word:para:E1000000';
+  const insert = (text, paragraphId) => ({
+    kind: 'word.insertParagraph', afterParagraphId: anchor, text, ...(paragraphId ? { paragraphId } : {}),
+  });
+  s.apply(insert('existing', privateId));
+  const source = s.serialize();
+  const ui = newWordParagraphId();
+  const native = /^word:para:[0-7][0-9A-F]{7}$/u;
+  assert.match(ui, native);
+  const edit = open('addresses.docx', source);
+  const commands = [insert('first'), insert('second'), insert('from UI', ui)];
+  edit.apply({ kind: 'document.batch', commands });
+  const lookup = (word, label) => word.blocks.find(p => p.text === label)?.id;
+  const ids = word => ['first','second','from UI','existing'].map(label => lookup(word, label));
+  const inserted = ids(edit.ast().word);
+  assert.equal(new Set(inserted).size, 4);
+  assert.equal(inserted[2], ui);
+  assert.equal(inserted[3], privateId);
+  for (const id of inserted.slice(0,3)) assert.match(id, native);
+  edit.undo();
+  assert.deepEqual(ids(edit.ast().word), [undefined, undefined, undefined, privateId]);
+  edit.redo();
+  assert.throws(() => edit.apply(insert('conflict', inserted[0])));
+  assert.deepEqual(ids(edit.ast().word), inserted);
+  const saved = edit.serialize();
+  const xml = strFromU8(unzipSync(saved)['word/document.xml']);
+  for (const id of inserted.slice(0,3)) assert.ok(xml.includes('w14:paraId="' + id.slice(-8) + '"'));
+  assert.ok(xml.includes('eink:id="E1000000"'));
+  assert.deepEqual(ids(open('reopened.docx', saved).ast().word), inserted);
+});
+
 test('DOCX comment-only protection rejects text and rolls back a mixed batch',()=>{
   const s=open('comments.docx',documentBytes(),{clock:{now:()=>new Date('2026-12-13T00:00:00Z')}});
   const paragraphId=s.ast().word.blocks[0].id;

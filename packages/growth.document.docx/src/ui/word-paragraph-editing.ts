@@ -21,12 +21,12 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
         obj(obj(context.model.settings).documentProtection).enforcement || !isWordTextEditable(list(block.runs))) return;
     return text(block.text);
   }
-  async function replaceText(id: string, before: string, after: string) {
+  async function replaceText(id: string, before: string, after: string, target?: { start: number; end: number }) {
     await context.commitInline();
     if (editableText(id) !== before) {
       throw new Error(officeLabel(app, ['原段落已更改，请重新定位后输入。','The paragraph changed. Select the text again.']));
     }
-    const command = wordTextMutation(id, before, after);
+    const command = wordTextMutation(id, before, after, target);
     if (command) await context.write({ command });
   }
 
@@ -48,9 +48,9 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
     }
     return { start: fallback, end: fallback };
   }
-  function wordTextMutation(paragraphId: string, original: string, value: string): Fields | undefined {
+  function wordTextMutation(paragraphId: string, original: string, value: string, target?: { start: number; end: number }): Fields | undefined {
     if (original === value) return undefined;
-    const changed = textReplacement(original, value);
+    const changed = textReplacement(original, value, target);
     return { kind: 'word.editTextSelection', paragraphId, startOffset: changed.start, endOffset: changed.end, text: changed.text };
   }
   function continueWordInput(commands: Fields[], paragraphId: string, offset: number, before: WordHistorySelection): void {

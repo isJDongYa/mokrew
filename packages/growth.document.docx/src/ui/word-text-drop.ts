@@ -2,7 +2,7 @@ import { object as obj, records as list, stringValue as text, type Fields } from
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { isWordTextEditable } from './word-format-controls.js';
 import type { WordHistorySelection, WordPaperPoint } from './word-paper-input.js';
-import { wordParagraphSelection } from './word-paragraphs.js';
+import { newWordParagraphId, wordParagraphSelection } from './word-paragraphs.js';
 import type { TargetHost } from './word-selection-target.js';
 import { mountWordTextDrag } from './word-text-drag.js';
 
@@ -66,8 +66,7 @@ export function mountWordTextDrop(host: TextDropHost, signal: AbortSignal): void
             source.range, source.range);
           return;
         }
-        const newParagraphIds = source.ids.slice(1).map(() => 'word:para:' +
-          crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8, '0').toUpperCase());
+        const newParagraphIds = source.ids.slice(1).map(newWordParagraphId);
         const head = !copy && target.paragraphId === end.paragraphId
           ? { paragraphId: start.paragraphId, offset: start.offset + target.offset - end.offset } : target;
         const after = { start: head, end: { paragraphId: newParagraphIds.at(-1)!, offset: end.offset }, backward };

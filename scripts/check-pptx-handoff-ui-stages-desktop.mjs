@@ -316,6 +316,11 @@ export async function checkHandoffUiStages(c){
   const tool=label=>click(ribbon+' button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
   const go=async id=>{
     const row='.office-nav [data-slide-id='+JSON.stringify(id)+'][data-slide-number]';
+    if(external&&['P047','P061'].includes(code)){
+      const toggle='.document-reading-controls:not([hidden]) button[aria-label="幻灯片导航"]';
+      if(await evaluate(ui('.office-nav')+'?.hidden && '+ui(toggle)+'?.checkVisibility()'))await click(toggle);
+      await until(()=>evaluate(ui(row)+'?.checkVisibility()'),'visible navigation row '+id);
+    }
     await click(row);await visible(row+'[aria-current=page]');
     const target=canvas+'[data-slide-id='+JSON.stringify(id)+']';
     await visible(target);await fresh(external&&['P047','P061'].includes(code)?target:canvas);

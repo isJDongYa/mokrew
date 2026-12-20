@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/paragraphLifecycle.mjs
+import { nextDocumentParagraphId } from './native/wordIdentifiers.js';
 import { findParagraphLocation } from '../ast/documentTree.js';
 
 export function prepareDocxParagraphLifecycleEdit(ast, command) {
@@ -18,7 +19,7 @@ function insertParagraph(ast, command) {
   if (typeof command.text !== 'string') throw new TypeError('DOCX paragraph text must be a string');
   if (command.text.length > 5_000_000) throw new RangeError('DOCX paragraph text is too long');
   const id = command.paragraphId === undefined
-    ? nextParagraphId(ast.word.blocks)
+    ? nextDocumentParagraphId()
     : validatedNewParagraphId(ast.word.blocks, command.paragraphId);
   const location = command.afterParagraphId === undefined
     ? undefined
@@ -85,15 +86,6 @@ function paragraphCount(blocks) {
     }
   }
   return count;
-}
-
-function nextParagraphId(blocks) {
-  const used = paragraphIds(blocks);
-  for (let value = 0xE1000000; value <= 0xFFFFFFFF; value += 1) {
-    const candidate = value.toString(16).toUpperCase().padStart(8, '0');
-    if (!used.has(candidate)) return `word:para:${candidate}`;
-  }
-  throw new Error('DOCX paragraph identifier space is exhausted');
 }
 
 function validatedNewParagraphId(blocks, value) {

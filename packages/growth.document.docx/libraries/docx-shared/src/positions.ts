@@ -1,3 +1,9 @@
+// Keep generated paragraph and text addresses positive and distinct from
+// the high-bit addresses used for synthetic or previously imported nodes.
+export function nativeWordIdValue(value: number): number {
+  return (value & 0x3fff_ffff) | 0x4000_0000;
+}
+
 type Point = { paragraphId: string; offset: number; affinity?: 'backward' | 'forward' };
 export type WordPositionChange = Readonly<{ kind: 'text' | 'split' | 'join'; paragraphId: string; start: number; end: number;
   inserted: number; nextParagraphId?: string }>;

@@ -681,7 +681,7 @@ export function createWordEditor(shell: WordEditorHost) {
     app.popups.menu(anchor,tables.map((table,i)=>({label:local(['目录 ','Contents '])+(i+1)+' · '+text(table.instruction),run:()=>visit(table)})));
   });
   wordWindowCommands = createWordWindowCommands(wordSession, wordEditing, {
-    drawing, wordPair, wordVersions: files.wordVersions, openLocalWordDocument: files.openLocalWordDocument,
+    drawing, wordPair, files, wordVersions: files.wordVersions,
     wordView, wordSearch, wordReview, wordPageEditor, stylesPane: wordWorkspace.stylesPane, officeRibbon, undo, redo,
     fileCommands, wordTemplateChoice: templates.choice, properties: wordDetails('properties'), encryptCopy,
     selectAll: () => wordActions.selectWordScope('all'), compare: chooseWordComparison,
@@ -906,6 +906,7 @@ export function createWordEditor(shell: WordEditorHost) {
 
   return {
     beforeToggle, tabs, propertiesPanel, beforeReset, mount, holdWordRefresh,
+    handlesShortcut: wordWindowCommands.handlesShortcut, ownsHistoryTarget: wordWindowCommands.ownsHistoryTarget,
     prepareRibbon() {
       wordWindowCommands.sync();
       wordEditing.proofing.checkPanel();
@@ -928,8 +929,8 @@ export function createWordEditor(shell: WordEditorHost) {
     fonts: () => wordFontStatus(documentRoot, shell.typography),
     saved: (source: NonNullable<WordEditorHost['document']>, updated: NonNullable<WordEditorHost['document']>) =>
       wordFieldProfile(app,source).saved(updated),
-    editing: wordEditing, surface: wordSurface, editable: wordEditable, finalized: wordFinal,
-    equations, search: wordSearch, review: wordReview, mailMerge: wordMailMerge, workspace: wordWorkspace,
+    editing: wordEditing, editable: wordEditable, finalized: wordFinal,
+    equations, search: wordSearch, review: wordReview, mailMerge: wordMailMerge,
     pagination, mode: wordMode, pair: wordPair, status: wordStatus, target: wordTarget,
     print: printWordDocument, menu: wordActions.openMenu,
     paperRange: () => wordPaperSelection(documentRoot),

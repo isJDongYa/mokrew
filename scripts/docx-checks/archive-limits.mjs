@@ -167,3 +167,77 @@ test('SV-15 cancel before read, inside a nested archive and during XML loading w
   }
   if(output) writeFileSync(join(output,'limits.json'),JSON.stringify({defaults:docxArchiveBudget(),records},null,2));
 });
+
+const drawing = 'docx-23-valve-marker-pictures';
+async function extendedInput(kind, count) {
+  const parts = unzipSync(sample(drawing));
+  if (kind === 'pixels') {
+    const {createCanvas} = await import('@napi-rs/canvas');
+    const canvas = createCanvas(2048, count), pen = canvas.getContext('2d');
+    for (let row = 0; row < count; row++) {
+      pen.fillStyle = 'rgb(' + [row % 256, row % 127, row % 223].join(',') + ')';
+      pen.fillRect(0, row, 2048, 1);
+    }
+    parts['word/media/image1.png'] = canvas.toBuffer('image/png');
+    return parts;
+  }
+  const p = text => '<w:p><w:r><w:t>' + text + '</w:t></w:r></w:p>';
+  const row = '<w:tr>' + ('<w:tc>' + p('Cell 行') + '</w:tc>').repeat(2) + '</w:tr>';
+  const ref = '<w:p><w:fldSimple w:instr="REF Station"><w:r><w:t>0</w:t></w:r></w:fldSimple></w:p>';
+  let body = p('Stable input');
+  if (kind === 'characters') body += p('AB中文'.repeat(count / 4));
+  if (kind === 'rows') body += '<w:tbl><w:tblGrid>' + '<w:gridCol w:w="2000"/>'.repeat(2) + '</w:tblGrid>' + row.repeat(count) + '</w:tbl>';
+  if (kind === 'sections') body += '<w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/></w:sectPr></w:pPr></w:p>'.repeat(count);
+  if (kind === 'fields') body += '<w:p><w:bookmarkStart w:id="7" w:name="Station"/><w:r><w:t>Gate</w:t></w:r><w:bookmarkEnd w:id="7"/></w:p>' + ref.repeat(count);
+  parts[main] = strToU8(strFromU8(parts[main]).replace(/<w:body>[\s\S]*?<\/w:body>/u, '<w:body>' + body + '<w:sectPr/></w:body>'));
+  return parts;
+}
+const dimensions = {characters:131072, rows:1000, sections:128, fields:256, pixels:1024, history:160, cycles:16};
+for (const [kind, start] of Object.entries(dimensions)) for (const count of [start, 2 * start]) {
+  test('cancel and retry, undo and reopen with ' + count + ' ' + kind, async () => {
+    const original = digest(sample(drawing));
+    const parts = await extendedInput(kind, count), bytes = pack(parts), initial = digest(bytes);
+    rejected(bytes, {controller:new AbortController()}, /cancelled/u, 'read-xml');
+    rejected(bytes, {archiveLimits:{maxCompressedBytes:bytes.length - 1}}, 'docx-resource-limit');
+    const file = drawing + '.docx';
+    const doc = open(file, bytes);
+    let cold;
+    const check = session => {
+      const {blocks, sections, fields} = session.ast().word;
+      if (kind === 'characters') assert.equal(blocks[1].text.length, count);
+      if (kind === 'rows') assert.equal(blocks.find(b => b.type === 'table').rows.length, count);
+      if (kind === 'sections') assert.equal(sections.length, count + 1);
+      if (kind === 'fields') {
+        assert.equal(fields.length, count);
+        assert.ok(fields.every(f => f.result === 'Gate'));
+      }
+      if (kind === 'pixels') {
+        const image = 'word/media/image1.png';
+        assert.equal(digest(session.readPreviewResource(image).bytes), digest(parts[image]));
+      }
+    };
+    try {
+      doc.read({scope:'digest'});
+      if (kind === 'cycles') for (let i = 0; i < count; i++) open(file, bytes).close();
+      if (kind === 'fields') doc.apply({kind:'word.refreshFields', report:true});
+      check(doc);
+      const before = doc.ast(), status = doc.state();
+      const target = before.word.blocks.find(b => b.type === 'paragraph' && b.text);
+      const edit = {kind:'word.editTextSelection', paragraphId:target.id, startOffset:0, endOffset:0, text:'文'};
+      const signal = AbortSignal.abort(new Error('cancel-command'));
+      assert.throws(() => doc.apply(edit, {signal}), /cancel-command/u);
+      assert.strictEqual(doc.ast(), before);
+      assert.deepEqual(doc.state(), status);
+      const edits = kind === 'history' ? count : 1;
+      for (let i = 0; i < edits; i++) doc.apply(edit);
+      for (let i = 0; i < edits; i++) assert.ok(doc.undo());
+      assert.strictEqual(doc.ast(), before);
+      for (let i = 0; i < edits; i++) assert.ok(doc.redo());
+      cold = open(file, doc.save());
+      check(cold);
+      assert.ok(cold.ast().word.blocks.some(b => b.text === '文'.repeat(edits) + target.text));
+      assert.equal(digest(bytes), initial);
+      assert.equal(digest(sample(drawing)), original);
+    } finally { cold?.close(); doc.close() }
+  });
+}

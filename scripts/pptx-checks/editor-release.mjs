@@ -1,23 +1,119 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
 import { withAgentWorkspace } from '../document-agent-fixture.mjs';
 import { treeLock } from '../document-check.mjs';
+import { derive } from '../pptx-derive-performance.mjs';
+import { sha256 } from '../pptx-external-agent-roundtrip.mjs';
 import { decks } from './support/deck.mjs';
 
 const { build, output, read } = decks('editor-release');
 const { formats } = JSON.parse(readFileSync(treeLock, 'utf8')).selection;
 const original = read('pptx-01-operations-briefing.pptx');
 const replacement = read('pptx-02-shapes-groups-and-layering.pptx');
-const checks = [];
+const checks = [], reopened = [];
 
 await withAgentWorkspace(output, async (area, engine) => {
   const { id: workspace } = await engine.dispatch('workspace.add', {path:area});
   const provider = engine.tree.startById('mokrew.document.pptx');
   const doc = (op, data) => engine.dispatch('document.' + op, {workspace, ...data});
   const slide = (id, page) => doc('preview', {id, view:'pptx-agent-ast', selector:{scope:'slide', page}});
+  const documents = engine.tree.startById('mokrew.documents');
+  const large = read('pptx-70-large-composite-geometry.pptx');
+  const derived = derive(300, read('pptx-55-audio-video-captions.pptx'), new Date(2026,11,16,10,23,14));
+  const sources = {B300:[derived,300], P046:[original,12], P115:[large,160]};
+  const prior = new Map(), seen = new WeakSet();
+  async function openAndRelease(key, stage, content = key) {
+    const [bytes, count] = sources[content], path = join(area, key + '.pptx'), client = randomUUID();
+    if (stage !== 'reopen') writeFileSync(path, bytes, {flag:stage === 'first' ? 'wx' : 'w'});
+    const {id, revision, version, dirty} = await doc('open', {path, editor:true, pptxEditorClient:client});
+    const native = provider.get(id).native, ast = native.ast();
+    for (const value of [native, ast]) {
+      assert.ok(!seen.has(value));
+      seen.add(value);
+    }
+    assert.ok(!dirty);
+    const slides = ast.presentation.slides;
+    assert.equal(slides.length, count);
+    const identity = sha256(Buffer.from(JSON.stringify(slides.map(s => [s.id, s.relationshipId, s.partPath]))));
+    const state = {id, revision, version, identity};
+    const before = prior.get(key);
+    if (stage === 'first') prior.set(key, state);
+    else if (stage === 'reopen') assert.deepEqual(state, before);
+    else {
+      assert.equal(id, before.id);
+      assert.ok(revision > before.revision);
+      assert.notEqual(version, before.version);
+      assert.equal(identity, prior.get(content).identity);
+    }
+    assert.equal((await doc('preview', {id, view:'workbench'})).content.presentation.slides.length, count);
+    assert.deepEqual(await doc('releasePptxEditor', {id, client, revision}), {released:true});
+    assert.throws(() => provider.get(id), /文档未打开/u);
+    assert.ok(Object.values(native.retainedState()).every(value => value === 0));
+    for (const pool of [documents.engines, documents.originals, documents.sourceStamps]) assert.equal(pool.size, 0);
+    const saved = engine.store.read().documents.find(d => d.id === id);
+    assert.equal(saved.path, path);
+    assert.equal(saved.version, version);
+    assert.equal(saved.history.length, 0);
+    assert.equal(sha256(readFileSync(path)), sha256(bytes));
+    reopened.push({key, stage, content, count, ...state});
+  }
+  for (const stage of ['first', 'reopen']) for (const key of Object.keys(sources)) await openAndRelease(key, stage);
+  await openAndRelease('P046', 'changed', 'P115');
+
+  // Exchange a private working copy after the disk read, before parsing completes.
+  const files = documents.files, path = join(area, 'latest.pptx');
+  const reads = [];
+  let exchange = false;
+  documents.files = {...files, readFileSync(file, ...args) {
+    const bytes = files.readFileSync(file, ...args);
+    if (file === path) {
+      reads.push(sha256(bytes));
+      if (exchange) {
+        exchange = false;
+        writeFileSync(path + '.next', original, {flag:'wx'});
+        renameSync(path + '.next', path);
+      }
+    }
+    return bytes;
+  }};
+  try {
+    writeFileSync(path, large, {flag:'wx'});
+    const inspect = async count => {
+      const {id} = await doc('open', {path});
+      const result = await slide(id, 1), ast = provider.get(id).native.ast();
+      assert.equal(ast.presentation.slides.length, count);
+      assert.equal(result.content.pptx.slide.slideId, ast.presentation.slides[0].id);
+      return {id, ast};
+    };
+    const first = await inspect(160);
+    assert.deepEqual(reads, [sha256(large)]);
+    for (let repeat = 0; repeat < 2; repeat++) {
+      const before = reads.length, same = await inspect(160);
+      assert.equal(same.id, first.id);
+      assert.strictEqual(same.ast, first.ast);
+      if (repeat) assert.equal(reads.length, before);
+      assert.equal(documents.sourceStamps.has(first.id), true);
+    }
+    await doc('discard', {id:first.id});
+    const before = reads.length, fresh = await inspect(160);
+    assert.notEqual(fresh.id, first.id);
+    assert.notStrictEqual(fresh.ast, first.ast);
+    assert.equal(reads.length, before + 1);
+    assert.ok(reads.every(digest => digest === sha256(large)));
+    await doc('discard', {id:fresh.id});
+    exchange = true;
+    const captured = await inspect(160);
+    assert.equal(exchange, false);
+    const changed = await inspect(12);
+    assert.equal(changed.id, captured.id);
+    assert.notStrictEqual(changed.ast, captured.ast);
+    assert.equal(sha256(readFileSync(path)), sha256(original));
+    await doc('discard', {id:changed.id});
+    checks.push('repeat-open', 'discard-open', 'replace-during-read');
+  } finally { documents.files = files; }
   async function check(name, act) {
     const path = join(area, name + '.pptx');
     writeFileSync(path, original);
@@ -174,5 +270,5 @@ await withAgentWorkspace(output, async (area, engine) => {
     checks.push(format + '-unaffected');
   }
 });
-writeFileSync(join(output, 'report.json'), JSON.stringify({build, formats, checks}, null, 2) + '\n');
+writeFileSync(join(output, 'report.json'), JSON.stringify({build, formats, checks, reopened}, null, 2) + '\n');
 console.log(checks);

@@ -316,24 +316,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     dialog.showModal();
   }
   host.addEventListener('keydown', event => {
-    if (document?.format === 'docx' && !event.isComposing && !event.defaultPrevented && !host.querySelector('dialog[open]')) {
-      if (event.key === 'Escape' && window.document.fullscreenElement === host && !documentRoot.hasAttribute('data-word-pen')) {
-        event.preventDefault();
-        app.act(() => window.document.exitFullscreen());
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'o') {
-        event.preventDefault();
-        event.stopPropagation();
-        wordEditor.files.chooseLocalWordDocument();
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'n') {
-        event.preventDefault();
-        wordEditor.files.newWordDraft();
-        return;
-      }
-    }
+    if (wordEditor?.handlesShortcut(event)) return;
     if ((!event.ctrlKey && !event.metaKey) || event.isComposing) return;
     const key = event.key.toLowerCase();
     if (document?.mode !== 'edit') return;
@@ -341,22 +324,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     const textInput = !workbookSurface?.input.readyCell(target) && target?.closest('input,textarea,select,[contenteditable]');
     if (workbookSurface?.input.shortcut(event, key, target, Boolean(textInput))) return;
     if (deckEditor?.handlesShortcut(event, key, Boolean(textInput))) return;
-    if (document.format === 'docx' && !event.defaultPrevented && !event.altKey && !event.shiftKey &&
-      (key === 'f' || key === 'g' || key === 'h' && event.ctrlKey) && !host.querySelector('dialog[open]') &&
-      (event.target instanceof Element && (documentRoot.contains(event.target) || ribbon.contains(event.target)) &&
-        (!event.target.closest('input,textarea,select') || event.target.hasAttribute('data-word-paper-text')))) {
-      event.preventDefault();
-      event.stopPropagation();
-      wordEditor.search.advanced(key === 'h', true, key === 'g');
-    } else if (key === 's') {
+    if (key === 's') {
       event.preventDefault();
       if (document.path && !event.shiftKey) app.act(save);
       else saveCurrentAs();
-    } else if ((document.format === 'docx' && (event.target === documentRoot
-      || event.target instanceof HTMLElement && documentRoot.contains(event.target) &&
-        (event.target.hasAttribute('data-word-paper-text') || !event.target.closest('input,textarea,select,[contenteditable=true]:not(.document-body)') &&
-          !!event.target.closest('[data-word-picture],[data-word-graphic],[data-word-group-member]')))
-      || !textInput) && (key === 'z' || key === 'y')) {
+    } else if ((!textInput || wordEditor?.ownsHistoryTarget(target)) && (key === 'z' || key === 'y')) {
       event.preventDefault();
       command({ direction: key === 'y' || event.shiftKey ? 'redo' : 'undo' });
     }

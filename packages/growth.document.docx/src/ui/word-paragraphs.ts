@@ -1,3 +1,4 @@
+import { nativeWordIdValue } from '@mokrew/docx-shared/positions';
 import { records as list, type Fields } from '@mokrew/contracts/field-values';
 import type { WordHistorySelection } from './word-paper-input.js';
 import type { WordPageStory } from './word-page-story.js';
@@ -27,7 +28,10 @@ export function pageStoryParagraphId(target: WordPageStory, index: number): stri
   return target.sectionId + '/' + target.story + '/' + target.type + '/' + index;
 }
 
-export const newWordParagraphId = () => 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8, '0').toUpperCase();
+export function newWordParagraphId(): string {
+  const [value] = crypto.getRandomValues(new Uint32Array(1));
+  return 'word:para:' + nativeWordIdValue(value!).toString(16).toUpperCase();
+}
 
 export function wordBodySiblings(blocks: Fields[], id: string): Fields[] | undefined {
   if (blocks.some(block => block.id === id)) return blocks;

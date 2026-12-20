@@ -1,3 +1,4 @@
+import { newWordParagraphId } from './word-paragraphs.js';
 import { allowedFormat } from '@mokrew/document/clipboard';
 import { officeClipboardRuns, normalizeNewlines, qualifiedImages, type OfficePasteMode, type OfficeClipboardData } from '@mokrew/document/ui/office-clipboard';
 import { clipboardList, serializeList, pasteLists, importedRuns, planWordFragment,
@@ -366,8 +367,7 @@ async function fragmentCommands(clipboard:OfficeClipboardData,mode:OfficePasteMo
   if(mode==='plain'||!item||!clipboard.html?.includes('data-mokrew-clip="'+item.key+'"'))return;
   const fragment=await item.data;
   if(!fragment||item!==current())return;
-  return planWordFragment(fragment,mode,selection,styles,hasSuffix,bookmarkNames,()=>
-    'word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase(),numberedTarget);
+  return planWordFragment(fragment,mode,selection,styles,hasSuffix,bookmarkNames,newWordParagraphId,numberedTarget);
 }
 
 export async function wordPasteCommands(clipboard: OfficeClipboardData, mode: OfficePasteMode, selection: SelectedWordRange,
@@ -392,7 +392,7 @@ export async function wordPasteCommands(clipboard: OfficeClipboardData, mode: Of
       const ids = [paragraphId];
       for (const run of formatted) {
         if (run.paragraphBreak) {
-          const newParagraphId = 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8, '0').toUpperCase();
+          const newParagraphId = newWordParagraphId();
           commands.push({ kind: 'word.splitAtSelection', paragraphId, startOffset: at, endOffset: at + 1, newParagraphId });
           paragraphId = newParagraphId;
           ids.push(paragraphId);
@@ -410,7 +410,7 @@ export async function wordPasteCommands(clipboard: OfficeClipboardData, mode: Of
       let paragraphId = selection.paragraphId;
       for (const [index, line] of lines.slice(0, -1).entries()) {
         const at = line.length + (index ? 0 : selection.startOffset);
-        const newParagraphId = 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8, '0').toUpperCase();
+        const newParagraphId = newWordParagraphId();
         commands.push({ kind:'word.splitAtSelection', paragraphId, startOffset:at, endOffset:at+1, newParagraphId });
         paragraphId = newParagraphId;
       }

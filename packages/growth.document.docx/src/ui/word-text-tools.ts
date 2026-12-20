@@ -1,3 +1,4 @@
+import { newWordParagraphId } from './word-paragraphs.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { type Fields, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -9,7 +10,6 @@ import { openWordThesis } from './word-thesis.js';
 
 type Part = { paragraph?: Fields; start:number; end:number };
 const full = (paragraph:Fields): Part => ({paragraph,start:0,end:stringValue(paragraph.text).length});
-const newId = () => 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase();
 
 export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], aligned:Fields[], enabled:boolean,
   patch:(props:Fields)=>Fields|undefined,glyphSize:number,hold?:()=> (()=>void)|undefined) {
@@ -175,7 +175,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         const text=stringValue(p.text), props=object(p.paragraphFormat);
         const size=numeric(records(p.runs)[0]?.fontSize)||11;
         const format = (paragraphFormat:Fields) => commands.push({kind:'word.setParagraphFormat',paragraphId,paragraphFormat});
-        const split = (at:number,end=at)=>commands.push({kind:'word.splitAtSelection',paragraphId,startOffset:at,endOffset:end,newParagraphId:newId()});
+        const split = (at:number,end=at)=>commands.push({kind:'word.splitAtSelection',paragraphId,startOffset:at,endOffset:end,newParagraphId:newWordParagraphId()});
         if (action==='removeSpaces' || action==='removeLines' || action==='join') {
           const pattern=action==='removeSpaces'?/[ \u3000]+/gu:/\n+/gu;
           const ranges=Array.from(text.matchAll(pattern),m=>({

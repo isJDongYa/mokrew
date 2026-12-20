@@ -15,7 +15,7 @@ const workspace = join(root, 'selected');
 mkdirSync(workspace);
 writeFileSync(join(workspace, 'tui-note.md'), 'Reference for queue edit');
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(root, 'default');
-const lockProbe = createServer().listen(0, '127.0.0.1');
+const lockProbe = createServer().listen(Number(process.env.MOKREW_TEST_RUNTIME_LOCK_PORT ?? 0), '127.0.0.1');
 await once(lockProbe, 'listening');
 process.env.MOKREW_TEST_RUNTIME_LOCK_PORT = String(lockProbe.address().port);
 await new Promise(resolve => lockProbe.close(resolve));
@@ -24,6 +24,8 @@ const runtime = host.runtime;
 const requestApproval = Promise.withResolvers();
 const finishThinking = Promise.withResolvers();
 const release = Promise.withResolvers();
+const expandReply = Promise.withResolvers();
+const finishReply = Promise.withResolvers();
 const answer = 'Complete answer from the fixture.';
 const prompts = [];
 const provider = createServer(async (request, response) => {
@@ -37,7 +39,13 @@ const provider = createServer(async (request, response) => {
     const frame = (delta, finish) => response.write('data: ' + JSON.stringify({ choices: [{ delta, finish_reason: finish }] }) + '\n\n');
     if (title) frame({ content: 'Terminal fixture' }, 'stop');
     else if (body.messages.some(message => message.content === 'Reply with OK.')) frame({ content: 'OK' }, 'stop');
-    else if (body.messages.some(message => message.role === 'user' && message.content.startsWith('Queued follow-up'))) {
+    else if (body.messages.some(message => message.role === 'user' && message.content.startsWith('Check the reading position'))) {
+      frame({ content: 'Start of a long reply' });
+      await expandReply.promise;
+      frame({ content: '\nAnother line of the reply'.repeat(72) });
+      await finishReply.promise;
+      frame({ content: '\nEnd of the long reply' }, 'stop');
+    } else if (body.messages.some(message => message.role === 'user' && message.content.startsWith('Queued follow-up'))) {
       frame({ content: 'Queue drained.' }, 'stop');
     } else if (body.messages.some(message => message.role === 'tool')) {
       frame({ content: 'Complete answer' });
@@ -563,6 +571,34 @@ try {
   assert.match(screen.text(), /── ↳ 自动续跑 ──/u, 'Automatic continuation is a divider, not a user message');
   assert.doesNotMatch(screen.text(), /Internal continuation prompt|Collapsed explanation/u);
   assert.doesNotMatch(screen.text(), /思考过程|missing\.txt|File not found|退出 1|Collapsed explanation/u);
+  // Grow the real streamed reply while the user reads an earlier page.
+  await runtime.dispatch('message.send', { session: history.id, text: 'Check the reading position' });
+  await wait('Start of a long reply');
+  terminal.write('iq');
+  await wait('Draft +-q');
+  terminal.write('\x7f');
+  await screen.wait(frame => frame.includes('Draft +-') && !frame.includes('Draft +-q'), 'Backspace during a response');
+  terminal.write('\x1b');
+  await wait('F6 焦点');
+  const pages = () => heading().match(/- (\d+)\/(\d+) \+/u)?.slice(1).map(Number);
+  for (const key of ['-', '-', '+', '-']) {
+    const expected = pages()[0] + (key === '-' ? -1 : 1);
+    terminal.write(key);
+    await screen.wait(() => pages()?.[0] === expected, 'Page through history during a response');
+  }
+  const historyLines = () => screen.text().match(/(?:Historic reply|Archived prompt) \d+/gu);
+  const anchored = historyLines(), [page, total] = pages();
+  assert.ok(anchored?.length);
+  expandReply.resolve();
+  await screen.wait(() => pages()?.[1] > total, 'The pending reply gained pages');
+  assert.equal(pages()[0], page);
+  assert.deepEqual(historyLines(), anchored);
+  finishReply.resolve();
+  click('回到最新');
+  await wait('End of the long reply');
+  assert.ok(!heading().includes('回到最新'));
+  console.log('TUI retained the same history while the current response added pages', {page, total, anchored});
+
   const candidate = await runtime.dispatch('session.new', { name: 'Archive candidate', workspace: project.id });
   const removable = await runtime.dispatch('session.new', { name: 'Archive removal' });
   const removedArchive = await runtime.dispatch('session.archive.add', { id: removable.id });
@@ -675,6 +711,8 @@ try {
   finishThinking.resolve();
   requestApproval.resolve();
   release.resolve();
+  expandReply.resolve();
+  finishReply.resolve();
   if (terminal) try { terminal.kill() } catch {}
   screen?.dispose();
   provider.close();

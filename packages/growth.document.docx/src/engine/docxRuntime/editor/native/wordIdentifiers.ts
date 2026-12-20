@@ -1,3 +1,4 @@
+import { nativeWordIdValue } from '@mokrew/docx-shared/positions';
 import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
@@ -54,7 +55,7 @@ export function nextDocumentIdentifierBytes(size:number):Buffer {
   const scope=current.getStore();
   if (!scope) {
     const fresh=randomBytes(size);
-    if (size===4) fresh[0]=(fresh[0]! & 0x3f) | 0x40;
+    if (size === 4) fresh.writeUInt32BE(nativeWordIdValue(fresh.readUInt32BE()));
     return fresh;
   }
   if (!scope.used) {
@@ -65,7 +66,7 @@ export function nextDocumentIdentifierBytes(size:number):Buffer {
   }
   for (let attempt=0;attempt<1024;attempt++) {
     const bytes=createHash('sha256').update(scope.seed!).update(String(++scope.serial)).digest().subarray(0,size);
-    if(size===4)bytes[0]=(bytes[0]! & 0x3f) | 0x40;
+    if (size === 4) bytes.writeUInt32BE(nativeWordIdValue(bytes.readUInt32BE()));
     if(size===16) {
       bytes[6]=(bytes[6]! & 0x0f) | 0x40;
       bytes[8]=(bytes[8]! & 0x3f) | 0x80;
@@ -76,6 +77,10 @@ export function nextDocumentIdentifierBytes(size:number):Buffer {
     return bytes;
   }
   throw new Error('Unable to reserve a unique DOCX identifier');
+}
+
+export function nextDocumentParagraphId(): string {
+  return 'word:para:' + nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
 }
 
 // A cloned text owner starts a distinct version history. Unstamped rows

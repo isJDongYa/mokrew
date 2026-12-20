@@ -1,3 +1,4 @@
+import { newWordParagraphId } from './word-paragraphs.js';
 import { openWordSurfaceBorders } from './word-borders.js';
 import { wordTableSubmenu } from './word-table-menu.js';
 import { wordTableStylePaint } from './word-table-style-paint.js';
@@ -427,7 +428,7 @@ export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:
       }
       label(first,top,d.top!,down);
       if (blocks[1] || d.bottom) {
-        const second = blocks[1]?.id ?? 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase();
+        const second = blocks[1]?.id ?? newWordParagraphId();
         if (!blocks[1]) commands.push({kind:'word.splitAtSelection',paragraphId:first,startOffset:d.top!.length,endOffset:d.top!.length,newParagraphId:second});
         label(second,bottom,d.bottom!,!down);
       }

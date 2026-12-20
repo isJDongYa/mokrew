@@ -2067,6 +2067,9 @@ try {
       ...(process.env.MOKREW_DOCX_SCENARIO==='dualViewDraft' ? {
         dualViewDraft: ['./check-docx-shared-viewport-desktop.mjs','dualFiles','checkSharedViewport'],
       } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='dualViewRuns' ? {
+        dualViewRuns: ['./check-docx-shared-viewport-desktop.mjs','dualFiles','checkChildRunSelection'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='printAfterClose' ? {
         printAfterClose: ['./check-docx-retained-print-desktop.mjs','printFiles','checkPrintLifetime'],
       } : {}),

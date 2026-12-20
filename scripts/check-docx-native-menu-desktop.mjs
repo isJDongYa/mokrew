@@ -320,7 +320,10 @@ export async function checkCreate(c){
   const range=()=>c.evaluate('({text:getSelection().toString(),direction:getSelection().direction,page:getSelection().focusNode?.parentElement?.closest("[data-document-page]")?.dataset.documentPage})');
   const tabs=()=>c.evaluate('Array.from(document.querySelectorAll(".tab[data-document-id]"),t=>({id:t.dataset.documentId,name:t.querySelector("button.title").ariaLabel,dirty:!!t.querySelector(".tab-dirty:not([hidden])")}))');
   const ribbon='.document-ribbon:not([hidden])',newLabel='本机上的模板…';
-  const ready=()=>c.until(async()=>existsSync(menu)&&JSON.parse(readFileSync(menu,'utf8')).some(m=>m.route.at(-1)===newLabel&&m.enabled),'document file commands available');
+  const hasTemplateCommand=()=>existsSync(menu)&&JSON.parse(readFileSync(menu,'utf8')).some(m=>
+    m.route[0]==='文件'&&m.route.at(-1)===newLabel&&m.enabled&&m.visible);
+  const ready=()=>c.until(async()=>hasTemplateCommand()&&await c.evaluate(
+    'document.hasFocus()&&!document.querySelector("dialog[open]")'),'document file commands available');
   const skipped='非模板.dotx';copyFileSync(location(macro),location(skipped));
   const originals=unzipSync(bytes(template));
   await c.resize(1700,970);await d.scenario(name);
@@ -419,7 +422,16 @@ export async function checkCreate(c){
           await click('.word-file-commands'+choice('新建…')+' + .word-file-expand');
           await click('.word-file-submenu'+choice(newLabel));
         }
-        await c.waitForFolder(c.project);
+        try {
+          await c.waitForFolder(c.project);
+          // The desktop owns a different menu while a modal is active. Observe
+          // that transition so ready() cannot match the preceding snapshot.
+          await c.until(()=>!hasTemplateCommand(),'template picker suspends document commands');
+        } catch (error) {
+          log('template picker failed',{route,enabled:hasTemplateCommand(),state:await c.evaluate(
+            '({focused:document.hasFocus(),focus:document.activeElement?.className,dialogs:[...document.querySelectorAll("dialog[open]")].map(d=>d.className),notice:document.querySelector("#notice")?.textContent})')});
+          throw error;
+        }
         const row=f=>d.picker+' .path-picker-row[data-path='+JSON.stringify(location(f))+']';
         await d.observe(row(template));assert.ok(!await exists(row(macro))&&!await exists(row(name)));
         return row;

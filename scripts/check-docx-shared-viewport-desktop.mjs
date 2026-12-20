@@ -11,13 +11,8 @@ const amended='Shared status confirmed';
 const targets=['A6290401','A6290402','A6290403'].map(k=>'word:para:'+k);
 const line=id=>'p[data-paragraph="'+id+'"]';
 
-export async function checkSharedViewport(ctx){
-  const {evaluate,call,mouseClick,until,shot,passed,ui}=ctx;
-  const {test,d,start,capture}=sample(ctx,dualFiles[0],'dual-viewport');
-  const prefix=labels.map((text,i)=>'<w:p w14:paraId="'+targets[i].slice(-8)+'"><w:r><w:t>'+text+'</w:t></w:r></w:p>').join('');
-  test.prepare(xml=>xml.replace('<w:body>','<w:body>'+prefix));
-  await start();
-  const initial=await d.status();
+async function openChild(ctx){
+  const {evaluate,call,mouseClick,until}=ctx;
   const peerWindows=async()=>(await call('Target.getTargets')).targetInfos.filter(t=>t.type==='page'&&t.url==='about:blank');
   const existing=new Set((await peerWindows()).map(t=>t.targetId));
   await evaluate(`(()=>{
@@ -35,6 +30,18 @@ export async function checkSharedViewport(ctx){
   await clickWordRibbon(ctx,'button[aria-label="新建窗口"]:enabled');
   const child=await until(async()=>(await peerWindows()).find(t=>!existing.has(t.targetId)),'a new native child window');
   const childDocument='window.secondaryProbe.document';
+  const press=label=>evaluate(childDocument+'.querySelector('+JSON.stringify('button[aria-label="'+label+'"]')+').click()');
+  return {child,childDocument,press,peerWindows};
+}
+
+export async function checkSharedViewport(ctx){
+  const {evaluate,until,shot,passed,ui}=ctx;
+  const {test,d,start,capture}=sample(ctx,dualFiles[0],'dual-viewport');
+  const prefix=labels.map((text,i)=>'<w:p w14:paraId="'+targets[i].slice(-8)+'"><w:r><w:t>'+text+'</w:t></w:r></w:p>').join('');
+  test.prepare(xml=>xml.replace('<w:body>','<w:body>'+prefix));
+  await start();
+  const initial=await d.status();
+  const {child,childDocument,press,peerWindows}=await openChild(ctx);
   const select=(document,index,start,end)=>evaluate(`(()=>{
     const doc=${document},p=doc.querySelector(${JSON.stringify('.document-body '+line(targets[index]))});
     const text=doc.createTreeWalker(p,NodeFilter.SHOW_TEXT).nextNode();
@@ -53,7 +60,6 @@ export async function checkSharedViewport(ctx){
     };
     return {primary:sample(document),secondary:sample(${childDocument})};
   })()`);
-  const press=label=>evaluate(childDocument+'.querySelector('+JSON.stringify('button[aria-label="'+label+'"]')+').click()');
   const state=async(label,text)=>{
     const view=await until(async()=>{
       const both=await observe();
@@ -130,4 +136,106 @@ export async function checkSharedViewport(ctx){
   await capture('cold',{agent:cold.text,closed:true});
   await shot('dual-view-reopened');
   passed('DOCX-07-BD-11');
+}
+
+export async function checkChildRunSelection(ctx){
+  const {call,evaluate,until,shot}=ctx;
+  const {test,d,start,capture}=sample(ctx,dualFiles[0],'dual-view-runs');
+  const ids=['66260401','66260402','66260403'].map(hex=>'word:para:'+hex);
+  const pair='<w:r><w:rPr><w:b/><w:color w:val="AA0000"/></w:rPr><w:t>甲</w:t></w:r>'+
+    '<w:r><w:rPr><w:i/><w:color w:val="0000AA"/></w:rPr><w:t>甲</w:t></w:r>';
+  const prefix=ids.map((id,i)=>'<w:p w14:paraId="'+id.slice(-8)+'">'+
+    (i===2?'<w:r><w:t>Log</w:t></w:r>':pair)+'</w:p>').join('');
+  test.prepare(xml=>xml.replace('<w:body>','<w:body>'+prefix));
+  await start();
+  const initial=await d.status();
+  const {child,childDocument,press,peerWindows}=await openChild(ctx);
+  const editor=i=>line(ids[i])+'[data-word-child-editor]';
+  await until(()=>evaluate('!!'+childDocument+'.querySelector('+JSON.stringify(editor(2))+')'),'editable runs in child');
+  const red=['甲','#AA0000',true,false],blue=['甲','#0000AA',false,true];
+  // Compare after both cases and the cold read, so even a bad first deletion
+  // leaves an independent record of the other choice and the saved result.
+  const seen=[],expected=[];
+  const check=async(label,counts,tail='Log',cold=false)=>{
+    const texts=[...counts.map(k=>'甲'.repeat(k.length)),tail];
+    const views=await until(async()=>{
+      const paper=await evaluate(`(() => {
+        const ids=${JSON.stringify(ids)};
+        return [document${cold?'':','+childDocument}].map(doc=>ids.map(id=>
+          doc.querySelector('.document-body p[data-paragraph="'+id+'"]')?.textContent));
+      })()`);
+      return paper.every(row=>row.every((text,i)=>text===texts[i]))&&paper;
+    },label+' on paper');
+    const paragraphs=[];
+    for(const id of ids)paragraphs.push(await test.read({scope:'paragraph',id}));
+    const runs=paragraphs.slice(0,2).map(p=>p.runs.map(r=>[r.text,r.color,!!r.bold,!!r.italic]));
+    await capture(label,{views,runs,expected:counts});
+    assert.deepEqual(paragraphs.map(p=>p.text),texts);
+    seen.push([label,runs]);expected.push([label,counts]);
+  };
+  const source=[[red,blue],[red,blue]],first=[[blue],[red,blue]],both=[[blue],[red]];
+  await check('initial',source);
+  const {sessionId}=await call('Target.attachToTarget',{targetId:child.targetId,flatten:true});
+  try{
+    for(const index of [0,1]){
+      // The two choices produce identical plain text but opposite surviving styles.
+      const selection=await evaluate(`(() => {
+        const doc=${childDocument}, p=doc.querySelector(${JSON.stringify(editor(index))});
+        p.focus();
+        const nodes=doc.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+        const chars=[];
+        while(nodes.nextNode())if(nodes.currentNode.length)chars.push(nodes.currentNode);
+        const text=chars[${index}],sel=doc.getSelection();
+        sel.setBaseAndExtent(text,0,text,1);
+        window.childDeletion=undefined;
+        p.addEventListener('beforeinput',event=>{
+          const offsets=range=>{
+            const prefix=doc.createRange();prefix.selectNodeContents(p);
+            prefix.setEnd(range.startContainer,range.startOffset);
+            const start=prefix.toString().length;
+            prefix.setEnd(range.endContainer,range.endOffset);
+            return [start,prefix.toString().length];
+          };
+          window.childDeletion={selected:offsets(sel.getRangeAt(0)),ranges:event.getTargetRanges().map(offsets),
+            type:event.inputType,trusted:event.isTrusted};
+        },{capture:true,once:true});
+        return {text:sel.toString(),color:doc.defaultView.getComputedStyle(text.parentElement).color};
+      })()`);
+      assert.deepEqual(selection,{text:'甲',color:index?'rgb(0, 0, 170)':'rgb(170, 0, 0)'});
+      const key={key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8};
+      try{await call('Input.dispatchKeyEvent',{...key,type:'rawKeyDown'},sessionId)}
+      finally{await call('Input.dispatchKeyEvent',{...key,type:'keyUp'},sessionId)}
+      const deletion=await evaluate('window.childDeletion');
+      await capture('selected '+index,{selection,deletion});
+      assert.equal(deletion.trusted,true);
+      assert.equal(deletion.type,'deleteContentBackward');
+      assert.deepEqual(deletion.selected,[index,index+1]);
+      if(deletion.ranges.length)assert.deepEqual(deletion.ranges,[deletion.selected]);
+      const after=index?both:first;
+      await check('delete '+index,after);
+      await press('撤销');await check('undo '+index,index?first:source);
+      await press('重做');await check('redo '+index,after);
+    }
+  }finally{await call('Target.detachFromTarget',{sessionId})}
+  const typed=await evaluate(`(() => {
+    const doc=${childDocument}, p=doc.querySelector(${JSON.stringify(editor(2))});
+    p.focus();
+    const sel=doc.getSelection();
+    sel.selectAllChildren(p);sel.collapseToEnd();
+    for(const value of [' 1','2','3'])if(!doc.execCommand('insertText',false,value))return false;
+    document.querySelector('.office-quick-actions button[aria-label="保存"]').click();
+    return p.textContent;
+  })()`);
+  assert.equal(typed,'Log 123');
+  await check('rapid input',both,typed);
+  await until(async()=>!(await d.status()).dirty,'drain child edits on one save');
+  assert.equal((await d.status()).id,initial.id);
+  await shot('child-run-choices');
+  await press('关闭窗口');
+  await until(async()=>!(await peerWindows()).some(p=>p.targetId===child.targetId),'close the secondary window');
+  await ctx.reopenSavedOffice(dualFiles[0],'.document-body .office-page');
+  await check('cold',both,typed,true);
+  await shot('child-run-reopen');
+  assert.deepEqual(seen,expected);
+  ctx.passed('DOCX-07-BD-11-run-selection');
 }

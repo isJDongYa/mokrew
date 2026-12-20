@@ -13,7 +13,7 @@ import { docxFailure } from './failure.js';
 import { docxRead, docxStage } from './diagnostics.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { planWordFragment } from '@mokrew/docx-shared/clipboard-paste';
-import { nextDocumentIdentifierBytes, withWordIdentifiers } from './editor/native/wordIdentifiers.js';
+import { nextDocumentParagraphId, withWordIdentifiers } from './editor/native/wordIdentifiers.js';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createOoxmlPartLookup, copyOoxmlArchiveInput, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -252,7 +252,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       checkTextTarget(word, { kind: 'word.editTextSelection', ...selection });
       const commands = planWordFragment(fragment, styleMode, selection, word.styleSheet?.styles ?? [],
         endOffset < host.text.length, word.bookmarks.map(mark => mark.name),
-        () => 'word:para:' + nextDocumentIdentifierBytes(4).toString('hex').toUpperCase(), Boolean(host.numberingId));
+        nextDocumentParagraphId, Boolean(host.numberingId));
       // Run only the typed edits produced by the planner. Keep the draft private
       // until every imported reference has been validated against its new owner.
       const batch = { kind: 'document.batch', commands };

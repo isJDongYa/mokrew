@@ -1,3 +1,4 @@
+import { wordChildWindow, type WordWindowHandlers } from './word-child-window.js';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { mountWordPages } from './word-pages.js';
@@ -10,7 +11,6 @@ import { wordPageWindow } from './word-page-window.js';
 import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 
 type PairMode = 'primary' | 'secondary' | 'both' | 'split' | 'compare';
-type Asset = { mime: string; base64: string };
 type Caret = { paragraph: string; offset: number };
 type Pages = ReturnType<typeof mountWordPages>;
 type Position = { top: number; left: number; anchor?: ReturnType<Pages['location']> };
@@ -24,19 +24,9 @@ type Comparison = {
 };
 // Only currently open tabs participate. A comparison never reopens a file from disk.
 const comparisons = new WeakMap<Tab,Comparison>();
-export function createWordPairedView(app: Workbench, center: HTMLElement, primary: HTMLElement, key: string, tab: Tab, handlers: {
-  render: (viewport: HTMLElement, other?: Fields) => HTMLElement[];
+export function createWordPairedView(app: Workbench, center: HTMLElement, primary: HTMLElement, key: string, tab: Tab, handlers: WordWindowHandlers & {
   mountWebSplit: (viewport: HTMLElement, signal: AbortSignal) => boolean;
-  readOther: (other: Tab, signal: AbortSignal) => Promise<Fields>;
-  readAsset: (resource: string, signal: AbortSignal, other?: Tab) => Promise<Asset>;
-  available: () => boolean;
-  place: (paragraph: string, offset: number) => void;
-  prepare: () => Promise<void>;
   paragraphTarget: () => string | undefined;
-  history: (direction:'undo'|'redo')=>void;
-  editableText:(id:string)=>string|undefined;
-  replaceText:(id:string,before:string,after:string)=>Promise<void>;
-  changed: () => void;
 }) {
   const local = (caption: Caption) => officeLabel(app,caption);
   const section = element('section','word-paired-view');
@@ -449,193 +439,8 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       ...(enabled ? [{label:local(['关闭第二视图','Close second view']), icon:'x', separated:true, run:close}] : []),
     ]);
   }
-  type ChildView={
-    child:Window; frame:string; body:HTMLElement; controller?:AbortController; other?:Tab; zoom:number;
-    heading: HTMLElement; composing: boolean;
-  };
-  let detached:ChildView|undefined;
-  // A submitted child edit belongs to this document even if the child closes.
-  // Never refresh from an intermediate revision while the next input still
-  // references the text of the previous keystroke.
-  let writing: Promise<void> | undefined;
-  async function flushWindow() {
-    while (writing) await writing;
-    if (detached?.composing) throw new Error(local(['请先完成第二窗口中的输入。', 'Finish composing in the second window first.']));
-  }
-  // The native window owns its DOM and caret. Its edits use the main document's
-  // command queue and history, never a second document model or a file write.
-  function childCaret(body:HTMLElement) {
-    const doc=body.ownerDocument;
-    const selection=doc.getSelection();
-    if (!selection?.rangeCount || !body.contains(selection.focusNode)) return;
-    const range=selection.getRangeAt(0);
-    const start=range.startContainer;
-    const block=(start.nodeType===1?start as HTMLElement:start.parentElement)?.closest<HTMLElement>('[data-word-child-editor]');
-    if (!block?.dataset.paragraph || !block.contains(range.endContainer)) return;
-    const prefix=doc.createRange();
-    prefix.selectNodeContents(block);
-    prefix.setEnd(start,range.startOffset);
-    return {paragraph:block.dataset.paragraph,offset:prefix.toString().length,length:range.toString().length};
-  }
-  function restoreChildCaret(body:HTMLElement,caret:ReturnType<typeof childCaret>){
-    if (!caret) return;
-    const p=body.querySelector<HTMLElement>('[data-word-child-editor][data-paragraph="'+CSS.escape(caret.paragraph)+'"]');
-    if (!p) return;
-    const doc=body.ownerDocument;
-    const point=(offset:number):[Node,number]=>{
-      const texts=doc.createTreeWalker(p,4);
-      while(texts.nextNode()) {
-        const node=texts.currentNode as Text;
-        if(offset<=node.length)return [node,offset];
-        offset-=node.length;
-      }
-      return [p,p.childNodes.length];
-    };
-    p.focus({preventScroll:true});
-    doc.getSelection()?.setBaseAndExtent(...point(caret.offset),...point(caret.offset+caret.length));
-  }
-  function prepareChildText(state:ChildView,signal:AbortSignal) {
-    if (state.other) return;
-    for(const block of state.body.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
-      const id=block.dataset.paragraph!;
-      let current=handlers.editableText(id);
-      // Read-only fallback for a split paragraph or an object-bearing run. A
-      // double click there routes to the full editor with its inline handlers.
-      if(current===undefined || block.textContent!==current || block.hasAttribute('data-word-fragment-start')
-          || block.closest('.word-page-story,.word-page-notes,[data-word-repeated-header]') ||
-          block.querySelector('a,button,input,img,br,[data-word-inline-length]')) continue;
-      block.dataset.wordChildEditor='';
-      block.contentEditable='plaintext-only';
-      const commit=()=>{
-        const after=block.textContent??'';
-        if (signal.aborted || state.composing || current===after || current===undefined) return;
-        const before=current;
-        current=after;
-        const task = (writing ?? Promise.resolve()).then(() => handlers.replaceText(id, before, after)).finally(() => {
-          if (writing !== task) return;
-          writing = undefined;
-          refreshWindow();
-        });
-        writing = task;
-        app.act(() => task);
-      };
-      block.addEventListener('compositionstart',()=>{state.composing=true},{signal});
-      block.addEventListener('compositionend',()=>{state.composing=false;commit()},{signal});
-      block.addEventListener('beforeinput',event=>{
-        if (event.inputType==='historyUndo'||event.inputType==='historyRedo') {
-          event.preventDefault();
-          handlers.history(event.inputType==='historyUndo'?'undo':'redo');
-        } else if (['insertParagraph','insertLineBreak','insertFromDrop','deleteByDrag'].includes(event.inputType) ||
-            event.inputType==='insertFromPaste' && /[\r\n]/u.test(event.dataTransfer?.getData('text/plain')??event.data??'')) event.preventDefault();
-      },{signal});
-      block.addEventListener('input',commit,{signal});
-    }
-  }
-  let pendingWindow=false;
-  const native=window.mokrew?.wordWindow;
-  const hasWindow=()=>!!detached&&!detached.child.closed;
-  function refreshWindow(){
-    const state=detached;
-    if(!state||state.child.closed||writing||state.composing||stopped||!handlers.available())return;
-    state.controller?.abort();
-    const controller=state.controller=new AbortController();
-    const {signal}=controller;
-    app.act(async()=>{
-      const source=state.other?await handlers.readOther(state.other,signal):undefined;
-      if(signal.aborted||state.child.closed)return;
-      const body=state.body;
-      const at=position(body);
-      const caret=childCaret(body);
-      const pages=handlers.render(body,source);
-      for (const page of pages) page.style.zoom=String(state.zoom/100);
-      body.replaceChildren(...pages);
-      prepareChildText(state,signal);
-      const stream=wordPageWindow(pages,body,undefined,(resource,abort)=>handlers.readAsset(resource,abort,state.other),app.tr('retryDocumentPage'),signal);
-      const selected=caret?pages.findIndex(p=>p.querySelector('[data-paragraph="'+CSS.escape(caret.paragraph)+'"]')):-1;
-      stream.select(selected<0?1:selected+1);
-      restore(body,at);
-      restoreChildCaret(body,caret);
-      state.child.document.documentElement.dataset.theme=document.documentElement.dataset.theme??'';
-      state.heading.textContent = (state.other ?? tab).name;
-      state.child.document.title = state.heading.textContent + ' · 2';
-    });
-  }
-  function closeWindow(){
-    detached?.controller?.abort();
-    if(detached&&!detached.child.closed)detached.child.close();
-    detached=undefined;
-  }
-  async function openWindow(other?:Tab){
-    if(!native||pendingWindow)return;
-    if(detached&&!detached.child.closed&&other===detached.other){detached.child.focus();return}
-    pendingWindow=true;
-    try {
-      await handlers.prepare();
-      const frame=await native('reserve');
-      if(stopped)return;
-      closeWindow();
-      const child=window.open('about:blank',frame);
-      if(!child)throw new Error(local(['未能打开文档窗口。','Unable to open a document window.']));
-      const doc=child.document;
-      doc.documentElement.lang=document.documentElement.lang;
-      // Keep the DOCX stylesheet in cascade order without sharing its lifetime with the source tab.
-      for(const original of document.head.querySelectorAll<HTMLLinkElement | HTMLStyleElement>(
-        'link[rel="stylesheet"], style[data-document-ui="docx"]')){
-        const copy=doc.importNode(original,true);
-        if(original instanceof HTMLLinkElement)copy.setAttribute('href',original.href);
-        doc.head.append(copy);
-      }
-      for(const font of document.fonts)doc.fonts.add(font);
-      const frameNode=element('main','document-pane word-native-view');
-      const header=element('div','panel-toolbar');
-      const heading = element('strong', '', (other ?? tab).name);
-      header.append(heading,element('span','spacer'));
-      const body=element('div','document-body word-paired-body');
-      body.dataset.wordSecondary='';
-      const state:ChildView={child,frame,body,heading,other,zoom:100,composing:false};
-      const zoomLevel=button('100%',()=>zoom(100));
-      const zoom=(value:number)=>{
-        const next=Math.min(400,Math.max(10,value));
-        const scale=next/state.zoom;
-        const top=body.scrollTop*scale;
-        state.zoom=next;
-        for (const page of body.querySelectorAll<HTMLElement>('.office-page')) page.style.zoom=String(next/100);
-        body.scrollTop=top;
-        zoomLevel.textContent=next+'%';
-        zoomLevel.setAttribute('aria-label',local(['还原为 100%','Reset zoom to 100%']));
-      };
-      header.append(button(local(['缩小','Zoom out']),()=>zoom(state.zoom-10),'minus'),zoomLevel,
-        button(local(['放大','Zoom in']),()=>zoom(state.zoom+10),'plus'));
-      if(!other){
-        const history=(label:Caption,direction:'undo'|'redo')=>button(local(label),()=>handlers.history(direction),direction==='undo'?'undo-2':'redo-2');
-        header.append(history(['撤销','Undo'],'undo'),history(['重做','Redo'],'redo'));
-        body.addEventListener('dblclick',event=>{
-          const caret=doc.caretRangeFromPoint(event.clientX,event.clientY);
-          const p=caret?.startContainer.parentElement?.closest<HTMLElement>('p[data-paragraph]');
-          if(p?.dataset.paragraph&&caret&&!p.hasAttribute('data-word-child-editor')){
-            const offset=wordSourceOffset(p,{node:caret.startContainer,offset:caret.startOffset});
-            window.focus();handlers.place(p.dataset.paragraph,offset);
-          }
-        });
-      }
-      header.append(button(local(['关闭窗口','Close window']),()=>child.close(),'x'));
-      frameNode.append(header,body);
-      doc.body.replaceChildren(frameNode);
-      detached=state;
-      child.addEventListener('pagehide',()=>{
-        if(detached?.child!==child)return;
-        detached.controller?.abort();detached=undefined;
-        if(!stopped)handlers.changed();
-      },{once:true});
-      refreshWindow();handlers.changed();
-    }finally{pendingWindow=false}
-  }
-  function tile(action:'tile'|'stack'|'cascade'|'reset',other?:Tab){
-    app.act(async()=>{
-      if(!hasWindow()||other&&detached?.other!==other)await openWindow(other);
-      if(detached&&native)await native(action,detached.frame);
-    });
-  }
+  const child = wordChildWindow(app, tab, handlers);
+  const { hasWindow, closeWindow, openWindow, tile } = child;
   function activateWindow(action:'vertical'|'horizontal'|'cascade'|'reset'|'next'|'previous'|'focus',id?:number){
     app.act(async()=>{
       await handlers.prepare();
@@ -647,7 +452,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   function arrange(anchor:HTMLElement){
     const others=peers();
     const items=(other?:Tab)=>modes.map(([action,,name])=>({label:local(name),run:()=>tile(action,other)}));
-    app.popups.menu(anchor,[...(app.wordWindows.length>1?workspaceLayouts():items(detached?.other)),...others.filter(other=>other!==detached?.other).map(other=>({
+    app.popups.menu(anchor,[...(app.wordWindows.length>1?workspaceLayouts():items(child.other)),...others.filter(other=>other!==child.other).map(other=>({
       label:other.name,children:items(other),run:()=>{},
     }))]);
   }
@@ -658,12 +463,12 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   }
   let otherCount=peers().length;
   return {
-    get composing() { return !!detached?.composing },
-    get pending() { return writing },
-    flushWindow,
+    get composing() { return child.composing },
+    get pending() { return child.pending },
+    flushWindow: child.flushWindow,
     open,split,splitOptions,splitCommands,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow()||app.wordWindows.some(w=>w.current&&w.arranged),
     workspaceCommands(){
-      if(!native||!window.mokrew?.wordWorkspace)return [];
+      if(!child.available||!window.mokrew?.wordWorkspace)return [];
       return [
         {label:local(['新建窗口','New window']),run:()=>app.act(()=>openWindow())},
         {label:local(['关闭窗口','Close window']),run:()=>app.closeWordTab(tab),
@@ -674,7 +479,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         ...app.wordWindows.map((w,i)=>({label:(i+1)+' '+w.title,checked:w.current,separated:i===0,run:()=>activateWindow('focus',w.id)})),
       ];
     },
-    newWindow:native?()=>app.act(()=>openWindow()):undefined,
+    newWindow:child.available?()=>app.act(()=>openWindow()):undefined,
     hasWindow,closeWindow:()=>{closeWindow();handlers.changed()},
     splitting:()=>layout==='split',
     comparing:()=>!!pair,
@@ -685,11 +490,11 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       const others=peers();
       if (otherCount!==others.length) { otherCount=others.length; handlers.changed() }
       if (pair && !others.includes(peer()!)) close();
-      if (detached?.other && !others.includes(detached.other)) {closeWindow();handlers.changed()}
+      if (child.other && !others.includes(child.other)) {closeWindow();handlers.changed()}
     },
     setPrimaryPages(pages?: Pages) { primaryPages = pages },
     rebuild() {
-      if(hasWindow())requestAnimationFrame(refreshWindow);
+      if(hasWindow())requestAnimationFrame(child.refresh);
       const previous = mounted && viewport.clientHeight ? position(viewport) : undefined;
       if (previous && pair && peer()) pair.positions.set(peer()!,previous);
       request?.abort();
@@ -702,7 +507,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         pair.positions.set(tab,position(primary));
         pair.positions.set(peer()!,position(viewport));
       }
-      stopped=true;closeWindow();
+      stopped=true;child.stop();
       primary.removeEventListener('scroll',onPrimary);
       cancelAnimationFrame(ready);
       cancelAnimationFrame(frame);

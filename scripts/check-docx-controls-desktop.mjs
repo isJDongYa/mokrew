@@ -1380,14 +1380,12 @@ export async function topTwoWindows(context){
       viewport: child.innerHeight, page: body.querySelector('.office-page')?.getBoundingClientRect().height,
       styles: [...doc.querySelectorAll('link[rel=stylesheet],style[data-document-ui]')].map(n => [n.dataset.documentUi ?? n.href, !!n.sheet]) };
   })()`);
-  const firstLayout = await childLayout();
-  const layout = await until(async () => {
-    const view = await childLayout();
-    return view.styles.every(([, loaded]) => loaded) && ['auto','scroll'].includes(view.overflow)
-      && view.height > 0 && view.total > view.height && view;
-  }, 'the tiled child has loaded its stylesheet and is scrollable').catch(error => {
-    console.error({ firstLayout }); throw error;
-  });
+  const layout = await childLayout();
+  assert.ok(layout.styles.length && layout.styles.every(([, loaded]) => loaded),
+    'the first visible child page must already have all styles');
+  assert.ok(layout.styles.some(([name]) => name === 'docx'));
+  assert.ok(['auto', 'scroll'].includes(layout.overflow) && layout.height > 0 && layout.total > layout.height,
+    'the first visible child page is scrollable');
   await evaluate('window.testDocxWindow.document.querySelector(".word-paired-body").scrollTop=150');
   const readOffset=()=>evaluate('window.testDocxWindow.document.querySelector(".word-paired-body").scrollTop');
   const offset=await readOffset();
@@ -1401,7 +1399,7 @@ export async function topTwoWindows(context){
   await click('.tab button.title[aria-label="'+north+'"]');await until(async()=>await activeDocument()===first,'activate north');
   await click('.tab button.title[aria-label="'+south+'"]');await until(async()=>await activeDocument()===second,'return to south');
   assert.equal((await status()).cursor,current);
-  record('two-windows',south,{north,before,stacked,after,firstLayout,layout,offset,offsetAfter,current});passed('DOCX-T-001-285-290 two local documents');
+  record('two-windows',south,{north,before,stacked,after,layout,offset,offsetAfter,current});passed('DOCX-T-001-285-290 two local documents');
 }
 
 export async function topFontEffectsD027(context) {
