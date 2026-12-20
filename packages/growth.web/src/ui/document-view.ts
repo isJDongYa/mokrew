@@ -16961,7 +16961,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           children:[select('cell',['单元格','Cell']),select('row',['行','Row']),
             select('column',['列','Column']),select('table',['表格','Table'])], run:()=>{} });
       }
-      actions.push(...wordTableContextMenu(tools,{...wordTarget},target.closest<HTMLElement>('[data-word-cell]')!,word.trackChanges===true));
+      // A context click may have moved directly from another table. Reuse
+      // the refreshed ribbon commands for this target and its edit permissions.
+      flushWordRibbon();
+      actions.push(...wordTableContextMenu(tools,{...wordTarget},target.closest<HTMLElement>('[data-word-cell]')!,
+        word.trackChanges===true,officeRibbon.wordMenuCommands()));
       actions.push({label:local(['全选表格','Select table']),icon:'table-2',separated:true,
         run:()=>selectWordTablePart('table')});
       if (wordTarget.cell && wordTarget.row) {

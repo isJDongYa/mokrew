@@ -43,7 +43,11 @@ export async function launch(context,id,index=0,fixtures=sources){
   const original=await d.word(),records=[];
   const note=(step,extra={})=>{records.push({step,...extra});d.record('table-ribbon',null,{name,id,initialHash,records})};
   const idle=async()=>{await evaluate('document.body.offsetWidth');await new Promise(r=>setTimeout(r,60))};
-  const click=async selector=>{await d.observe(selector);await idle();await mouseClick(selector);await idle()};
+  const click=async selector=>{
+    await d.observe(selector);
+    if(selector.startsWith('.menu['))await evaluate(q(selector)+'.scrollIntoView({block:"nearest",behavior:"instant"})');
+    await idle();await mouseClick(selector);await idle();
+  };
   const selectTable=()=>click(tab('table'));
   const tool=async label=>{await clickWordRibbon(context,buttons(label)+'.office-action:enabled');await idle()};
   const get=w=>tables(w)[index];
@@ -1193,7 +1197,7 @@ export async function checkStyles(context){
   await resize(2432,1020);await clickStyle(2,2);
   await d.run('t353-direct',()=>shade(buttons('#FFFF00')));
   await clickStyle();
-  const cards=await tiles(quick);assert.equal(cards.length,6);
+  const cards=await tiles(quick);assert.equal(cards.length,12);
   const current=()=>evaluate('Array.from(document.querySelectorAll(".word-table-gallery button[aria-pressed=true]"),n=>n.dataset.wordTableStyle)');
   assert.deepEqual(await current(),[orig.styleId]);
   for(const [i,key] of cards.entries()){

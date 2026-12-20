@@ -6840,6 +6840,7 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .word-object-child button[aria-pressed=true] { color: var(--text); background: var(--selected) }
 .word-table-swatch { display: grid; grid-template-columns: repeat(3,1fr); inline-size: 40px; block-size: 22px; background: white; margin-inline: auto }
 .word-table-swatch > i { border: .5px solid #ababab }
+.word-table-gallery button { width:44px }
 .word-table-gallery button, .word-style-gallery-tiles button[data-word-table-style] { display: grid; justify-items: stretch; grid-template-rows: auto auto; gap: 1px; font-size: 10px; line-height: 12px }
 .word-table-gallery .word-style-gallery-sample, .word-style-gallery-tiles button[data-word-table-style] .word-style-gallery-sample { min-inline-size:0; padding:0 }
 .word-style-gallery-tiles button[data-word-table-style][aria-pressed=true] { border-color: var(--focus); background: var(--accent-fill) }

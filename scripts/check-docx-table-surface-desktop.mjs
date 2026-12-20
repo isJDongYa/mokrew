@@ -45,7 +45,11 @@ async function start(context){
   const records=[];
   const note=(step,extra)=>{records.push({step,...extra});d.record('table-surface',null,{name,initialHash,records})};
   const idle=async()=>{await evaluate('document.body.offsetWidth');await new Promise(done=>setTimeout(done,42))};
-  const click=async selector=>{await d.observe(selector);await idle();await mouseClick(selector);await idle()};
+  const click=async selector=>{
+    await d.observe(selector);
+    if(selector.startsWith('.menu['))await evaluate(q(selector)+'.scrollIntoView({block:"nearest",behavior:"instant"})');
+    await idle();await mouseClick(selector);await idle();
+  };
   const selectTable=async()=>{await click(tab('table'));await idle()};
   const tool=async label=>{await clickWordRibbon(context,buttons(label)+'.office-action:enabled');await idle()};
   const choose=async(r,c,offset=1)=>{

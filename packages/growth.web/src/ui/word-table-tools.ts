@@ -1,4 +1,5 @@
 import { insertTableGallery } from './word-table-insert-gallery.js';
+import type { WordMenuEntry } from './word-native-menu.js';
 import { wordTableSubmenu } from './word-table-menu.js';
 import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { changes, flag, openWordSettings, opt } from './word-settings.js';
@@ -378,7 +379,18 @@ function cellAlignmentChoices(tableId:unknown,cells:Fields[],enabled:boolean) {
   return result;
 }
 
-export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,readOnly:boolean){
+export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,readOnly:boolean,commands:WordMenuEntry[]){
+  const table=tools.label(['表格','Table']);
+  const branch=(caption:Caption,icon:string)=>{
+    const label=tools.label(caption);
+    const children=commands.filter(item=>item.section===table && item.group===label &&
+      item.label!==tools.label(['表格自动布局','AutoFit options']));
+    return {label,icon,children,disabled:readOnly||!children.some(item=>!item.disabled),run:()=>{}};
+  };
+  const command=(caption:Caption,title:Caption,icon:string,section=table)=>{
+    const item=commands.find(candidate=>candidate.section===section && candidate.label===tools.label(caption));
+    return {label:tools.label(title),icon,disabled:readOnly||!item||item.disabled,run:()=>item?.run()};
+  };
   const single=!target.cellRange || target.cellRange.startCellId===target.cellRange.endCellId;
   const disabled=readOnly || !single || !target.row || !target.cell;
   const cells=single && target.cell ? [target.cell] : wordTableMergeTarget(target)?.cells ?? [];
@@ -401,6 +413,11 @@ export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anch
       });
     }},
     {label:tools.label(['删除单元格…','Delete cells…']),icon:'trash-2',disabled,run:()=>showTableShift(tools,target,anchor,'deleteLeft')},
+    branch(['自动调整','AutoFit'],'move-horizontal'),
+    branch(['拆分表格','Split table'],'table-columns-split'),
+    command(directionTitle,['文字方向…','Text direction…'],'text-cursor'),
+    command(['项目符号和编号…','Bullets and numbering…'],['项目符号和编号…','Bullets and numbering…'],'list-ordered',tools.label(['格式','Format'])),
+    command(['表格样式选项','Table style options'],['更多表格样式','More table styles'],'table-properties'),
     {label:tools.label(['单元格对齐方式','Cell alignment']),icon:'align-center',disabled:readOnly||!cells.length,
       shortcut:alignment.find(item=>item.checked)?.label,children:alignment,run:()=>{}},
   ];

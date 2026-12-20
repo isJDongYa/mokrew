@@ -118,7 +118,7 @@ function examples(node:HTMLElement,levels:Levels) {
 // The document menu has one entry for both galleries. Its draft is local,
 // while the actual edit is the same range command as the ribbon.
 export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:Fields, selected:Fields[],
-  numbered:boolean, canContinue:boolean) {
+  numbered:boolean, canContinue:boolean, restore?:()=>void) {
   const title:Caption=['项目符号和编号','Bullets and numbering'];
   const choices=opt(['bullet','项目符号','Bullets'],['decimal','编号','Numbers'],['multi','多级编号','Multilevel list']);
   if(canContinue)choices.push(...opt(['continue','继续编号','Continue numbering']));
@@ -151,7 +151,7 @@ export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:F
       if(d.list==='multi')preview(node,levels,3);
       else examples(node,levels);
     }
-  });
+  },restore);
 }
 
 export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOption[],enabled:boolean,kind:'multi'|'bullet'|'number'='multi',

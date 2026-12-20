@@ -1383,7 +1383,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     if(type==='bullet')wordMenuBranch(control,(section,activate)=>[
       {section,group:tools.label(['段落','Paragraph']),label:tools.label(caption),checked:active,run:()=>activate(control)},
       {section,label:tools.label(['项目符号和编号…','Bullets and numbering…']),
-        run:()=>openWordListDialog(tools,control,listRange,aligned,numbered,canContinueNumbering())},
+        run:()=>openWordListDialog(tools,control,listRange,aligned,numbered,canContinueNumbering(),view.holdWordColorTarget?.())},
     ]);
     return split(control,detail(gallery(type)));
   }
