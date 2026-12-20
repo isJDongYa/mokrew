@@ -6,6 +6,7 @@ import { pdfThumbnailPixelLimit } from '../document/pdfAuthoredThumbnail.js';
 import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
 import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
 import { decodePdfAttachmentBase64, validatePdfAttachmentDescription } from './pdfAttachmentEditing.js';
+import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 import { decodePdfImportedPng } from './pdfPngImport.js';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from './pdfSessionMutationValues.js';
 
@@ -43,7 +44,7 @@ function checkedCollectionValue(field: CollectionField, value: unknown): string 
   }
   if (typeof value !== 'string') throw new TypeError('集合字段需要文本。');
   validatePdfAttachmentDescription(value);
-  return value;
+  return encodeFormValue(value);
 }
 
 function revisedCollectionValues(model: PdfDocumentModel, original: unknown, command: CollectionChanges) {
