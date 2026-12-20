@@ -1531,6 +1531,8 @@ try {
       linkedFrames: ['./check-docx-linked-settings-desktop.mjs','framesFiles','linkedFrames'],
       linkedTransform: ['./check-docx-linked-settings-desktop.mjs','transformFiles','linkedTransform'],
       linkedHeader: ['./check-docx-linked-settings-desktop.mjs','headerFiles','linkedHeader'],
+      displayIme: ['./check-docx-native-displays-desktop.mjs','files','displayIme'],
+      nativeReconversion: ['./check-docx-native-displays-desktop.mjs','files','nativeReconversion'],
       textExtensions: ['./check-docx-text-extensions-desktop.mjs','fixtures','textExtensions'],
       vectorRepair: ['./check-docx-picture-sources-desktop.mjs','vectorFiles','vectorRepair'],
       pictureSources: ['./check-docx-picture-sources-desktop.mjs','fixtures','pictureSources'],
@@ -3799,7 +3801,7 @@ try {
   const nativeXlsxWindow = focusedXlsx && process.env.MOKREW_XLSX_NATIVE_WINDOW === '1';
   const docxPinyin = docxScenarioOnly && (['coreMacIme','paperImeProjection','nativeCompositionCommands'].includes(process.env.MOKREW_DOCX_SCENARIO)
     || (process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' && !!process.env.MOKREW_DOCX_MACOS_IME_HELPER
-      && ['t410Input','t411Commands','t412Reflow','toolHandoff','nativeReplacement','nativeRegions','nativeModeReturn',
+      && ['displayIme','nativeReconversion','t410Input','t411Commands','t412Reflow','toolHandoff','nativeReplacement','nativeRegions','nativeModeReturn',
         'nativeStyled','nativeZoom','nativeVertical','nativeReflow','paperMacIme','paperFontMacIme'].includes(process.env.MOKREW_DOCX_SCENARIO)));
   const visible = visiblePdf || visibleDesktop || docxPinyin || process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme || nativeXlsxIme || nativeXlsxWindow;
   const fixedDocxScale=docxScenarioOnly && ['corePaperUnits','coreFloatUnits'].includes(process.env.MOKREW_DOCX_SCENARIO);

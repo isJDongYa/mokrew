@@ -16,7 +16,7 @@ const rich={'text/plain':'水位','text/html':'<span style="color:#A63021"><a hr
 const menu='.overlay-layer [role="menu"]';
 const items=menu+' [role^="menuitem"]';
 const palette='.word-font-palette';
-function surface(css){
+export function surface(css){
   const p=document.querySelector(css), result=[];
   const nodes=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
   while(nodes.nextNode()){
