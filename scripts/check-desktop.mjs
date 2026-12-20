@@ -716,6 +716,8 @@ try {
       viewGrid: ['./check-docx-view-ribbon-desktop.mjs','gridSamples','viewGrid'],
       eqDrag: ['./check-docx-equation-assistant-desktop.mjs','fixtures','eqDrag'],
       viewTableGrid: ['./check-docx-view-ribbon-desktop.mjs','tableBook','viewTableGrid'],
+      viewCopyMarks: ['./check-docx-view-ribbon-desktop.mjs','markSample','viewCopyMarks'],
+      viewBoundaryMarks: ['./check-docx-view-ribbon-desktop.mjs','guideSample','viewBoundaryMarks'],
       viewPanes: ['./check-docx-view-ribbon-desktop.mjs','book','viewPanes'],
       viewTone: ['./check-docx-view-ribbon-desktop.mjs','themeBook','viewTone'],
       imagePaperDims: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkDims'],

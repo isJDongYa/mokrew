@@ -1049,3 +1049,114 @@ export async function chapterDisplay(c){
   for(const k of ['text','height','width','color','weight','fontSize'])assert.equal(restored[k],original[k],k);
   await t.shot('paper');await t.noChange();c.passed('UI-T296','UI-T297');
 }
+
+export const guideSample=gridSamples.slice(0,1);
+export async function viewBoundaryMarks(context){
+  const t=await start(context,guideSample[0],'g027'),{d}=t;
+  const table=w=>w.blocks.find(b=>b.type==='table');
+  const project=w=>table(w).rows.map(r=>r.cells.map(c=>[c.blocks[0]?.text,c.borders]));
+  await d.clickGlyph(paragraph(table(t.word).rows[0].cells[0].blocks[0].id),2);await t.idle();await t.tabTo('table-style');
+  await t.step('add solid top border',async()=>{
+    await t.press('边框选项');await t.click(item('上框线'));
+  },project);
+  const cell=table(t.word).rows[1].cells[0];
+  await d.clickGlyph(paragraph(cell.blocks[0].id),2);await t.idle();await t.tabTo('table-style');
+  await t.step('clear middle cell',async()=>{
+    await t.press('边框选项');await t.click(item('无框线'));
+  },project);
+  const history=(await d.status()).cursor;
+  const inspect=async(label,container=body)=>{
+    const info=await context.evaluate('('+function(selector){
+      const root=document.querySelector(selector);
+      const pitch=root.querySelector('[data-word-grid-pitch]');
+      const sheet=root.querySelector('.office-page');
+      return {grid:pitch&&getComputedStyle(pitch).backgroundImage,
+        marks:selector.startsWith('.word-print')?!!root.querySelector('.word-format-mark'):!!document.querySelector('.word-format-mark'),
+        scale:sheet?.getBoundingClientRect().width/sheet?.offsetWidth,
+        cells:[...root.querySelectorAll('table[data-word-table] tr')].map(r=>{
+          const cell=r.cells[0],real=getComputedStyle(cell),dash=getComputedStyle(cell,'::after');
+          const sides=['Top','Right','Bottom','Left'];
+          const stroke=cell.querySelector('[data-word-fine-stroke=top]');
+          const fine=stroke&&{height:stroke.getBoundingClientRect().height,color:getComputedStyle(stroke).backgroundColor};
+          return {text:cell.textContent,fine,lines:sides.map(side=>real['border'+side]),
+            guides:sides.map(side=>dash.content!=='none'&&dash['border'+side+'Style']==='dashed'?parseFloat(dash['border'+side+'Width']):0)};
+        })};
+    }+')('+q(container)+')');
+    t.log(label,{info});return info;
+  };
+  const print=async key=>{
+    await t.click('.office-file-menu');await t.click('[role=menuitem][aria-label="打印预览"]');await d.observe(printPaper+' table');
+    const paper=await inspect(key,printPaper);
+    assert.ok(!paper.marks&&(!paper.grid||paper.grid==='none'));
+    assert.ok(paper.cells.every(c=>c.guides.every(g=>!g)));
+    await t.shot(key);const hashes=await pdfScreens(context,t,key);await t.esc();return hashes;
+  };
+  await t.view('100%');await t.view('表格网格线');
+  const before=await inspect('off');await t.shot('off');
+  assert.ok(before.grid==='none'&&!before.marks&&before.cells.every(c=>c.guides.every(g=>!g)));
+  const off=await print('print-off');
+  await d.clickGlyph(paragraph('word:para:00006802'),2);
+  for(const mode of ['表格网格线','页面网格线','显示格式标记'])await t.view(mode);
+  await d.observe('.word-format-mark');
+  const on=await inspect('100%');await t.shot('on');
+  assert.ok(on.grid.includes('repeating-linear-gradient')&&on.marks);
+  assert.ok(on.cells[1].guides.includes(1)&&on.cells[1].lines.every(v=>v.startsWith('0px')));
+  assert.ok(on.cells.some(c=>c.lines.some(v=>!v.startsWith('0px'))));
+  assert.deepEqual(on.cells.map(c=>c.lines),before.cells.map(c=>c.lines));
+  await context.valueOf(zoom,'135%');await t.idle();
+  const big=await inspect('135%');await t.shot('zoom');
+  assert.ok(big.scale/on.scale>1.34&&big.marks);assert.equal(big.grid,on.grid);
+  assert.deepEqual(big.cells.map(c=>c.guides),on.cells.map(c=>c.guides));
+  assert.deepEqual(big.cells.slice(1),on.cells.slice(1));
+  // Zoomed pages paint the authored half-point rule over a transparent layout edge.
+  assert.match(on.cells[0].lines[0],/^1px solid rgb\(0, 0, 0\)$/);
+  const stroke=big.cells[0].fine;
+  assert.equal(stroke.color,'rgb(0, 0, 0)');assert.ok(Math.abs(stroke.height-.5*4/3*big.scale)<.02);
+  await d.clickGlyph(paragraph('word:para:00006806'),2);await t.idle();await t.shot('grid');
+  assert.deepEqual(await print('print-on'),off);
+  assert.equal((await d.status()).cursor,history);
+  await t.cold('marks',project);context.passed('UI-G027');
+}
+
+export const markSample=['docx-38-intake-typography-log.docx'];
+export async function viewCopyMarks(context){
+  const {installMemoryClipboard}=await import('./docx-memory-clipboard.mjs');
+  const t=await start(context,markSample[0],'e044'),{d}=t;
+  const id='word:para:3810000B',p=paragraph(id),sample=w=>w.blocks.find(b=>b.id===id).text;
+  const projection=w=>[w.blocks[0].text,sample(w)];
+  await t.tabTo('home');await t.caret(0,2);
+  await t.step('insert',()=>d.typing('验'),projection);
+  const source=sample(await d.word());assert.equal(source,sample(t.word));
+  // D051 has a Symbol-font W (U+F057) on the left edge of the tab.
+  const text=source.replace('\uF057','Ω');assert.equal(text.length,source.length);
+  const history=(await d.status()).cursor;
+  const clip=await installMemoryClipboard(context);
+  try{
+    for(const show of [true,false]){
+      await d.clickGlyph(p,2);await t.tabTo('home');await t.press('显示格式标记');
+      if(show)for(const kind of ['space','tab','soft'])await d.observe('.word-format-mark[data-word-format-mark="'+kind+'"]');
+      else await context.until(()=>context.evaluate('!document.querySelector(".word-format-marks,[data-word-format-target]")'),'no invisible overlay');
+      const tag=show?'visible':'hidden';
+      await t.shot(tag);
+      for(const [kind,marker] of [['space',' '],['tab','\t'],['soft','\n']]){
+        const at=text.indexOf(marker);assert.ok(at>0);
+        for(const [label,from,to] of [['left',at-1,at],['right',at+1,at+2],['span',at-1,at+2]]){
+          await clip.clear();
+          const selected=await d.select(p,p,from,to,!show);
+          await t.press('复制');
+          const copied=await context.until(async()=>{const copy=await clip.read();return copy['text/plain']&&copy},'copy '+kind+label);
+          const plain=copied['text/plain'];
+          t.log(tag+' '+kind+' '+label,{from,to,selected,plain,expected:text.slice(from,to)});
+          assert.equal(plain,text.slice(from,to));
+        }
+      }
+      if(show){
+        await t.click('.office-file-menu');await t.click('[role=menuitem][aria-label="打印预览"]');await d.observe(printPaper);
+        assert.ok(await context.evaluate('!document.querySelector('+q(printPaper+' [data-word-format-mark]')+')'));
+        await t.shot('preview');await t.esc();
+      }
+    }
+  }finally{await clip.dispose()}
+  assert.equal((await d.status()).cursor,history);
+  await t.cold('copy',projection);context.passed('UI-E044');
+}
