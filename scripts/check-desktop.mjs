@@ -2851,6 +2851,7 @@ try {
       pdfLocalSize: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalSizeDesktop'],
       pdfLocalSizeH: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalSizeHDesktop'],
       pdfLocalDecoration: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalDecorationDesktop'],
+      pdfBrushItalic: ['./check-pdf-local-desktop.mjs','pdfLocalTextFixtures','checkBrushItalic'],
       pdfLocalBrush: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalBrushDesktop'],
       pdfLocalLayout: ['./check-pdf-local-desktop.mjs', 'pdfLocalLayoutFixtures', 'checkPdfLocalLayoutDesktop'],
       pdfLocalView: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalViewDesktop'],

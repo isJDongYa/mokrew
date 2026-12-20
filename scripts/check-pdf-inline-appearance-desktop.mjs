@@ -243,6 +243,16 @@ export async function checkPdfMixedStyleToolbarDesktop({activeDocument,call,eval
   await until(async()=>await selection()===selected && await evaluate(`${ui(summary+' [data-pdf-text-style="color"]')}?.textContent.includes('#1469AC')`),
     'reproject the selection and show the now-uniform color after the native revision');
   assert.equal(await retained(),'');
+  await hit('clear direct formatting in three native runs','.document-ribbon button[aria-label="清除文字直接式样"]:enabled');
+  await until(async()=>await cursor()===2&&expected(await native(),false),'restore the three original face, size and color combinations');
+  await shot('pdf-mixed-range-cleared');
+  await history('撤销');
+  await until(async()=>await cursor()===1&&expected(await native(),true),'restore all three styled runs together');
+  await shot('pdf-mixed-range-restored');
+  await history('重做');
+  await until(async()=>await cursor()===2&&expected(await native(),false),'redo the three-run clear');
+  await history('撤销');
+  await until(async()=>await cursor()===1&&expected(await native(),true),'retain direct formatting for the saved sample');
   await history('撤销');
   await until(async()=> expected(await native(),false),'undo the range formatting');
   await until(()=>evaluate('Boolean('+ui(summary+' [data-pdf-text-style="color"][data-pdf-mixed]')+')'),'return to the mixed contextual value');

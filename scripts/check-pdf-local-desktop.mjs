@@ -5183,3 +5183,34 @@ export async function checkRevisionCopy(ctx){
   console.log('PDF revision copy',label,'stale rejected, independent tabs, reopened',out);
   await shot('pdf-revision-reopen');
 }
+export async function checkBrushItalic(ctx){
+  const {hit,until,evaluate,ui,shot}=ctx;
+  await editReady(ctx,A,1);
+  const line=async()=>(await textItems(ctx)).filter(r=>Math.abs(r.y-264)<.01).map(r=>({
+    text:r.text,x:r.x,y:r.y,size:r.fontSize,font:r.fontName,color:r.editorAppearance.color,italic:r.editorAppearance.italic,
+  }));
+  const before=await line();
+  const verify=async()=>{
+    const rows=await line(),first=rows[0];
+    console.log('Italic to Plain',rows);
+    assert.equal(rows.map(r=>r.text).join(''),'Plain BOLD Italic');
+    assert.equal(first.text,'Plain');
+    assert.equal(first.x,before[0].x);
+    assert.deepEqual(rows.slice(-2),before.slice(-2));
+    for(const k of ['italic','color','font','size'])assert.deepEqual(first[k],before.at(-1)[k]);
+  };
+  await dragLine(ctx,1,'Italic');
+  await hit('pick up Italic',ribbon('吸取文字格式')+':enabled');
+  await until(()=>evaluate(ui(ribbon('吸取文字格式'))+'?.getAttribute("aria-pressed")==="true"'),'capture Italic');
+  await dragLine(ctx,1,'Plain');
+  await hit('apply to Plain only',ribbon('刷入所选文字')+':enabled');
+  await readyStep(ctx,1);
+  await verify();
+  await shot('pdf-style-italic-to-plain');
+  await historyStep(ctx,'撤销',0);
+  assert.deepEqual(await line(),before);
+  await historyStep(ctx,'重做',1);
+  await verify();
+  await saveCopy(ctx,A,'pdf-style-italic-to-plain');
+  await verify();
+}
