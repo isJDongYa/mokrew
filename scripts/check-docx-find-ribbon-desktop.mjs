@@ -43,7 +43,7 @@ async function session(ctx,files,key){
     const data=await info();
     assert.match(data.status,/当前选区/u);
     assert.equal(data.highlights,data.total);
-    log('preview',data);await shot(key+'-preview');
+    log('preview',data);await shot(key+(compact?'-compact-preview':'-preview'));
     return data;
   };
   const replace=async(n,skip=0,all=true)=>{
@@ -52,7 +52,7 @@ async function session(ctx,files,key){
     await until(async()=>(await info()).status.includes('已替换 '+n+'，跳过 '+skip+'，失败 0'),'replacement report');
     const after=await d.word();
     log('replace',{...await info(),changes:after.blocks.flatMap((b,i)=>b.text===before.blocks[i]?.text?[]:[[i,b.text]])});
-    await shot(key+'-result');
+    await shot(key+(all?'-result':'-single-result'));
     await click(button('关闭'));
     await until(()=>evaluate('!document.querySelector(".word-find-outline")&&!CSS.highlights.has("echo-word-find-all")'),'search cleared');
     await round(async stage=>{
