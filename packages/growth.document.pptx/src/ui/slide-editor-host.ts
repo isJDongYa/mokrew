@@ -14,7 +14,7 @@ import type { SlidePageSelection, SlideNavigationEdit } from './slide-navigation
 import type { SlideContextControls } from './office-slides.js';
 
 export type SlideEditorDocument = NonNullable<OutputHost['document']> & {
-  mode: 'edit' | 'read'; cursor: number; path?: string; dirty: boolean; canUndo: boolean; canRedo: boolean;
+  mode: 'edit' | 'read'; cursor: number; cleanCursor: number; version: string; path?: string; dirty: boolean; canUndo: boolean; canRedo: boolean;
 };
 
 export type SlideEditorHost = OutputHost & {
@@ -25,13 +25,13 @@ export type SlideEditorHost = OutputHost & {
   readonly switchingMode: boolean;
   readonly typography?: SlideTypography;
   view: OfficeView;
-  panes: Omit<Parameters<typeof createSlideViewControls>[2], 'signal'> & {
+  panes: Omit<Parameters<typeof createSlideViewControls>[2], 'signal' | 'notes'> & {
     properties: HTMLElement; propertiesTitle: HTMLElement; navContent: HTMLElement;
-    inspector: HTMLElement; ribbon: HTMLElement; ruler: HTMLElement; slideSummaryStatus: HTMLElement;
+    inspector: HTMLElement; ribbon: HTMLElement; ruler: HTMLElement; status: HTMLElement;
   };
   commands: {
     officeRibbon: ReturnType<typeof createOfficeRibbon>;
-    mode: HTMLButtonElement; undo: HTMLButtonElement; redo: HTMLButtonElement;
+    mode: HTMLButtonElement; quickSave: HTMLButtonElement; undo: HTMLButtonElement; redo: HTMLButtonElement;
     fileCommands(): MenuAction[];
     shortcutPrefix: string;
     syncRibbon(): void;
@@ -42,7 +42,8 @@ export type SlideEditorHost = OutputHost & {
     found(query: string): void;
     printDocument(): Promise<void>;
     saveCurrentAs(): void;
-    protectPresentationCopy(): void;
+    save(): Promise<void>;
+    fileMenu: HTMLButtonElement;
     referenceAction(target: Element, separated?: boolean): MenuAction | undefined;
   };
   display: Partial<Record<OfficeDisplay, boolean>>;
@@ -50,7 +51,6 @@ export type SlideEditorHost = OutputHost & {
   syncDisplay(): void;
   renderInspector(): void;
   syncFontWarning(): void;
-  syncDraftStatus(): void;
   watch(): Promise<void>;
   load(): Promise<void>;
   content(): void;
@@ -58,8 +58,7 @@ export type SlideEditorHost = OutputHost & {
   apply(data: Fields & SlideEditOptions): Promise<void>;
   command(data: Fields): void;
   commitInput(waitForNotes?: boolean, keepRejectedText?: boolean): Promise<void> | undefined;
-  flush(allowRetainedDraft?: boolean): Promise<void>;
-  image(run: () => Promise<void>): Promise<void>;
+  reserveSave(prepare: (queued: Promise<void>) => Promise<void>): Promise<void>;
   pictureUrl(key: string): Promise<string>;
   download(resource: string, filename: string): Promise<void>;
 };
@@ -72,7 +71,8 @@ export type SlidePanelState = {
 
 // Controllers read live selections from one cursor. Only undo entries,
 // pending commands and inactive pages keep snapshots.
-export type SlideEditorCursor = SlideCursor & Pick<SlideEditorHost, 'app' | 'lifetime' | 'document' | 'signal' | 'read' | 'flush'> & {
+export type SlideEditorCursor = SlideCursor & Pick<SlideEditorHost, 'app' | 'lifetime' | 'document' | 'signal' | 'read'> & {
+  flush(allowRetainedDraft?: boolean): Promise<void>;
   documentRoot: HTMLElement;
   ribbon: HTMLElement;
   shortcutPrefix: string;

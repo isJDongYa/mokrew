@@ -1,3 +1,4 @@
+import { createWordTransactions } from './word-transactions.js';
 import { createWordParagraphEditing } from './word-paragraph-editing.js';
 import { createWordTyping, type WordTypingHost } from './word-typing.js';
 import { defaultWordPaste } from './word-paste-options.js';
@@ -34,6 +35,16 @@ export type WordEditingContext = WordTypingHost & {
   readonly model: Fields;
   readonly document?: { id: string; revision: number; mode: string; format: string; canUndo: boolean; canRedo: boolean };
   readonly selection: ReturnType<typeof mountWordPaperSelection>;
+  graphics: ReadonlyMap<string, Fields>;
+  pictures: ReadonlyMap<string, Fields>;
+  readonly markupRevision?: number;
+  readonly previewing: boolean;
+  finalizedProperty(): string | undefined;
+  remember(revision: number, selection: WordHistorySelection): void;
+  locateReview(id?: string, members?: string[], resolvedIndex?: number): void;
+  selectComment(id: string): void;
+  chooseGroup(frame: HTMLElement): void;
+  activateDrawing(tab: 'picture' | 'word-text-box'): void;
   wordEditable(): boolean;
   currentWordRange(): WordHistorySelection | undefined;
   reveal(range: WordHistorySelection): void;
@@ -120,6 +131,7 @@ export function createWordEditing(context: WordEditingContext) {
   }
 
   return {
+    edits: createWordTransactions(context, clipboard.closeResult),
     proofing, clipboard, ribbonActions, typing, paragraph,
     painter: { get current() { return wordFormatBrush }, set: setWordFormatBrush },
   };

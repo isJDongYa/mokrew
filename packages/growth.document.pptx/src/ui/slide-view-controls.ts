@@ -133,6 +133,7 @@ export function createSlideViewControls(app: Workbench, view: OfficeView, panes:
     } else slideReadPageView.append(...slidePageView, select);
   }
   function sync(master: boolean, reviewing: boolean) {
+    notes.hidden = master || !view.show('notes');
     resizeNavigation(!master && !navigation.hidden);
     slideNavigation.setAttribute('aria-pressed', String(!navigation.hidden));
     slideNotesButton.setAttribute('aria-pressed', String(!notes.hidden));

@@ -1,3 +1,5 @@
+import { createPdfEditHistory } from './pdf-edit-history.js';
+import type { PdfSelection } from './pdf-selection.js';
 import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -33,6 +35,7 @@ export type PdfSession = OrganizationHost & Parameters<typeof createPdfTransfers
     activate: ReturnType<typeof createOfficeRibbon>['activate'];
     syncRibbon(): void;
     scheduleRibbon(): void;
+    restorePosition(target: PdfSelection): void;
     showReviewAnnotation(item: Fields): void;
     showInspector(review: boolean | 'ocr' | 'scan'): void;
     showObjects(): void;
@@ -362,6 +365,7 @@ export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof 
     });
   }
   return {
+    edits: createPdfEditHistory(session, pdfNavigation.pages),
     navigation: pdfNavigation, output: pdfOutput, clipboard: pdfClipboard, find: pdfFind, objects: pdfObjects,
     content, files, tools, tabs,
   };

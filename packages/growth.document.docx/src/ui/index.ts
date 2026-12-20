@@ -13,7 +13,7 @@ export { createWordPaperReports } from './word-paper-reports.js';
 export { mountWordPaperSelection } from './word-paper-selection.js';
 export { wordContextMenu, type WordQuickSelection } from './word-context-menu.js';
 export { createWordCopySelection, wordPasteFormats } from './word-clipboard.js';
-export { wordLogicalRevisions, wordRevisionMembers } from '@mokrew/docx-shared/revision-selection';
+export { wordRevisionMembers } from '@mokrew/docx-shared/revision-selection';
 export { mapWordPoint } from '@mokrew/docx-shared/positions';
 export { initialDocxExtent, docxLayoutProfiles } from '@mokrew/docx-shared/reflow';
 export { wordQuickAccess } from './word-quick-access.js';
@@ -78,7 +78,7 @@ export { wordTableBorderPreview, type WordTablePen } from './word-table-border-p
 export { mountWordTableBorderTool, type WordTableBorderMode } from './word-table-border-tool.js';
 export { mountWordTableHandles } from './word-table-handles.js';
 export { retainedWordCells, paintWordCellRange, wordCell, wordCellRange, wordTableCells, wordTableMetrics, type WordCellRange, type WordTableMetrics } from './word-table-selection.js';
-export { wordTableMergeTarget, wordTableSelectionToolbar } from './word-table-tools.js';
+export { wordTableSelectionToolbar } from './word-table-tools.js';
 export { wordTextBoxFlows, emptyWordBoxFlows } from './word-text-box.js';
 export { wordVmlResize } from './word-vml-shape.js';
 export { type WordPageTransfer } from './word/render/word-continuation.js';

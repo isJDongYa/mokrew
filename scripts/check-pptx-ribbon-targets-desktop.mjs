@@ -2599,17 +2599,31 @@ export async function checkRibbonSettings(context) {
     await hit('customize order',menu('自定义命令'));
     await g.wait(modal,'open quick commands editor');
   };
+  const identities = () => evaluate('Array.from(' + ui(modal) +
+    '.querySelectorAll("[data-quick-id]"), row => [row.dataset.quickId, row.querySelector("label").textContent])');
+  const expected = ['save','pdf','print','preview','undo','redo'].map((id,index) => [id,baseline[index]]);
   const swap=async ok=>{
     await customize();
+    assert.deepEqual(await identities(), expected);
     await hit('move PDF export',button('上移 输出为 PDF'));
+    assert.deepEqual(await identities(), [expected[1],expected[0],...expected.slice(2)]);
     await hit('confirm or cancel',button(ok?'确定':'取消'));
   };
   await swap(false);assert.deepEqual(await names(),baseline);
   await swap(true);assert.deepEqual(await names(),[baseline[1],baseline[0],...baseline.slice(2)]);
   await customize();
+  assert.deepEqual(await identities(), [expected[1],expected[0],...expected.slice(2)]);
   await hit('restore defaults',button('重置'));
+  assert.deepEqual(await identities(), expected);
   await hit('apply defaults',button('确定'));
   assert.deepEqual(await names(),baseline);
+  for (const label of ['打印','打印预览']) {
+    await mouseClick(quick(label));
+    const preview = '.office-slide-print-preview[open]';
+    await g.wait(preview, 'open the slide print panel from ' + label);
+    await hit('return without printing', preview + ' button[aria-label="关闭"]');
+    await until(async () => !await g.existing(preview), 'close the slide print panel');
+  }
   await mouseClick(quick('输出为 PDF'));
   await g.wait('.pptx-publish[open]','open the PDF output panel from quick access');
   await g.cancel();

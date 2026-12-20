@@ -1286,9 +1286,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       folded: () => boolean, fold: (value: boolean) => void, fit: () => void, hold?: () => () => void) => QuickPreferences) {
       if (wordActions) preferences ??= setup(app, ribbon, pinnedActions, wordActions, () => folded, setFolded, fit, holdWordTarget);
     },
-    attachSlides(setup: (app: Workbench, head: HTMLElement, body: HTMLElement, actions: HTMLElement[],
+    attachSlides(setup: (app: Workbench, head: HTMLElement, body: HTMLElement, actions: HTMLElement,
       folded: () => boolean, fold: (value: boolean) => void, fit: () => void, reset: () => void) => RibbonSettings) {
-      settings ??= setup(app, head, body, quick, () => folded, setFolded, fit, () => {
+      settings ??= setup(app, head, body, actions, () => folded, setFolded, fit, () => {
         if (pinStorage) localStorage.removeItem(pinStorage);
         pinned = [];
         renderPins();

@@ -1,6 +1,5 @@
 import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { mountSlidePages, type SlideViewport } from './slide-pages.js';
 import type { createSlideSelection, SlideNativeSelection } from './slide-selection.js';
@@ -17,6 +16,8 @@ import { createSlideCanvas } from './slide-scene.js';
 
 type PageEditor = {
   savedSlide: string;
+  notes: HTMLElement;
+  syncSummary(): void;
   panes: { master?: SlideMasterSelection };
   operations: ReturnType<typeof createSlideOperations>['pages'];
   slideSearch: ReturnType<typeof createSlideSearch>;
@@ -47,13 +48,12 @@ function deckDimensions(size: Fields) {
 // A file-only save may retain it, but an AST revision or a draft invalidates it.
 export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEditorCursor, editor: PageEditor) {
   const { app, tab, lifetime, view, syncDisplay } = session;
-  const { host, documentRoot, navigation, workspace, center, ruler, navContent, slideSummaryStatus } = session.panes;
+  const { host, documentRoot, navigation, workspace, center, ruler, navContent } = session.panes;
   const { pageTools, tools, file: chooseFile } = view;
   const { syncRibbon, scheduleRibbon, mode, searchForm, printDocument, saveCurrentAs } = session.commands;
   const { currentSlide, thumbnails } = cursor;
   const { savedSlide, panes, slideSearch, slideFocus, operations, thumbnail,
     importSlidesFromFile, renderSlidePage, switchSlideMaster, renderSlideNotes, presentSlides } = editor;
-  const local = (caption: Caption) => officeLabel(app, caption);
   // A new native session gets a new resource ID. Carry only the current
   // slide across a close/reopen, keeping draft and selection state local.
   const slideBookmark = (path: string) => app.storage(':pptx-bookmark:' + path);
@@ -79,7 +79,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
     event.stopPropagation();
     mode.click();
   }, { signal: lifetime });
-  const slideViews = createSlideViewControls(app, view, { ...session.panes, signal: lifetime }, {
+  const slideViews = createSlideViewControls(app, view, { ...session.panes, notes: editor.notes, signal: lifetime }, {
     currentSlide, search: slideSearch, searchForm, printDocument, saveCurrentAs, presentSlides, showSlideSorter,
     showSlideCompanion, comments: editor.comments,
   });
@@ -159,23 +159,6 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
     });
   }
 
-  function syncSlideSummary(): void {
-    slideSummaryStatus.hidden = !session.document;
-    if (slideSummaryStatus.hidden) return;
-    const editable = session.document?.mode === 'edit';
-    const total = list(cursor.presentation.slides).length;
-    let label = local(['编辑', 'Editing']);
-    if (!editable) {
-      const position = Math.min(cursor.slide + 1, total) + ' / ' + total;
-      label = total ? position + ' · ' + app.tr('read') : app.tr('read');
-    } else if (panes.master) label = local(['母版视图', 'Master view']);
-    else if (cursor.shapes.length) {
-      const count = cursor.shapes.length;
-      label = local([`选中 ${count} 个对象`, `${count} ${count === 1 ? 'object' : 'objects'} selected`]);
-    }
-    if (slideSummaryStatus.textContent !== label) slideSummaryStatus.textContent = label;
-  }
-
   function mount(state: View, signal: AbortSignal) {
     const editable = state.mode === 'edit';
     if (editable) documentRoot.removeAttribute('role');
@@ -244,7 +227,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
           restoreSelection(slides[cursor.slide]!, editable);
           editor.paintSelection(previous, pages[cursor.slide]);
         }
-        syncSlideSummary();
+        editor.syncSummary();
         updateSlideRulers?.();
       },
     });
@@ -377,7 +360,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
   }
 
   return {
-    views: slideViews, mount, retainPages, resetPages, prepareReload, captureMode, beginModeChange, syncSummary: syncSlideSummary,
+    views: slideViews, mount, retainPages, resetPages, prepareReload, captureMode, beginModeChange,
     rememberSelection, showSlideCompanion, showSlideSorter,
     syncThumbnails(focus?: string) { slideNavigationView?.sync(focus) },
     foldSections(ids: readonly string[], hide: boolean) {

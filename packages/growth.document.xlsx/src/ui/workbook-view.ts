@@ -12,13 +12,17 @@ type Binding = {
   dispatch: (command: Fields) => Promise<void>;
 };
 
+export function workbookFinalized(workbook: Fields) {
+  return records(object(workbook.documentProperties).custom).some(row => row.name === '_MarkAsFinal' && row.value === true);
+}
+
 // Bind both worksheet windows to the same AST projection. Never reuse a late
 // read across a revision, even if the active sheet happens to have the same ID.
 export function workbookView(workbook: Fields, binding: Binding) {
   const { signal, revision, storage, editable, request, dispatch } = binding;
   const sheets = records(workbook.sheets) as unknown as Options['sheets'];
   const calculation = object(workbook.calculation);
-  const finalized = records(object(workbook.documentProperties).custom).some(row => row.name === '_MarkAsFinal' && row.value === true);
+  const finalized = workbookFinalized(workbook);
   const duplicateName = (name: string) => availableWorksheetName(name, new Set(sheets.map(sheet => sheet.name.toLocaleLowerCase('und'))));
   const tabCommands: Options['tabCommands'] = editable && !finalized && object(workbook.protection).lockStructure !== true ? {
     move: (sheetId, position) => dispatch({ kind: 'workbook.moveSheet', sheetId, position }),

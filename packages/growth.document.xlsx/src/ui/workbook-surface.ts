@@ -1,3 +1,4 @@
+import { createWorkbookTransactions } from './workbook-transactions.js';
 import { object, type Fields } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
@@ -12,7 +13,7 @@ import { createSheetCompanion } from './sheet-companion.js';
 import { clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetQuickFormat, type SheetMenuExtras } from './sheet-edit-controls.js';
 import { sheetPictureContext } from './sheet-picture-import.js';
 import { openTabMenu } from './sheet-tab-menu.js';
-import { mountSheetView, type SheetViewAnchor } from './sheet-view.js';
+import { mountSheetView } from './sheet-view.js';
 import { workbookView } from './workbook-view.js';
 
 type Options = Parameters<typeof mountSheetView>[3];
@@ -30,8 +31,8 @@ type Host = {
   select(index: number): void;
   reference(cell: HTMLElement): MenuAction | undefined;
 };
-type Page = Pick<Options, 'editable' | 'signal' | 'revision' | 'picture' | 'retainDrawing'
-  | 'circledValidationSheets' | 'zoomEdits' | 'statusTools'>;
+type Page = Pick<Options, 'editable' | 'signal' | 'revision' | 'picture'
+  | 'circledValidationSheets' | 'statusTools'>;
 
 // Per-document state survives grid remounts. Commands and reads below belong
 // to one revision and use the same workbook source as the companion window.
@@ -49,6 +50,12 @@ export function createWorkbookSurface(host: Host) {
   let drawing: Fields | undefined;
   let toggleFilter: (() => void) | undefined;
   let extras: SheetMenuExtras | undefined;
+
+  const edits = createWorkbookTransactions(shared, actions.audit.clear, () => { drawing = undefined });
+  app.worksheetBeforeSave.set(shared.scope.id, edits.flushZoom);
+  shared.lifetime.addEventListener('abort', () => {
+    if (app.worksheetBeforeSave.get(shared.scope.id) === edits.flushZoom) app.worksheetBeforeSave.delete(shared.scope.id);
+  }, { once: true });
 
   function selectDrawing(value?: Fields) {
     if (drawing === value) return;
@@ -90,8 +97,9 @@ export function createWorkbookSurface(host: Host) {
     const writable = editable && !finalized;
     const pictureMenu = sheetPictureContext(view, () => shared.selection, fields => source.read(fields,signal),
       change => shared.grid?.pickLocalRange(change), pictureUrl);
+    const { selection, drawing: retainDrawing } = edits.consumeRestore();
     const grid = mountSheetView(app, root, toolbar, {
-      ...page, ...source,
+      ...page, ...source, retainDrawing, zoomEdits: edits.zoomEdits,
       spell: window.mokrew?.checkSpelling ? review.spell : undefined,
       downloadAttachment: view.sheetAttachment,
       openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
@@ -101,7 +109,10 @@ export function createWorkbookSurface(host: Host) {
       compareTo: own => host.companion()?.compareTo(own),
       auditFormula: actions.audit.run, traces: editable ? actions.audit.traces : [],
       ...(editable && finalized ? { resumeEditing: () => tools.dispatch({ kind:'workbook.setFinal', final:false }) } : {}),
-      select: host.select, commit: actions.commit,
+      select(index) {
+        if (host.current() !== index) edits.navigate();
+        host.select(index);
+      }, commit: actions.commit,
       commitValue: (sheetId,cell,value) => shared.write({ kind:'sheet.setCell', sheet:sheetId, cell, value }),
       selected(value) {
         host.selected(value);
@@ -143,12 +154,12 @@ export function createWorkbookSurface(host: Host) {
     });
     return {
       grid,
-      restore(selection: SheetViewAnchor | undefined, notify: () => void, focus: boolean) {
+      restore(notify: () => void, focus: boolean) {
         // Selecting cells clears object focus. The object must be restored last.
         if (selection) grid.restoreSelection(selection);
         notify();
         grid.setPainter(actions.painter);
-        if (page.retainDrawing) grid.restoreDrawing();
+        if (retainDrawing) grid.restoreDrawing();
         else if (focus) grid.focus();
       },
       companion: (center: HTMLElement) => createSheetCompanion(app,center,storage + ':companion',source),
@@ -158,7 +169,7 @@ export function createWorkbookSurface(host: Host) {
   return {
     mount, actions, search, localData, review, close,
     tabs: () => tabs(drawing, bindMenus),
-    relocateChart() { drawing = undefined },
+    edits,
   };
 
   function bindMenus(toggle: () => void, menu: SheetMenuExtras) {

@@ -1,7 +1,9 @@
+import { createSlideFileMenu } from './slide-file-menu.js';
 import { createSlideWorkspace } from './slide-workspace.js';
 import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost, SlidePanelState } from './slide-editor-host.js';
 import { createSlideEditHistory } from './slide-edit-history.js';
-import type { Anchor } from '@mokrew/workbench/ui/elements';
+import { createSlideActivity } from './slide-activity.js';
+import { element, type Anchor } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openSelectionReview } from '@mokrew/document/ui/office-selection-review';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
@@ -23,7 +25,7 @@ import { createSlideTextRecovery } from './slide-text-recovery.js';
 import { createSlidePlayer, slideDimensions } from './slide-player.js';
 import { createSlideSearch } from './slide-search.js';
 import type { FailedSlideText, SlideTextBoxBounds } from './slide-text-drafts.js';
-import { slideRibbonSettings } from './slide-ribbon-settings.js';
+import { attachSlideRibbon } from './slide-ribbon-settings.js';
 import { openSlideMediaTrim } from './slide-media-trim.js';
 import { selectSlideAudience } from './slide-presenter.js';
 import { openSlideRecording } from './slide-recording.js';
@@ -65,12 +67,12 @@ import { openSlideSource as openSlideSourceDialog } from './slide-source.js';
 
 export function createPresentationEditor(session: SlideEditorHost) {
   const { app, tab, scope, lifetime, view, pictureUrl, display, displayKey, renderInspector, syncDisplay, content, load, watch,
-    syncFontWarning, syncDraftStatus: syncSlideDraftStatus, read: get, apply: applyCommand, command, commitInput,
-    flush: flushSlideEdits, download: downloadDocumentResource } = session;
-  const { host, documentRoot, navigation, navContent, notes, properties, inspector, ribbon, reading, ruler,
+    syncFontWarning, read: get, apply: applyCommand, command, commitInput,
+    download: downloadDocumentResource } = session;
+  const { host, documentRoot, navigation, navContent, properties, inspector, ribbon, reading, ruler,
     propertiesTitle, find } = session.panes;
   const { syncRibbon, scheduleRibbon, mode, undo, redo, officeRibbon, shortcutPrefix, searchForm, fileCommands,
-    referenceAction, protectPresentationCopy } = session.commands;
+    referenceAction } = session.commands;
   const { tools, show, toggle, file: chooseFile } = view;
   const { id } = scope;
   const local = (caption: Caption) => officeLabel(app, caption);
@@ -103,7 +105,6 @@ export function createPresentationEditor(session: SlideEditorHost) {
   let closeSlideCrop: (() => void) | undefined;
   let displayPicker: HTMLSelectElement | undefined;
   let preferPresenter=false;
-  notes.addEventListener('input', syncSlideDraftStatus, { signal: lifetime });
   const inkTargets=(all:boolean)=>(all?list(cursor.presentation.slides):[currentSlide()]).flatMap(page=>
     list(page.elements).filter(item=>item.type==='ink').map(item=>({
       kind:'presentation.deleteShape',slideId:page.id,shapeId:item.id,
@@ -212,17 +213,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
       get document() { return session.document },
       read: get, choose: chooseFile, assets: presentationMedia.resources.assets,
       render: (deck, page, assets) => slideSurface(deck, page, true, undefined, createSlideCanvas(app, deck, page), undefined, assets),
-      select(page, id) {
-        view.navigate(page);
-        if (id === 'page' || id === 'notes') return;
-        requestAnimationFrame(() => {
-          if (!lifetime.aborted && session.document?.revision === revision && cursor.slide + 1 === page &&
-              slideTargets(list(currentSlide().elements)).some(({ shape }) => shape.id === id)) {
-            setSlideSelection([id], currentSlideSurface());
-            syncRibbon();
-          }
-        });
-      },
+      select: (page, id) => revealShape(page, revision, id),
       apply: command => applyCommand({ command }),
       insert: command => slideOperations.pages.edit([command], expected, { kind: 'insert' }, revision),
     });
@@ -237,7 +228,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
   async function settleSlideDeletion(): Promise<void> {
     const editor = currentSlideInlineEditor();
     if (editor?.composing()) throw new Error(local(['请先完成文字输入', 'Finish composing text before deleting an object']));
-    if (editor || slideRecovery.pending) await flushSlideEdits();
+    if (editor || slideRecovery.pending) await cursor.flush();
     else await session.pending;
   }
 
@@ -943,7 +934,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
 
   function syncTools() {
     slideSystem.sync();
-    pages.syncSummary();
+    activity.syncSummary();
     if (slideFormattingPopup && !slideFormattingPopup.valid()) {
       slideFormattingPopup.dismiss();
       slideFormattingPopup = undefined;
@@ -1209,7 +1200,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
               slidePlayer.present('current', { recording: true });
               return slidePlayer.active;
             }, downloadFile),
-            protectPresentationCopy, comparePresentation: anchor => openSlideSource(anchor, 'comparison'),
+            protectPresentationCopy: files.protectCopy, comparePresentation: anchor => openSlideSource(anchor, 'comparison'),
             rehearse: onlyThisPage => slidePlayer.present(onlyThisPage ? [text(currentSlide().id)] : 'beginning', { rehearsal: true }),
             keepInk: slidePlayer.keepInk, toggleKeepInk: () => { slidePlayer.keepInk = !slidePlayer.keepInk; syncRibbon() },
             ...slidePictures,
@@ -1270,6 +1261,12 @@ export function createPresentationEditor(session: SlideEditorHost) {
     return { tabs, preferred };
   }
 
+  const notes = element('div', 'office-notes');
+  notes.id = 'pptx-notes-' + crypto.randomUUID();
+  notes.setAttribute('role', 'region');
+  notes.setAttribute('aria-label', officeLabel(app, ['讲者备注', 'Speaker notes']));
+  notes.hidden = true;
+  session.panes.center.append(notes);
   const slideAreas = mountSlideFocus({
     panel: host, navigation, navContent, documentRoot, notes, properties, inspector, ribbon, reading,
     signal: lifetime, currentSlideSurface, focusCurrentSlide, scheduleRibbon,
@@ -1282,7 +1279,14 @@ export function createPresentationEditor(session: SlideEditorHost) {
     cellEditors: slideCellEditors, inlineEditors: slideInlineEditors, thumbnails: { ids: new Set() },
     capture: captureSlideOverlay, thumbnail: slideAreas.clipboardSlideThumbnail,
     inheritedFormat: node => slideTextPreviews.get(node)?.inheritedFormat,
-    read: get, reload: load, flush: flushSlideEdits, openPage: view.navigate, selectShape: selectSlideShape,
+    read: get, reload: load, openPage: view.navigate, selectShape: selectSlideShape,
+    async flush(allowRetainedDraft = false) {
+      slideKeyboardNudge.finish();
+      await commitInput(true, allowRetainedDraft);
+      await activity.saving;
+      await session.pending;
+      if (!allowRetainedDraft) activity.requireResolvedDrafts();
+    },
     found: session.commands.found,
     edit: (command, slideNavigation) => applyCommand({ command, slideNavigation }),
     get document() { return session.document },
@@ -1323,15 +1327,29 @@ export function createPresentationEditor(session: SlideEditorHost) {
     commit: commands => applyCommand({ command: { kind: 'document.batch', commands } }),
     media: presentationMedia.resources.media, focusTarget: slideRibbonControl, download: downloadFile,
   });
-  const slideOutput = createSlideOutput(session, cursor, {
-    resources: presentationMedia.resources,
-    render: (deck, page, work) => slideSurface(deck, page, 'print', undefined, createSlideCanvas(app, deck, page), undefined, work),
-  });
   const slideFocus = createSlideSelection(cursor, {
     focusedSlideThumbnail: slideAreas.focusedSlideThumbnail, setSlideSelection, scheduleRibbon,
     syncThumbnails: focus => pages.syncThumbnails(focus),
   });
 
+  const slideRecovery = createSlideTextRecovery(cursor, {
+    id, jumpToNativeSlide: slideFocus.jump, textEditors: slideTextEditors, textBoxPlacers: slideTextBoxPlacers,
+    changed() { if (!lifetime.aborted) activity.syncDraft() },
+  });
+  const notesPane = mountSlideNotesPane(app, notes, (slideId, paragraphTexts, expectedParagraphTexts) => applyCommand({
+    command: { kind: 'presentation.setNotesText', slideId, paragraphTexts, expectedParagraphTexts },
+  }), lifetime);
+  const slideKeyboardNudge = mountSlideKeyboardNudge(lifetime, mutation => {
+    app.act(() => applyCommand({ command: mutation }));
+  });
+  const activity = createSlideActivity(session, cursor, panes, {
+    notes: notesPane, recovery: slideRecovery, nudge: slideKeyboardNudge,
+  });
+  notes.addEventListener('input', activity.syncDraft, { signal: lifetime });
+  const slideOutput = createSlideOutput(session, cursor, {
+    image: activity.image, resources: presentationMedia.resources,
+    render: (deck, page, work) => slideSurface(deck, page, 'print', undefined, createSlideCanvas(app, deck, page), undefined, work),
+  });
   const slidePictures = createSlidePictureEditing(cursor, session, slideOutput.raster);
   const slidePreview = createSlideEditorPreview(cursor, {
     panes, inspector, media: presentationMedia,
@@ -1391,10 +1409,6 @@ export function createPresentationEditor(session: SlideEditorHost) {
     exportMedia: resource => presentationMedia.resources.exportMedia(resource),
     track: popup => { slideFormattingPopup = popup },
   });
-  const slideRecovery = createSlideTextRecovery(cursor, {
-    id, jumpToNativeSlide: slideFocus.jump, textEditors: slideTextEditors, textBoxPlacers: slideTextBoxPlacers,
-    changed() { if (!lifetime.aborted) syncSlideDraftStatus() },
-  });
   const slideTextEditing = createSlideTextEditing(cursor, {
     clipboard: slideClipboard, focus: slideFocus, recovery: slideRecovery,
     textEditors: slideTextEditors, previews: slideTextPreviews, cellFormats: slideCellTextFormats,
@@ -1402,13 +1416,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
     get formatting() { return Boolean(slideFormattingPopup || slideFormattingInput) },
     select: setSlideSelection, resume: resumeSlideProjection, apply: applyCommand,
   });
-  officeRibbon.attachSlides(slideRibbonSettings);
-  const notesPane = mountSlideNotesPane(app, notes, (slideId, paragraphTexts, expectedParagraphTexts) => applyCommand({
-    command: { kind: 'presentation.setNotesText', slideId, paragraphTexts, expectedParagraphTexts },
-  }), lifetime);
-  const slideKeyboardNudge = mountSlideKeyboardNudge(lifetime, mutation => {
-    app.act(() => applyCommand({ command: mutation }));
-  });
+  const files = createSlideFileMenu(session, cursor, slideOutput, revealShape);
+  attachSlideRibbon(session.commands, files.publishPdf);
   const slideSystem = presentationSystemMenu(app,host,{
     active:()=>!!session.document && app.activeEditorFile()?.resource===id,
     state:()=>({
@@ -1426,7 +1435,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
   });
 
   const pages = createSlideWorkspace(session, cursor, {
-    savedSlide, panes, slideSearch, slideFocus, operations: slideOperations.pages, presentSlides: slidePlayer.present,
+    savedSlide, panes, notes, syncSummary: activity.syncSummary, slideSearch, slideFocus, operations: slideOperations.pages, presentSlides: slidePlayer.present,
     comments: () => toggleSlideInspector('comments'),
     importSlidesFromFile, renderSlidePage, switchSlideMaster, renderSlideNotes, deactivate,
     thumbnail: (base, item) => slideSurface(base, item, true),
@@ -1461,7 +1470,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
   });
 
   const editHistory = createSlideEditHistory(session, cursor, {
-    documentRoot, slideFocus, panes, slideCellEditors, setSlideSelection, switchSlideMaster, stopPreview: slidePreview.stop,
+    slideFocus, panes, slideCellEditors, setSlideSelection, switchSlideMaster,
+    recovery: slideRecovery, stopPreview: slidePreview.stop,
   });
 
   function deactivate() {
@@ -1474,22 +1484,25 @@ export function createPresentationEditor(session: SlideEditorHost) {
     const matches = slideTargets(list(page.elements)).filter(({shape}) => shape.id === cursor.shapes[0]);
     if (page.id && matches.length === 1) return text(obj(matches[0]!.shape.meta).nodeId) || 'pptx:shape:' + page.id + ':' + cursor.shapes[0];
   }
-  function revealShape(page: number, revision: number, shapeId: string) {
+  function revealShape(page: number, revision: number, shapeId?: string) {
+    view.navigate(page);
+    if (!shapeId || shapeId === 'page' || shapeId === 'notes') return;
     requestAnimationFrame(() => {
-      if (cursor.slide + 1 !== page || session.document?.revision !== revision) return;
+      if (lifetime.aborted || session.document?.revision !== revision || cursor.slide + 1 !== page ||
+          !slideTargets(list(currentSlide().elements)).some(({ shape }) => shape.id === shapeId)) return;
       setSlideSelection([shapeId], currentSlideSurface());
       syncRibbon();
     });
   }
 
   return {
-    views: pages.views, output: slideOutput, search: slideSearch, notes: notesPane, recovery: slideRecovery,
+    views: pages.views, files, search: slideSearch, notes: notesPane, recovery: slideRecovery,
     focus: slideFocus, media: presentationMedia, menus: slideMenus,
-    text: slideTextEditing, system: slideSystem, panels: slidePanels, nudge: slideKeyboardNudge,
+    text: slideTextEditing, system: slideSystem, panels: slidePanels, activity, flush: cursor.flush,
     inlineEditor: currentSlideInlineEditor, deactivate, mount: pages.mount, prepareReload: pages.prepareReload,
     resetPages: pages.resetPages, beginModeChange: pages.beginModeChange, captureMode: pages.captureMode,
-    compatibilityTarget, revealShape, dispatch, keydown, formatShortcut,
-    ...editHistory, captureOverlay: captureSlideOverlay, syncSummary: pages.syncSummary,
+    compatibilityTarget, dispatch, keydown, formatShortcut,
+    ...editHistory, captureOverlay: captureSlideOverlay,
     syncTools, ribbonTabs, formattingInputActive: slideFormattingInputActive, formattingTarget: slideFormattingTargetKey,
     renderNotes: renderSlideNotes, printPreview, retainPages: pages.retainPages, panes,
     resetControls: pages.resetControls, syncNavigation: pages.syncNavigation,

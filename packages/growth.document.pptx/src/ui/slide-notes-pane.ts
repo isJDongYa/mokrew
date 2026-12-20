@@ -223,6 +223,7 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
       editor.readOnly = !editable;
     },
     flush,
+    get focused() { return pane.contains(document.activeElement) },
     get pending() { return Boolean(active?.pending) },
     get hasDraft() { return [...drafts.values()].some(draft => !sameNoteParagraphs(noteDraftParagraphs(draft), draft.expected)) },
   };

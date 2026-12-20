@@ -19,6 +19,7 @@ import { waitForSlideTextPaint } from './slide-text-paint.js';
 import { planVideo } from './slide-video-scene.js';
 
 type SlideRenderer = {
+  image(run: () => Promise<void>): Promise<void>;
   resources: ReturnType<typeof createPresentationMedia>['resources'];
   render(deck: Fields, page: Fields, work: SlideAssetScope): HTMLElement;
 };
@@ -59,7 +60,7 @@ export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCurs
   }
 
   async function publishPresentation(initial:'pdf'|'png'|'pictures') {
-    await host.flush();
+    await cursor.flush();
     await host.pending;
     if (!host.signal || !host.document) return;
     const {id, revision, signal: lifetime} = captureSource();
@@ -74,7 +75,7 @@ export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCurs
   }
 
   async function planPageImages(): Promise<void> {
-    await host.flush();
+    await cursor.flush();
     await host.pending;
     if (!host.signal || !host.document) return;
     const { name } = host.document;
@@ -99,8 +100,8 @@ export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCurs
   }
 
   function exportCurrentSlideRaster(): Promise<void> {
-    return host.image(async () => {
-      await host.flush();
+    return renderer.image(async () => {
+      await cursor.flush();
       await host.pending;
       const source = captureSource();
       const deck = cursor.presentation;
@@ -133,7 +134,7 @@ export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCurs
       if(output.trim()&&!/\.webm$/iu.test(output.trim()))throw new Error(local(['请使用 .webm 文件名','Use a .webm filename']));
       const fallbackMs = Number(fallback);
       if (!Number.isSafeInteger(fallbackMs) || fallbackMs <= 0) throw new RangeError(local(['请输入有效的停留时间', 'Enter a valid slide duration']));
-      await host.flush();
+      await cursor.flush();
       await host.pending;
       if (host.document?.id !== current.id) return;
       const { signal, revision, check } = captureSource();

@@ -20,5 +20,5 @@ export { type PdfSearchState } from './pdf-search.js';
 export { PdfWorkQueue, pdfWorkFor, type PdfWork } from './pdf-work-queue.js';
 export { openPdfScanComposer } from './pdf-scan-composer.js';
 export { openPdfConversion } from './pdf-page-output.js';
-export { type PdfSelection, pdfSelectionCaption, pdfTextCarets, samePdfEditorNode, restorePdfSelection } from './pdf-selection.js';
+export { type PdfSelection, pdfSelectionCaption, restorePdfSelection } from './pdf-selection.js';
 export { createPdfWorkspace } from './pdf-workspace.js';

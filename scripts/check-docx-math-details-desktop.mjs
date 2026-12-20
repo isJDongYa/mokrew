@@ -233,9 +233,18 @@ export async function run(context){
   await d.observe(selectedTab('equation'));
   await symbol('π',true);
   assert.deepEqual(selectedMath(await d.word(),4).map(a=>a.text),['ΔyπΔx']);
+  // Undo and redo keep one equation here. Counting nodes can still
+  // match the undo frame while the new AST is waiting to be painted.
+  await until(()=>check(selector=>document.querySelector(selector)?.textContent==='ΔyπΔx',row(4)+' mfrac'),
+    'the redone fraction shows the inserted symbol before selecting the whole equation');
   await show(row(4));
   await click(row(4)+' math');
   await click(row(4)+' [aria-label="选择整式"]');
+  await until(()=>check(selector=>{
+    const equation=document.querySelector(selector);
+    return equation?.hasAttribute('data-selected') && document.activeElement===equation && !getSelection().toString();
+  },row(4)),'the whole equation owns focus without selecting the paragraph');
+  await d.observe(selectedTab('equation'));
   await symbol('≤',false);
   assert.deepEqual(selectedMath(await d.word(),4).map(a=>a.text).sort(),['ΔyπΔx','≤'].sort());
   for(const [i,paths,labels] of [

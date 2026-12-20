@@ -1,3 +1,4 @@
+import type { createWordReview } from './word-review.js';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { element, button } from '@mokrew/workbench/ui/elements';
@@ -19,7 +20,7 @@ export type WordPaperChange = {
 
 export type WordTypingHost = {
   readonly inStory: boolean;
-  readonly reviewMode: string;
+  readonly review: Pick<ReturnType<typeof createWordReview>, 'mode' | 'activeId' | 'visible'>;
   readonly pending: Promise<void>;
   formsProtected(): boolean;
   overtype(): boolean;
@@ -118,7 +119,7 @@ export function createWordTyping(context: WordEditingContext, copy: (plain: stri
       const before = confirmedRange ?? (original || unchanged ? input.range : previous?.range);
       const edit = before && planWordPaperEdit({
         app, word:context.model, paragraphs, typing:wordTyping, storyActive:context.inStory,
-        inTable:!!wordTarget.table, markup:context.reviewMode==='markup', overtype,
+        inTable:!!wordTarget.table, markup:context.review.mode==='markup', overtype,
       }, input, before, original ? input.targetRange : undefined);
       if (!edit || !before) return;
       return {

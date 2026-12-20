@@ -1,8 +1,11 @@
 import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
-import type { OutputHost } from '@mokrew/document/ui/document-output';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { rememberSlideDrawingPreset } from './slide-shape-picker.js';
+import { clearsFinal, finalPresentation } from './slide-local-review.js';
+import type { SlideEditorHost, SlideEditorCursor, SlideEditorDocument } from './slide-editor-host.js';
 import type { createSlideSelection, SlideNativeSelection } from './slide-selection.js';
-import type { SlideTextSource } from './slide-text-recovery.js';
+import type { createSlideTextRecovery, SlideTextSource } from './slide-text-recovery.js';
 import type { FailedSlideText, SlideTextBoxBounds, SlideTextRange } from './slide-text-drafts.js';
 import { slideTargets } from './slide-canvas-controls.js';
 import type { SlideTextEntry } from './slide-inline-text.js';
@@ -11,6 +14,7 @@ import type { SlideNavigationEdit } from './slide-navigation.js';
 
 export type SlideEditOptions = {
   slideNavigation?: SlideNavigationEdit;
+  editInsertedTable?: boolean;
   slideTextSource?: SlideTextSource;
   slidePlacementBefore?: SlideNativeSelection;
 };
@@ -44,7 +48,7 @@ export type SlideCursor = {
 };
 
 type HistoryTargets = {
-  documentRoot: HTMLElement;
+  recovery: ReturnType<typeof createSlideTextRecovery>;
   slideFocus: ReturnType<typeof createSlideSelection>;
   panes: { master?: SlideMasterSelection };
   slideCellEditors: WeakMap<HTMLElement, (range?: SlideTextEntry) => void>;
@@ -53,12 +57,46 @@ type HistoryTargets = {
   stopPreview(): void;
 };
 
-export function createSlideEditHistory(session: Pick<OutputHost, 'lifetime' | 'snapshot'>,
-  cursor: SlideCursor, targets: HistoryTargets) {
-  const { lifetime } = session;
-  const { currentSlide, currentSlideSurface } = cursor;
-  const { documentRoot, slideFocus, panes, setSlideSelection, slideCellEditors, switchSlideMaster, stopPreview } = targets;
+export function createSlideEditHistory(session: SlideEditorHost, cursor: SlideEditorCursor, targets: HistoryTargets) {
+  const { app, scope, lifetime } = session;
+  const local = (label: Caption) => officeLabel(app, label);
+  const { documentRoot, currentSlide, currentSlideSurface } = cursor;
+  const { recovery, slideFocus, panes, setSlideSelection, slideCellEditors, switchSlideMaster, stopPreview } = targets;
+  let lastAccepted = -1;
+  let retrySave = false;
   const masterChanges = new Map<number, { before: string; after: string }>();
+
+  function observeRevision(state: SlideEditorDocument): void {
+    if (state.revision < Number(documentRoot.dataset.currentDocumentRevision ?? -1)) return;
+    documentRoot.dataset.currentDocumentRevision = String(state.revision);
+    if (state.astRevision !== undefined) documentRoot.dataset.currentAstRevision = String(state.astRevision);
+  }
+
+  // The transaction revision may advance after a failed disk write. A retry
+  // can use the new revision only when the file and editable AST still agree.
+  async function saveRevision<T extends SlideEditorDocument>(source: T, write: (revision: number) => Promise<T>) {
+    try {
+      let revision = Math.max(source.revision, lastAccepted);
+      if (retrySave) {
+        const expected = revision;
+        const state = await app.api<SlideEditorDocument>('document.status', scope);
+        if (state.revision !== expected && (state.revision < expected || source.astRevision === undefined
+            || state.astRevision !== source.astRevision || state.cursor !== source.cursor || state.cleanCursor !== source.cleanCursor
+            || state.path !== source.path || state.version !== source.version || state.mode !== source.mode || state.dirty !== source.dirty)) {
+          throw new Error(local(['当前文档版本已变化，请重新读取', 'The presentation changed. Reload it before saving.']));
+        }
+        revision = state.revision;
+      }
+      const saved = await write(revision);
+      retrySave = false;
+      lastAccepted = saved.revision;
+      observeRevision(saved);
+      return saved;
+    } catch (error) {
+      retrySave = true;
+      throw error;
+    }
+  }
 
   function mountedPage() {
     return documentRoot.querySelector('.slide-surface[data-document-page="' + (cursor.slide + 1) + '"]');
@@ -135,12 +173,45 @@ export function createSlideEditHistory(session: Pick<OutputHost, 'lifetime' | 's
   // the current projection when this write reaches the head of the queue.
   function beginEdit(data: Fields & SlideEditOptions) {
     stopPreview();
-    const { slideNavigation, slidePlacementBefore } = data;
+    const { slideNavigation, slidePlacementBefore, slideTextSource, editInsertedTable, ...request } = data;
+    const expected = session.document?.revision;
+    const mutation = obj(request.command);
     const pageChoice = cursor.pageChoice;
     const selectionChoice = cursor.selectionChoice;
     const beforeSlide = !data.direction ? slidePlacementBefore ?? slideFocus.capture(Boolean(slideNavigation)) : undefined;
     const design = panes.master && obj(session.snapshot.presentation);
-    return (mutation: Fields) => {
+    return function prepare() {
+      const source = session.document;
+      if (source?.mode !== 'edit') {
+        if (slidePlacementBefore || slideTextSource) {
+          throw new Error(local(['幻灯片当前不可编辑，可继续编辑或复制草稿', 'The slide is unavailable for editing. Resume or copy the draft.']));
+        }
+        return;
+      }
+      if (!data.direction && finalPresentation(cursor.presentation) && !clearsFinal(mutation)) {
+        throw new Error(local(['文稿已定稿，请先恢复编辑。', 'Resume editing before changing a final presentation.']));
+      }
+      if (slideTextSource && (expected !== source.revision || Number(documentRoot.dataset.currentDocumentRevision) > source.revision)) {
+        return session.read().then(current => {
+          if (current.document.mode !== 'edit' || !recovery.matches(obj(current.content.presentation), slideTextSource)) {
+            throw new Error(local(['原文字已更新，可恢复或复制草稿', 'The original text changed. Recover or copy the draft.']));
+          }
+          return stage(current.document.revision);
+        });
+      }
+      // Saving can advance the revision while the focused notes pane keeps
+      // its projection. The runtime still checks every source paragraph.
+      if (mutation.kind === 'presentation.setNotesText' && Array.isArray(mutation.expectedParagraphTexts)) {
+        return stage(Math.max(source.revision, lastAccepted));
+      }
+      const usesCommittedRange = ['presentation.formatTextRange', 'presentation.setTextHyperlink', 'presentation.replaceTextRange', 'presentation.setShapeTextCharacters', 'presentation.insertTextToken',
+        'presentation.clearTextFormatting', 'presentation.setParagraphProperties', 'presentation.setTextBoxProperties'].includes(text(mutation.kind));
+      const usesCurrentGeometry = mutation.kind === 'presentation.nudgeShapes'
+        || mutation.kind === 'presentation.setShapeTransform' && typeof mutation.transformProperty === 'string';
+      return stage(data.direction || usesCommittedRange || usesCurrentGeometry ? source.revision : expected);
+    };
+
+    function stage(revision: number | undefined) {
       const beforeGroup = mutation.kind === 'presentation.ungroupShape'
         ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)
         : undefined;
@@ -160,7 +231,18 @@ export function createSlideEditHistory(session: Pick<OutputHost, 'lifetime' | 's
       const beforeSlideInsert = (mutation.kind === 'presentation.addSlide' || slideNavigation?.kind === 'copy' || slideNavigation?.kind === 'insert')
         ? new Set(list(obj(session.snapshot.presentation).slides).map(page => page.id)) : undefined;
       const previousTableCell = cursor.cell;
-      return (previousCursor: number, update: { cursor: number }) => {
+      function accepted(previousCursor: number, update: SlideEditorDocument) {
+        lastAccepted = update.revision;
+        if (update.cursor !== previousCursor && ['presentation.addShape', 'presentation.addConnector'].includes(text(mutation.kind))) {
+          rememberSlideDrawingPreset(text(mutation.preset));
+        }
+        updateTextRange(mutation);
+        if (!cursor.currentSlideInlineEditor()) return false;
+        observeRevision(update);
+        app.markTabDirty(session.tab, update.dirty || recovery.hasDraft);
+        return true;
+      }
+      function afterRender(previousCursor: number, update: SlideEditorDocument) {
         const movedSlideCursor = update.cursor !== previousCursor;
         const currentSlideIntent = !lifetime.aborted && pageChoice === cursor.pageChoice && selectionChoice === cursor.selectionChoice;
         if (movedSlideCursor && design && panes.master && !lifetime.aborted) {
@@ -207,7 +289,7 @@ export function createSlideEditHistory(session: Pick<OutputHost, 'lifetime' | 's
             const newTable = mutation.kind === 'presentation.addTable' && after.length === 1
               ? shapes.find(({ shape }) => shape.id === after[0] && shape.type === 'table')?.shape : undefined;
             if (newTable) {
-              focusSlideTableCell(newTable, surface, 0, 0, data.editInsertedTable === true);
+              focusSlideTableCell(newTable, surface, 0, 0, editInsertedTable === true);
             } else setSlideSelection(after, surface);
             if ((grouped || beforeGroup || copyingDrawings || replacedPlaceholder && !newTable || slidePlacementBefore || merged) && after[0]) {
               surface?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(after[0]) + '"]')?.focus({ preventScroll: true });
@@ -218,8 +300,9 @@ export function createSlideEditHistory(session: Pick<OutputHost, 'lifetime' | 's
         if (movedSlideCursor && !data.direction) {
           slideFocus.history.record(update.cursor, beforeSlide, currentSlideIntent ? slideFocus.capture() : beforeSlide);
         }
-      };
-    };
+      }
+      return { request, revision, accepted, afterRender };
+    }
   }
 
   function updateTextRange(mutation: Fields) {
@@ -231,5 +314,8 @@ export function createSlideEditHistory(session: Pick<OutputHost, 'lifetime' | 's
     cursor.range = { ...range, start, end: start };
   }
 
-  return { beginEdit, updateTextRange };
+  return {
+    beginEdit, saveRevision, observeRevision,
+    savedAt(state: SlideEditorDocument) { return !state.dirty && state.revision === lastAccepted },
+  };
 }
