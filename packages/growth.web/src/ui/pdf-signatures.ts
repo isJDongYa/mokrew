@@ -261,7 +261,8 @@ function showSignedRevision(app: Workbench, subject: string, reference: string, 
   dialog.setAttribute('aria-label',title);
   dialog.dataset.signedRevision = String(revision);
   const heading = element('div','pdf-signatures-heading');
-  heading.append(element('strong','',title),element('small','muted',subject));
+  const origin=element('small','pdf-signed-revision-origin muted');
+  heading.append(element('strong','',title+' · '+local(['只读','Read only'])),element('small','muted',subject),origin);
   const header = element('header');
   header.append(heading,button(local(['关闭','Close']),()=>dialog.close(),'x'));
   const body = element('div','pdf-signed-revision-pages');
@@ -285,10 +286,17 @@ function showSignedRevision(app: Workbench, subject: string, reference: string, 
     status.textContent = local(['正在读取签名修订…','Reading signed revision…']);
     status.hidden = false;
     try {
-      const {page:received,total:count,image} = await read(reference,revision,target,controller.signal);
+      const result=await read(reference,revision,target,controller.signal);
       controller.signal.throwIfAborted();
-      if (typeof received !== 'number' || typeof count !== 'number' || typeof image !== 'string')
+      const {page:received,total:count,image,end,sha256}=result;
+      if (result.readOnly!==true || result.reference!==reference || result.signedRevision!==revision || received!==target ||
+          typeof count!=='number' || typeof image!=='string' || typeof end!=='number' || !Number.isSafeInteger(end) || end<=0 ||
+          typeof sha256!=='string' || !/^[a-f0-9]{64}$/u.test(sha256) || origin.dataset.sha256 && origin.dataset.sha256!==sha256)
         throw new Error(local(['此修订的页面不可用。','The page in this revision is unavailable.']));
+      origin.dataset.sha256=sha256;
+      origin.textContent=local(['签名对象 ','Signature '])+reference+' · '+local(['修订字节 0–','Revision bytes 0–'])+
+        (end-1)+' · SHA-256 '+sha256.slice(0,12)+'…';
+      origin.title='SHA-256 '+sha256;
       page = received;
       total = count;
       position.textContent = page + ' / ' + total;

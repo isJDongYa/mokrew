@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdirSync,readFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {basename,join,resolve} from 'node:path';
 
 const certified='comparison-38-certified-with-later-annotation.pdf';
@@ -251,4 +251,105 @@ export async function checkPdfCertificationScopeDesktop(context) {
     await toggleMax(false);
   }
   passed('PDF-V014');
+}
+
+const webSource='pdf-38-linearized-first-window-and-hints.pdf';
+const trustedAnnotation='arlington-certified-annotations/pdf20-certified-release-inspection.pdf';
+export const pdfHistoryScopeFixtures=process.env.MOKREW_TEST_SIGNATURE_TRUST==='1' ? [trustedAnnotation] : [certified,webSource];
+export async function checkPdfHistoryScope(ctx){
+  const name=basename(pdfHistoryScopeFixtures[0]);
+  const {createHash}=await import('node:crypto');
+  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const {hit,openOffice,project,evaluate,ui,shot,host,activeDocument,until,valueOf,waitForForm,savedChecklistSamples}=ctx;
+  const {historyStep}=await import('./check-pdf-local-desktop.mjs');
+  const state=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const get=async(view,details={})=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view,...details})).content;
+  const canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
+  const action=text=>'button[aria-label="'+text+'"]';
+  const modal='.pdf-signed-revision-dialog[open] ',report='.pdf-signatures-dialog[open] ';
+  const original=readFileSync(join(project,name));
+  const source=async()=>{
+    const {entries}=await get('signatures');
+    const entry=entries[0];
+    assert.equal(entry.integrity,'valid');
+    const {revision:signedRevision,reference,byteRange}=entry;
+    const copy=async page=>{
+      const data=await get('signed-revision',{reference,signedRevision,page});
+      assert.equal(data.readOnly,true);assert.equal(data.reference,reference);
+      assert.equal(data.end,byteRange[2]+byteRange[3]);
+      assert.equal(data.sha256,sha(original.subarray(0,data.end)));
+      return {page,revision:signedRevision,reference,end:data.end,sha256:data.sha256,image:sha(Buffer.from(data.image,'base64'))};
+    };
+    console.log('signature history',entry.permission,entry.trust,entry.laterRevisions,entry.changeScope?.status);
+    return name===certified ? [await copy(1),await copy(2)] : [await copy(1)];
+  };
+  const inspect=async phase=>{
+    const before=await source();
+    await hit('open current signature report',action('数字签名'));
+    await hit('open the read-only signed revision',report+action('查看签名修订'));
+    for(const [i,row] of before.entries()){
+      if(i)await hit('inspect signed page two',modal+action('下一页'));
+      const url=await until(()=>evaluate('(()=>{const img='+ui(modal+'img')+';return img?.naturalWidth && '+ui(modal+'output')+'?.textContent==="'+row.page+' / '+before.length+'" && img.src})()'),'read signed page '+row.page);
+      assert.equal(sha(Buffer.from(url.split(',')[1],'base64')),row.image);
+      const title=await evaluate(ui(modal+'.pdf-signatures-heading')+'.innerText');
+      assert.ok(title.includes(name)&&title.includes('只读')&&title.includes('0–'+(row.end-1)));
+      assert.equal(await evaluate(ui(modal+'.pdf-signed-revision-origin')+'.dataset.sha256'),row.sha256);
+      await shot('pdf-signed-'+phase+'-'+row.page);
+    }
+    await hit('close signed revision',modal+action('关闭'));
+    await hit('close report',report+action('关闭'));
+    return before;
+  };
+  await ctx.resize(1460,980);
+  await openOffice(name,canvas);
+  const old=await inspect('before');
+  const blocked=async()=>{
+    for (const view of ['fast-web-options','fast-web-copy']){
+      await assert.rejects(get(view),/签名|signature|未加密/u);
+    }
+    assert.ok(!await evaluate('!!'+ui(action('快速 Web 查看')+':enabled')));
+  };
+  await blocked();
+  await shot('pdf-certified-web-copy-disabled');
+  if(process.env.MOKREW_TEST_SIGNATURE_TRUST==='1'){
+    console.log('certification edit mode',await evaluate('document.querySelector("button.document-mode")?.outerHTML'),(await state()).mode);
+    await hit('edit the explicitly trusted P3 certificate copy','button.document-mode:enabled');
+    await hit('add a permitted comment','.document-ribbon '+action('便笺')+':enabled');
+    await valueOf('.form-popover textarea[aria-label="内容"]','Independent revision probe');
+    await hit('apply annotation','.form-popover button[type=submit]');await waitForForm();
+    await until(async()=> (await state()).cursor===1,'one permitted live change');
+    assert.deepEqual(await source(),old);
+    await historyStep(ctx,'撤销',0);assert.deepEqual(await source(),old);
+    await historyStep(ctx,'重做',1);assert.deepEqual(await source(),old);
+    assert.deepEqual(readFileSync(join(project,name)),original);
+    await ctx.saveDocument();
+    const bytes=readFileSync(join(project,name));
+    assert.ok(bytes.length>original.length);
+    assert.deepEqual(bytes.subarray(0,original.length),original);
+    writeFileSync(join(savedChecklistSamples,'pdf-certified-plus-annotation.pdf'),bytes);
+    await ctx.reopenSavedOffice(name,canvas);
+    const after=await inspect('after');
+    assert.deepEqual(after,old);
+    assert.equal((await get('signatures')).entries[0].laterRevisions,1);
+    await blocked();
+    writeFileSync(join(savedChecklistSamples,'signed-revision-proof.json'),JSON.stringify({old,after},null,2));
+  } else {
+    await ctx.toggleMax(false);
+    await openOffice(webSource,canvas);
+    const bytes=readFileSync(join(project,webSource));
+    const status=await state();
+    const options=await get('fast-web-options');
+    console.log('unsigned 38 web options',options);
+    assert.equal(typeof options.available,'boolean');
+    await hit('show the original 38 editing panel','button.document-mode[aria-label="编辑"]:enabled');
+    await hit('show PDF conversion tools','.document-ribbon [role=tab][aria-label="转换"]');
+    await hit('inspect fast Web copy','.document-ribbon '+action('快速 Web 查看'));
+    const dialog='dialog[data-pdf-fast-web][open]';
+    await until(()=>evaluate('!!'+ui(dialog)),'web-download dialog');
+    assert.equal(await evaluate(ui(dialog+' '+action('下载优化的 PDF'))+'?.disabled'),!options.available);
+    assert.ok(!await evaluate(ui(dialog)+'.textContent.includes("覆盖原件")'));
+    assert.deepEqual(readFileSync(join(project,webSource)),bytes);
+    assert.equal((await state()).cursor,status.cursor);
+    await shot('pdf-38-only-separate-web-copy');
+  }
 }
