@@ -191,7 +191,7 @@ const derivatives=[
   ['scan-export / PDF','rasterized selected pages and optional recognized text','private scan AST and OCR layer','compilePdfDocumentAst full','no partial PDF','pdfScanCopy'],
   ['compressed-copy','unsigned writable document, safe image definitions','replace resolved image streams on a private AST','compilePdfDocumentAst full','no publication on stale source','pdfCompression'],
   ['page-source-copy','bounded input and format, explicit paper settings','independent source page AST before import','compilePdfDocumentAst full','reject unusable input before insertion','pdfSourcePages'],
-  ['fast-web-copy','serialization and linearization check','snapshot only','serializePdfDocumentAst then qpdf','no output','fastWebCopy'],
+  ['fast-web-copy','unsigned writable source and strict linearization checks','flatten inherited attributes in fresh object graph','compilePdfDocumentAst full, first-page xref and hints','no output','fastWebCopy'],
   ['print','selection and permissions','page labels on output tree','compilePdfDocumentAst / raster','no job','pdfBatchPrint'],
   ['pdfProtect','owner and signature checks','materializePdfDocumentAst + encryption policy','writePdfAes256ProtectedCopy','discard key and output','protected-edit'],
   ['pdfSign / pdfTimestamp','revision, certificate, seed and byte range','candidate signature dictionary and reserved slot','compilePdfDocumentAst then fill slot in copy','no published file','core-signing'],
@@ -210,7 +210,7 @@ const writers={
   rewritePdfDocument:'document/pdfDocumentCompiler',
   compilePdfFullCopy:'document/pdfDocumentCompiler editing/pdfCleanCopy editing/pdfRedactedCopy',
   serializePdfDocumentAst:'compressed-copy editing/pdfDocumentSessionLifecycle',
-  compilePdfDocumentAst:'blank-pdf compressed-copy page-source scan-copy scan-compose print-page-labels pdf-conformance-copy format document/pdfDocumentCompiler editing/pdfDocumentTimestamp editing/pdfResourceCleanup editing/pdfSigning',
+  compilePdfDocumentAst:'blank-pdf fast-web-copy compressed-copy page-source scan-copy scan-compose print-page-labels pdf-conformance-copy format document/pdfDocumentCompiler editing/pdfDocumentTimestamp editing/pdfResourceCleanup editing/pdfSigning',
 };
 
 function auditWrites(extra=[]) {

@@ -350,9 +350,12 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           : createPdfResourceCleanupCopy(ast, signal);
       }
       if (request.view === 'fast-web-options' || request.view === 'fast-web-copy') {
-        if (!native || !fastWeb || protectedPdf || certification) throw new Error('请打开未加密的可编辑 PDF 以生成快速 Web 查看副本。');
+        if (!ast || !native || !fastWeb || protectedPdf || certification || signedPdf) throw new Error('请打开未加密的可编辑 PDF 以生成快速 Web 查看副本。');
         const cancel=signal ?? new AbortController().signal;
-        return request.view === 'fast-web-options' ? fastWeb.options(cancel) : fastWeb.copy(native.serialize(),cancel);
+        if(request.view==='fast-web-options')return fastWeb.options(cancel);
+        const copy=await fastWeb.copy(ast,cancel);
+        if(native.ast?.()!==ast)throw new Error('PDF 已修改，请重新生成快速 Web 副本。');
+        return copy;
       }
       if(request.view==='conformance-copy-options' || request.view==='conformance-copy') {
         if(!ast||!conformance||protectedPdf||certification) throw new Error('请打开未加密的可编辑 PDF 以保存归档副本。');

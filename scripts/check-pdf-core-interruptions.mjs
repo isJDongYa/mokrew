@@ -100,16 +100,16 @@ test('PDF-K-219 terminated helper emits no partial file, failed work can be retr
     return child;
   },programs,root);
   let diagnostic;
-  await assert.rejects(interrupted.copy(bytes,signal),error=>{
+  await assert.rejects(interrupted.copy(active,signal),error=>{
     const {code,stage,helper,exitCode,termination,recovery,message}=error;
     diagnostic={code,stage,helper,exitCode,termination,recovery,message,pid:child.pid};
-    return code==='PDF_HELPER_FAILED' && recovery==='retry-copy' && termination==='SIGTERM' && stage==='linearize';
+    return code==='PDF_HELPER_FAILED' && recovery==='retry-copy' && termination==='SIGTERM' && stage==='check-linearization';
   });
   assert.deepEqual(readdirSync(root),[]);
   assert.equal(jobs,0);
   assert.equal(doc.ast(),active);
   assert.deepEqual(doc.serialize(),bytes);
-  const output=await pdfFastWebCopy(files,spawn,programs,root).copy(bytes,signal);
+  const output=await pdfFastWebCopy(files,spawn,programs,root).copy(active,signal);
   const linearized=Buffer.from(output.base64,'base64');
   const path=join(out,'retry-web.pdf');
   writeFileSync(path,linearized);

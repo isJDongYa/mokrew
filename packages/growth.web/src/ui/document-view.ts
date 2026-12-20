@@ -8956,7 +8956,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const {document:source,content:options}=await get({view:'fast-web-options'},signal);
           signal.throwIfAborted();
           const filename=safeFilename(source.name.replace(/\.pdf$/iu,''),'document')+'-web.pdf';
-          showPdfFastWebCopy(app,options as {available:boolean;version?:string},signal,async cancel=>{
+          showPdfFastWebCopy(app,{name:source.name,revision:source.revision,available:options.available===true,
+            checkVersion:text(options.checkVersion)},signal,async cancel=>{
+            if(document?.id!==source.id||document.revision!==source.revision)
+              throw new Error(local(['当前 PDF 已修改，请重新打开快速 Web 查看。','The PDF changed. Reopen Fast Web View.']));
             const {content}=await get({view:'fast-web-copy'},cancel);
             cancel.throwIfAborted();
             const data=Uint8Array.from(atob(text(content.base64)),char=>char.charCodeAt(0));

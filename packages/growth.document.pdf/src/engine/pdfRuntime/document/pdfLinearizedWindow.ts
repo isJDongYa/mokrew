@@ -56,6 +56,38 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
         if (hints.pageHints.firstPageOffset!==pageOffset || !size || pageOffset+size!==E)
             return fallback('first-page-boundary');
         const index=indexPdfObjectReferences(graph.objects,first.trailer);
+        // Later page sections start at object 1, then at cumulative object counts.
+        // Only known navigation and structure pointers may be deferred. A missing
+        // content stream, resource or appearance still requires the complete file.
+        const laterPages=new Set<string>();
+        let number=1;
+        for(const page of hints.pageHints.pages.slice(1)){
+            if (page.objectCount===undefined || !positive(page.objectCount) || number+page.objectCount>O) return fallback('page-numbers');
+            laterPages.add(objectKey(number,0));
+            number+=page.objectCount;
+        }
+        const pagePointer=(from:string,path:string[])=>{
+            const value=graph.objects.get(from)?.value;
+            const entry=value?.entries;
+            const type=entry?.Type?.value;
+            if(type==='DPart' && path.length===1 && (path[0]==='Start'||path[0]==='End'))return true;
+            if(type==='StructElem' && path.at(-1)==='Pg' && (path.length===1||path[0]==='K'))return true;
+            if(path.at(-1)!=='0')return false;
+            if(entry?.Subtype?.value==='Link'){
+                if(path.length===2 && path[0]==='Dest')return true;
+                if(path.length===3 && path[0]==='A' && path[1]==='D' && entry.A?.entries?.S?.value==='GoTo')return true;
+            }
+            if(path.length===2 && path[0]==='D' && entry?.S?.value==='GoTo')return true;
+            if(!Array.isArray(value)||path.length!==1)return false;
+            const owners=index.incoming.get(from)??[];
+            if(!owners.length)return false;
+            for(const owner of owners){
+                const dict=graph.objects.get(owner.fromKey)?.value?.entries;
+                if(owner.path.length!==1 || !(owner.path[0]==='D' && dict?.S?.value==='GoTo' ||
+                    owner.path[0]==='Dest' && dict?.Subtype?.value==='Link'))return false;
+            }
+            return true;
+        };
         const queue=[pageKey],seen=new Set(queue);
         const dependencies=[];
         for (const key of queue) {
@@ -66,6 +98,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
                 start:source.offset,end:source.objectSpan.endOffset});
             for (const edge of index.outgoing.get(key)??[]) {
                 if (key===pageKey && edge.path[0]==='Parent') continue;
+                if (!graph.objects.has(edge.toKey) && laterPages.has(edge.toKey) && pagePointer(key,edge.path))continue;
                 if (!seen.has(edge.toKey)) {seen.add(edge.toKey);queue.push(edge.toKey);}
             }
         }

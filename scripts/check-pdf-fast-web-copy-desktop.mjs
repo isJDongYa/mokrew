@@ -14,10 +14,9 @@ export async function checkPdfFastWebDesktop(context) {
   const dialog='dialog[data-pdf-fast-web][open]';
   const source=join(project,file);
   const original=readFileSync(source);
-  const exports=join(project,'optimized-pdf');
-  mkdirSync(exports,{recursive:true});
+  const exports=project;
   const environment=await host.runtime.dispatch('environment.list',{});
-  assert.ok(environment.groups.find(group=>group.kind==='qpdf').programs.some(program=>program.source==='runtime' && program.version==='12.4.2'));
+  const versions=environment.groups.find(group=>group.kind==='qpdf')?.programs.map(p=>p.version)??[];
   await resize(1540,950);
   await openOffice(file,canvas);
   await hit('edit native source','button.document-mode[aria-label="编辑"]');
@@ -29,12 +28,17 @@ export async function checkPdfFastWebDesktop(context) {
   const doc=await activeDocument();
   const {content:options}=await host.runtime.dispatch('document.preview',{id:doc,view:'fast-web-options'});
   assert.equal(options.available,true);
-  assert.equal(options.version,'12.4.2');
+  assert.equal(options.source,'native');
+  if(options.checkVersion)assert.ok(versions.includes(options.checkVersion));
+  if(process.env.MOKREW_PDF_NO_CHECKER==='1')assert.equal(options.checkVersion,undefined);
+  console.log('native compilation options',options);
   await hit('open PDF conversion tab',ribbon+'[role=tab][aria-label="转换"]');
   await hit('show fast web settings',ribbon+'button[aria-label="快速 Web 查看"]');
   const download=dialog+' button[aria-label="下载优化的 PDF"]';
   await until(()=>evaluate('Boolean('+ui(download+':not(:disabled)')+')'),
-    'the verified QPDF is available to the PDF conversion dialog');
+    'the native compiler is available in the conversion dialog');
+  const revision=(await host.runtime.dispatch('document.status',{id:doc})).revision;
+  assert.equal(await evaluate(ui(dialog+' .pdf-conversion-source')+'.textContent'),file+' · 修订 '+revision);
   await shot('checklist-pdf-fast-web-copy');
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:exports});
   const saved=join(exports,generated);
@@ -43,7 +47,11 @@ export async function checkPdfFastWebDesktop(context) {
   await call('Page.setDownloadBehavior',{behavior:'default'});
   assert.deepEqual(readFileSync(source),original);
   assert.match(execFileSync('pdfinfo',[saved],{encoding:'utf8'}),/Pages:\s+2[\s\S]*Optimized:\s+yes/u);
-  const reopened=await host.runtime.dispatch('document.open',{workspace:context.workspace.id,path:saved});
+  await toggleMax(false);
+  await evaluate(ui('.file-list')+'.dispatchEvent(new KeyboardEvent("keydown",{key:"F10",shiftKey:true,bubbles:true}))');
+  await hit('refresh the export directory','[role=menuitem][aria-label="刷新"]');
+  await openOffice(generated,canvas);
+  const reopened={id:await activeDocument()};
   const {content}=await host.runtime.dispatch('document.preview',{id:reopened.id,view:'search',query:'WEB COPY RETAINS PENDING NATIVE EDIT'});
   assert.equal(content.matches.length,1);
   if(savedChecklistSamples) {
@@ -63,8 +71,8 @@ export async function checkWebOutput(ctx) {
   const get=async(view,extra={})=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view,...extra})).content;
   const source=readFileSync(join(project,file)),path=join(project,dest);
   const input=await get('fast-web-options');
-  assert.equal(input.version,'12.4.2');
-  console.log('AST input, registered external QPDF linearization, native parse and hint check',input);
+  assert.equal(input.source,'native');
+  console.log('Native AST compilation, linearization and reopen. Optional independent validation',input);
   await hit('open conversion ribbon','.document-ribbon [role=tab][aria-label="转换"]');
   await hit('open fast Web dialog','.document-ribbon '+action('快速 Web 查看'));
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});

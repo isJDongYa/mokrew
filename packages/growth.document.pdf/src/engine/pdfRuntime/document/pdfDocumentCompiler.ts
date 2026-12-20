@@ -13,6 +13,7 @@ type PdfCompileOptions = {
   mode?: 'incremental' | 'full';
   protection?: ReturnType<typeof createPdfProtectedIncrementalUpdate>;
   preservePageTree?: boolean;
+  linearized?: boolean;
   filter?: Parameters<typeof rewritePdfDocument>[1];
 };
 
@@ -131,7 +132,7 @@ export function materializePdfDocumentAst(ast) {
 // Build it from the very same materialization that will be visited by the writer.
 export function compilePdfFullCopy(ast, prepare: (model:typeof ast.model) => {
   filter?: PdfCompileOptions['filter']; report?: Record<string,unknown>;
-}, preservePageTree = false) {
+}, preservePageTree = false, linearized = false) {
   requireWriter(ast, 'full', false);
   const model = materializePdfDocumentAst(ast);
   const {filter,report} = prepare(model);
@@ -139,17 +140,18 @@ export function compilePdfFullCopy(ast, prepare: (model:typeof ast.model) => {
     const missing=planPdfCompilation(ast,'full').blockers.find(b=>b.code==='unresolved-reference');
     if (missing) throw new Error(missing.message);
   }
-  return { ...report, ...rewritePdfDocument(model, filter, { preservePageTree }) };
+  return { ...report, ...rewritePdfDocument(model, filter, { preservePageTree, linearized }) };
 }
 
-export function compilePdfDocumentAst(ast, { mode, protection, filter, preservePageTree = true }: PdfCompileOptions = {}) {
+export function compilePdfDocumentAst(ast, { mode, protection, filter, preservePageTree = true, linearized = false }: PdfCompileOptions = {}) {
   // An unspecified v1 mode with a removal filter must still fail closed.
   const requested = mode ?? (ast.baseModel.originalBytes.length === 0 ? 'full' : 'incremental');
+  if(linearized && requested!=='full')throw new TypeError('Linearized PDF requires full compilation');
   const policy = requireWriter(ast, requested, !!filter);
   mode = policy.mode;
   if (mode === 'full') {
     if (protection) throw new Error('A protected PDF rewrite requires an explicit encryption policy');
-    return compilePdfFullCopy(ast, () => ({filter}), preservePageTree).bytes;
+    return compilePdfFullCopy(ast, () => ({filter}), linearized ? false : preservePageTree, linearized).bytes;
   }
   const trailerEntries = ast.trailerEntries;
   if (policy.strategy === 'original') return Buffer.from(ast.baseModel.originalBytes);

@@ -2,7 +2,7 @@ import { button,element } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
-type Options={available:boolean; version?:string; source?:'bundled'|'managed'};
+type Options={name:string;revision:number;available:boolean;checkVersion?:string};
 
 export function showPdfFastWebCopy(app:Workbench,options:Options,signal:AbortSignal,download:(cancel:AbortSignal)=>Promise<void>) {
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
@@ -13,23 +13,35 @@ export function showPdfFastWebCopy(app:Workbench,options:Options,signal:AbortSig
   const header=element('header');
   header.append(element('strong','',title),button(local('关闭','Close'),()=>dialog.close(),'x'));
   const body=element('div','pdf-clean-copy-options');
+  body.append(element('p','pdf-conversion-source',options.name+' · '+local('修订 ','Revision ')+options.revision));
   body.append(element('p','muted',options.available ? local(
-    '当前 PDF 和编辑内容将保存为针对逐页加载优化的副本。',
-    'Save the current PDF and edits as a copy optimized for loading one page at a time.',
+    '按当前修订另存副本，优先加载首页。保留页面内容、字体、标签和交互，重新编号对象，不保留旧修订。',
+    'Save a copy for page-by-page loading. Page content, fonts, tags and interactions are preserved. Objects are renumbered and earlier revisions are omitted.',
   ) : local(
-    '请在管理中心的环境页选择 QPDF 12.4.2 或更高版本。',
-    'Choose QPDF 12.4.2 or later in Management Center under Environment.',
+    '当前文档不能生成快速 Web 副本。',
+    'Fast Web View is unavailable for this document.',
   )));
+  const message=element('p','muted');
+  message.setAttribute('role','status');
+  message.hidden=true;
+  body.append(message);
   const footer=element('footer','pdf-clean-copy-footer');
-  footer.append(element('span','muted',options.available ? 'QPDF '+(options.version ?? '') : ''));
+  footer.append(element('span','muted',options.checkVersion
+    ? local('重新打开副本并用 QPDF '+options.checkVersion+' 独立复核','Reopen and check independently with QPDF '+options.checkVersion)
+    : local('导出前重新打开并校验副本','Reopen and check before exporting')));
   const cancellation=new AbortController();
   const cancel=AbortSignal.any([signal,cancellation.signal]);
   const exportLabel=local('下载优化的 PDF','Download optimized PDF');
   const save=button(exportLabel,()=>app.act(async()=>{
     save.disabled=true;
+    message.hidden=true;
     try {
       await download(cancel);
       if (!cancel.aborted) dialog.close();
+    } catch(error) {
+      if(cancel.aborted)return;
+      message.textContent=error instanceof Error?error.message:String(error);
+      message.hidden=false;
     } finally { save.disabled=!options.available }
   }),'download','primary-button');
   save.disabled=!options.available;

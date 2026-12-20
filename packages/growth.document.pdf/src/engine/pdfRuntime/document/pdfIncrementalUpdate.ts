@@ -65,7 +65,7 @@ function maxObjectNumber(document, mutation) {
     }
     return max;
 }
-function writeObject(ref, value) {
+export function writeObject(ref, value) {
     const serialized = serializePdfValue(value);
     return Buffer.concat([
         Buffer.from(`${ref.objectNumber} ${ref.generationNumber} obj\n`, 'latin1'),
@@ -73,10 +73,10 @@ function writeObject(ref, value) {
         Buffer.from('\nendobj\n', 'latin1'),
     ]);
 }
-function writeTrailerDict(entries) {
+export function writeTrailerDict(entries) {
     return serializePdfValue({ kind: 'dict', entries }).toString();
 }
-function fileIdentifiers(chunks, previous) {
+export function fileIdentifiers(chunks, previous) {
     const hash = createHash('sha256');
     for (const chunk of chunks) hash.update(chunk);
     const revision = { kind:'hex-bytes', data:hash.digest().subarray(0,16) };

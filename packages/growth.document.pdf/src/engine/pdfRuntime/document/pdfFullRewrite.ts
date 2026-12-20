@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { createLinearizedPdf } from './pdfLinearizedWriter.js';
 import { createPdfFile } from './pdfIncrementalUpdate.js';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 
@@ -47,7 +48,7 @@ function getPageTreeOverrides(model) {
 }
 
 export function rewritePdfDocument(model, filter: (value:unknown, entry?:string)=>unknown = () => undefined,
-    options: { preservePageTree?:boolean } = {}) {
+    options: { preservePageTree?:boolean; linearized?:boolean } = {}) {
     if (model.security.encrypted || model.trailer.entries.Encrypt !== undefined) throw new Error('An encrypted PDF requires an explicit output encryption policy');
     const sourceRoot = model.trailer.entries.Root;
     if (!isPdfRef(sourceRoot)) throw new Error('A PDF rewrite requires an indirect Catalog');
@@ -117,6 +118,7 @@ export function rewritePdfDocument(model, filter: (value:unknown, entry?:string)
     }
     if (info !== undefined && info !== omitPdfValue && info !== null && !isPdfRef(info)) throw new Error('Invalid PDF Info dictionary');
     const ids = model.resolve(model.trailer.entries.ID);
-    const bytes = createPdfFile(records, root, isPdfRef(info) ? info : undefined, model.header.version, Array.isArray(ids) ? ids[0] : undefined);
+    const write=options.linearized ? createLinearizedPdf : createPdfFile;
+    const bytes = write(records, root, isPdfRef(info) ? info : undefined, model.header.version, Array.isArray(ids) ? ids[0] : undefined);
     return { bytes, pages:pages.length, objects:records.length };
 }
