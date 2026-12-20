@@ -541,6 +541,7 @@ function parseDiagramNode(element) {
     return {
         id: valueOf(element, 'modelId') ?? '',
         type: diagramNodeType(rawType),
+        ...stringProperty('connectionId',valueOf(element,'cxnId')),
         ...stringProperty('geometry',valueOf(firstDescendant(firstChild(element,'spPr'),'prstGeom'),'prst')),
         text: descendants(firstChild(element, 't'), 't').map(textValue).join(''),
         ...stringProperty('presentationAssociationId', valueOf(properties, 'presAssocID')),
@@ -558,6 +559,8 @@ function parseDiagramConnection(element) {
         type: diagramConnectionType(valueOf(element, 'type')),
         sourceId: valueOf(element, 'srcId') ?? '',
         destinationId: valueOf(element, 'destId') ?? '',
+        ...stringProperty('parentTransitionId',valueOf(element,'parTransId')),
+        ...stringProperty('siblingTransitionId',valueOf(element,'sibTransId')),
         ...(sourceOrder === undefined ? {} : { sourceOrder }),
         ...(destinationOrder === undefined ? {} : { destinationOrder }),
     };

@@ -208,7 +208,7 @@ export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: b
   const tools = view.tools;
   const diagram = object(drawing.diagram);
   const drawingId = stringValue(drawing.drawingId);
-  const cache = object(diagram.parts).drawing;
+  const cache = records(diagram.cachedDrawing).length>0;
   const editable = !readOnly && drawingId;
   const active = records(diagram.nodes).find(node => node.id && node.id === drawing.selectedNodeId);
   const hierarchy = records(diagram.hierarchy);
@@ -239,11 +239,14 @@ export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: b
     return [stringValue(node.id),[title,title]] as const;
   });
   const move=(direction:'later'|'earlier'|'move')=>({kind:'word.changeDiagramLevel',direction,nodeId:current?.id,drawingId});
+  const local=(['process','flow','mind'] as const).find(layout=>drawing.name==='Mokrew '+layout&&
+    /(?:^|\/)diagrams\/mokrew-/u.test(stringValue(object(diagram.parts).data)));
+  const limited=!local&&!hierarchy.length&&!diagram.canAppendNode;
+  const notice=limited?element('span','word-diagram-notice',tools.label(['保留源图示，无法调整结构','Source preserved. Layout editing unavailable.'])):undefined;
+  if(notice)notice.setAttribute('role','status');
   return { ...tools.tab('word-diagram', ['SmartArt 设计', 'SmartArt Design'],
     tools.group(['图形', 'Diagram'],
-      ...(['process','flow','mind'] as const).filter(layout=>drawing.name==='Mokrew '+layout&&
-        stringValue(object(diagram.parts).data).includes('/diagrams/mokrew-')).map(layout=>
-          wordDiagramEditor(view,layout,'',readOnly,drawing)),
+      local?wordDiagramEditor(view,local,'',readOnly,drawing):notice,
       tools.form(['编辑节点文字', 'Edit node text'], 'pencil', [{ id: 'text', label: ['节点文字', 'Node text'], value: stringValue(active?.text) }],
         editable && active ? values => ({ kind: 'word.updateDiagram', drawingId, nodes: [{ id: active.id, text: values.text }] }) : undefined),
       tools.form(['添加节点', 'Add node'], 'plus', [{ id: 'text', label: ['节点文字', 'Node text'] }],
@@ -296,7 +299,7 @@ export function wordDiagramEditor(view:OfficeView,layout:DiagramLayout,afterPara
     const dialog=element('dialog','word-settings word-diagram-editor');
     const form=element('form');
     dialog.setAttribute('aria-label',tools.label(name));
-    const mind=layout==='mind',flow=layout==='flow';
+    let kind=layout,mind=layout==='mind',flow=layout==='flow';
     const defaults=mind?[L('中心主题','Main topic'),L('分支一','Topic 1'),L('分支二','Topic 2')]:
       [L('开始','Start'),flow?L('确认','Decision'):L('处理','Process'),L('结束','End')];
     const items:DiagramEntry[]=drawing?editableEntries(drawing):defaults.map((text,i)=>({text,depth:mind&&i?1:0,
@@ -308,7 +311,13 @@ export function wordDiagramEditor(view:OfficeView,layout:DiagramLayout,afterPara
     const btn=(label:string,fn:()=>void,locked=false)=>{
       const b=button(label,fn);b.disabled=locked;b.type='button';return b;
     };
+    const move=(from:number,to:number)=>{
+      if(from===to||from<0||to<0||to>=items.length)return;
+      const [item]=items.splice(from,1);
+      items.splice(to,0,item!);paint(to);
+    };
     function refresh(){
+      add.disabled=items.length>=18;
       const valid=items.length>=2&&items.every((item,i)=>item.text.trim()&&(!mind||
         (i===0?item.depth===0:item.depth>=1&&item.depth<=Math.min(4,items[i-1]!.depth+1))));
       status.textContent=valid?'':L('至少填写两个节点，请检查层级和空白文字。','Enter at least two nodes and check levels and text.');
@@ -317,6 +326,34 @@ export function wordDiagramEditor(view:OfficeView,layout:DiagramLayout,afterPara
       preview.replaceChildren(...items.map((item,i)=>{
         const card=element('span','',item.text);card.dataset.shape=item.shape;
         if(mind)card.style.marginInlineStart=item.depth*28+'px';
+        if(!mind) {
+          card.dataset.diagramIndex=String(i);
+          card.title=L('拖至另一节点调整顺序','Drag to another node to reorder');
+          card.onpointerdown=event=>{
+            if(event.button!==0)return;
+            event.preventDefault();
+            card.setPointerCapture(event.pointerId);
+            const destination=(x:number)=>[...preview.children].findIndex(n=>{
+              const rect=n.getBoundingClientRect();return x>=rect.left&&x<rect.right;
+            });
+            const clear=()=>{
+              card.removeAttribute('data-moving');
+              for(const n of preview.children)n.removeAttribute('data-target');
+              card.onpointermove=card.onpointerup=card.onlostpointercapture=null;
+            };
+            card.dataset.moving='';
+            card.onpointermove=e=>{
+              const to=destination(e.clientX);
+              [...preview.children].forEach((n,index)=>n.toggleAttribute('data-target',index===to&&i!==to));
+            };
+            card.onlostpointercapture=clear;
+            card.onpointerup=e=>{
+              clear();
+              const rect=preview.getBoundingClientRect();
+              if(e.clientY>=rect.top&&e.clientY<rect.bottom)move(i,destination(e.clientX));
+            };
+          };
+        }
         if(i)card.dataset.connector=mind?'↳':'→';return card;
       }));
     }
@@ -333,7 +370,7 @@ export function wordDiagramEditor(view:OfficeView,layout:DiagramLayout,afterPara
             shape.add(new Option(label,value));
           shape.value=item.shape;shape.onchange=()=>{item.shape=shape.value;refresh()};row.append(shape);
         }
-        const reorder=(delta:number)=>{items.splice(i,1);items.splice(i+delta,0,item);paint(i+delta)};
+        const reorder=(delta:number)=>move(i,i+delta);
         if(mind)row.append(btn(L('提升','Promote'),()=>{item.depth--;paint(i)},item.depth<2),
           btn(L('降低','Demote'),()=>{item.depth++;paint(i)},!i||item.depth>=Math.min(4,items[i-1]!.depth+1)));
         row.append(btn('↑',()=>reorder(-1),i<=(mind?1:0)),btn('↓',()=>reorder(1),i===items.length-1||mind&&!i),
@@ -348,14 +385,31 @@ export function wordDiagramEditor(view:OfficeView,layout:DiagramLayout,afterPara
       items.push({text:'',depth:mind?1:0,shape:flow?'rect':'roundRect'});paint(items.length-1);
     });
     actions.append(add,btn(L('取消','Cancel'),()=>dialog.close()),accept);
-    form.append(element('h2','',tools.label(name)),preview,list,status,actions);dialog.append(form);
+    form.append(element('h2','',tools.label(name)));
+    if(!drawing&&layout==='process'){
+      const choice=element('select');
+      choice.setAttribute('aria-label',L('图示布局','Diagram layout'));
+      choice.add(new Option(L('基本流程','Basic process'),'process'));
+      for(const option of ['flow','mind'] as const)choice.add(new Option(tools.label(diagramLabels[option]),option));
+      choice.onchange=()=>{
+        kind=choice.value as DiagramLayout;
+        mind=kind==='mind';flow=kind==='flow';
+        items.forEach((item,i)=>{
+          item.depth=mind&&i?1:0;
+          item.shape=flow?(i===0||i===items.length-1?'ellipse':'diamond'):'roundRect';
+        });
+        paint();
+      };
+      form.append(choice);
+    }
+    form.append(preview,list,status,actions);dialog.append(form);
     form.onsubmit=event=>{
       event.preventDefault();if(accept.disabled)return;
       accept.disabled=true;
       tools.app.act(async()=>{
         try{
           await tools.dispatch({...drawing?{kind:'word.editLocalDiagram',drawingId:drawing.drawingId}:
-            {kind:'word.insertDiagram',afterParagraphId},layout,items:structuredClone(items)});
+            {kind:'word.insertDiagram',afterParagraphId},layout:kind,items:structuredClone(items)});
           dialog.close();
         }finally{accept.disabled=false}
       });

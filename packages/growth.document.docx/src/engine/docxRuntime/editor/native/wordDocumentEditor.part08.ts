@@ -132,7 +132,8 @@ export function writeLocalWordDiagram(entries,partPath,context,command){
     if(command.kind==='word.editLocalDiagram'){
         const existing=openWordDiagram(entries,partPath,context,command.drawingId);
         const cache=openWordDiagramCache(entries,changes,partPath,existing.dataPartPath,existing.root);
-        if(!cache||!existing.dataPartPath.includes('/diagrams/mokrew-')||!cache.drawingPart.includes('/diagrams/mokrew-'))
+        const local=part=>/(?:^|\/)diagrams\/mokrew-/u.test(part);
+        if(!cache||!local(existing.dataPartPath)||!local(cache.drawingPart))
             throw new Error('不能替换外部图示的布局');
         const id=getOoxmlAttribute(descendantElementsByLocalName(existing.root,'dataModelExt')[0],undefined,'relId');
         const parts=localDiagramParts(command.layout,command.items,id,a,existing.size.width,existing.size.height);
