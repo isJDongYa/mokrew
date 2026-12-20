@@ -2749,6 +2749,8 @@ try {
       pdfBenchLinkedCompact: ['./check-pdf-glyph-boundaries-desktop.mjs','linkedFixtures','linkedCompact'],
       pdfBenchImposeWide: ['./check-pdf-imposition-desktop.mjs','organization','bookWide'],
       pdfBenchImposeCompact: ['./check-pdf-imposition-desktop.mjs','organization','bookCompact'],
+      pdfBenchImposeBatchWide: ['./check-pdf-imposition-desktop.mjs','reordered','batchWide'],
+      pdfBenchImposeBatchCompact: ['./check-pdf-imposition-desktop.mjs','reordered','batchCompact'],
       pdfBenchImposeMixWide: ['./check-pdf-imposition-desktop.mjs','mixed','mixWide'],
       pdfBenchImposeMixCompact: ['./check-pdf-imposition-desktop.mjs','mixed','mixCompact'],
       pdfBenchInspectRibbonWide: ['./check-pdf-ribbon-inspection-desktop.mjs','fixtures','ribbonWide'],

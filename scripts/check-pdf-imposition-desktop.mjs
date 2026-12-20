@@ -203,3 +203,39 @@ async function custom(ctx,compact) {
 }
 export const mixWide=ctx=>custom(ctx,false);
 export const mixCompact=ctx=>custom(ctx,true);
+
+export const reordered=[mixed[0],'pdf-ui-visual-native-backgrounds-20261210.pdf'];
+async function batch(ctx,compact){
+  const {hit,project,ui,evaluate,savedChecklistSamples}=ctx;
+  const [first,second]=reordered;
+  const {ready,exportPlan,set,close}=await open(ctx,compact,first);
+  const path=join(project,second),prior=hash(readFileSync(path));
+  await ready([[1,2],[3]]);
+  await set('打印页码范围','2-3');
+  await press(ctx,field('应用打印范围和设置'));
+  await ready([[2,3]]);
+  await press(ctx,field('添加打印文件…'));
+  const picker='dialog.path-picker[open] ';
+  await hit('add one-page source',picker+'.path-picker-row[data-path='+JSON.stringify(path)+']');
+  await hit('confirm second print input',picker+action('确认')+':enabled');
+  await ready([[2,3],[1]]);
+  await press(ctx,field('前移 · '+second));
+  await ready([[1],[2,3]]);
+  await set('输出纸张','letter');
+  await set('打印方向','landscape');
+  await set('页面拼版','two');
+  await set('边距（pt）','18');
+  const plan=await ready([[1],[2,3]]);
+  assert.deepEqual(plan.map(sheet=>sheet.file),[second,first]);
+  assert.deepEqual(plan.map(sheet=>[sheet.w,sheet.h]),[[1056,816],[1056,816]]);
+  const states=await evaluate('Array.from(document.querySelectorAll(".pdf-print-queue-row"),r=>[r.dataset.pdfPrintInput,r.dataset.pdfPrintState])');
+  assert.deepEqual(states,[[second,'ready'],[first,'ready']]);
+  assert.equal(await evaluate(ui(field('打印方向'))+'.value'),'landscape');
+  await exportPlan('ordered-two',plan);
+  await close();
+  const script=fileURLToPath(new URL('./check-pdf-imposition.py',import.meta.url));
+  execFileSync(process.env.MOKREW_PDF_VERIFY_PYTHON||'python3',[script,savedChecklistSamples,join(project,first),path]);
+  assert.equal(hash(readFileSync(path)),prior);
+}
+export const batchWide=ctx=>batch(ctx,false);
+export const batchCompact=ctx=>batch(ctx,true);
