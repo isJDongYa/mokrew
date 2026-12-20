@@ -25,7 +25,7 @@ export async function checkIndexStories(c){
   const step=async(tag,run)=>{
     const previous=current;
     await run();await wait(depth+1);await d.idle();
-    current=await read();note(tag,current);await c.shot(tag);
+    current=await read();note(tag,current);await t.pages(tag);await c.shot(tag);
     await history('撤销',depth);assert.deepEqual(await read(),previous);
     await history('重做',++depth);assert.deepEqual(await read(),current);
     return current;
@@ -77,7 +77,7 @@ export async function checkIndexStories(c){
     assert.equal(current.indexes.length,1);assert.equal(current.indexes[0].result,'');
     await reopen();c.passed('UI-T229-empty');return;
   }
-  if(key==='nativeInsertIndexMarks'){
+  if(key==='nativeInsertIndexMarks'||key==='ribbonIndexMarks'){
     await step('mark-single',()=>mark(original.body[14],'Floodgate'));
     assert.ok(current.entries.some(f=>f.instruction.includes('Floodgate:Rules')));
     const before=current.entries.length;
@@ -88,14 +88,20 @@ export async function checkIndexStories(c){
     const visible=await c.evaluate(`Array.from(document.querySelectorAll('${code}'),n=>n.innerText)`);
     assert.equal(visible.length,current.entries.length);assert.ok(visible.every(s=>s.includes('XE ')));
     note('visible',{visible});await c.shot('show');
-    await runNativeMenu(c,key,async(_press,_rows,send)=>{
-      await send('文件/打印预览');
+    const preview=async()=>{
       const sheets='dialog.word-print-preview[open] .word-print-sheets';await d.observe(sheets+' .word-print-paper');
       const value=await d.node(sheets,'n.textContent');
       assert.ok(value.includes('Floodgate protocols')&&!value.includes('Floodgate:Rules')&&!value.includes('XE "'));
       assert.equal(await d.node(sheets+' [data-word-field-code]','!!n'),false);
       await c.shot('printed');await d.press('Escape','Escape',27);await d.idle();
+    };
+    if(key==='nativeInsertIndexMarks')await runNativeMenu(c,key,async(_press,_rows,send)=>{
+      await send('文件/打印预览');await preview();
     });
+    else{
+      await d.click('.office-file-menu');
+      await d.click('[role=menuitem][aria-label="打印预览"]');await preview();
+    }
     await d.command('显示索引标记');await c.until(()=>d.node(code,'!n'),'hide XE');
     assert.equal((await d.status()).cursor,depth);await reopen();c.passed('UI-T227');return;
   }

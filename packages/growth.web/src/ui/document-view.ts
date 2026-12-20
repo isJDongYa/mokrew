@@ -12362,7 +12362,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const flags = obj(settings.flags);
     const reverseFold = flags.bookFoldRevPrinting === true;
     if (!merged) wordPrefix?.resume('print');
-    const useVisiblePages = !merged && !foldedPaperHeadings.size && wordPapers.length;
+    // The editing view can contain field instructions instead of their
+    // cached results. These affect line widths as well as the printed text.
+    const codeView = wordEditable() && (wordFieldCodes || wordIndexMarks);
+    const useVisiblePages = !merged && !codeView && !foldedPaperHeadings.size && wordPapers.length;
     const stream = useVisiblePages ? wordWindow : undefined;
     const currentMode = wordReview.projection;
     const pages = useVisiblePages ? wordPapers : renderWordPapers(word, documentRoot, currentMode === 'markup', true);

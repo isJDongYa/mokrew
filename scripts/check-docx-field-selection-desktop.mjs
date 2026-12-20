@@ -153,3 +153,50 @@ export async function nestedRefresh(c){
   assert.equal((await d.status()).cursor,cursor+2);
   await reopen();c.passed('UI-T232-nested');
 }
+
+export async function showAndPrint(c){
+  const key=process.env.MOKREW_DOCX_SCENARIO,name=samples[2];
+  const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+  const {d,note,find,step,reopen,select,read}=await fieldSession(c,key,name);
+  const paper='.document-body .office-page ';
+  const author=find('AUTHOR');
+  await step('author',()=>select('更新选定域',author.id));
+  const data=await read(),state=await d.status(),disk=readFileSync(join(c.project,name));
+  const field=paper+'[data-word-field-id="'+author.id+'"]';
+  const outside=paper+'p[data-word-paper-text]:not(:has([data-word-field-id]))';
+  const marker=paper+'[data-word-field-id="'+find('SET GateState "Inspection clear"').id+'"]';
+  const shading=()=>d.node(field,'getComputedStyle(n).backgroundImage');
+  const toggle=async visible=>{
+    await d.command('显示域代码');
+    await c.until(()=>d.node(field,'n.hasAttribute("data-word-field-code")==='+visible),'code mode '+visible);
+    const value=await d.node(field,'n.textContent');
+    assert.equal(value,visible?'{ AUTHOR }':'Rina Patel');
+    if(visible)assert.match(await d.node(marker,'n.textContent'),/SET GateState/u);
+    else assert.equal(await d.node(marker,'n.textContent'),'');
+  };
+  await d.click(field);await d.observe(field+'[data-word-field-focused]');
+  assert.match(await shading(),/^linear-gradient/u);
+  await toggle(true);await c.shot('inside');await toggle(false);
+  await d.clickGlyph(outside,1);await d.idle();
+  assert.equal(await shading(),'none');
+  await d.command('显示域底纹');assert.match(await shading(),/^linear-gradient/u);
+  await d.command('显示格式标记');await d.observe('.word-format-mark');
+  await toggle(true);await c.shot('outside');
+  await runNativeMenu(c,key,async(_press,_rows,send)=>{
+    await send('文件/打印预览');
+    const sheets='dialog.word-print-preview[open] .word-print-sheets';
+    await d.observe(sheets+' .word-print-paper');
+    const text=await d.node(sheets,'n.textContent');
+    assert.ok(text.includes('Rina Patel')&&!text.includes('{ AUTHOR }')&&!text.includes('SET GateState'));
+    assert.equal(await d.node(sheets,'n.querySelectorAll("[data-word-field-code],.word-format-mark").length'),0);
+    const background=await d.node(sheets+' [data-word-field-id="'+author.id+'"]','n && getComputedStyle(n).backgroundImage');
+    assert.equal(background,'none');note('print',{text,background});
+    await c.shot('print');await d.press('Escape','Escape',27);await d.idle();
+  });
+  await toggle(false);
+  await d.command('显示格式标记');await d.command('显示域底纹');
+  assert.deepEqual(await read(),data);
+  const after=await d.status();assert.equal(after.revision,state.revision);assert.equal(after.cursor,state.cursor);
+  assert.deepEqual(readFileSync(join(c.project,name)),disk);
+  note('view-only',{from:state.revision,to:after.revision});await reopen();c.passed('UI-T231');
+}
