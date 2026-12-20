@@ -39,6 +39,32 @@ export async function checkPptxPlaceholderText(context) {
   const box = shape + ' > .slide-text-box';
   const editor = box + slideTextEditor;
   await edit();
+  // The same page has an ordinary rectangle with an empty native text body.
+  // Its bounds are still editable even when the file has no visible text.
+  const rect = async () => (await deck()).slides[0].elements.find(node => node.id === '3');
+  const shapeBefore = await rect();
+  assert.ok(!shapeBefore.placeholder && !shapeBefore.textBox && !shapeBefore.text);
+  const rectNode = surface + ' [data-slide-shape="3"]';
+  const rectBox = rectNode + ' > .slide-text-box';
+  const checkDecoration = async () => {
+    await until(() => evaluate('Boolean(' + ui(rectBox) + ')'), 'ordinary rectangle mounted');
+    assert.equal(await evaluate('getComputedStyle(' + ui(rectBox) + ', "::before").content'), 'none');
+  };
+  await checkDecoration();
+  await evaluate(ui(rectNode) + '.focus({preventScroll:true})');
+  await key('F2', 113);
+  await until(() => evaluate('document.activeElement===' + ui(rectBox + slideTextEditor)), 'caret in empty shape');
+  const caption = 'Check-in';
+  await call('Input.insertText', { text: caption });
+  await commitSlideText(context);
+  await until(async () => (await rect()).text === caption, 'type in a native rectangle');
+  await action('撤销');
+  await until(async () => !(await rect()).text, 'undo rectangle text');
+  await checkDecoration();
+  await action('重做');
+  await until(async () => (await rect()).text === caption, 'redo rectangle text');
+  assert.equal((await title()).text, original.text);
+  await shot('native-shape-without-title-prompt');
   const glyph = await until(() => evaluate(`(() => {
     const text = ${ui(box + ' [data-slide-text-offset="0"]')}?.firstChild;
     if (!(text instanceof Text)) return;
@@ -108,6 +134,8 @@ export async function checkPptxPlaceholderText(context) {
   await until(async () => (await title()).text === newTitle, 'redo the styled title');
   await saveDocument();
   await reopenSavedOffice(fixture, surface);
+  assert.equal((await rect()).text, caption);
+  assert.deepEqual((await rect()).bounds, shapeBefore.bounds);
   assert.deepEqual((await title()).placeholder, original.placeholder);
   assert.equal((await title()).placeholderSources.layout.partPath, original.placeholderSources.layout.partPath);
   assert.equal((await title()).textBody.paragraphs[0].runs[0].fontFamily, 'Georgia');

@@ -209,7 +209,7 @@
   outline: 1px solid var(--slide-guide); outline-offset: 1px;
 }
 .office-slide-unfilled-shape > .slide-text-box :is([data-slide-text-offset], [data-slide-text-protected], [data-word-math-slot], a) { pointer-events: auto }
-.slide-text-box[data-slide-empty-text]:not([data-slide-inline-editor], :has(.document-inline-input))::before {
+.slide-text-box[data-slide-empty-text]:not([data-slide-empty-text=""], [data-slide-inline-editor], :has(.document-inline-input))::before {
   content: attr(data-slide-empty-text); align-self: start; color: var(--slide-contrast-ink);
   background: var(--slide-contrast-halo); padding-inline: .25em; border-radius: 2px; pointer-events: none;
 }

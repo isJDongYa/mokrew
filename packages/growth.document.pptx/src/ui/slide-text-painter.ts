@@ -245,8 +245,10 @@ export function paintSlideText(page: SlideTextPage, drawing: TextShape) {
   };
   renderShapeText(inlineParagraphs);
   if (canEditText && !shapeText && !protectedText) {
-    textBox.dataset.slideEmptyText = textPlaceholder
-      ? local(['单击填写占位文字', 'Click to fill the placeholder']) : local(['单击输入文字', 'Click to add text']);
+    // An empty text body on a drawing still accepts a caret at offset 0.
+    // Only placeholders and explicit text boxes invite text entry on canvas.
+    textBox.dataset.slideEmptyText = textPlaceholder ? local(['单击填写占位文字', 'Click to fill the placeholder'])
+      : shape.textBox === true ? local(['单击输入文字', 'Click to add text']) : '';
     if (textPlaceholder) node.setAttribute('aria-label', text(shape.name) || local(['文字占位符', 'Text placeholder']));
   }
   if (textBox.childNodes.length || canEditText) node.append(textBox);
