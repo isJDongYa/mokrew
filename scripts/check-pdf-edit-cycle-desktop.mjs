@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {exercisePdfEdit,resolvePdfFixture} from './pdf-edit-cycle.mjs';
+import {cases as structure} from './pdf-structure-cases.mjs';
 import {cases as navigation} from './pdf-navigation-cases.mjs';
 import {cases as actions} from './pdf-field-action-cases.mjs';
 import {cases as graphics} from './pdf-graphic-cases.mjs';
@@ -11,7 +12,7 @@ import {cases as annotations} from './pdf-review-cases.mjs';
 const source=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','pdf');
 const corpus=readdirSync(source);
 const fixture=id=>resolvePdfFixture(corpus,id);
-const selected=[...navigation,...annotations,...graphics,...actions].filter(item=>!process.env.MOKREW_PDF_COMMAND_CASE ||
+const selected=[...navigation,...annotations,...graphics,...actions,...structure].filter(item=>!process.env.MOKREW_PDF_COMMAND_CASE ||
   process.env.MOKREW_PDF_COMMAND_CASE.split(',').includes(item.id));
 assert.ok(selected.length,'select one or more PDF edit cases');
 const copyName=spec=>spec.id+'.pdf';

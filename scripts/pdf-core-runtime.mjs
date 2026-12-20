@@ -1,6 +1,6 @@
 import {copyFileSync,readFileSync,writeFileSync,mkdirSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 
@@ -26,6 +26,7 @@ async function setup(fn) {
     const send=(name,args)=>runtime.dispatch(name,{workspace,...args});
     const open=async name=>{
       const path=join(project,name);
+      mkdirSync(dirname(path),{recursive:true});
       copyFileSync(join(fixtures,name),path);
       const {id}=await send('document.open',{path,editor:true});
       await send('document.mode',{id,edit:true});

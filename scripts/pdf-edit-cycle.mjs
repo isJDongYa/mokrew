@@ -6,6 +6,9 @@ import {join} from 'node:path';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 
 export function resolvePdfFixture(corpus,id) {
+  if(id==='alternate')return 'arlington-reference-next/bfo-pdfa2-duplicate-layer-names.pdf';
+  if(id==='folders')return 'arlington-collection-folder-presentation/pdf20-collection-folder-presentation.pdf';
+  if(id==='collections')return 'arlington-authored/portfolio-collection-views.pdf';
   if(id==='84-shared')return 'pdf-84-shared-form-instance-resources.pdf';
   if(id==='K095')return 'pdf-core-mokrew-k095-rise-lines-20261214-ff36.pdf';
   if(id==='A')return 'pdf-ui-visual-native-backgrounds-20261210.pdf';
