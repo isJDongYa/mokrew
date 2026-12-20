@@ -3,7 +3,13 @@ import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-import type { PageZoom, ZoomChoice } from '@mokrew/document/ui/document-pages';
+import type { PageZoomControls, ZoomChoice } from '@mokrew/document/ui/document-pages';
+
+type PageZoom = {
+  read: () => { mode: ZoomChoice | 'natural'; percent: number };
+  preview:(mode: ZoomChoice)=>number;
+  apply: (mode: ZoomChoice, layout?:'single'|'spread') => void;
+};
 
 // The status bar, wheel and ribbon share one controller per open document.
 const zooms = new WeakMap<HTMLElement,PageZoom>();
@@ -142,7 +148,7 @@ function wordZoomBar(slider:HTMLInputElement,change:(value:number)=>void) {
   return {rail,position};
 }
 
-export function mountWordZoomStatus(app:OfficeTools['app'],tools:HTMLElement,toolbar:HTMLElement,
+function mountWordZoomStatus(app:OfficeTools['app'],tools:HTMLElement,toolbar:HTMLElement,
   entry:HTMLInputElement,slider:HTMLInputElement,smaller:HTMLButtonElement,larger:HTMLButtonElement,
   zoom:PageZoom,signal:AbortSignal) {
   bindWordZoom(toolbar, zoom, signal);
@@ -225,4 +231,77 @@ export function mountWordZoomStatus(app:OfficeTools['app'],tools:HTMLElement,too
     radios.find(r=>r.tabIndex===0)?.focus({preventScroll:true});
   }
   return (percent:number)=>{position(percent);update?.()};
+}
+
+export function connectWordZoom(app: OfficeTools['app'], viewport: HTMLElement, paperStack: HTMLElement,
+  toolbar: HTMLElement, signal: AbortSignal, setPaperMode: (mode: 'single' | 'spread') => void, controls: PageZoomControls) {
+  const { tools, field, slider, smaller, larger, change, read, preview } = controls;
+  const zoom: PageZoom = {
+    read() { const { mode, scale } = read(); return { mode, percent: Math.round(scale * 100) } },
+    preview,
+    apply(next, layout) {
+      if (layout) setPaperMode(layout);
+      change(next);
+      if (layout) viewport.scrollTop = 0;
+    },
+  };
+  const sync = mountWordZoomStatus(app, tools, toolbar, field, slider, smaller, larger, zoom, signal);
+  let paperX = 0, paperY = 0;
+  function zoomAt(percent: number, point: { clientX: number; clientY: number }, target: EventTarget | null) {
+    const page = (target instanceof Element ? target.closest<HTMLElement>('.office-page') : null)
+      ?? viewport.querySelector<HTMLElement>('.office-page:not([hidden])');
+    const before = page?.getBoundingClientRect();
+    change(percent, { x: point.clientX, y: point.clientY });
+    if (!before || !page || !before.width || !before.height) return;
+    const after = page.getBoundingClientRect();
+    const x = (point.clientX - before.left) / before.width;
+    const y = (point.clientY - before.top) / before.height;
+    viewport.scrollBy({ left: after.left + after.width * x - point.clientX,
+      top: after.top + after.height * y - point.clientY });
+    // Centered paper has no scroll range on that axis. Keep the pointer anchor
+    // by shifting the paper by the part of the requested scroll that was clamped.
+    const placed = page.getBoundingClientRect();
+    const remainderX = point.clientX - placed.left - placed.width * x;
+    const remainderY = point.clientY - placed.top - placed.height * y;
+    if (Math.abs(remainderX) > .5 || Math.abs(remainderY) > .5) {
+      paperX += remainderX;
+      paperY += remainderY;
+      paperStack.style.translate = paperX + 'px ' + paperY + 'px';
+    }
+  }
+  viewport.addEventListener('wheel', event => {
+    if (event.shiftKey && !event.ctrlKey && !event.deltaX && event.deltaY && viewport.scrollWidth > viewport.clientWidth) {
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? viewport.clientWidth : 1;
+      viewport.scrollLeft += event.deltaY * unit;
+      return;
+    }
+    if (!event.ctrlKey || !event.deltaY) return;
+    event.preventDefault();
+    const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY;
+    zoomAt(read().scale * 100 * Math.exp(-Math.max(-160, Math.min(160, delta)) / 600), event, event.target);
+  }, { signal, passive: false });
+  let distance = 0;
+  const pinch = (event: TouchEvent) => {
+    if (event.touches.length !== 2) { distance = 0; return }
+    const first = event.touches[0]!, second = event.touches[1]!;
+    const next = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+    if (next < 4) return;
+    event.preventDefault();
+    const center = { clientX: (first.clientX + second.clientX) / 2, clientY: (first.clientY + second.clientY) / 2 };
+    const target = viewport.ownerDocument.elementFromPoint(center.clientX, center.clientY);
+    if (distance) zoomAt(read().scale * 100 * next / distance, center, target);
+    distance = next;
+  };
+  viewport.addEventListener('touchstart', pinch, { signal, passive: false });
+  viewport.addEventListener('touchmove', pinch, { signal, passive: false });
+  for (const type of ['touchend', 'touchcancel'] as const) viewport.addEventListener(type, () => { distance = 0 }, { signal });
+  return {
+    sync,
+    reset() {
+      paperX = paperY = 0;
+      paperStack.style.removeProperty('translate');
+    },
+  };
 }

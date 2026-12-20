@@ -77,7 +77,7 @@ import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture'
 
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 
-import type { mountSlideFocus, createSlideSelection, SlideNativeSelection, createSlideSearch, createSlideOperations, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
+import type { SlideViewport, mountSlideFocus, createSlideSelection, SlideNativeSelection, createSlideSearch, createSlideOperations, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
 
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 
@@ -100,8 +100,6 @@ import { createPrintPreviews, officeArchive } from '@mokrew/document/ui/office-p
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 
 import { inlineText, replaceRunText, textReplacement } from '@mokrew/document/ui/document-inline';
-
-import { mountDocumentPages, type SlideViewport } from '@mokrew/document/ui/document-pages';
 
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 
@@ -10475,9 +10473,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           region.setAttribute('aria-label', local(wordEditable() ? (header ? ['编辑页眉', 'Edit header'] : ['编辑页脚', 'Edit footer'])
             : (header ? ['页眉', 'Header'] : ['页脚', 'Footer'])));
         }
-        const pagesView = !flowMode ? mountDocumentPages(app, documentRoot, pageTools, pages, {
+        const pagesView = !flowMode ? editorUI.get('docx').mountWordPages(app, documentRoot, pageTools, pages, {
           initial: wordPage, signal: controller.signal, modeKey: savedWord + ':mode',
-          mountZoomStatus: editorUI.get('docx').mountWordZoomStatus,
           paperZoomToolbar: editable ? wordStatusTools : undefined,
           papers: pages.map(page => ({
             width: parseFloat(page.style.inlineSize), height: parseFloat(page.style.minBlockSize), label: page.dataset.pageLabel,
@@ -10995,7 +10992,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         };
         if (editable) updateSlideRulers = editorUI.get('pptx').mountSlideRulers(app, ruler, center, documentRoot, () => pages[slide], size,
           () => shapeIds, controller.signal);
-        const pagesView = mountDocumentPages(app, documentRoot, pageTools, pages, {
+        const pagesView = editorUI.get('pptx').mountSlidePages(app, documentRoot, pageTools, pages, {
           initial: slide + 1, signal: controller.signal, modeKey: savedSlide + (editable ? ':edit-mode' : ':mode'), defaultMode: editable ? 'single' : 'continuous',
           populate: (index, signal) => paintPage(slides[index - 1]!, false, pages[index - 1]!, signal),
           cancelObsoletePages: !editable,

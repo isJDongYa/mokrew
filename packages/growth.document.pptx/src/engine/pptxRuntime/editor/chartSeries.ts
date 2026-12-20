@@ -226,9 +226,12 @@ function movePoint<T extends {index:number}>(point:T,indices:readonly number[]) 
   return index===undefined || index<0 ? [] : [Object.freeze({...point,index})];
 }
 function moveLabels(labels:PptxChartLabelExtensions,indices:readonly number[]) {
-  const points=labels.points?.flatMap(item=>movePoint(item,indices));
-  if(!points?.length && !labels.group && !labels.range) return undefined;
-  return Object.freeze({...labels,points:points?.length ? Object.freeze(points) : undefined});
+  const { points: previous, ...shared } = labels;
+  const points = previous?.flatMap(item => movePoint(item, indices));
+  if (points?.length) return Object.freeze({ ...shared, points: Object.freeze(points) });
+  // A rebind can leave group and range settings without any point overrides.
+  // Keep the same optional fields as the parser produces on reopen.
+  return shared.group || shared.range ? Object.freeze(shared) : undefined;
 }
 function trackPoints(chart:ChartDrawing,index:number,indices:readonly number[]) {
   const appearance=chart.chartAppearance;

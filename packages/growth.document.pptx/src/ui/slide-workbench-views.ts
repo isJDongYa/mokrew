@@ -1,5 +1,5 @@
 import { button, element, icon, textButton } from '@mokrew/workbench/ui/elements';
-import { mountDocumentPages } from '@mokrew/document/ui/document-pages';
+import { mountSlidePages } from './slide-pages.js';
 import { planSlideThumbnailDrop, selectSlidePages, slideRosterSignature, slideSectionGroups } from './slide-navigation.js';
 import type { SlideNavigationEdit } from './slide-navigation.js';
 import { mountSlideThumbnailDrag } from './slide-thumbnail-drag.js';
@@ -60,7 +60,7 @@ export function openSlideCompanion(app: Workbench, options: {
     const start = Math.max(1, pages.findIndex(page => page.id === partId) + 1);
     let navigate = (_page: number) => {};
     const surfaces = pages.map((_page, index) => options.canvas(index));
-    navigate = mountDocumentPages(app, viewport, toolbar, surfaces, {
+    navigate = mountSlidePages(app, viewport, toolbar, surfaces, {
       initial: start, signal: active, modeKey: options.key + ':companion:mode', defaultMode: 'single',
       slideSize: { width: width / 9525, height: height / 9525 },
       cancelObsoletePages: true,

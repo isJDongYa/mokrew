@@ -18,7 +18,8 @@ export { initialDocxExtent, docxLayoutProfiles } from '@mokrew/docx-shared/reflo
 export { wordMenuCommands } from './word-ribbon-menu.js';
 export { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
 export { wordQuickAccess } from './word-quick-access.js';
-export { wordZoomTools, mountWordZoomStatus } from './word-zoom.js';
+export { wordZoomTools } from './word-zoom.js';
+export { mountWordPages } from './word-pages.js';
 export { wordReadingOrder } from './word-reading-order.js';
 export { reserveSelectionBand, wordPaperSelectionBand } from './word-paper-selection-band.js';
 

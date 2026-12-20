@@ -1,7 +1,6 @@
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { mountWordZoomStatus } from './word-zoom.js';
-import { mountDocumentPages } from '@mokrew/document/ui/document-pages';
+import { mountWordPages } from './word-pages.js';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -252,8 +251,8 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       const page = dual() ? 1 : Math.max(1, Number(localStorage.getItem(key+':page')) || 1);
       const papers = pages.map(paper => ({ width:parseFloat(paper.style.inlineSize), height:parseFloat(paper.style.minBlockSize), label:paper.dataset.pageLabel }));
       let stream: ReturnType<typeof wordPageWindow> | undefined;
-      mountDocumentPages(app,viewport,controls,pages,{
-        initial:page,signal,modeKey:key+(dual()?':pane-mode':':page-mode'),papers,mountZoomStatus:mountWordZoomStatus,
+      mountWordPages(app,viewport,controls,pages,{
+        initial:page,signal,modeKey:key+(dual()?':pane-mode':':page-mode'),papers,
         select(index) {
           if (!dual()) localStorage.setItem(key+':page',String(index));
           stream?.select(index);
