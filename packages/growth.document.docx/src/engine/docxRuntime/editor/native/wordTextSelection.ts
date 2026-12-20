@@ -9,6 +9,7 @@ import { cloneOoxmlNode, cloneWordElement, containsNode, descendantFieldControlT
 import { requireParagraph, requireTable } from './wordDocumentEditor.part04.js';
 import { createEditableRunNode, createParagraph, deletedWordRun, revisionRuns, usedWordRevisionIds, validatedRevisionMetadata,
   wordRevisionElement, wordVisibleTextValue } from './wordDocumentEditor.part05.js';
+import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
 import { directWordChild, ensureWordChild, findParent, insertAfter, isWord, removeNode, requireWordDrawing, wordAttribute, wordElement } from './wordDocumentEditor.part09.js';
 
@@ -333,38 +334,64 @@ function phoneticGuide(context, source, props, command) {
 
 function dropCap(context, source, props, command) {
   const parent = findParent(context.root, source);
-  const lines = command.lines;
-  const variant = command.variant;
-  const spacing = command.spacing;
-  if (!parent || parent !== context.body || directWordChild(props ?? {children:[]}, 'framePr')
-    || !['drop','margin'].includes(variant) || !Number.isSafeInteger(lines) || lines < 2 || lines > 6
-    || !Number.isFinite(spacing) || spacing < 0 || spacing > 72) {
-    throw new TypeError('Word drop cap requires an ordinary body paragraph, 2–6 lines and 0–72 points of spacing');
+  const { lines, variant, spacing, fontFamily } = command;
+  if (!parent || parent !== context.body || props && directWordChild(props,'framePr')) {
+    throw new TypeError('Select the body paragraph following a drop cap or an ordinary body paragraph');
   }
-  const previous = childOoxmlElements(parent)[childOoxmlElements(parent).indexOf(source) - 1];
-  if (previous && isWord(previous,'p') && directWordChild(directWordChild(previous,'pPr') ?? {children:[]},'framePr')) {
-    throw new Error('This Word paragraph already has a framed initial');
+  assertStableWordParagraphMark(source);
+  const siblings = childOoxmlElements(parent);
+  const previous = siblings[siblings.indexOf(source)-1];
+  const frameProps = previous && isWord(previous,'p') && directWordChild(previous,'pPr');
+  const existing = frameProps && directWordChild(frameProps,'framePr');
+  if (existing) {
+    const type=getOoxmlAttribute(existing,context.wordNamespace,'dropCap');
+    if (!['drop','margin'].includes(type) || directWordChild(frameProps,'sectPr')
+      || childOoxmlElements(previous).some(node=>node!==frameProps && !plainRun(node))) {
+      throw new Error('The preceding frame is not an editable drop cap');
+    }
+    assertStableWordParagraphMark(previous);
+    if (variant==='none') {
+      const leading=directWordChild(frameProps,'pageBreakBefore');
+      if (leading && !directWordChild(ensureWordChild(context,source,'pPr',0),'pageBreakBefore')) {
+        insertWordPropertyChild(context,directWordChild(source,'pPr'),leading);
+      }
+      const initial=childOoxmlElements(previous).filter(plainRun);
+      source.children.splice(directWordChild(source,'pPr')?1:0,0,...initial);
+      removeNode(parent,previous);
+      return;
+    }
   }
-  const visible = wordVisibleTextValue(source);
-  const first = new Intl.Segmenter(undefined, {granularity:'grapheme'}).segment(visible)[Symbol.iterator]().next().value?.segment;
-  if (!first || !/^\p{L}/u.test(first) || first.length >= visible.length) {
-    throw new Error('A drop cap requires a paragraph beginning with a letter followed by text');
+  if (!['drop','margin'].includes(variant) || !Number.isSafeInteger(lines) || lines<2 || lines>10
+    || !Number.isFinite(spacing) || spacing<0 || spacing>72) {
+    throw new TypeError('Word drop cap requires 2–10 lines and 0–72 points of spacing');
   }
-  const range = split(context, source, 0, first.length);
-  const frame = createParagraph(context, [], undefined, command.frameParagraphId);
-  const frameProps = props ? cloneOoxmlNode(props) : wordElement(context,'pPr');
-  frameProps.children = frameProps.children.filter(node => !isWord(node,'sectPr'));
-  const attributes = { dropCap: variant, lines: String(lines), wrap: 'around', vAnchor: 'text', hAnchor: 'text',
-    hSpace: String(Math.round(spacing * 20)), x: '0', y: '0' };
-  const properties = wordElement(context,'framePr',Object.entries(attributes).map(([name,value]) => wordAttribute(context,name,value)));
-  frameProps.children.splice(directWordChild(frameProps,'pStyle') ? 1 : 0,0,properties);
-  if (props) {
-    const pageBreak = directWordChild(props,'pageBreakBefore');
+  if (fontFamily!==undefined) validateWordRunFormat({fontFamily});
+  let frame=previous, properties=existing;
+  if (!properties) {
+    const visible=wordVisibleTextValue(source);
+    const first=new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(visible)[Symbol.iterator]().next().value?.segment;
+    if (!first || !/^[\p{L}\p{N}\p{P}]/u.test(first) || first.length>=visible.length) {
+      throw new Error('A drop cap needs an initial letter, number or punctuation followed by text');
+    }
+    const range=split(context,source,0,first.length);
+    frame=createParagraph(context,[],undefined,command.frameParagraphId);
+    const style=props?cloneOoxmlNode(props):wordElement(context,'pPr');
+    style.children=style.children.filter(node=>!isWord(node,'sectPr'));
+    properties=ensureWordChild(context,style,'framePr');
+    for (const [name,value] of [['wrap','around'],['vAnchor','text']]) properties.attributes.push(wordAttribute(context,name,value));
+    const pageBreak=props && directWordChild(props,'pageBreakBefore');
     if (pageBreak) removeNode(props,pageBreak);
+    frame.children.push(style,...range.selection);
+    source.children=[...(props?[props]:[]),...range.before,...range.after];
+    parent.children.splice(parent.children.indexOf(source),0,frame);
   }
-  frame.children.push(frameProps, ...range.selection);
-  source.children = [...(props ? [props] : []), ...range.before, ...range.after];
-  parent.children.splice(parent.children.indexOf(source),0,frame);
+  for (const [name,value] of Object.entries({dropCap:variant,lines:String(lines),hSpace:String(Math.round(spacing*20)),
+    hAnchor:variant==='margin'?'page':'text'})) {
+    setOoxmlAttribute(properties,ooxmlName(context.wordPrefix,name,context.wordNamespace),value);
+  }
+  if (fontFamily!==undefined) for (const run of childOoxmlElements(frame).filter(plainRun)) {
+    patchRunProperties(context,ensureWordChild(context,run,'rPr',0),{fontFamily});
+  }
 }
 
 // The markup story keeps the old runs. Deleted paragraph marks join only in

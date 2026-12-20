@@ -152,7 +152,7 @@ export function paintWordDropCaps(nodes: readonly HTMLElement[]): Set<HTMLElemen
     const variant = paragraph.dataset.wordDropCap;
     const following = nodes[index+1];
     if (!variant || !following || following.tagName !== 'P' || following.dataset.wordDropCap) continue;
-    const lines = Math.max(2, Math.min(10, Number(paragraph.dataset.wordDropCapLines) || 3));
+    const lines = Math.max(1, Number(paragraph.dataset.wordDropCapLines) || 1);
     const frame = element('span','word-drop-cap');
     const letter = element('span','word-drop-letter');
     for (const child of paragraph.childNodes) letter.append(child.cloneNode(true));

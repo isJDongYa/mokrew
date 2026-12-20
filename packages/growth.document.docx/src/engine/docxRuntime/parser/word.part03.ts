@@ -1103,7 +1103,7 @@ function parseParagraphProperties(node) {
     const frame = directWordChild(node, 'framePr');
     const drop = wordAttribute(frame, 'dropCap');
     const dropCap = ['drop','margin'].includes(drop) ? {
-        variant: drop, lines: numberAttribute(frame,'lines') || 3, spacing: twipPoints(wordAttribute(frame,'hSpace')) || 0,
+        variant: drop, lines: numberAttribute(frame,'lines') || 1, spacing: twipPoints(wordAttribute(frame,'hSpace')) || 0,
     } : undefined;
     const collapsed = officeChild(node, OOXML_NAMESPACE.word2012, 'collapsed');
     const collapsedValue = wordAttribute(collapsed, 'val') ?? getOoxmlAttribute(collapsed, OOXML_NAMESPACE.word2012, 'val');

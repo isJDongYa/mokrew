@@ -13912,7 +13912,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const dropCap = obj(style.dropCap);
       if (dropCap.variant === 'drop' || dropCap.variant === 'margin') {
         paragraph.dataset.wordDropCap = dropCap.variant;
-        paragraph.dataset.wordDropCapLines = String(number(dropCap.lines) || 3);
+        paragraph.dataset.wordDropCapLines = String(number(dropCap.lines) || 1);
         paragraph.dataset.wordDropCapSpacing = String(number(dropCap.spacing));
       }
       if (style.keepLines === true) paragraph.dataset.wordKeepLines = '';

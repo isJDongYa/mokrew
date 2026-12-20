@@ -307,15 +307,33 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     tools.command(['恢复横排', 'Restore horizontal characters'], 'text-align-start',
       patch({ eastAsianLayout: { vertical: false, combine: false, verticalCompress: false, combineBrackets: 'none' } })),
   ];
+  const previous=bodyBlocks[bodyBlocks.findIndex(block=>block.id===paragraphId)-1];
+  const initial=object(object(previous?.paragraphFormat).dropCap);
+  const initialRun=initial.variant?records(previous?.runs)[0]:runs[0];
+  const initialFont=stringValue(initialRun?.fontFamily);
   const dropCap = tools.form(['首字下沉', 'Drop cap'], 'case-upper', [
-    { id: 'variant', label: ['首字放置', 'Position'], value: 'drop', options: [
-      ['drop', ['正文内', 'Dropped']], ['margin', ['页边距', 'In margin']],
+    { id:'variant', label:['首字放置','Position'], value:stringValue(initial.variant)||'drop', options:[
+      ['none',['无','None']], ['drop',['下沉','Dropped']], ['margin',['悬挂','In margin']],
     ] },
-    { id: 'lines', label: ['下沉行数', 'Lines to drop'], type: 'number', value: '3' },
-    { id: 'spacing', label: ['距正文（pt）', 'Distance from text (pt)'], type: 'number', value: '5' },
-  ], simple && !target.table && word.trackChanges !== true ? values => ({
-    kind: 'word.addDropCap', paragraphId, variant: values.variant, lines: Number(values.lines), spacing: Number(values.spacing),
-  }) : undefined);
+    { id:'fontFamily', label:['首字字体','Initial font'], value:initialFont },
+    { id:'lines', label:['下沉行数','Lines to drop'], type:'number', value:String(numeric(initial.lines)||3) },
+    { id:'spacing', label:['距正文（pt）','Distance from text (pt)'], type:'number', step:'0.05', value:String(numeric(initial.spacing)) },
+  ], simple && permitted && !across && !target.table && !protection.enforcement && word.trackChanges !== true ? values => ({
+    kind:'word.addDropCap',paragraphId,variant:values.variant,
+    ...(values.variant==='none'?{}:{
+      lines:Number(values.lines),spacing:Number(values.spacing),
+      ...(values.fontFamily?.trim() && values.fontFamily.trim()!==initialFont?{fontFamily:values.fontFamily.trim()}:{}),
+    }),
+  }) : undefined,'element',(form,read)=>{
+    const update=()=>{
+      const off=read().variant==='none';
+      for (const input of form.querySelectorAll('input')) input.disabled=off;
+      form.querySelector<HTMLButtonElement>('[type=submit]')!.disabled=off&&!initial.variant;
+    };
+    form.addEventListener('change',update);
+    update();
+    return undefined;
+  });
   const fontSample=parts.map(p=>stringValue(p.paragraph?.text).slice(p.start,p.end)).join(' ');
   const fontSettings=wordFontSettings(view,formatting,fontSample,word);
   const { family, size, switches, underline, highlight, color } = wordFontControls(tools, formatting, false, word,
