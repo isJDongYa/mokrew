@@ -982,6 +982,7 @@ try {
       ooDiagram: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkDiagram'],
       chartCell: ['./check-docx-chart-gallery-desktop.mjs','trackingInputs','trackPoints'],
       chartSlot: ['./check-docx-chart-gallery-desktop.mjs','trackingInputs','trackPoints'],
+      chartStyles: ['./check-docx-chart-gallery-desktop.mjs','chartFixtures','chartStyles'],
       chartTypes: ['./check-docx-chart-gallery-desktop.mjs','book','chartTypes'],
       chartDesign: ['./check-docx-chart-gallery-desktop.mjs','chartFixtures','chartDesign'],
       localSmart: ['./check-docx-local-diagrams-desktop.mjs','processInputs','localSmart'],

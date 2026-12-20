@@ -32,13 +32,11 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   if (!context) return canvas;
   context.scale(ratio,ratio);
   const plots = records(chart.plots);
-  const customColors = records(object(chart.colorStyle).colors).flatMap(color => {
-    const value = stringValue(color.value);
-    const source = color.kind === 'schemeClr' ? stringValue(theme[value]).replace(/^#/u,'') : color.kind === 'sysClr'
-      ? stringValue(color.lastColor) : color.kind === 'srgbClr' ? value : '';
-    return /^[\da-f]{6}$/iu.test(source) ? ['#' + source] : [];
-  });
-  const palette = customColors.length ? customColors : standardColors;
+  const roles = object(object(chart.stylePart).roles);
+  const role = (key: string) => object(roles[key]);
+  const cycle = object(chart.colorStyle).cycle;
+  const palette = Array.isArray(cycle) && cycle.length ? cycle.map((color, index) =>
+    stringValue(color) || standardColors[index % standardColors.length]!) : standardColors;
   const source: Fields[] = plots.length ? plots.flatMap(plot => records(plot.series).map(series => ({
     ...series, mode: plot.type, axisIds: plot.axisIds, dataLabels: chartDataLabelOptions(series, plot),
   }))) : records(chart.series);
@@ -51,6 +49,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
       label: stringValue(item.name ?? item.title),
       labels: dataPoints(item.categories ?? item.categoryValues ?? item.xValues).map(value => String(value ?? '')),
       mode: stringValue(item.mode),
+      color: stringValue(item.mode === 'line' ? item.line ?? role('dataPointLine').line : item.fill ?? role('dataPoint').fill),
       pointColors: object(item.pointColors),
       trendlines: readChartTrendlines(item.trendlines),
       axisIds: Array.isArray(item.axisIds) ? item.axisIds : [],
@@ -67,7 +66,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   }).filter(item => item.values.length);
   context.fillStyle = '#fff';
   context.fillRect(0, 0, width, height);
-  context.fillStyle = '#273443';
+  context.fillStyle = stringValue(role('title').text) || '#273443';
   context.textAlign = 'center';
   context.font = '18px sans-serif';
   context.fillText(title, width / 2, 25, width - 24);
@@ -92,7 +91,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     let angle = -Math.PI / 2;
     for (const [index, value] of first.values.entries()) {
       const end = angle + Math.max(0, value) / total * Math.PI * 2;
-      context.fillStyle = stringValue(first.pointColors[index]) || palette[index % palette.length]!;
+      context.fillStyle = stringValue(first.pointColors[index]) || first.color || palette[index % palette.length]!;
       context.beginPath();
       context.moveTo(centerX, centerY);
       context.arc(centerX, centerY, radius, angle, end);
@@ -112,7 +111,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     context.font = '14px sans-serif';
     first.labels.slice(0, 12).forEach((label, index) => {
       const y = 60 + index * 19;
-      context.fillStyle = stringValue(first.pointColors[index]) || palette[index % palette.length]!;
+      context.fillStyle = stringValue(first.pointColors[index]) || first.color || palette[index % palette.length]!;
       context.fillRect(width * .65, y - 11, 12, 12);
       context.fillStyle = '#334052';
       context.fillText(label, width * .65 + 18, y, width * .33);
@@ -134,6 +133,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     if (legend) plainLegend(context, width, height, series, palette);
     return canvas;
   }
+  const inks = series.map((item,index) => item.color || palette[index % palette.length]!);
   const legendPosition = stringValue(object(chart.legend).position) || 'bottom';
   const left = legend && legendPosition === 'left' ? 148 : 58;
   const top = legend && legendPosition === 'top' ? 69 : 45;
@@ -159,9 +159,9 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     const { minimum, maximum } = scales.first;
     const tick = minimum + (maximum - minimum) * index / 4;
     const y = scales.first.number(tick);
-    context.strokeStyle = '#dbe2eb';
+    context.strokeStyle = stringValue(role('gridlineMajor').line) || '#dbe2eb';
     context.beginPath(); context.moveTo(left, y); context.lineTo(right, y); context.stroke();
-    context.fillStyle = '#5a6878'; context.textAlign = 'right';
+    context.fillStyle = stringValue(role('valueAxis').text) || '#5a6878'; context.textAlign = 'right';
     context.fillText(Number(tick.toPrecision(3)).toString(), left - 5, y + 4);
     if (scales.second) {
       const side = scales.second;
@@ -176,7 +176,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   context.beginPath(); context.rect(left - 2, top - 3, right - left + 4, bottom - top + 6); context.clip();
   for (const [line, item] of series.entries()) {
     const scale = scales.forSeries(item), mapY = scale.number, baseline = scale.baseline;
-    const color = palette[line % palette.length]!;
+    const color = inks[line]!;
     context.fillStyle = context.strokeStyle = color;
     const mode = plots.length > 1 ? item.mode : kind;
     const points: OfficeChartRegion[] | undefined = regions && [];
@@ -242,15 +242,16 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     const shift = mode.includes('line') || mode.includes('area') ? 0 : (line - (series.length - 1) / 2) * Math.min(30, step * .76 / series.length);
     const x = (index: number) => xAt(item, index) + shift;
     paintFixedErrorBars(context, item, x, scale);
-    dataLabels.push(...paintChartDataLabels(context, item, x, scale, top, value => dates?.label(value) || value));
+    dataLabels.push(...paintChartDataLabels(context, item, x, scale, top, value => dates?.label(value) || value,
+      stringValue(role('dataLabel').text) || undefined));
   }
   context.restore();
-  context.fillStyle = '#5a6878';
+  context.fillStyle = stringValue(role('categoryAxis').text) || '#5a6878';
   context.textAlign = 'center';
   for (const [index, label] of first.labels.entries()) if (step >= 14 || index % Math.ceil(50 / step) === 0) {
     context.fillText(dates?.label(label) || label, xAt(first, index), bottom + 17, Math.max(25, step - 3));
   }
-  if (legend) plainLegend(context, width, height, series, palette, legendPosition, regions);
+  if (legend) plainLegend(context, width, height, series, inks, legendPosition, regions);
   if (dataLabels.length) canvas.setAttribute('aria-description', [canvas.getAttribute('aria-description'), ...dataLabels].filter(Boolean).join(' · '));
   equations(series.flatMap(item => paintLinearTrendline(context, item, index => index + 1, index => xAt(item, index), scales.forSeries(item).number)));
   return canvas;

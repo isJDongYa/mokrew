@@ -7,6 +7,7 @@ import { chartDrawingLink, chartDrawingMembers } from '../wordChartDrawing.js';
 import { chartDrawingOptions, themeDrawingOptions } from '../wordDrawingOptions.js';
 import { categoryAlternative } from '../wordChartPointExtensions.js';
 import { officeChartExtensions } from '../wordChartExtensions.js';
+import { readWordChartStyle, chartTheme } from './wordChartStyle.js';
 import { chartExCanDraw } from './wordChartEx.js';
 import { filteredChartSeries, filteredChartCaptions, chartFilterReferences } from '../wordChartFilters.js';
 import { wordChartOptions } from '../wordChartOptions.js';
@@ -46,7 +47,7 @@ const CHARTEX_PLOTS = new Map([
     ['treemap', 'treemap'],
     ['waterfall', 'waterfall'],
 ]);
-export function parseWordChartContent(pkg, partPath, palette) {
+export function parseWordChartContent(pkg, partPath, palette = {}) {
     if (!pkg.hasPart(partPath))
         return undefined;
     const nativePart = pkg.readXmlPart?.(partPath);
@@ -87,6 +88,7 @@ export function parseWordChartContent(pkg, partPath, palette) {
                 const document=pkg.readXmlPart?.(target.resolvedTarget)?.tree??parseOoxmlXml(pkg.readText(target.resolvedTarget));
                 const host=firstElement(document);
                 if(host?.name.localName==='themeOverride' && host.name.namespaceUri===ns){
+                    palette = chartTheme(host, palette);
                     for (const option of themeDrawingOptions(host))drawingOptions.push(option);
                 }
             } catch { /* Leave unreadable optional parts intact for schema diagnostics. */ }
@@ -112,8 +114,12 @@ export function parseWordChartContent(pkg, partPath, palette) {
     const blanks = firstChild(chart, 'dispBlanksAs');
     const displayBlanksAs = blanks && (valueOf(blanks) ?? 'zero');
     const extensions = officeChartExtensions(root);
+    const slots = plots.reduce((count,plot) => Math.max(count, plot.type === 'pie'
+        ? plot.series[0]?.valuePointCount ?? plot.series[0]?.values.length ?? 0 : plot.series.length), 0);
+    const styles = readWordChartStyle(pkg, relationships, palette, slots);
     return {
         format: 'classic',
+        ...styles,
         ...(extensions.length ? {extensions} : {}),
         options: wordChartOptions(root),
         drawingOptions,
@@ -449,6 +455,9 @@ function parseChartPlot(element, palette) {
 function parseChartSeries(element, palette) {
     const pointColors = {};
     const child = (parent, local) => childElements(parent, local).find(n => n.name.namespaceUri === element.name.namespaceUri);
+    const properties = child(element, 'spPr');
+    const fill = paint(properties, palette);
+    const line = paint(firstChild(properties, 'ln'), palette);
     for (const point of childElements(element, 'dPt')) {
         if (point.name.namespaceUri !== element.name.namespaceUri) continue;
         const index = integerValue(child(point, 'idx'));
@@ -495,6 +504,8 @@ function parseChartSeries(element, palette) {
         ...(yData.formula ? { yFormula: yData.formula } : {}),
         ...(bubbleData.formula ? { bubbleSizeFormula: bubbleData.formula } : {}),
         ...chartLabels(element),
+        ...(fill ? {fill} : {}),
+        ...(line ? {line} : {}),
         ...(Object.keys(pointColors).length ? { pointColors } : {}),
         categories: categoryData.values.map(String),
         ...(categoryData.levels ? { categoryLevels:categoryData.levels } : {}),

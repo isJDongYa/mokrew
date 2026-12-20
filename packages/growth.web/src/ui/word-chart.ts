@@ -112,7 +112,7 @@ export function insertWordChartTool(view: OfficeView, disabled: boolean, afterPa
     if (!series) throw new Error(tools.label(invalidData));
     return { kind: 'word.insertChart', title: values.title ?? '', chartType: values.type,
       ...(afterParagraphId ? { afterParagraphId } : {}), series: [series] };
-  }, 'element', (form, read): undefined => {
+  }, 'position', (form, read): undefined => {
     chartPreview(view, form, read, values => {
       const series = chartSeries(values);
       return series && { format: 'classic', title: values.title, plots: [{ type: values.type, direction: 'column', series: [series] }] };
@@ -152,7 +152,7 @@ export function wordChartRibbon(view: OfficeView, drawing: Fields, readOnly: boo
     const control: HTMLButtonElement = tools.form(caption, source ? 'table-2' : 'list-ordered', [field], values => {
       const data = source ? { valueFormula: values.range?.trim() } : { values: numbers(values) };
       return update({ embeddedSeries: { plotIndex, seriesIndex, ...data } });
-    }, 'element', source ? undefined : (form, read): undefined => {
+    }, 'position', source ? undefined : (form, read): undefined => {
       if (plots.length === 1) chartPreview(view, form, read, fields => {
         const values = numbers(fields);
         if (values.length !== cached.length || values.some((value, i) => cached[i] === null ? value !== null : !Number.isFinite(value))) return;
@@ -237,10 +237,10 @@ export function wordChartRibbon(view: OfficeView, drawing: Fields, readOnly: boo
     tools.group(['图表', 'Chart'],
       tools.form(['图表标题', 'Chart title'], 'text', [
         { id: 'title', label: ['标题', 'Title'], value: stringValue(chart.title) },
-      ], disabled || !chart.format ? undefined : values => update({ title: values.title ?? '' }), 'element', (form, read): undefined => {
+      ], disabled || !chart.format ? undefined : values => update({ title: values.title ?? '' }), 'position', (form, read): undefined => {
         chartPreview(view, form, read, values => ({ ...chart, title: values.title }));
       }),
-      tools.menu(['更改图表类型', 'Change chart type'], 'chart-column', types),
+      tools.menu(['更改图表类型', 'Change chart type'], 'chart-column', types, false, 'position'),
       ...filterForm(true),...filterForm(false),
       ...(classic && records(chart.axes).some(axis=>Number(axis.id)<0)
         ? [tools.command(['修复轴编号','Repair axis IDs'],'rotate-cw',disabled?undefined:update({repairAxisIds:true}))] : [])),

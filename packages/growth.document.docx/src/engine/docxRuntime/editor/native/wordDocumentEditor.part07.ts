@@ -1710,6 +1710,13 @@ function linkedChartBook(entries,part,partChanges,root){
     return staged;
 }
 
+function chartRelationships(partChanges, chartPartPath) {
+    const part = createOoxmlPartLookup(partChanges)(relationshipPartPath(chartPartPath));
+    const root = part && partChanges.inspect(part).children.find(n => n.kind === 'element'
+        && n.name.namespaceUri === OOXML_NAMESPACE.relationships && n.name.localName === 'Relationships');
+    return root ? childOoxmlElements(root, OOXML_NAMESPACE.relationships, 'Relationship') : [];
+}
+
 function updateWordChart(entries, documentPartPath, context, command) {
     const { partChanges } = context;
     const selected = command[selectedChartRelationship];
@@ -1802,11 +1809,8 @@ function updateWordChart(entries, documentPartPath, context, command) {
             if (Array.isArray(command.drawingOptions) && command.drawingOptions.some(item=>
                 typeof item?.key==='string' && item.key.startsWith('themeOverride.'))) {
                 const resolve=createOoxmlPartLookup(partChanges);
-                const part=resolve(relationshipPartPath(chartPartPath));
-                const rels=part && partChanges.inspect(part).children.find(n=>n.kind==='element' &&
-                    n.name.namespaceUri===OOXML_NAMESPACE.relationships && n.name.localName==='Relationships');
-                const refs=rels?childOoxmlElements(rels,OOXML_NAMESPACE.relationships,'Relationship')
-                    .filter(n=>getOoxmlAttribute(n,'','Type')?.endsWith('/themeOverride')):[];
+                const refs=chartRelationships(partChanges,chartPartPath)
+                    .filter(n=>getOoxmlAttribute(n,'','Type')?.endsWith('/themeOverride'));
                 const ref=refs.length===1 && refs[0];
                 const target=ref && getOoxmlAttribute(ref,'','Type')===attrs+'/themeOverride'
                     && getOoxmlAttribute(ref,'','TargetMode')!=='External' && getOoxmlAttribute(ref,'','Target');
@@ -1889,7 +1893,13 @@ function updateWordChart(entries, documentPartPath, context, command) {
     const plotArea = directDrawingChild(chart, 'plotArea');
     const plots = (plotArea ? childOoxmlElements(plotArea) : [])
         .filter(({ name }) => CHART_PLOT_LOCAL_NAMES.has(name.localName));
-    if (command.chartType) changeWordChartType(plots, command.chartType, chartPrefix, chartNamespace, drawingNamespace);
+    if (command.chartType) {
+        const linkedStyle = chartRelationships(partChanges, chartPartPath).some(ref =>
+            getOoxmlAttribute(ref, '', 'TargetMode') !== 'External' &&
+            ['chartStyle', 'chartColorStyle'].some(type => getOoxmlAttribute(ref, '', 'Type') ===
+                'http://schemas.microsoft.com/office/2012/relationships/' + type));
+        changeWordChartType(plots, command.chartType, chartPrefix, chartNamespace, drawingNamespace, linkedStyle);
+    }
     if (command.plotSpacing !== undefined || command.axisLabelOffset !== undefined)
         setWordChartSpacing(plotArea, plots, command, chartPrefix, chartNamespace);
     if (command.embeddedSeries) {
@@ -1928,7 +1938,7 @@ function updateWordChart(entries, documentPartPath, context, command) {
     partChanges.write(chartPartPath, document);
 }
 
-function changeWordChartType(plots, type, prefix, namespace, drawingNamespace) {
+function changeWordChartType(plots, type, prefix, namespace, drawingNamespace, linkedStyle) {
     const plot = plots.length === 1 && plots[0];
     if (!['column', 'line'].includes(type) || !plot || !['barChart', 'lineChart'].includes(plot.name.localName)) {
         throw new Error('Changing the chart type requires a single two-dimensional column or line plot');
@@ -1956,7 +1966,7 @@ function changeWordChartType(plots, type, prefix, namespace, drawingNamespace) {
     keep(plot, sharedPlot, specificPlot);
     for (const [index, series] of childOoxmlElements(plot).filter(({ name }) => name.localName === 'ser').entries()) {
         keep(series, sharedSeries, specificSeries);
-        applyOfficeChartSeriesPaint(series, drawingNamespace, type === 'column' ? 'bar' : 'line', index);
+        if (!linkedStyle) applyOfficeChartSeriesPaint(series, drawingNamespace, type === 'column' ? 'bar' : 'line', index);
     }
     plot.name = ooxmlName(plot.name.prefix, expected, namespace);
     const groupingType = type === 'column' ? 'clustered' : 'standard';
