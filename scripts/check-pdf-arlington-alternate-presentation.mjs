@@ -26,7 +26,7 @@ const source=join(input,manifest.filename);
 const bytes=readFileSync(source);
 const target=join(output,'harbor-alternate-presentation-native-reopened.pdf');
 const currentTitle='Harbor alternate route reviewed';
-const preview={view:'alternate-presentation-preview',id:'alternate-presentation:0'};
+const preview={view:'alternate-presentation-preview',presentationId:'alternate-presentation:0'};
 const open=(id,raw,extra={})=>format.open({id,name:manifest.filename,bytes:raw,history:[],cursor:0,cleanCursor:0,...extra});
 const project=id=>format.project(id,{page:1});
 mkdirSync(output,{recursive:true});
@@ -35,7 +35,7 @@ await open('original',bytes);
 const before=await project('original');
 const previewBefore=await format.project('original',preview);
 const entries=before.catalogResources.alternatePresentations;
-assert.deepEqual(entries,[{id:preview.id,ref:'7:0',name:manifest.displayName,startResource:manifest.resourceName,
+assert.deepEqual(entries,[{id:preview.presentationId,ref:'7:0',name:manifest.displayName,startResource:manifest.resourceName,
   resourceNames:['beacon.png',manifest.resourceName],previewable:true}]);
 assert.match(previewBefore.svg,/<title>Alternate route \/ 航线<\/title>/u);
 format.apply('original',{kind:'pdf.setMetadata',values:{Title:currentTitle}});
@@ -58,7 +58,7 @@ const previewAfter=await format.project('reopened',preview);
 assert.equal(after.documentInfo.Title,currentTitle);
 assert.deepEqual(after.catalogResources.alternatePresentations,entries);
 assert.deepEqual(previewAfter,previewBefore);
-await assert.rejects(format.project('reopened',{...preview,id:'alternate-presentation:987'}),/SVG/u);
+await assert.rejects(format.project('reopened',{...preview,presentationId:'alternate-presentation:987'}),/SVG/u);
 
 const ref={kind:'ref',objectNumber:7,generationNumber:0};
 const definition=originalModel.resolve(ref);

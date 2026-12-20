@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {copyFileSync,mkdirSync} from 'node:fs';
+import {copyFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const fixture='pdf-81-initial-gltf-and-step-geometry.pdf';
@@ -36,6 +36,9 @@ export async function checkPdfModelPreviewDesktop({openOffice,reopenSavedOffice,
   const snapshot=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
   await resize(1500,950);
   await openOffice(fixture,paper);
+  const state=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const prior=await state(),nodes=(await snapshot()).annotationIndex;
+  const source=readFileSync(join(project,fixture));
   await show();
   assert.equal(await evaluate(`${ui(modal)}.querySelectorAll('figure.pdf-geometry-preview').length`),0);
   const front=await model(1,'glTF','Harbor front perspective');
@@ -49,6 +52,11 @@ export async function checkPdfModelPreviewDesktop({openOffice,reopenSavedOffice,
   assert.ok(wire.wire>1_000 && wire.blue===0);
   await shot('pdf-81-step-authored-orthographic-view');
   await close();
+  await until(()=>evaluate('!'+ui(modal)),'release temporary model view');
+  assert.deepEqual((await snapshot()).annotationIndex,nodes);
+  assert.deepEqual(await state(),prior);
+  assert.deepEqual(readFileSync(join(project,fixture)),source);
+  await shot('pdf-81-close-without-model-changes');
   await hit('switch to PDF native editing',button('编辑'));
   await hit('show the native edit ribbon',ribbon+'[role=tab][aria-label="编辑"]');
   await hit('edit native language before reopening',ribbon+button('文档语言'));

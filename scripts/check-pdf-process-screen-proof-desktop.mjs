@@ -6,7 +6,7 @@ const fixture='pdf15-type5-process-screen-proof.pdf';
 export const pdfProcessScreenProofFixtures=['arlington-process-screen-proof/'+fixture];
 
 export async function checkPdfProcessScreenProofDesktop({
-  openOffice,reopenSavedOffice,saveDocument, evaluate,until,shot,hit,toggleMax,resize,project,ui,valueOf,
+  activeDocument,host,openOffice,reopenSavedOffice,saveDocument, evaluate,until,shot,hit,toggleMax,resize,project,ui,valueOf,
 }) {
   const paper='.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page';
   const reading='.document-reading-controls:not([hidden]) ';
@@ -36,12 +36,18 @@ export async function checkPdfProcessScreenProofDesktop({
   })()`),'paint the expected '+range+' process screen');
   await resize(1500,950);
   await openOffice(fixture,paper);
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const prior=await status();
   await show(reading);
   await transitions('53 LPI',55,75);
   assert.equal(await evaluate('Boolean('+ui(dialog+' '+button('使用默认网屏'))+')'),false);
   await valueOf(dialog+' select[aria-label="色版"]','Black');
   await until(()=>evaluate(ui(dialog+' [role=status]')+'?.textContent.includes("21 LPI")'),'show the black default plate');
+  await shot('pdf-type5-read-only-black');
   await close();
+  await until(()=>evaluate('!'+ui(dialog)),'close temporary proof');
+  assert.deepEqual(await status(),prior);
+  assert.deepEqual(readFileSync(file),original);
 
   await hit('enable the editable PDF','button.document-mode[aria-label="编辑"]');
   await hit('open PDF edit tools',ribbon+'[role=tab][aria-label="编辑"]');

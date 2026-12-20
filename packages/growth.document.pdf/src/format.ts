@@ -475,11 +475,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if (request.view==='alternate-presentation-preview') {
         if (access?.copy===false) throw new Error('当前 PDF 的用户权限不允许导出嵌入媒体。');
-        if (typeof request.id!=='string' || !/^alternate-presentation:\d+$/u.test(request.id)) {
+        if (typeof request.presentationId!=='string' || !/^alternate-presentation:\d+$/u.test(request.presentationId)) {
           throw new TypeError('请选择有效的 PDF 幻灯片。');
         }
         signal?.throwIfAborted();
-        const svg = readPdfAlternatePresentation(readingModel, request.id);
+        const svg = readPdfAlternatePresentation(readingModel, request.presentationId);
         if (!svg) throw new Error('此 PDF 幻灯片没有支持的本地 SVG 首页。');
         return {svg};
       }

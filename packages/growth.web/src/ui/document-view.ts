@@ -8903,8 +8903,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         previewOffice: obj(snapshot.pdfAccess).copy===false ? undefined : previewPdfOffice,
         readThumbnail: obj(snapshot.pdfAccess).copy===false ? undefined : async (page,signal) =>
           (await get({view:'page-thumbnail',page},signal)).content,
-        readAlternatePresentation: obj(snapshot.pdfAccess).copy===false ? undefined : async (id,signal) =>
-          (await get({view:'alternate-presentation-preview',id},signal)).content,
+        readAlternatePresentation: obj(snapshot.pdfAccess).copy===false ? undefined : async (presentationId,signal) =>
+          (await get({view:'alternate-presentation-preview',presentationId},signal)).content,
         inspectProfile: () => {
           const signal = request?.signal;
           if (!signal || signal.aborted) return;

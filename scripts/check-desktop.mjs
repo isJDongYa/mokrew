@@ -3130,6 +3130,7 @@ try {
       pdfReaderEdges: ['./check-pdf-reader-edges-desktop.mjs','pdfEdgeFixtures','checkPdfReaderEdges'],
       pdfFlowColumns: ['./check-pdf-docx-conversion-desktop.mjs','pdfTwoColumnFixtures','checkReflowColumns'],
       pdfWebOutput: ['./check-pdf-fast-web-copy-desktop.mjs','pdfWebOutputFixtures','checkWebOutput'],
+      pdfAlternate: ['./check-pdf-alternate-desktop.mjs','alternateFixtures','alternatePresentation'],
       pdfFixedWord: ['./check-pdf-fixed-word-desktop.mjs','fixedWordFixtures','fixedWord'],
       pdfCoreWord: ['./check-pdf-docx-conversion-desktop.mjs','pdfCoreWordFixtures','checkPdfCoreWordDesktop'],
       pdfDocxConversion: ['./check-pdf-docx-conversion-desktop.mjs', 'pdfDocxConversionFixtures', 'checkPdfDocxConversionDesktop'],
