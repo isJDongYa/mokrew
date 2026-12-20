@@ -1,3 +1,4 @@
+import { documentProbe } from './document-macos.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -542,13 +543,12 @@ export async function checkShowRecording(context) {
   const {fileURLToPath}=await import('node:url');
   const {readdirSync}=await import('node:fs');
   const {startDisplay}=await import('./check-pptx-native-displays-desktop.mjs');
-  const {desktopPid,project,call,savedChecklistSamples,evaluate,ui,mouseClick,until,valueOf,passed}=context;
-  const displayHelper=join(project,'qa-display'),ax=join(project,'qa-recording');
+  const {project,call,savedChecklistSamples,evaluate,ui,mouseClick,until,valueOf,passed}=context;
+  const displayHelper=join(project,'qa-display');
   const script=name=>fileURLToPath(new URL('./check-pptx-'+name,import.meta.url));
   execFileSync('clang',['-fobjc-arc','-framework','AppKit','-framework','CoreGraphics','-framework','QuartzCore',
     script('native-display-macos.m'),'-o',displayHelper]);
-  execFileSync('swiftc',[script('recording.swift'),'-o',ax]);
-  const question=mode=>execFileSync(ax,[String(desktopPid),mode],{encoding:'utf8'}).trim();
+  const question = documentProbe(context, 'slide-recording');
   const displays=()=>JSON.parse(execFileSync(displayHelper,['state'],{encoding:'utf8'})).screens;
   assert.ok(!displays().some(screen=>screen.name==='Mokrew QA display'));
   const g=setup(context);
@@ -572,7 +572,7 @@ export async function checkShowRecording(context) {
   const bar='.office-slide-recording-bar';
   const begin='开始录制';
   const open=async live=>{
-    question('focus');
+    await question('focus');
     await until(()=>evaluate('document.hasFocus()'),'focus the test window');
     await g.tool(live?'演讲实录':'屏幕录制');
     await g.wait(overlay,'recording setup');
@@ -592,7 +592,7 @@ export async function checkShowRecording(context) {
       await open(live);
       const pick=live?begin:'选择屏幕与区域';
       await command(pick);
-      row.cancel=question('cancel-'+mode);
+      row.cancel=await question('cancel-'+mode);
       row.denial=await until(()=>evaluate(ui(overlay+' [role=status]')+'?.textContent'),'cancel native capture');
       assert.ok(!await evaluate('window.__recordStreams.some(stream=>stream.active)'));
       assert.match(row.denial,/未获授权/u);
@@ -605,7 +605,7 @@ export async function checkShowRecording(context) {
           await valueOf(overlay+' input[aria-label="水印文字"]','MOKREW QA');
         }
         await command(pick);
-        row.permission=question('record-'+mode);
+        row.permission=await question('record-'+mode);
         if(!live) {
           await g.wait(overlay+' .slide-recording-preview:not([hidden])','preview transient display');
           const sample=await evaluate(`(()=>{

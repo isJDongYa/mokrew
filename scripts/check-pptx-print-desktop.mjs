@@ -1,11 +1,11 @@
 import { finishedOutput } from './print-download.mjs';
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
+import { printPanelProbe } from './document-macos.mjs';
 import { unzipSync } from 'fflate';
 import { applyLiveWorkbenchTheme } from './check-pptx-visual-theme-desktop.mjs';
 
@@ -172,10 +172,9 @@ print(String(decoding: try JSONEncoder().encode(pages), as: UTF8.self))
 }
 
 export async function checkPptxNativePrintDesktop(context) {
-  const { activeDocument, call, desktopPid, evaluate, hit, host, mouseClick, openOffice, passed, project, savedChecklistSamples,
+  const { activeDocument, call, evaluate, hit, host, openOffice, passed, project, savedChecklistSamples,
     ui, until, valueOf } = context;
-  const probe = process.env.MOKREW_PPTX_NATIVE_PRINT_PROBE;
-  assert.ok(probe, 'provide the macOS native print panel probe');
+  const printPanel = printPanelProbe(context);
   const source = readFileSync(join(project, name));
   await openOffice(name, '.slide-surface[data-document-page="1"]');
   const id = await activeDocument();
@@ -195,15 +194,7 @@ export async function checkPptxNativePrintDesktop(context) {
       observer.disconnect();
     });
     observer.observe(document.body, { childList: true });`);
-  // A system print panel can suspend Chromium's mouse-release response until it is dismissed.
-  const [click, observed] = await Promise.allSettled([
-    mouseClick(control('button', '打印') + ':not(:disabled)'),
-    promisify(execFile)(probe, [String(desktopPid), '2'], { encoding: 'utf8', timeout: 24_000 }),
-  ]);
-  if (observed.status === 'rejected') throw observed.reason;
-  if (click.status === 'rejected' && !String(click.reason).includes('Window script timed out: Input.dispatchMouseEvent')) throw click.reason;
-  const native = JSON.parse(observed.value.stdout);
-  assert.ok(native.cancelled && native.controls.includes('PDF'), 'verify and cancel the native print panel');
+  const native = await printPanel(control('button', '打印') + ':not(:disabled)', 2);
   await until(() => evaluate('Boolean(window.pptxNativePrintPlan) && !document.querySelector(".office-print-frame, .office-print-export") && Boolean(' + ui(modal) + ')'),
     'cancel native printing and clean up its presentation-only output');
   const plan = await evaluate('window.pptxNativePrintPlan');

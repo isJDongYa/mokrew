@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import {execFile} from 'node:child_process';
+import { documentProbe, printPanelProbe } from './document-macos.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync,realpathSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {promisify} from 'node:util';
 import {filePanelFixtures} from './check-xlsx-file-panel-desktop.mjs';
 import {homeTools} from './check-xlsx-home-tools-desktop.mjs';
 export {filePanelFixtures};
-const run=promisify(execFile);
 function report(ctx,name,data){
  console.log('Verified',name,JSON.stringify(data));
  if(ctx.savedChecklistSamples)writeFileSync(join(ctx.savedChecklistSamples,name+'.json'),JSON.stringify(data,null,2));
@@ -31,6 +29,7 @@ export async function checkNativeWorkbookLocation(ctx){
  await t.click('.path-picker[open] .path-picker-accept');await t.wait(tab(second)+'[data-active=true]');
  await t.click(tab(first)+' button.title');await t.wait(tab(first)+'[data-active=true]');
  const path=realpathSync(join(ctx.project,second));
+ const revealProbe=documentProbe(ctx, 'workbook-location');
  const point=await ctx.mousePoint(tab(second)+' button.title');
  for(const type of ['mousePressed','mouseReleased'])await ctx.call('Input.dispatchMouseEvent',{type,...point,button:'right',clickCount:1});
  const reveal=menus+t.button('打开文件位置');
@@ -38,8 +37,7 @@ export async function checkNativeWorkbookLocation(ctx){
  const commands=await t.evaluate('Array.from(document.querySelectorAll(".sheet-file-tab-menu button"),n=>n.ariaLabel)');
  for(const name of ['保存','另存为','打开文件位置','属性','固定标签','在新的工作区中打开','关闭','全部'])assert.ok(commands.includes(name),name);
  await t.click(reveal);await t.gone(reveal);
- const probe=process.env.MOKREW_XLSX_NATIVE_PRINT_PROBE;
- const observed=(await run(probe,[String(ctx.desktopPid),path],{timeout:15500})).stdout.trim();
+ const observed=await revealProbe(path);
  assert.equal(observed,'selected','Finder selected the inactive workbook');
  await t.wait(tab(first)+'[data-active=true]');assert.equal(await ctx.activeDocument(),id);
  await t.select('C5');await t.shot('xlsx-native-file-return');
@@ -48,8 +46,7 @@ export async function checkNativeWorkbookLocation(ctx){
 }
 export async function checkNativeWorkbookPrint(ctx){
  const {first,t,digest}=await setup(ctx);
- const probe=process.env.MOKREW_XLSX_NATIVE_PRINT_PROBE;
- assert.ok(probe,'compile scripts/check-xlsx-print-macos.swift and supply the executable path');
+ const printPanel=printPanelProbe(ctx);
  const before=digest(first),initial=await t.status();
  await t.select('C5');
  const panel='.sheet-file-panel ';
@@ -73,15 +70,7 @@ export async function checkNativeWorkbookPrint(ctx){
      });
      observer.observe(document.body,{childList:true});
    })()`);
-   const [click,observed]=await Promise.allSettled([
-     ctx.mouseClick(trigger),
-     run(probe,[String(ctx.desktopPid)],{timeout:25000,encoding:'utf8'}),
-   ]);
-   if(observed.status==='rejected')throw observed.reason;
-   if(click.status==='rejected'&&!String(click.reason).includes('Window script timed out: Input.dispatchMouseEvent'))throw click.reason;
-   const result=JSON.parse(observed.value.stdout);
-   assert.equal(result.pid,ctx.desktopPid);
-   assert.ok(result.pdf&&result.print&&result.cancelled,JSON.stringify(result));
+   const result=await printPanel(trigger);
    await t.gone('.office-print-frame');await t.wait(t.grid+' td[data-cell=C5].worksheet-active-cell');
    const pages=await t.evaluate('Math.max(0,...window.workbookPrintFrames)');
    assert.ok(pages>0);
