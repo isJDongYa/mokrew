@@ -91,14 +91,17 @@ export function mountWordPages(app: Workbench, viewport: HTMLElement, toolbar: H
     const index = spreadRows.findIndex(row => page >= row.start && page <= row.end);
     return spreadRows[index + step]?.start ?? (step < 0 ? 0 : count + 1);
   }
-  function relayout(change: () => void): void {
+  function location() {
     const end = mode === 'continuous' && atEnd();
     const atJump = scroll.atTarget();
     const index = mode !== 'continuous' || atJump ? current : pageAtViewport();
     const page = pages[index - 1];
     const base = page ? position(page) - 8 : 0;
     const offset = (viewport.scrollTop - base) / Math.max(1, page ? visiblePage(page).height : 1);
-    change();
+    return { index, offset, end };
+  }
+  function restoreLocation({ index, offset, end }: ReturnType<typeof location>) {
+    const page = pages[index - 1];
     if (end) {
       current = count;
       viewport.scrollTop = viewport.scrollHeight;
@@ -108,6 +111,11 @@ export function mountWordPages(app: Workbench, viewport: HTMLElement, toolbar: H
     }
     scroll.mark();
     update();
+  }
+  function relayout(change: () => void): void {
+    const anchor = location();
+    change();
+    restoreLocation(anchor);
   }
   function jump(page: number, offset = 0): void {
     current = pageNumber(page, count);
@@ -214,5 +222,5 @@ export function mountWordPages(app: Workbench, viewport: HTMLElement, toolbar: H
     }, controls),
   });
   bindPageKeys(viewport, () => current, count, jump, options.signal, turn);
-  return { jump, relayout };
+  return { jump, relayout, location, restoreLocation };
 }

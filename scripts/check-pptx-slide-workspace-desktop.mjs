@@ -45,8 +45,7 @@ export async function checkPptxSlideWorkspaceDesktop(context) {
     await mouse('mousePressed', point);
     await mouse('mouseReleased', point);
   };
-  const fitPage = async () => {
-    await hit('fit the editable paper in its workspace', action('.slide-status-tools', '适应整页'));
+  const settleCanvas = async () => {
     // Wait for the ruler and scrollbar resize observers before measuring drag coordinates.
     await until(() => evaluate(`new Promise(resolve => {
       const rect = () => JSON.stringify(${ui(page)}.getBoundingClientRect().toJSON());
@@ -55,6 +54,10 @@ export async function checkPptxSlideWorkspaceDesktop(context) {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve(rect() === first)));
       });
     })`), 'fit the editable paper and settle the viewport geometry');
+  };
+  const fitPage = async () => {
+    await hit('fit the editable paper in its workspace', action('.slide-status-tools', '适应整页'));
+    await settleCanvas();
   };
   const theme = async (label, mode) => {
     await hit('open workbench account controls', '#activity [data-rail-view="account"]');
@@ -155,10 +158,13 @@ export async function checkPptxSlideWorkspaceDesktop(context) {
   assert.ok(Math.abs((crossing.x - original.x) * sheet.width / (await presentation()).slideSize.width - (release.x - grab.x)) <= 1);
   await ready();
   await panToLeft();
+  await settleCanvas();
   const partial = await rectangle(marker);
   const edge = await rectangle(page);
-  const outside = { x: edge.left - 9, y: partial.top + partial.height * .14 };
-  assert.ok(partial.left < outside.x && await owning(marker, outside));
+  // Keep the press outside the sheet and clear of the selected object's resize handles.
+  const outside = { x: edge.left - 9, y: partial.top + partial.height * .48 };
+  assert.ok(partial.left < outside.x && outside.x < edge.left && await owning(marker, outside));
+  assert.equal(await evaluate(`Boolean(document.elementFromPoint(${outside.x},${outside.y})?.closest('.office-slide-resize-handle'))`), false);
   const whollyOutside = { x: outside.x - (partial.right - edge.left) - 8, y: outside.y };
   const frame = await rectangle(viewport);
   assert.ok(whollyOutside.x > frame.left + 5, 'the editable viewport can show the off-slide destination');

@@ -10291,6 +10291,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordFocus.page = undefined;
     editableWordFragments = undefined;
     wordWindow = undefined;
+    wordPair?.setPrimaryPages();
     documentRoot.classList.toggle('pdf-document', document?.format === 'pdf');
     documentRoot.classList.toggle('sheet-document', document?.format === 'xlsx');
     documentRoot.toggleAttribute('data-word-paper-editor', document?.format === 'docx' && wordEditable());
@@ -10508,6 +10509,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           controller.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
         }
         setWordBodyCount(editorUI.get('docx').countWordBody(word));
+        wordPair.setPrimaryPages(pagesView);
         openPage = pagesView?.jump;
         if (wordPrefix && pagesView) {
           const pending=wordPrefix;

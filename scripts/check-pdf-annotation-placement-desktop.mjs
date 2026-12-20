@@ -223,7 +223,8 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
   const submit='.form-popover button[type=submit]';
   const original=readFileSync(join(project,fixture));
   const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
-  const annotations=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.pages[0].annotations;
+  const firstPage=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+  const annotations=async()=> (await firstPage()).pages[0].annotations;
   const withText=async text=>(await annotations()).find(annotation=>annotation.contents===text);
   async function point(x,y) {
     return until(()=>evaluate(`(() => {
@@ -239,7 +240,7 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   };
   const placement=async(label,type)=>{
-    const current=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+    const current=(await firstPage());
     await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(String(current.astRevision.revision))
       +' && '+ui('.pdf-document')+'?.dataset.pdfTool==="annotation"'),'settle the correct native page before opening the annotation menu');
     await hit('open the in-page annotation selector',menu);
@@ -394,8 +395,13 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
   await until(()=>withText('n-page text annotation'),'write the annotation contents without removing the object');
   await hit('undo the actual character deletion','.office-quick-actions button[aria-label="撤销"]:enabled');
   await until(()=>withText('In-page text annotation'),'recover the original annotation text');
-  await until(()=>evaluate('Boolean('+ui(freeFrame)+')'),'restore the object selection after undoing the text change');
+  // Undo advances the session counter while restoring an older page AST.
+  const restoredRevision=String((await firstPage()).astRevision.revision);
+  await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(restoredRevision)
+    +' && '+ui('.pdf-document')+'?.dataset.pdfTool==="annotation" && Boolean('+ui(freeFrame)+')'),
+    'restore the selected FreeText frame for the undo revision');
   await evaluate(ui('.pdf-document')+'.focus()');
+  assert.equal(await evaluate('document.activeElement === '+ui('.pdf-document')),true);
   await key('Delete','Delete',46);
   await until(async()=> !(await withText('In-page text annotation')),'Delete on the selected object removes the annotation');
   await hit('undo object deletion','.office-quick-actions button[aria-label="撤销"]:enabled');
@@ -446,7 +452,7 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
   assert.equal(ellipse.opacity,.62);
   assert.deepEqual(ellipse.interiorColor.map(value=>Math.round(value*255)),[246,206,83]);
   assert.ok(Math.abs(ellipse.rect[2]-ellipse.rect[0]-(ellipse.rect[3]-ellipse.rect[1]))<.01);
-  const revision=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.astRevision.revision;
+  const revision=(await firstPage()).astRevision.revision;
   await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(String(revision))),
     'finish painting the new ellipse before opening its defaults');
   await hit('set an unfilled shape without touching the saved ellipse',command('设置新形状样式'));
@@ -492,7 +498,7 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
   await theme('深色','dark');
   await until(async()=>await pixels()===rendered,'repaint the same appearance after restoring the dark theme');
   await shot('pdf-native-annotations-dark-theme');
-  const index=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.annotationIndex;
+  const index=async()=> (await firstPage()).annotationIndex;
   const selectedBatch=async()=>{
     for (const name of ['现场便签','In-page text annotation']) {
       const row='.pdf-review-row[aria-label='+JSON.stringify(name)+']';

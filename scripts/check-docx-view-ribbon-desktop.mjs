@@ -570,6 +570,20 @@ async function panes(context,t,label){
   if(label)t.log(label,{pair});return pair;
 }
 const scroll=async(context,selector,fraction)=>context.evaluate('('+function(s,n){const v=document.querySelector(s);v.scrollTop=n*(v.scrollHeight-v.clientHeight);return v.scrollTop}+')('+q(selector)+','+fraction+')');
+async function paneAnchor(context,t,selector,label){
+  const point=await context.evaluate('('+function(selector){
+    const view=document.querySelector(selector),y=view.getBoundingClientRect().top+1;
+    const pages=[...view.querySelectorAll('.office-page')];
+    const index=pages.findIndex(p=>p.getBoundingClientRect().bottom>y);
+    const page=pages[index].getBoundingClientRect();
+    return {index,offset:(y-page.top)/page.height,height:page.height};
+  }+')('+q(selector)+')');
+  t.log(label,{point});return point;
+}
+function samePaneLocation(origin,restored) {
+  assert.equal(restored.index,origin.index);
+  assert.ok(Math.abs(restored.offset-origin.offset)*restored.height<6,JSON.stringify({origin,restored}));
+}
 export async function viewSplit(context){
   const t=await start(context,longBook[0],'t287'),{d,word}=t;
   const {call,mousePoint,until,evaluate}=context;
@@ -589,11 +603,21 @@ export async function viewSplit(context){
   const active=await panes(context,t,'left active');assert.ok(active[0].x<active[1].x&&active[1].top>2500);
   await t.step('edit active pane',()=>d.typing('左窗'));
   const now=await d.word();assert.equal(now.blocks[1].text,top.text.slice(0,3)+'左窗'+top.text.slice(3));assert.equal(now.blocks.at(-1).text,end.text);
+  await t.idle();
+  const waiting=await paneAnchor(context,t,other,'right after editing left');
   await t.shot('left-edit');await t.view('切换窗口');
   await until(async()=>(await panes(context,t))[0].top>2500,'activate bottom location');
-  const chosen=await panes(context,t,'before close');await options('取消拆分');
-  await d.observe('.word-paired-view[hidden]');const closed=await panes(context,t,'closed');
-  assert.ok(closed[0].top>2500&&!closed[1].height);assert.ok(Math.abs(closed[0].top-chosen[0].top)<50);
+  await t.idle();
+  const chosen=await panes(context,t,'before close');
+  const current=await paneAnchor(context,t,body,'active before close');
+  samePaneLocation(waiting,current);
+  await options('取消拆分');
+  await d.observe('.word-paired-view[hidden]');await t.idle();
+  const closed=await panes(context,t,'closed');
+  const restored=await paneAnchor(context,t,body,'active after close');
+  samePaneLocation(current,restored);
+  assert.ok(closed[0].top>2500&&!closed[1].height);
+  if (current.height===restored.height) assert.ok(Math.abs(closed[0].top-chosen[0].top)<2);
   await t.shot('closed');await t.cold('split');context.passed('UI-T287');
 }
 
@@ -807,22 +831,12 @@ export async function checkLocalWindowSplit(context){
     await scroll(context,body,.62);await t.idle();
     const active=await panes(context,t,axis+' independent');
     assert.ok(active[0].top>1000 && Math.abs(active[1].top-moved[1].top)<3);
-    const anchor=async stage=>{
-      const point=await context.evaluate('('+function(selector){
-        const view=document.querySelector(selector),y=view.getBoundingClientRect().top+1;
-        const pages=[...view.querySelectorAll('.office-page')];
-        const index=pages.findIndex(p=>p.getBoundingClientRect().bottom>y);
-        const page=pages[index].getBoundingClientRect();
-        return {index,offset:(y-page.top)/page.height,height:page.height};
-      }+')('+q(body)+')');
-      t.log(axis+' '+stage,{point});return point;
-    };
+    const anchor=stage=>paneAnchor(context,t,body,axis+' '+stage);
     const origin=await anchor('anchor');
     await t.shot(axis);await options('取消拆分');await d.observe('.word-paired-view[hidden]');await t.idle();
     const closed=await panes(context,t,axis+' closed');assert.equal(closed[1].height,0);
     const restored=await anchor('restored');
-    assert.equal(restored.index,origin.index);
-    assert.ok(Math.abs(restored.offset-origin.offset)*restored.height<6);
+    samePaneLocation(origin,restored);
     if(restored.height===origin.height)assert.ok(Math.abs(closed[0].top-active[0].top)<2);
     await t.noChange();
   }

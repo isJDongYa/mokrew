@@ -12,7 +12,8 @@ import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 type PairMode = 'primary' | 'secondary' | 'both' | 'split' | 'compare';
 type Asset = { mime: string; base64: string };
 type Caret = { paragraph: string; offset: number };
-type Position = { top: number; left: number };
+type Pages = ReturnType<typeof mountWordPages>;
+type Position = { top: number; left: number; anchor?: ReturnType<Pages['location']> };
 type Comparison = {
   left: Tab;
   right: Tab;
@@ -23,11 +24,6 @@ type Comparison = {
 };
 // Only currently open tabs participate. A comparison never reopens a file from disk.
 const comparisons = new WeakMap<Tab,Comparison>();
-const position = (view: HTMLElement) => ({ top:view.scrollTop, left:view.scrollLeft });
-const restore = (view: HTMLElement, at?: Position) => {
-  if (at) view.scrollTo({ ...at, behavior:'instant' });
-};
-
 export function createWordPairedView(app: Workbench, center: HTMLElement, primary: HTMLElement, key: string, tab: Tab, handlers: {
   render: (viewport: HTMLElement, other?: Fields) => HTMLElement[];
   readOther: (other: Tab, signal: AbortSignal) => Promise<Fields>;
@@ -87,6 +83,22 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   let mounted = false;
   let primaryScroll = 0;
   let secondaryScroll = Number(localStorage.getItem(key+':scroll')) || 0;
+  // Switching sides exchanges two renderers whose paper scales can differ.
+  // Save an address in the document, then place it in the receiving renderer.
+  let primaryPages: Pages | undefined;
+  let secondaryPages: Pages | undefined;
+  const pager = (view: HTMLElement) => view === primary ? primaryPages : secondaryPages;
+  const position = (view: HTMLElement): Position => ({
+    left: view.scrollLeft, top: view.scrollTop, anchor: pager(view)?.location(),
+  });
+  function restore(view: HTMLElement, at?: Position) {
+    if (!at) return;
+    const pages = pager(view);
+    if (at.anchor && pages) {
+      view.scrollLeft = at.left;
+      pages.restoreLocation(at.anchor);
+    } else view.scrollTo({ top:at.top, left:at.left, behavior:'instant' });
+  }
   let frame = 0;
   let ready = 0;
   let stopped = false;
@@ -231,14 +243,15 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     follow(viewport,primary);
   },{passive:true});
 
-  function refresh() {
+  function refresh(previous?: Position) {
     if (!enabled || !active()) return;
     request?.abort();
     const controller = new AbortController();
     const {signal} = controller;
     request = controller;
     const other = peer();
-    const target = other ? pair?.positions.get(other) : undefined;
+    const target = other ? pair?.positions.get(other) : previous;
+    secondaryPages = undefined;
     viewport.replaceChildren();
     controls.replaceChildren();
     label.textContent = other?.name ?? local(['第二视图','Second view']);
@@ -251,7 +264,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       const page = dual() ? 1 : Math.max(1, Number(localStorage.getItem(key+':page')) || 1);
       const papers = pages.map(paper => ({ width:parseFloat(paper.style.inlineSize), height:parseFloat(paper.style.minBlockSize), label:paper.dataset.pageLabel }));
       let stream: ReturnType<typeof wordPageWindow> | undefined;
-      mountWordPages(app,viewport,controls,pages,{
+      secondaryPages = mountWordPages(app,viewport,controls,pages,{
         initial:page,signal,modeKey:key+(dual()?':pane-mode':':page-mode'),papers,
         select(index) {
           if (!dual()) localStorage.setItem(key+':page',String(index));
@@ -339,7 +352,12 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     controls.replaceChildren();
     localStorage.removeItem(key+':scroll');
     secondaryScroll = 0;
-    if (wasDual) { restore(primary,at); primary.focus({preventScroll:true}) }
+    secondaryPages = undefined;
+    if (wasDual) {
+      cancelAnimationFrame(frame);
+      restore(primary,at);
+      primary.focus({preventScroll:true});
+    }
   }
   function splitAs(axis:'horizontal'|'vertical') {
     finish();
@@ -600,12 +618,15 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       if (pair && !others.includes(peer()!)) close();
       if (detached?.other && !others.includes(detached.other)) {closeWindow();handlers.changed()}
     },
+    setPrimaryPages(pages?: Pages) { primaryPages = pages },
     rebuild() {
       if(hasWindow())requestAnimationFrame(refreshWindow);
-      if (mounted && pair && peer()) pair.positions.set(peer()!,position(viewport));
+      const previous = mounted && viewport.clientHeight ? position(viewport) : undefined;
+      if (previous && pair && peer()) pair.positions.set(peer()!,previous);
       request?.abort();
       mounted=false;
-      visibility(false);
+      if (previous && layout === 'split' && applied === layout && active()) refresh(previous);
+      else visibility(false);
     },
     stop() {
       if (pair && peer() && mounted && primary.isConnected && primary.clientHeight) {
