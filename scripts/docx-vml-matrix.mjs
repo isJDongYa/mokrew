@@ -35,7 +35,7 @@ const image=unzipSync(readFileSync(join(root,'__echoink_document_fixtures__','do
 contents['word/media/picture.png']=image;
 contents['[Content_Types].xml']=strToU8(strFromU8(contents['[Content_Types].xml']).replace('</Types>',
   '<Override PartName="/word/media/picture.png" ContentType="image/png"/></Types>'));
-contents[rel]=strToU8('<Relationships xmlns="'+pkgNs+'"><Relationship Id="mixed" Type="urn:example/other" Target="other.xml"/><Relationship Id="photo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/picture.png"/></Relationships>');
+contents[rel]=strToU8('<Relationships xmlns="'+pkgNs+'"><Relationship Id="mixed" Type="urn:example/other" Target="other.xml"/><Relationship Id="photo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/picture.png"/><Relationship Id="target" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/archive" TargetMode="External"/></Relationships>');
 contents['word/other.xml']=strToU8('<sample/>');
 const template=Buffer.from(zipSync(contents,{level:1,mtime:new Date(2001,0,1)}));
 const witness=(tree,index=0)=>tree.children[0].children[0].children[index];

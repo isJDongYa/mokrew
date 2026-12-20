@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {strFromU8,unzipSync} from 'fflate';
 import {open,page,q} from './check-docx-story-paper-desktop.mjs';
 import {files} from './check-docx-vml-resize-desktop.mjs';
 export {files};
@@ -99,4 +101,72 @@ export async function vmlPosition(c){
   const {changed}=await t.save();
   assert.deepEqual(changed,['word/document.xml']);assert.deepEqual(await read('reopen'),expected);
   await c.shot('vml-position-reopened');c.passed('UI-J061');
+}
+
+// Exercise both a small generated variant and, when supplied, a locally
+// resaved survey. The external archive is only read, never written back.
+function presetInput(xml,parts){
+  const source=process.env.MOKREW_TEST_DOCX_VML_REFERENCE;
+  if(source){
+    const imported=unzipSync(readFileSync(source));
+    const body=strFromU8(imported['word/document.xml']);
+    assert.ok(ids.every(id=>body.includes('id="'+id+'"')));
+    for(const key of Object.keys(parts))delete parts[key];
+    // ZIP directory records are not OPC parts. Only omit empty directories
+    // while preparing the input so every actual part is compared on save.
+    for(const [key,bytes] of Object.entries(imported)){
+      if(key.endsWith('/'))assert.equal(bytes.length,0);
+      else parts[key]=bytes;
+    }
+    return body;
+  }
+  return xml.replace('<v:oval id="tight-marker"', '<v:shape type="#Gate" o:spt="3" id="tight-marker"')
+    .replace('</v:oval>','</v:shape>')
+    .replaceAll(/<v:rect [^>]*>|<v:shape type="#Gate"[^>]*>/gu,
+      tag=>tag+'<v:imagedata o:title=""/>');
+}
+
+export async function vmlPreset(c){
+  const t=await open(c,files[0],'vml-preset',presetInput);
+  const read=async stage=>{
+    const items=await Promise.all(ids.map(async id=>(await t.test.read({scope:'drawings',id})).item));
+    const [marker,photo,ellipse,band,behind]=items;
+    assert.equal(marker.wrap,'square');assert.equal(ellipse.wrap,'tight');assert.equal(photo.wrap,'through');
+    assert.equal(marker.geometry,'rect');assert.equal(ellipse.geometry,'oval');assert.equal(band.geometry,'rect');
+    assert.ok(behind.anchor.behindText);assert.ok(photo.resourceId);
+    assert.ok(items.every(x=>x.paragraphId===marker.paragraphId));
+    await t.d.observe(square);
+    const drawn=await c.evaluate('('+function(selector){
+      const page=document.querySelector(selector);
+      return Array.from(page.querySelectorAll('[data-word-vml-shape],[data-word-vml-image]'),n=>({
+        id:n.dataset.wordVmlShape??n.dataset.wordVmlImage,wrap:n.dataset.wordWrap,ellipse:n.style.borderRadius==='50%',
+        anchor:n.dataset.wordFloatingAnchor,plane:n.parentNode.dataset.wordFloatPlane}));
+    }+')('+q(page(1))+')');
+    t.log(stage,{items,drawn});
+    assert.deepEqual(drawn.map(i=>i.id).sort(),[...ids].sort());
+    assert.equal(drawn.find(x=>x.id==='tight-marker').ellipse,true);
+    assert.equal(drawn.find(x=>x.id==='behind-marker').plane,'behind');
+    assert.ok(drawn.every(x=>x.anchor===marker.paragraphId));
+    return items.map(({id,paragraphId,geometry,horizontalOffset,verticalOffset,wrap,resourceId})=>
+      ({id,paragraphId,geometry,horizontalOffset,verticalOffset,wrap,resourceId}));
+  };
+  const before=await read('input');
+  await c.shot('vml-preset-open');
+  const marker=before[0];
+  await t.edit(async()=>{
+    const point=await c.evaluate('(()=>{const r=document.querySelector('+q(square)+').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()');
+    for(const type of ['mousePressed','mouseReleased'])await c.call('Input.dispatchMouseEvent',{
+      type,...point,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1});
+    await t.click('[role=menuitem][aria-label="图形大小与旋转…"]');
+    await t.d.fill('horizontalOffset',String(marker.horizontalOffset+11));await t.d.submit();
+  });
+  const changed=[{...marker,horizontalOffset:marker.horizontalOffset+11},...before.slice(1)];
+  assert.deepEqual(await read('changed'),changed);
+  await t.round(async(stage,n)=>assert.deepEqual(await read(stage),n?changed:before));
+  const {a,b,changed:parts}=await t.save();
+  assert.deepEqual(parts,['word/document.xml']);
+  const images=archive=>strFromU8(archive['word/document.xml']).match(/<v:imagedata\b[^>]*>/gu);
+  assert.equal(images(a).length,5);assert.deepEqual(images(a),images(b));
+  assert.deepEqual(await read('reopen'),changed);
+  await c.shot('vml-preset-reopened');c.passed('DOCX-VML-preset');
 }

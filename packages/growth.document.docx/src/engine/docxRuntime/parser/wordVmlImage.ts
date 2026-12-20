@@ -7,15 +7,26 @@ type Context = {
   partDiagnostics?: {code:string; part:string; id:string; role:string}[];
 };
 
+type Element = Parameters<typeof getOoxmlAttribute>[0];
+function imageRelationship(element: Element) {
+  return getOoxmlAttribute(element, ns.relationshipAttributes, 'id')
+    ?? getOoxmlAttribute(element, ns.strictRelationshipAttributes, 'id')
+    ?? getOoxmlAttribute(element, ns.officeVml, 'relid');
+}
+
+// Empty image metadata does not turn a filled vector into a picture.
+// Retain actual references, even invalid ones, for the image diagnostics.
+export function vmlImageReference(element: Element) {
+  return imageRelationship(element) !== undefined || !!getOoxmlAttribute(element, '', 'src');
+}
+
 // o:relid is the older spelling of the local image relationship. Never
 // resolve an unrelated Office-valued attribute as a relationship, or use
 // the document's .rels for a reference authored in a header/footer.
-export function wordVmlImage(element: Parameters<typeof getOoxmlAttribute>[0], links: ReadonlyMap<string, Link>,
+export function wordVmlImage(element: Element, links: ReadonlyMap<string, Link>,
   context: Context, part: string, role: string) {
   if (!element) return;
-  const id = getOoxmlAttribute(element, ns.relationshipAttributes, 'id')
-    ?? getOoxmlAttribute(element, ns.strictRelationshipAttributes, 'id')
-    ?? getOoxmlAttribute(element, ns.officeVml, 'relid');
+  const id = imageRelationship(element);
   if (id === undefined) return;
   const fail = (code: string) => {
     context.partDiagnostics?.push({code, part, id, role});

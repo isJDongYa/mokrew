@@ -4,7 +4,7 @@ import { extendedSymbol } from '../wordExtendedSymbol.js';
 import { activeDrawingBlips, shapeVisibility } from '../wordHiddenAppearance.js';
 import { retainedDrawingCommands } from './wordDrawingCommands.js';
 import { decorativeDrawing, pictureResolution } from './wordOfficeFeatures.js';
-import { wordVmlImage } from './wordVmlImage.js';
+import { wordVmlImage, vmlImageReference } from './wordVmlImage.js';
 import { diagramReference } from '../wordDiagramOptions.js';
 import { chartExRoot } from './wordChartEx.js';
 import { chartExNamespace, wordChartReferenceIssue } from '../wordChartDrawing.js';
@@ -651,7 +651,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         if (shapeId && oleShapeIds.has(shapeId.toLowerCase()))
             continue;
         const surface = parseVmlDrawingSurface(shape);
-        const imageData = directVmlChildren(shape, 'imagedata');
+        const imageData = directVmlChildren(shape, 'imagedata').filter(vmlImageReference);
         for (const image of imageData) {
             const link = wordVmlImage(image, relationships, context, sourcePartPath, 'imagedata');
             if (!link) continue;

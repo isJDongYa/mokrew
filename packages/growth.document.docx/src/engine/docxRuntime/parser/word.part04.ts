@@ -740,6 +740,12 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
     const textBox = directVmlChildren(shape, 'textbox')[0];
     const story = textBox && directWordChild(textBox, 'txbxContent');
     const group = shape.name.localName === 'group';
+    const shapeType = getOoxmlAttribute(shape, '', 'type');
+    // MS-ODRAW MSOSPT. An explicit Office preset can describe the contour
+    // even when the part contains no corresponding shapetype definition.
+    const preset = shape.name.localName === 'shape' && !getOoxmlAttribute(shape, '', 'path')
+        ? getOoxmlAttribute(shape, OOXML_NAMESPACE.officeVml, 'spt') : undefined;
+    const basic = preset === '1' ? 'rect' : preset === '2' ? 'roundrect' : preset === '3' ? 'oval' : undefined;
     const fill = directVmlChildren(shape, 'fill')[0];
     const stroke = directVmlChildren(shape, 'stroke')[0];
     const textPath = directVmlChildren(shape, 'textpath')[0];
@@ -790,8 +796,8 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
         ...optional('rotation', numericStyleValue(style.get('rotation'))),
         ...optional('wrap', parseVmlWrap(shape)),
         ...optional('text', story ? visibleText(story) || undefined : undefined),
-        ...optional('geometry', group ? 'group' : getOoxmlAttribute(shape, undefined, 'type')
-            ?? shape.name.localName),
+        geometry: group ? 'group' : basic ?? shapeType ?? shape.name.localName,
+        ...optional('shapeType', basic ? shapeType : undefined),
         ...optional('coordinateOrigin', coordinateOrigin),
         ...optional('coordinateSize', coordinateSizePair
             ? { width: coordinateSizePair.x, height: coordinateSizePair.y }

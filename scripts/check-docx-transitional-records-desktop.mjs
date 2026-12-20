@@ -22,6 +22,9 @@ export async function checkDocxTransitionalRecords(context) {
   const first=paper(1), art=first+' [data-word-page-border-art]';
   const artColors=[[61,104,129],[68,106,81],[145,75,66]];
   async function verifyArt(stage) {
+    // Reopening restores the last scroll position, which may leave the
+    // header above the viewport after editing. Inspect the top edge itself.
+    await evaluate(ui(first)+'.scrollIntoView({block:"start",behavior:"instant"})');
     await until(()=>evaluate(`(() => {
       const artwork=Array.from(document.querySelectorAll(${JSON.stringify(art)}));
       return artwork.length === 3 && artwork.every(tile=>tile.style.backgroundImage.startsWith('url(') && tile.offsetWidth>12);
@@ -77,6 +80,8 @@ export async function checkDocxTransitionalRecords(context) {
   const header=first+' > header[data-word-story="header"]';
   await until(()=>evaluate('Boolean('+ui(header)+')'),'find the existing page header');
   await evaluate(ui(header)+'.dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))');
+  const active=header+'[data-word-story-active]';
+  await hit('open the selected header settings',active+' [aria-label="页眉页脚设置"]');
   const story='.word-story-dialog[open]';
   const checkbox=story+' input[aria-label="奇偶页不同"]';
   await until(()=>evaluate('Boolean('+ui(checkbox)+')'),'enter the native header settings editor');
@@ -84,6 +89,7 @@ export async function checkDocxTransitionalRecords(context) {
   await until(()=>evaluate(ui(checkbox)+'?.checked && Boolean('+ui(story+' fieldset:not(:disabled)')+')'),'update another setting in the same part');
   await click(story+' button[aria-label="关闭"]');
   await until(()=>evaluate('!'+ui(story)),'finish the native header settings edit');
+  await hit('return from the edited header to the certificate',active+' button[aria-label="关闭页眉页脚编辑"]');
   await saveDocument();
 
   const saved=unzipSync(readFileSync(path));

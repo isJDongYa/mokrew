@@ -112,7 +112,7 @@ export function vmlCases(source){
     const name=attrName(key,a),source=a.ref?get('attribute',name):null;
     const type=source?qualify(source.prefix,source.type):a.ref?'r:ST_RelationshipId':qualify(key,a.type);
     const choices=enums.get(type);
-    const value=name.startsWith('r:')&&key==='v'?'photo':choices?.[0]??basic[type]??defaults[name]??'mixed';
+    const value=name==='r:href'&&key==='v'?'target':name.startsWith('r:')&&key==='v'?'photo':choices?.[0]??basic[type]??defaults[name]??'mixed';
     return [{name,source,type,required:a.use==='required',value,invalid:choices?.length?'unknown':bad[type],initial:a.default??source?.default}];
   });
   const add=(id,label,tag,fragment,valid=true,application=valid)=>{
