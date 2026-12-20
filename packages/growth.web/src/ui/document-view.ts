@@ -25,6 +25,7 @@ import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
 import { wordBackgroundChoice } from './word-background.js';
+import {wordImageText,type ImageTextMode} from './word-image-text.js';
 import { wordDocumentOutput } from './word-document-output.js';
 import { wordOutputPages } from './word-output-pages.js';
 import { openWordDocument, rememberWordDocument, wordDocumentMenus, wordRecentDocuments } from './word-open-document.js';
@@ -355,7 +356,7 @@ import { renderWordWatermark } from './word-watermark.js';
 import { pictureStyleTool, openWordPictureStyle } from './word-picture-style.js';
 import {pickTransparentColor} from './word-picture-retouch.js';
 import { wordPictureBatch, type WordPictureTask } from './word-picture-batch.js';
-import { wordPictureLayers, mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
+import { wordPictureLayers, pictureExtraction, mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
 import type { WordDrawingControls } from './word-picture.js';
 import { openWordPageNumbers, openWordPageStory, pageNumberBoundary, paperPageNumbers, wordPageStoryTarget, wordStoryTab } from './word-page-story.js';
 import type { WordPageStory, WordStorySurface } from './word-page-story.js';
@@ -4259,6 +4260,53 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       read:resource=>app.api<{mime:string;base64:string}>('document.resource',{...scope,resource,revision},signal)});
   }
 
+  function openWordImageText(mode:ImageTextMode,picture?:Fields) {
+    if(document?.format!=='docx' || !app.localRuntime || !request || disposed)return;
+    const {revision,id}=document,signal=request.signal;
+    const cancel=wordFileReturn(),range=currentWordRange();
+    const selected=range&&!range.collected ? wordClipboardSelection(range) : undefined;
+    const valid=()=>{
+      if(signal.aborted || disposed || !app.localRuntime || document?.id!==id || document?.revision!==revision)
+        throw new Error(local(['文稿已更改，请重新选择。','The document changed. Select it again.']));
+    };
+    const resource=text(picture?.resourceId);
+    const drawing=text(picture?.drawingId);
+    const source=picture?async(cancel:AbortSignal)=>{
+      valid();
+      const data=await app.api<{mime:string;base64:string}>('document.resource',
+        {...scope,resource,revision},cancel,false,true);
+      valid();
+      const bytes=Uint8Array.from(atob(data.base64),v=>v.charCodeAt(0));
+      return new File([bytes],text(picture.name)||local(['文稿图片','Document image']),{type:data.mime});
+    }:undefined;
+    const anchor=text(picture?.anchorParagraphId)||text(wordTarget.paragraph?.id);
+    const locked=!wordEditable()||wordStoryEdit||obj(snapshot.word).trackChanges===true||
+      obj(obj(obj(snapshot.word).settings).documentProtection).enforcement===true;
+    let insert:((value:string)=>Promise<void>)|undefined;
+    if(!locked && picture && anchor)insert=async value=>{
+      valid();
+      if(wordTarget.picture?.drawingId!==drawing)throw new Error(local(['请重新选择图片。','Select the picture again.']));
+      let previous=anchor;
+      const commands=value.split('\n').map(line=>{
+        const paragraphId=newWordParagraphId();
+        const command={kind:'word.insertParagraph',afterParagraphId:previous,paragraphId,text:line};
+        previous=paragraphId;
+        return command;
+      });
+      const end=commands.at(-1)!.text.length;
+      await applyCommand({command:{kind:'document.batch',commands}},undefined,{after:wordParagraphSelection(previous,end,end)});
+    };
+    else if(!locked && !picture && selected)insert=async value=>{
+      valid();
+      await pasteWord('plain',{plain:value},selected,range);
+    };
+    wordImageText(tools,{mode,scope,signal,source,cancel,insert,
+      create:async(value)=>{
+        valid();
+        if(!await app.newWordDraft(tab,value))throw new Error(local(['未能新建文字文稿。','Could not create a document.']));
+      }});
+  }
+
   function fileCommands():WordFileAction[] {
     if(!document)return [];
     const item = document;
@@ -4274,7 +4322,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         icon: 'shield-check', disabled: true, disabledReason: local(['原始签名仅供查看', 'The original signature is read-only']), run: () => undefined,
       }] : []),
       ...(item.format==='docx' ? [{
-        fileCommand: 'new' as const, label:local(['新建…','New…']),icon:'file-plus',run:newWordDraft,children:[wordTemplateChoice(),...wordDefaultTemplates()],
+        fileCommand: 'new' as const, label:local(['新建…','New…']),icon:'file-plus',run:newWordDraft,children:[
+          wordTemplateChoice(),...wordDefaultTemplates(),
+          ...(app.localRuntime?[{label:local(['从图片取字新建','New from picture text']),icon:'scan-line',run:()=>openWordImageText('document')}]:[]),
+        ],
       },{
         fileCommand: 'open' as const, label:local(['打开','Open']), icon:'folder-open', run:chooseLocalWordDocument,
       }]:[]),
@@ -6862,6 +6913,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         },
       });
     },
+    wordImageText:app.localRuntime?openWordImageText:undefined,
     wordImportPdf:app.localRuntime?()=>{
       if (document?.format==='docx' && request) wordPdfImport(app,tab.workspaceId,document.path,request.signal,
         downloadOfficeAsset,(word,viewport)=>renderWordPapers(word,viewport,false,true,true),openLocalWordDocument);
@@ -12188,7 +12240,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const onLeft = box.right + 31 > right && box.left - 31 >= left;
     const x = onLeft ? box.left - 31 : Math.max(left, Math.min(box.right + 9, right - 22));
     const extra=frame.querySelector('.word-picture-fold')?26:0;
-    const y = Math.min(bottom - 100-extra, Math.max(top+extra,box.top - 14));
+    const buttons=frame.querySelectorAll(':scope > .word-picture-layout-handle, :scope > .word-picture-more').length;
+    const y = Math.min(bottom - (26*buttons-4), Math.max(top+extra,box.top - 14));
     frame.toggleAttribute('data-tools-left', onLeft);
     frame.toggleAttribute('data-tools-outside', box.bottom < top || box.top > bottom || box.right < left || box.left > right);
     frame.style.setProperty('--word-tool-x', (x - box.left) + 'px');
@@ -14747,7 +14800,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             canEditPicture && !protectedPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
             ...wordDrawingControls(image, pictureId, float),
             ratio: () => image.lockAspect===true,
-            quick: image.pictureUnavailable ? undefined : {local, crop:()=>startWordPictureCrop(pictureId), rotate:()=>command({command:{
+            quick: image.pictureUnavailable ? undefined : {local,
+              recognize:view.wordImageText&&resource&&!image.vectorResourceId&&!obj(image.pictureSources).linked?()=>{
+                if(wordTarget.picture?.drawingId===pictureId&&wordEditable())view.wordImageText?.('text',selectedPicture);
+              }:undefined,
+              crop:()=>startWordPictureCrop(pictureId), rotate:()=>command({command:{
               kind:'word.setImageProperties', drawingId:pictureId, rotation:(number(image.rotation)+90)%360,
             }}),more:anchor=>{
               if(wordTarget.picture?.drawingId!==pictureId||!wordEditable())return;
@@ -17338,6 +17395,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           captureWordCopy(tab.workspaceId,copied)();
           if(cut && valid())await applyCommand({command:{kind:'word.deleteDrawing',drawingId}});
         });
+        const extraction=pictureExtraction(view,current);
         const layers=wordPictureLayers(view,current,wordTarget.floatingPeers??[],false);
         const arrange=(direction:'forward'|'backward')=>{
           const {boundary,step,options}=layers(direction);
@@ -17378,6 +17436,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             {label:'PNG',run:()=>view.processWordPictures?.('png',drawingId)},
             {label:'JPEG',run:()=>view.processWordPictures?.('jpeg',drawingId)},
           ]},
+          ...(extraction.length?[{label:local(['提取图片与文字','Extract picture and text']),icon:'scan-line',
+            children:extraction,run:()=>{}}]:[]),
           {label:local(['图片压缩','Compress pictures']),icon:'minimize-2',run:()=>view.processWordPictures?.('compress',drawingId)},
           {label:local(['更改图片','Change picture']),icon:'image-up',run:()=>{},children:[{
             label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(view,frame,current),

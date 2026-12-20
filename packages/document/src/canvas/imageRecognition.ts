@@ -6,6 +6,18 @@ export type OcrWord = { start: number; end: number; rect: Box };
 export type OcrDescriptor={revision:number;system:string};
 export type OcrLine = { alternatives?:{text:string;confidence:number}[]; text: string; rect: Box; confidence: number; words?: OcrWord[] };
 
+// Recognition takes an already cropped bitmap. Reject oversized inputs before starting a native process.
+export function recognitionPng(raw:unknown):Buffer {
+  if (typeof raw!=='string' || raw.length>16_000_000) throw new RangeError('Select a smaller image region');
+  const png=Buffer.from(raw,'base64');
+  if(png.length<33 || png.toString('base64')!==raw ||
+    !png.subarray(0,16).equals(Buffer.from('89504e470d0a1a0a0000000d49484452','hex')))
+    throw new TypeError('Local text recognition requires a PNG image');
+  const width=png.readUInt32BE(16),height=png.readUInt32BE(20);
+  if(!width || !height || width>32_000_000/height) throw new RangeError('Select a smaller image region');
+  return png;
+}
+
 export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (path: string) => boolean) {
   if (process.platform !== 'darwin') return {
     async languages() { return { available: false, languages: [] as string[] } },

@@ -2100,8 +2100,13 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         view.compressWordCopy&&tools.action(['文件压缩','Compress file'],'minimize-2',view.compressWordCopy),
         documentOutput,
         view.wordImportPdf && tools.action(['PDF 转 Word','PDF to Word'],'file-input',view.wordImportPdf),
+        view.wordImageText && tools.menu(['图片转文字','Image to text'],'scan-line',[
+          {label:tools.label(['提取文字','Extract text']),icon:'text',run:()=>view.wordImageText?.('text')},
+          {label:tools.label(['转为文档','Create document']),icon:'file-text',run:()=>view.wordImageText?.('document')},
+        ]),
         view.wordImportPdf && tools.menu(['本机转换','Local conversion'],'repeat',[
           {label:tools.label(['PDF 转可编辑文稿','Convert PDF to editable document']),icon:'file-input',run:view.wordImportPdf},
+          ...(view.wordImageText?[{label:tools.label(['图片转文字','Image to text']),icon:'scan-line',run:()=>view.wordImageText?.('text')}]:[]),
         ]),
         view.wordExportPdf && tools.primary(tools.action(['输出为 PDF','Export PDF'],'file-down',view.wordExportPdf)),
         view.wordExportPdf && tools.menu(['输出工具','Export tools'],'folder-output',[

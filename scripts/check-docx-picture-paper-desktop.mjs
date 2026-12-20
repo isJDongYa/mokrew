@@ -2,7 +2,7 @@ import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
 import {probe} from './check-docx-page-geometry-desktop.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync,writeFileSync } from 'node:fs';
+import { readFileSync,readdirSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { pictures } from './check-docx-picture-alignment-desktop.mjs';
@@ -113,7 +113,7 @@ export async function checkSelect(context){
       round:[...n.querySelectorAll('.word-picture-resize')].filter(x=>x.getClientRects().length).map(x=>getComputedStyle(x,'::after').borderRadius),
       quick:[...n.querySelectorAll('.word-picture-layout-handle')].filter(x=>x.getClientRects().length).map(x=>x.ariaLabel)}));
     d.note(tag+'-tools',tools);const {values,picture}=await d.read(tag);
-    assert.equal(tools.round.length,8);assert.deepEqual(tools.quick,['布局选项','裁剪图片','图片预览','向右旋转 90°']);
+    assert.equal(tools.round.length,8);assert.deepEqual(tools.quick,['布局选项','裁剪图片','图片预览','向右旋转 90°','图片转文字']);
     assert.deepEqual(values.slice(0,2),[cm(picture.w),cm(picture.h)]);
   };
   const leave=async(selector,tag)=>{
@@ -1038,6 +1038,67 @@ export async function checkRotatedHits(c) {
   c.passed('UI-J042');
 }
 
+export async function checkQuickText(c){
+  const d=await open(c,8),name=files[8][0];
+  const image=frame(),quick=image+' '+buttons('图片转文字');
+  const modal='dialog.word-image-text',panel=modal+'[open]';
+  const scan=panel+' '+buttons('识别当前图片')+':enabled',result=panel+' textarea[aria-label="识别原文"]';
+  const batch='dialog.word-picture-batch[open][data-task=raw]';
+  const before=await d.status(),path=join(c.project,name),digest=sha(readFileSync(path));
+  const original=signature(d.original),picture=get(d.original);
+  const source=sha(d.zip[picture.resourceId]);
+  const baseline=await d.clip.read();
+  const snapshots=()=>readdirSync(c.project).sort();
+  const filesBefore=snapshots();
+  const intact=async label=>{
+    await d.observe(image+'[data-selected]');
+    const state=await d.status(),now=await d.word();
+    assert.equal(signature(now),original);
+    assert.deepEqual([state.revision,state.cursor,state.dirty],[before.revision,before.cursor,before.dirty]);
+    assert.equal(sha(readFileSync(path)),digest);assert.equal(sha(unzipSync(readFileSync(path))[picture.resourceId]),source);
+    assert.deepEqual(await d.clip.read(),baseline);assert.deepEqual(snapshots(),filesBefore);
+    d.note(label,{source,digest,revision:state.revision,selected:true,unchanged:true});
+  };
+  try{
+    await d.selected();
+    const at=await c.mousePoint(quick);
+    await c.call('Input.dispatchMouseEvent',{type:'mouseMoved',...at});
+    await d.idle();
+    const hint=await readNode(c,quick,n=>{
+      const box=n.getBoundingClientRect();
+      return {caption:n.ariaLabel,title:n.title,hovered:n.matches(':hover'),
+        hit:n.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))};
+    });
+    d.note('hover',hint);assert.deepEqual(hint,{caption:'图片转文字',title:'图片转文字',hovered:true,hit:true});
+    await c.shot('o064-hover');
+    await d.click(quick);await d.observe(scan);
+    await d.click(scan);
+    await c.until(()=>d.node(result,'n?.value.includes("North Bay / Calibration trend")'),'recognize the chart title',60000);
+    const recognized=await d.node(result,'n.value');
+    d.note('recognized',{recognized,picture:shape(picture)});
+    await c.shot('o064-recognized');
+    await d.click(panel+' '+buttons('取消'));
+    await d.gone(modal);await intact('o064-cancelled');
+    const submenu=async()=>{
+      await d.right();await d.click(item('提取图片与文字'));
+      await d.observe(item('提取原图')+':enabled');await d.observe(item('图片转文字')+':enabled');
+    };
+    await submenu();await c.shot('o085-actions');
+    await d.click(item('提取原图'));await d.observe(batch+' button[type=submit]:enabled');
+    await c.shot('o085-source');await d.click(batch+' '+buttons('取消'));await d.gone(batch);
+    await intact('o085-cancel-source');
+    await submenu();await d.click(item('图片转文字'));await d.observe(scan);
+    await d.click(scan);
+    await c.until(()=>d.node(result,'n?.value.includes("North Bay / Calibration trend")'),'same local source from context menu',60000);
+    assert.equal(await d.node(result,'n.value'),recognized);
+    await d.click(panel+' '+buttons('复制校正文字'));
+    assert.deepEqual(await d.clip.read(),{'text/plain':recognized});
+    await c.shot('o085-copy');await d.click(panel+' '+buttons('取消'));await d.gone(modal);
+    await d.clip.clear();await intact('o085-closed');
+    c.passed('UI-O064','UI-O085');
+  }finally{await d.clip.dispose()}
+}
+
 export async function checkQuickStrip(c){
   const {d,read,zoom,state}=await toolScenario(c,8);
   const fold=frame()+' .word-picture-fold',more=frame()+' .word-picture-more';
@@ -1056,11 +1117,11 @@ export async function checkQuickStrip(c){
   };
   for(const [percent,width]of [[100,1510],[150,912]]){
     await c.resize(width,932);await zoom(percent);
-    const normal=await geometry('o059-'+percent+'-open');assert.equal(normal.hits.length,6);
+    const normal=await geometry('o059-'+percent+'-open');assert.equal(normal.hits.length,7);
     await d.click(fold);const hidden=await geometry('o059-'+percent+'-fold');
     assert.equal(hidden.hits.length,1);assert.ok(hidden.active);assert.equal(hidden.expanded,'false');
     await d.click(fold);const shown=await geometry('o059-'+percent+'-back');
-    assert.equal(shown.hits.length,6);assert.ok(shown.active);assert.equal(shown.expanded,'true');
+    assert.equal(shown.hits.length,7);assert.ok(shown.active);assert.equal(shown.expanded,'true');
     assert.deepEqual(shown.offset,normal.offset);
   }
   await d.click(more);

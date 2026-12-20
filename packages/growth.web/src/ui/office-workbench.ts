@@ -42,6 +42,7 @@ export type OfficeView = {
   wordSectionNavigation?:()=>void;
   wordExportPdf?:()=>void;
   wordImportPdf?:()=>void;
+  wordImageText?:(mode:import('./word-image-text.js').ImageTextMode,picture?:Fields)=>void;
   compressWordCopy?:()=>void;
   wordDocumentOutput?:(anchor:HTMLElement,mode:'split'|'merge')=>void;
   wordEditArt?:(anchor:HTMLElement)=>void;

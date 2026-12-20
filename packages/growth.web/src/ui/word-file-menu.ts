@@ -36,7 +36,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     close();
     // Restore the captured paper range before a command reads the selection or
     // opens a modal. A file switch manages its own focus.
-    if (action === create || action === saveWord || action === command('save') || action === print || action === preview ||
+    if (action === create || create?.children?.includes(action) || action === saveWord || action === command('save') || action === print || action === preview ||
         action === manual || action === pdf || action === image || action === originalImages || action === saveAs || action === saveAs?.otherFormat ||
         action === protect || action === protect?.protectedCopy || action === history || action === command('compress') || action === command('final') ||
         action === command('preferences') || protect?.children?.includes(action) || history?.children?.includes(action)) cancel();

@@ -15249,7 +15249,7 @@ export async function checkDocxLocalPictureEdges(context) {
     await frame();
     const data=await geometry();
     const [left,right,top,bottom]=data.bounds;
-    assert.equal(data.tools.length,4);
+    assert.deepEqual(data.tools.map(t=>t.name),['布局选项','裁剪图片','图片预览','向右旋转 90°','图片转文字']);
     assert.ok(data.tools.every(t=>t.hit&&t.name&&t.left>=left&&t.right<=right&&t.top>=top&&t.bottom<=bottom&&Math.abs(t.width-22)<1),JSON.stringify(data));
     for (const tool of data.tools) await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:tool.left+10,y:tool.top+10});
     steps.push({scale,width,...data});

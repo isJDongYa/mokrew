@@ -1,3 +1,4 @@
+import { recognitionPng, type imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import { docxLayoutTarget, docxLayoutProfiles } from '@mokrew/document/docx/reflow';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
@@ -33,7 +34,8 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   scheduleWordFieldLayout(command: unknown, resources: typeof resourceUrl, signal?: AbortSignal, viewId?: unknown): Promise<unknown>;
 };
 
-export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoResourceBytes=64*1024*1024}={}) {
+export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoResourceBytes=64*1024*1024}={},
+  recognition?:ReturnType<typeof imageRecognition>) {
   return new NativeFormat('docx', {
     device,
     compatibility:docxCompatibility,
@@ -50,6 +52,14 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
     async projection({ native, source }, request, signal) {
       const access=docxReadAccess(request.access);
       if(access && request.view!=='word-agent-ast')denyDocxRead();
+      if (request.view === 'ocr-languages')
+        return recognition?.languages(signal) ?? {available:false,languages:[]};
+      if (request.view === 'screenshot-ocr') {
+        if (!recognition || !native) throw new Error('Local text recognition is unavailable');
+        const image=recognitionPng(request.pngBase64);
+        const lines=await recognition.recognize(image,request.languages??[],[0,0,1,1],signal);
+        return {lines};
+      }
       if (request.view === 'word-save-extension') {
         if (!native) return undefined;
         const ast = (native as WordSession).ast() as DocxReadAst & {preview:{wordPackage:{expectedExtension:string}}};

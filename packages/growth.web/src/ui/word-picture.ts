@@ -116,6 +116,16 @@ export function wordPictureLayers(view:OfficeView,picture:Fields|undefined,peers
   };
 }
 
+export function pictureExtraction(view:OfficeView,picture:Fields) {
+  if(!view.wordImageText || !picture.resourceId || picture.vectorResourceId || object(picture.pictureSources).linked)return [];
+  const {tools}=view;
+  return [
+    {label:tools.label(['提取原图','Extract original']),icon:'image-down',
+      run:()=>view.processWordPictures?.('raw',stringValue(picture.drawingId))},
+    {label:tools.label(['图片转文字','Image to text']),icon:'text',run:()=>view.wordImageText?.('text',picture)},
+  ];
+}
+
 export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: boolean, peers: readonly string[] = [],
   cropActions?: WordPictureCropActions,palette:Fields={}): OfficeTab {
   const tools = view.tools;
@@ -273,6 +283,8 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
       tools.action(['移除背景','Remove background'],'eraser',()=>view.processWordPictures?.('remove',drawingId),{disabled:readOnly||raster}),
       tools.action(['锐化','Sharpen'],'scan-line',()=>view.processWordPictures?.('sharpen',drawingId),{disabled:readOnly||raster}),
       tools.action(['图片压缩','Compress pictures'],'minimize-2',()=>view.processWordPictures?.('compress',drawingId),{disabled:readOnly||raster}),
+      view.wordImageText && tools.menu(['提取图片与文字','Extract picture and text'],'scan-line',
+        readOnly?[]:pictureExtraction(view,picture)),
       pictureBatchMenu(view,readOnly,drawingId)),
     tools.group(['排列', 'Arrange'],
       tools.primary(tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false))),
@@ -657,7 +669,7 @@ export type WordDrawingControls = {
   signal?: AbortSignal;
   failed: (error: unknown) => void;
   ratio?:()=>boolean | undefined;
-  quick?: {local:(caption:readonly [string,string])=>string; crop:()=>void; rotate:()=>void; more:(anchor:HTMLElement)=>void};
+  quick?: {local:(caption:readonly [string,string])=>string; crop:()=>void; rotate:()=>void; recognize?:()=>void; more:(anchor:HTMLElement)=>void};
   layout?: { label: string; open: (anchor: HTMLElement) => void };
   anchor?: { label: string; locked: boolean; at: (x: number, y: number) => HTMLElement | undefined; move: (paragraph: HTMLElement) => Promise<void> };
 };
@@ -728,7 +740,7 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
     layout.title = label;
     frame.append(layout);
     if (edit.quick) {
-      const {local,crop,rotate,more} = edit.quick;
+      const {local,crop,rotate,recognize,more} = edit.quick;
       const collapse=element('button','word-picture-fold');
       const extra=element('button','word-picture-more');
       for(const control of [collapse,extra]){
@@ -812,11 +824,14 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
         dialog.addEventListener('close',()=>{restore();dialog.remove()},{once:true});
         dialog.showModal();
       };
-      for (const [i,[glyph,title,run]] of ([
+      const shortcuts=[
         ['crop',local(['裁剪图片','Crop picture']),crop],
         ['eye',local(['图片预览','Picture preview']),preview],
         ['rotate-cw',local(['向右旋转 90°','Rotate right 90°']),rotate],
-      ] as const).entries()) {
+        ...(recognize?[['scan-line',local(['图片转文字','Image to text']),recognize]] as const:[]),
+      ] as const;
+      extra.style.insetBlockStart='calc('+(12+shortcuts.length*26)+'px / var(--word-page-zoom,1))';
+      for (const [i,[glyph,title,run]] of shortcuts.entries()) {
         const button = element('button','word-picture-layout-handle');
         button.type = 'button';
         button.title = title;

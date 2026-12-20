@@ -74,7 +74,8 @@ export async function pictureCropAlignment(context) {
     const initial=(await status()).cursor;
     await selected();
     assert.equal(await node(frame('1'),'n.querySelectorAll(".word-picture-resize").length'),8);
-    assert.equal(await node(frame('1'),'Array.from(n.querySelectorAll(".word-picture-layout-handle")).filter(b=>b.getClientRects().length).length'),4);
+    assert.deepEqual(await node(frame('1'),'Array.from(n.querySelectorAll(".word-picture-layout-handle")).filter(b=>b.getClientRects().length).map(b=>b.ariaLabel)'),
+      ['布局选项','裁剪图片','图片预览','向右旋转 90°','图片转文字']);
     await shot('picture-362-selected-'+i);
     await click(frame('1')+' '+button('裁剪图片'));
     await observe(crop);
