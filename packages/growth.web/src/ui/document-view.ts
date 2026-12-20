@@ -14369,7 +14369,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               transform: !image.connector && (image.noResize !== true || image.noRotate !== true)
                 ? wordDrawingControls(image, graphicId, float, true) : undefined,
             } : undefined)
-          : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']), !story && !printing && wordEditable())
+          : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']), !story && !printing && wordEditable()
+            && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true)
           : (resource || image.pictureUnavailable) && image.inParagraph === true
           ? renderWordPicture(image, resource ? picture(resource, undefined, undefined, text(image.fallbackResourceId)) : element('img'),
             canEditPicture && !protectedPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
@@ -18284,7 +18285,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (event.key === 'Escape') return placeWordRange?.(wordParagraphSelection(anchor, 0, 0), true) ?? false;
     if (documentRoot.hasAttribute('data-word-floating-moving')
-      || !object.matches(':is([data-word-picture],[data-word-native-shape],[data-word-text-box],[data-word-canvas]):not([data-word-connector])')) return false;
+      || !object.matches(':is([data-word-picture],[data-word-native-shape],[data-word-text-box],[data-word-canvas],[data-word-vml-move]):not([data-word-connector])')) return false;
     const word = obj(snapshot.word);
     if (word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true) return false;
     const position = wordFloatingPlacement(object);
@@ -18297,7 +18298,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const nextY = position.y + y * 4 / 3;
     const withinPage = x ? nextX >= 0 && nextX <= page.offsetWidth - position.width
       : nextY >= 0 && nextY <= page.offsetHeight - position.height;
-    if (withinPage && !event.repeat) command({ command: wordFloatingPositionCommand(position, x ? { x: nextX } : { y: nextY }) });
+    if (withinPage && !event.repeat) command({ command: wordFloatingPositionCommand(object, position, x ? { x: nextX } : { y: nextY }) });
     return true;
   }
   documentRoot.addEventListener('keydown', event => {
@@ -18329,7 +18330,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       event.stopPropagation();
       return;
     }
-    const selectedObject = ':is([data-word-picture],[data-word-graphic],[data-word-equation-ordinal])[data-selected]';
+    const selectedObject = ':is([data-word-picture],[data-word-graphic],[data-word-equation-ordinal])[data-selected],[data-word-vml-move]:focus';
     const object = event.target instanceof Element && (event.target.closest<HTMLElement>(selectedObject)
       ?? (event.target === documentRoot && window.getSelection()?.isCollapsed ? documentRoot.querySelector<HTMLElement>(selectedObject) : null));
     if (object && document?.format === 'docx' && !pictureCrop && object.hasAttribute('data-word-text-box')

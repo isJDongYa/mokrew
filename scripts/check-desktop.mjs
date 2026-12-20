@@ -271,6 +271,7 @@ try {
       pointBubble: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
       domainProperty: ['./check-docx-domain-property-desktop.mjs','files','domainProperties'],
       vmlSize: ['./check-docx-vml-resize-desktop.mjs','files','checkVmlResize'],
+      vmlPosition: ['./check-docx-vml-position-desktop.mjs','files','vmlPosition'],
       intrinsicFields: ['./check-docx-intrinsic-fields-desktop.mjs','files','checkIntrinsicFields'],
       runningReference: ['./check-docx-running-reference-desktop.mjs','files','checkRunningReference'],
       extendedSymbol: ['./check-docx-extended-symbol-desktop.mjs','files','checkExtendedSymbol'],

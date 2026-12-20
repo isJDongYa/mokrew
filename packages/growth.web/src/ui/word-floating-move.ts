@@ -4,9 +4,10 @@ import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import { wordFloatingOffset, wordFloatingPlacement, type WordFloatingPlacement } from './word/render/word-floating-layout.js';
 import { wordFloatingWrapPreview } from './word-floating-wrap-preview.js';
 
-export function wordFloatingPositionCommand(placement: WordFloatingPlacement, position: { x?: number; y?: number }): Fields {
+export function wordFloatingPositionCommand(frame: HTMLElement, placement: WordFloatingPlacement, position: { x?: number; y?: number }): Fields {
   const reference = placement.anchor.simple ? 'page' : undefined;
-  return { kind: 'word.setImageProperties', drawingId: placement.id,
+  const kind = frame.hasAttribute('data-word-vml-move') ? 'word.updateDrawing' : 'word.setImageProperties';
+  return { kind, drawingId: placement.id,
     ...(position.x !== undefined || reference ? { horizontalOffset: wordFloatingOffset(placement, 'x', position.x ?? placement.x, reference) } : {}),
     ...(position.y !== undefined || reference ? { verticalOffset: wordFloatingOffset(placement, 'y', position.y ?? placement.y, reference) } : {}),
     ...(reference ? { horizontalRelativeFrom: reference, verticalRelativeFrom: reference } : {}) };
@@ -25,12 +26,17 @@ export function mountWordFloatingMove(root: HTMLElement, signal: AbortSignal, op
   root.addEventListener('pointerdown', event => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || !options.enabled() || !(event.target instanceof Element)
       || event.target.closest('button,input,textarea,[data-word-anchor-target]')) return;
-    const object = event.target.closest<HTMLElement>('[data-word-floating-anchor]:is([data-word-picture],[data-word-native-shape],[data-word-text-box])');
+    const object = event.target.closest<HTMLElement>('[data-word-floating-anchor]:is([data-word-picture],[data-word-native-shape],[data-word-text-box],[data-word-vml-move])');
     const page = object?.closest<HTMLElement>('.office-page');
     const original = object && wordFloatingPlacement(object);
-    const drawingId = object?.dataset.wordPicture ?? object?.dataset.wordNativeShape ?? object?.dataset.wordTextBox;
+    const drawingId = object?.dataset.wordPicture ?? object?.dataset.wordNativeShape ?? object?.dataset.wordTextBox ?? object?.dataset.wordVmlShape;
     const revision = options.revision();
     if (!object || !page || !original || !drawingId || revision === undefined) return;
+    const legacy = object.hasAttribute('data-word-vml-move');
+    if (legacy) {
+      event.preventDefault();
+      object.focus({preventScroll:true});
+    }
     if (object.hasAttribute('data-word-text-box')) {
       const bounds = object.getBoundingClientRect();
       const x = event.clientX, y = event.clientY;
@@ -111,7 +117,7 @@ export function mountWordFloatingMove(root: HTMLElement, signal: AbortSignal, op
         if (Math.hypot(next.clientX - start.x, next.clientY - start.y) < 4) return;
         moving = true;
         object.setPointerCapture(start.pointer);
-        options.select(object);
+        if (!legacy) options.select(object);
         root.append(preview);
       }
       next.preventDefault();
@@ -130,7 +136,7 @@ export function mountWordFloatingMove(root: HTMLElement, signal: AbortSignal, op
       const valid = current();
       clear();
       if (!valid || !proposed || Math.hypot(proposed.x - original.x, proposed.y - original.y) < .1) return;
-      options.commit(wordFloatingPositionCommand(original, proposed));
+      options.commit(wordFloatingPositionCommand(object, original, proposed));
     }, { signal: active, capture: true });
     object.addEventListener('lostpointercapture', clear, { signal: active });
     view.addEventListener('pointercancel', clear, { signal: active });
