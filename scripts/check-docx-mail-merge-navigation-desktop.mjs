@@ -25,11 +25,11 @@ async function session(){
   return (await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js')))).createDocxDocumentSession;
 }
 async function openCase(c,i,tag) {
-  if(i)await c.toggleMax(false);
+  if(i && tag!=='envelope')await c.toggleMax(false);
   const open=await session(),name=stations[i];
   // D101 also contains SKIPIF, NEXTIF and address fields. Keep their authored
   // instructions and provide the additional columns for materialized outputs.
-  const complete=i===1 && ['print','output','directory'].includes(tag);
+  const complete=i===1 && ['print','output','directory','envelope'].includes(tag);
   const tableBytes=complete?Buffer.from('站点,编号,Status,Recipient,Dispatch note,Advance,Company,Address 1,City,First Name\r\n'+
     values.map(([station,number])=>[station,number,'Active',station,'Note','no','Unit','One','北湾',station].join(',')).join('\r\n')):csv;
   const d=await setup(c,name,tag+'-'+i,bytes=>{
@@ -657,4 +657,49 @@ export async function mergeDirectory(c){
     await d.step('cancel without extra files',{files:readdirSync(folder).sort()});
   }
   c.passed('UI-S012');
+}
+
+export async function mergeEnvelope(c){
+  const d=await selectedTemplate(c,1,'envelope');
+  const src=join(c.project,d.name),initial=readFileSync(src);
+  const line='.document-body p[data-paragraph="'+d.point.id+'"]';
+  await d.clickGlyph(line,2);await ready(c);
+  const caret=await d.cursor();
+  assert.equal(caret.offset,2);assert.equal(caret.id,d.point.id);
+  await d.action('预览合并结果');await d.verify(0,1,2);
+  await d.action('下一收件人');await d.verify(2,2,2);
+  await c.shot('selected-envelope');
+  const form='.form-popover form',sender=form+' textarea[aria-label="寄件地址"]';
+  await captureMergeDownloads(c.evaluate);
+  try{
+    await d.action('生成信封');await d.observe(sender);
+    await c.valueOf(sender,'北湾总部\n一号楼');
+    await c.mouseClick(form+' button[type=submit]');
+    const output=await c.until(()=>c.evaluate('window.__mergeDownloads[0]'),'envelope DOCX');
+    const bytes=Buffer.from(output.base64,'base64'),name='local-station-envelope.docx';
+    writeFileSync(join(c.savedChecklistSamples??c.project,name),bytes,{flag:'wx'});
+    const s=d.open(name,bytes);
+    try {
+      const {word}=s.ast(),texts=word.blocks.map(p=>p.text),size=word.sections[0].pageLayout;
+      await d.step('generated envelope',{texts,size});
+      assert.deepEqual(texts,['北湾总部\n一号楼','丙站\nUnit\nOne\n北湾']);
+      assert.deepEqual([size.width,size.height],[684,297]);
+      assert.match(strFromU8(unzipSync(bytes)['word/document.xml']),/<w:pgSz w:w="13680" w:h="5940"/u);
+      assert.deepEqual((await s.validateSchema()).issues,[]);
+    }finally{s.close()}
+  }finally{await c.evaluate('window.__restoreMergeDownload()')}
+  await d.action('预览合并结果');await d.template();
+  const dialog='dialog.word-print-preview[open]',pages=dialog+' .word-print-sheets .office-page';
+  await d.action('打印所选收件人');await d.observe(pages);
+  const rows=await c.evaluate('Array.from(document.querySelectorAll('+JSON.stringify(pages)+'),p=>[...p.querySelectorAll("p[data-paragraph]")].map(n=>n.innerText.trim()).filter(t=>t.startsWith("站点：")))');
+  assert.deepEqual(rows.flat(),['站点：甲站 / 001','站点：丙站 / 003']);
+  assert.ok(rows.filter(r=>r.length).length===2);await c.shot('envelope-print-order');
+  await c.mouseClick(dialog+' button[aria-label="关闭"]');
+  await c.until(()=>c.evaluate('!'+get(dialog)),'cancel without printing');
+  await d.template();await exclusion(d);await ready(c);
+  const focus=await d.cursor();await d.step('print closed',{rows,caret,focus});
+  assert.equal(focus?.id,caret.id);assert.equal(focus?.offset,caret.offset);
+  assert.equal(focus?.visible,true);assert.equal((await d.status()).dirty,false);
+  assert.deepEqual(readFileSync(src),initial);
+  c.passed('UI-T318');
 }

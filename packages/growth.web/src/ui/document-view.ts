@@ -12544,7 +12544,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       commitInput();
       await pendingMutation;
     }
-    const returnToDraft=other?wordFileReturn():undefined;
+    const returnToDraft=other||merged?wordFileReturn():undefined;
     if(other?.resource)await app.pendingOfficeEdits.get(other.resource);
     if(disposed || !document || other&&!other.resource)return;
     const target=other?{id:other.resource!,workspace:other.workspaceId,...toolOwnerArgs(other)}:scope;
