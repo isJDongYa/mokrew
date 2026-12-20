@@ -287,6 +287,15 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     if (simple && value) await tools.dispatch({ kind: 'word.setParagraph', paragraphId,
       runs: replaceRunText(runs, original.slice(0, start) + value + original.slice(end)) });
   });
+  const localChecks=(provider:WordProofing)=>{
+    const menu:HTMLButtonElement=tools.menu(['文档校对','Document checks'],'spell-check-2',([
+      ['spelling',['拼写检查','Check spelling']],['grammar',['语法检查','Check grammar']],['spacing',['格式检查','Check formatting']],
+    ] as const).map(([kind,caption])=>({
+      label:tools.label(caption),run:()=>provider.scan(menu,kind),
+      disabled:!!protection.enforcement || (kind==='spelling'&&!window.mokrew?.checkSpelling),
+    })));
+    return menu;
+  };
   const textTools=()=>wordTextTools(tools,word,parts,aligned,permitted && !protection.enforcement && word.trackChanges !== true,patch,numeric(format.fontSize)||11);
   const homeText=textTools();
   const typography = [
@@ -1868,8 +1877,9 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
           children: [], disabled: true, run: () => {} },
       ],false,'position'))),
       reviewGroup(['校对', 'Proofing'], count && tools.primary(count), proofing ? tools.rows([
+        localChecks(proofing),
         split(tools.action(['拼写建议', 'Spelling suggestions'], 'spell-check', proofing.suggest, {disabled: !proofing.canSuggest}),
-          tools.action(['拼写检查', 'Check spelling'], 'chevron-down', proofing.scan,
+          tools.action(['拼写检查', 'Check spelling'], 'chevron-down', anchor=>proofing.scan(anchor),
             {compact: true, disabled: !!protection.enforcement || !window.mokrew?.checkSpelling})),
       ], [
         tools.action(['设置拼写检查语言','Set proofing language'],'languages',proofing.language,
@@ -2040,7 +2050,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       tools.group(['演示文稿', 'Presentation'], presentation)),
     tools.tab('tools',['工具','Tools'],
       macroGroup(true),
-      tools.group(['文字校对','Proofing'],
+      tools.group(['文字校对','Proofing'],proofing && localChecks(proofing),
         selectionTools && tools.primary(tools.action(['字数统计','Word count'],'list-checks',selectionTools.count)),
         proofing && tools.action(['拼写建议','Spelling suggestions'],'spell-check',proofing.suggest,{disabled:!proofing.canSuggest}),
         proofing && tools.action(['自动更正','AutoCorrect'],'replace',proofing.configure)),

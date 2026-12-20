@@ -1,3 +1,5 @@
+import { wordLocalChecks, type WordCheck } from './word-proofing-rules.js';
+import type { WordPaperRange } from './word-paper-input.js';
 import { button, element, field, input } from './dom.js';
 import { object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
@@ -11,7 +13,7 @@ type AutoCorrectRule = { word: string; replacement: string };
 export type WordProofing = {
   live: ReturnType<typeof wordLiveSpelling>;
   canSuggest: boolean;
-  scan(anchor: HTMLElement): void;
+  scan(anchor: HTMLElement, mode?:WordCheck): void;
   language(anchor: HTMLElement): void;
   suggest(anchor: HTMLElement): void;
   configure(anchor: HTMLElement): void;
@@ -80,17 +82,17 @@ export function wordSpellingIgnores(app: Workbench) {
 
   const words=new Set<string>();
   const occurrences=new Set<string>();
-  const key=(language:string,word:string)=>language+'\u0000'+word.normalize('NFC');
-  const at=(language:string,word:string,paragraph:string,start:number)=>key(language,word)+'\u0000'+paragraph+'\u0000'+start;
+  const key=(language:string,word:string,kind:WordCheck)=>[kind,language,word.normalize('NFC')].join('\0');
+  const at=(language:string,word:string,paragraph:string,start:number,kind:WordCheck)=>[key(language,word,kind),paragraph,start].join('\0');
   return {
     dictionary, update, invalidate:()=>dictionaries.clear(),
-    has:(language:string,word:string,paragraph:string,start:number)=>
-      dictionary(language).has(word.normalize('NFC')) ||
-      words.has(key(language,word)) || occurrences.has(at(language,word,paragraph,start)),
-    once:(language:string,target:WordSpellingTarget)=>occurrences.add(at(language,target.word,target.paragraphId,target.start)),
-    all:(language:string,word:string)=>words.add(key(language,word)),
-    unignoreAll:(language:string,word:string)=>words.delete(key(language,word)),
-    unignoreOnce:(language:string,target:WordSpellingTarget)=>occurrences.delete(at(language,target.word,target.paragraphId,target.start)),
+    has:(language:string,word:string,paragraph:string,start:number,kind:WordCheck='spelling')=>
+      (kind==='spelling' && dictionary(language).has(word.normalize('NFC'))) ||
+      words.has(key(language,word,kind)) || occurrences.has(at(language,word,paragraph,start,kind)),
+    once:(language:string,target:WordSpellingTarget,kind:WordCheck='spelling')=>occurrences.add(at(language,target.word,target.paragraphId,target.start,kind)),
+    all:(language:string,word:string,kind:WordCheck='spelling')=>words.add(key(language,word,kind)),
+    unignoreAll:(language:string,word:string,kind:WordCheck='spelling')=>words.delete(key(language,word,kind)),
+    unignoreOnce:(language:string,target:WordSpellingTarget,kind:WordCheck='spelling')=>occurrences.delete(at(language,target.word,target.paragraphId,target.start,kind)),
     clear:()=>{ words.clear(); occurrences.clear() },
     get count(){ return words.size+occurrences.size },
   };
@@ -353,17 +355,24 @@ export function correctWordOnInput(app: Workbench, editor: HTMLTextAreaElement, 
   if (rule) editor.setRangeText(rule.replacement,rule.start,rule.end,'preserve');
 }
 
-type SpellingIssue = WordSpellingTarget & { language: string; suggestions: string[]; text: string };
+type SpellingIssue = WordSpellingTarget & { reason?:string; language: string; suggestions: string[]; text: string };
 export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fields,
   ignored: ReturnType<typeof wordSpellingIgnores>, refresh: () => void,
   current: () => boolean, locate: (issue: WordSpellingTarget) => void,
   correct: (targets: WordSpellingTarget[], replacement: string) => Promise<void>,
-  restoreSelection: () => void) {
+  restoreSelection: () => void, mode:WordCheck='spelling', range?:WordPaperRange) {
   const local = (zh: string, en: string) => officeLabel(app, [zh,en]);
   const desktop = window.mokrew;
   const panel = element('div','menu word-spelling-dialog');
   panel.setAttribute('role','dialog');
-  const title = local('拼写检查','Spelling');
+  const spelling=mode==='spelling';
+  const title = spelling ? local('拼写检查','Spelling') : mode==='grammar' ? local('语法检查','Grammar check') : local('格式检查','Formatting check');
+  const scope=element('select');
+  scope.setAttribute('aria-label',local('检查范围','Check scope'));
+  if (range && (range.start.paragraphId!==range.end.paragraphId || range.start.offset!==range.end.offset))
+    scope.add(new Option(local('所选文字','Selection'),'selection'));
+  scope.add(new Option(local('全文','Entire document'),'document'));
+  scope.hidden=scope.options.length===1;
   panel.setAttribute('aria-label',title);
   const header = element('header');
   header.append(element('strong','',title), button(local('关闭','Close'),()=>app.popups.close(true),'x'));
@@ -390,11 +399,11 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
     if (!issue || !current()) return;
     const here = index;
     if (all) {
-      ignored.all(issue.language,issue.word);
-      stack.push(() => {ignored.unignoreAll(issue.language,issue.word);index=here});
+      ignored.all(issue.language,issue.word,mode);
+      stack.push(() => {ignored.unignoreAll(issue.language,issue.word,mode);index=here});
     } else {
-      ignored.once(issue.language,issue);
-      stack.push(() => {ignored.unignoreOnce(issue.language,issue);index=here});
+      ignored.once(issue.language,issue,mode);
+      stack.push(() => {ignored.unignoreOnce(issue.language,issue,mode);index=here});
     }
     refresh();
     render();
@@ -402,7 +411,7 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
   const change = (all: boolean, remove=false) => {
     const issue = issues[index];
     if (!issue || busy || !current()) return;
-    const matches=all ? issues.filter(item=>name(item)===name(issue)&&!ignored.has(item.language,item.word,item.paragraphId,item.start)) : [issue];
+    const matches=all ? issues.filter(item=>name(item)===name(issue)&&!ignored.has(item.language,item.word,item.paragraphId,item.start,mode)) : [issue];
     busy=true;
     enable();
     app.act(async()=>{
@@ -424,7 +433,9 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
     app.act(async()=>{ignored.update(item.language,item.word,true);lastAdded=item.language;render()});
   },undefined,'flat-button');
   const custom=button(local('自定义词典','Custom dictionary'),()=>editDictionary(),undefined,'flat-button');
-  actions.append(once,every,undo,add,custom,remove,changeOne,changeAll);
+  actions.append(once,every,undo);
+  if (spelling) actions.append(add,custom,remove);
+  actions.append(changeOne,changeAll);
   function editDictionary() {
     const pane=element('section','word-dictionary');
     const locale=element('select');
@@ -483,14 +494,14 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
     custom.disabled=busy||!current();
     choices.disabled=off||!choices.options.length;
     undo.disabled=busy||!stack.length||!current();
-    language.disabled=busy;
-    changeAll.disabled=changeOne.disabled=off||!entry.value.trim()||entry.value===issue?.word;
+    language.disabled=scope.disabled=busy;
+    changeAll.disabled=changeOne.disabled=off||!(mode==='spacing'?entry.value:entry.value.trim())||entry.value===issue?.word;
   }
   const unavailable=new Set<string>();
   function render() {
     while(index<issues.length) {
       const candidate=issues[index]!;
-      if(!ignored.has(candidate.language,candidate.word,candidate.paragraphId,candidate.start)) break;
+      if(!ignored.has(candidate.language,candidate.word,candidate.paragraphId,candidate.start,mode)) break;
       index++;
     }
     const item=issues[index];
@@ -499,7 +510,7 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
     entry.value='';
     if (item) {
       lastLocale=item.language;
-      output.textContent=item.language+' · '+local('单词不在词典中','Not in dictionary')+' · '+(index+1)+' / '+issues.length;
+      output.textContent=item.language+' · '+(item.reason??local('单词不在词典中','Not in dictionary'))+' · '+(index+1)+' / '+issues.length;
       excerpt.append(item.text.slice(Math.max(0,item.start-75),item.start),element('mark','',item.word),item.text.slice(item.end,item.end+75));
       for (const value of item.suggestions) choices.add(new Option(value,value));
       choices.selectedIndex=choices.options.length ? 0 : -1;
@@ -510,7 +521,10 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
     if(unavailable.size) output.textContent+=' · '+local('无本机词典','No local dictionary')+' '+[...unavailable].join(', ');
     enable();
   }
-  panel.append(header,language,output,excerpt,field(local('更改为','Change to'),entry),choices,actions);
+  panel.append(header);
+  if(!scope.hidden) panel.append(scope);
+  if (spelling) panel.append(language);
+  panel.append(output,excerpt,field(local('更改为','Change to'),entry),choices,actions);
   app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',()=>{
     ticket++;
     if (current()) restoreSelection();
@@ -523,10 +537,10 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
     unavailable.clear();
     busy=true;
     enable();
-    output.textContent=local('正在使用本机词典检查…','Checking local dictionaries…');
+    output.textContent=spelling?local('正在使用本机词典检查…','Checking local dictionaries…'):local('正在检查本地规则…','Checking local rules…');
     try {
-      if(!desktop?.checkSpelling) throw new Error(local('本机拼写服务不可用','Local spell checker unavailable'));
-      const available=await desktop.wordDictionaries?.();
+      if(spelling&&!desktop?.checkSpelling) throw new Error(local('本机拼写服务不可用','Local spell checker unavailable'));
+      const available=spelling?await desktop?.wordDictionaries?.():undefined;
       if(!active())return;
       if (language.options.length===1) for(const tag of available??[]) language.add(new Option(tag,tag));
       const fallback=stringValue(object(word.defaultLanguage).language);
@@ -534,6 +548,8 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
       const supported=available && new Set(available.map(tag=>tag.split('-')[0]?.toLowerCase()));
       const batches=new Map<string,Set<string>>();
       const pending:SpellingIssue[]=[];
+      const selected=scope.value==='selection'?range:undefined;
+      let inside=!selected;
       function visit(blocks:Fields[]) {
         for (const block of blocks) {
           if(block.type!=='paragraph'){
@@ -541,6 +557,11 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
             continue;
           }
           const paragraphId=stringValue(block.id),text=stringValue(block.text);
+          if (selected?.start.paragraphId===paragraphId) inside=true;
+          if (!inside) continue;
+          const from=selected?.start.paragraphId===paragraphId ? selected.start.offset : 0;
+          const to=selected?.end.paragraphId===paragraphId ? selected.end.offset : text.length;
+          if (selected?.end.paragraphId===paragraphId) inside=false;
           let cursor=0;
           const runs=records(block.runs).map(run=>{
             const start=cursor;
@@ -548,12 +569,21 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
             return {start,end:cursor,locale:stringValue(run.language)||fallback,
               skip:run.noProof||object(run.style).noProof||run.revision||run.reviewMarkers||run.field||run.math||run.contentControl||run.drawing};
           });
+          if (mode!=='spelling') {
+            const language=wordProofingLanguage(wordProofingLocale(block,0,fallback));
+            for (const {start,length,reason,suggestions} of wordLocalChecks(text,language,mode)) {
+              const end=start+length;
+              if(start<from||end>to||runs.some(r=>r.end>start&&r.start<end&&r.skip)) continue;
+              issues.push({text,paragraphId,start,end,language,suggestions,reason:officeLabel(app,reason),word:text.slice(start,end)});
+            }
+            continue;
+          }
           let pos=0;
           for(const match of text.matchAll(wordToken)) {
             const value=match[0],start=match.index,end=start+value.length;
             while(pos<runs.length&&runs[pos]!.end<=start) pos++;
             const first=runs[pos];
-            if(value.length>128||!first||first.skip||first.end<end&&runs.some(r=>r.end>start&&r.start<end&&(r.skip||r.locale!==first.locale)))continue;
+            if(start<from||end>to||value.length>128||!first||first.skip||first.end<end&&runs.some(r=>r.end>start&&r.start<end&&(r.skip||r.locale!==first.locale)))continue;
             const locale=language.value || languages.get(first.locale) || wordProofingLanguage(first.locale);
             languages.set(first.locale,locale);
             if(ignored.has(locale,value,paragraphId,start))continue;
@@ -568,6 +598,7 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
         }
       }
       visit(records(word.blocks));
+      if (!spelling||!desktop?.checkSpelling) { render(); return }
       const suggestions=new Map<string,string[]>();
       for(const [locale,words] of batches) {
         const unique=[...words];
@@ -589,8 +620,12 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
       if(panel.isConnected&&sequence===ticket) {busy=false;enable()}
     }
   }
-  language.onchange=()=>{void scan()};
+  scope.onchange=language.onchange=()=>{void scan()};
   void scan();
+  return {
+    valid:()=>panel.isConnected && current(),
+    dismiss:()=>{ if(panel.isConnected)app.popups.close() },
+  };
 }
 
 // These preferences only control live marks. A manual review remains usable,

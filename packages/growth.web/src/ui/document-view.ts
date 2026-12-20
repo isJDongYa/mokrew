@@ -76,6 +76,7 @@ import { openWordConformanceDialog } from './word-conformance-dialog.js';
 import type { WordComparison } from './word-compare-dialog.js';
 import { createWordReview, resolvedWordRange } from './word-review.js';
 import { createWordReviewAssistance } from './word-review-assistance.js';
+import type { WordCheck } from './word-proofing-rules.js';
 import { openWordSpelling, correctWordOnInput, wordCorrection, wordSpellingIgnores, wordLiveSpelling, mountWordSpelling, openWordAutoCorrect, wordProofingLanguage, wordProofingLocale, wordProofingRange } from './word-proofing.js';
 import { wordAuxiliaryProperties } from './word-package-info.js';
 import { openOfficeReview } from './office-review-dialog.js';
@@ -818,6 +819,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const ignored = ignoredSpellings.get(tab) ?? wordSpellingIgnores(app);
   let dictionaries:Promise<string[]>|undefined;
   let wordSpelling: ReturnType<typeof mountWordSpelling>;
+  let proofingPanel:ReturnType<typeof openWordSpelling>|undefined;
   let wordSearchHighlight: Highlight | undefined;
   const wordPasteKey = app.storage(':docx-default-paste');
   function defaultWordPaste(): WordPasteMode {
@@ -3804,13 +3806,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function selectedWordLocale(): string {
     return wordProofingLocale(wordTarget.paragraph, wordTarget.start ?? 0, defaultWordLocale());
   }
-  function scanWordSpelling(anchor: HTMLElement): void {
+  function scanWordSpelling(anchor: HTMLElement, mode?:WordCheck): void {
     if (document?.format !== 'docx' || !wordEditable() || paperInput.composing
-      || obj(obj(obj(snapshot.word).settings).documentProtection).enforcement || !window.mokrew?.checkSpelling) return;
+      || obj(obj(obj(snapshot.word).settings).documentProtection).enforcement || ((!mode||mode==='spelling')&&!window.mokrew?.checkSpelling)) return;
     const previous = currentWordRange();
     const revision = document.revision;
     const valid = () => !disposed && wordEditable() && document?.revision === revision;
-    openWordSpelling(app, anchor, obj(snapshot.word), ignored, () => wordSpelling?.refresh(), valid,
+    proofingPanel=openWordSpelling(app, anchor, obj(snapshot.word), ignored, () => {
+      if (ignored.count) ignoredSpellings.set(tab,ignored);
+      wordSpelling?.refresh();
+    }, valid,
       target => placeWordRange?.(wordParagraphSelection(target.paragraphId,target.start,target.end),true),
       async (matches, replacement) => {
         if (!valid() || !matches.length) return;
@@ -3823,7 +3828,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       },
       () => {
         if (previous) placeWordRange?.(previous, true);
-      });
+      }, mode, mode ? previous : undefined);
   }
   function wordSuggestionTarget() {
     const range = wordClipboardSelection();
@@ -8061,6 +8066,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slideFinalBanner.hidden = document?.format !== 'pptx' || !finalPresentation(obj(snapshot.presentation));
     resumeEditing.hidden = document?.mode !== 'edit';
     syncSlideSummary();
+    if (proofingPanel && !proofingPanel.valid()) {
+      proofingPanel.dismiss();
+      proofingPanel=undefined;
+    }
     if (slideFormattingPopup && !slideFormattingPopup.valid()) {
       slideFormattingPopup.dismiss();
       slideFormattingPopup = undefined;
