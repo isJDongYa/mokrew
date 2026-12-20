@@ -463,3 +463,22 @@ test('PDF-K-N-008 deletion respects indirect aliases used by a hidden layer, an 
   }
   save('layers',{source:sha(bytes),current:sha(deleted),copy:sha(cleaned),retained,pages,plans});
 });
+
+test('Large solid PNG planes fit the regular stream budget without redundant opaque masks',async()=>{
+  const {createCanvas}=await import('@napi-rs/canvas');
+  const {decodePdfImportedPng}=await engine('editing/pdfPngImport');
+  const {pdfStreamOutputLimit}=await engine('filters/pdfStreamLimits');
+  const {inflateSync}=await import('node:zlib');
+  const canvas=createCanvas(1600,1100),pen=canvas.getContext('2d');
+  const plane=canvas.width*canvas.height;
+  const decoded=bytes=>inflateSync(bytes,{maxOutputLength:pdfStreamOutputLimit(bytes.length).maximum});
+  pen.fillStyle='white';
+  pen.fillRect(0,0,canvas.width,canvas.height);
+  const white=decodePdfImportedPng(canvas.toBuffer('image/png'));
+  assert.equal(white.alpha,undefined);
+  assert.deepEqual(decoded(white.samples),Buffer.alloc(plane*3,255));
+  pen.clearRect(0,0,canvas.width,canvas.height);
+  const clear=decodePdfImportedPng(canvas.toBuffer('image/png'));
+  assert.deepEqual(decoded(clear.alpha),Buffer.alloc(plane));
+  assert.deepEqual(decoded(clear.samples),Buffer.alloc(plane*3));
+});

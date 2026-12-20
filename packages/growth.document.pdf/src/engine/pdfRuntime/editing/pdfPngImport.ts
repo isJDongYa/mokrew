@@ -1,12 +1,24 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPngImport.mjs
 import * as zlib from 'node:zlib';
+import { pdfStreamOutputLimit } from '../filters/pdfStreamLimits.js';
 import { pdfCrc32 } from '../image/pdfCrc32.js';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_PNG_PIXELS = 100_000_000;
 const MAX_PNG_DECODED_BYTES = 256 * 1024 * 1024;
 const SUPPORTED_COLOR_CHANNELS = new Map([[0, 1], [2, 3], [3, 1], [4, 2], [6, 4]]);
+
+// A large solid page can compress beyond the permitted expansion ratio.
+// Choose an encoding the normal reader can decode without raising its limits.
+export function compressPdfImageSamples(samples:Uint8Array) {
+    const compressed=zlib.deflateSync(samples);
+    if(samples.byteLength<=pdfStreamOutputLimit(compressed.length).maximum)return compressed;
+    const fast=zlib.deflateSync(samples,{level:zlib.constants.Z_BEST_SPEED});
+    if(samples.byteLength>pdfStreamOutputLimit(fast.length).maximum)
+        throw new RangeError('PDF image exceeds the maximum decoded stream size');
+    return fast;
+}
 
 export function decodePdfImportedPng(data) {
     if (data.byteLength < PNG_SIGNATURE.byteLength || !data.subarray(0, PNG_SIGNATURE.byteLength).equals(PNG_SIGNATURE)) {
@@ -58,8 +70,8 @@ export function decodePdfImportedPng(data) {
         width,
         height,
         colorSpace: separated.colorSpace,
-        samples: zlib.deflateSync(separated.samples),
-        alpha: separated.alpha ? zlib.deflateSync(separated.alpha) : undefined,
+        samples: compressPdfImageSamples(separated.samples),
+        alpha: separated.alpha?.some(value=>value!==255) ? compressPdfImageSamples(separated.alpha) : undefined,
     });
 }
 
