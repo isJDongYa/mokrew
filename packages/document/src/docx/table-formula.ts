@@ -75,7 +75,7 @@ export function wordTableFormula(blocks:readonly Block[], paragraphId:string, in
   return wordTableFormulaDetails(blocks, paragraphId, instruction)?.result;
 }
 
-function address(row:number,column:number) {
+export function wordTableCellAddress(row:number,column:number) {
   let letters = '';
   for (let i=column+1;i>0;i=Math.floor((i-1)/26)) letters=String.fromCharCode(65+(i-1)%26)+letters;
   return letters+(row+1);
@@ -217,7 +217,7 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
     if (!location) {
       location=locate(blocks,paragraphId);
       if (!location) fail('#REF!');
-      scope.target=address(location.row,location.column);
+      scope.target=wordTableCellAddress(location.row,location.column);
     }
     const [r1,c1,r2,c2]=bounds(location,from,to);
     remaining-=(r2-r1+1)*(c2-c1+1);
@@ -238,13 +238,13 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
     }
     for (const cell of cells.keys()) for(const block of cell.blocks??[])
       if (typeof block.id==='string') answer.paragraphs.add(block.id);
-    if (cells.size) ranges.push(address(r1,c1)+(to||cells.size!==1||/^(ABOVE|BELOW|LEFT|RIGHT)$/u.test(from)?':'+address(r2,c2):''));
+    if (cells.size) ranges.push(wordTableCellAddress(r1,c1)+(to||cells.size!==1||/^(ABOVE|BELOW|LEFT|RIGHT)$/u.test(from)?':'+wordTableCellAddress(r2,c2):''));
     return ()=>{
       if (cells.has(location!.cell)) fail('#CIRC!');
       const values:number[]=[];
       for (const [cell,anchor] of cells) {
         const record=(kind:FormulaCell['kind'])=>{
-          if(context.syntax)(answer.cells??=[]).push({address:address(anchor.row,anchor.column),kind});
+          if(context.syntax)(answer.cells??=[]).push({address:wordTableCellAddress(anchor.row,anchor.column),kind});
         };
         const content=(cell.blocks??[]).map(block=>{
           const current=String(block.text??'');

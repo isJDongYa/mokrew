@@ -339,7 +339,10 @@ test('WC-110 D072 distinguishes expired, locked and missing source values',async
   const ids=[stale.id,locked.id,offline.id];
   const receipt=edit(s,{...refresh,fieldIds:ids});
   const reasons=ids.map(id=>receipt.diagnostics.find(d=>d.id===id).reason);
-  assert.deepEqual(reasons,['field-updated','field-locked','field-unsupported-or-unresolved']);
+  assert.deepEqual(reasons,['field-updated','field-locked','field-bibliography-source-missing']);
+  const missing=dependency(s,offline);
+  assert.equal(missing.problem,reasons[2]);
+  assert.deepEqual(missing.sources,[{type:'bibliography',key:'Missing01'}]);
   report.steps.push({label:'D072 stale, locked and offline',reasons});
   const r=await roundtrip(s,'field-contexts',original);
   assert.deepEqual(ids.map(id=>main(r).find(f=>f.id===id).result),[stale.result,locked.result,offline.result]);

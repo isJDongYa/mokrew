@@ -4,7 +4,7 @@ import type { WordTablePen } from './word-table-border-panel.js';
 import { wordTableStyleGallery } from './word-table-style-gallery.js';
 import { wordTableDirectionOption } from './word-table-appearance.js';
 import { isWordTextEditable } from './word-format-controls.js';
-import { wordTableFormula, wordTableFormulaDetails } from '@mokrew/document/docx/table-formula';
+import { wordTableCellAddress, wordTableFormula, wordTableFormulaDetails } from '@mokrew/document/docx/table-formula';
 import { button, element } from './dom.js';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import { type Caption, type Fields, type OfficeTools, type OfficeTab, object, records, numeric, stringValue } from './office-ribbon.js';
@@ -272,17 +272,20 @@ export function tableFormPreview(describe:(fields:Record<string,string>)=>{messa
   };
 }
 
-// Resolve a column selection without ever using the focused source as the destination.
-function quickColumn(target:WordSelection,word:Fields) {
+// A row calculates into the next column. A column calculates into the next
+// row. Neither a merged cell nor an occupied destination can be overwritten.
+function quickRange(target:WordSelection,word:Fields) {
   const region=wordTableMergeTarget(target);
-  if (!region || region.top===region.bottom) return;
-  const column=numeric(region.cells[0]?.gridColumnIndex);
-  if (region.cells.some(c=>c.gridColumnIndex!==column || numeric(c.colSpan)>1 || c.verticalMerge)) return;
-  let letters='';
-  for (let n=column+1;n>0;n=Math.floor((n-1)/26)) letters=String.fromCharCode(65+(n-1)%26)+letters;
-  const range=letters+(region.top+1)+':'+letters+(region.bottom+1);
+  if(!region||region.cells.length<2)return;
+  const across=region.top===region.bottom;
+  const first=numeric(region.cells[0]?.gridColumnIndex);
+  const last=numeric(region.cells.at(-1)?.gridColumnIndex);
+  if(!across&&first!==last)return;
+  if(region.cells.some((c,i)=>c.gridColumnIndex!==first+(across?i:0)||numeric(c.colSpan)>1||c.verticalMerge))return;
+  const range=wordTableCellAddress(region.top,first)+':'+wordTableCellAddress(region.bottom,last);
   const rows=records(target.table?.rows);
-  const next=records(rows[region.bottom+1]?.cells).find(c=>c.gridColumnIndex===column);
+  const row=rows[region.bottom+(across?0:1)];
+  const next=records(row?.cells).find(c=>c.gridColumnIndex===last+(across?1:0));
   const blocks=records(next?.blocks);
   const candidate=blocks[0];
   const writable=blocks.length===1 && !next?.verticalMerge && numeric(next?.colSpan)<=1
@@ -295,12 +298,12 @@ function quickColumn(target:WordSelection,word:Fields) {
     const outside=rows.flatMap(r=>records(r.cells)).find(c=>!selected.has(c.id) && !c.verticalMerge && records(c.blocks)[0]?.type==='paragraph');
     anchor=records(outside?.blocks)[0];
   }
-  if (anchor?.id) return {range,paragraphId:stringValue(anchor.id),writable};
+  if (anchor?.id) return {range,paragraphId:stringValue(anchor.id),writable,across};
 }
 
 export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fields,readOnly:boolean) {
   const multiple=target.cellRange && target.cellRange.startCellId!==target.cellRange.endCellId;
-  const selection=multiple ? quickColumn(target,word) : undefined;
+  const selection=multiple ? quickRange(target,word) : undefined;
   const paragraphId = multiple ? selection?.paragraphId??'' : stringValue(target.paragraph?.id);
   const table = target.table!;
   const fields = records(word.fields).filter(field=>field.paragraphId===paragraphId && /^\s*=/u.test(stringValue(field.instruction)));
@@ -362,7 +365,9 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
       shortcut:selection ? (info?.result??'—')+' · '+(available?'→ '+(info?.target??''):temporary)
         : quick?.range ? quick.range+' → '+quick.target : undefined,
       disabled: !available || !info || (!info.numeric && op!=='COUNT') || !!selection && info.result===undefined,
-      disabledReason:!available ? tools.label(['请在选区下方预留空单元格','Leave an empty cell below the selection'])
+      disabledReason:!available ? tools.label(selection?.across
+        ? ['请在选区右侧预留空单元格','Leave an empty cell to the right of the selection']
+        : ['请在选区下方预留空单元格','Leave an empty cell below the selection'])
         : tools.label(['此方向没有可用于该计算的数值','No usable numbers in this direction']),
       run:()=>{if(available)tools.app.act(()=>tools.dispatch(compute(instruction)))},
     }] as const;
