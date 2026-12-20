@@ -1527,6 +1527,8 @@ try {
       pictureDepth: ['./check-docx-picture-effects-desktop.mjs','fixtures','pictureDepth'],
       pictureReflection: ['./check-docx-picture-effects-desktop.mjs','fixtures','pictureReflection'],
       pictureAlpha: ['./check-docx-picture-effects-desktop.mjs','fixtures','pictureAlpha'],
+      textExtensions: ['./check-docx-text-extensions-desktop.mjs','fixtures','textExtensions'],
+      vectorRepair: ['./check-docx-picture-sources-desktop.mjs','vectorFiles','vectorRepair'],
       pictureSources: ['./check-docx-picture-sources-desktop.mjs','fixtures','pictureSources'],
       pictureRepair: ['./check-docx-picture-sources-desktop.mjs','fixtures','pictureRepair'],
       pictureCenterResize: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkCenterResize'],

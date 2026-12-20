@@ -1232,20 +1232,25 @@ function removeRelationshipAndUnusedPart(entries, sourcePartPath, relationshipId
 }
 
 function removePartIfUnreferenced(entries, partPath, partChanges?) {
+    const candidate = partPath?.split(/[?#]/u, 1)[0];
+    if (!candidate) return;
     const parts = partChanges ?? entries;
     const lookup = createOoxmlPartLookup(parts);
-    const target = partPath && lookup(partPath);
-    if (!target || archivePartIsReferenced(entries, target, partChanges))
-        return;
-    const relationships = lookup(relationshipPartPath(target));
-    parts.delete(target);
-    if (relationships) parts.delete(relationships);
-    removeContentTypeOverride(entries, `/${target}`, partChanges);
+    const target = lookup(candidate);
+    if (archivePartIsReferenced(entries, target ?? candidate, partChanges)) return;
+    if (target) {
+        const relationships = lookup(relationshipPartPath(target));
+        parts.delete(target);
+        if (relationships) parts.delete(relationships);
+    }
+    // A missing image can still have its own media type declaration.
+    removeContentTypeOverride(entries, '/'+(target ?? candidate), partChanges);
 }
 
 function archivePartIsReferenced(entries, partPath, partChanges?) {
     const parts = partChanges ?? entries;
-    const lookup = createOoxmlPartLookup(parts);
+    // Compare against the intended part name even if the package omits its bytes.
+    const lookup = createOoxmlPartLookup(new Set([partPath]));
     for (const relationshipsPath of parts.keys()) {
         if (!/\.rels$/iu.test(relationshipsPath))
             continue;

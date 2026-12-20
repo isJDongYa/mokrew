@@ -455,8 +455,8 @@ function removeContentTypeOverride(entries, partName, partChanges?) {
     if (!root)
         throw new Error('OOXML content types root is missing');
     const override = findContentTypeOverride(root, partName);
-    if (override)
-        removeNode(root, override);
+    if (!override) return;
+    removeNode(root, override);
     if (partChanges) partChanges.write(partPath, document);
     else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
 }
