@@ -6,7 +6,7 @@ import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribu
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { ensureContentTypeOverride, ensurePartRelationship } from './wordDocumentEditor.part09.js';
-import { wordDefaultPalette, wordThemeFontRoles, wordThemeRoot, wordThemeSlots } from '../../parser/wordTheme.js';
+import { removeObsoleteThemeId, wordDefaultPalette, wordThemeFontRoles, wordThemeRoot, wordThemeSlots } from '../../parser/wordTheme.js';
 import type { WordThemeElement } from '../../parser/wordTheme.js';
 
 const themeMime = 'application/vnd.openxmlformats-officedocument.theme+xml';
@@ -91,6 +91,10 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
 const keys = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
 const fontFace = (value: unknown) => typeof value === 'string' && value.length <= 64 && !/[\u0000-\u001f\u007f]/u.test(value);
 export function wordThemeRequest(command: Record<string,unknown>) {
+  if (command.removeObsoleteId !== undefined && (typeof command.removeObsoleteId !== 'string' ||
+      Object.keys(command).some(key => !['kind','removeObsoleteId'].includes(key)))) {
+    throw new TypeError('Remove the original theme identifier separately');
+  }
   if (command.drawingOptions !== undefined &&
       Object.keys(command).some(key => !['kind','drawingOptions'].includes(key))) {
     throw new TypeError('Edit detailed theme properties separately from a palette replacement');
@@ -124,12 +128,13 @@ export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemeP
   const update = wordThemeRequest(command);
   let path = findRelatedWordPart(entries, main, /\/theme$/u, changes);
   const namespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
-  if (command.drawingOptions !== undefined) {
+  if (command.drawingOptions !== undefined || command.removeObsoleteId !== undefined) {
     if (!path || !changes.has(path)) throw new Error('The DOCX theme no longer exists');
     const theme = changes.read(path);
     const root = wordThemeRoot(theme);
     if (!root || root.name.namespaceUri !== namespace) throw new Error('Inconsistent DOCX theme root');
-    editThemeDrawingOptions(root,command.drawingOptions);
+    if (typeof command.removeObsoleteId==='string') removeObsoleteThemeId(root,command.removeObsoleteId);
+    else editThemeDrawingOptions(root,command.drawingOptions);
     changes.write(path,theme);
     return;
   }

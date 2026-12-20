@@ -11,7 +11,7 @@ import { readFieldStamp } from '../fieldCache.js';
 import { bindWordFormatSources } from '../ast/formatSources.js';
 import { numberingIdentityIndex } from '../wordDurableId.js';
 import { wordBoolean } from './wordSchemaValues.js';
-import { parseWordThemePalette, resolveWordThemeColor } from './wordTheme.js';
+import { parseWordThemePalette, resolveWordThemeColor, themeNamespace } from './wordTheme.js';
 import { registerWordPermissionRanges } from './wordPermissionRanges.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part01.mjs
 import { collectWordContentsGroups, contentsOwners, wordHeadingContentsOptions } from '../wordContentsGroups.js';
@@ -258,7 +258,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const { path: settingsPart, root: settingsRoot } = readDefinition('settings');
     if (!settingsPart) checkUnboundSettings(pkg, relationships);
     const themePart = relatedPart(relationships, '/theme', pkg, 'word/theme/theme1.xml');
-    const theme = themePart ? parsePart(pkg, themePart, schemaFamilies) : undefined;
+    const theme = themePart ? parsePart(pkg, themePart, schemaFamilies, {partNamespaces: [themeNamespace]}) : undefined;
     const themePalette = parseWordThemePalette(theme,directWordChild(settingsRoot,'clrSchemeMapping'));
     const themeFonts = { ...parseThemeFonts(theme), themePalette };
     const { styleModel, numbering, companions, fontData } = wordDefinitions(pkg, documentPart, relationships, schemaFamilies,

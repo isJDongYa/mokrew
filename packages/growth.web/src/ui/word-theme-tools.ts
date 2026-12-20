@@ -1,3 +1,4 @@
+import { button, element } from './dom.js';
 import { object, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeTools } from './office-ribbon.js';
 
@@ -37,7 +38,7 @@ export function wordThemeTools(tools: OfficeTools, source: Fields, editable: boo
   const selectedEffect=stringValue(object(model.formats).name);
   type Scope='theme'|'colors'|'fonts'|'effects';
   const gallery=(title:Caption,glyph:string,scope:Scope)=>{
-    const trigger:HTMLButtonElement=tools.menu(title,glyph,editable?presets.map(preset=>{
+    const choices=editable?presets.map(preset=>{
       const changeColor=scope==='theme'||scope==='colors';
       const changeFont=scope==='theme'||scope==='fonts';
       const changeEffects=scope==='theme'||scope==='effects';
@@ -104,7 +105,42 @@ export function wordThemeTools(tools: OfficeTools, source: Fields, editable: boo
           };
         },
       };
-    }):[]);
+    }):[];
+    const family=object(model.family), old=stringValue(model.obsoleteId);
+    const details=scope==='theme' && (family.id || old) ? [{
+      label:tools.label(['主题信息','Theme information']),
+      run:()=>{
+        const panel=element('section','menu');
+        const title=tools.label(['主题信息','Theme information']);
+        panel.setAttribute('role','dialog');
+        panel.setAttribute('aria-label',title);
+        Object.assign(panel.style,{padding:'14px',maxWidth:'min(430px, 95vw)',overflowWrap:'anywhere'});
+        const list=element('dl');
+        const row=(label:Caption,value:unknown)=>{
+          if (typeof value!=='string') return;
+          const key=element('dt','',tools.label(label));
+          key.style.fontWeight='600';
+          const entry=element('dd','',value);
+          entry.style.margin='2px 0 8px';
+          entry.style.userSelect='text';
+          list.append(key,entry);
+        };
+        row(['主题系列','Theme family'],family.name);
+        row(['系列标识','Family ID'],family.id);
+        row(['变体标识','Variant ID'],family.variantId);
+        row(['颜色方案','Color scheme'],model.colorName);
+        row(['字体方案','Font scheme'],model.fontName);
+        if (old) row(['旧主题标识','Obsolete theme ID'],old);
+        const close=button(tools.label(['关闭','Close']),()=>tools.app.popups.close(),'x');
+        panel.append(element('strong','',title),list,close);
+        tools.app.popups.open(trigger.getBoundingClientRect(),panel);
+        close.focus();
+      },
+    }] : [];
+    const remove=scope==='theme' && editable && old ? [
+      tools.item(['移除旧主题标识','Remove obsolete theme ID'],{kind:'word.setDocumentTheme',removeObsoleteId:old}),
+    ] : [];
+    const trigger:HTMLButtonElement=tools.menu(title,glyph,[...choices,...details,...remove]);
     return trigger;
   };
   return [

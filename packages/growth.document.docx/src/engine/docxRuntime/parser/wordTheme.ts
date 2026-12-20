@@ -1,6 +1,7 @@
 import { readThemeFormats, type ThemeFormats } from './wordThemeFormats.js';
+import { docxSharedValue } from '../ast/sharedValues.js';
 import { themeDrawingOptions } from '../wordDrawingOptions.js';
-import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
 export const wordThemeSlots = ['dk1','lt1','dk2','lt2','accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink'] as const;
 export type WordThemeSlot = typeof wordThemeSlots[number];
@@ -29,6 +30,8 @@ type WordThemeDocument = { children?: { kind: string; name?: XmlName }[] };
 type WordThemePalette = {
   palette: Record<WordThemeSlot,string>;
   authored: boolean;
+  family?: { name: string; id: string; variantId: string };
+  obsoleteId?: string;
   colorName?: string;
   fontName?: string;
   formats?: ThemeFormats;
@@ -40,6 +43,46 @@ export function wordThemeRoot(document: unknown): WordThemeElement | undefined {
   const root = (document as WordThemeDocument | undefined)?.children?.find(node => node.kind === 'element' && node.name?.localName === 'theme'
     && [OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml].includes(node.name.namespaceUri));
   return root as WordThemeElement | undefined;
+}
+
+export const themeNamespace = 'http://schemas.microsoft.com/office/thememl/2012/main';
+
+function themeGuid(node: WordThemeElement, namespace: string, key: string) {
+  const value = getOoxmlAttribute(node,namespace,key);
+  return typeof value==='string' && docxSharedValue('Guid',value,node.name.namespaceUri===OOXML_NAMESPACE.strictDrawingml)
+    ? value.trim() : undefined;
+}
+
+// The deprecated qualified id on the theme is independent of the family's local id and vid.
+export function obsoleteThemeId(root: WordThemeElement) {
+  return themeGuid(root,themeNamespace,'id');
+}
+
+export function removeObsoleteThemeId(root: WordThemeElement, expected: string) {
+  if (obsoleteThemeId(root)!==expected) throw new Error('The original theme identifier is missing or has changed');
+  setOoxmlAttribute(root,ooxmlName('','id',themeNamespace),undefined);
+}
+
+function themeFamily(root: WordThemeElement) {
+  const ns = root.name.namespaceUri;
+  const lists = childOoxmlElements(root,ns,'extLst');
+  if (lists.length!==1) return;
+  const matches: WordThemeElement[] = [];
+  for (const ext of childOoxmlElements(lists[0],ns,'ext')) {
+    const children = childOoxmlElements(ext,undefined,undefined);
+    const uri = getOoxmlAttribute(ext,'','uri')?.trim();
+    // Office-authored themes also use a GUID for this same extension slot.
+    if (children.length!==1 || uri!==themeNamespace && uri?.toUpperCase()!=='{05A4C25C-085E-4340-85A3-A5531E510DB2}') continue;
+    const node = children[0];
+    if (node.name.namespaceUri===themeNamespace && node.name.localName==='themeFamily') matches.push(node);
+  }
+  if (matches.length!==1) return;
+  const family = matches[0]!;
+  const children = childOoxmlElements(family,undefined,undefined);
+  if (children.length>1 || children.length && (children[0].name.namespaceUri!==themeNamespace || children[0].name.localName!=='extLst')) return;
+  const name = getOoxmlAttribute(family,'','name');
+  const id = themeGuid(family,'','id'), variantId = themeGuid(family,'','vid');
+  if (typeof name==='string' && id && variantId) return {name,id,variantId};
 }
 
 export function parseWordThemePalette(document: unknown, mapping: WordThemeElement | undefined): WordThemePalette {
@@ -56,7 +99,11 @@ export function parseWordThemePalette(document: unknown, mapping: WordThemeEleme
     const value = getOoxmlAttribute(paint,undefined,paint?.name.localName === 'sysClr' ? 'lastClr' : 'val');
     palette[name] = hex(value) ?? palette[name];
   }
+  const family = root && themeFamily(root);
+  const obsoleteId = root && obsoleteThemeId(root);
   return {
+    ...(family ? {family} : {}),
+    ...(obsoleteId ? {obsoleteId} : {}),
     ...(root ? { drawingOptions:themeDrawingOptions(root) } : {}),
     ...(format ? { formats:readThemeFormats(format,palette) } : {}),
     palette, authored: Boolean(colors), colorName: getOoxmlAttribute(colors,undefined,'name'), fontName: getOoxmlAttribute(fonts,undefined,'name'),

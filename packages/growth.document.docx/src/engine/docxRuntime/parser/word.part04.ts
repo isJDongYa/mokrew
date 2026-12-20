@@ -438,7 +438,7 @@ function nextListMarker(context, numberingId, level, heading) {
 }
 
 function parsePart(pkg, partPath, families, compatibility = {}) {
-    const { sourceNodes, ...callbacks } = compatibility;
+    const { sourceNodes, partNamespaces = [], ...callbacks } = compatibility;
     const part = pkg.readXmlPart?.(partPath);
     const locations = part ? docxXmlPartLocations(part) : sourceNodes && new WeakMap();
     const document = part?.tree ?? readPartXml();
@@ -457,7 +457,7 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
     }
     try {
         const visit = pkg.namespaceAudit?.visitPart(partPath);
-        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace]), { ...callbacks, validateOrder: true,
+        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace,...partNamespaces]), { ...callbacks, validateOrder: true,
             supportsChoice: chartExChoiceSupport(pkg, partPath),
             onAlternate(decision, node) {
                 if (node.children.some(child => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim()))
