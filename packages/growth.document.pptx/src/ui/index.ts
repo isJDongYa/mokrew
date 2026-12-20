@@ -13,47 +13,37 @@ export { createSlideClipboardSelection } from './slide-clipboard-selection.js';
 export { createSlideTextRecovery, type SlideTextSource } from './slide-text-recovery.js';
 export const uiVersion = 1;
 export { documentImages } from '@mokrew/document/ui/office-images';
-export { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 export { createSlidePlayer, slideDimensions, type SlideRoute, type SlideShowOptions } from './slide-player.js';
 export { default as stylesheet } from './controls.css.js';
 export { createSlideSearch } from './slide-search.js';
 export { slideDraftsFor, type FailedSlideText, type SlideTextAddress, type SlideTextRange, type SlideTextBoxBounds } from './slide-text-drafts.js';
-export { pictureExportNames } from '@mokrew/pptx-shared/pptx-picture-export';
 export { slideRibbonSettings } from './slide-ribbon-settings.js';
 
 export { openPresentationAssembly } from './pptx-assembly.js';
 export { openPptxDependencyBundle, packagePresentation } from './pptx-dependency-bundle.js';
-export { confirmPresentationReplace, pptxFileActions, recentPresentations, rememberPresentation } from './pptx-file-actions.js';
+export { pptxFileActions, recentPresentations, rememberPresentation } from './pptx-file-actions.js';
 export { openPresentationPackageInspection, presentationPropertyCommand } from './presentation-package-inspection.js';
-export { openSlideCapture, showSlideOcr } from './slide-capture.js';
 export { openSlideMediaTrim } from './slide-media-trim.js';
 export { selectSlideAudience } from './slide-presenter.js';
 export { openSlideQualityReview } from './slide-quality-review.js';
 export { openSlideRecording } from './slide-recording.js';
 export { mountSlideRulers } from './slide-ruler.js';
 export { openSlideCountdown } from './slide-show-timer.js';
-export { slideSvgPaintTargets, type SlideSvgPaint } from './slide-svg-paint.js';
 export { type SlideTabLayout } from './slide-tabs.js';
 export { createSlideTextEditing, type SlideTextPlacement } from './slide-text-editing.js';
 export { openSlideTimingInspection } from './slide-timing-inspection.js';
 
 export { slideReadingText, slideSpelling } from './slide-review.js';
-export const loadQrEncoder = () => import('./slide-qr-engine.js');
+export { createSlidePictureEditing } from './slide-picture-editing.js';
 
 export { openPresentationCompression } from './pptx-compress-presentation.js';
 export { openSlideDeliveryCopy } from './pptx-delivery-copy.js';
-export { openPptxPictureBackgroundPreview } from './pptx-picture-background.js';
-export { openPictureLayout } from './pptx-picture-layout.js';
 export { pickSlidePixel } from './slide-color-picker.js';
 export { rememberSlideDrawingPreset } from './slide-shape-picker.js';
 export { slideDisplayPicker } from './slide-show-controls.js';
 
 export { slideShowAudio } from './office-slide-media.js';
 export { slidesRibbon, type SlideContextControls } from './office-slides.js';
-export { openPictureAdjustment, type AdjustmentMode } from './pptx-picture-adjustment.js';
-export { type PictureExportSettings } from './pptx-picture-batch.js';
-export { openPictureCarousel } from './pptx-picture-carousel.js';
-export { picturePositions } from './pptx-picture-scope.js';
 export { mountSlideAnimationMarkers } from './slide-animation-pane.js';
 export { paintSlideBackground } from './slide-background.js';
 export { mountSlideCanvasHover, mountSlideCanvasSelection, mountSlideCanvasTouch, slideGroupTarget, slideParentGroup, slideTargets, type SlideDrawingTool, type SlideInspector } from './slide-canvas-controls.js';
@@ -84,7 +74,6 @@ export { offerPresentationRecovery } from './pptx-recovery.js';
 
 export { createPresentationMedia } from './slide-media-frame.js';
 export { previewSlideAssets, type SlideAssetScope } from './slide-resources.js';
-export { slidePictureResources, slideSvgFile } from './slide-picture-sources.js';
 
 export { mountSlideScene } from './slide-scene.js';
 export { mountSlideEmbeddedObject } from './slide-embedded-object.js';

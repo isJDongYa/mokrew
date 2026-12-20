@@ -6,7 +6,7 @@ import { openSelectionReview } from '@mokrew/document/ui/office-selection-review
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import type { documentImages } from '@mokrew/document/ui/office-images';
 
-import { blobBase64, encodeBase64, decodeBase64, officeLinkTarget } from '@mokrew/workbench/ui/values';
+import { encodeBase64, decodeBase64, officeLinkTarget } from '@mokrew/workbench/ui/values';
 import { object as obj, records as list, numeric as number, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 
 import type {
@@ -71,7 +71,7 @@ import type {
   createSlideInspector, SlideInspector,
   mountSlideKeyboardNudge, TablePen, mountSlideChartControls, SlideChartTool,
   createSlideTextEditing, SlideTextPlacement, SlideInlineEditor, SlideTextEntry,
-  AdjustmentMode, PictureExportSettings, SlideSvgPaint, mountSlideNavigationWidth, SlideNavigation,
+  createSlidePictureEditing, mountSlideNavigationWidth, SlideNavigation,
   SlideNavigationEdit, SlidePageSelection, SlideMasterSelection, presentationSystemMenu, SlideTypography,
   mountSlideNotesPane,
 } from '@mokrew/growth.document.pptx/ui';
@@ -81,10 +81,6 @@ import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture'
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 
 import type { SlideViewport, mountSlideFocus, createSlideSelection, SlideNativeSelection, createSlideSearch, createSlideOperations, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
-
-import { sha256Hex } from '@mokrew/document/metadata/sha256';
-
-import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 
 import type {
   PdfWorkQueue, PdfWork, createPdfSearch, PdfSearchState, createPdfObjectEditing,
@@ -603,6 +599,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let pictureUrl: PictureStore['url'];
   let pic: PictureStore['picture'];
   let slideOutput: ReturnType<typeof createSlideOutput>;
+  let slidePictures: ReturnType<typeof createSlidePictureEditing>;
   let presentationMedia: ReturnType<typeof createPresentationMedia>;
   let request: AbortController | undefined;
   let sequence = 0;
@@ -5508,11 +5505,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             protectPresentationCopy, comparePresentation: anchor => openSlideSource(anchor, 'comparison'),
             rehearse: onlyThisPage => presentSlides(onlyThisPage ? [text(currentSlide().id)] : 'beginning', { rehearsal: true }),
             keepInk: keepSlideInk, toggleKeepInk: () => { keepSlideInk = !keepSlideInk; syncRibbon() },
-            exportObject: slideOutput.object, exportSource: exportSlidePictureSource, exportBackground: slideOutput.background, prepareSvgPaint: prepareSlideSvgPaint,
+            ...slidePictures,
+            exportObject: slideOutput.object, exportBackground: slideOutput.background,
             exportModel: model => downloadDocumentResource(text(model.resourceId),
               safeFilename(text(model.partPath).split('/').at(-1) ?? '', 'model.glb')),
-            capture: openSlideScreenshot, recognizePicture: recognizeSlidePicture,
-            insertQr: planSlideQr,
             copyReadingOrder: copySlideReadingOrder, spellPage: checkCurrentSlideSpelling, translateSelection: translateSlideSelection,
             editNotesPage: editSlideNotesPage, exportSlide: slideOutput.page, exportPageImages: slideOutput.images, publishPresentation: slideOutput.publish, exportNotes: slideOutput.notes,
             replaceText: slideSearch.replace,
@@ -5550,7 +5546,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                   }), 'compressed-pictures.zip');
                 }, bySize);
             },
-            layoutPictures: layoutSlidePictures, adjustPictures: adjustSlidePictures, removePictureBackground: removeSlidePictureBackground, exportPictureSelection: exportSlidePictureSelection })
+          })
       : editorUI.get('pdf').pdfRibbon(view, snapshot, pdfTarget, pdfOutput.exportData, pdfReader?.annotations(pdf), pdfReader?.openView, {
         draw: pdfReader && obj(snapshot.pdfAccess).annotate!==false ? (mode,finish,selection,calibration)=>app.act(async()=>{
           await pdfReader?.commitTextEdit();
@@ -6438,128 +6434,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
-  function planSlideQr(anchor: HTMLElement): void {
-    const original = document;
-    const page = currentSlide();
-    if (!original || original.mode !== 'edit' || !page.id) return;
-    app.form(anchor, [{ id: 'value', label: local(['二维码内容', 'QR code content']), type: 'textarea' }], async ({ value = '' }) => {
-      if (!value.trim() || new TextEncoder().encode(value).length > 2000) {
-        throw new RangeError(local(['输入 1 至 2000 字节的二维码内容', 'Enter 1–2000 bytes of QR code content']));
-      }
-      await pendingMutation;
-      if (document?.id !== original.id || document.mode !== 'edit' || currentSlide().id !== page.id) return;
-      const { encodeSlideQr } = await editorUI.get('pptx').loadQrEncoder();
-      const png = await encodeSlideQr(value);
-      if (document?.id !== original.id || document.mode !== 'edit' || currentSlide().id !== page.id) return;
-      const { width, height } = editorUI.get('pptx').slideDimensions(obj(snapshot.presentation), page);
-      const size = Math.round(Math.min(width, height) * 0.27);
-      await applyCommand({ command: { kind: 'presentation.addImage', slideId: page.id, name: 'QR code.png',
-        mimeType: 'image/png', dataBase64: png.slice(png.indexOf(',') + 1),
-        bounds: { x: Math.round((width - size) / 2), y: Math.round((height - size) / 2), width: size, height: size } } });
-    });
-  }
-
-  async function recognizeSlideImage(png: Blob, signal: AbortSignal): Promise<string> {
-    const language = app.language.startsWith('zh') ? ['zh-Hans', 'en-US'] : ['en-US'];
-    const result = await get({ view: 'screenshot-ocr', pngBase64: await blobBase64(png), languages: language }, signal);
-    return list(result.content.lines).map(line => text(line.text)).filter(Boolean).join('\n');
-  }
-
-  async function openSlideScreenshot(screenSource?: 'screen' | 'hidden'): Promise<void> {
-    await pendingMutation;
-    const current = document;
-    const deck = obj(snapshot.presentation);
-    const page = currentSlide();
-    if (!current || !page.id || current.mode !== 'edit') return;
-    const signal = viewEvents.signal;
-    const id = current.id, revision = current.revision, slideId = page.id;
-    const guard = async () => {
-      const state = await app.api<View>('document.status', scope, signal);
-      if (state.revision !== revision || id !== document?.id || revision !== document.revision ||
-          slideId !== currentSlide().id || document.mode !== 'edit') {
-        throw new Error(local(['幻灯片已变化，请重新截图。', 'The slide has changed. Capture it again.']));
-      }
-    };
-    const originalFocus = window.document.activeElement;
-    const restore = () => {
-      if (signal.aborted || document?.id!==id || currentSlide().id!==slideId) return;
-      const focused = originalFocus instanceof HTMLElement && originalFocus.isConnected && originalFocus!==window.document.body
-        ? originalFocus : currentSlideSurface()?.querySelector<HTMLElement>('.office-active-object[data-slide-shape]') ?? currentSlideSurface();
-      focused?.focus({preventScroll:true});
-    };
-    let source: Blob;
-    if (screenSource) {
-      let bytes:Uint8Array<ArrayBuffer>|undefined;
-      try { bytes = await window.mokrew?.presentationCapture?.(screenSource === 'hidden'); }
-      catch (error) { restore(); throw error }
-      if (!bytes || signal.aborted) { restore(); return }
-      source = new Blob([bytes], { type: 'image/png' });
-    } else source = await slideOutput.raster(deck, page);
-    await guard();
-    const { width, height } = editorUI.get('pptx').slideDimensions(deck, page);
-    const name = safeFilename(editorUI.get('pptx').slideTitle(page), 'slide') + '-capture.png';
-    await editorUI.get('pptx').openSlideCapture(app, { signal, source, recognize: recognizeSlideImage, save: image => downloadFile(image, name),
-      insertText: async value => {
-        await guard();
-        await applyCommand({ command: { kind: 'presentation.addTextShape', slideId,
-          bounds: { x: Math.round(width * .1), y: Math.round(height * .1), width: Math.round(width * .8), height: Math.round(height * .8) },
-          paragraphs: value.split('\n').map(line => ({ runs: [{ text: line }] })) } });
-      },
-      insert: async (image, region) => {
-        const dataBase64 = await blobBase64(image);
-        let bounds = { x: Math.round(region.x * width), y: Math.round(region.y * height),
-          width: Math.max(1, Math.round(region.width * width)), height: Math.max(1, Math.round(region.height * height)) };
-        if (screenSource) {
-          const picture = await createImageBitmap(image);
-          const ratio = Math.min(width / picture.width, height / picture.height) * .85;
-          bounds = { x: Math.round((width - picture.width * ratio) / 2), y: Math.round((height - picture.height * ratio) / 2),
-            width: Math.max(1, Math.round(picture.width * ratio)), height: Math.max(1, Math.round(picture.height * ratio)) };
-          picture.close();
-        }
-        await guard();
-        await applyCommand({ command: { kind: 'presentation.addImage', slideId, name, mimeType: 'image/png', dataBase64, bounds } });
-      },
-    });
-  }
-
-  async function recognizeSlidePicture(shape: Fields): Promise<void> {
-    app.popups.closeAll();
-    const signal = viewEvents.signal;
-    const surface = documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${slide + 1}"]:not([hidden])`);
-    const node = surface?.querySelector<HTMLElement>(`[data-slide-shape="${CSS.escape(text(shape.id))}"]`);
-    if (!surface || !node) return;
-    const { id, revision } = document ?? {};
-    const slideId = text(currentSlide().id);
-    const { resource } = editorUI.get('pptx').slidePictureResources(shape);
-    if (!id || !slideId || !resource) return;
-    const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource, revision }, signal);
-    const original = decodeBase64(asset.base64);
-    const fromPicture = { shapeId: text(shape.id), resourceId: resource, sourceHash: sha256Hex(original) };
-    const checkSource = async () => {
-      const state = await app.api<View>('document.status', scope, signal);
-      if (state.revision !== revision || document?.id !== id || document.revision !== revision ||
-        currentSlide().id !== slideId || !node.isConnected) {
-        throw new Error(local(['图片或页面已变化，请重新识别。', 'The picture or slide changed. Recognize it again.']));
-      }
-    };
-    // A plain PNG can go to OCR at its native resolution. For transformed
-    // pictures use the visible region, so hidden crop pixels stay hidden.
-    const plain = asset.mime === 'image/png' && !shape.rotation && !shape.flipHorizontal && !shape.flipVertical
-      && !list(shape.pictureEffects).length && !Object.values(obj(shape.crop)).some(Number)
-      && (!obj(shape.geometry).preset || obj(shape.geometry).preset === 'rect');
-    const result = await recognizeSlideImage(plain ? new Blob([original], { type: asset.mime })
-      : await editorUI.get('pptx').exportOfficeObjectImage(node, surface), signal);
-    await checkSource();
-    editorUI.get('pptx').showSlideOcr(app, result, signal, document?.mode !== 'edit' ? undefined : async value => {
-      await checkSource();
-      if (document?.mode !== 'edit') throw new Error(local(['文稿已变为只读。', 'The presentation is now read-only.']));
-      const { width, height } = editorUI.get('pptx').slideDimensions(obj(snapshot.presentation), currentSlide());
-      await applyCommand({ command: { kind: 'presentation.addTextShape', slideId, fromPicture,
-        bounds: { x: Math.round(width * .1), y: Math.round(height * .1), width: Math.round(width * .8), height: Math.round(height * .8) },
-        paragraphs: value.split('\n').map(line => ({ runs: [{ text: line }] })) } });
-    });
-  }
-
   function copySlideReadingOrder(): void {
     const value = editorUI.get('pptx').slideReadingText(currentSlide());
     if (value) app.act(() => navigator.clipboard.writeText(value));
@@ -6611,170 +6485,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
-  async function prepareSlideSvgPaint(slideId: string, shape: Fields, paint: SlideSvgPaint): Promise<Fields> {
-    await pendingMutation;
-    const revision = document?.revision;
-    const signal = request?.signal;
-    const resourceId = text(obj(obj(shape.pictureSources).vector).resourceId);
-    if (!resourceId) throw new Error(local(['图标没有内嵌的 SVG', 'The graphic has no embedded SVG']));
-    const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: resourceId }, signal);
-    const source = decodeBase64(asset.base64);
-    const targets = await editorUI.get('pptx').slideSvgPaintTargets(source, paint, signal);
-    const command = { kind: 'presentation.setSvgPaint', slideId, shapeId: text(shape.id), resourceId, sourceHash: sha256Hex(source), paint, targets };
-    const result = await get({ ...command, view: 'svg-paint' }, signal);
-    const { mimeType, dataBase64 } = await editorUI.get('pptx').slideSvgFile(text(result.content.svgBase64));
-    const state = await app.api<View>('document.status', scope, signal);
-    if (revision !== state.revision || revision !== result.document.revision || revision !== document?.revision || state.mode !== 'edit') {
-      throw new Error(local(['图标已变化，请重新打开样式工具', 'The graphic changed. Open the style tool again.']));
-    }
-    return { ...command, mimeType, dataBase64, paintedHash: text(result.content.hash) };
-  }
-
-  async function exportSlidePictureSource(shape: Fields): Promise<void> {
-    const source = editorUI.get('pptx').slidePictureResources(shape).resource;
-    if (!source) return;
-    const part = source.split('/').at(-1) ?? '';
-    const suffix = part.match(/\.[A-Za-z0-9]+$/u)?.[0] ?? '';
-    await downloadDocumentResource(source, safeFilename(text(shape.name), 'slide-picture') + suffix);
-  }
-  async function layoutSlidePictures(slideId: string, shapes: Fields[], stitchBounds?: Fields, carousel = false): Promise<void> {
-    app.popups.closeAll();
-    await pendingMutation;
-    const signal = request?.signal, revision = document?.revision;
-    if (!signal || document?.mode !== 'edit' || currentSlide().id !== slideId) return;
-    const images: ImageBitmap[] = [];
-    const dimensions: { width: number; height: number }[] = [];
-    try {
-      const size = editorUI.get('pptx').slideDimensions(obj(snapshot.presentation), currentSlide());
-      if (carousel) {
-        const surface=currentSlideSurface();
-        if (!surface) return;
-        editorUI.get('pptx').openPictureCarousel(app,size,surface,shapes,signal,async options=>{
-          const state = await app.api<View>('document.status', scope, signal);
-          if (state.revision !== revision || state.mode !== 'edit' || currentSlide().id !== slideId || document?.revision !== revision) {
-            throw new Error(local(['图片已变化，请重新打开轮播', 'Pictures changed. Reopen the carousel.']));
-          }
-          await applyCommand({command:{kind:'presentation.processPictures',slideId,shapeIds:shapes.map(s=>text(s.id)),...options}});
-        });
-        return;
-      }
-      for (const shape of shapes) {
-        const resource = editorUI.get('pptx').slidePictureResources(shape).resource;
-        const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal);
-        const image = await pictureBitmap(decodeBase64(asset.base64), asset.mime);
-        try {
-          dimensions.push({ width: image.width, height: image.height });
-          const scale = Math.min(1, 720 / Math.max(image.width, image.height));
-          images.push(await createImageBitmap(image, { resizeWidth: Math.max(1, Math.round(image.width * scale)),
-            resizeHeight: Math.max(1, Math.round(image.height * scale)) }));
-        } finally { image.close() }
-        signal.throwIfAborted();
-      }
-      editorUI.get('pptx').openPictureLayout(app, size, shapes, images, signal, async (shapeIds, options) => {
-        const state = await app.api<View>('document.status', scope, signal);
-        if (state.revision !== revision || state.mode !== 'edit' || currentSlide().id !== slideId || document?.revision !== revision) {
-          throw new Error(local(['图片已变化，请重新排版', 'Pictures changed. Reopen the layout.']));
-        }
-        await applyCommand({ command: { kind: 'presentation.processPictures', slideId, shapeIds, ...options,
-          ...(options.mode === 'stitch' ? { bounds: stitchBounds } : {}) } });
-      }, stitchBounds ? dimensions : undefined);
-    } catch (error) {
-      images.forEach(image => image.close());
-      throw error;
-    }
-  }
-
-  async function adjustSlidePictures(slideId: string, shapes: Fields[], mode: AdjustmentMode): Promise<void> {
-    app.popups.closeAll();
-    await pendingMutation;
-    const revision = document?.revision, signal = request?.signal;
-    if (!signal || signal.aborted || document?.mode !== 'edit' || currentSlide().id !== slideId) return;
-    const check = (state: View) => {
-      signal.throwIfAborted();
-      if (state.revision !== revision || revision !== document?.revision || currentSlide().id !== slideId || state.mode !== 'edit') {
-        throw new Error(local(['图片已变化，请重新打开工具', 'The pictures changed. Reopen the tool.']));
-      }
-    };
-    const render = async (items: Fields[], adjustment: Fields) => {
-      const result = await get({ view: 'presentation-export-pictures', picturePositions:editorUI.get('pptx').picturePositions(items), format: 'image/png', adjustment }, signal);
-      check(result.document);
-      return result.content;
-    };
-    editorUI.get('pptx').openPictureAdjustment(app, mode, list(obj(snapshot.presentation).slides), slideId, shapes, signal, {
-      preview: async (picture, adjustment) => {
-        const result = await render([picture], adjustment);
-        const correction = obj((result.members as Fields[])[0]).correction;
-        return { base64: text(result.base64), ...(typeof correction === 'number' ? { correction } : {}) };
-      },
-      apply: async (items,adjustment) => {
-        check(await app.api<View>('document.status', scope, signal));
-        const pages = new Map<string,string[]>();
-        for (const {slideId:page,shapeId} of editorUI.get('pptx').picturePositions(items)) {
-          const ids = pages.get(page) ?? [];
-          ids.push(shapeId);
-          pages.set(page,ids);
-        }
-        const commands: Fields[] = [];
-        for (const [page,ids] of pages) for (let i=0;i<ids.length;i+=16)
-          commands.push({kind:'presentation.processPictures',slideId:page,shapeIds:ids.slice(i,i+16),...adjustment});
-        await applyCommand({command:commands.length===1 ? commands[0] : {kind:'document.batch',commands}});
-      },
-      download: async (items,adjustment) => {
-        const { base64, mime, filename } = await render(items, adjustment);
-        downloadFile(new Blob([decodeBase64(text(base64))], { type: text(mime) }), text(filename));
-      },
-    });
-  }
-
-  async function removeSlidePictureBackground(slideId: string, shape: Fields): Promise<void> {
-    app.popups.closeAll();
-    await pendingMutation;
-    const revision = document?.revision, signal = request?.signal;
-    if (!signal || document?.mode !== 'edit') return;
-    const sourceResource = editorUI.get('pptx').slidePictureResources(shape).resource;
-    const asset = await app.api<{ mime: string; base64: string }>('document.resource',{ ...scope,resource:sourceResource },signal);
-    const sourceHash = sha256Hex(decodeBase64(asset.base64));
-    await editorUI.get('pptx').openPptxPictureBackgroundPreview(app,asset,signal,async picture => {
-      const state = await app.api<View>('document.status',scope,signal);
-      if (state.revision !== revision || revision !== document?.revision || state.mode !== 'edit' || currentSlide().id !== slideId) {
-        throw new Error(local(['图片已变化，请重新打开背景工具','The picture changed. Open the background tool again.']));
-      }
-      await applyCommand({ command:{ kind:'presentation.replaceImage',slideId,shapeId:text(shape.id),
-        sourceResource,sourceHash,...picture } });
-    });
-  }
-  async function exportSlidePictureSelection(slideId: string, shapes: Fields[], settings: PictureExportSettings): Promise<void> {
-    await pendingMutation;
-    const revision = document?.revision;
-    const signal = request?.signal;
-    const positions=editorUI.get('pptx').picturePositions(shapes);
-    if (!document || currentSlide().id!==slideId) return;
-    if (settings.local) {
-      const name = shapes.length===1 ? editorUI.get('pptx').pictureExportNames(shapes.map(shape=>({
-        part:editorUI.get('pptx').slidePictureResources(shape).resource,name:text(shape.name),
-      })),settings)[0]! : 'slide-pictures.zip';
-      openPathPicker(app,{kind:'save',title:local(['另存图片','Save pictures']),accept:app.tr('save'),
-        workspace:scope.workspace,path:document.path,name,
-        async confirm([path]) {
-          const save=(overwriteVersion?:string)=>app.api<{path:string;existingVersion?:string}>('document.save',
-            {...scope,copy:'pptx-pictures',path,revision,picturePositions:positions,...settings,overwriteVersion},signal);
-          const check=await save();
-          if (check.existingVersion) {
-            if (!await editorUI.get('pptx').confirmPresentationReplace(app,check.path)) throw new Error(local(['未替换文件，请更改名称或取消。','No file replaced. Choose another name or cancel.']));
-            await save(check.existingVersion);
-          }
-        },
-      });
-      return;
-    }
-    const result = await get({ view: 'presentation-export-pictures',picturePositions:positions,...settings },signal);
-    signal?.throwIfAborted();
-    if (revision !== document?.revision || result.document.revision !== revision) {
-      throw new Error(local(['图片已变化，请重新选择要导出的图片', 'The pictures changed. Select the pictures again.']));
-    }
-    const { base64, mime, filename } = result.content;
-    downloadFile(new Blob([decodeBase64(text(base64))], { type: text(mime) }), text(filename));
-  }
   async function downloadSheetAttachment(sheetId:string,drawingId:string):Promise<void> {
     if(document?.format!=='xlsx') return;
     const signal=request?.signal;
@@ -10591,6 +10301,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         thumbnail: slideAreas.clipboardSlideThumbnail,
         get selectedPages() { return slidePageSelection.ids },
       } satisfies Parameters<typeof createSlideClipboardSelection>[0];
+      slidePictures = presentation.createSlidePictureEditing(selection, {
+        scope, lifetime: viewEvents.signal, read: get, raster: slideOutput.raster, download: downloadDocumentResource,
+        get document() { return document },
+        get presentation() { return obj(snapshot.presentation) },
+        get signal() { return request?.signal },
+      });
       slidePreview = presentation.createSlideEditorPreview(selection, {
         ribbon, inspector, documentRoot, media: presentationMedia, lifetime: viewEvents.signal,
         read: get, selectAnimation: (id, target, control) => slideAnimations.select(id, target, control),

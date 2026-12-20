@@ -36,7 +36,9 @@ function sourceEdges(frame: Box, image: Box): Edges {
 function centeredBox(frame: Box, ratio: number, cover = false): Box {
   const size = cover ? Math.max : Math.min;
   const width = size(frame.width, frame.height * ratio);
-  const height = width / ratio;
+  // Keep the constrained edge exact. Dividing a scaled height back by the
+  // ratio can otherwise move a flush edge just inside the crop frame.
+  const height = size(frame.height, frame.width / ratio);
   return { x: frame.x + (frame.width - width) / 2, y: frame.y + (frame.height - height) / 2, width, height };
 }
 
