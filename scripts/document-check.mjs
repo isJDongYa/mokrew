@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -16,6 +17,24 @@ export function documentCheck(format, name) {
   const output = resolve(process.env.MOKREW_CHECKLIST_SAVED ?? 'dist/test-results', format + '-' + name);
   mkdirSync(output, { recursive: true });
   return { root, fixtures, output };
+}
+
+// Record each original once. The runner checks it again after all suites finish.
+export function documentSamples(format, name) {
+  const check = documentCheck(format, name);
+  const sources = new Map();
+  function sample(file) {
+    const data = readFileSync(join(check.fixtures, file));
+    const digest = createHash('sha256').update(data).digest('hex');
+    if (sources.has(file)) {
+      if (sources.get(file) !== digest) throw new Error('Fixture changed during the run: ' + file);
+    } else {
+      sources.set(file, digest);
+      writeFileSync(join(check.output, 'input-hashes.json'), JSON.stringify(Object.fromEntries(sources), null, 2));
+    }
+    return data;
+  }
+  return { ...check, sample };
 }
 
 // A browser download can create the destination before its contents arrive.

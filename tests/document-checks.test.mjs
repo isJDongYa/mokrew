@@ -71,3 +71,30 @@ test('downloads are read only after the complete ZIP ending and its comment arri
   writeFileSync(file, commented);
   assert.deepEqual(downloadedZip(file), commented);
 });
+
+test('suite records the original sample digest and rejects changed input', async t => {
+  const { documentSamples } = await import('../scripts/document-check.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'document-samples-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const key of ['MOKREW_TEST1_DIR', 'MOKREW_CHECKLIST_SAVED']) {
+    const previous = process.env[key];
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+    process.env[key] = root;
+  }
+  const { fixtures, output, sample } = documentSamples('pptx', 'roundtrip');
+  mkdirSync(fixtures, { recursive: true });
+  const input = join(fixtures, 'deck.pptx');
+  const records = join(output, 'input-hashes.json');
+  writeFileSync(input, 'abc');
+  assert.equal(sample('deck.pptx').toString(), 'abc');
+  const saved = readFileSync(records, 'utf8');
+  assert.deepEqual(JSON.parse(saved), {
+    'deck.pptx': 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+  });
+  writeFileSync(input, 'changed');
+  assert.throws(() => sample('deck.pptx'), /Fixture changed/);
+  assert.equal(readFileSync(records, 'utf8'), saved);
+});

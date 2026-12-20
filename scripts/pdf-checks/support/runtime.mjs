@@ -1,26 +1,15 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { documentCheck, installed } from '../../document-check.mjs';
+import { documentSamples, installed } from '../../document-check.mjs';
 import { withAgentWorkspace, readToolResult } from '../../document-agent-fixture.mjs';
 
-export const { fixtures, output: out } = documentCheck('pdf', basename(process.argv[1], '.mjs'));
+export const { fixtures, output: out, sample } = documentSamples('pdf', basename(process.argv[1], '.mjs'));
 export const verifier = process.env.MOKREW_PDF_VERIFY_PYTHON ?? 'python3';
 export const engine = path => installed('growth.document.pdf/dist/engine/pdfRuntime/' + path + '.js');
 export const { parsePdfDocumentAst: parse, compilePdfDocumentAst: compile } = await engine('document/pdfDocumentAst');
 export const { readPdfAgentAst: read } = await engine('document/pdfAgentAst');
 export const sha = data => createHash('sha256').update(data).digest('hex');
-const sources = new Map();
-export function sample(name) {
-  const data = readFileSync(join(fixtures, name));
-  const digest = sha(data);
-  if (sources.has(name) && sources.get(name) !== digest) throw new Error('Fixture changed during the run: ' + name);
-  if (!sources.has(name)) {
-    sources.set(name, digest);
-    save('input-hashes', Object.fromEntries(sources));
-  }
-  return data;
-}
 export const save = (name, value) => writeFileSync(join(out, name + '.json'), JSON.stringify(value, null, 2));
 
 export function setup(check) {
