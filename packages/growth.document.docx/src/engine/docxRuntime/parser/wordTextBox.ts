@@ -3,6 +3,7 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { nextListMarker, parseEastAsianLayout, parseRunProperties } from './word.part04.js';
 import { parseParagraphProperties } from './word.part03.js';
+import { wordArtPresets } from '@mokrew/document/docx/word-art';
 import { paint } from './wordDiagramDrawing.js';
 
 const wsh = OOXML_NAMESPACE.wordprocessingShape;
@@ -18,12 +19,15 @@ const unsignedShort = value => /^\d{1,5}$/u.test(value ?? '') && Number(value) <
 const text = node => node?.children?.filter(child => child.kind === 'text').map(child => child.value).join('') ?? '';
 
 function wordArtEffects(properties) {
-    const { glyphOutline, glyphShadow } = parseRunProperties(properties);
+    const { glyphOutline, glyphShadow, glyphFill, glyphReflection, glyphGlow } = parseRunProperties(properties);
     const child = (node, name) => node && childOoxmlElements(node, OOXML_NAMESPACE.word2010, name)[0];
     const attr = (node, name) => getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, name);
     const shadow = child(properties, 'shadow');
     const paint = child(shadow,'srgbClr'), color = attr(paint, 'val');
     return {
+        ...(glyphFill ? { glyphFill } : {}),
+        ...(glyphReflection ? { glyphReflection } : {}),
+        ...(glyphGlow ? { glyphGlow } : {}),
         ...(glyphOutline ? { glyphOutline } : {}),
         ...(glyphShadow ? { glyphShadow } : {}),
         ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { shadowProperties:{
@@ -83,7 +87,7 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
     return { runs, ...(Object.keys(paragraphFormat).length ? {paragraphFormat} : {}), ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
 }
 
-export const wordArtPresets = ['textArchUp', 'textArchDown', 'textWave1'];
+export {wordArtPresets};
 
 export function wordArtPreset(shape) {
     const body = shape && wsp(shape, 'bodyPr');

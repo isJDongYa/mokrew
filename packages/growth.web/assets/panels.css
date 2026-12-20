@@ -10129,3 +10129,19 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
   display: inline-grid; place-content: center; flex: 0 0 20px; white-space: pre;
   line-height: 10px; font-size: 11px; font-weight: 550; text-align: center;
 }
+.form-popover:has(.word-art-form) { inline-size:min(534px,94vw); max-block-size:82vh; overflow:auto }
+.form-popover .word-art-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.word-art-form > :is(.word-art-presets,.word-art-preview,.word-art-empty,input[type=search],button[type=submit]) { grid-column:1/-1 }
+.word-art-form .word-art-presets { order:-2; display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:3px; background:#fafafa; padding:5px; border-radius:5px }
+.word-art-form > :is(input[type=search],.word-art-empty) { order:-1 }
+.word-art-form .word-art-swatch:not([hidden]) {
+  display:grid; place-items:center; padding:0; height:46px; line-height:1; font-size:clamp(16px,4vw,29px); font-family:Arial,sans-serif;
+  font-weight:700; color:var(--art-color); border:2px solid transparent; border-radius:4px
+}
+.word-art-form .word-art-swatch:is(:hover,:focus-visible,[aria-pressed=true]) { border-color:#3a78d0; background:#e3eeff }
+.word-art-form [data-art-effect=outline] { -webkit-text-stroke:1px var(--art-color); -webkit-text-fill-color:transparent }
+.word-art-form [data-art-effect=outlineShadow] { -webkit-text-stroke:.75px #123149; text-shadow:1px 2px 3px #0007 }
+.word-art-form [data-art-effect=reflection] { position:relative; padding-bottom:6px }
+.word-art-form [data-art-effect=reflection]::after { content:"A"; position:absolute; top:70%; color:var(--art-color); transform:scaleY(-1); mask-image:linear-gradient(transparent 72%,#0007); pointer-events:none }
+.word-art-preview { display:grid; place-items:center; background:white; border-radius:4px; overflow:hidden; padding:4px 0 16px }
+.word-art-preview > svg { max-height:86px }

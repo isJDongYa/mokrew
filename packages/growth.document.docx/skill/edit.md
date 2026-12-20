@@ -39,3 +39,9 @@
 从 `drawings` 详情读取外组的 `drawingId`。在 `group.items` 中沿子组读取 `modelId`，仅选择同一父组下的成员。例 `{"kind":"word.transformGroupMembers","drawingId":"75","parentIds":["102"],"drawingIds":["103"],"operation":"move","deltaX":11,"deltaY":-20}`。位移是父组 `padding` 坐标系的整数单位。直接成员用 `parentIds:[]`。重读坐标、父级和同级节点，确认外层锚点及相邻内容未变。
 
 [指南](guide.md) · [原生命令字段](../common/command.md) · [命令索引](commands.md)
+
+## 艺术字
+
+通过 `{"kind":"word.insertWordArt","afterParagraphId":"P","text":"北湾","preset":"textArchUp","color":"#155982","effect":"reflection"}` 插入艺术字。变形可选 `textArchUp`、`textArchDown`、`textWave1`，效果可选 `plain`、`outline`、`reflection`、`outlineShadow`、`shadow`、`glow`。浮动对象另传 `placement:"floating"`、宽高和页面偏移，单位为磅。
+
+从 `drawings` 复读对象的 `box.wordArtPreset`、`box.paragraphs[0].runs[0]`。在 `box.simple` 为真且允许编辑时，使用 `{"kind":"word.setTextBoxText","drawingId":"1","text":"北湾记录","preset":"textWave1","color":"#18416D"}` 修改。颜色和变形可以省略，空心样式改色只调整轮廓。

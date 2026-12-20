@@ -7,8 +7,7 @@ import { wordCentimeters } from './word-settings.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
-import { renderWordArt, wordInsertArtTool, wordArtRibbon } from './word-art.js';
-export { wordInsertArtTool };
+import { renderWordArt, wordArtRibbon } from './word-art.js';
 
 type TextBoxFragment = {
   paragraph: Fields;

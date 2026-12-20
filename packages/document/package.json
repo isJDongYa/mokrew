@@ -131,6 +131,10 @@
       "types": "./src/drawing/shapeGeometry.ts",
       "default": "./dist/drawing/shapeGeometry.js"
     },
+    "./docx/word-art": {
+      "types": "./src/docx/word-art.ts",
+      "default": "./dist/docx/word-art.js"
+    },
     "./docx/open-type": {
       "types": "./src/docx/open-type.ts",
       "default": "./dist/docx/open-type.js"

@@ -54,7 +54,8 @@ import type { WordPictureCropActions } from './word-picture.js';
 import { wordVectorIconTool } from './word-vector-icon.js';
 import { insertWordChartTool, wordChartRibbon } from './word-chart.js';
 import { wordDiagramEditor,wordDiagramRibbon } from './word-diagram.js';
-import { wordInsertArtTool, wordInsertTextBox, wordTextBoxRibbon } from './word-text-box.js';
+import { wordInsertArtTool,wordPlaceArtTool } from './word-art.js';
+import { wordInsertTextBox, wordTextBoxRibbon } from './word-text-box.js';
 import { wordEmbeddedObjectTools } from './word-embedded-object.js';
 import { isWordFillControl, openWordProtectedControl, renderWordControlDesigner, renderWordControlIcons, renderWordControlProperties, type WordControlSelection, wordControlValue } from './word-control-design.js';
 import type { WordMailMerge } from './word-mail-merge.js';
@@ -90,18 +91,7 @@ function drawingPlacementTools(view:OfficeView, place:(vertical?:boolean,object?
     // Keep this menu at the original click position while the ribbon settles.
     tools.menu(['插入形状','Insert shape'],'shapes',shapes(false),false,'position'),
     tools.menu(['连续绘制形状','Repeat drawing'],'repeat',shapes(true),false,'position'),
-    tools.action(['放置艺术字','Place WordArt'],'type',anchor=>{
-      tools.app.form(anchor.getBoundingClientRect(),[
-        {id:'text',label:tools.label(['艺术字正文','WordArt text'])},
-        {id:'preset',label:tools.label(['形态','Transform']),options:[
-          {value:'textArchUp',label:tools.label(['上弧','Arch up'])},{value:'textArchDown',label:tools.label(['下弧','Arch down'])},
-          {value:'textWave1',label:tools.label(['波浪','Wave'])},
-        ]},
-      ],async values=>{
-        if (!values.text?.trim()) throw new Error(tools.label(['请输入艺术字正文','Enter WordArt text']));
-        place(false,{kind:'word.insertWordArt',text:values.text,preset:values.preset});
-      });
-    },{disabled}),
+    wordPlaceArtTool(view,disabled,place),
     tools.action(['放置图片','Place picture'],'image',anchor=>chooseWordPicture(view,anchor,{},false,data=>place(false,data)),{disabled}));
 }
 
@@ -1716,7 +1706,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         wordInsertTextBox(view, word.trackChanges === true || Boolean(target.table) || protection.enforcement === true, paragraphId, placeTextBox),
         wordInsertTextBox(view, word.trackChanges === true || Boolean(target.table) || protection.enforcement === true, paragraphId, placeTextBox,true),
         wordInsertTextBox(view, word.trackChanges === true || Boolean(target.table) || protection.enforcement === true, paragraphId),
-        tools.primary(wordInsertArtTool(view, word.trackChanges === true || Boolean(target.table) || protection.enforcement === true, paragraphId))),
+        wordInsertArtTool(view, word.trackChanges === true || Boolean(target.table) || protection.enforcement === true, paragraphId)),
       tools.group(['链接','Links'],addComment(['批注','Comment']),
         tools.action(['链接', 'Link'], 'link', owner => {
           if (paragraph) openWordLink(tools,owner,word,{paragraph,start,end},view.holdWordColorTarget?.(),view.wordLinkLocation?.());

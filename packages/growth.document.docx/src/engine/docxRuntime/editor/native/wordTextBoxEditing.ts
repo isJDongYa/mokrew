@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { wordArtEffects } from '@mokrew/document/docx/word-art';
+import { parseRunProperties } from '../../parser/word.part04.js';
 import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName,
@@ -94,7 +96,11 @@ export function writeWordTextBoxCommand(context, command) {
                 const color = String(command.color).replace(/^#/u,'');
                 if (!/^[0-9a-f]{6}$/iu.test(color)) throw new TypeError('Enter a hex WordArt color');
                 const paragraph = findOoxmlElements(shapeChild(box,'txbx'),context.wordNamespace,'p')[0];
-                formatWordRunRange(context,paragraph,{startOffset:0,endOffset:text.length,format:{color}},false);
+                const properties=findOoxmlElements(paragraph,context.wordNamespace,'rPr')[0];
+                const current=properties ? parseRunProperties(properties) : {};
+                const hollow=current.glyphFill==='none' && current.glyphOutline?.width>0;
+                const format=hollow ? {color,glyphFill:'none',glyphOutline:{...current.glyphOutline,color}} : {color};
+                formatWordRunRange(context,paragraph,{startOffset:0,endOffset:text.length,format},false);
             }
             return;
         }
@@ -243,9 +249,7 @@ function insertTextBox(context, command) {
     if ([command.flipH,command.flipV].some(value=>value!==undefined && (!line || typeof value!=='boolean')))
         throw new TypeError('请选择线条及有效的翻转方向');
     const cx = Math.round(width * 12_700), cy = Math.round(height * 12_700);
-    if (art && command.effect !== undefined && command.effect !== 'outlineShadow')
-        throw new TypeError('Choose a supported WordArt effect');
-    const effects = art && command.effect === 'outlineShadow';
+    const effects=art && command.effect!==undefined ? wordArtEffects(command.effect,'#'+color) : undefined;
     const { node, declarations } = wordNodes({w:context.wordNamespace, wp, a, wsh:shapeNamespace, mc:OOXML_NAMESPACE.markupCompatibility});
     const fill = (color, shade = false) => node('a:solidFill', {}, [
         node(shape ? 'a:schemeClr' : 'a:srgbClr', { val:color }, shade ? [node('a:shade', { val:65000 })] : []),
@@ -287,7 +291,7 @@ function insertTextBox(context, command) {
         : storyParagraphs(context, command.text ?? '');
     if (effects) {
         const runProperties = findOoxmlElements(paragraph,context.wordNamespace,'rPr')[0];
-        patchRunProperties(context,runProperties,{glyphOutline:{color:'#123149',width:0.75},glyphShadow:true});
+        patchRunProperties(context,runProperties,effects);
     }
     // This paragraph is new, and may precede an existing paragraph whose
     // persisted synthetic id is the same as this insertion index.

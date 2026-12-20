@@ -1246,6 +1246,8 @@ try {
       presetPaths: ['./check-docx-preset-limits-desktop.mjs','guides','checkCompositePaths'],
       presetAxes: ['./check-docx-preset-limits-desktop.mjs','guides','checkPresetAxes'],
       mixedAlign: ['./check-docx-group-operations-desktop.mjs','shapes','mixedAlign'],
+      artGallery: ['./check-docx-art-gallery-desktop.mjs','book','artGallery'],
+      artPlacement: ['./check-docx-art-gallery-desktop.mjs','station','artPlacement'],
       lockedCoordinates: ['./check-docx-group-operations-desktop.mjs','lockedCanvas','lockedCoordinates'],
       customCoordinates: ['./check-docx-group-operations-desktop.mjs','customGuides','customCoordinates'],
       nestedMove: ['./check-docx-group-operations-desktop.mjs','nested','nestedMove'],
