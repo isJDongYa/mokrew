@@ -13,15 +13,21 @@ export function enablePdfPageReorder(list: HTMLElement, scroll: HTMLElement, sig
   active: () => boolean;
   select: (page: number) => number[];
   label: (count: number) => string;
+  unavailable: string;
   move: (selection: number[], boundary: number) => void;
 }): () => void {
   let drag: PageDrag | undefined;
   let frame: number | undefined;
   let line: HTMLElement | undefined;
+  const blocked = document.createElement('div');
+  blocked.className = 'pdf-page-drop-blocked';
+  blocked.setAttribute('role', 'status');
+  blocked.textContent = options.unavailable;
   let suppressClick = false;
   const rows = () => Array.from(list.querySelectorAll<HTMLElement>('[data-office-pdf-page]'));
 
   function clearLine(): void {
+    blocked.remove();
     line?.removeAttribute('data-pdf-drop-edge');
     line?.removeAttribute('data-pdf-drop-label');
     line = undefined;
@@ -51,13 +57,26 @@ export function enablePdfPageReorder(list: HTMLElement, scroll: HTMLElement, sig
       if(grid) return y<rect.top-8 || y<=rect.bottom+8 && gesture.at.x<(rect.left+rect.right)/2;
       return y < (rect.top + rect.bottom)/2;
     });
-    const next = near ? (index < 0 ? tiles.at(-1) : tiles[index]) : undefined;
+    let next = near ? (index < 0 ? tiles.at(-1) : tiles[index]) : undefined;
     gesture.boundary = next ? Number(next.dataset.officePdfPage) + (index < 0 ? 1 : 0) : undefined;
+    if (gesture.boundary !== undefined) {
+      const selected = gesture.selection;
+      const first = selected[0];
+      if (first !== undefined && first <= gesture.boundary && gesture.boundary <= first + selected.length &&
+        selected.every((page,index) => page === first + index)) {
+        gesture.boundary = undefined;
+        next = undefined;
+      }
+    }
     if (next !== line) clearLine();
     if (next) {
       line = next;
       line.dataset.pdfDropEdge = index < 0 ? 'after' : 'before';
       line.dataset.pdfDropLabel = options.label(gesture.selection.length);
+    } else {
+      if (!blocked.isConnected) document.body.append(blocked);
+      blocked.style.left = Math.max(4, Math.min(innerWidth - blocked.offsetWidth - 4, gesture.at.x + 12)) + 'px';
+      blocked.style.top = Math.max(4, Math.min(innerHeight - blocked.offsetHeight - 4, gesture.at.y - blocked.offsetHeight - 12)) + 'px';
     }
     if (autoScroll && (speed < 0 && scroll.scrollTop > 0 || speed > 0 && Math.ceil(scroll.scrollTop) < scroll.scrollHeight-scroll.clientHeight)) requestPaint();
   }

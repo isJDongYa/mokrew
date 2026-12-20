@@ -1864,6 +1864,10 @@
   box-shadow: inset 0 0 0 1px var(--focus), inset 3px 0 var(--focus);
 }
 .office-side-content[data-pdf-reordering], .office-side-content[data-pdf-reordering] [data-office-pdf-page] { cursor: grabbing }
+.pdf-page-drop-blocked {
+  position: fixed; z-index: 1000; pointer-events: none; padding: 4px 9px;
+  color: white; background: #8a3029; border-radius: 5px; font-size: 12px;
+}
 .office-nav:has([data-pdf-reordering]) { overflow-anchor: none }
 [data-office-pdf-page][data-pdf-drop-edge]::before, [data-office-pdf-page][data-pdf-drop-edge]::after {
   position: absolute; z-index: 1; inset-inline: 0; pointer-events: none;

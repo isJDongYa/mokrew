@@ -4804,6 +4804,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return selectedPdfPages();
         },
         label: count => count + ' ' + local(['页', 'pages']),
+        unavailable: local(['无法移至此处', 'Cannot move here']),
         move: (selection, boundary) => {
           const position=pdfPagesExceptSelection(selection).filter(page=>page<boundary).length+1;
           app.act(()=>movePdfPages(selection,position));

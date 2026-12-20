@@ -134,6 +134,16 @@ export async function checkPdfPageReorderDesktop(context) {
   }
   console.log('thumbnail scroll range',await scrollRange());
   let end = await startDrag(2,false);
+  const invalid = {x:await evaluate(ui('.office-nav')+'.getBoundingClientRect().right+72'),y:end.y};
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...invalid,button:'left',buttons:1});
+  await until(()=>evaluate(ui('.pdf-page-drop-blocked')+'?.textContent==="无法移至此处" && !document.querySelector("[data-pdf-drop-edge]")'),
+    'leaving the thumbnail rail replaces the blue insertion line with an unavailable hint');
+  await shot('pdf-page-outside-thumbnail-drop');
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...invalid,button:'left',clickCount:1});
+  await until(()=>evaluate('!'+ui('.pdf-page-drop-blocked')),'clear the unavailable hint after an invalid release');
+  await waitOrder(initial,'a prohibited release leaves page order intact');
+  assert.equal((await status()).cursor,0);
+  end = await startDrag(2,false);
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await call('Input.dispatchMouseEvent',{type:'mouseReleased',...end,button:'left',clickCount:1});
