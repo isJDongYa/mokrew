@@ -51,6 +51,7 @@ function screen(){
   const picture=all('[data-word-picture]')[0];
   const header=all('tr:has(th) p[data-paragraph]').filter(p=>p.dataset.paragraph==='word:para:15300002');
   const glyph=all('p[data-paragraph="word:para:15300000"]')[0];
+  if(!glyph)return null;
   const selected=window.getSelection();
   const coord=(node,offset)=>{
     const p=(node?.nodeType===1?node:node?.parentElement)?.closest('p[data-paragraph]');
@@ -78,11 +79,13 @@ export async function checkPageWindowAnchors(c){
   const t=probe(c,name),d=localDocxDriver(c),sourceIntact=await seed(c,t);
   const ribbon='.document-ribbon:not([hidden]) ';
   const idle=()=>c.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
-  const available=()=>c.evaluate('!!document.querySelector('+JSON.stringify(line(0))+')&&!!document.querySelector('+JSON.stringify(sheet(1)+' img')+')?.naturalWidth');
   const capture=async tag=>{
-    await c.until(available,'source picture and paragraph mounted');
     await idle();
-    const value=await c.evaluate('('+screen+')()');
+    // A resize can remount the page while its previous image is already decoded.
+    const value=await c.until(async()=>{
+      const current=await c.evaluate('('+screen+')()');
+      return current?.picture?.natural[0]>0&&current;
+    },'decoded source picture and paragraph on the same page mount');
     t.report(tag,value);
     return value;
   };
