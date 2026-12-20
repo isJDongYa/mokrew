@@ -7,6 +7,7 @@ import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, screen, shell, systemPreferences } from 'electron';
@@ -299,6 +300,19 @@ async function launch(): Promise<void> {
       throw new Error('无法截取屏幕，请在系统设置中检查屏幕录制权限。');
     }
     return 'closed';
+  });
+  ipcMain.handle('mokrew/reveal-word-file', async (event, id: unknown) => {
+    const owner = authorize(event);
+    if (!connection.local || !fileReady.get(owner) || typeof id !== 'string' || !id) throw new Error('当前窗口不能查看本机路径');
+    // Only the local document session can supply a path to the system file browser.
+    const doc = await connection.client.call<{ format: string; path?: string }>('document.status', { id });
+    if (doc.format !== 'docx') throw new Error('请输入文字文稿标识');
+    if (!doc.path) return 'unsaved';
+    if (!isAbsolute(doc.path) || !/^\.do[ct][xm]$/iu.test(extname(doc.path)) ||
+        !await stat(doc.path).then(file => file.isFile(), () => false)) return 'missing';
+    if (!fileReady.get(owner) || authorize(event) !== owner) throw new Error('窗口已关闭');
+    shell.showItemInFolder(doc.path);
+    return 'shown';
   });
   const choosingPresentationPath = new Set<BrowserWindow>();
   ipcMain.handle('mokrew/presentation-save-path', async (event, candidate: unknown, chinese: unknown) => {

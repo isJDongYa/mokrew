@@ -72,6 +72,7 @@ declare global {
     wordPrint(settings: WordPrintSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
     presentationCapture?(hide: boolean): Promise<Uint8Array<ArrayBuffer> | undefined>;
     presentationRecording?(mode: 'show' | 'screen'): Promise<void>;
+    revealWordFile?(id: string): Promise<'shown' | 'unsaved' | 'missing'>;
     presentationSavePath?(path: string, chinese: boolean): Promise<{ directory: string; name: string } | null>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
@@ -2205,6 +2206,17 @@ export class Workbench {
       const pin=pinnedWordTab(tab);
       const panel=this.windows.get('editor')?.panel;
       const images=panel?.exportWordTabImages;
+      const location:MenuAction[]=[];
+      const reveal=window.mokrew?.revealWordFile;
+      if(this.localRuntime && reveal) location.push({
+        label:this.language==='en'?'Show in folder':'打开文件位置',icon:'folder-open',
+        run:()=>this.act(async()=>{
+          if(!tab.resource || !this.editorTabs(tab)?.files.includes(tab))return;
+          const result=await reveal(tab.resource);
+          if(result==='unsaved')this.alert(this.language==='en'?'Save this document before showing its location.':'请先保存这份文稿，再打开文件位置。');
+          if(result==='missing')this.alert(this.language==='en'?'The file has moved or is no longer accessible.':'文件已移走或无法读取。');
+        }),
+      });
       const conversion:MenuAction[]=[];
       if(images&&window.mokrew?.wordPrintPdf){
         const exportPages=()=>{
@@ -2216,6 +2228,7 @@ export class Workbench {
       this.popups.menu(anchor,[
         {label:this.tr('save'),icon:'save',sample:()=>element('span','word-tab-save'),run:()=>this.act(()=>this.saveWordTab(tab,false))},
         {label:this.tr('saveAs'),icon:'save-all',sample:()=>element('span','word-tab-save-as'),run:()=>this.act(()=>this.saveWordTab(tab,true))},
+        ...location,
         ...conversion,
         {label:this.language==='en'?'Version history':'历史版本',icon:'history',run:()=>this.act(()=>this.inspectWordTab(tab,'history'))},
         {label:this.language==='en'?'Properties':'属性',icon:'info',run:()=>this.act(()=>this.inspectWordTab(tab,'properties'))},

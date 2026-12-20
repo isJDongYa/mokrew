@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import {copyFileSync,readFileSync,mkdirSync,readdirSync,statSync} from 'node:fs';
+import {randomBytes} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
+import {copyFileSync,renameSync,readFileSync,mkdirSync,readdirSync,statSync} from 'node:fs';
 import {join,relative} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
 import {localDocxDriver} from './check-docx-visual-desktop.mjs';
@@ -15,6 +19,7 @@ export const checkSave=context=>check(context,false);
 export const checkSaveAs=context=>check(context,true);
 export const checkProperties=context=>check(context,false,'z030');
 export const checkImages=context=>check(context,false,'z027');
+export const checkLocation=context=>check(context,false,'z026');
 export const checkHistory=context=>check(context,false,'z029');
 async function check(ctx,as,inspect){
   const d=localDocxDriver(ctx);
@@ -25,7 +30,8 @@ async function check(ctx,as,inspect){
   const report={source:original,events:[]};
   const idle=()=>evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   const log=(stage,extra)=>{report.events.push({stage,...extra});d.record(key,null,report)};
-  const ids=[],folders=['First','Second'],files=folders.map(f=>join(project,f,name));
+  const suffix=inspect==='z026'?'-'+randomBytes(6).toString('hex'):'';
+  const ids=[],folders=['First'+suffix,'Second'+suffix],files=folders.map(f=>join(project,f,name));
   const disk=()=>files.map(path=>sha(readFileSync(path)));
   const tree=()=>folders.map(f=>readdirSync(join(project,f)).sort());
   const before=unzipSync(readFileSync(src));
@@ -158,6 +164,49 @@ async function check(ctx,as,inspect){
     log('draft-preserved',{target:sha(readFileSync(target)),restored:sha(readFileSync(path)),draft:(await d.word()).blocks[1].text});
     await shot(key+'-draft');
   };
+  const locationErrors=async()=>{
+    const button=btn(menu,'打开文件位置');
+    const error=async(type,index,message)=>{
+      await right(index);await click(button);
+      await until(()=>evaluate('document.getElementById("notice").textContent==='+q(message)),type+' feedback');
+      log(type,{id:ids[index],message,active:await activeDocument()});
+      assert.equal(await activeDocument(),ids.at(-1));
+      await shot(key+'-'+type);
+    };
+    await click('[data-word-new-draft]');
+    await until(async()=>!!await activeDocument() && await activeDocument()!==ids[1] &&
+      await visible('.document-body .office-page'),'new draft');
+    ids.push(await activeDocument());
+    assert.ok(!(await d.status()).path);
+    await error('unsaved',2,'请先保存这份文稿，再打开文件位置。');
+    await click(tag(ids.pop())+' .tab-close');
+    await until(async()=>await activeDocument()===ids[1],'return from unsaved draft');await d.observe(p);
+    const away=files[0]+'.moved';
+    renameSync(files[0],away);
+    try {await error('missing',0,'文件已移走或无法读取。')}
+    finally {renameSync(away,files[0])}
+  };
+  const location=async i=>{
+    const button=btn(menu,'打开文件位置');
+    const helper=process.env.MOKREW_DOCX_LOCATION_HELPER;
+    assert.ok(helper&&process.platform==='darwin'&&process.env.MOKREW_DOCX_SCENARIO_ONLY==='1'&&
+      process.env.MOKREW_DOCX_SCENARIO==='wordTabLocation'&&process.env.MOKREW_TEST_DESKTOP_VISIBLE==='1',
+      'Run wordTabLocation alone with a visible window and the compiled check-docx-location-macos.swift helper');
+    await right(i);await shot(key+'-menu-'+i);
+    const watcher=spawn(helper,[files[i],String(ctx.desktopPid)],{stdio:['pipe','pipe','inherit'],timeout:18000});
+    const output=createInterface({input:watcher.stdout})[Symbol.asyncIterator]();
+    const done=once(watcher,'close');
+    try{
+      assert.equal((await output.next()).value,'ready');
+      await click(button);watcher.stdin.end('check\n');
+      const result=(await output.next()).value;
+      log('finder',{i,relative:relative(project,files[i]),result});
+      assert.ok(result?.startsWith('selected '+folders[i]+' '),result);
+      assert.equal((await done)[0],0);
+      await until(()=>evaluate('document.hasFocus()'),'returned to isolated desktop');
+      await idle();
+    }finally{if(!watcher.stdin.writableEnded)watcher.stdin.end()}
+  };
   const images=inspect==='z027'?(await import('./check-docx-export-images-desktop.mjs')).tabImages(ctx,
     {d,click,log,idle,selection,right,visible,marks:mark,ids,folders,files}):undefined;
   let initial;
@@ -187,11 +236,13 @@ async function check(ctx,as,inspect){
       await d.expect(p,edited+draft);await d.roundtrip(w=>w.blocks[1].text===edited,w=>w.blocks[1].text===edited+draft);
     }
     const hashes=disk();
+    if(inspect==='z026')await locationErrors();
     for(const i of [1,0]){
       await d.clickGlyph(p,1);await d.select(p,p,0,4,true);
       const expected=await selection();
       assert.deepEqual(expected,{text:initial.text.slice(0,4),direction:'backward',owner:'word:para:E0000001'});
-      if(inspect==='z030')await properties(i);else await history(i);
+      if(inspect==='z026')await location(i);
+      else if(inspect==='z030')await properties(i);else await history(i);
       await idle();
       log('returned',{i,selection:await selection(),active:await activeDocument(),disk:disk(),tabs:await titles()});
       assert.deepEqual(await selection(),expected);
