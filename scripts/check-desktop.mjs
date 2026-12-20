@@ -3007,6 +3007,7 @@ try {
       pdfCoreCoordinates: ['./check-pdf-core-coordinates-desktop.mjs', 'pdfCoreCoordinatesFixtures', 'checkPdfCoreCoordinatesDesktop'],
       pdfCoreAppearances: ['./check-pdf-core-appearances-desktop.mjs', 'pdfCoreAppearanceFixtures', 'checkPdfCoreAppearancesDesktop'],
       pdfCoreTaggedCopy: ['./check-pdf-page-import-desktop.mjs','pdfCoreTaggedCopyFixtures','checkPdfCoreTaggedCopyDesktop'],
+      pdfDividerReplacement: ['./check-pdf-page-import-desktop.mjs','dividerSamples','replaceDivider'],
       pdfCoreReplacement: ['./check-pdf-page-import-desktop.mjs','pdfCoreReplacementFixtures','checkPdfCoreReplacementDesktop'],
       pdfCorePages: ['./check-pdf-core-pages-desktop.mjs', 'pdfCorePagesFixtures', 'checkPdfCorePagesDesktop'],
       pdfCoreReading: ['./check-pdf-core-reading-desktop.mjs', 'pdfCoreReadingFixtures', 'checkPdfCoreReadingDesktop'],
