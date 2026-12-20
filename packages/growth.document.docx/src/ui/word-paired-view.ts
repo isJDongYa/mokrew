@@ -87,7 +87,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   // Save an address in the document, then place it in the receiving renderer.
   let primaryPages: Pages | undefined;
   let secondaryPages: Pages | undefined;
-  const pager = (view: HTMLElement) => view === primary ? primaryPages : secondaryPages;
+  const pager = (view: HTMLElement) => view === primary ? primaryPages : view === viewport ? secondaryPages : undefined;
   const position = (view: HTMLElement): Position => ({
     left: view.scrollLeft, top: view.scrollTop, anchor: pager(view)?.location(),
   });
@@ -250,7 +250,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     const {signal} = controller;
     request = controller;
     const other = peer();
-    const target = other ? pair?.positions.get(other) : previous;
+    const target = other ? pair?.positions.get(other) : undefined;
     secondaryPages = undefined;
     viewport.replaceChildren();
     controls.replaceChildren();
@@ -277,6 +277,13 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       const top = secondaryScroll;
       mounted = true;
       cancelAnimationFrame(ready);
+      // A second update can rebuild this pane before the first frame runs.
+      // Install its page address immediately so that the next capture is valid.
+      if (previous && !other) {
+        restore(viewport, previous);
+        secondaryScroll = viewport.scrollTop;
+        return;
+      }
       ready = requestAnimationFrame(() => {
         if (signal.aborted || section.hidden) return;
         if (target) restore(viewport,target);

@@ -601,10 +601,12 @@ export async function viewSplit(context){
   const top=word.blocks[1];await d.clickGlyph(other+' p[data-paragraph="'+top.id+'"]',3);
   await until(async()=>{const p=await d.cursor();return p?.id===top.id&&p.offset===3},'switch pane caret');
   const active=await panes(context,t,'left active');assert.ok(active[0].x<active[1].x&&active[1].top>2500);
+  const inactive=await paneAnchor(context,t,other,'right before editing left');
   await t.step('edit active pane',()=>d.typing('左窗'));
   const now=await d.word();assert.equal(now.blocks[1].text,top.text.slice(0,3)+'左窗'+top.text.slice(3));assert.equal(now.blocks.at(-1).text,end.text);
   await t.idle();
   const waiting=await paneAnchor(context,t,other,'right after editing left');
+  samePaneLocation(inactive,waiting);
   await t.shot('left-edit');await t.view('切换窗口');
   await until(async()=>(await panes(context,t))[0].top>2500,'activate bottom location');
   await t.idle();

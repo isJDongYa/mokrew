@@ -6,7 +6,7 @@ import type { WordHistorySelection } from './word-paper-input.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
 import type { TargetHost, wordSelectionTarget } from './word-selection-target.js';
 import type { WordPreviewTableBorder, WordTablePen } from './word-table-border-panel.js';
-import { clearWordTableSelection, wordAdjacentTableCell, wordCellParagraph, wordCellRange, wordTableCells } from './word-table-selection.js';
+import { clearWordTableSelection, wordAdjacentTableCell, wordCell, wordCellParagraph, wordCellRange, wordTableCells } from './word-table-selection.js';
 import { wordTableSelectionToolbar } from './word-table-tools.js';
 
 export type TableNavigationHost = Pick<TargetHost, 'documentRoot' | 'model' | 'wordTarget' | 'wordEditable' | 'surface'> & {
@@ -15,6 +15,7 @@ export type TableNavigationHost = Pick<TargetHost, 'documentRoot' | 'model' | 'w
   tools: OfficeTools;
   pen: WordTablePen;
   readonly borderPreview: WordPreviewTableBorder;
+  revealPage(page: number): void;
   place(range: WordHistorySelection, reveal: boolean): boolean | undefined;
   command(plan: Fields): void;
   formatBar?: () => void;
@@ -60,11 +61,11 @@ export function wordTableNavigation(host: TableNavigationHost, selection: Return
     }
   }
 
-  function enterWordTableCell(cell: HTMLTableCellElement): void {
-    const paragraph = wordCellParagraph(cell);
-    if (paragraph?.dataset.paragraph && host.place(wordParagraphSelection(paragraph.dataset.paragraph, 0, 0), true)) return;
-    const target = paragraph ?? cell;
-    selection.selectWord(target);
+  function enterWordTableCell(cell: HTMLTableCellElement, direct?: HTMLElement): void {
+    const target = direct ?? wordCellParagraph(cell) ?? cell;
+    const id = target.dataset.paragraph;
+    if (id && host.place(wordParagraphSelection(id, 0, 0), true)) return;
+    if (!direct) selection.selectWord(target);
     if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'nearest' });
@@ -126,5 +127,50 @@ export function wordTableNavigation(host: TableNavigationHost, selection: Return
     return true;
   }
 
-  return { showWordTableSelectionTools, selectWordTablePart, clearWordCells, wordTableSelectionKey };
+  function cellKey(event: KeyboardEvent): boolean {
+    if (event.key === 'Escape' && wordEditable() && wordTarget.table?.id) {
+      const id = CSS.escape(text(wordTarget.table.id));
+      const selected = documentRoot.querySelector<HTMLTableElement>('table[data-word-table="' + id + '"]');
+      const outer = wordCell(selected?.parentElement);
+      const range = wordCellRange(outer, outer, true);
+      if (outer && range) {
+        event.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        documentRoot.focus({ preventScroll: true });
+        selection.selectWord(outer, undefined, { start: 0, end: 0 }, range);
+        showWordTableSelectionTools();
+        return true;
+      }
+    }
+    if (event.key === 'Tab' && wordEditable() && event.target instanceof Element
+      && (event.target === documentRoot || !event.target.closest('input,textarea,select,[contenteditable]'))) {
+      const owner = event.target === documentRoot ? wordSurface.bodyParagraph(window.getSelection()?.focusNode ?? null) : event.target;
+      const current = owner && wordCell(owner);
+      const tableId = current?.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable;
+      if (current && tableId) {
+        const positions = wordTableCells(documentRoot, tableId);
+        const index = positions.findIndex(cell => cell.dataset.wordCell === current.dataset.wordCell);
+        const next = index >= 0 ? positions[index + (event.shiftKey ? -1 : 1)] : undefined;
+        if (next) {
+          event.preventDefault();
+          const page = Number(next.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
+          if (page) host.revealPage(page);
+          enterWordTableCell(next, next.querySelector<HTMLElement>('[data-inline-editable]') ?? next);
+        }
+        if (!next && !event.shiftKey && index >= 0 && index === positions.length - 1
+          && obj(obj(host.model.settings).documentProtection).enforcement !== true) {
+          const rowId = current.closest<HTMLElement>('tr[data-word-row]')?.dataset.wordRow;
+          if (rowId) {
+            event.preventDefault();
+            if (!event.repeat) command({ editInsertedTableRow: true,
+              command: { kind: 'word.insertTableRow', tableId, referenceRowId: rowId, position: 'after' } });
+          }
+        }
+        if (event.defaultPrevented) return true;
+      }
+    }
+    return false;
+  }
+
+  return { cellKey, showWordTableSelectionTools, selectWordTablePart, clearWordCells, wordTableSelectionKey };
 }

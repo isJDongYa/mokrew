@@ -58,7 +58,8 @@ export async function checkPdfAnnotationLocksDesktop({activeDocument,call,evalua
   const transform=stage+' .pdf-annotation-transform';
   const command=label=>'.document-ribbon button[aria-label='+JSON.stringify(label)+']';
   const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
-  const native=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.pages[0].annotations;
+  const firstPage=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+  const native=async()=>(await firstPage()).pages[0].annotations;
   const item=async text=>(await native()).find(note=>note.contents===text);
   const edit=async (annotation,operation,change={})=>host.runtime.dispatch('document.pdfEdit',{
     id:await activeDocument(),revision:(await status()).revision,edit:{operation,pageNumber:1,annotationId:annotation.id,...change},
@@ -71,6 +72,9 @@ export async function checkPdfAnnotationLocksDesktop({activeDocument,call,evalua
   const pointer=(type,point)=>call('Input.dispatchMouseEvent',type==='mouseMoved' ? {type,...point,buttons:1}
     : {type,...point,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
   async function choose(x,y,caption) {
+    const revision=String((await firstPage()).astRevision.revision);
+    await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(revision)),
+      'show the annotation revision before reading its lock');
     const [point]=await points([x,y]);
     await pointer('mousePressed',point);
     await pointer('mouseReleased',point);
@@ -240,7 +244,7 @@ export async function checkPdfAnnotationPlacementDesktop({activeDocument,call,ev
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   };
   const placement=async(label,type)=>{
-    const current=(await firstPage());
+    const current=await firstPage();
     await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(String(current.astRevision.revision))
       +' && '+ui('.pdf-document')+'?.dataset.pdfTool==="annotation"'),'settle the correct native page before opening the annotation menu');
     await hit('open the in-page annotation selector',menu);

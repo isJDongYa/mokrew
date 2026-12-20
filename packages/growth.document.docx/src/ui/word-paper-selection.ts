@@ -11,8 +11,10 @@ import { paintWordCellRange, wordCell, wordCellRange } from './word-table-select
 import { wordTableNavigation, type TableNavigationHost } from './word-table-navigation.js';
 import { mountWordTextDrop, type TextDropHost } from './word-text-drop.js';
 import type { WordSelection } from './word-workbench.js';
+import { bindWordPaperKeys, type WordKeyActions } from './word-paper-keys.js';
 
-type SelectionHost = TargetHost & FormatPreviewHost & TableNavigationHost & TextDropHost & {
+export type SelectionHost = TargetHost & FormatPreviewHost & TableNavigationHost & TextDropHost & {
+  keys: WordKeyActions;
   wordCarets: WeakMap<HTMLElement, number>;
   readonly story: boolean;
   readonly composing: boolean;
@@ -39,6 +41,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
   const { selectWord, selectWordCells } = selection;
   const table = wordTableNavigation(host, selection);
   const preview = wordFormatPreview(host);
+  bindWordPaperKeys(host, selection, table, wordInputTarget);
   let wordInactiveHighlight: Highlight | undefined;
 
   host.panel.addEventListener('focusin', event => {

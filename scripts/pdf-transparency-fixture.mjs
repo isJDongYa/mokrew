@@ -103,7 +103,7 @@ export function buildTransparencyFixture(){
     stream(sourceWithClip+controls+group(true),`q /Quarter gs ${fill(white,0,0,36,87)} Q q /Half gs ${fill(white,36,0,54,87)} Q ${fill(white,90,0,39,87)}`),
     stream(sourceWithClip+controls+group(true),`${fill([255,0,0],2,0,26,87)} ${fill([0,255,0],28,0,31,87)} ${fill([0,0,255],59,0,27,87)}`),
     '<< /FunctionType 2 /Domain [0 1] /Range [0 1] /N 1 /C0 [1] /C1 [0] >>',
-    stream('',fill(white,0,0,width,height)+fill(blue,12,12,76,23)),
+    stream('',fill(white,0,0,width,height)+' '+fill(blue,12,12,76,23)),
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << >> /Contents 23 0 R /Annots [25 0 R] >>`,
     '<< /Type /Annot /Subtype /Square /Rect [32 86 128 153] /F 4 /BM /Multiply /AP << /N 26 0 R >> >>',
     stream('/Type /XObject /Subtype /Form /BBox [0 0 96 67] /Resources << >>',fill(copper,8,7,78,49)),

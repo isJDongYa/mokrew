@@ -59,7 +59,13 @@ export async function checkPptxSlideViewportDesktop(context) {
     await until(async () => await evaluate(input + '.value') === percent + '%', 'apply ' + percent + '% native slide zoom');
   }
   async function pan(x, y, selector = mark) {
-    const before = await until(() => measure(selector), 'read the canvas viewport before scrolling');
+    const before = await until(async () => {
+      const first = await measure(selector);
+      if (!first) return;
+      await settle();
+      const next = await measure(selector);
+      return next && ['maxX','maxY','scrollX','scrollY','width','height'].every(key => first[key] === next[key]) && next;
+    }, 'settle the canvas after mounting the reader or editor before wheel input');
     assert.ok(before.maxX > 120 && before.maxY > 120, JSON.stringify(before));
     const expected = { x: Math.round(x * before.maxX), y: Math.round(y * before.maxY) };
     await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await mousePoint(frame),
