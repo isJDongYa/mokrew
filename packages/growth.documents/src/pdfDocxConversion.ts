@@ -52,6 +52,144 @@ function runningStories(data:Fields[]){
   return stories;
 }
 
+type Rule={left:number;right:number;y:number};
+type Surface={sx:number;sy:number;x:number;y:number;visible:boolean};
+type InferredTable={page:number;rows:number;columns:number;empty:number};
+
+// Some document printers paint each table rule as adjacent narrow fills,
+// one per column. Follow the page graphics state, never the text matrix.
+function horizontalRules(paper:Fields){
+  const segments:Rule[]=[];
+  let state:Surface={sx:1,sy:1,x:0,y:0,visible:true};
+  const stack:Surface[]=[];
+  let path:Rule|undefined;
+  let last='';
+  for (const op of list(paper.renderOps)){
+    const previous=last;
+    last=str(op.type);
+    if(op.type==='rectangle' && previous==='beginPath' && state.visible && [op.x,op.y,op.width,op.height].every(Number.isFinite)) {
+      const left=state.x+state.sx*num(op.x),right=left+state.sx*num(op.width);
+      const h=state.sy*num(op.height),y=state.y+state.sy*num(op.y)+h/2;
+      if (left>=0 && right<=num(paper.width) && y>=0 && y<=num(paper.height) &&
+          Math.abs(h)>0 && Math.abs(h)<=2 && right-left>=Math.max(12,8*Math.abs(h))) {
+        path={left,right,y};
+        continue;
+      }
+    } else if (op.type==='fill' && path) segments.push(path);
+    else if (op.type==='save') stack.push({...state});
+    else if (op.type==='restore'){
+      const saved=stack.pop();
+      if(!saved)return [];
+      state=saved;
+    } else if (op.type==='setGraphicsAlpha' && typeof op.fillAlpha==='number')state.visible=op.fillAlpha>0;
+    else if (op.type==='transform'){
+      const m=op.matrix;
+      if (!Array.isArray(m) || m.length!==6 || !m.every(Number.isFinite) || m[1]!==0 || m[2]!==0) state.sx=state.sy=0;
+      else {
+        state.x+=state.sx*m[4]; state.y+=state.sy*m[5];
+        state.sx*=m[0]; state.sy*=m[3];
+      }
+    }
+    path=undefined;
+  }
+  const rows:Rule[][]=[];
+  for (const segment of segments.sort((a,b)=>b.y-a.y)){
+    const prev=rows.at(-1);
+    if (prev && Math.abs(prev[0]!.y-segment.y)<.4)prev.push(segment);
+    else rows.push([segment]);
+  }
+  return rows.flatMap(row=>{
+    if (row.length<2||row.length>63)return [];
+    row.sort((a,b)=>a.left-b.left);
+    if (row.some((part,i)=>i>0 && Math.abs(row[i-1]!.right-part.left)>.5))return [];
+    return [{y:row[0]!.y,edges:[row[0]!.left,...row.map(item=>item.right)]}];
+  });
+}
+
+function ruledTable(page:number,content:Fields,paper:Fields,blocks:Fields[],reports:InferredTable[]):Fields[]{
+  // Never overrule PDF structure, known cells or reported ambiguities.
+  if (obj(content.readingOrder).source!=='geometry' || list(content.cells).length || list(content.tableWarnings).length ||
+      num(obj(content.area).rotation)!==0) return [];
+  const lines=horizontalRules(paper);
+  if (lines.length!==3) return [];
+  const top=lines[0]!,middle=lines[1]!,bottom=lines[2]!;
+  const columns=top.edges.length-1;
+  const header=top.y-middle.y,body=middle.y-bottom.y;
+  if (header<6 || body<2*header || [middle,bottom].some(rule=>rule.edges.length!==top.edges.length ||
+      rule.edges.some((x,i)=>Math.abs(x-top.edges[i]!)>.5))) return [];
+  const data=Array.from({length:columns},()=>[] as {block:Fields;y:number}[]);
+  const titles=new Map<number,Fields>();
+  const seen=new Set<string>();
+  for (const block of blocks){
+    const parts=list(block.parts);
+    if (!parts.length)return [];
+    const rects=parts.map(p=>p.rect).filter((r):r is number[]=>Array.isArray(r)&&r.length===4&&r.every(Number.isFinite));
+    if (rects.length!==parts.length)return [];
+    let xMin=Infinity,xMax=-Infinity,yMin=Infinity,yMax=-Infinity;
+    for (const rect of rects){
+      xMin=Math.min(xMin,rect[0]!);xMax=Math.max(xMax,rect[2]!);
+      yMin=Math.min(yMin,rect[1]!);yMax=Math.max(yMax,rect[3]!);
+    }
+    const y=(yMin+yMax)/2;
+    if(y>top.y || y<bottom.y || xMax<=top.edges[0]! || xMin>=top.edges[columns]!)continue;
+    const col=top.edges.findIndex((edge,i)=>i<columns && xMin>=edge-.5 && xMax<=top.edges[i+1]!+.5);
+    if(col<0 || !str(block.text).trim() || level(block) || parts.some(p=>!key(p) || seen.has(key(p)))) return [];
+    for (const p of parts)seen.add(key(p));
+    if(y>=middle.y){
+      if (titles.has(col) || yMin<middle.y-1 || yMax>top.y+1)return [];
+      titles.set(col,block);
+    }else data[col]!.push({block,y});
+  }
+  const rows=Math.max(...data.map(c=>c.length));
+  if (titles.size!==columns || rows<3 || (rows+1)*columns>3000 || data.filter(c=>c.length===rows).length<2 ||
+      data.some(c=>c.length<rows*.7) || body/rows<header*.65 || body/rows>header*1.5)return [];
+  const pitch=body/rows;
+  const grid=Array.from({length:rows},()=>new Map<number,Fields>());
+  for(const [col,entries] of data.entries()){
+    for (const entry of entries){
+      const index=Math.floor((middle.y-entry.y)/pitch);
+      const row=grid[index];
+      if(!row || row.has(col) || Math.abs(middle.y-(index+.5)*pitch-entry.y)>pitch*.425)return [];
+      row.set(col,entry.block);
+    }
+  }
+  if(grid.some(r=>r.size<Math.max(2,columns*.65)) || grid.filter(r=>r.size===columns).length<2)return [];
+  const table='ruled-'+page;
+  reports.push({page,rows:rows+1,columns,empty:grid.reduce((n,r)=>n+columns-r.size,0)});
+  // With no vertical boundaries, blank cells cannot prove merges.
+  return [titles,...grid].flatMap((line,row)=>Array.from({length:columns},(_,col)=>({
+    ...(line.get(col)??{text:'',parts:[]}),table,rowIndex:row+1,columnIndex:col+1,
+    rowSpan:1,columnSpan:1,role:row?'TD':'TH',
+  })));
+}
+
+// Consecutive geometry fragments can occupy one baseline. Join only if
+// their painted edges meet, or if a space is overprinted by the next run.
+function flowLines(blocks:Fields[],owners:Map<string,string>){
+  const lines:Fields[]=[];
+  let current:{text:string;parts:Fields[]}|undefined,previous:Fields|undefined;
+  for(const block of blocks){
+    const parts=list(block.parts),first=parts[0],last=parts.at(-1);
+    if (!first || !last || block.role!=='line' || block.evidence!=='geometry' || obj(block.region).kind!=='body' ||
+        parts.some(p=>p.source!=='native'||!key(p)||owners.has(key(p)))){
+      current=previous=undefined;lines.push(block);continue;
+    }
+    const rect=first.rect,end=previous?.rect;
+    if (current && Array.isArray(rect) && Array.isArray(end) && Math.abs(end[1]-rect[1])<.35 &&
+        Math.abs(end[3]-rect[3])<.5 && (Math.abs(end[2]-rect[0])<.5 ||
+          /^\s+$/u.test(str(previous?.text)) && Math.abs(end[0]-rect[0])<.1)) {
+      const offset=current.text.length;
+      for (const part of parts)current.parts.push({...part,groupStart:offset+num(part.groupStart),groupEnd:offset+num(part.groupEnd)});
+      current.text+=str(block.text);
+    }else{
+      current={...block,text:str(block.text),parts};
+      lines.push(current);
+    }
+    previous=last;
+  }
+  return lines;
+}
+
 export async function convertPdfToDocx(source:DocumentEngine,id:string,target:DocumentEngine,blank:Uint8Array,
   filename:string,pages:number[],signal:AbortSignal,mode:unknown='flow') {
   if(mode!=='fixed'&&mode!=='flow')throw new RangeError('请选择流式或固定版面。');
@@ -64,7 +202,7 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
   const chosen=pages.map(page=>data.get(page)??{});
   const stories=runningStories(chosen);
   const report={mode,paragraphs:0,styledRuns:0,tables:0,cells:0,pictures:0,headings:0,
-    stories,inferred:[] as number[],rasterized:[] as Region[],omitted:[] as Region[],missingText:[] as Region[],
+    stories,inferred:[] as number[],inferredTables:[] as InferredTable[],rasterized:[] as Region[],omitted:[] as Region[],missingText:[] as Region[],
     limitations:['non-flow-layout','fonts-may-substitute','annotations-and-controls','interactive-actions']};
   const edit=randomUUID(),reopened=randomUUID();
   let count=0,length=0,totalBytes=0,blankAvailable=true;
@@ -166,7 +304,9 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
       if(blocks.length&&obj(content.readingOrder).source!=='structure')report.inferred.push(page);
       const spans=new Map(list(content.spans).map(s=>[key(s),s]));
       const grids=new Map<string,Source[]>(),owners=new Map<string,string>();
-      for(const block of list(content.cells)){
+      const cells=list(content.cells);
+      const records=cells.length?cells:ruledTable(page,content,pageData,blocks,report.inferredTables);
+      for(const block of records){
         const name=str(block.table);
         const rows=grids.get(name)??[];
         rows.push({page,block,spans});
@@ -177,7 +317,8 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
         const cells=grids.get(name);
         if(cells){await table(cells);grids.delete(name)}
       };
-      for(const block of blocks){
+      const flow=obj(content.readingOrder).source==='geometry'?flowLines(blocks,owners):blocks;
+      for(const block of flow){
         if(stories.some(s=>s.kind===obj(block.region).kind))continue;
         const parts=list(block.parts);
         const remaining=parts.filter(part=>!owners.has(key(part)));

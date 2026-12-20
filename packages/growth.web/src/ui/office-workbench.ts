@@ -41,6 +41,7 @@ export type OfficeView = {
   wordPen?:ReturnType<typeof import('./word-draw-tools.js').bindWordPen>;
   wordSectionNavigation?:()=>void;
   wordExportPdf?:()=>void;
+  wordImportPdf?:()=>void;
   compressWordCopy?:()=>void;
   wordDocumentOutput?:(anchor:HTMLElement,mode:'split'|'merge')=>void;
   wordEditArt?:(anchor:HTMLElement)=>void;

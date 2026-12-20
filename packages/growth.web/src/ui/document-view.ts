@@ -244,7 +244,7 @@ import { pdfEditableAnnotation } from './office-pdf-annotations.js';
 import { showPdfSpecialAnnotations } from './office-pdf-catalog.js';
 import { mountPdfAttachments } from './pdf-attachments.js';
 import { showPdfPptxConversion } from './pdf-pptx-conversion.js';
-import { showPdfDocxConversion } from './pdf-docx-conversion.js';
+import { showPdfDocxConversion, wordPdfImport } from './pdf-docx-conversion.js';
 import { showPdfXlsxConversion } from './pdf-xlsx-conversion.js';
 import { detachPdfOutput, mountPdfPrintLayout, type PdfPrintSource } from './pdf-print-layout.js';
 import { showPdfFillPlacement } from './pdf-fill-placement.js';
@@ -6862,6 +6862,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         },
       });
     },
+    wordImportPdf:app.localRuntime?()=>{
+      if (document?.format==='docx' && request) wordPdfImport(app,tab.workspaceId,document.path,request.signal,
+        downloadOfficeAsset,(word,viewport)=>renderWordPapers(word,viewport,false,true,true),openLocalWordDocument);
+    }:undefined,
     wordExportPdf:window.mokrew?.wordPrintPdf?()=>app.act(()=>printWordDocument(undefined,'pdf')):undefined,
     wordSectionNavigation:()=>{
       if (show('navigation') && wordNavMode==='sections') {toggle('navigation'); return}

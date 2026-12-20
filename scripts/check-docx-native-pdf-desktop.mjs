@@ -116,7 +116,7 @@ async function inspect(bytes,paper,id,save,all=false){
     return {labels,info:meta.info,pages:detail,outlines};
   }finally{await task.destroy()}
 }
-async function run(c,key,file=book,projection){
+export async function run(c,key,file=book,projection){
   const d=await layoutRibbonScenario(c,key,file,projection);
   const path=join(c.project,file);
   let initial,before,original,pages;
@@ -188,7 +188,7 @@ async function run(c,key,file=book,projection){
 }
 
 
-function verifyBook(result,indexes){
+export function verifyBook(result,indexes){
   const titles=['北湾观测站运行手册','设备交接','数据核对','巡检路线','异常复核','结案归档'];
   assert.deepEqual(result.paper.map(s=>s.index),indexes);
   for(const [i,p] of result.pages.entries()){

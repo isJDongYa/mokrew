@@ -894,6 +894,8 @@ try {
       themeIdentity: ['./check-docx-theme-identity-desktop.mjs','book','identity'],
       reviewBalloons: ['./check-docx-review-ribbon-desktop.mjs','reviewBalloons','checkReviewBalloons'],
       diagramExtensions: ['./check-docx-diagram-extensions-desktop.mjs','book','branches'],
+      bookPdfImport: ['./check-docx-pdf-conversion-desktop.mjs','book','bookPdfImport'],
+      localPdfImport: ['./check-docx-pdf-conversion-desktop.mjs','book','localPdfImport'],
       tabContext: ['./check-docx-tab-close-desktop.mjs','fixtures','checkTabContext'],
       ribbonContext: ['./check-docx-corner-menu-desktop.mjs','book','ribbonContext'],
       nativeFileIdentity: ['./check-docx-tab-close-desktop.mjs','fixtures','checkNativeIdentity'],

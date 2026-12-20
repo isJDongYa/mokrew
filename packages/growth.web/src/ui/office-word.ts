@@ -2099,6 +2099,10 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         pictureBatchMenu(view,word.trackChanges===true||protection.enforcement===true),
         view.compressWordCopy&&tools.action(['文件压缩','Compress file'],'minimize-2',view.compressWordCopy),
         documentOutput,
+        view.wordImportPdf && tools.action(['PDF 转 Word','PDF to Word'],'file-input',view.wordImportPdf),
+        view.wordImportPdf && tools.menu(['本机转换','Local conversion'],'repeat',[
+          {label:tools.label(['PDF 转可编辑文稿','Convert PDF to editable document']),icon:'file-input',run:view.wordImportPdf},
+        ]),
         view.wordExportPdf && tools.primary(tools.action(['输出为 PDF','Export PDF'],'file-down',view.wordExportPdf)),
         view.wordExportPdf && tools.menu(['输出工具','Export tools'],'folder-output',[
           {label:tools.label(['输出为 PDF','Export PDF']),icon:'file-down',run:view.wordExportPdf},
