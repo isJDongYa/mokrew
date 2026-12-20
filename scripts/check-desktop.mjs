@@ -873,6 +873,7 @@ try {
       mergeWorkbook: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeWorkbook'],
       artTransform: ['./check-docx-art-gallery-desktop.mjs','book','artTransform'],
       insertParagraph: ['./check-docx-insert-paragraph-desktop.mjs','book','insertParagraph'],
+      cornerMenu: ['./check-docx-corner-menu-desktop.mjs','files','cornerMenu'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],

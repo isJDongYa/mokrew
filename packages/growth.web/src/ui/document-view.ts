@@ -17051,6 +17051,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         } else if (item.disabled) {
           item.title=local(['剪贴板中没有此处可用的内容。','No compatible clipboard data is available.']);
           item.setAttribute('aria-description',item.title);
+          // Announce the common reason once, in the full-width Paste Special row.
+          if (kind==='any' && !compact) {
+            const caption=[...item.childNodes].find(node=>node.nodeType===Node.TEXT_NODE);
+            if (caption) {
+              const detail=element('span','menu-disabled-label');
+              detail.setAttribute('aria-hidden','true');
+              caption.replaceWith(detail);
+              detail.append(caption,element('small','',item.title));
+            }
+          }
         }
       });
       return marker;
