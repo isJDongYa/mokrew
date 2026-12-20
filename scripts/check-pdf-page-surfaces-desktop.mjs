@@ -1,3 +1,5 @@
+import { exposePdfRibbonCommand } from './check-pdf-local-desktop.mjs';
+import { press } from './pdf-desktop-workbench.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +17,10 @@ export async function checkPdfPageSurfacesDesktop(context) {
   const { host, activeDocument, openOffice, saveDocument, reopenSavedOffice, evaluate, until, shot, passed,
     hit, valueOf, resize, project, savedChecklistSamples, ui, waitForForm } = context;
   const original = readFileSync(join(project,pdf));
-  const hitTool = label => hit(label, ribbon + ' ' + button(label) + ':not(:disabled)');
+  const hitTool = async label => {
+    await press(context, await exposePdfRibbonCommand(context, label));
+    await until(() => evaluate('!!' + ui('.form-popover input[aria-label="起始页"]')), label + ' page range');
+  };
   const form = (label,value) => valueOf('.form-popover input[aria-label=' + JSON.stringify(label) + ']',String(value));
   const range = async (first,last) => {
     await form('起始页',first);

@@ -42,8 +42,14 @@ export async function checkPdfPageReorderDesktop(context) {
     return until(() => evaluate(`(() => {
       const row=${ui(thumb(page))};
       if (!row || (${scroll} && !row.querySelector('canvas'))) return;
-      const b=row.getBoundingClientRect(), x=b.left+b.width*.55, y=b.top+b.height*${fraction};
-      if (row.contains(document.elementFromPoint(x,y))) return {x,y};
+      const b=row.getBoundingClientRect(), x=b.left+b.width*.55;
+      // The sticky navigation strip can cover the top of the preceding row.
+      // Probe only the same insertion half, without scrolling the drag origin.
+      const requested=${fraction};
+      for (const offset of requested<.5 ? [requested,.36,.44] : [requested]) {
+        const y=b.top+b.height*offset;
+        if (row.contains(document.elementFromPoint(x,y))) return {x,y};
+      }
     })()`), 'reach the visible portion of thumbnail ' + page).catch(async error=>{
       await shot('pdf-page-organizer-failure');
       const state=await evaluate(`(() => {
