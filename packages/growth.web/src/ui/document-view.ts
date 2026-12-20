@@ -14141,11 +14141,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (intrinsic) {
           span.dataset.wordInlineLength=String(text(run.text).length);
           if (intrinsic.fixedLine) span.style.lineHeight='0';
+          if (intrinsic.equation && !run.fieldContinuation) {
+            const math = renderWordMath({ast:intrinsic.equation});
+            if (math) {
+              paragraph.dataset.wordContainsMath='';
+              math.setAttribute('aria-label',text(intrinsic.text));
+              span.replaceChildren(math);
+            }
+          }
         }
         if (obj(run.storyReferenceMark).brackets) span.hidden=true;
         if (style.textAlignment && style.textAlignment !== 'auto') span.style.verticalAlign = 'var(--word-text-align)';
         const enclosure = !fieldCodeVisible && /^\s*EQ\s+\\o\\ac\(([○□△◇]),/iu.exec(instruction);
         if (enclosure) span.dataset.wordEnclosure = enclosure[1];
+        else if (!printing && !fieldCodeVisible && !intrinsic && !run.fieldLocked && /^\s*EQ\s/iu.test(instruction)) {
+          span.title = local(['未能转换旧式公式，已保留原指令和域结果。','Could not convert this EQ field. Kept its code and saved result.']);
+          span.setAttribute('aria-description',span.title);
+        }
         if (obj(run.break).kind === 'line') span.dataset.wordSoftBreak = '';
         if (run.positionalTab) {
           const tab = obj(run.positionalTab);

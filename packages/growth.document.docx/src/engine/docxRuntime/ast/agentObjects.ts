@@ -208,6 +208,7 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
     const choices = field.interactive?.options && page(field.interactive.options,offset,limit);
     const entries = field.legacyForm?.options && page(field.legacyForm.options,offset,limit);
     return { ...(table?{tableFormula:table}:{}), field: { ...summarizeField(field), locked:field.locked===true,
+      ...(field.intrinsic?.equation ? {equation:field.intrinsic.equation} : {}),
       ...(field.interactive ? { interactive: { ...compact(field.interactive,['kind','prompt','bookmark','defaultValue','once','literal','style','tip']),
         ...(choices ? { options: { ...choices,items:choices.items.map(entry=>compact(entry,['id','name','category'])) } } : {}) } } : {}),
       ...(field.legacyForm ? { legacyForm: { ...compact(field.legacyForm,['type','name','enabled','calcOnExit','entryMacro','exitMacro','inputType','maxLength','format','checked','defaultValue','defaultIndex','selectedIndex']),

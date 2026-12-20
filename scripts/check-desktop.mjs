@@ -293,6 +293,8 @@ try {
       pasteBody: ['./check-docx-table-paste-desktop.mjs','input','pasteBody'],
       pasteCells: ['./check-docx-table-paste-desktop.mjs','register','pasteCells'],
       mixedLegacyAnchors: ['./check-docx-legacy-ownership-desktop.mjs','archived','mixedLegacyAnchors'],
+      equationSimple: ['./check-docx-equation-fields-desktop.mjs','samples','simple'],
+      equationComplex: ['./check-docx-equation-fields-desktop.mjs','samples','complex'],
       intrinsicFields: ['./check-docx-intrinsic-fields-desktop.mjs','files','checkIntrinsicFields'],
       runningReference: ['./check-docx-running-reference-desktop.mjs','files','checkRunningReference'],
       extendedSymbol: ['./check-docx-extended-symbol-desktop.mjs','files','checkExtendedSymbol'],

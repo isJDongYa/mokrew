@@ -784,11 +784,14 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
       const {id,instruction,ordinal,paragraphId,sourcePartPath}=field;
       const updated=updatedFields.has(paragraphId + '/' + ordinal);
       const directive=/^(?:PRINT|PRIVATE|ADVANCE)(?:\s|$)/iu.test(instruction.trim());
+      const equation=/^EQ\s/iu.test(instruction.trim());
       const reason=field.locked?'field-locked':problems.get(id)??(updated?'field-updated':skipped.has(id)
-        ?directive?'field-directive-preserved':'field-unsupported-or-unresolved':'field-unchanged');
+        ?directive?'field-directive-preserved':equation?'field-equation-preserved':'field-unsupported-or-unresolved':'field-unchanged');
       const chinese=/^zh(?:-|$)/iu.test(command.locale ?? ast.word.defaultLanguage ?? '');
       const message=reason==='field-formula-division-by-zero'
         ? (chinese ? '公式的除数不能为零' : 'Cannot divide by zero')
+        : reason==='field-equation-preserved'
+          ? (chinese?'未能转换旧式公式，已保留原指令和域结果。':'Could not convert this EQ field. Kept its code and saved result.')
         : reason==='field-unsupported-or-unresolved' && field.documentProperty?.available===false
           ? (chinese?'找不到文档属性，已保留原域结果。':'Document property not found. Kept the saved field result.')
           : undefined;
