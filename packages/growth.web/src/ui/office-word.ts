@@ -313,7 +313,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     })));
     return menu;
   };
-  const textTools=()=>wordTextTools(tools,word,parts,aligned,permitted && !protection.enforcement && word.trackChanges !== true,patch,numeric(format.fontSize)||11);
+  const textTools=()=>wordTextTools(tools,word,parts,aligned,permitted && !protection.enforcement && word.trackChanges !== true,patch,numeric(format.fontSize)||11,view.holdWordColorTarget);
   const homeText=textTools();
   const typography = [
     tools.command(['竖排文字', 'Vertical characters'], 'text-cursor',

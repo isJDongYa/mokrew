@@ -4,13 +4,14 @@ import { paintWordEastAsianLayout } from './word/render/word-typography-layout.j
 import { changes, openWordSettings, opt } from './word-settings.js';
 
 import { wordMenuBranch, type WordMenuEntry } from './word-native-menu.js';
+import { openWordThesis } from './word-thesis.js';
 
 type Part = { paragraph?: Fields; start:number; end:number };
 const full = (paragraph:Fields): Part => ({paragraph,start:0,end:stringValue(paragraph.text).length});
 const newId = () => 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase();
 
 export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], aligned:Fields[], enabled:boolean,
-  patch:(props:Fields)=>Fields|undefined,glyphSize:number) {
+  patch:(props:Fields)=>Fields|undefined,glyphSize:number,hold?:()=> (()=>void)|undefined) {
   const body = records(word.blocks);
   // A range can include cells. Only direct body paragraphs are eligible and a table still
   // separates its neighbouring paragraphs when planning a join or inserting a separator.
@@ -232,7 +233,10 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
   });
   const preset=(name:Caption,value:string)=>({label:tools.label(name),disabled:cleanup.disabled,
     run:()=>openCleanup(cleanup,value)});
+  const thesis={label:tools.label(['论文排版','Thesis layout']),disabled:!enabled,
+    run:()=>tools.app.act(async()=>openWordThesis(tools,cleanup,word,hold))};
   const paragraphItems=[
+    thesis,
     preset(['段落重排','Reflow paragraphs'],'join'),
     preset(['文字悬挂对齐','Hanging indent'],'hang'),
     preset(['段落首行缩进2字符','Indent first line by two characters'],'indent'),
