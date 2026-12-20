@@ -8,8 +8,8 @@ type Cell={
   id:string;table:string;text:string;rowIndex:number;columnIndex:number;rowSpan:number;columnSpan:number;
   role:string;confidence:string;evidence:string;geometrySource?:string;parts:Part[];widgets?:unknown[];rect?:Rect;
 };
-type Obstacle={type:string;rect:Rect;occurrenceId?:string;item?:{
-  fill?:string;clips?:unknown[];stroke?:unknown;points?:number[];matrix?:number[];source?:{paintOrder?:number};
+type Obstacle={type:string;reason?:string;rect:Rect;occurrenceId?:string;item?:{
+  fill?:string;clips?:unknown[];stroke?:unknown;points?:number[];matrix?:number[];source?:{paintOrder?:number;nodeId?:string;formPath?:unknown};
 }};
 const box=(r:unknown):r is Rect=>Array.isArray(r)&&r.length===4&&r.every(Number.isFinite)&&r[0]<r[2]&&r[1]<r[3];
 const contains=(outer:Rect,inner:Rect)=>outer[0]<inner[0]&&outer[1]<inner[1]&&outer[2]>inner[2]&&outer[3]>inner[3];
@@ -35,7 +35,9 @@ function describeTable(id:string, group:Cell[], objects:Obstacle[],locked:boolea
           other!==cell&&other.rect&&contains(o.rect,other.rect))) : [];
     const backing=fill.length===1?fill[0]:undefined;
     const precise=!!backing||!!cell.geometrySource||cell.evidence==='ruled'||cell.evidence==='filled';
-    return {cell,frame:backing?.rect??source,backing:backing?.occurrenceId,precise};
+    const origin=backing?.item?.source;
+    const target=origin?.nodeId&&!origin.formPath&&!cell.widgets?.length?origin:undefined;
+    return {cell,frame:backing?.rect??source,backing:backing?.occurrenceId,precise,target};
   });
   function edges(count:number,vertical:boolean){
     const values=[];
@@ -58,7 +60,7 @@ function describeTable(id:string, group:Cell[], objects:Obstacle[],locked:boolea
   }
   const xs=edges(columns,true),ys=edges(rows,false);
   if(xs.length!==columns+1||ys.length!==rows+1||xs.some((x,i)=>i&&x<=xs[i-1]!)||ys.some((y,i)=>i&&y>=ys[i-1]!))return;
-  const cells=candidates.map(({cell,frame,backing,precise})=>{
+  const cells=candidates.map(({cell,frame,backing,precise,target})=>{
     const part=cell.parts[0],r=cell.rowIndex-1,c=cell.columnIndex-1;
     const rect:Rect=[xs[c]!,ys[r+cell.rowSpan]!,xs[c+cell.columnSpan]!,ys[r]!];
     const valid=cell.parts.every(p=>box(p.rect)&&contains(rect,p.rect));
@@ -66,10 +68,12 @@ function describeTable(id:string, group:Cell[], objects:Obstacle[],locked:boolea
       &&['authored','inferred'].includes(cell.confidence)&&!cell.widgets?.length&&cell.parts.length===1
       &&part?.source==='native'&&!!part.editTarget?.nodeId&&part.text===cell.text;
     return {id:cell.id,text:cell.text,row:cell.rowIndex,column:cell.columnIndex,rowSpan:cell.rowSpan,columnSpan:cell.columnSpan,
-      role:cell.role,editable,rect,frame:precise?frame:undefined,backing,
+      role:cell.role,editable,rect,frame:precise?frame:undefined,backing,target,
       confidence:!valid?'conflict':precise?'geometry':'inferred',parts:cell.parts.map(p=>p.rect)};
   });
-  return {id,rows,columns,xs,ys,cells,estimated:cells.some(c=>c.confidence!=='geometry')};
+  const resizable=!locked&&columns>1&&cells.every(c=>c.target&&c.frame&&c.confidence==='geometry')
+    &&new Set(cells.map(c=>c.backing)).size===cells.length;
+  return {id,rows,columns,xs,ys,cells,resizable,estimated:cells.some(c=>c.confidence!=='geometry')};
 }
 
 export function pdfTableBoundaryReview(ast:Ast,page:unknown,options:Options){
@@ -95,6 +99,31 @@ export function pdfTableBoundaryReview(ast:Ast,page:unknown,options:Options){
     else warnings.push('ambiguous-grid');
   }
   return {page,documentId:ast.documentId,revision:ast.revision,tables,warnings};
+}
+
+export function planPdfTableColumns(review:ReturnType<typeof pdfTableBoundaryReview>,request:Record<string,unknown>){
+  const table=review.tables.find(t=>t.id===request.tableId);
+  const edges=request.columnEdges;
+  if(!table?.resizable||review.warnings.length||!Array.isArray(edges)||edges.length!==table.xs.length
+      ||edges[0]!==table.xs[0]||edges.at(-1)!==table.xs.at(-1)
+      ||edges.some((x,i)=>!Number.isFinite(x)||(i>0&&x-edges[i-1]<1)))
+    throw new Error('只能调整具有独立原生色块的标记表格内部列宽。');
+  const commands=[];
+  for(const cell of table.cells){
+    const i=cell.column-1,j=i+cell.columnSpan;
+    const dx=edges[i]-table.xs[i]!,dr=edges[j]-table.xs[j]!;
+    if(!dx&&!dr)continue;
+    const [x,y,r,top]=cell.frame!;
+    const moved:Rect=[x+dx,y,r+dr,top];
+    if(moved[2]-moved[0]<1||cell.parts.some(part=>!box(part)||!contains(moved,part)))
+      throw new Error('第 '+cell.row+' 行第 '+cell.column+' 列无法容纳原文字，请放宽边界。');
+    // Shift only the frame edges. Preserve the gutter, text, and MCID associations.
+    const factor=(moved[2]-moved[0])/(r-x);
+    commands.push({kind:'pdf.transformVectorShape',target:cell.target,pageNumber:review.page,
+      pageTransform:[factor,0,0,1,moved[0]-factor*x,0]});
+  }
+  if(!commands.length)throw new Error('请先移动一条列线。');
+  return {kind:'document.batch',commands};
 }
 
 export function approvedPdfTableBounds(review:ReturnType<typeof pdfTableBoundaryReview>,

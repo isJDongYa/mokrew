@@ -4,11 +4,12 @@ import type {Fields,OfficeTools} from './office-ribbon.js';
 type Rect=[number,number,number,number];
 type Cell={id:string;row:number;column:number;rowSpan:number;columnSpan:number;text:string;
   editable:boolean;rect:Rect;parts:Rect[];confidence:string};
-type Grid={id:string;rows:number;columns:number;xs:number[];ys:number[];estimated:boolean;cells:Cell[]};
+type Grid={id:string;resizable:boolean;rows:number;columns:number;xs:number[];ys:number[];estimated:boolean;cells:Cell[]};
 type Review={documentId:string;revision:number;tables:Grid[];width:number;height:number;image:string;warnings:string[]};
 export type TableReviewService={
   signal:AbortSignal;
   read(page:number,signal:AbortSignal):Promise<{version:number;content:Fields}>;
+  resize(page:number,tableId:string,edges:number[],version:number,signal:AbortSignal):Promise<void>;
   exportTable(page:number,tableId:string,version:number,signal:AbortSignal):Promise<void>;
   commit(edit:Fields,revision:number,signal:AbortSignal):Promise<void>;
 };
@@ -35,8 +36,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
   view.draggable=false;
   paper.append(view);
   const side=element('div','pdf-table-review-side');
-  const prompt=element('p','muted',t('在原页选择一个单元格。拖动列线或用方向键调整推断范围，原页的框线保持不变。',
-    'Pick a cell. Drag a divider or use the arrow keys to check its limits. Printed lines stay in place.'));
+  const prompt=element('p','muted');
   const select=element('select');
   select.setAttribute('aria-label',t('选择表格','Table'));
   const summary=element('div','pdf-review-summary');
@@ -58,6 +58,17 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     }
     busy=false;update();
   });
+  const resize=button(t('应用整列宽度','Apply column widths'),async()=>{
+    if(busy||resize.disabled||signal.aborted)return;
+    busy=true;update();
+    try {
+      await service.resize(page,tables[tableIndex]!.id,[...drafts[tableIndex]!],version,signal);
+      if(dialog.open)dialog.close();
+    } catch(error){
+      busy=false;update();
+      alert.textContent=error instanceof Error?error.message:String(error);
+    }
+  });
   const clear=button(t('恢复推断边界','Reset boundaries'),()=>reset());
   const controls=element('div','pdf-table-actions');
   controls.append(clear,submit);
@@ -69,7 +80,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     side.append(element('p','muted',t('此页没有可复核的表格边界。关闭后可继续选择正文。','No reliable table boundaries on this page. Close to select page text.')));
   }else{
     side.append(prompt,field(t('选择表格','Table'),select),summary,position,chosen,field(t('单元格内容','Cell text'),edit),
-      field(t('已核对边界和此格内容','I checked the cell and its boundaries'),confirmed),alert,controls,output);
+      field(t('已核对边界和此格内容','I checked the cell and its boundaries'),confirmed),alert,controls,resize,output);
   }
   const drafts=tables.map(table=>[...table.xs]);
   const targets=new Map<Cell,HTMLButtonElement>();
@@ -88,7 +99,11 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     const editable=!!selected?.editable&&!blocked&&!warnings.length;
     edit.disabled=busy||!editable;
     confirmed.disabled=busy||!editable;
-    const draft=table.xs.some((x,i)=>drafts[tableIndex]![i]!==x)||edit.value!==(selected?.text??'');
+    const changed=table.xs.some((x,i)=>drafts[tableIndex]![i]!==x);
+    const textChanged=edit.value!==(selected?.text??'');
+    const draft=changed||textChanged;
+    resize.hidden=!table.resizable;
+    resize.disabled=busy||!changed||textChanged||blocked||!!warnings.length;
     output.disabled=busy||blocked||draft||!!warnings.length;
     output.title=draft?t('请先确认修改或恢复原边界与文字。','Apply the change or restore the boundaries and text first.'):'';
     clear.disabled=busy;
@@ -126,6 +141,9 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     tableIndex=index;
     select.value=String(index);
     const table=tables[index]!;
+    prompt.textContent=table.resizable
+      ?t('拖动列线后应用整列宽度。原生单元格底色联动，文字位置和跨列标题保持。','Drag a divider and apply the new widths. Cell backgrounds move together. Text and spanning headers stay in place.')
+      :t('选择单元格。拖动列线或用方向键核对边界，原页的框线保持不变。','Select a cell. Drag dividers or use arrow keys to review boundaries. Printed lines stay in place.');
     selected=cell;
     confirmed.checked=false;edit.value=cell?.text??'';
     position.textContent='';

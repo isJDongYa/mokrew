@@ -1511,3 +1511,56 @@ async function offlineOcr(ctx,compact){
 }
 export const localOcrWide=ctx=>offlineOcr(ctx,false);
 export const localOcrCompact=ctx=>offlineOcr(ctx,true);
+
+async function checkPersistentColumns(ctx,compact) {
+  const {evaluate,ui,until}=ctx;
+  const {record,status,query,persist}=await prepare(ctx,compact,basic);
+  const inspect=async()=>{
+    const report=await query('tables',{page:1,tableBoundaries:true,limit:100});
+    const table=report.boundaries.tables[0];
+    return {id:table.id,x:table.xs,rows:table.rows,columns:table.columns,
+      cells:table.cells.map(c=>({id:c.id,text:c.text,row:c.row,column:c.column,role:c.role,frame:c.frame,parts:c.parts}))};
+  };
+  const before=await inspect();
+  assert.deepEqual(before.x,[42,152.5,263]);
+  await press(ctx,await expose(ctx,'识别并编辑表格'));
+  const grip=reviewDialog+'.pdf-review-column:not([hidden])';
+  const commit=reviewDialog+action('应用整列宽度');
+  await until(()=>evaluate(ui(reviewDialog+'img')+'?.naturalWidth>0'),'show cell frames');
+  assert.ok(await evaluate('!!'+ui(commit)+'?.offsetWidth && '+ui(commit)+'.disabled'));
+  const [from,to]=await evaluate(`(()=>{
+    const box=${ui(reviewDialog+'.pdf-review-paper')}.getBoundingClientRect(),r=${ui(grip)}.getBoundingClientRect();
+    const y=r.top+r.height/2;
+    return [{x:r.left+r.width/2,y},{x:box.left+box.width*137/420,y}];
+  })()`);
+  await gesture(ctx,from,to,true);
+  const x=await until(()=>evaluate('!'+ui(commit)+'.disabled && Number('+ui(grip)+'.getAttribute("aria-valuenow"))'),'allow new width');
+  assert.ok(Math.abs(x-137)<1.1);
+  assert.deepEqual(await inspect(),before);
+  assert.equal((await status()).cursor,0);
+  await record('column-width-draft',to,{before,x});
+  await press(ctx,commit);
+  await until(async()=>!await evaluate('!!'+ui(reviewDialog.trim()))&&(await status()).cursor===1,'apply one column change')
+    .catch(async e=>{throw new Error(e.message+' '+await evaluate(ui(reviewDialog+'.pdf-table-error')+'?.textContent'))});
+  const expected=structuredClone(before);
+  expected.x[1]=x;
+  for(const row of expected.cells){
+    if(row.column===1)row.frame[2]=x-.5;
+    else row.frame[0]=x+.5;
+  }
+  const compare=async wanted=>{
+    const actual=await inspect();
+    const normalize=table=>({...table,x:table.x.map(v=>+v.toFixed(3)),
+      cells:table.cells.map(c=>({...c,frame:c.frame.map(v=>+v.toFixed(3))}))});
+    assert.deepEqual(normalize(actual),normalize(wanted));
+  };
+  await compare(expected);
+  await record('column-width-changed',undefined,{expected});
+  await historyStep(ctx,'撤销',0);await compare(before);
+  await historyStep(ctx,'重做',1);await compare(expected);
+  const saved=await persist('resized-table');
+  await compare(expected);
+  await record('column-width-reopened',undefined,{saved,reopened:await inspect()});
+}
+export const columnWidthsWide=ctx=>checkPersistentColumns(ctx,false);
+export const columnWidthsCompact=ctx=>checkPersistentColumns(ctx,true);

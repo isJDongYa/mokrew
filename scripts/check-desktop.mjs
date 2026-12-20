@@ -2682,6 +2682,8 @@ try {
       pdfBenchTaggedWide: ['./check-pdf-workbench-boundaries-desktop.mjs','taggedGrid','taggedWide'],
       pdfBenchTaggedCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','taggedGrid','taggedCompact'],
       pdfBenchHarborWide: ['./check-pdf-workbench-boundaries-desktop.mjs','harborGrid','harborWide'],
+      pdfBenchWidthsWide: ['./check-pdf-workbench-boundaries-desktop.mjs','harborGrid','columnWidthsWide'],
+      pdfBenchWidthsCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','harborGrid','columnWidthsCompact'],
       pdfBenchHarborCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','harborGrid','harborCompact'],
       pdfBenchMergedWide: ['./check-pdf-workbench-boundaries-desktop.mjs','mergedGrid','mergedWide'],
       pdfBenchMergedCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','mergedGrid','mergedCompact'],

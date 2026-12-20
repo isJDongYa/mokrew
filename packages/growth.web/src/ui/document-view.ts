@@ -8792,6 +8792,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               throw new Error(local(['PDF 已变更，请重新选择表格。','The PDF changed. Select the table again.']));
             return {version,content:result.content};
           },
+          async resize(page,tableId,columnEdges,version,signal){
+            const result=await get({view:'table-boundary-review',page,tableId,columnEdges},signal);
+            signal.throwIfAborted();
+            if(result.document.revision!==version||document?.revision!==version||document.mode!=='edit')
+              throw new Error(local(['PDF 已变更，请重新选择表格。','The PDF changed. Select the table again.']));
+            await applyCommand({edit:obj(result.content.edit)});
+          },
           async exportTable(page,tableId,version,signal){
             const result=await get({view:'pdf-xlsx-conversion',pages:[page],pdfLayout:{tableId}},signal);
             signal.throwIfAborted();

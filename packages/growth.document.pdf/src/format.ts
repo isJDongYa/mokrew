@@ -486,8 +486,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if(request.view==='table-boundary-review'){
         if(!ast||!native||certification||legacyPageReorderOnly||access?.modify===false||access?.copy===false)
           throw new Error('当前 PDF 不允许复核表格编辑。');
-        const {pdfTableBoundaryReview}=await import('./engine/pdfRuntime/document/pdfTableBoundaryReview.js');
+        const {pdfTableBoundaryReview,planPdfTableColumns}=await import('./engine/pdfRuntime/document/pdfTableBoundaryReview.js');
         const review=pdfTableBoundaryReview(ast,request.page,{...engineOptions,signal});
+        if(request.columnEdges!==undefined)return {edit:pdfEditorIntent(planPdfTableColumns(review,request))};
         const reader=pdf.createPdfPreviewDocumentSourceFromAst(source.name,ast,optionsForRead,true);
         const preview=await reader.createPreviewSnapshot(resourceUrl,{pageOffset:review.page-1,pageLimit:1},0);
         const {canvas,width,height}=await raster(preview,async id=>{
