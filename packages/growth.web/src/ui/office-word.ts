@@ -51,7 +51,7 @@ import { wordMarkKinds, wordMissingReferences, type WordMarkOptions } from './wo
 import type { WordTablePen, WordPreviewTableBorder } from './word-table-border-panel.js';
 import {wordStyleSets} from './word-style-controls.js';
 import {pictureBatchMenu} from './word-picture-batch.js';
-import { wordPictureLayers, chooseWordPicture, wordPictureRibbon,wordPictureWrapActions,wordPictureTurns } from './word-picture.js';
+import { wordPictureLayers, insertWordPictureControl, chooseWordPicture, wordPictureRibbon,wordPictureWrapActions,wordPictureTurns } from './word-picture.js';
 import type { WordPictureCropActions } from './word-picture.js';
 import { wordVectorIconTool } from './word-vector-icon.js';
 import { insertWordChartTool, wordChartRibbon } from './word-chart.js';
@@ -100,7 +100,7 @@ function drawingPlacementTools(view:OfficeView, place:(vertical?:boolean,object?
     tools.menu(['插入形状','Insert shape'],'shapes',shapes(false),false,'position'),
     tools.menu(['连续绘制形状','Repeat drawing'],'repeat',shapes(true),false,'position'),
     wordPlaceArtTool(view,disabled,place),
-    tools.action(['放置图片','Place picture'],'image',anchor=>chooseWordPicture(view,anchor,{},false,data=>place(false,data)),{disabled}));
+    tools.action(['放置图片','Place picture'],'image',anchor=>chooseWordPicture(view,anchor,{},data=>place(false,data)),{disabled}));
 }
 
 export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection, sectionId: string | undefined, review: WordReview,
@@ -808,12 +808,12 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     && ['plain-text', 'text', 'dropdown', 'combo-box', 'date', 'checkbox', 'rich-text'].includes(stringValue(control.type)));
   const dropdownControls = contentControls.filter(control => control.type === 'dropdown' || control.type === 'combo-box');
   const lockControls = allContentControls.filter(control => !control.parentContentControlId &&
-    ['plain-text','text','rich-text','date','dropdown','combo-box','checkbox'].includes(stringValue(control.type)));
+    ['plain-text','text','rich-text','date','dropdown','combo-box','checkbox','picture'].includes(stringValue(control.type)));
   const selectPaperControl = (choice: HTMLSelectElement) => {
     const id = controlDesign?.selectedControl();
     if (id && Array.from(choice.options).some(option => option.value === id)) choice.value = id;
   };
-  const repeatSources = lockControls.filter(control => !control.dataBinding && !control.lock && control.type !== 'rich-text'
+  const repeatSources = lockControls.filter(control => !control.dataBinding && !control.lock && control.type !== 'rich-text' && control.type !== 'picture'
     && control.sourcePartPath === word.documentPart);
   const repeatingControls = allContentControls.filter(control => control.type === 'repeating-section' && editableControl(control)
     && object(control.repeatingSection).allowInsertDelete === true && numeric(object(control.repeatingSection).itemCount) > 0);
@@ -1623,7 +1623,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const insertPictureOptions=tools.menu(['插入图片选项','Insert picture options'],'chevron-down',pictureDisabled?[]:[
     {label:tools.label(['本地图片','Local picture']),icon:'image',run:()=>insertPicture(localPicture)},
     ...(placeTextBox&&!target.table?[{label:tools.label(['放置图片','Place picture']),icon:'move',
-      run:()=>chooseWordPicture(view,localPicture,{},false,data=>placeTextBox(false,data))}]:[]),
+      run:()=>chooseWordPicture(view,localPicture,{},data=>placeTextBox(false,data))}]:[]),
   ]);
   const styleSets=tools.primary(wordStyleSets(tools,word,locked));
   // Keep common review actions reachable before the whole group folds into a menu.
@@ -2128,8 +2128,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
             ['false', ['未选中', 'Unchecked']], ['true', ['已选中', 'Checked']],
           ] },
         ], values => insert('insertContentControl', { controlType: 'checkbox', title: values.title, checked: values.checked === 'true', value: '' })),
-        picture: tools.action(['图片内容控件', 'Picture content control'], 'image', anchor => chooseWordPicture(view, anchor,
-          paragraphId && !target.table ? { afterParagraphId: paragraphId } : {}, true)),
+        picture: tools.action(['图片内容控件', 'Picture content control'], 'image', () => insertWordPictureControl(view,paragraphId),
+          {disabled:!paragraphId||!!target.table||!!target.textBox||!!paragraph?.parentContentControlId||pictureDisabled}),
         buildingBlock,
         repeat: tools.form(['重复分区内容控件','Repeating section control'],'copy',[
           { id:'title',label:['标题','Title'] },
@@ -2243,7 +2243,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     tableRibbon.groups.splice(5,0,tableFormulaGroup(tools,target,word,locked));
     tabs.push(tableRibbon,wordTableStyleTab(tools,target,word,locked,tableRibbon,tableBorders?.pen));
   }
-  if (target.picture) tabs.push(wordPictureRibbon(view, target.picture, word.trackChanges === true || protection.enforcement === true,
+  if (target.picture) tabs.push(wordPictureRibbon(view, target.picture, word.trackChanges === true || protection.enforcement === true || target.picture.contentLocked===true,
     target.floatingPeers, pictureCrop,object(object(word.themePalette).palette)));
   if (target.chart) tabs.push(wordChartRibbon(view, target.chart, word.trackChanges === true));
   if (target.diagram) tabs.push(wordDiagramRibbon(view, target.diagram, word.trackChanges === true || protection.enforcement === true));

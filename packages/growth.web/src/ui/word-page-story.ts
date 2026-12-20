@@ -370,7 +370,7 @@ export function wordStoryTab(view:OfficeView, target:WordPageStory, word:Fields,
   },{disabled:!!word.trackChanges});
   const picture:HTMLButtonElement = tools.menu(['图片','Picture'],'image',word.trackChanges?[]:[{
     label:tools.label(['本地图片…','Local picture…']),
-    run:()=>chooseWordPicture(view,picture,{},false,data=>{
+    run:()=>chooseWordPicture(view,picture,{},data=>{
       const width=Number(data.width),height=Number(data.height);
       const scale=Math.min(1,144/width,36/height);
       tools.app.act(()=>tools.dispatch(command('decorate',{paragraph,picture:{...data,width:width*scale,height:height*scale}})));

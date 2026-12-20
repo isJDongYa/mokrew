@@ -63,8 +63,7 @@ function clipped(image:HTMLImageElement,crop:Crop,scale:number){
   return canvas;
 }
 
-function framing(image:HTMLImageElement,ratio:number,x:number,y:number):Crop{
-  const source=image.naturalWidth/image.naturalHeight;
+export function frameWordPicture(source:number,ratio:number,x:number,y:number):Crop{
   const horizontal=Math.max(0,1-ratio/source),vertical=Math.max(0,1-source/ratio);
   return {left:pct(x*horizontal),right:pct((100-x)*horizontal),top:pct(y*vertical),bottom:pct((100-y)*vertical)};
 }
@@ -202,7 +201,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
       if(result.height>10000||result.height<.01)throw new Error(label(['高度超出范围','Height is outside the allowed range']));
       return {commands:[style(result)],image:image.src,size:size(numeric(item.width),numeric(item.height))+' → '+size(result.width,result.height)};
     }
-    const value=Number(ratio.value),crop=framing(image,value,x.valueAsNumber,y.valueAsNumber);
+    const value=Number(ratio.value),crop=frameWordPicture(image.naturalWidth/image.naturalHeight,value,x.valueAsNumber,y.valueAsNumber);
     const w=Math.min(numeric(item.width),numeric(item.height)*value),h=w/value;
     const sample=clipped(image,crop,Math.min(1,240/Math.max(sourceWidth,sourceHeight)));
     return {commands:[style({crop,width:w,height:h})],image:sample.toDataURL(),size:size(w,h)+' · X '+crop.left+'%  Y '+crop.top+'%'};

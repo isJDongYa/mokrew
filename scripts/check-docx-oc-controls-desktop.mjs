@@ -10,7 +10,7 @@ const form='docx-06-content-controls.docx',release='docx-39-west-reach-calibrati
   register='docx-43-east-canal-shift-register.docx',guard='docx-76-protected-inspection-form.docx',
   xml='docx-76-xml-control-mapping.docx',pictures='docx-23-valve-marker-pictures.docx';
 export const ocTextFixtures=[form,release],ocDesignFixtures=[form,guard,xml],ocEntryFixtures=[form,guard],
-  ocDateFixtures=[form],ocDropFixtures=[form],ocCheckFixtures=[release,guard],ocPhotoFixtures=[release,pictures],
+  ocDateFixtures=[form],ocDropFixtures=[form],ocCheckFixtures=[release,guard],ocPhotoFixtures=[release,pictures],ocPhotoPromptFixtures=[...book,pictures],
   ocBlockFixtures=[release,register],ocRepeatFixtures=[register,xml,guard],ocGridFixtures=book;
 const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
 const btn=label=>'button[aria-label="'+label+'"]';
@@ -360,29 +360,67 @@ export async function ocPhoto(c){
   assert.ok(placed.some(b=>b.resourceId===media));
   writeFileSync(join(c.project,file),bytes,{flag:'wx'});
   source.log('image',{media,sha256:sha(bytes)});await source.shot('source');await c.toggleMax(false);
-  const t=await start(c,release,'oc-photo'),{d}=t;
+  const prompt=process.env.MOKREW_DOCX_SCENARIO==='ocPhotoPrompt';
+  const t=await start(c,prompt?book[0]:release,prompt?'d016':'oc-photo'),{d}=t;
   const photo=w=>{
-    const run=w.blocks.flatMap(b=>b.runs??[]).find(r=>r.image&&r.contentControl?.type==='picture');
-    const {width,height,drawingId,resourceId}=run.image;
-    const {type,id,title,tag}=run.contentControl;
-    return {size:[width,height],id,title,tag,type,drawingId,resourceId};
+    const owner=w.contentControls.find(x=>x.type==='picture');
+    if(!owner)return null;
+    const block=w.blocks.find(b=>b.parentContentControlId===owner.contentControlId || b.id===owner.paragraphId);
+    const image=block.runs.find(r=>r.image&&(owner.level==='block'||r.contentControl?.id===owner.contentControlId)).image;
+    const {width,height,drawingId,resourceId,crop}=image;
+    const {type,contentControlId:id,title,tag,lock,showingPlaceholder,level}=owner;
+    return {size:[width,height],id,title,tag,type,drawingId,resourceId,crop,lock,showingPlaceholder,level};
   };
-  const original=photo(t.word);assert.equal(original.title,'Calibration seal');
+  let original=photo(t.word);
+  if(prompt){
+    const p=t.word.blocks[4];await d.clickGlyph(para(p),1);
+    const insert=await t.step('insert',()=>t.press('图片内容控件'),photo);
+    original=photo(insert);assert.ok(original.showingPlaceholder);assert.equal(original.level,'block');
+    assert.equal(insert.blocks[5].parentContentControlId,original.id);
+    await t.show('.word-picture-placeholder');await t.shot('placeholder');
+  }else{assert.equal(original.title,'Calibration seal');assert.equal(original.level,'inline')}
   const picture=paper+' [data-word-picture="'+original.drawingId+'"]';
-  const openPicker=async()=>{
+  const activate=async()=>{
     await t.show(picture);await t.click(picture);await d.observe(picture+'[data-selected]');
-    await d.observe(tab('picture')+'[aria-selected=true]');await t.press('替换图片','picture');await d.observe(d.picker);
+    await d.observe(tab('picture')+'[aria-selected=true]');
   };
+  if(!prompt){
+    await activate();const tagged=await t.submit('控件属性',{'标记':'Gate-39'},photo);
+    original=photo(tagged);assert.equal(original.tag,'Gate-39');
+  }
+  const openPicker=async()=>{
+    if(prompt)await t.click('.word-picture-placeholder');
+    else {await activate();await t.press('替换图片','picture')}
+    await d.observe(d.picker);
+  };
+  const depth=(await d.status()).cursor;
   await openPicker();await t.click(d.picker+' .path-picker-action:not(.path-picker-accept)');
-  await d.observe(picture+'[data-selected]');await d.observe(tab('picture')+'[aria-selected=true]');
-  assert.deepEqual(photo(await d.word()),original);assert.ok(!(await d.status()).dirty);
+  if(prompt)await d.observe('.word-picture-placeholder');
+  else {await d.observe(picture+'[data-selected]');await d.observe(tab('picture')+'[aria-selected=true]')}
+  assert.deepEqual(photo(await d.word()),original);assert.equal((await d.status()).cursor,depth);
   await t.shot('cancel');t.log('cancel',{original});
   await openPicker();const changed=await t.step('replace',()=>d.pick(file),photo);
   const actual=photo(changed);assert.notEqual(actual.resourceId,original.resourceId);
-  assert.deepEqual(actual,{...original,resourceId:actual.resourceId});
-  await t.show(picture);await t.click(picture);await d.observe(tab('picture')+'[aria-selected=true]');await t.shot('replace');
+  assert.ok(!actual.showingPlaceholder);
+  assert.deepEqual({...actual,crop:undefined,showingPlaceholder:false},
+    {...original,resourceId:actual.resourceId,crop:undefined,showingPlaceholder:false});
+  const top=prompt?0:2;
+  assert.deepEqual(actual.crop??{left:0,top:0,right:0,bottom:0},{left:0,top,right:0,bottom:top});
+  assert.ok(await c.evaluate('!document.querySelector(".word-picture-placeholder")'));
+  await activate();await t.shot('replace');
+  const size=await c.evaluate('(()=>{const n='+ui(picture)+',image=n.querySelector("img");const rect=image.getBoundingClientRect();'+
+    'return {ratio:rect.width/rect.height,w:image.naturalWidth,h:image.naturalHeight,frame:[n.offsetWidth,n.offsetHeight]}})()');
+  assert.ok(Math.abs(size.ratio-256/160)<.001);assert.deepEqual([size.w,size.h],[256,160]);
+  assert.ok(actual.size.every((v,i)=>Math.abs(v*4/3-size.frame[i])<1));t.log('aspect',{size});
+  await t.press('控件属性');await d.observe(popup);await t.fill({'编辑内容':'true'});await t.shot('lock');
+  const locked=await t.step('lock',()=>t.click(popup+' button[type=submit]:enabled'),photo);
+  assert.equal(photo(locked).lock,'content');
+  await activate();await d.observe(action('替换图片')+':disabled');await t.shot('locked');
   const saved=await t.cold('photo',photo);assert.equal(sha(saved.zip[actual.resourceId]),sha(bytes));
-  t.log('parts',{mediaHash:sha(bytes),resourceId:actual.resourceId});c.passed('UI-T308');
+  if(prompt)assert.ok(!saved.zip[original.resourceId]);
+  await t.resume();await activate();await d.observe(action('替换图片')+':disabled');await t.shot('locked-again');
+  t.log('parts',{mediaHash:sha(bytes),resourceId:actual.resourceId});
+  c.passed(...(prompt?['UI-D016-prompt']:['UI-T308','UI-D016-replace']));
 }
 export async function ocBlock(c){
   const plain=await start(c,release,'oc-nolibrary'),label='构建基块控件';

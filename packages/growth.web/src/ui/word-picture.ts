@@ -1,5 +1,5 @@
 import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
-import {pictureBatchMenu} from './word-picture-batch.js';
+import {frameWordPicture,pictureBatchMenu} from './word-picture-batch.js';
 import { wordSplitButton } from './word-split-button.js';
 import { wordAlignmentItems,wordGroupActions } from './word-grouping.js';
 import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js';
@@ -30,21 +30,31 @@ export type WordPictureCropActions = {
   cancel: () => void;
 };
 
-export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target: Fields, contentControl = false,
+export function insertWordPictureControl(view:OfficeView,afterParagraphId:string) {
+  const canvas=element('canvas');
+  canvas.width=384;canvas.height=240;
+  const g=canvas.getContext('2d')!;
+  g.fillStyle='#f3f6fa';g.fillRect(0,0,384,240);
+  g.strokeStyle='#8a9ab1';g.lineWidth=3;g.setLineDash([9,6]);g.strokeRect(3,3,378,234);
+  g.setLineDash([]);g.lineWidth=6;g.lineJoin='round';
+  g.strokeRect(129,61,126,96);g.beginPath();g.arc(219,86,9,0,Math.PI*2);g.stroke();
+  g.beginPath();g.moveTo(129,136);g.lineTo(165,96);g.lineTo(201,134);g.lineTo(222,111);g.lineTo(255,145);g.stroke();
+  const title=view.tools.label(['图片','Picture']);
+  view.tools.app.act(()=>view.tools.dispatch({kind:'word.insertContentControl',afterParagraphId,
+    controlType:'picture',title,value:'',showingPlaceholder:true,alt:title,
+    fileName:'picture-placeholder.png',mimeType:'image/png',base64:canvas.toDataURL().split(',')[1],width:144,height:90}));
+}
+
+export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target: Fields,
   place?:(command:Fields)=>void): void {
-  const caption = contentControl ? ['图片内容控件', 'Picture content control'] as const : ['插入图片', 'Insert picture'] as const;
+  const caption = ['插入图片', 'Insert picture'] as const;
   const prepare=async (file:FileData)=>{
     const source = await pictureFile(view,file);
     const scale = Math.min(0.75, 260 / source.width, 220 / source.height);
-    const command = contentControl ? { kind: 'word.insertContentControl', controlType: 'picture', title: file.name, value: '' } : { kind: 'word.insertImage' };
-    return { ...command, ...target, ...source.media, width: source.width * scale, height: source.height * scale };
+    return {kind:'word.insertImage', ...target, ...source.media, width: source.width * scale, height: source.height * scale };
   };
-  if(contentControl||place) {
-    view.file(caption,anchor,contentControl?pictureTypes:pictureAndVectorTypes,async file=>{
-      const data=await prepare(file);
-      if(place)place(data);
-      else await view.tools.dispatch(data);
-    });
+  if(place) {
+    view.file(caption,anchor,pictureAndVectorTypes,async file=>place(await prepare(file)));
     return;
   }
   view.files(caption,pictureAndVectorTypes,async files=>{
@@ -66,9 +76,15 @@ async function pictureFile(view:OfficeView,file:FileData) {
   return {width:sample.naturalWidth,height:sample.naturalHeight,media:{fileName:file.name,mimeType:file.mime,base64:file.base64}};
 }
 
-export function replaceWordPicture(view: OfficeView, anchor: HTMLElement, drawingId: string) {
-  view.file(['替换图片', 'Replace picture'], anchor, pictureAndVectorTypes, async file =>
-    view.tools.dispatch({kind:'word.replaceImage',drawingId,...(await pictureFile(view,file)).media}));
+export function replaceWordPicture(view: OfficeView, anchor: HTMLElement, picture:Fields) {
+  if (picture.contentLocked) return;
+  view.file(['替换图片', 'Replace picture'], anchor, pictureAndVectorTypes, async file =>{
+    const source=await pictureFile(view,file);
+    const frame=numeric(picture.width)/numeric(picture.height);
+    const crop=picture.controlId && Number.isFinite(frame) && frame>0
+      ? frameWordPicture(source.width/source.height,frame,50,50):undefined;
+    await view.tools.dispatch({kind:'word.replaceImage',drawingId:picture.drawingId,...source.media,crop});
+  });
 }
 
 export function wordPictureTurns(view: OfficeView, picture: Fields) {
@@ -106,7 +122,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   const drawingId = stringValue(picture.drawingId);
   const crop = object(picture.crop);
   const update = (values: Fields) => ({ kind: 'word.setImageProperties', drawingId, ...values });
-  const replace=tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => replaceWordPicture(view,anchor,drawingId), { disabled: readOnly });
+  const replace=tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => replaceWordPicture(view,anchor,picture), { disabled: readOnly });
   if(picture.pictureUnavailable) return {...tools.tab('picture',['图片格式','Picture format'],
     tools.group(['修复图片','Repair picture'],replace)),contextual:true};
   const layers=wordPictureLayers(view,picture,peers,readOnly);

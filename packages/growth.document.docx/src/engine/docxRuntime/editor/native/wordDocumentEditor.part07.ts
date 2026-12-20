@@ -6,6 +6,7 @@ import { changeShapeVisibility } from '../../wordHiddenAppearance.js';
 import { wordChartReferenceIssue, selectedChartRelationship, chartExNamespace, chartDrawingLink, editChartDrawing } from '../../wordChartDrawing.js';
 import { editChartDrawingOptions, editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { removeOfficeChartExtension, restoreChartPoint } from '../../wordChartExtensions.js';
+import { wordBoolean } from '../../parser/wordSchemaValues.js';
 import { chartTrackingRefBased } from '../../parser/wordOfficeFeatures.js';
 import { moveChartPointOverrides } from '../../wordChartPointExtensions.js';
 import { restoreChartFilter } from '../../wordChartFilters.js';
@@ -1372,7 +1373,7 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
     const replaced = new Set([target.blip, ...original, ...(vector?[vector]:[])]
         .flatMap(node => node.attributes.filter(a => a.name.namespaceUri === namespace && ['embed', 'link'].includes(a.name.localName))
             .map(a => a.value)));
-    const { relationshipId } = addWordImagePart(entries, documentPartPath, context, command);
+    const { relationshipId, requestedName } = addWordImagePart(entries, documentPartPath, context, command);
     ensureNamespace(target.blip, prefix, namespace);
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'embed', namespace), relationshipId);
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'link', namespace), undefined);
@@ -1389,6 +1390,22 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
         if (!childOoxmlElements(list).length) removeNode(target.blip,list);
     }
     if(command.svgBase64!==undefined)installVectorSource(entries,documentPartPath,context,command,target.blip,prefix);
+    if (command.crop!==undefined) writeWordPictureCrop(target,command.crop);
+    // A picture control retains its ID, tag and frame. Filling it replaces
+    // just the one DrawingML image and retires its placeholder state.
+    for (const control of findOoxmlElements(context.root,context.wordNamespace,'sdt')) {
+        const props=directWordChild(control,'sdtPr');
+        const marker=props && directWordChild(props,'showingPlcHdr');
+        if (!marker || !directWordChild(props,'picture') ||
+            !wordBoolean(getOoxmlAttribute(marker,context.wordNamespace,'val')??'1',context.wordNamespace) ||
+            !containsNode(control,placement)) continue;
+        removeNode(props,marker);
+        const docPr=descendantElementsByLocalName(placement,'docPr')[0];
+        if (docPr && command.fileName) {
+            setOoxmlAttribute(docPr,ooxmlName('','name',''),requestedName);
+            setOoxmlAttribute(docPr,ooxmlName('','descr',''),requestedName);
+        }
+    }
     for (const id of replaced) retireWordPictureReference(entries, documentPartPath, context, id);
 }
 

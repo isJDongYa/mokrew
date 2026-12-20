@@ -115,6 +115,7 @@ try {
       ocDate: ['./check-docx-oc-controls-desktop.mjs','ocDateFixtures','ocDate'],
       ocDrop: ['./check-docx-oc-controls-desktop.mjs','ocDropFixtures','ocDrop'],
       ocCheck: ['./check-docx-oc-controls-desktop.mjs','ocCheckFixtures','ocCheck'],
+      ocPhotoPrompt: ['./check-docx-oc-controls-desktop.mjs','ocPhotoPromptFixtures','ocPhoto'],
       ocPhoto: ['./check-docx-oc-controls-desktop.mjs','ocPhotoFixtures','ocPhoto'],
       ocBlock: ['./check-docx-oc-controls-desktop.mjs','ocBlockFixtures','ocBlock'],
       ocRepeat: ['./check-docx-oc-controls-desktop.mjs','ocRepeatFixtures','ocRepeat'],

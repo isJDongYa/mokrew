@@ -8252,7 +8252,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         configure: anchor => openWordAutoCorrect(app, anchor, selectedWordLocale()),
       } : undefined, wordPair, wordMailMerge, {
         active: wordDesignMode,
-        selectedControl: () => focusedWordControl?.isConnected ? focusedWordControl.dataset.wordControlId : undefined,
+        selectedControl: () => text(wordTarget.picture?.controlId) || (focusedWordControl?.isConnected ? focusedWordControl.dataset.wordControlId : undefined),
         selectedControls: selectedWordControls,
         selectedGroup: () => focusedWordGroup?.isConnected ? focusedWordGroup.dataset.wordGroupId : undefined,
         toggle: () => {
@@ -14328,6 +14328,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const graphicId = graphic ? text(image.drawingId) : '';
         const pictureId = image.inParagraph === true && !graphic && !legacyShape ? text(image.drawingId) : '';
         const canEditPicture = pictureId && !legacyPicture && !story && !printing && wordEditable();
+        const holder=pictureId && obj(run.contentControl).type==='picture'
+          ? list(word.contentControls).find(control=>control.contentControlId===obj(run.contentControl).id)
+          : parentControl?.type==='picture'?parentControl:undefined;
+        const protectedPicture=holder?.lock==='content'||holder?.lock==='both';
+        const selectedPicture=holder ? {...image,controlId:holder.contentControlId,contentLocked:protectedPicture}:image;
         const canEditGraphic = graphicId && !story && !printing && wordEditable();
         const floatingId = pictureId || graphicId || (legacyShape ? text(image.drawingId) : '');
         const float = !story && (printing || document?.mode === 'edit' || wordLayout === 'pages')
@@ -14367,7 +14372,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']), !story && !printing && wordEditable())
           : (resource || image.pictureUnavailable) && image.inParagraph === true
           ? renderWordPicture(image, resource ? picture(resource, undefined, undefined, text(image.fallbackResourceId)) : element('img'),
-            canEditPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
+            canEditPicture && !protectedPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
             ...wordDrawingControls(image, pictureId, float),
             ratio: () => image.lockAspect===true,
             quick: image.pictureUnavailable ? undefined : {local, crop:()=>startWordPictureCrop(pictureId), rotate:()=>command({command:{
@@ -14375,7 +14380,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             }}),more:anchor=>{
               if(wordTarget.picture?.drawingId!==pictureId||!wordEditable())return;
               app.popups.menu(anchor,[
-                {label:local(['替换图片','Replace picture']),icon:'image-up',run:()=>replaceWordPicture(view,anchor,pictureId)},
+                {label:local(['替换图片','Replace picture']),icon:'image-up',run:()=>replaceWordPicture(view,anchor,selectedPicture)},
                 {label:local(['图片样式…','Picture style…']),icon:'paintbrush',run:()=>openWordPictureStyle(view.tools,image,anchor)},
                 {label:local(['旋转','Rotate']),icon:'rotate-cw',children:wordPictureTurns(view,image),run:()=>{}},
                 {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:wordPictureWrapActions(view,image,true),run:()=>{}},
@@ -14459,7 +14464,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             rendered.title=message;
           }
           rendered.dataset.wordPicture = pictureId;
-          if (canEditPicture) wordPictures.set(pictureId, image);
+          if (canEditPicture) {
+            wordPictures.set(pictureId,selectedPicture);
+            if (holder?.showingPlaceholder && !protectedPicture && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement) {
+              const choose=button(local(['选择图片','Choose picture']),event=>{
+                event.preventDefault();event.stopPropagation();replaceWordPicture(view,choose,selectedPicture);
+              },undefined,'word-picture-placeholder');
+              choose.onpointerdown=event=>event.stopPropagation();
+              rendered.append(choose);
+            }
+          }
         }
         if (canEditGraphic) {
           rendered.dataset.wordGraphic = graphicId;
@@ -16891,7 +16905,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           selectedTools.dispatch({ kind: 'word.addComment', startParagraphId: range.start.paragraphId, startOffset: range.start.offset,
             endParagraphId: range.end.paragraphId, endOffset: range.end.offset, author: 'mokrew', text: values.text })) });
     }
-    if (canChange && picture?.dataset.wordPicture && word.trackChanges !== true) {
+    if (canChange && picture?.dataset.wordPicture && !wordPictures.get(picture.dataset.wordPicture)?.contentLocked && word.trackChanges !== true) {
       const drawingId = picture.dataset.wordPicture;
       actions.push({ label: local(['裁剪图片', 'Crop picture']), icon: 'crop', run: () => startWordPictureCrop(drawingId) });
       const current=wordPictures.get(drawingId);
@@ -16948,7 +16962,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ]},
           {label:local(['图片压缩','Compress pictures']),icon:'minimize-2',run:()=>view.processWordPictures?.('compress',drawingId)},
           {label:local(['更改图片','Change picture']),icon:'image-up',run:()=>{},children:[{
-            label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(view,frame,drawingId),
+            label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(view,frame,current),
           }]},
           ...wordGroupItems(view),
           arrange('forward'),arrange('backward'),

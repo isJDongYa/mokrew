@@ -905,7 +905,10 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     const properties = wordElement(context, 'sdtPr', [], [wordValElement(context, 'alias', command.title), wordValElement(context, 'id', id), kind]);
     const prompt = !command.value && ['text','rich-text','date'].includes(command.controlType) && command.emptyPrompt
         ? validateControlPrompt(command.emptyPrompt) : '';
-    if (prompt) properties.children.splice(properties.children.indexOf(kind),0,wordElement(context,'showingPlcHdr'));
+    if (command.showingPlaceholder!==undefined && (typeof command.showingPlaceholder!=='boolean' || command.controlType!=='picture'))
+        throw new TypeError('Only a picture control can mark the inserted drawing as its placeholder');
+    if (prompt || command.showingPlaceholder)
+        properties.children.splice(properties.children.indexOf(kind),0,wordElement(context,'showingPlcHdr'));
     if (command.controlType==='rich-text' && command.firstParagraphId!==undefined) {
         // Retain the original paragraphs and runs. Wrapping cannot move a
         // section break, field, tracked edit or existing control boundary.
