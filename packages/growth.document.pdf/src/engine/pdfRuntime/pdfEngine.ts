@@ -390,7 +390,10 @@ class ParsedPdfPreviewDocumentSource {
         const finalFilter = (Array.isArray(filter) ? filter.at(-1) : filter)?.value;
         const encoding = canonicalPdfStreamFilterName(finalFilter);
         const storedBytes = data.byteLength;
-        if (encoding !== 'DCTDecode' && encoding !== 'JPXDecode') {
+        // JPEG alone cannot carry a separate PDF mask. Reconstruct the
+        // original pixel grid and its transparency together for extraction.
+        if (stream.dict.entries.Mask || stream.dict.entries.SMask || stream.dict.entries.SMaskInData
+            || encoding !== 'DCTDecode' && encoding !== 'JPXDecode') {
             return { ...await this.readImageResourceBuffer(resourceId), storedBytes };
         }
 

@@ -5,7 +5,7 @@ import { zipSync } from 'fflate';
 import type { createPdfPreviewDocumentSourceFromModel } from './engine/pdfRuntime/pdfEngine.js';
 import { pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 import { transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
-import { parsePdfImageResourceId } from './engine/pdfRuntime/document/pdfResourceIds.js';
+import { parsePdfImageResourceId, parsePdfInlineImageResourceId } from './engine/pdfRuntime/document/pdfResourceIds.js';
 import { isPdfDict, isPdfRef } from './engine/pdfRuntime/syntax/pdfValues.js';
 import { resolvePdfValue } from './engine/pdfRuntime/syntax/pdfValueAccessors.js';
 import { resourceUrl } from '@mokrew/document/native';
@@ -164,9 +164,21 @@ export function pdfJpegDensity(jpeg:Buffer,dpi:number) {
   return output;
 }
 
+// Resource aliases and page numbers describe the placement, not the object.
+function imageKey(id:string) {
+  const ref=parsePdfImageResourceId(id);
+  if(ref?.objectNumber)return 'object:'+ref.objectNumber+':'+ref.generationNumber;
+  const inline=parsePdfInlineImageResourceId(id);
+  if(inline)return 'inline:'+inline.objectNumber+':'+inline.generationNumber+':'+inline.operatorIndex;
+  return id;
+}
+
 export async function exportScanImages(source:ScanSource, request:Record<string,unknown>, raster:PageRaster,signal:AbortSignal,
   render?:(page:number)=>Promise<ImageFile & {width:number;height:number}>) {
   const pages=request.pageNumbers;
+  const grouping=request.imageGrouping??'resource';
+  if(request.imageGrouping!==undefined&&(request.mode!=='original'||request.imageGrouping!=='resource'&&request.imageGrouping!=='occurrence'))throw new TypeError('请选择按资源或按出现位置提取原图。');
+  const seen=new Set<string>();
   if (!Array.isArray(pages)||!pages.length||pages.length>200||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>source.document.pages.length)) {
     throw new RangeError('Select valid pages to export PDF images');
   }
@@ -183,12 +195,16 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
     let values:ImageFile[];
     if(request.mode==='original') {
       const {images}=await scanPage(source,page);
-      const unique=new Set(images.filter(item=>request.resourceId===undefined || item.resourceId===request.resourceId).map(item=>item.resourceId));
-      if(request.resourceId!==undefined && (pages.length!==1||typeof request.resourceId!=='string'||unique.size!==1))
+      const matches=images.filter(item=>request.resourceId===undefined || item.resourceId===request.resourceId);
+      if(request.resourceId!==undefined && (pages.length!==1||typeof request.resourceId!=='string'||!matches.length))
         throw new Error('选中的图片已更改，请重新选择。');
-      if (!unique.size) throw new Error('第 '+page+' 页没有可提取的图片，未导出本批文件。');
+      if (!matches.length) throw new Error('第 '+page+' 页没有可提取的图片，未导出本批文件。');
       values=[];
-      for (const id of unique) {
+      for (const {resourceId:id,width,height} of matches) {
+        const key=imageKey(id);
+        if(grouping==='resource'&&seen.has(key))continue;
+        seen.add(key);
+        dimensions=index+values.length===0?{width,height}:undefined;
         if (index + values.length >= 4_000) throw new RangeError('The PDF export contains too many image files');
         signal.throwIfAborted();
         const image=await source.readOriginalImageResourceBuffer(id);

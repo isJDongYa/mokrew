@@ -9,7 +9,7 @@ export type ScanFilter = { turn: number; deskew: number; ink: string; clearPaper
 type Statistics = { originalBytes: number; outputBytes: number; removed: number };
 export type ScanPreview = Statistics & { before: string; after: string; beforeSize: number[]; afterSize: number[] };
 export type ScanPrepared = Statistics & { edits: Record<string, unknown>[] };
-export type ScanExport = { name: string; mimeType: string; base64: string; entries: string[] };
+export type ScanExport = { name: string; mimeType: string; base64: string; entries: string[]; width?: number; height?: number };
 type Source = { page: number; image?: string; region?: PdfOcrBox };
 type Service = {
   selection(): Selection;
@@ -18,7 +18,7 @@ type Service = {
   prepare(source: Source, filter: ScanFilter, signal: AbortSignal): Promise<ScanPrepared>;
   apply(edits: Record<string, unknown>[], revision: number): Promise<void>;
   pageOutput(pages:number[],template:string):void;
-  export(pages: number[], mode: 'original' | 'page', template: string, signal: AbortSignal): Promise<ScanExport>;
+  export(pages: number[], imageGrouping: string, template: string, signal: AbortSignal): Promise<ScanExport>;
 };
 
 export function createPdfScanPanel(app: Workbench, service: Service) {
@@ -131,7 +131,15 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
     await service.apply(edits, revision);
     status.textContent = local('已应用到 ', 'Applied to ') + chosen.length + local(' 页', ' pages');
   });
-  const extract = taskButton(local('提取原图', 'Extract embedded images'), 'image', signal => download('original', signal));
+  const groupingField=pick(local('原图提取方式','Extract images by'),[
+    ['resource',local('按资源去重','Unique resource')],
+    ['occurrence',local('按出现位置','Every placement')],
+  ]);
+  const grouping=groupingField.querySelector('select')!;
+  const explanation=element('p','muted',local(
+    '按资源时，同一原图在整个范围内只导出一次。按出现位置时，每处各导出一张。原图保留像素尺寸及透明蒙版，页面图像包含当前裁剪和排版。',
+    'A resource is saved once across all selected pages, or once per placement. Embedded images keep their pixel dimensions and masks. Page images include crops and layout.'));
+  const extract = taskButton(local('提取原图', 'Extract embedded images'), 'image', download);
   const render = taskButton(local('导出页面图像', 'Export page images'), 'download', async () => service.pageOutput(readPages(service.selection()),template.value));
 
   const filters = element('div', 'pdf-scan-fields');
@@ -144,7 +152,7 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
     'Deskew corrects image pixels. Page rotation is permanent, while view rotation is temporary. Native text remains text.'));
   const compression=element('p','muted pdf-compress-purpose',local('JPEG 压缩仅重新编码选中图像，不降低像素尺寸。填写质量值会有损重编码，留空为无损。应用会更改当前文档，建议先另存副本。清理未使用资源在转换页单独导出。',
     'JPEG compression re-encodes the selected image at the same dimensions. Quality values are lossy. Leave blank for lossless. Apply changes the open document. Save a copy first. Export unused-resource cleanup separately from Convert.'));
-  root.append(field(rangeLabel, range), purpose,filters, compression,scope, actions, field(templateLabel, template), hint, exports, status);
+  root.append(field(rangeLabel, range), purpose,filters, compression,scope, actions, field(templateLabel, template), hint, groupingField, explanation, exports, status);
 
   function update() {
     const selection = service.selection();
@@ -218,8 +226,8 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
     opened.showModal();
   }
 
-  async function download(mode: 'original' | 'page', signal: AbortSignal) {
-    const data = await service.export(readPages(service.selection()), mode, template.value, signal);
+  async function download(signal: AbortSignal) {
+    const data = await service.export(readPages(service.selection()), grouping.value, template.value, signal);
     signal.throwIfAborted();
     const bytes = Uint8Array.from(atob(data.base64), character => character.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: data.mimeType }));

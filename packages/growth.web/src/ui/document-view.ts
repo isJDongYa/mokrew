@@ -8896,7 +8896,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if(owner.revision!==result.document.revision||document?.revision!==owner.revision)throw new Error(local(['请重新选择图片。','Select the image again.']));
           const data=result.content as ScanExport;
           if(data.entries.length!==1||!data.mimeType.startsWith('image/'))throw new Error(local(['无法单独导出。','Cannot extract a single image.']));
-          const description=local(['选中原图 · 包含裁剪范围外的原始像素，不含页面文字、框线或控制柄。','Original image with uncropped pixels. Excludes page text, outlines and handles.']);
+          const description=data.width+' × '+data.height+' px · '+local(['选中原图 · 包含裁剪范围外的原始像素，不含页面文字、框线或控制柄。','Original image with uncropped pixels. Excludes page text, outlines and handles.']);
           const node=element('img');node.src='data:'+data.mimeType+';base64,'+data.base64;node.alt=text(image.name);
           pdfSelectionOutput(description,node,data.name,()=>downloadOfficeAsset(new Blob(
             [Uint8Array.from(atob(data.base64),c=>c.charCodeAt(0))],{type:data.mimeType}),data.name),signal);
@@ -9911,8 +9911,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         await applyCommand({ edit: { operation: 'batch', edits: commands } });
       },
       pageOutput:openPdfImageOutput,
-      export: async (pageNumbers, mode, template, signal) =>
-        (await get({ view: 'scan-export', pageNumbers, mode, template }, signal)).content as ScanExport,
+      export: async (pageNumbers, imageGrouping, template, signal) =>
+        (await get({ view: 'scan-export', pageNumbers, mode:'original', imageGrouping, template }, signal)).content as ScanExport,
     });
     if (pdfOcrVisible) pdfOcr ??= createPdfOcrPanel(app, {
       selectRegion:()=>pdfReader?.selectOcrRegion((page,[x,y,right,top])=>{
