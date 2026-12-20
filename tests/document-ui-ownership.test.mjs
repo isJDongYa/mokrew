@@ -1,3 +1,4 @@
+import { documentEditorFixture } from './document-editor-fixture.mjs';
 import { pdfConversationAnchor, revealPdfAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/ui/pdf-conversation.js';
 import { sheetConversationAnchor, revealSheetAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-conversation.js';
 import { slideConversationAnchor, revealSlideAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-conversation.js';
@@ -22,10 +23,7 @@ test('document interfaces and the web shell are independent of format packages, 
 });
 
 test('window actions accept only the installed workbook extensions', async t => {
-  const prior = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  t.after(() => prior ? Object.defineProperty(globalThis, 'document', prior) : delete globalThis.document);
-  const documentEditors = JSON.stringify({xlsx:['.xlsx','.xlsm','.xltx','.xltm'],docx:['.docx']});
-  Object.defineProperty(globalThis, 'document', {configurable:true, value:{documentElement:{dataset:{documentEditors}}}});
+  documentEditorFixture(t, { xlsx: ['.xlsx', '.xlsm', '.xltx', '.xltm'], docx: ['.docx'] });
   const { canOpenDocument } = await import('../dist/tree/node_modules/@mokrew/workbench/dist/ui/document-modules.js?installed-workbooks');
   for (const name of ['a.xlsx','B.XLSM','a.xltx','c.xlsm/a.XLTM']) assert.equal(canOpenDocument(name, 'xlsx'), true);
   for (const name of ['a.xls','a.xlsx.php','a.xlsm/b','file','x.docx']) assert.equal(canOpenDocument(name, 'xlsx'), false);

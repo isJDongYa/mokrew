@@ -169,44 +169,70 @@ try {
   }
   assert.equal(app.tree.instances().filter(i => i.id.startsWith('mokrew.document.')).length, 0);
   const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex');
-  for (const format of formats.filter(format => ['docx', 'xlsx', 'pptx'].includes(format))) {
+  for (const format of formats) {
     const path = join(project, 'installation.' + format);
-    const text = 'active-' + format + '-421';
-    await tool('document_create', { path });
+    const text = format === 'pdf' ? '421.05' : 'active-' + format + '-421';
+    if (format === 'pdf') {
+      const fixtures = process.env.MOKREW_TEST1_DIR || process.env.MOKREW_TEST_FIXTURES;
+      if (!fixtures) {
+        report.pdfEditing = 'No PDF samples configured';
+        continue;
+      }
+      const { pdfCoreTablesFixtures: [ledger] } = await import('./check-pdf-core-fields-desktop.mjs');
+      copyFileSync(join(fixtures, '__echoink_document_fixtures__', 'pdf', ledger), path);
+    } else {
+      await tool('document_create', { path });
+    }
     const original = sha(path);
     const { id } = await tool('document_open', { path });
     const initial = await tool('document_read', { id });
     const sheet = initial.content.xlsx?.items[0]?.id;
-    const command = {
-      docx: { kind: 'word.insertParagraph', text },
-      xlsx: { kind: 'sheet.setCell', sheet, cell: 'A1', value: text },
-      pptx: { kind: 'presentation.addSlide', name: text },
-    }[format];
-    const read = args => tool('document_read', { ...args, ...(sheet && { xlsx: { scope: 'cell', sheetId: sheet, cell: 'A1' } }) });
     const mode = await app.dispatch('document.mode', { workspace, id, edit: true });
-    await tool('document_edit', { id, revision: mode.revision, command });
+    const query = format === 'pdf' ? { pdf: { scope: 'tables', page: 1, tableColumn: 3 } }
+      : sheet ? { xlsx: { scope: 'cell', sheetId: sheet, cell: 'A1' } } : {};
+    const read = args => tool('document_read', { ...args, ...query });
+    const changed = content => format === 'pdf'
+      ? content.items.some(cell => cell.text === text) && !content.items.some(cell => cell.text === '(42.50)')
+      : JSON.stringify(content).includes(text);
+    if (format === 'pdf') {
+      const { content } = await read({ id });
+      const cell = content.items.find(item => item.text === '(42.50)');
+      assert.ok(cell, 'Expected the original amount in the installed PDF engine');
+      const edit = { operation: 'replaceTableCellText', pageNumber: 1, documentId: content.documentId,
+        revision: content.revision, tableId: cell.table, tableRow: cell.rowIndex, tableColumn: cell.columnIndex,
+        text, confirmInferred: true };
+      await tool('document_edit', { id, revision: mode.revision, edit });
+    } else {
+      const command = {
+        docx: { kind: 'word.insertParagraph', text },
+        xlsx: { kind: 'sheet.setCell', sheet, cell: 'A1', value: text },
+        pptx: { kind: 'presentation.addSlide', name: text },
+      }[format];
+      await tool('document_edit', { id, revision: mode.revision, command });
+    }
     const live = await read({ id });
-    assert.ok(JSON.stringify(live.content).includes(text));
+    assert.ok(changed(live.content));
     assert.equal(sha(path), original);
-    assert.ok(!JSON.stringify((await read({ path })).content).includes(text));
+    assert.ok(!changed((await read({ path })).content));
     let revision = live.document.revision;
     for (const direction of ['undo', 'redo']) {
       await app.dispatch('document.command', { id, workspace, revision, direction });
       const state = await read({ id });
-      assert.equal(JSON.stringify(state.content).includes(text), direction === 'redo');
+      assert.equal(changed(state.content), direction === 'redo');
       revision = state.document.revision;
     }
     await tool('document_save', { id, revision });
     assert.notEqual(sha(path), original);
     await app.dispatch('document.discard', { workspace, id });
     const reopened = await tool('document_open', { path });
-    assert.ok(JSON.stringify((await read({ id: reopened.id })).content).includes(text));
+    assert.ok(changed((await read({ id: reopened.id })).content));
     report.files[format] = { original, saved: sha(path), revision, reopened: reopened.id };
     if (process.env.MOKREW_CHECKLIST_SAVED) {
       copyFileSync(path, join(process.env.MOKREW_CHECKLIST_SAVED, basename(path)));
     }
   }
   report.activated = app.tree.instances().filter(item => item.id.startsWith('mokrew.document.')).map(item => item.id);
+  assert.deepEqual(report.activated.toSorted(), Object.keys(report.files).map(format => 'mokrew.document.' + format).sort());
 } finally { await app.close(); rmSync(scratch, { recursive: true, force: true }) }
 // A retired catalogue cannot prepare work. Do not query unrelated, already-closed environment probes.
 await assert.rejects(toolkit.prepare('document_read', {}, { session: { id: 'workbench' },

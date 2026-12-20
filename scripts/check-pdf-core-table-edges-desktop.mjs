@@ -62,30 +62,37 @@ export async function checkPdfCoreTableEdgesDesktop(ctx){
   if(await evaluate('Boolean('+ui('button.document-mode[aria-label="编辑"]')+')'))
     await hit('编辑已保存副本','button.document-mode[aria-label="编辑"]');
   await hit('转换',ribbon+'[role=tab][aria-label="转换"]');
-  await hit('选择表格转 Excel',ribbon+'button[aria-label="预览表格转 Excel"]');
-  await valueOf('.form-popover input[aria-label="转换页码范围"]','8');
-  await valueOf('.form-popover select[aria-label="单元格数值"]','calculate');
-  await hit('预览数值表与原文表','.form-popover button[type=submit]');
-  await waitForForm();
-  const modal='.pdf-xlsx-conversion[open]';
-  const cell=async key=>evaluate(ui(modal+' [data-pdf-conversion-cell="'+key+'"]')+'?.textContent');
-  await until(()=>cell('2:1'),'预览实际工作簿');
-  assert.equal(await cell('2:1'),'000001');
-  assert.equal(await cell('2:2'),'-27.5');
-  assert.equal(await cell('2:3'),'=2+3');
-  assert.equal(await cell('3:1'),'123456789012345678');
-  await valueOf(modal+' select','1');
-  assert.equal(await cell('2:2'),'-27.50');
-  await shot('pdf-table-source-sheet');
-  const saved=join(project,converted);
-  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
-  try {
-    await hit('下载表格',modal+' button[aria-label="下载 XLSX"]');
-    await until(()=>existsSync(saved),'转换结果写入新工作簿');
-  } finally {await call('Page.setDownloadBehavior',{behavior:'default'})}
-  await hit('关闭预览',modal+' button[aria-label="关闭"]');
-  if(savedChecklistSamples)copyFileSync(saved,join(directory,converted));
-  records.workbook=JSON.parse(execFileSync(process.env.MOKREW_PDF_VERIFY_PYTHON??'python3',['-c',`import openpyxl,sys,json
+  const hasWorkbook = ctx.installedFormats.has('xlsx');
+  if (!hasWorkbook) {
+    assert.ok(await evaluate(ui(ribbon+'button[aria-label="预览表格转 Excel"]')+'?.disabled'));
+    assert.ok(!existsSync(join(project, converted)));
+    await shot('pdf-table-conversion-unavailable');
+    await toggleMax(false);
+  } else {
+    await hit('选择表格转 Excel',ribbon+'button[aria-label="预览表格转 Excel"]');
+    await valueOf('.form-popover input[aria-label="转换页码范围"]','8');
+    await valueOf('.form-popover select[aria-label="单元格数值"]','calculate');
+    await hit('预览数值表与原文表','.form-popover button[type=submit]');
+    await waitForForm();
+    const modal='.pdf-xlsx-conversion[open]';
+    const cell=async key=>evaluate(ui(modal+' [data-pdf-conversion-cell="'+key+'"]')+'?.textContent');
+    await until(()=>cell('2:1'),'预览实际工作簿');
+    assert.equal(await cell('2:1'),'000001');
+    assert.equal(await cell('2:2'),'-27.5');
+    assert.equal(await cell('2:3'),'=2+3');
+    assert.equal(await cell('3:1'),'123456789012345678');
+    await valueOf(modal+' select','1');
+    assert.equal(await cell('2:2'),'-27.50');
+    await shot('pdf-table-source-sheet');
+    const saved=join(project,converted);
+    await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
+    try {
+      await hit('下载表格',modal+' button[aria-label="下载 XLSX"]');
+      await until(()=>existsSync(saved),'转换结果写入新工作簿');
+    } finally {await call('Page.setDownloadBehavior',{behavior:'default'})}
+    await hit('关闭预览',modal+' button[aria-label="关闭"]');
+    if(savedChecklistSamples)copyFileSync(saved,join(directory,converted));
+    records.workbook=JSON.parse(execFileSync(process.env.MOKREW_PDF_VERIFY_PYTHON??'python3',['-c',`import openpyxl,sys,json
 wb=openpyxl.load_workbook(sys.argv[1])
 a,b=wb.worksheets
 assert a['B2'].value+a['B3'].value==-9.25 and b['B2'].value=='-27.50'
@@ -94,11 +101,12 @@ for w in [a,b]:
  assert w['C2'].value=='=2+3' and w['C3'].value=='+SUM(1,2)\\n2026-12-14'
  assert w['A2'].value=='000001' and w['A3'].value=='123456789012345678'
 print(json.dumps([list(s.values) for s in wb]))`,saved],{encoding:'utf8'}));
-  await toggleMax(false);
-  await valueOf('select[aria-label="文件工作区"]',workspace.id);
-  await openOffice(converted,'.worksheet-grid td[data-cell="B2"] .worksheet-cell-text');
-  await shot('pdf-table-reopened-numbers');
-  await toggleMax(false);
+    await toggleMax(false);
+    await valueOf('select[aria-label="文件工作区"]',workspace.id);
+    await openOffice(converted,'.worksheet-grid td[data-cell="B2"] .worksheet-cell-text');
+    await shot('pdf-table-reopened-numbers');
+    await toggleMax(false);
+  }
   await owner(ctx);
   await openOffice(real,page(1));
   await valueOf(reader+' input[type=number]','3');
@@ -108,5 +116,6 @@ print(json.dumps([list(s.values) for s in wb]))`,saved],{encoding:'utf8'}));
   assert.ok(records.published.items.every(c=>c.geometrySource==='ruled'&&c.textRect));
   await shot('pdf-table-physical-and-tagged');
   writeFileSync(join(directory,'table-edges.json'),JSON.stringify(records));
-  console.log('PDF-K-111–115/118/120/204 paper, signature, split, form, Excel, W-9 verified');
+  console.log('PDF-K-111–115/118/120/204 paper, signature, split, form, W-9 verified.',
+    hasWorkbook ? 'XLSX converted and reopened.' : 'XLSX conversion unavailable in this installation.');
 }

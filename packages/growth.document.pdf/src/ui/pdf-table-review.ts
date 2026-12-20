@@ -11,7 +11,7 @@ export type TableReviewService={
   signal:AbortSignal;
   read(page:number,signal:AbortSignal):Promise<{version:number;content:Fields}>;
   resize(page:number,tableId:string,edges:number[],version:number,signal:AbortSignal):Promise<void>;
-  exportTable(page:number,tableId:string,version:number,signal:AbortSignal):Promise<void>;
+  exportTable?(page:number,tableId:string,version:number,signal:AbortSignal):Promise<void>;
   commit(edit:Fields,revision:number,signal:AbortSignal):Promise<void>;
 };
 
@@ -49,7 +49,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
   const position=element('output','pdf-review-divider');
   const submit=button(t('只修改此格','Apply to this cell'),()=>void commit(),undefined,'primary-button');
   const output=button(t('导出选中表格为 XLSX','Export selected table to XLSX'),async()=>{
-    if(busy||signal.aborted||output.disabled)return;
+    if (busy || signal.aborted || output.disabled || !service.exportTable) return;
     busy=true;update();
     try {await service.exportTable(page,tables[tableIndex]!.id,version,signal)}
     catch(error){
@@ -105,8 +105,10 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     const draft=changed||textChanged;
     resize.hidden=!table.resizable;
     resize.disabled=busy||!changed||textChanged||blocked||!!warnings.length;
-    output.disabled=busy||blocked||draft||!!warnings.length;
-    output.title=draft?t('请先确认修改或恢复原边界与文字。','Apply the change or restore the boundaries and text first.'):'';
+    output.disabled = !service.exportTable || busy || blocked || draft || !!warnings.length;
+    output.title = !service.exportTable
+      ? t('导出表格需要安装 XLSX 编辑器。', 'Install the XLSX editor to export a table.')
+      : draft ? t('请先确认修改或恢复原边界与文字。','Apply the change or restore the boundaries and text first.'):'';
     clear.disabled=busy;
     select.disabled=busy;
     submit.disabled=busy||!editable||!confirmed.checked||!edit.value.trim()||edit.value===selected?.text;

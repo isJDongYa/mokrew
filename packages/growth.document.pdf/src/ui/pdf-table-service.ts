@@ -1,0 +1,51 @@
+import { hasDocumentEditor } from '@mokrew/workbench/ui/document-modules';
+import { object, type Fields } from '@mokrew/contracts/field-values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import type { PdfOutputHost } from './pdf-output.js';
+import { capturePdfSource } from './pdf-output-source.js';
+import type { TableReviewService } from './pdf-table-review.js';
+import { showPdfXlsxConversion } from './pdf-xlsx-conversion.js';
+
+type TableHost = PdfOutputHost & {
+  readonly document?: { mode: 'edit' | 'read' };
+  apply(edit: Fields): Promise<void>;
+  status(signal: AbortSignal): Promise<{ id: string; revision: number; astRevision?: number }>;
+};
+
+export function pdfTableReview(host: TableHost): TableReviewService | undefined {
+  if (!host.signal || host.signal.aborted || !host.document || host.lifetime.aborted) return;
+  const changed: Caption = ['PDF 已变更，请重新选择表格。', 'The PDF changed. Select the table again.'];
+  const source = capturePdfSource(host, changed);
+  function check(version: number, edit: boolean) {
+    source.check();
+    if (source.revision !== version || (edit && host.document?.mode !== 'edit')) throw new Error(officeLabel(host.app, changed));
+  }
+  return {
+    signal: source.signal,
+    async read(page, signal) {
+      const content = await source.read({ view: 'table-boundary-review', page }, signal);
+      return { version: source.revision, content };
+    },
+    async resize(page, tableId, columnEdges, version, signal) {
+      check(version, true);
+      const content = await source.read({ view: 'table-boundary-review', page, tableId, columnEdges }, signal);
+      check(version, true);
+      await host.apply(object(content.edit));
+    },
+    exportTable: hasDocumentEditor('xlsx') ? async (page, tableId, version, signal) => {
+      check(version, false);
+      const content = await source.read({ view: 'pdf-xlsx-conversion', pages: [page], pdfLayout: { tableId } }, signal);
+      showPdfXlsxConversion(host.app, content, signal);
+    } : undefined,
+    async commit(edit, version, signal) {
+      check(version, true);
+      const live = AbortSignal.any([source.signal, signal]);
+      live.throwIfAborted();
+      const status = await host.status(live);
+      live.throwIfAborted();
+      source.check(status);
+      check(version, true);
+      await host.apply(edit);
+    },
+  };
+}

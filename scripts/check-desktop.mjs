@@ -3872,12 +3872,16 @@ try {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : focusedXlsx ? xlsxScenarios : nativePptxScenario || focusedPptx ? pptxScenarios : pdfScenarios;
     assert.ok(focused.length, 'No desktop scenario was selected for the focused run');
+    const installedFormats = new Set(JSON.parse(readFileSync(join(tree, 'tree-lock.json'), 'utf8')).selection.formats);
     // Keep the original runtime and temporary client profile across a restart.
-    const restartPdf = isolatedFormat === 'PDF' && !bundled && !pdfWeb &&
+    const restartPdf = isolatedFormat === 'PDF' && !launchServices && !pdfWeb &&
       /^pdfBench(?:ImposeMix|RepeatConversion|SaveWater)(?:Wide|Compact)$/.test(process.env.MOKREW_PDF_SCENARIO??'');
     const restartTestClient = async () => {
       assert.ok((docxScenarioOnly || restartPdf) && !launchServices && child?.pid);
-      if (restartPdf) assert.ok(profile && child.spawnargs.includes('--user-data-dir=' + profile));
+      if (restartPdf) {
+        assert.equal(child.spawnfile, program);
+        assert.ok(profile && child.spawnargs.includes('--user-data-dir=' + profile));
+      }
       const pid = child.pid;
       socket.close();
       const stopped = once(child, 'exit', { signal: AbortSignal.timeout(10000) });
@@ -3897,7 +3901,7 @@ try {
       if (restartPdf) return { priorPid:pid, currentPid:child.pid };
     };
     for (const checkNative of focused) {
-      await checkNative({openPeer, firstChat, openOffice, activeDocument, reopenSavedOffice, saveDocument,
+      await checkNative({openPeer, installedFormats, firstChat, openOffice, activeDocument, reopenSavedOffice, saveDocument,
         restartDocxWindow: docxScenarioOnly ? restartTestClient : undefined, restartPdfWindow: restartPdf ? restartTestClient : undefined,
       captureNativeMenu: !bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && !!savedChecklistSamples,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,

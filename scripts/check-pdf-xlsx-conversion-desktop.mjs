@@ -99,6 +99,22 @@ async function checkLayout(ctx,layout){
     await valueOf(select,'0');
     assert.match(await evaluate(ui(review+'.pdf-review-summary')+'.innerText'),/2 个合并格/);
     await shot('pdf-xlsx-table-only');
+    if (!ctx.installedFormats.has('xlsx')) {
+      const button = review + 'button[aria-label="导出选中表格为 XLSX"]';
+      assert.ok(await evaluate(ui(button) + '?.disabled'));
+      assert.match(await evaluate(ui(button) + '.title'), /XLSX/);
+      await hit('close table review', review + 'button[aria-label="关闭"]');
+      await hit('check the conversion ribbon', '.document-ribbon [role=tab][aria-label="转换"]');
+      assert.ok(await evaluate(ui(awaitButton('预览表格转 Excel')) + '?.disabled'));
+      await assert.rejects(host.runtime.dispatch('document.preview', {id, workspace:workspace.id,
+        view:'pdf-xlsx-conversion', pages:[1]}), /文档引擎不可用/);
+      assert.equal((await status()).revision, original.revision);
+      assert.deepEqual(readFileSync(source), before);
+      assert.ok(!existsSync(join(project, converted)));
+      await shot('pdf-table-without-xlsx');
+      console.log('Reviewed both tables. Both XLSX controls and conversion are unavailable without the spreadsheet engine.');
+      return;
+    }
     await hit('export only table one',review+'button[aria-label="导出选中表格为 XLSX"]:enabled');
   } else {
     await hit('convert tab','.document-ribbon [role=tab][aria-label="转换"]');

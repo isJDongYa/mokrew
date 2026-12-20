@@ -88,7 +88,7 @@ import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 
 import type {
   PdfWorkQueue, PdfWork, createPdfSearch, PdfSearchState, createPdfObjectEditing,
-  createPdfTransfers, createPdfOutput, createPdfTextClipboard, PdfRedactionMark, createPdfContext,
+  createPdfTransfers, createPdfOutput, createPdfTextClipboard, createPdfContext,
   mountPdfReader, PdfCanvasTool, PdfViewLocation, PdfTextMarkup,
   PdfReviewDisplay, createPdfOcrPanel, PdfOcrBox, PdfOcrResult, createPdfScanPanel,
   ScanExport, ScanPrepared, ScanPreview, openPdfComparison, PdfComparison,
@@ -3044,7 +3044,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       ...(item.format === 'pdf' ? [
         { label:local(['新建副本','Create a copy']),icon:'copy',run:()=>app.act(newPdfCopy) },
         { label: local(['导出全文纯文本', 'Export full text']), icon: 'file-text', run: () => app.act(() => pdfOutput.exportData('text')) },
-        { label: local(['文档定稿', 'Finalize document']), icon: 'file-check', run: () => app.act(finalizePdf) },
+        { label: local(['文档定稿', 'Finalize document']), icon: 'file-check', run: () => app.act(pdfOutput.production.finalize) },
       ] : []),
       { label: local(['文档属性', 'Document properties']), icon: 'info', separated: true, run: () => { display.properties = true; syncDisplay(); renderInspector(); syncRibbon() } },
     ];
@@ -3732,31 +3732,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }),undefined,'pdf-start-edit');
   pdfEditContent.addEventListener('mousedown',event=>event.preventDefault());
   const pdfPrintButton = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'printer');
-  function hasPdfProcessScreen(): boolean {
-    return obj(snapshot.pdfAccess).print !== false && list(snapshot.pages).some(page =>
-      page.pageNumber === pdf && list(page.renderOps).some(item =>
-        item.type === 'setHalftone' && obj(item.halftone).halftoneType === 5));
-  }
-  function openPdfProcessScreen(): void {
-    const signal = request?.signal;
-    if (!signal || signal.aborted) return;
-    const page = pdf;
-    const editable = document?.mode === 'edit' && snapshot.pdfCertifiedAnnotationsOnly !== true
-      && snapshot.pdfLegacyPageReorderOnly !== true;
-    editorUI.get('pdf').showPdfProcessScreenProof(app, page, signal,
-      async (colorant, cancel) => {
-        const proof = await get({ view:'process-screen-proof', page, colorant }, cancel);
-        return { ...proof.content, revision: proof.document.revision };
-      }, editable ? async (resource, colorant, revision) => {
-        if (document?.revision !== revision || document.mode !== 'edit') {
-          throw new Error(local(['PDF 已修改，请重新打开色版预览。', 'The PDF changed. Open the plate preview again.']));
-        }
-        await applyCommand({ edit: { operation:'useDefaultProcessScreen', pageNumber:page, resource, colorant } }, page);
-      } : undefined);
-  }
-  const pdfProcessScreen = button(local(['过程色色版预览', 'Process plate preview']), openPdfProcessScreen, 'grid-3x3');
+  const pdfProcessScreen = button(local(['过程色色版预览', 'Process plate preview']), () => pdfOutput.production.processScreenProof(), 'grid-3x3');
   const pdfProtectionButton = button(local(['PDF 保护设置', 'PDF protection settings']), () => app.act(protectPdf), 'lock');
-  const pdfCleanupImpact = button(local(['检查清理影响', 'Inspect cleanup impact']), () => app.act(pdfOutput.cleanCopy), 'shield-alert');
+  const pdfCleanupImpact = button(local(['检查清理影响', 'Inspect cleanup impact']), () => app.act(pdfOutput.copies.cleanCopy), 'shield-alert');
   const pdfCompareButton = button(local(['比对 PDF', 'Compare PDFs']), choosePdfComparison, 'files');
   const pdfMediaButton = button(local(['媒体与印刷批注', 'Media and print annotations']), () => openPdfSpecialAnnotations(), 'list-checks');
   function openPdfSpecialAnnotations(activatedAnnotation?: string) {
@@ -5986,153 +5964,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }),
         openMedia: () => openPdfSpecialAnnotations(),
         generateContents: generatePdfContents,
-        tableReview:request&&{
-          signal:request.signal,
-          async read(page,signal){
-            const version=document?.revision;
-            const result=await get({view:'table-boundary-review',page},signal);
-            signal.throwIfAborted();
-            if(version===undefined||result.document.revision!==version||document?.revision!==version)
-              throw new Error(local(['PDF 已变更，请重新选择表格。','The PDF changed. Select the table again.']));
-            return {version,content:result.content};
-          },
-          async resize(page,tableId,columnEdges,version,signal){
-            const result=await get({view:'table-boundary-review',page,tableId,columnEdges},signal);
-            signal.throwIfAborted();
-            if(result.document.revision!==version||document?.revision!==version||document.mode!=='edit')
-              throw new Error(local(['PDF 已变更，请重新选择表格。','The PDF changed. Select the table again.']));
-            await applyCommand({edit:obj(result.content.edit)});
-          },
-          async exportTable(page,tableId,version,signal){
-            const result=await get({view:'pdf-xlsx-conversion',pages:[page],pdfLayout:{tableId}},signal);
-            signal.throwIfAborted();
-            if(result.document.revision!==version||document?.revision!==version)
-              throw new Error(local(['PDF 已变更，请重新选择表格。','The PDF changed. Select the table again.']));
-            editorUI.get('pdf').showPdfXlsxConversion(app,result.content,signal);
-          },
-          async commit(edit,version,signal){
-            const live=await app.api<View>('document.status',scope,signal);
-            signal.throwIfAborted();
-            if(live.revision!==version||document?.revision!==version||document.mode!=='edit')
-              throw new Error(local(['PDF 已变更，请重新选择表格。','The PDF changed. Select the table again.']));
-            await applyCommand({edit});
-          },
-        },
-        finalize:finalizePdf,
-        batchOutput:purpose=> {
-          if(!document || !request) return;
-          const total=number(snapshot.pageCount);
-          const range=purpose.startsWith('watermark-')&&total<=200?'1–'+total:
-            pdfNavigation.pages.selected().join(',') || (total<=(purpose==='office'?80:200) ? '1–'+total : String(pdf));
-          editorUI.get('pdf').showPdfBatchOutput(app,scope,document,range,
-            Boolean(tab.localFile),request.signal,purpose);
-        },
-        previewOffice: obj(snapshot.pdfAccess).copy===false ? undefined : previewPdfOffice,
-        readThumbnail: obj(snapshot.pdfAccess).copy===false ? undefined : async (page,signal) =>
-          (await get({view:'page-thumbnail',page},signal)).content,
-        readAlternatePresentation: obj(snapshot.pdfAccess).copy===false ? undefined : async (presentationId,signal) =>
-          (await get({view:'alternate-presentation-preview',presentationId},signal)).content,
-        inspectProfile: () => {
-          const signal = request?.signal;
-          if (!signal || signal.aborted) return;
-          editorUI.get('pdf').showPdfProfileInspection(app, list(snapshot.profileDeclarations), signal, async (profile, cancel) =>
-            (await get({ view:'profile-inspection', profile },cancel)).content);
-        },
-        outputProof: list(snapshot.outputIntents).some(editorUI.get('pdf').pdfProofableOutputIntent) ? () => app.act(async () => {
-          const signal = request?.signal;
-          if (!signal || signal.aborted) return;
-          const {content}=await get({view:'output-proof-options'},signal);
-          signal.throwIfAborted();
-          editorUI.get('pdf').showPdfOutputProof(app,list(snapshot.outputIntents),pdf,number(snapshot.pageCount),signal,content.available===true,
-            async (outputIntent,page,overprint,cancel,colorant)=>(await get({view:'output-proof',outputIntent,page,overprint,colorant},cancel)).content);
-        }) : undefined,
-        processScreenProof: hasPdfProcessScreen() ? openPdfProcessScreen : undefined,
-        cleanCopy: pdfOutput.cleanCopy,
-        resourceCleanup: async () => {
-          const signal=request?.signal;
-          if (!signal) return;
-          const {document:source,content:plan}=await get({view:'resource-cleanup-options'},signal);
-          signal.throwIfAborted();
-          const filename=safeFilename(source.name.replace(/\.pdf$/iu,''),'document')+'-resource-clean.pdf';
-          editorUI.get('pdf').showPdfResourceCleanup(app,plan as {removals:{category:string;name:string;pages:number[]}[];skipped:number},signal,async cancel=>{
-            const {document:current,content}=await get({view:'resource-cleanup-copy'},cancel);
-            cancel.throwIfAborted();
-            if (source.revision!==current.revision) throw new Error(local(['请重新检查 PDF 的资源清理范围', 'Review the PDF resource cleanup again']));
-            const data=decodeBase64(text(content.base64));
-            downloadFile(new Blob([data],{type:'application/pdf'}),filename);
-          },filename);
-        },
-        conformanceCopy: async () => {
-          const signal=request?.signal;
-          if(!signal) return;
-          const {document:source,content:options}=await get({view:'conformance-copy-options'},signal);
-          signal.throwIfAborted();
-          editorUI.get('pdf').showPdfConformanceCopy(app,options,source,signal,async (profile,cancel)=>{
-            const {document:current,content}=await get({view:'conformance-copy',profile},cancel);
-            if(current.revision!==source.revision) throw new Error(local(['PDF 已修改，请重新验证。','The PDF changed. Validate again.']));
-            return content;
-          },(profile,base64)=>{
-            const data=decodeBase64(base64);
-            const filename=safeFilename(source.name.replace(/\.pdf$/iu,''),'document')+'-PDF-A-'+profile+'.pdf';
-            downloadFile(new Blob([data],{type:'application/pdf'}),filename);
-          });
-        },
-        fastWebCopy: async () => {
-          const signal=request?.signal;
-          if (!signal) return;
-          const {document:source,content:options}=await get({view:'fast-web-options'},signal);
-          signal.throwIfAborted();
-          const filename=safeFilename(source.name.replace(/\.pdf$/iu,''),'document')+'-web.pdf';
-          editorUI.get('pdf').showPdfFastWebCopy(app,{name:source.name,revision:source.revision,available:options.available===true,
-            checkVersion:text(options.checkVersion)},signal,async cancel=>{
-            if(document?.id!==source.id||document.revision!==source.revision)
-              throw new Error(local(['当前 PDF 已修改，请重新打开快速 Web 查看。','The PDF changed. Reopen Fast Web View.']));
-            const {content}=await get({view:'fast-web-copy'},cancel);
-            cancel.throwIfAborted();
-            const data=decodeBase64(text(content.base64));
-            downloadFile(new Blob([data],{type:'application/pdf'}),filename);
-          });
-        },
-        redactionVersion: () => document?.format==='pdf'&&document.mode==='edit' ? document.id+'/'+document.revision : undefined,
-        previewRedaction: async (page, annotationId) => {
-          const signal = request?.signal;
-          if (!signal) return;
-          const result = await get({ view: 'redaction-preview', page, annotationId }, signal);
-          signal.throwIfAborted();
-          editorUI.get('pdf').showPdfRedactionPreview(app, result.content as { before: string; preview: string; page: number }, signal);
-        },
-        applyRedaction: async (page, annotationId) => {
-          const signal = request?.signal;
-          if (!signal) return;
-          const original = await get({ view: 'text-redaction-options' }, signal);
-          signal.throwIfAborted();
-          const { marks, hasLayers } = original.content as { marks: PdfRedactionMark[]; hasLayers?:boolean };
-          const filename = safeFilename(original.document.name.replace(/\.pdf$/iu, ''), 'document') + '-redacted.pdf';
-          editorUI.get('pdf').showPdfRedactedCopy(app, marks, { page, annotationId },
-            {name:original.document.name,revision:original.document.revision,filename,hasLayers}, signal, async (markIds,cancel) => {
-            const result=await get({view:'redaction-plan',markIds},cancel);
-            cancel.throwIfAborted();
-            if(result.document.id!==original.document.id || result.document.revision!==original.document.revision ||
-                result.content.stage!=='planned')throw new Error(local(['请重新选择 PDF 遮盖标记','Choose the PDF redaction marks again']));
-            return list(result.content.coverage);
-          },async (markIds,cancel)=>{
-            const result = await get({ view: 'content-redacted-copy', markIds }, cancel);
-            cancel.throwIfAborted();
-            if (original.document.id !== result.document.id || original.document.revision !== result.document.revision) {
-              throw new Error(local(['请重新选择 PDF 遮盖标记', 'Choose the PDF redaction marks again']));
-            }
-            const bytes = decodeBase64(text(result.content.base64));
-            editorUI.get('pdf').rememberPdfRedactedCopy(app,filename,{digest:text(result.content.digest),pendingMarks:marks.length-markIds.length,
-              pageCount:list(snapshot.pageSizes).length,checks:result.content.checks});
-            downloadFile(new Blob([bytes], { type: 'application/pdf' }), filename);
-            app.alert(local(['已交给下载，副本待重开核验','Download started. Reopen the copy to verify it.'])+' · '+filename);
-          },mark=>{
-            const selected=list(snapshot.annotationIndex).find(item=>item.id===mark.annotationId&&item.pageNumber===mark.page)
-              ??pdfReader?.annotations(mark.page)?.find(item=>item.id===mark.annotationId);
-            if(selected)showReviewAnnotation({...selected,pageNumber:mark.page});
-            else pdfReader?.jump(mark.page);
-          });
-        },
+        tableReview: pdfOutput.tableReview(),
+        ...pdfOutput.production.tools(),
+        ...pdfOutput.copies,
+        previewOffice: obj(snapshot.pdfAccess).copy === false ? undefined : previewPdfOffice,
         open: () => showPdfInspector(true),
         hideReview:hidePdfReview,toggleReview:togglePdfReviewVisibility,
         selectAnnotations:pdfReader && snapshot.pdfCertifiedAnnotationsOnly!==true && obj(snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
@@ -7644,7 +7479,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         ? [sheetFind, ...(hasSheetAnnotations() ? [sheetAnnotations] : []),
           ...(obj(snapshot.workbook).revisionHistory ? [sheetRevisionHistory] : [])] : document.format === 'pdf'
         ? [pdfEditContent,...pdfNavigation.controls('thumbnails'),...pdfNavigation.controls('bookmarks'), pdfPrintButton,
-          ...(hasPdfProcessScreen() ? [pdfProcessScreen] : []), pdfCompareButton, pdfProtectionButton, ...(signedPdf ? [pdfCleanupImpact] : []),
+          ...(pdfOutput.production.hasProcessScreen() ? [pdfProcessScreen] : []), pdfCompareButton, pdfProtectionButton, ...(signedPdf ? [pdfCleanupImpact] : []),
           ...pdfNavigation.controls('attachments'),
           ...(list(snapshot.annotationIndex).some(annotation => annotation.specialized) ? [pdfMediaButton] : []),
           ...pdfNavigation.controls('layers')] : [];
@@ -9165,15 +9000,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let inspectingPdfSignatures = false;
 
   // This is also available from File, without changing the current editing tool.
-  async function finalizePdf():Promise<void>{
-    const active=document;
-    const signal=request?.signal;
-    if(!signal||active?.format!=='pdf')return;
-    await pendingMutation;
-    if(active!==document||signal.aborted)return;
-    await editorUI.get('pdf').showPdfFinalization(app,scope,active,signal,pdfDraftDirty);
-  }
-
   async function protectPdf(): Promise<void> {
     const active = request?.signal;
     if (!document || !active || active.aborted) return;
@@ -11216,6 +11042,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const pdfUI = editorUI.get('pdf');
       const pdfHost = {
         app, host, documentRoot, find, read: get, lifetime: viewEvents.signal, referenceAction,
+        scope, localFile: Boolean(tab.localFile), showReviewAnnotation,
+        get draftDirty() { return pdfDraftDirty },
+        selectedPages: () => pdfNavigation.pages.selected(),
         get document() { return document?.format === 'pdf' ? document : undefined },
         get snapshot() { return snapshot },
         get signal() { return request?.signal },
