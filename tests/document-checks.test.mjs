@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -97,4 +97,20 @@ test('suite records the original sample digest and rejects changed input', async
   writeFileSync(input, 'changed');
   assert.throws(() => sample('deck.pptx'), /Fixture changed/);
   assert.equal(readFileSync(records, 'utf8'), saved);
+});
+
+
+test('invalid isolated desktop runs fail before opening the host', () => {
+  const runner = fileURLToPath(new URL('../scripts/check-desktop.mjs', import.meta.url));
+  const env = { ...process.env, MOKREW_DOCX_SCENARIO_ONLY: '1' };
+  for (const format of ['XLSX', 'PPTX', 'PDF']) delete env['MOKREW_' + format + '_SCENARIO_ONLY'];
+  for (const [variables, message] of [
+    [{ MOKREW_DOCX_SCENARIO: '' }, 'Missing DOCX desktop scenario'],
+    [{ MOKREW_DOCX_SCENARIO: 'session417', MOKREW_DOCUMENT_CHECKLIST: '0' }, 'Unknown DOCX desktop batch for session417 (0)'],
+    [{ MOKREW_PPTX_SCENARIO_ONLY: '1' }, 'Choose one format'],
+  ]) {
+    const result = spawnSync(process.execPath, [runner], { env: { ...env, ...variables }, encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(result.stderr.includes(message), result.stderr);
+  }
 });

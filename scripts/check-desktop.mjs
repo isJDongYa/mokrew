@@ -14,6 +14,20 @@ import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { checkWindowHeaders } from './check-window-headers.mjs';
 
+// Validate the requested run before starting a host or opening the file tree.
+const exclusive = ['DOCX', 'XLSX', 'PPTX', 'PDF'].filter(format => process.env['MOKREW_' + format + '_SCENARIO_ONLY'] === '1');
+assert.ok(exclusive.length <= 1, 'Choose one format for an isolated desktop run');
+const [isolatedFormat] = exclusive;
+if (isolatedFormat) {
+  assert.ok(process.env['MOKREW_' + isolatedFormat + '_SCENARIO']?.trim(), 'Missing ' + isolatedFormat + ' desktop scenario');
+}
+const docxBatch = process.env.MOKREW_DOCUMENT_CHECKLIST;
+const hasDocxBatch = ['37', '38', '39', '40', '41', '42', '43', '44', '45', '46'].includes(docxBatch);
+const docxScenarioOnly = isolatedFormat === 'DOCX';
+if (docxScenarioOnly) {
+  assert.ok(hasDocxBatch, 'Unknown DOCX desktop batch for ' + process.env.MOKREW_DOCX_SCENARIO + ' (' + (docxBatch ?? 'missing') + ')');
+}
+
 const app = resolve(process.argv[2] ?? '.');
 const bundled = process.platform === 'darwin' && app.endsWith('.app');
 const pdfWeb = process.env.MOKREW_PDF_WEB_EXECUTABLE;
@@ -35,8 +49,7 @@ const directory = mkdtempSync(join(process.env.MOKREW_TEST_DESKTOP_TEMP_DIR ?? t
 const profile = join(directory, 'profile');
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(directory, 'mokrew');
 // The host and its Electron child share a run-specific lock when no port was assigned.
-if (!process.env.MOKREW_TEST_RUNTIME_LOCK_PORT &&
-    ['DOCX', 'XLSX', 'PPTX', 'PDF'].some(format => process.env['MOKREW_' + format + '_SCENARIO_ONLY'] === '1')) {
+if (!process.env.MOKREW_TEST_RUNTIME_LOCK_PORT && isolatedFormat) {
   const probe=createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');
   process.env.MOKREW_TEST_RUNTIME_LOCK_PORT=String(probe.address().port);
@@ -86,9 +99,7 @@ try {
   const {utilityMenus,fileMenus,editMenus,viewMenus,pageMenus,tableMenus,textMenus,nativeMenus}=docxMenus;
   const docxSource = process.env.MOKREW_DOCUMENT_CHECKLIST === '36';
   const docxScenarios = [];
-  const docxBatch = process.env.MOKREW_DOCUMENT_CHECKLIST;
-  const docxScenarioOnly = process.env.MOKREW_DOCX_SCENARIO_ONLY === '1' && Boolean(process.env.MOKREW_DOCX_SCENARIO);
-  if (['37', '38', '39', '40', '41', '42', '43', '44', '45', '46'].includes(docxBatch)) {
+  if (hasDocxBatch) {
     const modules = docxBatch === '37' ? {
       editing: ['./check-docx-editing-desktop.mjs', 'editingFixtures', 'checkDocxEditing'],
       quickEditing: ['./check-docx-editing-desktop.mjs', 'quickEditingFixtures', 'checkDocxQuickEditing'],
@@ -1775,7 +1786,7 @@ try {
       ...(process.env.MOKREW_VOICEOVER_SIGNAL_DIR ? { voiceOver: ['./check-docx-voiceover-desktop.mjs', 'wordVoiceOverFixtures', 'checkDocxVoiceOver'] } : {}),
     };
     const scenario = process.env.MOKREW_DOCX_SCENARIO;
-    assert.ok(!scenario || Object.hasOwn(modules, scenario), 'Unknown DOCX desktop scenario');
+    assert.ok(!scenario || Object.hasOwn(modules, scenario), 'Unknown DOCX desktop scenario in batch ' + docxBatch + ': ' + scenario);
     for (const [path, fixtureExport, checkExport] of scenario ? [modules[scenario]] : Object.values(modules)) {
       const module = await import(path);
       for (const name of module[fixtureExport]) {
@@ -3489,7 +3500,7 @@ try {
   const firstChat = await host.runtime.dispatch('session.new', { name: 'Desktop fixture session', workspace: workspace.id });
   const secondChat = await host.runtime.dispatch('session.new', { name: 'Desktop second session', workspace: workspace.id });
   const nativeXlsxVoiceOver = process.env.MOKREW_VOICEOVER_SIGNAL_DIR && process.env.MOKREW_XLSX_SCENARIO === 'voiceOver';
-  const focusedXlsx = nativeXlsxVoiceOver || process.env.MOKREW_XLSX_SCENARIO_ONLY === '1' && xlsxScenarios.length > 0;
+  const focusedXlsx = nativeXlsxVoiceOver || isolatedFormat === 'XLSX';
   const nativeVoiceOver = nativeXlsxVoiceOver || process.env.MOKREW_VOICEOVER_SIGNAL_DIR
     && (docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver'
       || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
@@ -3516,8 +3527,8 @@ try {
     '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   // Frame-based assertions and screenshots need a live compositor even when a
   // test window is covered. Bringing it forward can close another window's menu.
-  const focusedPptx = process.env.MOKREW_PPTX_SCENARIO_ONLY === '1' && pptxScenarios.length > 0;
-  if (docxScenarioOnly || focusedPptx || focusedXlsx) args.push('--disable-background-timer-throttling',
+  const focusedPptx = isolatedFormat === 'PPTX';
+  if (isolatedFormat || nativeXlsxVoiceOver) args.push('--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding');
   if (docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO.startsWith('coreJob')) {
     assert.ok(!bundled,'Print capture requires an isolated test launcher');
@@ -3640,7 +3651,7 @@ try {
     if (docxScenarioOnly) recordDocx('screenshot',{file:basename(frame),sha256:sha256(frame)});
   };
   const directPdfEditor = process.env.MOKREW_PDF_SCENARIO === 'pdfDirectEdit'
-    || process.env.MOKREW_PDF_SCENARIO_ONLY === '1' && pdfScenarios.length > 0;
+    || isolatedFormat === 'PDF';
   if (pdfWeb) await resize(1280, 900);
   const initialDocks = pdfWeb ? 'document.querySelector(".dock[data-window=sessions]")'
     : directPdfEditor || pdfLegacyChecklist
@@ -3854,6 +3865,7 @@ try {
     const workbenchReady = performance.timeOrigin + performance.now();
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : focusedXlsx ? xlsxScenarios : nativePptxScenario || focusedPptx ? pptxScenarios : pdfScenarios;
+    assert.ok(focused.length, 'No desktop scenario was selected for the focused run');
     // Restart only the isolated DOCX test client. The runtime and temporary user profile stay the same.
     const restartDocxWindow = async () => {
       assert.ok(docxScenarioOnly && !launchServices && child?.pid);
@@ -12888,7 +12900,7 @@ try {
   // Chromium helpers can finish writing their profile after the isolated
   // DOCX window exits. Keep cleanup strict after a bounded retry.
   rmSync(directory, { recursive: true, force: true,
-    ...(process.env.MOKREW_DOCX_SCENARIO_ONLY === '1' ? {maxRetries:5,retryDelay:100} : {}) });
+    ...(docxScenarioOnly ? {maxRetries:5,retryDelay:100} : {}) });
 }
 
 async function until(check, description, timeout = 10_000) {
