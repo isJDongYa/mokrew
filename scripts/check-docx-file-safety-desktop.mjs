@@ -95,7 +95,14 @@ export async function checkDetails(c){
   c.passed('UI-F053','UI-F054','UI-F056');
 }
 
-export async function checkHistory(c){
+export const checkHistory=c=>historyView(c);
+export const checkRecovery=c=>historyView(c,'recover');
+export async function checkNativeHistory(c){
+  const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+  const key=process.env.MOKREW_DOCX_SCENARIO;
+  await runNativeMenu(c,key,press=>historyView(c,key,press));
+}
+async function historyView(c,route,press){
   const d=await ready(c);
   const source=join(c.mediaFixture,'__echoink_document_fixtures__','docx',d.name);
   const backup=d.base,entry=d.initial.blocks[4].text;
@@ -149,17 +156,27 @@ export async function checkHistory(c){
     assert.equal(await d.read(pick(kind),'ariaPressed'),'true');
     await untouched();
   };
-  for(const [i,label] of names[history].entries()){
+  const paths={
+    nativeFileBackup:[[0,'文件']],nativeFileManage:[[1,'文件']],nativeToolBackup:[[0,'工具'],[0]],
+    recover:[[0]],all:[[0],[1],[2]],
+  };
+  const observations=[];
+  for(const [i,menu] of paths[route??'all']){
+    const label=names[history][i],tag=menu?menu+'-'+i:i;
     await d.clickGlyph(d.p,1);await d.select(d.p,d.p,0,writing.length,true);
-    await d.branch(history,'history-hover-'+i);
-    await untouched();await d.invoke(label);
+    if(menu)await press(menu,label+'…');
+    else {
+      await d.branch(history,'history-hover-'+tag);
+      await untouched();await d.invoke(label);
+    }
     await d.observe(pick('backup'));
     assert.equal(await d.read(versions,'ariaLabel'),label);
     const text=await d.read(versions,'innerText');
     for(const piece of ['编辑器有未保存的修改',d.name,backup,disk,'文件时间'])assert.ok(text.includes(piece),piece);
-    await d.snap('history-list-'+i);
-    if(i===1)await show('disk','history-'+i);
-    await show('backup','history-'+i);
+    observations.push({menu:menu??'文档文件菜单',label,text});
+    await d.snap('history-list-'+tag);
+    if(i===1||route==='recover')await show('disk','history-'+tag);
+    await show('backup','history-'+tag);
     if(i===1){
       const picker='.path-picker[open]';
       await d.click(restore);await d.observe(picker);
@@ -168,14 +185,48 @@ export async function checkHistory(c){
       assert.ok(!existsSync(d.path.replace('.docx','-restored.docx')));
       await untouched();
     }
+    if(route==='recover'){
+      const originalId=await c.activeDocument();
+      const occupied='existing-'+d.name,recovered='backup-'+d.name;
+      const output=join(c.project,recovered),protectedFile=join(c.project,occupied);
+      assert.ok(!existsSync(output)&&!existsSync(protectedFile));
+      copyFileSync(d.path,protectedFile);
+      await d.click(restore);await c.waitForFolder(c.project);
+      const picker='.path-picker[open]',field=picker+' .path-picker-details input';
+      const choose=async(name,error)=>{
+        await c.evaluate(c.ui(field)+'.select()');await d.typing(name);
+        assert.equal(await d.read(field,'value'),name);
+        await d.click(picker+' .path-picker-accept:enabled');
+        if(!error)return;
+        await c.until(()=>c.evaluate(c.ui(picker+' .path-picker-error')+'.textContent.includes('+JSON.stringify(error)+')'),error);
+        await d.snap(name===occupied?'occupied':'active-path');
+        assert.equal(sha(protectedFile),disk);assert.equal(sha(d.path),disk);
+        await untouched();
+      };
+      await choose(d.name,'请选择与当前文档不同的副本路径');
+      await choose(occupied,'已有同名文件');
+      await choose(recovered);
+      await c.until(async()=>(await d.status()).path===output,'restored a separate copy');
+      await d.observe(d.p);assert.equal(sha(output),backup);assert.equal((await d.word()).blocks[4].text,entry);
+      copyFileSync(output,join(c.savedChecklistSamples,recovered));
+      await d.snap('recovered');
+      await d.click('.tab button.title[aria-label="'+d.name+'"]');
+      await c.until(async()=>await c.activeDocument()===originalId,'restore original dirty tab');
+      await d.observe(d.p);await d.idle();await untouched();assert.ok((await d.status()).dirty);
+      assert.equal(sha(protectedFile),disk);await d.snap('draft-preserved');
+      observations.push({recovered,output:sha(output),occupied:sha(protectedFile),draft:(await d.word()).blocks[4].text});
+      continue;
+    }
     await d.exit(versions);await d.idle();
-    const after=await d.snap('history-close-'+i);
+    const after=await d.snap('history-close-'+tag);
     assert.equal(after.selection,writing);assert.equal(after.direction,'backward');
     assert.equal(after.focus,d.name);assert.deepEqual(after.modal,[]);
     await untouched();
   }
-  d.record('file-history',d.name,{events:d.entries,comparisons:summaries,baseline:backup,saved:disk});
-  c.passed('UI-F057','UI-F058','UI-F059','UI-F060');
+  d.record('file-history',d.name,{events:d.entries,comparisons:summaries,observations,version,baseline:backup,saved:disk});
+  if(route==='nativeToolBackup')assert.equal(observations[0].text,observations[1].text);
+  if(route)c.passed(...{nativeFileBackup:['UI-N019'],nativeFileManage:['UI-N020'],nativeToolBackup:['UI-N105'],recover:['UI-V067']}[route]);
+  else c.passed('UI-F057','UI-F058','UI-F059','UI-F060');
 }
 
 export async function checkReviewPassword(c){

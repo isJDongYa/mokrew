@@ -4594,6 +4594,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       {...wordTemplateChoice(),section:files},
       {section:files,label:local(['属性…','Properties…']),run:wordDetails('properties')},
       {section:files,label:local(['文件加密…','Encrypt file…']),run:encryptCopy},
+      {section:files,label:local(['本地备份…','Local backup…']),run:wordVersions('backup')},
+      {section:files,label:local(['备份管理…','Manage backups…']),run:wordVersions('manage')},
+      {section:local(['工具','Tools']),label:local(['本地备份…','Local backup…']),run:wordVersions('backup')},
       ...app.wordFileCommands(tab).map(action=>({...action,section:files})),
       {section:files,label:local(['设置…','Settings…']),run:()=>app.openWordSettings()},
       {section:local(['帮助','Help']),label:local(['查找命令','Find command']),run:()=>{
