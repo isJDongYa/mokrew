@@ -9648,6 +9648,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           fields.append(row);
           numericField(valueCaption, offset, { min: -100_000, max: 100_000, precision: 1000 }, valid, commitPosition);
         }
+        if (picture.compatibilityMode !== 'vml') {
+          const origin = documentRoot.querySelector('[data-word-floating-origin="' + CSS.escape(id) + '"]');
+          for (const [key,caption] of [
+            ['allowOverlap', ['允许重叠', 'Allow overlap']],
+            ['layoutInCell', ['单元格内布局', 'Layout in table cell']],
+          ] as const) {
+            const field = element('input');
+            const label = local(caption);
+            field.type = 'checkbox';
+            field.setAttribute('aria-label',label);
+            field.dataset.wordAnchorOption = key;
+            field.checked = anchor[key] !== false;
+            field.disabled = disabled || (key === 'layoutInCell' && !origin?.closest('td,th'));
+            field.addEventListener('change', () => {
+              const next = field.checked;
+              field.checked = anchor[key] !== false;
+              if (!valid() || document?.revision !== revision || field.disabled) return;
+              app.act(() => applyCommand({ command:{kind:'word.setImageProperties',drawingId:id,[key]:next} }));
+            });
+            const row = element('label','word-inspector-reference setting-checkbox');
+            row.append(element('span','',label),field);
+            fields.append(row);
+          }
+        }
         const wrap = button(local(['图片环绕方式', 'Picture wrapping']), event => {
           if (valid()) app.popups.menu(event.currentTarget as HTMLElement, wordPictureWrapActions(view, picture, true));
         }, 'text-wrap');
@@ -9713,12 +9737,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const active = window.document.activeElement;
     const focusInInspector = active instanceof HTMLElement && inspector.contains(active);
+    // Checkbox changes are committed immediately. Keep keyboard focus while
+    // reading their state and revision back from the new drawing selection.
+    const anchorOption = focusInInspector && active instanceof HTMLInputElement ? active.dataset.wordAnchorOption : undefined;
     const propertyFocus=pdfPropertyFocus;
     if (propertyFocus && (document?.id!==propertyFocus.owner || active!==propertyFocus.field && active!==window.document.body)) {
       pdfPropertyFocus=undefined;
     }
     const restoreProperty=pdfPropertyFocus && document?.revision!==pdfPropertyFocus.revision && !pdfReselect;
-    if (!document || properties.hidden || focusInInspector && !restoreProperty
+    if (!document || properties.hidden || focusInInspector && !restoreProperty && !anchorOption
       && (document.format === 'docx' && !wordObjectInspector || document.format !== 'docx' && document.format !== 'pptx'
         || (document.format !== 'pptx' || slideInspector !== 'diagram') && active.matches('input,select,textarea'))) return;
     const diagramPage = document.format === 'pptx' && document.mode === 'edit' && !slideMasterSelection
@@ -9782,6 +9809,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document.format !== 'pptx' || slideMasterSelection || slideInspector === 'objects') property(['文件', 'File'], document.name);
     if (document.format === 'docx') {
       renderWordInspector();
+      if (anchorOption) inspector.querySelector<HTMLInputElement>('[data-word-anchor-option="' + CSS.escape(anchorOption) + '"]')
+        ?.focus({preventScroll:true});
       property(['当前页', 'Current page'], String(wordPage));
       property(['段落样式', 'Paragraph style'], text(wordTarget.paragraph?.styleId));
       const wordPackage = obj(snapshot.wordPackage);

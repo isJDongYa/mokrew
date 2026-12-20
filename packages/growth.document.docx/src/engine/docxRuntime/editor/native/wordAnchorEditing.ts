@@ -89,6 +89,12 @@ export function patchWordAnchorOptions(anchor, command) {
     if (typeof command.behindText !== 'boolean') throw new TypeError('Invalid DOCX drawing stacking plane');
     setOoxmlAttribute(anchor, ooxmlName('', 'behindDoc', ''), command.behindText ? '1' : '0');
   }
+  for (const key of ['allowOverlap','layoutInCell']) {
+    const value = command[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') throw new TypeError('Invalid DOCX anchor option ' + key);
+    if (readWordDrawingAnchor(anchor)[key] !== value) setOoxmlAttribute(anchor, ooxmlName('', key, ''), value ? '1' : '0');
+  }
   if (command.wrap !== undefined) {
     if (!wrapTypes.has(command.wrap)) throw new TypeError('Invalid DOCX drawing wrap type');
     const previous = childOoxmlElements(anchor, wp).find(node => wordAnchorWraps.has(node.name.localName));

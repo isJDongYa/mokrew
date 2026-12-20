@@ -28,8 +28,8 @@ function prepare(xml){
     '<w:sectPr><w:pgSz w:w="9100" w:h="9350"/><w:pgMar w:left="720" w:right="720" w:top="600" w:bottom="600" w:header="240" w:footer="240" w:gutter="0"/><w:cols w:num="2" w:space="760"/></w:sectPr>';
   return xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+block+'</w:body>');
 }
-function measure(){
-  return [1,2,3,4,5].map(id=>{
+function measure(ids=[1,2,3,4,5]){
+  return ids.map(id=>{
     const image=document.querySelector('.document-body .word-floating-layer [data-word-picture="'+id+'"]');
     const origin=document.querySelector('[data-word-floating-origin="'+id+'"]');
     const page=image.closest('[data-document-page]'),b=page.getBoundingClientRect();
@@ -77,4 +77,102 @@ export async function checkFloatAnchors(c){
   await t.reopen();await wait(240);assert.deepEqual(await check('reopened',false),fit);
   await c.shot('float-after');
   c.passed('LY-14');
+}
+
+// Two overlapping front pictures and a back-plane control share a real
+// paragraph in the second column of a table spanning several sheets.
+function crossing(xml){
+  const drawings=xml.match(/<w:drawing>.*?<\/w:drawing>/gu);
+  const floating=(i,x)=>'<w:r>'+drawings[i-1].replace(/<wp:wrapTight.*?<\/wp:wrapTight>/u,'<wp:wrapNone/>')
+    .replace(/<wp:positionH.*?<\/wp:positionV>/u,
+      '<wp:positionH relativeFrom="column"><wp:posOffset>'+x*12700+'</wp:posOffset></wp:positionH>'+
+      '<wp:positionV relativeFrom="paragraph"><wp:posOffset>12700</wp:posOffset></wp:positionV>')
+    .replaceAll(/cx="\d+" cy="\d+"/gu,'cx="762000" cy="228600"')+'</w:r>';
+  const row=i=>'<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="1000"/>'+(i?'':'<w:tblHeader/>')+'</w:trPr>'+
+    '<w:tc>'+para(100+i,text(i?'Site '+i:'Station'))+'</w:tc>'+
+    '<w:tc>'+para(200+i,text(i?'Log '+i:'Plot')+(i===11?floating(1,0)+floating(3,12)+floating(5,12):''))+'</w:tc></w:tr>';
+  const table='<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="7200"/><w:tblLayout w:type="fixed"/></w:tblPr>'+
+    '<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="4200"/></w:tblGrid>'+
+    Array.from({length:18},(_,i)=>row(i)).join('')+'</w:tbl>';
+  const section='<w:sectPr><w:pgSz w:w="9100" w:h="11000"/><w:pgMar w:left="720" w:right="720" w:top="600" w:bottom="600" w:header="240" w:footer="240" w:gutter="0"/></w:sectPr>';
+  return xml.replace(/<w:body>.*?<\/w:body>/u,'<w:body>'+para(0,text('River stations'))+table+section+'</w:body>');
+}
+export async function checkFloatCrossing(c){
+  const t=probe(c,reachFiles[0]),d=localDocxDriver(c);
+  t.prepare(crossing);await t.open();
+  const read=async (tag,allowOverlap,layoutInCell)=>{
+    const pages=await t.pages(tag+'-pages');
+    const objects=pages.flatMap((p,index)=>p.metrics.objects.map(o=>({...o,page:index+1})));
+    const item=(await t.read({scope:'drawings',id:'3'})).item;
+    const actual=await c.evaluate('('+measure+')( [1,3,5] )');
+    const state={anchor:item.anchor,objects,actual};
+    t.report(tag,state);
+    assert.ok(pages.length>1);
+    assert.equal(item.anchor.allowOverlap,allowOverlap);
+    assert.equal(item.anchor.layoutInCell,layoutInCell);
+    assert.equal(objects.length,3);
+    const [fixed,selected,back]=actual;
+    assert.ok(fixed.page>1);
+    for(const row of actual){
+      assert.equal(row.page,fixed.page);assert.equal(row.para,id(211));
+      const model=objects.find(o=>o.id===String(row.id));
+      assert.equal(model.page,row.page);assert.equal(model.anchorParagraph,row.para);
+      near(model.x,row.x);near(model.y,row.y);
+    }
+    assert.deepEqual(actual.map(r=>r.plane),['front','front','behind']);
+    near(fixed.x,fixed.cell[0]);near(back.x,fixed.x+16);near(back.y,fixed.y);
+    near(selected.x,layoutInCell?fixed.x+16:48+16);
+    const dy=layoutInCell&&!allowOverlap?fixed.height:0;
+    near(selected.y,fixed.y+dy);
+    near(objects.find(o=>o.id==='3').displacement,dy);
+    assert.ok(objects.find(o=>o.id==='3').z>objects.find(o=>o.id==='1').z);
+    return state;
+  };
+  await d.observe(frame(3));
+  await c.evaluate('document.querySelector('+JSON.stringify(frame(3))+').scrollIntoView({block:"center",behavior:"instant"})');
+  const initial=await read('initial',true,true);
+  const status=await d.status();
+  for(const patch of [{allowOverlap:1},{layoutInCell:null},{placement:'inline',layoutInCell:true}]){
+    await assert.rejects(t.edit({kind:'word.setImageProperties',drawingId:'3',...patch}),/DOCX (anchor option|drawings cannot specify)/u);
+  }
+  const after=await d.status();
+  for(const key of ['revision','dirty','cursor'])assert.equal(after[key],status[key]);
+  await c.mouseClick(frame(3));await d.observe(frame(3)+'[data-selected]');
+  await c.mouseClick('.document-ribbon:not([hidden]) .office-file-menu');
+  await c.mouseClick('[role=menuitem][aria-label="文档属性"]');
+  const field=name=>'.word-inspector-fields input[type=checkbox][aria-label="'+name+'"]';
+  const toggle=async(name,checked)=>{
+    if(!await c.evaluate('!!document.querySelector('+JSON.stringify(frame(3)+'[data-selected]')+')')){
+      await c.mouseClick(frame(3));await d.observe(frame(3)+'[data-selected]');
+    }
+    await d.observe(field(name)+':enabled');
+    const cursor=(await d.status()).cursor;
+    assert.equal(await c.evaluate('document.querySelector('+JSON.stringify(field(name))+').checked'),!checked);
+    await c.mouseClick(field(name));
+    await c.until(async()=>(await d.status()).cursor===cursor+1,'commit '+name);
+    await d.observe(field(name)+(checked?':checked':':not(:checked)'));
+    t.report('after-'+name+'-ui',{selected:await c.evaluate('document.querySelector(".document-body [data-word-picture][data-selected]")?.dataset.wordPicture'),
+       check:await c.evaluate('document.querySelector('+JSON.stringify(field(name))+')?.checked'),item:(await t.read({scope:'drawings',id:'3'})).item});
+    assert.equal(await c.evaluate('document.activeElement?.getAttribute("aria-label")'),name);
+  };
+  const round=async(tag,prior,current)=>{
+    for(const [verb,expected] of [['撤销',prior],['重做',current]]){
+      const cursor=(await d.status()).cursor;
+      await d.history(verb);
+      await c.until(async()=>(await d.status()).cursor===cursor+(verb==='撤销'?-1:1),verb+' '+tag);
+      const value=await read(tag+'-'+verb,expected.anchor.allowOverlap,expected.anchor.layoutInCell);
+      assert.deepEqual(value,expected);
+    }
+  };
+  await c.shot('crossing-initial');
+  await toggle('允许重叠',false);
+  const moved=await read('avoid',false,true);
+  await c.shot('crossing-avoid');await round('avoid',initial,moved);
+  await toggle('单元格内布局',false);
+  const outside=await read('outside',false,false);
+  await c.shot('crossing-outside');await round('outside',moved,outside);
+  await t.reopen();await d.observe(frame(3));
+  assert.deepEqual(await read('reopened',false,false),outside);
+  await c.evaluate('document.querySelector('+JSON.stringify(frame(3))+').scrollIntoView({block:"center",behavior:"instant"})');
+  await c.shot('crossing-reopened');c.passed('FL-24');
 }

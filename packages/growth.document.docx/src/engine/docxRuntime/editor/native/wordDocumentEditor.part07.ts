@@ -1441,6 +1441,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (!command.drawingId || command.drawingId.length > 512) {
         throw new TypeError('DOCX image drawingId is invalid');
     }
+    const cellPlacement = command.allowOverlap !== undefined || command.layoutInCell !== undefined;
     const matches = descendantElementsByLocalName(context.root, 'docPr').filter((element) => {
         const parent = findParent(context.root, element);
         return (parent?.name.localName === 'inline' || parent?.name.localName === 'anchor')
@@ -1455,6 +1456,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
             .filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml)
             .filter((element) => getOoxmlAttribute(element, undefined, 'id') === command.drawingId)
             .filter((element) => descendantElementsByLocalName(element, 'imagedata').length > 0);
+        if (legacy.length === 1 && cellPlacement) throw new TypeError('DOCX anchor options require a DrawingML object');
         if (legacy.length === 1 && command.removeDrawingExtension===undefined && command.pictureLink===undefined && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
             && command.pictureStyle === undefined && command.crop === undefined && command.hidden === undefined
             && command.layerTarget === undefined && command.shapeAdjustment === undefined && command.shapePathPoint === undefined
@@ -1509,7 +1511,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if(command.rotation!==undefined)operations.push('noRot');
     const axisEdit = ['horizontalOffset','verticalOffset','horizontalRelativeFrom','verticalRelativeFrom',
         'horizontalAlignment','verticalAlignment'].some(key => command[key] !== undefined);
-    if(axisEdit || command.placement!==undefined)operations.push('noMove');
+    if(axisEdit || cellPlacement || command.placement!==undefined)operations.push('noMove');
     if(!standalone && operations.length)checkDrawingLocks(placement,operations);
     if (command.shapeVisibility!==undefined) {
         if (Object.keys(command).some(k=>!['kind','drawingId','shapeVisibility'].includes(k)))
@@ -1528,7 +1530,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     }
     if (operations.includes('noMove') && locked('noMove')) throw new Error('This Word shape cannot be moved');
     if (command.rotation !== undefined && locked('noRot')) throw new Error('This Word shape cannot be rotated');
-    const floating = axisEdit || command.wrap !== undefined || command.behindText !== undefined
+    const floating = axisEdit || cellPlacement || command.wrap !== undefined || command.behindText !== undefined
         || command.wrapSide !== undefined || command.wrapPolygon !== undefined;
     if (command.placement === 'inline' && floating) throw new TypeError('Inline DOCX drawings cannot specify an anchor');
     const requestedPlacement = command.placement ?? (floating || placement.name.localName === 'anchor' ? 'floating' : 'inline');
