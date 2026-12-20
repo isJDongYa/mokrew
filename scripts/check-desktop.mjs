@@ -3524,7 +3524,8 @@ try {
   const renderScale=process.env.MOKREW_DOCX_RENDER_SCALE==='2'?2:1;
   const args = [...(visible ? [] : ['--headless']), ...(fixedDocxScale?['--force-device-scale-factor='+renderScale]:[]),
     ...(process.env.MOKREW_XLSX_SCENARIO?.split(',').includes('workbookWindows')&&!nativeXlsxWindow?['--screen-info={1728x1080}']:[]),
-    '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
+    // Pixel assertions compare decoded screenshots with authored sRGB colors.
+    '--force-color-profile=srgb', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   // Frame-based assertions and screenshots need a live compositor even when a
   // test window is covered. Bringing it forward can close another window's menu.
   const focusedPptx = isolatedFormat === 'PPTX';

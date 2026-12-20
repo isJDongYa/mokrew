@@ -151,17 +151,22 @@ export async function checkDocxPaired({ activeDocument, saveDocument, evaluate, 
     'window.__southDraft={writes:0,previews:0,restore(){window.fetch=original}};' +
     'window.fetch=(url,init)=>{const request=typeof init?.body==="string"&&init.body.startsWith("{")?JSON.parse(init.body):undefined;' +
     'if(request?.args?.id!==target)return original(url,init);' +
-    'if(request.action==="document.preview")window.__southDraft.previews++;' +
+    'if(request.action==="document.preview"&&request.args.view!=="word-paper-positions")window.__southDraft.previews++;' +
     'if(request.action!=="document.command")return original(url,init);' +
     'window.__southDraft.writes++;return new Promise(resolve=>{window.__southDraft.release=async()=>{' +
     'const response=await original(url,init);resolve(response)}}) };})()');
-  await show(northKey,'North aqueduct Inspection ledger');
-  await until(()=>evaluate('window.__southDraft.writes === 1'),'switching tabs hands off the pending South native edit');
-  await click(tabTitle(southKey));
+  await click(tabTitle(northKey));
+  await until(()=>evaluate('window.__southDraft.writes === 1'),'switching tabs commits the pending South native edit');
   await afterFrames();
-  assert.equal(await evaluate('window.__southDraft.previews'),0,'returning immediately waits for the in-progress native edit');
+  assert.equal(await tabKey(),southKey,'keep the active tab while committing its native draft');
+  assert.equal(await activeDocument(),southId);
+  assert.equal(await evaluate('window.__southDraft.previews'),0,'do not reload the South AST mid-commit');
   await evaluate('window.__southDraft.release()');
-  await until(() => evaluate(q(testParagraph)+'?.textContent === "South revised gate draft witness"'),'the asynchronously handed-off native draft renders on rapid return');
+  await until(async()=>await tabKey()===northKey && await activeDocument()===northId,
+    'activate the requested North tab after the write has settled');
+  await click(tabTitle(southKey));
+  await until(() => evaluate(q(testParagraph)+'?.textContent === "South revised gate draft witness"'),'the committed native draft renders on rapid return');
+  assert.equal(await evaluate('window.__southDraft.writes'),1,'a switch commits the native draft exactly once');
   await evaluate('window.__southDraft.restore();delete window.__southDraft');
   await show(northKey,'North aqueduct Inspection ledger');
   await checkValue(zoom(primaryReading),'115%');

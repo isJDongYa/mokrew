@@ -253,7 +253,7 @@ export function mountSlidePages(app: Workbench, viewport: HTMLElement, toolbar: 
     localStorage.setItem(viewportKey, JSON.stringify(anchor));
   }
   function preserveViewport(): (() => void) | undefined {
-    if (!options.slideWorkspace) return;
+    if (!viewportKey) return;
     const anchor = measureViewport(previousSlideCenter) ?? storedViewport;
     if (!anchor) return;
     return () => {
@@ -305,7 +305,7 @@ export function mountSlidePages(app: Workbench, viewport: HTMLElement, toolbar: 
       });
     }
     positionedSlides = true;
-    if (workspaces.size) previousSlideCenter = viewportCenter();
+    if (viewportKey || workspaces.size) previousSlideCenter = viewportCenter();
     restoreViewport = undefined;
     scroll.mark();
     update();

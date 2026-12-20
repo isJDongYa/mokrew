@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFileAttachmentAnnotationMutation.mjs
+import { setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { pdfAnnotationTimestampEntries } from './pdfAnnotationReviewEditing.js';
 import {
     createPdfFileAttachmentAppearanceStream,
@@ -35,7 +36,7 @@ export function updatePdfFileAttachmentAnnotation({ model, objects, command, ent
     }
     const appearanceRef = nextRef();
     addObject(appearanceRef, createPdfFileAttachmentAppearanceStream(style));
-    entries.AP = dict({ N: appearanceRef });
+    setPdfNormalAppearance(model, entries, appearanceRef);
     addObject(annotationRef, dict(entries));
 }
 

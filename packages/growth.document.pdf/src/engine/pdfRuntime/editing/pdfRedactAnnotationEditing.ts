@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfRedactAnnotationEditing.mjs
+import { setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 import { pdfRedactionPath, pdfRedactionPolygons } from '../geometry/pdfRedactionGeometry.js';
@@ -120,7 +121,7 @@ export function addPdfRedactAnnotation({ command, annotationRef, pageRef, nextRe
     }));
 }
 
-export function updatePdfRedactAnnotation({ command, entries, annotationRef, nextRef, addObject }) {
+export function updatePdfRedactAnnotation({ model, command, entries, annotationRef, nextRef, addObject }) {
     const style = pdfRedactAnnotationStyle(command, entries);
     Object.assign(entries, { Rect: style.rect, C: [...style.color], IC: [...style.fillColor], CA: style.opacity });
     if (command.text !== undefined) {
@@ -134,7 +135,7 @@ export function updatePdfRedactAnnotation({ command, entries, annotationRef, nex
     assignOptionalEntry(entries, 'Q', style.justification);
     const appearanceRef = nextRef();
     addObject(appearanceRef, createPdfRedactAnnotationAppearanceStream(style));
-    entries.AP = dict({ N: appearanceRef });
+    setPdfNormalAppearance(model, entries, appearanceRef);
     addObject(annotationRef, dict(entries));
 }
 

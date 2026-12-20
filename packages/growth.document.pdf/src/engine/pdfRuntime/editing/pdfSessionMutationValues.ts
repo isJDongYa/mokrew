@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfSessionMutationValues.mjs
+import { normalPdfAnnotationAppearanceValue } from '../document/pdfAnnotationAppearanceResolver.js';
+import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
 
 export function resolvePdfArray(model, value) {
@@ -36,4 +38,28 @@ export function samePdfRef(left, right) {
     return isPdfRef(left) && isPdfRef(right)
         && left.objectNumber === right.objectNumber
         && left.generationNumber === right.generationNumber;
+}
+
+// An annotation may share its appearance and state dictionaries with other
+// objects. Replace only the edited normal appearance, never the shared input.
+export function setPdfNormalAppearance(model, entries, reference) {
+    const appearance = resolvedPdfDict(model, entries.AP)?.entries ?? {};
+    const states = resolvedPdfDict(model, appearance.N)?.entries;
+    let normal = reference;
+    if (states) {
+        let state = pdfNameValue(model.resolve(entries.AS));
+        if (!state) {
+            const selected = normalPdfAnnotationAppearanceValue(model.objects, pdfDict(entries));
+            state = selected && Object.keys(states).find(key => states[key] === selected);
+            if (!state) {
+                state = 'Default';
+                for (let n = 1; Object.hasOwn(states, state); n++) state = 'Default' + n;
+            }
+            entries.AS = pdfName(state);
+        }
+        normal = pdfDict({ ...states, [state]: reference });
+    } else if (!resolvedPdfDict(model, appearance.R) && !resolvedPdfDict(model, appearance.D)) {
+        delete entries.AS;
+    }
+    entries.AP = pdfDict({ ...appearance, N: normal });
 }

@@ -34,7 +34,7 @@ import { editPdfDocumentAst } from './pdfDocumentEditor.js';
 import { planPdfPageStitch } from './pdfPageStitch.js';
 import { planPdfContentTransform, validatePdfContentTransform } from './pdfPageContentTransform.js';
 import { stagePdfAuthoredContentDrafts } from './pdfAuthoredContentDraft.js';
-import { appendPdfPageContent, maxPdfObjectNumber as maxObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream, resolvePdfArray as resolveArray, resolvedPdfDict as resolvedDict, samePdfRef as sameRef } from './pdfSessionMutationValues.js';
+import { appendPdfPageContent, maxPdfObjectNumber as maxObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream, resolvePdfArray as resolveArray, resolvedPdfDict as resolvedDict, samePdfRef as sameRef, setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
 import { validatePdfNamedDestinationCommand, writePdfNamedDestinations } from './pdfNamedDestinationEditing.js';
 import { applyPdfPageImageCommand, appendPdfPageImageContent } from './pdfImageReplacement.js';
@@ -1308,17 +1308,17 @@ function planPdfMutation(model, commands, environmentBonds) {
             if (style.text) entries.Contents = style.text; else delete entries.Contents;
             const appearanceRef = ref(nextObjectNumber++);
             addObject(appearanceRef, createPdfStampAnnotationAppearanceStream(style));
-            entries.AP = dict({ N: appearanceRef }); addObject(update.ref, dict(entries)); continue;
+            setPdfNormalAppearance(model, entries, appearanceRef); addObject(update.ref, dict(entries)); continue;
         }
         if (command.kind === 'pdf.updateCaretAnnotation') {
             const style = pdfCaretAnnotationStyle(command, entries);
             Object.assign(entries, { Rect: style.rect, Sy: name(style.symbol), C: style.color, CA: style.opacity });
             if (style.text) entries.Contents = style.text; else delete entries.Contents;
             const appearanceRef = ref(nextObjectNumber++); addObject(appearanceRef, createPdfCaretAnnotationAppearanceStream(style));
-            entries.AP = dict({ N: appearanceRef }); addObject(update.ref, dict(entries)); continue;
+            setPdfNormalAppearance(model, entries, appearanceRef); addObject(update.ref, dict(entries)); continue;
         }
         if (command.kind === 'pdf.updateRedactAnnotation') {
-            updatePdfRedactAnnotation({ command, entries, annotationRef: update.ref, nextRef: () => ref(nextObjectNumber++), addObject }); continue;
+            updatePdfRedactAnnotation({ model, command, entries, annotationRef: update.ref, nextRef: () => ref(nextObjectNumber++), addObject }); continue;
         }
         if (command.kind === 'pdf.updateFileAttachmentAnnotation') {
             updatePdfFileAttachmentAnnotation({ model, objects, command, entries, annotationRef: update.ref, nextRef: () => ref(nextObjectNumber++), addObject });
@@ -1343,7 +1343,7 @@ function planPdfMutation(model, commands, environmentBonds) {
             if (command.opacity !== undefined) entries.CA = command.opacity;
             const appearanceRef = ref(nextObjectNumber++);
             addObject(appearanceRef, createPdfTextMarkupAppearanceStream(markupType, quadPoints, color, opacity));
-            entries.AP = dict({ N: appearanceRef });
+            setPdfNormalAppearance(model, entries, appearanceRef);
             addObject(update.ref, dict(entries));
             continue;
         }
@@ -1352,7 +1352,7 @@ function planPdfMutation(model, commands, environmentBonds) {
             Object.assign(entries,pdfFreeTextEntries(style));
             const appearanceRef = ref(nextObjectNumber++);
             addObject(appearanceRef, createPdfFreeTextAppearanceStream(style));
-            entries.AP = dict({ N: appearanceRef });
+            setPdfNormalAppearance(model, entries, appearanceRef);
             addObject(update.ref, dict(entries));
             continue;
         }
@@ -1367,7 +1367,7 @@ function planPdfMutation(model, commands, environmentBonds) {
             if (style.text) entries.Contents = style.text; else delete entries.Contents;
             const appearanceRef = ref(nextObjectNumber++);
             addObject(appearanceRef, createPdfInkAppearanceStream(style));
-            entries.AP = dict({ N: appearanceRef });
+            setPdfNormalAppearance(model, entries, appearanceRef);
             addObject(update.ref, dict(entries));
             continue;
         }
@@ -1379,7 +1379,7 @@ function planPdfMutation(model, commands, environmentBonds) {
             if (allowPath && command.geometry !== undefined) delete entries.Path;
             const appearanceRef = ref(nextObjectNumber++);
             addObject(appearanceRef, createPdfShapeAnnotationAppearanceStream(style));
-            entries.AP = dict({ N: appearanceRef }); addObject(update.ref, dict(entries)); continue;
+            setPdfNormalAppearance(model, entries, appearanceRef); addObject(update.ref, dict(entries)); continue;
         }
         if (command.text !== undefined) entries.Contents = encodeTextValue(command.text);
         if (command.x !== undefined) {
@@ -1396,7 +1396,7 @@ function planPdfMutation(model, commands, environmentBonds) {
                 const color = model.resolve(entries.C);
                 addObject(appearanceRef, createPdfNoteAppearance(rectangle, Array.isArray(color) && color.length === 3 ? color : [1, .82, 0],
                     typeof entries.CA === 'number' ? entries.CA : 1, Boolean(entries.IRT)));
-                entries.AP = dict({ N: appearanceRef });
+                setPdfNormalAppearance(model, entries, appearanceRef);
             }
         }
         addObject(update.ref, dict(entries));
