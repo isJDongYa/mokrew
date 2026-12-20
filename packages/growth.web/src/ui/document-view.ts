@@ -77,7 +77,7 @@ import type { WordComparison } from './word-compare-dialog.js';
 import { createWordReview, resolvedWordRange } from './word-review.js';
 import { createWordReviewAssistance } from './word-review-assistance.js';
 import type { WordCheck } from './word-proofing-rules.js';
-import { openWordSpelling, correctWordOnInput, wordCorrection, wordSpellingIgnores, wordLiveSpelling, mountWordSpelling, openWordAutoCorrect, wordProofingLanguage, wordProofingLocale, wordProofingRange } from './word-proofing.js';
+import { type WordSpellingTarget, openWordSpelling, correctWordOnInput, wordCorrection, wordSpellingIgnores, wordLiveSpelling, mountWordSpelling, openWordAutoCorrect, wordProofingLanguage, wordProofingLocale, wordProofingRange } from './word-proofing.js';
 import { wordAuxiliaryProperties } from './word-package-info.js';
 import { openOfficeReview } from './office-review-dialog.js';
 import { openOfficeSchemaValidation } from './word-schema-dialog.js';
@@ -818,6 +818,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const wordSpellingCache = new Map<string, string[] | null>();
   const ignored = ignoredSpellings.get(tab) ?? wordSpellingIgnores(app);
   let dictionaries:Promise<string[]>|undefined;
+  let dictionaryTags:Set<string>|undefined;
+  function loadDictionaries(){
+    return dictionaries ??= window.mokrew?.wordDictionaries?.().then(tags=>{
+      dictionaryTags=new Set(tags.map(tag=>tag.split('-')[0]!.toLowerCase()));
+      return tags;
+    }).catch(()=>{dictionaries=undefined;return []});
+  }
+  const missingDictionary=(locale:string)=>!!dictionaryTags && !dictionaryTags.has(locale.split('-')[0]!.toLowerCase());
+  const dictionaryNotice=(language:string)=>local(['本机没有此语言的词典','No local dictionary for this language'])+' · '+language;
   let wordSpelling: ReturnType<typeof mountWordSpelling>;
   let proofingPanel:ReturnType<typeof openWordSpelling>|undefined;
   let wordSearchHighlight: Highlight | undefined;
@@ -3839,24 +3848,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   // The dictionary result belongs to the displayed revision. Keep an
   // ownership flag only while this exact, non-nested menu is open.
   let wordSuggestionsOpen = false;
-  async function showWordSuggestions(anchor: HTMLElement): Promise<void> {
-    const candidate = wordSuggestionTarget();
-    if (!candidate) return;
-    const language = wordProofingLanguage(wordProofingLocale(wordTarget.paragraph, candidate.start, defaultWordLocale()));
-    const location=anchor.getBoundingClientRect();
-    const revision=document?.revision;
-    const languages=await (dictionaries ??= window.mokrew?.wordDictionaries?.())?.catch(()=>{ dictionaries=undefined; return undefined });
-    const base=language.split('-')[0]!.toLowerCase();
-    const missing=languages && !languages.some(tag=>tag.split('-')[0]?.toLowerCase()===base);
-    const offline=!window.mokrew?.wordSuggestions || (window.mokrew.wordDictionaries && !languages);
-    const choices = missing || offline ? [] : wordSpelling?.choices(candidate)
-      ?? await window.mokrew?.wordSuggestions?.(candidate.word, language) ?? [];
-    const current = wordSuggestionTarget();
-    if (disposed || revision!==document?.revision || current?.paragraphId !== candidate.paragraphId
-      || current.start !== candidate.start || current.word !== candidate.word) return;
-    const reason=offline ? local(['本机拼写服务不可用','Local spell checker unavailable']) :
-      missing ? local(['本机没有此语言的词典','No local dictionary for this language'])+' · '+language :
-      local(['没有拼写建议','No spelling suggestions']);
+  function spellingIgnoreActions(candidate:WordSpellingTarget,language:string,disabled:boolean):MenuAction[] {
     const ignore=(scope:'once'|'all'|'clear')=>{
       if (scope==='clear') ignored.clear();
       else if (scope==='once') ignored.once(language,candidate);
@@ -3865,6 +3857,29 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       else ignoredSpellings.delete(tab);
       wordSpelling?.refresh();
     };
+    return [
+      { label:local(['忽略一次','Ignore once']), separated:true,disabled,run:()=>ignore('once') },
+      { label:local(['全文忽略','Ignore all in document']),disabled,run:()=>ignore('all') },
+      { label:local(['恢复本文档拼写检查','Reset ignored words in this document']),disabled:!ignored.count,run:()=>ignore('clear') },
+    ];
+  }
+  async function showWordSuggestions(anchor: HTMLElement): Promise<void> {
+    const candidate = wordSuggestionTarget();
+    if (!candidate) return;
+    const language = wordProofingLanguage(wordProofingLocale(wordTarget.paragraph, candidate.start, defaultWordLocale()));
+    const location=anchor.getBoundingClientRect();
+    const revision=document?.revision;
+    await loadDictionaries();
+    const missing=missingDictionary(language);
+    const offline=!window.mokrew?.wordSuggestions || (window.mokrew.wordDictionaries && !dictionaryTags);
+    const choices = missing || offline ? [] : wordSpelling?.choices(candidate)
+      ?? await window.mokrew?.wordSuggestions?.(candidate.word, language) ?? [];
+    const current = wordSuggestionTarget();
+    if (disposed || revision!==document?.revision || current?.paragraphId !== candidate.paragraphId
+      || current.start !== candidate.start || current.word !== candidate.word) return;
+    const reason=offline ? local(['本机拼写服务不可用','Local spell checker unavailable']) :
+      missing ? dictionaryNotice(language) :
+      local(['没有拼写建议','No spelling suggestions']);
     app.popups.menu(location,[
       ...(choices.length ? choices.map(replacement => ({
         label: replacement, run: () => app.act(() => replaceWordSuggestion(candidate,replacement)),
@@ -3872,9 +3887,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       { label:ignored.dictionary(language).has(candidate.word.normalize('NFC'))
         ? local(['从自定义词典移除','Remove from custom dictionary']) : local(['添加到词典','Add to dictionary']),
         run:()=>ignored.update(language,candidate.word,!ignored.dictionary(language).has(candidate.word.normalize('NFC'))) },
-      { label:local(['忽略一次','Ignore once']), separated:true,disabled:!!offline||!!missing,run:()=>ignore('once') },
-      { label:local(['全文忽略','Ignore all in document']),disabled:!!offline||!!missing,run:()=>ignore('all') },
-      { label:local(['恢复本文档拼写检查','Reset ignored words in this document']),disabled:!ignored.count,run:()=>ignore('clear') },
+      ...spellingIgnoreActions(candidate,language,!!offline||missing),
       { label:local(['校对语言','Proofing language'])+' · '+language, separated:true,run:()=>wordLanguage.click() },
       { label:local(['自动更正','AutoCorrect'])+' · '+language,run:()=>openWordAutoCorrect(app,anchor,language) },
     ],{ caption:candidate.word+' · '+language, onClose:()=>{wordSuggestionsOpen=false} });
@@ -16653,10 +16666,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const correction = clipboard && paragraph && wordProofingRange(text(paragraph.text), clipboard.startOffset, clipboard.endOffset);
     if (correction && clipboard) {
       const candidate = { ...correction, paragraphId: clipboard.paragraphId };
+      const language=wordProofingLanguage(wordProofingLocale(paragraph,candidate.start,defaultWordLocale()));
       const choices = wordSpelling?.choices(candidate);
-      if (choices?.length) actions.push({ label: local(['拼写建议', 'Spelling suggestions']), icon: 'spell-check',
-        children: choices.map(replacement => ({ label: replacement, run: () => app.act(() => replaceWordSuggestion(candidate, replacement)) })),
-        run: () => {} });
+      if (missingDictionary(language)) actions.push({label:dictionaryNotice(language),disabled:true,run:()=>{}});
+      else if (choices) actions.push({ label: local(['拼写建议', 'Spelling suggestions']), icon: 'spell-check',
+        children: [
+          ...choices.map(replacement => ({ label: replacement, run: () => app.act(() => replaceWordSuggestion(candidate, replacement)) })),
+          ...spellingIgnoreActions(candidate,language,false),
+        ],run: () => {} });
     }
     const grammar = clipboard && wordSpelling?.grammar?.(clipboard.paragraphId, clipboard.startOffset);
     if (grammar) actions.push({ label: local(['语法建议', 'Grammar suggestions']), icon: 'message-square-text',
@@ -21504,7 +21521,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           } : undefined);
           headings.append(tree.tree);
           markHeadingPage = page => tree.select(rows.findLast(heading => heading.page <= page)?.id ?? rows[0]!.id);
-          markHeadingPage(wordPage);
+          if (flowMode==='web') {
+            const at=positions.get(text(wordTarget.paragraph?.id))??0;
+            tree.select(rows.findLast(heading=>(positions.get(heading.id)??Infinity)<=at)?.id??rows[0]!.id);
+          } else markHeadingPage(wordPage);
         }
         const namedBookmarks = bookmarks.filter(item => !text(item.name).startsWith('_'));
         if (namedBookmarks.length) headings.append(element('div', 'office-word-nav-caption', local(['书签', 'Bookmarks'])));
@@ -21520,6 +21540,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             controller.signal, pictureUrl);
           refreshWordThumbnail = thumbs.invalidate;
           thumbs.select(wordPage);
+        }
+        // A continuous web layout still has searchable headings, sections and bookmarks.
+        if (pagesView || flowMode==='web') {
           const types = element('div', 'word-navigation-tabs');
           const sectionPane = element('div','word-navigation-sections');
           const sections = list(word.sections);
@@ -21629,8 +21652,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           add('sections',['章节','Sections'],sectionPane);
           add('bookmarks',['书签','Bookmarks'],bookmarkPane);
           add('find',['查找','Find'],findPane.panel);
-          add('pages',['缩略图','Thumbnails'],thumbs.rail);
-          showTab(!headings.childElementCount && wordNavMode === 'outline' ? 'pages' : wordNavMode,true);
+          if (thumbs) add('pages',['缩略图','Thumbnails'],thumbs.rail);
+          const mode=tabs.has(wordNavMode)?wordNavMode:'outline';
+          showTab(thumbs && !headings.childElementCount && mode==='outline' ? 'pages' : mode,true);
         } else navContent.append(headings);
         documentRoot.addEventListener('click', event => {
           if (event.target instanceof Element) {
@@ -21708,8 +21732,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         if (wordEditable()) {
           statusViews.mount(wordStatusTools);
+          void loadDictionaries();
           wordSpelling = mountWordSpelling(documentRoot, controller.signal, id => wordNodes.get(id), defaultWordLocale,
-            wordSpellingCache, obj(obj(word.settings).flags), ignored,liveSpelling);
+            wordSpellingCache, obj(obj(word.settings).flags), ignored,liveSpelling,missingDictionary);
         }
         wordHistorySelection = undefined;
         restoreWordSelection = false;

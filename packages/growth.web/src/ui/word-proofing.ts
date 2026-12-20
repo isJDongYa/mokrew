@@ -7,7 +7,7 @@ import type { Workbench } from './web.js';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
 
 type WordRange = { start: number; end: number; word: string };
-type WordSpellingTarget = WordRange & { paragraphId: string };
+export type WordSpellingTarget = WordRange & { paragraphId: string };
 type GrammarIssue = { start: number; length: number; description: string; suggestions: string[] };
 type AutoCorrectRule = { word: string; replacement: string };
 export type WordProofing = {
@@ -100,7 +100,7 @@ export function wordSpellingIgnores(app: Workbench) {
 
 export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getParagraph: (id: string) => Fields | undefined,
   fallbackLanguage: () => string, cached: Map<string, string[] | null>, flags: Fields, ignored:ReturnType<typeof wordSpellingIgnores>,
-  live: ReturnType<typeof wordLiveSpelling>) {
+  live: ReturnType<typeof wordLiveSpelling>, missingDictionary:(locale:string)=>boolean) {
   const desktop = window.mokrew;
   if (!desktop?.checkSpelling || !CSS.highlights) return;
   const check = desktop.checkSpelling;
@@ -123,7 +123,7 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
       cursor += stringValue(run.text).length;
       return offset < cursor;
     });
-    if (run?.noProof === true || object(run?.style).noProof === true || ignored.dictionary(locale).has(word.normalize('NFC'))) return;
+    if (missingDictionary(locale) || run?.noProof === true || object(run?.style).noProof === true || ignored.dictionary(locale).has(word.normalize('NFC'))) return;
     const skip=ignored.has(locale,word,stringValue(block.id),offset);
     if(skip&&!includeSkipped)return;
     return { locale, skip,key: key(locale, word) };
@@ -517,7 +517,8 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
       entry.value=choices.value;
       if (!item.suggestions.length) output.textContent+=' · '+local('没有更改建议','No suggestions');
       locate(item);
-    } else output.textContent=local('检查完毕','Check complete');
+    } else output.textContent=unavailable.size
+      ? local('部分文字未检查','Some text was not checked') : local('检查完毕','Check complete');
     if(unavailable.size) output.textContent+=' · '+local('无本机词典','No local dictionary')+' '+[...unavailable].join(', ');
     enable();
   }

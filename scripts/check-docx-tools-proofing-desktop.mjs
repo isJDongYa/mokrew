@@ -135,3 +135,56 @@ export async function toolsProofing(c){
   const reopened=await read();note('reopen',{reopened});assert.deepEqual(reopened,after);
   await c.shot('reopened');c.passed('UI-T302 V041 V066 R012',key);
 }
+
+export async function proofContext(c){
+  const {d,t,note,wait,history}=await session(c,'proofContext',samples[0]);
+  const id=(await t.read({scope:'body',limit:2})).items[1].id,p=line(id);
+  const read=async()=>{
+    const {text,runs}=await t.read({scope:'paragraph',id});
+    return {text,runs:runs.map(r=>[r.text,r.bold,r.color,r.language])};
+  };
+  const before=await read(),depth=(await d.status()).cursor;
+  const second=before.text.lastIndexOf('speling');assert.ok(second>7);
+  const marks=()=>d.node(p,`Array.from(CSS.highlights.get('word-spelling-error')??[]).filter(r=>n.contains(r.startContainer)&&r.toString()==='speling')
+    .map(r=>{const prefix=document.createRange();prefix.selectNodeContents(n);prefix.setEnd(r.startContainer,r.startOffset);return prefix.toString().length})`);
+  const expect=async(label,expected)=>{
+    await c.until(async()=>String(await marks())===String(expected),label+' live English marks');
+    const positions=await marks();note(label,{positions,expected});await c.shot(label);
+    assert.deepEqual(positions,expected);
+  };
+  const context=async offset=>{
+    const point=await d.clickGlyph(p,offset+3,[1,2]);await d.idle();
+    assert.equal(await c.evaluate('getSelection().toString()'),'speling');
+    for(const type of ['mousePressed','mouseReleased'])
+      await c.call('Input.dispatchMouseEvent',{type,...point,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1});
+    await d.idle();
+  };
+  await c.resize(1770,995);await d.idle();
+  note('original',{id,before});await expect('both',[0,second]);
+  await t.edit({kind:'word.setRunFormat',paragraphId:id,startOffset:0,endOffset:7,format:{language:'qaa'}});
+  await wait(depth+1);await d.idle();
+  await expect('unsupported',[second]);await context(0);
+  const missing='本机没有此语言的词典 · qaa';
+  await d.observe(command(missing)+':disabled');await c.shot('context-unavailable');
+  await d.press('Escape','Escape',27);await d.idle();await d.select(p,p,0,7);await d.idle();
+  await d.click('.document-ribbon:not([hidden]) [data-office-tab=tools]');
+  await d.tool('文档校对');await d.click(command('拼写检查'));
+  const output=modal+'output';
+  await c.until(()=>d.node(output,'n?.textContent.includes("无本机词典")'),'unsupported locale in selection');
+  const result=await d.node(output,'n.textContent');
+  note('missing',{missing,result});assert.match(result,/未检查.*qaa/u);assert.doesNotMatch(result,/检查完毕/u);
+  await c.shot('report-unavailable');await d.press('Escape','Escape',27);await d.idle();
+  await history('撤销',depth);await expect('restored',[0,second]);assert.deepEqual(await read(),before);
+  await context(0);await d.click(command('拼写建议'));await d.observe(command('忽略一次'));
+  await c.shot('ignore-command');await d.click(command('忽略一次'));await expect('ignored',[second]);
+  assert.equal((await d.status()).cursor,depth);assert.deepEqual(await read(),before);
+  await context(second);await d.click(command('拼写建议'));await d.observe(command('spelling'));
+  await c.shot('suggest');await d.click(command('spelling'));await wait(depth+1);await d.idle();
+  const after=await read();note('corrected',{after});
+  assert.equal(after.text,before.text.slice(0,second)+'spelling'+before.text.slice(second+7));
+  assert.deepEqual(after.runs[0],before.runs[0]);
+  await history('撤销',depth);assert.deepEqual(await read(),before);
+  await history('重做',depth+1);assert.deepEqual(await read(),after);
+  await t.pages('live');await t.reopen();await t.pages('reopened');assert.deepEqual(await read(),after);
+  await c.shot('reopen');c.passed('UI-E061');
+}
