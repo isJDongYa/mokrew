@@ -19280,9 +19280,29 @@ export async function checkDocxPaperGridlines(context) {
   passed('DOCX-068-nonprinting-themed-table-gridlines');
 }
 
+async function setPaperZoomPercent(context, percent) {
+  const { call, evaluate, mouseClick, until } = context;
+  const { observe, press } = driver(context);
+  const zoom = '.word-zoom-controls input[data-zoom]';
+  const field = '.word-zoom-menu input[type=number]';
+  await mouseClick(zoom);
+  await observe(field);
+  await mouseClick(field);
+  assert.ok(await evaluate(`document.activeElement === document.querySelector('${field}')`));
+  const shortcut = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 };
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', ...shortcut, commands: ['selectAll'] });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', ...shortcut });
+  await call('Input.insertText', { text: String(percent) });
+  await press('Enter', 'Enter', 13);
+  await until(() => evaluate(`document.querySelector('${zoom}').value === '${percent}%'`),
+    `the paper zoom control reports ${percent}%`);
+  await press('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('${field}')`), 'the zoom menu closes');
+}
+
 export async function checkDocxPaperScrolling(context) {
-  const { call, evaluate, mouseClick, resize, shot, project, passed, until } = context;
-  const { scenario, clickGlyph, press, cursor, status, record, typing } = driver(context);
+  const { call, evaluate, resize, shot, project, passed, until } = context;
+  const { scenario, clickGlyph, cursor, status, record } = driver(context);
   const root = '.document-body';
   const measure = () => evaluate(`(() => {
     const view = document.querySelector(${JSON.stringify(root)});
@@ -19335,8 +19355,12 @@ export async function checkDocxPaperScrolling(context) {
   const thumbLength = Math.max(26, track.height ** 2 / track.scrollHeight);
   const thumbY = track.top + thumbLength / 2 + track.y / (track.scrollHeight - track.height) * (track.height - thumbLength);
   const delta = track.y > 0 ? -Math.min(90, thumbY - track.top - 9) : 90;
+  await mouse('mouseMoved', scrollbarX, thumbY);
   await mouse('mousePressed', scrollbarX, thumbY, { button: 'left', buttons: 1, clickCount: 1 });
-  await mouse('mouseMoved', scrollbarX, thumbY + delta, { buttons: 1 });
+  for (let step = 1; step <= 6; step++) {
+    await mouse('mouseMoved', scrollbarX, thumbY + delta * step / 6, { button: 'left', buttons: 1 });
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+  }
   await mouse('mouseReleased', scrollbarX, thumbY + delta, { button: 'left', clickCount: 1 });
   const dragged = await until(async () => {
     const current = await measure();
@@ -19346,14 +19370,7 @@ export async function checkDocxPaperScrolling(context) {
     await shot('docx-scrollbar-thumb-diagnostic');
     throw error;
   });
-  const zoom = '.word-zoom-controls input[data-zoom]';
-  await mouseClick(zoom);
-  const primary = process.platform === 'darwin' ? 4 : 2;
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65,
-    modifiers: primary, commands: ['selectAll'] });
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: primary });
-  await typing('200');
-  await press('Enter', 'Enter', 13);
+  await setPaperZoomPercent(context, 200);
   const enlarged = await until(async () => {
     const current = await measure();
     return current.scrollWidth > current.width + 100 && current;
@@ -20463,16 +20480,7 @@ export async function checkDocxPaperSelection(context) {
   assert.ok(delay >= 675);
   await shot('docx-mini-toolbar-fade-finished');
   assert.equal((await selection()).text, word.text);
-  const zoom = '.word-zoom-controls input[data-zoom]';
-  await mouseClick(zoom);
-  const modifiers = process.platform === 'darwin' ? 4 : 2;
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65,
-    modifiers, commands: ['selectAll'] });
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers });
-  await call('Input.insertText', { text: '150' });
-  await press('Enter', 'Enter', 13);
-  await until(() => evaluate(`document.querySelector(${JSON.stringify(zoom)}).value === '150%'`),
-    'the authored short pages are tall enough to scroll the selected word completely out of view');
+  await setPaperZoomPercent(context, 150);
   await clickGlyph(line, 8, [1, 2]);
   await observe(bold);
   const scrollPoint = await evaluate(`(() => {

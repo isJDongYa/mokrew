@@ -154,12 +154,19 @@ export async function checkXlsxVisualMultiline({ activeDocument, call, evaluate,
   assert.deepEqual(await selection(bar), [3,4]);
   await selected('B12');
 
-  const collapsedHeight = await height();
+  const barHeight = async () => Number(await evaluate(ui(resizeHandle) + '.getAttribute("aria-valuenow")'));
+  const collapsedHeight = await barHeight();
+  assert.equal(collapsedHeight, Number(await evaluate(ui(resizeHandle) + '.getAttribute("aria-valuemin")')));
+  const draftHeight = await height();
+  assert.ok(draftHeight > collapsedHeight, 'the collapsed bar previews both lines of the active draft');
+  assert.ok(await evaluate(ui(bar) + '.scrollHeight <= ' + ui(bar) + '.clientHeight + 1'));
   assert.equal(await evaluate(ui(bar) + '.getAttribute("aria-keyshortcuts")'), 'Alt+Enter');
   await mouseClick(collapsed);
   await wait(expanded, 'the formula bar expands without ending text editing');
   const expandedHeight = await height();
+  assert.equal(expandedHeight, await barHeight());
   assert.ok(expandedHeight > collapsedHeight * 2);
+  assert.ok(expandedHeight > draftHeight, 'expanding gives the draft more room');
   assert.ok(Number(await evaluate(ui(resizeHandle) + '.getAttribute("aria-valuemax")')) >= expandedHeight + 32,
     'the maximized worksheet has room to resize the bar');
   assert.deepEqual(await selection(bar), [3,4]);
