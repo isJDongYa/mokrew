@@ -347,7 +347,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
         const saved = await app.flushDraft(key, value);
         result = await confirmSubmission(signal => app.api<Receipt>('message.send', {
           composer: saved ? { key: saved.key, revision: saved.revision } : undefined,
-          ...request, session: id, text: value.text, references: parseReferences(value.references),
+          ...request, session: id, homeWorkspace: id ? undefined : request.workspace,
+          text: value.text, references: parseReferences(value.references),
           expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
         }, signal), async signal => (await app.api<{ receipt: Receipt } | null>('message.receipt',
           { requestId: request.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });

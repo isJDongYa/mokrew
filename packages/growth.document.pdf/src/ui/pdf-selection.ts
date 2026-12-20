@@ -1,5 +1,6 @@
+import { pdfNativeEditNotice } from './pdf-inline-text.js';
 import type { PdfObjectPick } from './pdf-object-picks.js';
-import { object as obj, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 export type PdfSelectedWidget = { field: Fields; widget: Fields };
@@ -24,6 +25,15 @@ export type PdfSelection = {
   field?: Fields;
   fieldWidgets?: readonly PdfSelectedWidget[];
 };
+
+export function pdfNativeTextSelection(pdfTarget: PdfSelection) {
+  const range = pdfTarget.textRange;
+  const source = text(pdfTarget.text?.text);
+  const target = obj(pdfTarget.text?.editTarget);
+  return range && range.end > range.start && range.end <= source.length && Object.keys(target).length && !pdfNativeEditNotice(pdfTarget.text)
+    ? { range, source, target, pageNumber: pdfTarget.page, selected: source.slice(range.start, range.end),
+      blockId: text(pdfTarget.text?.textBlockId) } : undefined;
+}
 
 export function pdfSelectionCaption(selection: PdfSelection): Caption | undefined {
   const fields=selection.fieldWidgets?.length ?? 0;

@@ -1,3 +1,4 @@
+export { sheetConversationAnchor, revealSheetAnchor } from './sheet-conversation.js';
 export const uiVersion = 1;
 export { documentImages } from '@mokrew/document/ui/office-images';
 export { default as stylesheet } from './controls.css.js';

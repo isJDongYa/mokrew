@@ -14,10 +14,12 @@ const paragraph = firstPaper + ' [data-paragraph=' + JSON.stringify(wordId) + ']
 const mode = label => 'button.document-mode[aria-label=' + JSON.stringify(label) + ']';
 
 export async function checkDocxAstSelection({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate,
-  until, shot, passed, hit, toggleMax, resize, project, savedChecklistSamples, host, ui, workspace }) {
+  until, shot, passed, hit, toggleMax, resize, project, savedChecklistSamples, host, ui, workspace, homeFor, rail }) {
   const text = 'Selected';
   const initialText = 'Selected range witness';
   await resize(1536, 960);
+  await homeFor(workspace.id);
+  await rail('files');
   await openOffice(selectionSource, paragraph);
   await hit('enter Word edit mode', mode('编辑'));
   await until(() => evaluate(ui(paragraph) + '?.textContent === ' + JSON.stringify(initialText)), 'the editable Word paragraph renders');
@@ -44,13 +46,19 @@ export async function checkDocxAstSelection({ openOffice, activeDocument, reopen
     from.startContainer.parentElement.dispatchEvent(new PointerEvent('pointerup', { bubbles:true, button:0 }));
   })()`);
   await until(() => evaluate('getSelection().toString() === ' + JSON.stringify(text)), 'the two rendered hit points map to the exact Word text');
-  const middle = { x: (start.x + end.x) / 2, y:start.y };
-  await evaluate(`(() => {
-    const target = ${ui(paragraph)};
-    target.dispatchEvent(new MouseEvent('contextmenu', {
-      bubbles:true, cancelable:true, button:2, clientX:${middle.x}, clientY:${middle.y},
-    }));
+  const clicked = await evaluate(`(() => {
+    const range = getSelection().getRangeAt(0);
+    const bounds = [...range.getClientRects()].find(rect => rect.width && rect.height);
+    if (!bounds) return;
+    const clientX = Math.round(bounds.x + bounds.width / 2), clientY = Math.round(bounds.y + bounds.height / 2);
+    const target = document.elementFromPoint(clientX, clientY);
+    const id = target?.closest('[data-paragraph]')?.dataset.paragraph;
+    if (!id) return;
+    const selected = range.toString();
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true, button:2, clientX, clientY }));
+    return { id, selected };
   })()`);
+  assert.deepEqual(clicked, { id: wordId, selected: text });
   const menu = '[role=menuitem][aria-label="添加到会话"]';
   await until(() => evaluate('Boolean(' + ui(menu) + ')'), 'right-clicking the native Word selection opens its reference command');
   await shot('docx-42-native-range-reference-command');

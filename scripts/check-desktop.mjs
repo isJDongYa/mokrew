@@ -70,7 +70,7 @@ try {
     copyFileSync(join(mediaFixture, 'files', name), join(project, 'files', name));
   }
   const documents = [
-    ['docx', 'docx-02-mixed-sections.docx', '.office-page', '布局'],
+    ['docx', 'docx-02-mixed-sections.docx', '.office-page', '页面'],
     ['xlsx', 'xlsx-06-frozen-panes-merged-grid.xlsx', '.worksheet-window[data-fixed-rows][data-fixed-columns]', '公式'],
     ['pptx', 'pptx-07-tables-and-charts.pptx', '.slide-surface .office-chart', '动画'],
     ['pdf', 'pdf-03-multipage-acroform.pdf', 'canvas.pdf-page', '填写并签名'],
@@ -2481,7 +2481,7 @@ try {
         textFitRevisions: ['./check-pptx-fit-desktop.mjs','fitFixtures','checkFitRevisions'],
       } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='concurrentFit' ? {
-        concurrentFit: ['./check-pptx-concurrent-fit-desktop.mjs','interopFixtures','checkConcurrentFit'],
+        concurrentFit: ['./check-pptx-concurrent-fit-desktop.mjs','concurrentFitFixtures','checkConcurrentFit'],
       } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='dragRevision' ? {
         dragRevision: ['./check-pptx-drag-revision-desktop.mjs','dragSamples','checkDragRevision'],
@@ -2800,7 +2800,7 @@ try {
       }
       pptxScenarios.push(module[checkExport]);
       if (scenario==='reviewPresentation') module.prepareReview(project);
-      if (scenario==='interopFit' || scenario==='concurrentFit') module.prepareInterop(project);
+      if (scenario==='interopFit') module.prepareInterop(project);
       if (scenario==='ownerRevisions') module.prepareOwnerCopies(project);
       if (scenario==='masterInheritance') module.preparePair(project);
       if (scenario==='workbookInputs'||scenario==='chartAlone') module.prepareDependent(project);
@@ -3838,7 +3838,7 @@ try {
     const openPeer=()=>{
       const peerProfile=join(directory,++peerCount===1?'peer':'peer-'+peerCount);
       const parameters=args.map(arg=>arg==='--user-data-dir='+profile?'--user-data-dir='+peerProfile:arg);
-      assert.ok(parameters.includes('--headless'));
+      if (!parameters.includes('--headless')) parameters.unshift('--headless');
       const instance=spawn(program,parameters,{env:environment,stdio:'ignore'});
       return {instance,marker:join(peerProfile,'DevToolsActivePort')};
     };
@@ -3913,7 +3913,178 @@ try {
   } else {
     await checkWorkbench();
   }
+  async function checkOfficeReferences() {
+    const referenceMenuItem = '[role="menuitem"][aria-label="添加到会话"]';
+    for (const [format, name, surface, tab] of documents) {
+      const row = ui('.file-row[aria-label="' + name + '"]');
+      await until(() => evaluate('Boolean(' + row + ')'), 'desktop document fixture ' + name);
+      await evaluate(row + '.click()');
+      await until(() => evaluate('Boolean(' + ui('.document-pane ' + surface) + ')'), 'desktop preview renders ' + name);
+      await toggleMax(true);
+      await until(() => evaluate(`document.querySelectorAll('.dock').length === 1 && ${ui('.document-reading-controls:not([hidden])')}`),
+        'wide desktop reading toolbar for ' + name);
+      if (format === 'xlsx') {
+        await until(() => evaluate(`Boolean(${ui('.worksheet-cross-merge td[data-cell=A1]')})
+          && document.querySelectorAll('.worksheet-window td[data-cell=A1]').length === 1`), 'a merged title spans the freeze line once');
+      }
+      await shot('office-' + format + '-read');
+      await evaluate(ui('button.document-mode[aria-label="编辑"]') + '.click()');
+      await until(() => evaluate(`Boolean(${ui('.document-ribbon:not([hidden]) [role=tab][aria-label="' + tab + '"]')})`),
+        'wide desktop editing ribbon for ' + name);
+      if (format === 'pdf') {
+        const id = await evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
+        const read = async () => (await host.runtime.dispatch('document.preview', { id, page: 1, homeWorkspace: workspace.id })).content;
+        assert.ok((await read()).renderResources.glyphPaths.length > 0, 'standard fonts paint native PDF glyph outlines');
+        await evaluate(ui('[role=tab][aria-label="填写并签名"]') + '.click()');
+        await evaluate(ui('.office-ribbon-body button[aria-label="填写字段"]') + '.click()');
+        const shift = ui('.office-properties select[aria-label="shift"]');
+        assert.deepEqual(await evaluate(`Array.from(${shift}.options, option => option.value)`), ['AM', 'PM']);
+        await evaluate(`${shift}.value = 'PM'; ${shift}.dispatchEvent(new Event('change', { bubbles: true }))`);
+        await until(async () => (await read()).formFields.find(field => field.name === 'shift').value === 'PM', 'native PDF radio group writes its selected state');
+        await until(() => evaluate(`Boolean(${ui('.office-quick-actions button[aria-label="撤销"]:not(:disabled)')})`), 'native PDF edit is undoable');
+        await evaluate(ui('.office-quick-actions button[aria-label="撤销"]') + '.click()');
+        await until(async () => (await read()).formFields.find(field => field.name === 'shift').value === 'AM', 'native PDF radio group restores its prior state');
+        await evaluate(ui('[role=tab][aria-label="开始"]') + '.click()');
+      }
+      let target = { docx: '.document-pane [data-paragraph]', xlsx: '.document-pane td.worksheet-active-cell',
+        pptx: '.document-pane .slide-surface[data-document-page="1"]:not([hidden]) [data-slide-shape]',
+        pdf: '.document-pane .pdf-stage[data-page="1"] [data-office-pdf-text]' }[format];
+      await until(() => evaluate(`Boolean(${ui(target)})`), 'actual editor selection for ' + format);
+      if (format === 'pptx') {
+        const shape = await until(() => evaluate(`(() => {
+          const nodes = [...document.querySelectorAll(${JSON.stringify(target)})];
+          return nodes.find(node => {
+            const box = node.getBoundingClientRect();
+            return box.width > 0 && box.height > 0
+              && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          })?.dataset.slideShape;
+        })()`), 'a visible slide object accepts the pointer');
+        target += '[data-slide-shape=' + JSON.stringify(shape) + ']';
+        await mouseClick(target);
+      }
+      await until(() => evaluate(`(() => {
+        const kind = ${JSON.stringify(format)};
+        const selected = ${ui(target)};
+        if (!selected || !selected.getClientRects().length) return false;
+        if (kind === 'docx' || kind === 'pdf') {
+          const find = document.createTreeWalker(selected, NodeFilter.SHOW_TEXT);
+          let text = find.nextNode();
+          while (text && !text.textContent.trim()) text = find.nextNode();
+          if (!text) return false;
+          const range = document.createRange();
+          range.setStart(text, 0);
+          range.setEnd(text, Math.min(8, text.length));
+          window.getSelection().removeAllRanges();
+          window.getSelection().addRange(range);
+        }
+        const area = selected.getBoundingClientRect();
+        if (kind === 'pdf') selected.dispatchEvent(new PointerEvent('pointerup', { bubbles: true,
+          clientX: area.left + 3, clientY: area.top + 3 }));
+        selected.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2,
+          clientX: area.left + 3, clientY: area.top + 3 }));
+        return true;
+      })()`), 'select and open the native menu on the current ' + format + ' frame');
+      await until(() => evaluate(`Boolean(${ui(referenceMenuItem)})`), 'reference command for ' + format);
+      await evaluate(`${ui(referenceMenuItem)}.click()`);
+      const captured = await until(async () => (await referenceDraft()).find(ref => ref.kind === 'document' && ref.anchor.format === format),
+        'workspace draft contains the native selection for ' + format).catch(async error => {
+        const current = await activeDocument();
+        const status = await host.runtime.dispatch('document.status', { id: current });
+        const info = await evaluate(`({
+          selected: window.getSelection()?.toString().slice(0, 64),
+          notices: [...document.querySelectorAll('[role=alert],.toast,.notice,[role=status],dialog[open]')].map(n => n.innerText.slice(0, 160)),
+          attachments: [...document.querySelectorAll('.composer-attachment')].map(n => n.textContent.slice(0, 60)),
+        })`);
+        console.error(JSON.stringify({ format, revision: status.revision, mode: status.mode, info }));
+        await shot('office-' + format + '-reference-failure');
+        throw error;
+      });
+      assert.ok(captured.documentId && Number.isInteger(captured.revision));
+      assert.equal(captured.excerpt, undefined);
+      if (format === 'docx') assert.ok(captured.anchor.start?.paragraphId || captured.anchor.nodes?.length);
+      if (format === 'xlsx') assert.ok(captured.anchor.sheet && captured.anchor.ranges.length);
+      if (format === 'pptx') assert.ok(captured.anchor.slideId && captured.anchor.shapes.length);
+      if (format === 'pdf') {
+        assert.ok(captured.anchor.page === 1 && captured.anchor.targets?.length);
+        const address = captured.anchor.targets.find(target => target.type === 'text')?.address;
+        assert.equal(typeof address?.nodeId, 'string', 'the selected PDF text has a stable content node identity');
+        const result = await host.runtime.dispatch('document.preview', { id: captured.documentId, view: 'pdf-agent-ast',
+          selector: { scope: 'node', nodeId: address.nodeId } });
+        assert.equal(result.content.documentId, address.documentId);
+        assert.equal(result.content.revision, address.revision);
+        assert.equal(result.content.node.nodeId, address.nodeId);
+        assert.ok(['Tj', 'TJ', "'", '"'].includes(result.content.node.operator));
+        assert.equal(address.textOperandIndex, 0);
+        assert.deepEqual(captured.anchor.text, { start:0, end:8 });
+        passed('PDF-R404','PDF-R405');
+      }
+      await shot('office-' + format + '-edit');
+      await evaluate(ui('button.document-mode[aria-label="只读"]') + '.click()');
+      await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'desktop returns to read mode');
+      await toggleMax(false);
+    }
+    console.log('Desktop opened all four document formats and switched between the reader and the wide edit ribbon');
+  }
+  async function checkOfficeReferenceLinks() {
+    await resize(1280, 900);
+    await homeFor(workspace.id);
+    await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
+    await checkOfficeReferences();
+    const refs = (await referenceDraft()).filter(ref => ref.kind === 'document');
+    assert.deepEqual(refs.map(ref => ref.anchor.format).sort(), ['docx', 'pdf', 'pptx', 'xlsx']);
+    const [doc] = refs.filter(ref => ref.anchor.format === 'docx');
+    const open = async ref => {
+      const index = refs.indexOf(ref);
+      const links = '.composer-attachment[data-reference-kind="document"] .composer-reference-open';
+      await until(() => evaluate('document.querySelectorAll(' + JSON.stringify(links) + ').length === 4'), 'four document links');
+      await evaluate('document.querySelectorAll(' + JSON.stringify(links) + ')[' + index + '].click()');
+    };
+    const waitForFrame = async ref => {
+      const format = ref.anchor.format;
+      const surface = documents.find(entry => entry[0] === format)[2];
+      await until(() => evaluate(`(() => {
+        const tab = ${ui('[data-view=document] .tab[data-active=true]')};
+        const page = ${ui('.document-pane ' + surface)};
+        const control = ${ui('button.document-mode:not(:disabled)')};
+        return tab?.dataset.documentId === ${JSON.stringify(ref.documentId)} && page?.getClientRects().length
+          && control?.getClientRects().length && Boolean(${ui('.document-reading-controls:not([hidden])')});
+      })()`), 'the referenced ' + format + ' reader has painted the selected document');
+    };
+    for (const ref of refs) {
+      const [validated] = await host.runtime.dispatch('reference.validate', { homeWorkspace: workspace.id, references: [ref] });
+      assert.equal(validated.selectionVersion, ref.selectionVersion);
+      await open(ref);
+      await waitForFrame(ref);
+      assert.equal(await evaluate('Boolean(' + ui('dialog[open] .reference-excerpt') + ')'), false);
+      await shot('office-' + ref.anchor.format + '-reference');
+    }
+    if (await activeDocument() !== doc.documentId) {
+      await open(doc);
+      await waitForFrame(doc);
+    }
+    assert.ok(doc.anchor.start && doc.anchor.end && doc.anchor.start.paragraphId === doc.anchor.end.paragraphId);
+    const paragraph = '[data-paragraph=' + JSON.stringify(doc.anchor.start.paragraphId) + ']';
+    await until(() => evaluate('Boolean(' + ui(paragraph) + ')'), 'the selected paragraph has mounted');
+    await hit('edit the text referenced from the draft', 'button.document-mode[aria-label="编辑"]:not(:disabled)');
+    const id = doc.documentId;
+    const current = () => host.runtime.dispatch('document.status', {id});
+    await until(async () => (await current()).mode === 'edit', 'edit the referenced copy');
+    await host.runtime.dispatch('document.command', {id, revision: (await current()).revision, command: {
+      kind: 'word.setRunFormat', paragraphId: doc.anchor.start.paragraphId,
+      startOffset: doc.anchor.start.offset, endOffset: doc.anchor.end.offset, format: {color:'#5a168c'},
+    }});
+    await until(async () => (await current()).dirty, 'the document has changed since capture');
+    await open(doc);
+    const stale = 'dialog[open] .reference-excerpt';
+    await until(() => evaluate('Boolean(' + ui(stale) + ')'), 'an obsolete reference shows its captured location');
+    const excerpt = await evaluate(ui(stale) + '.textContent');
+    assert.ok(excerpt.includes(doc.anchor.start.paragraphId));
+    await shot('office-docx-reference-stale');
+    if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'office-references.json'),
+      JSON.stringify({ selections: refs.map(({ anchor, revision }) => ({ anchor, revision })), stale: doc.anchor.start.paragraphId }, null, 2));
+  }
   async function checkWorkbench() {
+  if (process.env.MOKREW_DOCUMENT_REFERENCES_ONLY === '1') return checkOfficeReferenceLinks();
   if (pdfLegacyChecklist) {
     await resize(1280, 900);
     await hit('open the PDF regression file tree', '#activity [data-rail-view="files"]');
@@ -4449,7 +4620,6 @@ try {
   }
 
   await resize(1280, 900);
-  const referenceMenuItem = '[role="menuitem"][aria-label="添加到会话"]';
   await evaluate(`(() => {
     const editor = monaco.editor.getEditors().find(item => item.getModel()?.getValue().includes('24. Video'));
     editor.setSelection(new monaco.Range(1, 1, 1, 7));
@@ -4460,92 +4630,7 @@ try {
   assert.deepEqual(savedText.end, { line: 1, column: 7 });
   assert.equal(savedText.excerpt, undefined);
   assert.equal(savedText.path, markdownFixture);
-  for (const [format, name, surface, tab] of documents) {
-    const row = ui('.file-row[aria-label="' + name + '"]');
-    await until(() => evaluate('Boolean(' + row + ')'), 'desktop document fixture ' + name);
-    await evaluate(row + '.click()');
-    await until(() => evaluate('Boolean(' + ui('.document-pane ' + surface) + ')'), 'desktop preview renders ' + name);
-    await toggleMax(true);
-    await until(() => evaluate(`document.querySelectorAll('.dock').length === 1 && ${ui('.document-reading-controls:not([hidden])')}`),
-      'wide desktop reading toolbar for ' + name);
-    if (format === 'xlsx') {
-      await until(() => evaluate(`Boolean(${ui('.worksheet-cross-merge td[data-cell=A1]')})
-        && document.querySelectorAll('.worksheet-window td[data-cell=A1]').length === 1`), 'a merged title spans the freeze line once');
-    }
-    await shot('office-' + format + '-read');
-    await evaluate(ui('button.document-mode[aria-label="编辑"]') + '.click()');
-    await until(() => evaluate(`Boolean(${ui('.document-ribbon:not([hidden]) [role=tab][aria-label="' + tab + '"]')})`),
-      'wide desktop editing ribbon for ' + name);
-    if (format === 'pdf') {
-      const id = await evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
-      const read = async () => (await host.runtime.dispatch('document.preview', { id, page: 1, homeWorkspace: workspace.id })).content;
-      assert.ok((await read()).renderResources.glyphPaths.length > 0, 'standard fonts paint native PDF glyph outlines');
-      await evaluate(ui('[role=tab][aria-label="填写并签名"]') + '.click()');
-      await evaluate(ui('.office-ribbon-body button[aria-label="填写字段"]') + '.click()');
-      const shift = ui('.office-properties select[aria-label="shift"]');
-      assert.deepEqual(await evaluate(`Array.from(${shift}.options, option => option.value)`), ['AM', 'PM']);
-      await evaluate(`${shift}.value = 'PM'; ${shift}.dispatchEvent(new Event('change', { bubbles: true }))`);
-      await until(async () => (await read()).formFields.find(field => field.name === 'shift').value === 'PM', 'native PDF radio group writes its selected state');
-      await until(() => evaluate(`Boolean(${ui('.office-quick-actions button[aria-label="撤销"]:not(:disabled)')})`), 'native PDF edit is undoable');
-      await evaluate(ui('.office-quick-actions button[aria-label="撤销"]') + '.click()');
-      await until(async () => (await read()).formFields.find(field => field.name === 'shift').value === 'AM', 'native PDF radio group restores its prior state');
-      await evaluate(ui('[role=tab][aria-label="开始"]') + '.click()');
-    }
-    const target = { docx: '.document-pane [data-paragraph]', xlsx: '.document-pane td.worksheet-active-cell',
-      pptx: '.document-pane .slide-surface:not([hidden]) [data-slide-shape]',
-      pdf: '.document-pane .pdf-stage[data-page="1"] [data-office-pdf-text]' }[format];
-    await until(() => evaluate(`Boolean(${ui(target)})`), 'actual editor selection for ' + format);
-    if (format === 'pptx') await mouseClick(target);
-    await evaluate(`(() => {
-      const kind = ${JSON.stringify(format)};
-      const selected = ${ui(target)};
-      if (kind === 'docx' || kind === 'pdf') {
-        const find = document.createTreeWalker(selected, NodeFilter.SHOW_TEXT);
-        let text = find.nextNode();
-        while (text && !text.textContent.trim()) text = find.nextNode();
-        if (text) {
-          const range = document.createRange();
-          range.setStart(text, 0);
-          range.setEnd(text, Math.min(8, text.length));
-          window.getSelection().removeAllRanges();
-          window.getSelection().addRange(range);
-        }
-      }
-      const area = selected.getBoundingClientRect();
-      if (kind === 'pdf') selected.dispatchEvent(new PointerEvent('pointerup', { bubbles: true,
-        clientX: area.left + 3, clientY: area.top + 3 }));
-      selected.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2,
-        clientX: area.left + 3, clientY: area.top + 3 }));
-    })()`);
-    await until(() => evaluate(`Boolean(${ui(referenceMenuItem)})`), 'reference command for ' + format);
-    await evaluate(`${ui(referenceMenuItem)}.click()`);
-    const captured = await until(async () => (await referenceDraft()).find(ref => ref.kind === 'document' && ref.anchor.format === format),
-      'workspace draft contains the native selection for ' + format);
-    assert.ok(captured.documentId && Number.isInteger(captured.revision));
-    assert.equal(captured.excerpt, undefined);
-    if (format === 'docx') assert.ok(captured.anchor.start?.paragraphId || captured.anchor.nodes?.length);
-    if (format === 'xlsx') assert.ok(captured.anchor.sheet && captured.anchor.ranges.length);
-    if (format === 'pptx') assert.ok(captured.anchor.slideId && captured.anchor.shapes.length);
-    if (format === 'pdf') {
-      assert.ok(captured.anchor.page === 1 && captured.anchor.targets?.length);
-      const address = captured.anchor.targets.find(target => target.type === 'text')?.address;
-      assert.equal(typeof address?.nodeId, 'string', 'the selected PDF text has a stable content node identity');
-      const result = await host.runtime.dispatch('document.preview', { id: captured.documentId, view: 'pdf-agent-ast',
-        selector: { scope: 'node', nodeId: address.nodeId } });
-      assert.equal(result.content.documentId, address.documentId);
-      assert.equal(result.content.revision, address.revision);
-      assert.equal(result.content.node.nodeId, address.nodeId);
-      assert.ok(['Tj', 'TJ', "'", '"'].includes(result.content.node.operator));
-      assert.equal(address.textOperandIndex, 0);
-      assert.deepEqual(captured.anchor.text, { start:0, end:8 });
-      passed('PDF-R404','PDF-R405');
-    }
-    await shot('office-' + format + '-edit');
-    await evaluate(ui('button.document-mode[aria-label="只读"]') + '.click()');
-    await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'desktop returns to read mode');
-    await toggleMax(false);
-  }
-  console.log('Desktop opened all four document formats and switched between the reader and the wide edit ribbon');
+  await checkOfficeReferences();
   const referenceSkill = join(host.runtime.store.paths.skills, 'reference-fixture');
   mkdirSync(referenceSkill, { recursive: true });
   writeFileSync(join(referenceSkill, 'SKILL.md'), '---\nname: Reference fixture skill\ndescription: Check the cited evidence.\n---\nVerify native selections.\n');
@@ -4577,7 +4662,7 @@ try {
   await until(async () => (await referenceDraft()).some(ref => ref.kind === 'directory' && ref.path.endsWith('/files')), 'dragging the directory creates a live reference');
   assert.equal((await referenceDraft()).filter(ref => ref.kind === 'document').length, 4);
   const docReference = (await referenceDraft()).find(ref => ref.kind === 'document' && ref.anchor.format === 'docx');
-  const [revalidated] = await host.runtime.dispatch('reference.validate', { workspace: workspace.id, references: [docReference] });
+  const [revalidated] = await host.runtime.dispatch('reference.validate', { homeWorkspace: workspace.id, references: [docReference] });
   assert.equal(revalidated.selectionVersion, docReference.selectionVersion, 'switching reader mode preserves the selection version');
   await evaluate(`${ui('.composer-attachment[data-reference-kind="document"] .composer-reference-open')}.click()`);
   await until(() => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}?.dataset.documentId === ${JSON.stringify(docReference.documentId)}`),

@@ -1,3 +1,6 @@
+import { pdfConversationAnchor, revealPdfAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/ui/pdf-conversation.js';
+import { sheetConversationAnchor, revealSheetAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-conversation.js';
+import { slideConversationAnchor, revealSlideAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-conversation.js';
 import { createSlideSelection } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-selection.js';
 import { SelectionHistory } from '../dist/tree/node_modules/@mokrew/document/dist/ui/selection-history.js';
 import { captureOutput } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-output.js';
@@ -232,4 +235,60 @@ test('slide navigation tracks copied active page, last-page deletion and retaine
   assert.deepEqual(changes.slice(-2),[3,['c','c','c']]);
   focus.finishNavigation({kind:'retain',active:'b'},{ids:['a','d','b']});
   assert.deepEqual(changes.slice(-2),[2,['b','b','a','b']]);
+});
+
+test('worksheet references distinguish the formula bar, disjoint selections and an outside cell', () => {
+  const selected = { sheet: 'Revenue', cell: 'B4', range: 'B4:C6', ranges: ['B4:C6', 'F8:G8'] };
+  const target = (cell, row, column) => ({ matches: () => !cell, closest: () => ({ dataset: { cell, row, column } }) });
+  const ref = sheetConversationAnchor(target('G8', 8, 7), selected);
+  assert.deepEqual(ref.ranges, selected.ranges);
+  selected.ranges.pop();
+  assert.deepEqual(ref.ranges, ['B4:C6', 'F8:G8']);
+  assert.deepEqual(sheetConversationAnchor(target(), selected).ranges, ['B4']);
+  assert.deepEqual(sheetConversationAnchor(target('D4', 4, 4), selected).ranges, ['D4']);
+  let restored;
+  const view = { restoreSelection(selection) { restored = selection } };
+  assert.equal(revealSheetAnchor(ref, view), true);
+  assert.deepEqual(restored.active, { row: 4, column: 2 });
+  assert.deepEqual(restored.extent, { row: 6, column: 3 });
+  assert.deepEqual(restored.additional[0].start, { row: 8, column: 6 });
+  assert.equal(revealSheetAnchor(ref), false);
+  assert.equal(revealSheetAnchor({ ...ref, ranges: ['#REF!'] }, view), false);
+});
+
+test('presentation references restore a table text range only on its own cell', () => {
+  const range = { slideId: '256', shapeId: '7', cellId: 'a', start: 1, end: 4 };
+  const capture = () => ({ slideId: '256', ids: ['7'], cell: 'a', range });
+  const target = id => ({ closest: selector => selector.startsWith('.slide-surface')
+    ? { dataset: { slideId: '256' } } : selector === '[data-slide-cell]' ? { dataset: { slideCell: id } } : null });
+  const ref = slideConversationAnchor(target('a'), { capture });
+  assert.deepEqual(ref.range, { shapeId: '7', start: 1, end: 4 });
+  assert.equal(slideConversationAnchor(target('b'), { capture }).range, undefined);
+  let selection;
+  assert.equal(revealSlideAnchor(ref, { restore(value) { selection = value; return true } }), true);
+  assert.deepEqual(selection.range, range);
+  assert.equal(revealSlideAnchor(ref, { restore: () => false }), false);
+});
+
+test('PDF references preserve AST addresses, area corners and native text offsets', () => {
+  const target = { closest: () => null };
+  const pages = [{ pageNumber: 2, astSelection: { nodeId: 'page2', revision: 7 } }];
+  const editTarget = { nodeId: 'text', revision: 7, occurrenceId: 'occurrence-1' };
+  const text = { text: '文字选择', editTarget };
+  const range = { start: 2, end: 4 };
+  const selection = { page: 2, text, textRange: range };
+  const ref = pdfConversationAnchor(target, selection, pages);
+  assert.deepEqual(ref.text, range);
+  assert.deepEqual(ref.targets, [{ type: 'text', address: editTarget }]);
+  assert.equal(pdfConversationAnchor(target, { ...selection, textRange: { start: 2, end: 5 } }, pages).text, undefined);
+  const box = { x: 10, y: 20, width: 30, height: 12 };
+  const area = pdfConversationAnchor(target, { page: 2, box, selectedArea: true }, pages);
+  assert.deepEqual(area.targets, [{ type: 'page', address: pages[0].astSelection }]);
+  assert.equal(revealPdfAnchor(ref), false);
+  const calls = [];
+  const reader = { jump: page => calls.push(page), showOcrRegion: (...args) => calls.push(args) };
+  assert.equal(revealPdfAnchor(ref, reader), true);
+  assert.equal(revealPdfAnchor(area, reader), true);
+  assert.deepEqual(calls, [2, [2, [10, 20, 40, 32]]]);
+  assert.equal(pdfConversationAnchor(target, { page: 2 }, pages), undefined);
 });

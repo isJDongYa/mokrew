@@ -1,4 +1,5 @@
-export { slideCanvasTextSelection, slideTextOffset, sameSlideTextRange } from './slide-canvas-text.js';
+export { slideConversationAnchor, revealSlideAnchor } from './slide-conversation.js';
+export { slideTextOffset, sameSlideTextRange } from './slide-canvas-text.js';
 export { createSlideOutput } from './slide-output.js';
 export { createSlideInspector } from './slide-inspector.js';
 export { createSlideCanvasMenus } from './slide-canvas-menus.js';

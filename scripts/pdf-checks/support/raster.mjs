@@ -15,7 +15,7 @@ export const environmentBonds={
     id==='mokrew.trait.environment.filesystem'?fs:undefined,
 };
 
-export async function raster(name,ast,pageNumber,scale,bonds=environmentBonds) {
+export async function paintPage(name,ast,pageNumber,scale,bonds=environmentBonds) {
   const view=reader(name,ast,{environmentBonds:bonds});
   const snapshot=await view.createPreviewSnapshot((_,key)=>'echo-resource:'+key,{pageOffset:pageNumber-1,pageLimit:1});
   const page=await images(snapshot.pages[0],async id=>{
@@ -25,5 +25,10 @@ export async function raster(name,ast,pageNumber,scale,bonds=environmentBonds) {
   const canvas=createCanvas(1,1);
   await paint({page,canvas,renderResources:snapshot.renderResources,scale,
     browserRuntime:{window:{Image,DOMMatrix,DOMException},document:{createElement:()=>createCanvas(1,1)}}});
+  return {canvas,page};
+}
+
+export async function raster(name,ast,pageNumber,scale,bonds=environmentBonds) {
+  const {canvas}=await paintPage(name,ast,pageNumber,scale,bonds);
   return canvas.toBuffer('image/png');
 }

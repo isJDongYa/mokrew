@@ -131,7 +131,16 @@ export async function checkXlsxRevisionRender({ openOffice, activeDocument, reop
     await pressEnter(formula,'19');
     await gridValue(sheetName, 'B5', '19');
     await gridValue(sheetName, 'D5', '37');
-    const at = await mousePoint(worksheet+' .worksheet-row-heads > [data-index="5"]');
+    // Enter advances the active row. Bring row 5 back below the fixed corner.
+    await evaluate(ui(scroller) + '.scrollTop = 0');
+    const rowHeader = worksheet + ' .worksheet-row-heads > [data-index="5"]';
+    await until(() => evaluate(`(() => {
+      const header = ${ui(rowHeader)};
+      if (!header) return false;
+      const box = header.getBoundingClientRect();
+      return header.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })()`), 'the fifth row header is exposed after returning from a scrolled grid');
+    const at = await mousePoint(rowHeader);
     await call('Input.dispatchMouseEvent',{type:'mousePressed',...at,button:'right',buttons:2,clickCount:1});
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...at,button:'right',buttons:0,clickCount:1});
     await hit('open native row height from the header','[role=menuitem][aria-label="行高"]');

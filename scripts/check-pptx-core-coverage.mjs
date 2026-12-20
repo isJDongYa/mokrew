@@ -39,6 +39,7 @@ const suites = [
   'text-paint', 'transitional-compatibility', 'visual-reference', 'vml-group-clip', 'vml-source-inspection',
   'vml', 'wordart', 'geometry-boundaries', 'linked-range', 'local-rules', 'object-branches',
   'page-identities', 'playback-revisions', 'table-frames', 'fit-solver', 'fixed-fit', 'transaction-effects',
+  'series-workbooks', 'scope-projections', 'font-index-rebuild',
 ];
 const scripts = join(root, 'scripts');
 async function run(suite) {

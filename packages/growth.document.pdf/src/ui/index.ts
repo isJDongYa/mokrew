@@ -1,3 +1,4 @@
+export { pdfConversationAnchor, revealPdfAnchor } from './pdf-conversation.js';
 export { createPdfOutput } from './pdf-output.js';
 export const uiVersion = 1;
 export { default as stylesheet } from './controls.css.js';
@@ -45,4 +46,4 @@ export { type PdfTextMarkup } from './pdf-text-markup.js';
 export { PdfWorkQueue, pdfWorkFor, type PdfWork } from './pdf-work-queue.js';
 export { openPdfScanComposer } from './pdf-scan-composer.js';
 export { exportPdfPageRanges, openPdfConversion } from './pdf-page-output.js';
-export { type PdfSelection, pdfSelectionCaption, samePdfEditorNode, restorePdfSelection } from './pdf-selection.js';
+export { type PdfSelection, pdfNativeTextSelection, pdfSelectionCaption, samePdfEditorNode, restorePdfSelection } from './pdf-selection.js';

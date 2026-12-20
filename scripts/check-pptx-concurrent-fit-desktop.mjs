@@ -6,13 +6,12 @@ import {peer,selectSharedFiles} from './check-document-peer.mjs';
 import {pptxGuideDesktopDriver} from './check-pptx-slide-guides-desktop.mjs';
 import {typeInSlideShape} from './check-pptx-text-input.mjs';
 import {chooseTextTool} from './pptx-selected-text-controls.mjs';
-import {interopFixtures} from './check-pptx-interop-desktop.mjs';
 
-export {interopFixtures,prepareInterop} from './check-pptx-interop-desktop.mjs';
+export const concurrentFitFixtures=['arch07-shrink-16-0e740cc2b025.pptx'];
 const screen='.document-body .slide-surface[data-document-page="1"]:not([hidden])';
 const stage='.office-slideshow[open] .office-slideshow-stage';
 const shape=screen+' [data-slide-shape="3"]';
-const file=interopFixtures[0];
+const file=concurrentFitFixtures[0];
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
 function inspect(selector,show) {

@@ -14,7 +14,7 @@ import type {
   SheetInputChange, SheetInputResult, SheetViewAnchor, createSheetCompanion,
 } from '@mokrew/growth.document.xlsx/ui';
 
-import type { ConversationReference, OfficeAnchor } from '@mokrew/contracts/references';
+import type { ConversationReference } from '@mokrew/contracts/references';
 import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
 import type { DocxLayoutProfile } from '@mokrew/growth.document.docx/ui';
 import type { WordPositionChange } from '@mokrew/growth.document.docx/ui';
@@ -1604,14 +1604,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     app.popups.menu(anchor.getBoundingClientRect(),[{label,icon:'trash-2',
       danger:true,run:()=>app.act(()=>editPdfTextBlocks(selection,undefined,revision))}]);
   }
-  function pdfNativeTextSelection() {
-    const range=pdfTarget.textRange;
-    const source=text(pdfTarget.text?.text);
-    const target=obj(pdfTarget.text?.editTarget);
-    return range && range.end>range.start && range.end<=source.length && Object.keys(target).length && !editorUI.get('pdf').pdfNativeEditNotice(pdfTarget.text)
-      ? {range,source,target,pageNumber:pdfTarget.page,selected:source.slice(range.start,range.end),
-        blockId:text(pdfTarget.text?.textBlockId)} : undefined;
-  }
+  const pdfNativeTextSelection = () => editorUI.get('pdf').pdfNativeTextSelection(pdfTarget);
   function pdfClipboardSelection(event:ClipboardEvent): boolean {
     return document?.format==='pdf' && document.mode==='edit' && snapshot.pdfLegacyPageReorderOnly!==true
       && ['general','content'].includes(documentRoot.dataset.pdfTool ?? 'general') && !(event.target instanceof Element
@@ -9556,149 +9549,40 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       officeRibbon.activate(multi?'word-shapes':'picture');
     }
   });
-  function documentReferenceAt(target: Element): Extract<ConversationReference, { kind: 'document' }> | undefined {
-    if (!document || document.mode !== 'edit') return;
-    let anchor: OfficeAnchor;
-    if (document.format === 'docx') {
-      const selection = window.getSelection();
-      const point = (node: Node | null, offset: number) => {
-        const paragraph = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('[data-paragraph]');
-        return paragraph?.dataset.paragraph && documentRoot.contains(paragraph) && node
-          ? { paragraphId: paragraph.dataset.paragraph, offset: editorUI.get('docx').wordSourceOffset(paragraph, { node, offset }) } : undefined;
-      };
-      const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : undefined;
-      const start = range && point(range.startContainer, range.startOffset);
-      const end = range && point(range.endContainer, range.endOffset);
-      const table = target.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable;
-      const cells = wordTarget.cellRange;
-      const selected = target.closest<HTMLElement>('[data-word-picture],[data-word-graphic],[data-word-cell],[data-paragraph]');
-      const node = selected && (selected.dataset.wordPicture || selected.dataset.wordGraphic || selected.dataset.wordCell || selected.dataset.paragraph);
-      if (start && end) {
-        anchor = { format: 'docx', start, end };
-      } else if (cells && table === wordTarget.table?.id) {
-        anchor = { format: 'docx', tableId: table, nodes: [cells.startCellId, cells.endCellId] };
-      } else if (node) {
-        anchor = { format: 'docx', nodes: [node], tableId: table };
-      } else return;
-      if (wordReview.projection !== 'markup') anchor.reviewMode = wordReview.projection;
-    } else if (document.format === 'xlsx') {
-      if (!sheetTarget) return;
-      const formula = target.matches('.worksheet-formula-input');
-      const cell = target.closest<HTMLElement>('td[data-cell]');
-      if (formula) {
-        anchor = { format: 'xlsx', sheet: sheetTarget.sheet, ranges: [sheetTarget.cell] };
-      } else if (cell?.dataset.cell) {
-        const row = Number(cell.dataset.row), column = Number(cell.dataset.column);
-        const ranges = sheetTarget.ranges?.length ? sheetTarget.ranges : [sheetTarget.range];
-        const withinSelection = ranges.some(value => {
-          const range = sheetRange(value);
-          return range && row >= range.start.row && row <= range.end.row
-            && column >= range.start.column && column <= range.end.column;
-        });
-        anchor = { format: 'xlsx', sheet: sheetTarget.sheet, ranges: withinSelection ? [...ranges] : [cell.dataset.cell] };
-      } else return;
-    } else if (document.format === 'pptx') {
-      const surface = target.closest<HTMLElement>('.slide-surface[data-document-page]');
-      const slideId = surface?.dataset.slideId;
-      if (!slideId) return;
-      const clicked = target.closest<HTMLElement>('[data-slide-shape]');
-      const clickedId = clicked?.dataset.slideShape;
-      const selection = slideFocus.capture();
-      const selected = selection?.slideId === slideId && (!clickedId || selection.ids.includes(clickedId)) ? selection : undefined;
-      const canvasRange = clicked && editorUI.get('pptx').slideCanvasTextSelection(clicked, slideId);
-      const range = canvasRange || selected?.range;
-      const ids = canvasRange ? [canvasRange.shapeId] : selected?.ids.length ? selected.ids : clickedId ? [clickedId] : [];
-      if (!ids.length) return;
-      const cell = target.closest<HTMLElement>('[data-slide-cell]')?.dataset.slideCell ?? selected?.cell;
-      anchor = { format: 'pptx', slideId, shapes: ids, cell,
-        ...(range ? { range: { shapeId: range.shapeId, start: range.start, end: range.end } } : {}) };
-    } else {
-      const selected = pdfNativeTextSelection();
-      const address = (value: Fields | undefined) => {
-        const explicit = obj(value?.editTarget);
-        if (Object.keys(explicit).length) return explicit;
-        const selection = obj(value?.astSelection);
-        if (typeof selection.nodeId === 'string') return selection;
-        const keys = ['id', 'key', 'objectRef', 'ref', 'name', 'resourceId', 'streamObjectNumber', 'streamGenerationNumber', 'operatorIndex', 'paintOrder', 'formName',
-          'nodeId', 'documentId', 'revision', 'occurrenceId'];
-        return Object.fromEntries(keys.flatMap(key => value?.[key] === undefined ? [] : [[key, value[key]]]));
-      };
-      const targets: NonNullable<Extract<OfficeAnchor, { format: 'pdf' }>['targets']> =
-        (pdfTarget.objects ?? []).map(item => ({ type: item.kind, address: address(item.value) }));
-      if (pdfTarget.nativeTextRange) for (const endpoint of ['anchor', 'focus'] as const) {
-        const point = pdfTarget.nativeTextRange[endpoint];
-        targets.push({ type: 'text-' + endpoint, address: { ...address(point.item), offset: point.offset } });
-      }
-      for (const [kind, value] of [['text', selected ? undefined : pdfTarget.text], ['annotation', pdfTarget.annotation],
-        ['field', pdfTarget.field], ['image', pdfTarget.image], ['path', pdfTarget.path], ['form', pdfTarget.form]] as const) {
-        if (value) targets.push({ type: kind, address: address(value) });
-      }
-      if (selected) targets.push({ type: 'text', address: selected.target });
-      if (!targets.length && !pdfTarget.selectedArea && !target.closest('[data-document-page]')) return;
-      if (!targets.some(item => typeof item.address.nodeId === 'string')) {
-        const page = list(snapshot.pageSizes).find(item => item.pageNumber === pdfTarget.page);
-        const address = obj(page?.astSelection);
-        if (typeof address.nodeId === 'string') targets.push({ type: 'page', address });
-      }
-      const box = pdfTarget.objects?.[0]?.bounds;
-      anchor = { format: 'pdf', page: pdfTarget.page, targets, text: selected?.range, rect: pdfTarget.box ?? (box ?
-        { x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1] } : undefined) };
-    }
-    return { kind: 'document', documentId: id, revision: document.revision, version: document.version, anchor };
-  }
-
-  function addDocumentReference(value: Extract<ConversationReference, { kind: 'document' }>): Promise<void> {
-    return app.addConversationReferences([value]);
-  }
-
   function referenceAction(target: Element, separated = false): MenuAction | undefined {
-    const reference = documentReferenceAt(target);
-    return reference && { label: app.tr('addToConversation'), icon: 'link', separated,
-      run: () => app.act(() => addDocumentReference(reference)) };
+    if (!document || document.mode !== 'edit') return;
+    const anchor = document.format === 'docx'
+      ? editorUI.get('docx').wordConversationAnchor(target, documentRoot, wordTarget, wordReview.projection)
+      : document.format === 'xlsx' ? editorUI.get('xlsx').sheetConversationAnchor(target, sheetTarget)
+      : document.format === 'pptx' ? editorUI.get('pptx').slideConversationAnchor(target, slideFocus)
+      : editorUI.get('pdf').pdfConversationAnchor(target, pdfTarget, snapshot.pageSizes);
+    if (!anchor) return;
+    const reference: ConversationReference = { kind: 'document', documentId: id, revision: document.revision, version: document.version, anchor };
+    return { label: app.tr('addToConversation'), icon: 'link', separated,
+      run: () => app.act(() => app.addConversationReferences([reference])) };
   }
+
   function revealDocumentReference(): void {
     if (!document) return;
     const value = app.takeDocumentReference(id);
     if (!value) return;
-    if (value.revision !== document.revision || (value.version && value.version !== document.version)) {
+    const { anchor } = value;
+    if (anchor.format !== document.format || value.revision !== document.revision || (value.version && value.version !== document.version)) {
       app.showReferenceExcerpt(value, true);
       return;
     }
-    const anchor = value.anchor;
-    if (anchor.format === 'xlsx') {
-      const [first, ...additional] = anchor.ranges.flatMap(address => sheetRange(address) ?? []);
-      if (!first || !sheetView) { app.showReferenceExcerpt(value, true); return }
-      sheetView.restoreSelection({ sheet: anchor.sheet, active: first.start, origin: first.start, extent: first.end, additional });
-    } else if (anchor.format === 'pptx') {
-      if (!slideFocus.jump(anchor.slideId)) { app.showReferenceExcerpt(value, true); return }
-      slideFocus.restore({ slideId: anchor.slideId, ids: anchor.shapes, cell: anchor.cell,
-        range: anchor.range && { slideId: anchor.slideId, ...anchor.range } });
-    } else if (anchor.format === 'pdf') {
-      if (anchor.rect) pdfReader?.showOcrRegion(anchor.page,
-        [anchor.rect.x, anchor.rect.y, anchor.rect.x + anchor.rect.width, anchor.rect.y + anchor.rect.height]);
-      else pdfReader?.jump(anchor.page);
-    } else {
-      const fragment = (point: NonNullable<typeof anchor.start>, end = false) => {
-        const nodes = [...documentRoot.querySelectorAll<HTMLElement>(`[data-paragraph="${CSS.escape(point.paragraphId)}"]`)];
-        return nodes.find(node => point.offset >= editorUI.get('docx').wordFragmentStart(node) && (point.offset < editorUI.get('docx').wordFragmentEnd(node) || end && point.offset === editorUI.get('docx').wordFragmentEnd(node)))
-          ?? nodes.at(-1);
-      };
-      const start = anchor.start && fragment(anchor.start);
-      const end = anchor.end && fragment(anchor.end, true);
-      const ids = anchor.nodes ?? [];
-      const node = start ?? [...documentRoot.querySelectorAll<HTMLElement>('[data-paragraph],[data-word-cell],[data-word-picture],[data-word-graphic]')]
-        .find(item => [item.dataset.paragraph, item.dataset.wordCell, item.dataset.wordPicture, item.dataset.wordGraphic].some(id => id && ids.includes(id)));
-      if (!node) { app.showReferenceExcerpt(value, true); return }
-      const page = Number(node.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
-      if (page) openPage?.(page);
-      node.scrollIntoView({ block: 'nearest' });
-      if (start && end && anchor.start && anchor.end) {
-        const a = editorUI.get('docx').wordTextPoint(start, anchor.start.offset), b = editorUI.get('docx').wordTextPoint(end, anchor.end.offset);
-        window.getSelection()?.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
-      }
-      if (wordEditable()) selectWord(node, window.getSelection());
+    if (anchor.format === 'docx') {
+      const node = editorUI.get('docx').revealWordAnchor(anchor, documentRoot, openPage);
+      if (!node) app.showReferenceExcerpt(value, true);
+      else if (wordEditable()) selectWord(node, window.getSelection());
+      return;
     }
+    const revealed = anchor.format === 'xlsx' ? editorUI.get('xlsx').revealSheetAnchor(anchor, sheetView)
+      : anchor.format === 'pptx' ? editorUI.get('pptx').revealSlideAnchor(anchor, slideFocus)
+      : editorUI.get('pdf').revealPdfAnchor(anchor, pdfReader);
+    if (!revealed) app.showReferenceExcerpt(value, true);
   }
+
   function wordBodyParagraph(node: Node | null): HTMLElement | undefined {
     const paragraph = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('p[data-paragraph], [data-word-paper-text]');
     return paragraph && documentRoot.contains(paragraph) && (!paragraph.closest('.word-page-notes') || wordNoteParagraphs.has(paragraph.dataset.paragraph ?? ''))

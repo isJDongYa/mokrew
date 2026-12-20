@@ -459,7 +459,10 @@ export class Workbench {
     draft.validatingReferences = (draft.validatingReferences ?? 0) + 1;
     draft.update?.();
     try {
-      return await this.api<ConversationReference[]>('reference.validate', { ...this.recordScope(key), references: parseReferences(items) },
+      const scope = this.recordScope(key);
+      return await this.api<ConversationReference[]>('reference.validate', {
+        ...scope, homeWorkspace: scope.workspace, references: parseReferences(items),
+      },
         AbortSignal.timeout(sendConfirmationMs));
     } finally {
       draft.validatingReferences -= 1;
@@ -1393,7 +1396,7 @@ export class Workbench {
       let exact = status?.revision === value.revision && (!value.version || value.version === status.version);
       if (!exact && status && value.selectionVersion) {
         const validated = await this.api<ConversationReference[]>('reference.validate', {
-          session: owner.sessionId, workspace: owner.homeWorkspaceId, references: parseReferences([value]),
+          ...toolOwnerArgs(owner), references: parseReferences([value]),
         }).catch(() => []);
         const latest = validated[0];
         if (latest?.kind === 'document' && latest.revision === status.revision) {

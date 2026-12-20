@@ -1,3 +1,4 @@
+import { checkedEdit } from './support/history.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {writeFileSync,readFileSync} from 'node:fs';
@@ -20,16 +21,6 @@ function saveAgain(doc,name) {
   return {reopened,path,digest:sha(bytes)};
 }
 const snapshot=(ast,page)=>annotations(ast.model,names(ast.model)).get(page)??[];
-function checkedEdit(doc,edit) {
-  const base=doc.ast();
-  assert.equal(doc.apply(edit).changed,true);
-  const changed=doc.ast();
-  doc.undo();
-  assert.equal(doc.ast(),base);
-  doc.redo();
-  assert.equal(doc.ast(),changed);
-  return changed;
-}
 function python(code,...files) {
   return JSON.parse(execFileSync(verifier,['-c','import pikepdf as p, pymupdf as m, json, sys\n'+code,...files],{encoding:'utf8'}));
 }

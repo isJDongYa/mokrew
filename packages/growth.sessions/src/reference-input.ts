@@ -5,6 +5,7 @@ import type { ConversationReference, TextPoint } from '@mokrew/contracts/referen
 import { parseReferences, referenceKey } from '@mokrew/contracts/references';
 import type { Input, Session, State } from '@mokrew/contracts/schema';
 import { named, record } from '@mokrew/contracts/schema';
+import type { ToolContext } from '@mokrew/contracts/tool';
 import type { Sessions } from './sessions.js';
 
 type TextReference = Extract<ConversationReference, { kind: 'text' }>;
@@ -50,7 +51,7 @@ function textSelection(owner: Sessions, state: State, item: TextReference): stri
 }
 
 export async function resolveInputReferences(owner: Sessions, next: State, target: Session, sender: Session | undefined,
-  value: unknown, signal: AbortSignal, materialize: boolean): Promise<{ references: ConversationReference[]; contents: NonNullable<Input['referenceText']> }> {
+  value: unknown, signal: AbortSignal, materialize: boolean, home?: Pick<ToolContext, 'session' | 'homeWorkspaceId'>): Promise<{ references: ConversationReference[]; contents: NonNullable<Input['referenceText']> }> {
   const input = parseReferences(value);
   const references = new Map<string, ConversationReference>();
   const contents: NonNullable<Input['referenceText']> = [];
@@ -84,7 +85,8 @@ export async function resolveInputReferences(owner: Sessions, next: State, targe
       const documents = owner.documentSelection();
       if (!documents) throw new Error('当前运行端不支持文档选区引用');
       resolved = await documents.readReferenceSelection(item, {
-        session: sender ?? target, turnId: 'reference', signal,
+        session: sender ?? home?.session ?? target, homeWorkspaceId: sender ? undefined : home?.homeWorkspaceId,
+        turnId: 'reference', signal,
       }, materialize, Boolean(sender));
     } else {
       const workspaceId = item.workspaceId ? owner.catalog.workspace(item.workspaceId).id : sender?.workspaceId ?? target.workspaceId;

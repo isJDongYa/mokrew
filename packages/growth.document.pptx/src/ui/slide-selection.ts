@@ -127,9 +127,9 @@ export function createSlideSelection(host: SelectionHost) {
     if (host.index !== index) host.openPage(index + 1);
     return documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${index + 1}"]`) ?? undefined;
   }
-  function restore(selection: SlideNativeSelection, reveal = false): void {
+  function restore(selection: SlideNativeSelection, reveal = false): boolean {
     const surface = jump(selection.slideId);
-    if (!surface) return;
+    if (!surface) return false;
     const shapes = new Map(slideTargets(list(currentSlide().elements)).map(({ shape }) => [text(shape.id), shape]));
     const ids = selection.ids.filter(id => shapes.has(id));
     const cell = selection.cell && surface.querySelector(`[data-slide-cell="${CSS.escape(selection.cell)}"]`) ? selection.cell : undefined;
@@ -161,6 +161,7 @@ export function createSlideSelection(host: SelectionHost) {
         if (x || y) documentRoot.scrollBy(x, y);
       });
     }
+    return true;
   }
   function paintText(): void {
     if (!CSS.highlights) return;

@@ -1656,6 +1656,43 @@ test('the session keeps its locale and renders workspace fields while the messag
   assert.equal((await runtime.dispatch('message.send', { requestId: work.requestId, text: 'Different retry' })).requestId, work.requestId);
 });
 
+test('home PDF selections use the editor owner only for validation and the first user message', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const path = join(folder, 'reference.pdf');
+  const file = await runtime.dispatch('tool.invoke', { name: 'document_create', workspace: workspace.id, input: { path } });
+  assert.equal(file.ok, true);
+  const home = { workspace: workspace.id, homeWorkspace: workspace.id };
+  const doc = await runtime.dispatch('document.open', { ...home, path, editor: true });
+  const request = { kind: 'document', documentId: doc.id, revision: doc.revision, anchor: { format: 'pdf', page: 1 } };
+  const validate = scope => runtime.dispatch('reference.validate', { ...scope, references: [request] });
+  const other = await runtime.dispatch('session.new', { workspace: workspace.id, name: 'No access' });
+  const unrelated = await runtime.dispatch('workspace.add', { path: mkdirSync(join(folder, 'other'), { recursive: true }) });
+  const [reference] = await validate(home);
+  assert.equal(reference.documentId, doc.id);
+  assert.equal(reference.excerpt, undefined);
+  assert.ok(reference.selectionVersion);
+  await assert.rejects(validate({ session: other.id }), /PDF 草稿不属于当前会话/);
+  await assert.rejects(validate({ session: other.id, ...home }), /会话或工作区首页/);
+  await assert.rejects(validate({ ...home, workspace: unrelated.id }), /首页引用不属于当前工作区/);
+  await assert.rejects(validate({ homeWorkspace: unrelated.id }), /PDF 草稿不属于当前会话/);
+  let calls = 0;
+  await choose(runtime, await fakeProvider(t, () => {
+    if (++calls === 1) return called('document_read', { id: doc.id }, 'read-home-reference');
+    return text('ok');
+  }));
+  const send = scope => runtime.dispatch('message.send', { ...scope, text: 'Read the selected page', references: [reference] });
+  await assert.rejects(send({ ...home, session: other.id }), /首条用户消息/);
+  await assert.rejects(send({ ...home, workspace: unrelated.id }), /首页引用不属于当前工作区/);
+  const first = await send(home);
+  const { turn } = await runtime.dispatch('message.wait', { requestId: first.requestId }, wait());
+  assert.equal(turn.input.references[0].selectionVersion, reference.selectionVersion);
+  const tools = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []);
+  const read = tools.find(tool => tool.id === 'read-home-reference');
+  assert.equal(read.result.ok, true, read.result.text);
+  await assert.rejects(validate({ session: other.id }), /PDF 草稿不属于当前会话/);
+});
+
 test('a cited home document keeps its native working copy when the first message starts a chat', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const workspace = await runtime.dispatch('workspace.add', { path: folder });

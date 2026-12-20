@@ -613,8 +613,10 @@ export class Sessions {
     const data = record(args);
     const next = this.store.read();
     const workspace = optionalString(data.workspace, '工作区');
-    const context = this.context({ ...data, workspace: workspace ?? next.defaultWorkspace?.id }, signal);
-    const { references } = await resolveInputReferences(this, next, context.session, undefined, data.references, signal, false);
+    const context = this.context({ ...data, workspace: workspace ?? data.homeWorkspace ?? next.defaultWorkspace?.id }, signal);
+    if (context.homeWorkspaceId && context.homeWorkspaceId !== context.session.workspaceId) throw new Error('首页引用不属于当前工作区');
+    const { references } = await resolveInputReferences(this, next, context.session, undefined,
+      data.references, signal, false, context.homeWorkspaceId ? context : undefined);
     return references;
   }
 
@@ -655,7 +657,16 @@ export class Sessions {
     const pendingUser = source.kind === 'user' && selected.session?.id;
     if (pendingUser) this.submittingUsers.set(pendingUser, (this.submittingUsers.get(pendingUser) ?? 0) + 1);
     try {
-      const { references, contents } = await resolveInputReferences(this, initial, target, selected.sender, data.references, signal, true);
+      // Only the first user message can carry selections from its own workspace home.
+      // Validate them as their original editor owner before the new turn exists.
+      let home: ToolContext | undefined;
+      if (data.homeWorkspace !== undefined) {
+        if (!created || source.kind !== 'user') throw new Error('仅新会话的首条用户消息可以使用首页引用');
+        home = this.context({ homeWorkspace: data.homeWorkspace }, signal);
+        if (home.homeWorkspaceId !== target.workspaceId) throw new Error('首页引用不属于当前工作区');
+      }
+      const { references, contents } = await resolveInputReferences(this, initial, target, selected.sender,
+        data.references, signal, true, home);
       signal.throwIfAborted();
       const repeated = receipt(this.store.read(), requestId);
       if (repeated) return repeated;
