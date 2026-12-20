@@ -351,6 +351,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     return {operation:'batch',edits:picks.map(item=>action('moveVectorShape',{target:item.value,dx,dy}))};
   }:undefined);
   const arrangeObjects=tools.menu(['排列对象','Arrange objects'],'align-center',picks.length<2 ? [] : [
+    ...(movable?[{label:tools.label(['以所选对象的整体边界对齐','Align to the bounds of the selection']),disabled:true,run:()=>{}}]:[]),
     ...imageAlignment.map(([alignment,caption])=>tools.item(caption,arrange(alignment))),
     tools.item(['水平等间距','Distribute horizontally'],arrange('horizontal')),
     tools.item(['垂直等间距','Distribute vertically'],arrange('vertical')),

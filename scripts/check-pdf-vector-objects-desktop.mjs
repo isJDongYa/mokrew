@@ -495,3 +495,63 @@ export async function checkPdfCoreMatricesDesktop(context) {
   writeFileSync(join(out,'transformed-panel.pdf'),readFileSync(file));
   writeFileSync(join(out,'form-instances.json'),JSON.stringify({initial,changed,reopened}));
 }
+
+export async function checkTopBounds(ctx){
+  const {hit,call,openOffice,ui,evaluate,until,host,activeDocument,shot,project,valueOf}=ctx;
+  const {enterEditor,point,submit}=vectorTools(ctx);
+  const {historyStep,waitPage,gesture}=await import('./check-pdf-local-desktop.mjs');
+  await ctx.resize(1460,980);
+  await openOffice(vectorFixture,canvas);
+  await enterEditor();
+  const look=async()=>{
+    const page=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1,textHitGeometry:true})).content.pages[0];
+    return {boxes:page.pathHits.filter(path=>path.source.vectorLayer).map(p=>p.points.slice(1,5)),
+      notes:page.annotations.filter(a=>a.subtype==='Square').map(a=>a.rect)};
+  };
+  for(const [name,x,y,w,h] of [['one',100,80,40,30],['two',188,137,65,48]]){
+    await hit('insert native rectangle '+name,'button[aria-label="插入矢量形状"]:enabled');
+    await valueOf(field('形状','select'),'rectangle');
+    await valueOf(field('绘制方式','select'),'fill');
+    for(const [label,v] of [['左侧 X（pt）',x],['底部 Y（pt）',y],['宽度（pt）',w],['高度（pt）',h]])await valueOf(field(label),String(v));
+    await submit();await waitPage(ctx);
+  }
+  const old=await look();
+  console.log('PDF top edge before',old);
+  const click=async(x,y,m)=>{
+    const target=await point(x,y);
+    for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...target,modifiers:m,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+  };
+  await click(112,90,0);await click(210,151,4);
+  await until(()=>evaluate(ui('.pdf-selection-status')+'?.textContent==="已选 2 个对象"'),'select unequal shapes');
+  await hit('show alignment reference','button[aria-label="排列对象"]:enabled');
+  assert.ok(await evaluate(ui('[role=menuitem][aria-label="以所选对象的整体边界对齐"]')+'?.disabled'));
+  console.log('alignment reference',await evaluate(ui('[role=menuitem][aria-label="顶端对齐"]')+'?.outerHTML'));
+  await hit('align to the upper extent','[role=menuitem][aria-label="顶端对齐"]:enabled');
+  const aligned=await until(async()=>{
+    const state=await look();
+    return state.boxes[0][1]===155&&state;
+  },'both top edges at 185 pt');
+  assert.equal(aligned.boxes[0][0],100);
+  assert.deepEqual(aligned.boxes[1],old.boxes[1]);
+  assert.equal(aligned.notes.length,0);
+  await historyStep(ctx,'撤销',2);assert.deepEqual(await look(),old);
+  await historyStep(ctx,'重做',3);assert.deepEqual(await look(),aligned);
+  await waitPage(ctx);
+  await shot('pdf-native-rectangles');
+  await hit('switch to annotations','[role=tab][aria-label="批注"]');
+  await hit('annotation menu','button[aria-label="在页上添加批注"]');
+  await hit('choose a square note','[role=menuitemradio][aria-label="矩形标注"]');
+  await until(()=>evaluate('!!'+ui('[data-pdf-drawing="annotation-area"]')),'annotation tool selected');
+  await gesture(ctx,await point(275,185),await point(356,135),true);
+  const state=await until(async()=>{const cur=await look();return cur.notes.length===1&&cur},'separate square annotation');
+  assert.deepEqual(state.boxes,aligned.boxes);
+  await waitPage(ctx);
+  await shot('pdf-rectangle-annotation');
+  await historyStep(ctx,'撤销',3);assert.deepEqual(await look(),aligned);
+  await historyStep(ctx,'重做',4);assert.deepEqual(await look(),state);
+  await ctx.saveDocument();
+  writeFileSync(join(ctx.savedChecklistSamples,'pdf-80-top-and-annotation.pdf'),readFileSync(join(project,vectorFixture)));
+  await ctx.reopenSavedOffice(vectorFixture,canvas);
+  assert.deepEqual(await look(),state);
+  await shot('pdf-rectangle-reopened');
+}
