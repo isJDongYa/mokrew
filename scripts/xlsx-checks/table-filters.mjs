@@ -20,7 +20,7 @@ const cell=(doc,ref,id)=>sheet(doc,id).cells.find(c=>c.reference===ref);
 const table=doc=>sheet(doc).tables[0];
 const hidden=doc=>sheet(doc).rows.filter(row=>row.hidden).map(row=>row.index);
 const edit=(doc,action,params={})=>doc.apply({kind:'sheet.manageStructuredTable',sheetId,
-  tableId:table(doc)?.id,action,...params});
+  ...(action==='create'?{}:{tableId:table(doc).id}),action,...params});
 const update=(doc,params)=>doc.apply({kind:'sheet.updateTable',sheetId,tableId:table(doc).id,...params});
 const set=(doc,cell,value,formula)=>doc.apply({kind:'sheet.setCell',sheet:sheetId,cell,value,
   ...(formula?{formula:{kind:'normal',text:formula}}:{})});
@@ -635,4 +635,36 @@ if (exchange) for (const filename of ['Test-RMMresults.xlsx', 'Test-RMOresults.x
     assert.ok(strFromU8(out[part]).includes(flag));
   });
   book.close();
+});
+
+test('versioned table edits survive JSON, history and both compilers without implicit fields',()=>{
+  const doc=blank('profiles.xlsx');
+  const command=(kind,argumentProfile,fields)=>JSON.parse(JSON.stringify({
+    kind,commandVersion:1,requires:['argumentProfiles'],argumentProfile,sheetId,...fields
+  }));
+  try {
+    fill(doc,'A1',[['Region','Units'],['North',1],['South',2]]);
+    const create=command('sheet.manageStructuredTable','action=create,name=string,range=area,sheetId=string',
+      {action:'create',name:'Sales',range:'A1:B3'});
+    rejected(doc,()=>doc.apply({...create,tableId:'foreign'}),{code:'XLSX_INVALID_ARGUMENT'});
+    doc.apply(create);
+    const tableId=table(doc).id;
+    const update=command('sheet.updateTable','name=string,sheetId=string,style=object,tableId=string',
+      {tableId,name:'Orders',style:{showFirstColumn:true,showLastColumn:true}});
+    const before=doc.ast();
+    rejected(doc,()=>doc.apply({...update,style:null}),{code:'XLSX_INVALID_ARGUMENT'});
+    assert.equal(doc.ast(),before);
+    doc.apply(update);
+    const check=copy=>{
+      assert.equal(table(copy).name,'Orders');
+      assert.equal(table(copy).style.showFirstColumn,true);
+      assert.equal(table(copy).style.showLastColumn,true);
+    };
+    check(doc);
+    doc.undo();
+    assert.equal(table(doc).name,'Sales');
+    doc.redo();
+    check(doc);
+    round(doc,check);
+  } finally {doc.close()}
 });

@@ -1,3 +1,4 @@
+import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import { openSelectionReview } from '@mokrew/document/ui/office-selection-review';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import type { documentImages } from '@mokrew/document/ui/office-images';
@@ -79,7 +80,7 @@ import { slidePreviewFrame } from '@mokrew/workbench/ui/pointer-gesture';
 
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 
-import type { createSlideSearch, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
+import type { createSlideSelection, SlideNativeSelection, createSlideSearch, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
 
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 
@@ -135,10 +136,6 @@ type WordPaperChange = {
   canRestore: () => boolean;
   committed: (revision: number) => void;
 };
-type SlideThumbnailSelection = { ids: readonly string[]; pivot?: string; focused?: string };
-type SlideNativeSelection = { slideId: string; ids: string[]; cell?: string; cellEnd?: string; chart?: ChartElement;
-  range?: SlideTextRange; thumbnails?: SlideThumbnailSelection };
-type SlideSelectionChange = { before?: SlideNativeSelection; after?: SlideNativeSelection };
 type WordViewportAnchor = { id: string; offset: number; top: number };
 type WordLayout = 'pages' | 'web' | 'outline';
 
@@ -269,8 +266,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordInactiveHighlight: Highlight | undefined;
   let wordTyping: { paragraphId: string; offset: number; format: Fields } | undefined;
   const wordViewSelectionKey = app.storage(':word-view-range:' + id);
-  const wordSelectionHistory = new Map<number, WordSelectionChange>();
-  const wordRevisionHistory = new Map<number, { before: string; after?: string; resolvedIndex?: number }>();
+  const wordSelectionHistory = new SelectionHistory<WordHistorySelection>();
+  const wordRevisionHistory = new SelectionHistory<{ id?: string; resolvedIndex?: number }>();
   let refreshWordRulers: (() => void) | undefined;
   let refreshWordFormattingMarks: (() => void) | undefined;
   let wordBodyWords = 0;
@@ -504,15 +501,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       mount();
     });
   }
-  const sheetHistory = new Map<number, { before?: SheetViewAnchor; after?: SheetViewAnchor }>();
+  const sheetHistory = new SelectionHistory<SheetViewAnchor>();
   let sheetNavigationVersion = 0;
   let sheetHistoryAnchor: { selection: SheetViewAnchor; navigation: number } | undefined;
   let groupedSheetIds: string[] = [];
   let sheetBeforeDrawing:string|undefined;
   let selectedDrawing: Fields | undefined;
   let shapeIds: string[] = [];
-  const slidePageSelections = new Map<string, Pick<SlideNativeSelection, 'ids' | 'cell' | 'cellEnd' | 'chart'>>();
-  const slideSelectionHistory = new Map<number, SlideSelectionChange>();
+  let slideFocus: ReturnType<typeof createSlideSelection>;
   let slideViewport: { mode: View['mode']; remember: () => void; preserve: () => (() => void) | undefined;
     measure: () => SlideViewport | undefined } | undefined;
   let slideModeViewport: SlideViewport | null | undefined;
@@ -633,7 +629,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
     });
   }
-  const pdfSelectionHistory = new Map<number, { before: ReturnType<typeof pdfHistoryAnchor>; after: ReturnType<typeof pdfHistoryAnchor> }>();
+  const pdfSelectionHistory = new SelectionHistory<ReturnType<typeof pdfHistoryAnchor>>();
   function pdfHistoryAnchor() {
     return { target:pdfTarget, location:pdfReader?.location(), pages:[...pdfPageSelection], pivot:pdfPagePivot };
   }
@@ -905,7 +901,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const beforeSheet = document?.format === 'xlsx' && !data.direction ? sortOrigin ?? sheetInput?.before ?? sheetView?.selectionAnchor() : undefined;
     const sheetNavigation = sheetNavigationVersion;
     const beforeSlide = document?.format === 'pptx' && !data.direction
-      ? slidePlacementBefore ?? slideNativeSelection(Boolean(slideNavigation)) : undefined;
+      ? slidePlacementBefore ?? slideFocus.capture(Boolean(slideNavigation)) : undefined;
     const beforePdf = document?.format === 'pdf' && !data.direction ? pdfHistoryAnchor() : undefined;
     const design = slideMasterSelection && obj(snapshot.presentation);
     const task = pendingMutation.then(async () => {
@@ -1142,9 +1138,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const movedPdfCursor = document.format === 'pdf' && update.cursor !== previousCursor;
       const relocatedChart = movedSheetCursor && mutation.kind==='sheet.moveChartToSheet';
       if (relocatedChart) selectedDrawing=undefined;
-      let restoredSheet: SheetViewAnchor | undefined;
-      if (movedSheetCursor && data.direction === 'undo') restoredSheet = sheetHistory.get(previousCursor)?.before;
-      if (movedSheetCursor && data.direction === 'redo') restoredSheet = sheetHistory.get(update.cursor)?.after;
+      let restoredSheet = movedSheetCursor ? sheetHistory.restore(data.direction, previousCursor, update.cursor) : undefined;
       if(movedSheetCursor&&['sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addCamera','sheet.addFormControl'].includes(text(mutation.kind))){
         const previous=list(sheets().find(item=>item.id===mutation.sheetId)?.drawings).map(item=>text(item.id));
         sheetDrawingRestore={sheet:text(mutation.sheetId),id:'',previous};
@@ -1157,8 +1151,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if ((movedSheetCursor || changedSheetInteraction) && (sheetInput || sheetSelection)) restoredSheet = information ? sheetInput?.before : sheetInput?.after ?? sheetSelection;
       else if (movedSheetCursor && mutation.kind === 'workbook.moveSheet') restoredSheet = beforeSheet;
       if (restoredSheet) sheetHistoryAnchor = { selection: restoredSheet, navigation: sheetNavigation };
-      if (movedWordCursor && data.direction === 'undo') wordHistorySelection = wordSelectionHistory.get(previousCursor)?.before ?? update.change?.selection;
-      if (movedWordCursor && data.direction === 'redo') wordHistorySelection = wordSelectionHistory.get(update.cursor)?.after ?? update.change?.selection;
+      if (movedWordCursor && (data.direction === 'undo' || data.direction === 'redo')) {
+        wordHistorySelection = wordSelectionHistory.restore(data.direction, previousCursor, update.cursor) ?? update.change?.selection;
+      }
       if (paperChange && movedWordCursor) {
         const after = paperChange.selection.after;
         if (paperChange.canRestore()) wordHistorySelection = after;
@@ -1193,8 +1188,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         slideTextRange = { ...slideTextRange, start, end: start };
       }
       if (document.format === 'pdf') {
-        const restored = movedPdfCursor && (data.direction === 'undo' ? pdfSelectionHistory.get(previousCursor)?.before
-          : data.direction === 'redo' ? pdfSelectionHistory.get(update.cursor)?.after : undefined);
+        const restored = movedPdfCursor && pdfSelectionHistory.restore(data.direction, previousCursor, update.cursor);
         if (restored) {
           pdf = restored.target.page;
           pdfTarget = restored.target;
@@ -1296,9 +1290,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }
       if (movedWordCursor) {
-        if (!data.direction) for (const cursor of wordRevisionHistory.keys()) {
-          if (cursor >= update.cursor) wordRevisionHistory.delete(cursor);
-        }
+        if (!data.direction && !reviewBefore) wordRevisionHistory.discardFrom(update.cursor);
         if (reviewBefore && !data.direction) {
           const index = reviewBefore.order.findIndex(item => item.id === reviewBefore.resolved);
           // Only the main button supplies an in-place result. The revision
@@ -1309,14 +1301,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const visible = new Set(editorUI.get('docx').wordLogicalRevisions(list(obj(snapshot.word).revisions)).filter(wordReview.visible).map(item => item.id));
           const after = resolved ? undefined : candidates.find(item => visible.has(item.id));
           const resolvedIndex = resolved ? index : undefined;
-          wordRevisionHistory.set(update.cursor, { before: reviewBefore.resolved, after: after && text(after.id), resolvedIndex });
+          wordRevisionHistory.record(update.cursor, { id: reviewBefore.resolved }, { id: after && text(after.id), resolvedIndex });
           if (reviewBefore.active === wordReview.activeId) locateWordReview(after && text(after.id), undefined, resolvedIndex);
         } else if (data.direction) {
-          const location = wordRevisionHistory.get(data.direction === 'undo' ? previousCursor : update.cursor);
-          if (location) {
-            if (data.direction === 'undo') locateWordReview(location.before);
-            else locateWordReview(location.after, undefined, location.resolvedIndex);
-          }
+          const location = wordRevisionHistory.restore(data.direction, previousCursor, update.cursor);
+          if (location) locateWordReview(location.id, undefined, location.resolvedIndex);
         }
       }
 
@@ -1416,10 +1405,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if(information&&movedSheetCursor)sheetView?.showValidationInfo(information);
       if(outlineChange&&document?.revision===update.revision)sheetView?.showOutlineResult(outlineChange);
       if (movedPdfCursor && beforePdf) {
-        for (const cursor of pdfSelectionHistory.keys()) if (cursor >= update.cursor) pdfSelectionHistory.delete(cursor);
         const after=pdfHistoryAnchor();
         if (pdfReselect?.page===after.target.page) after.target=pdfReselect;
-        pdfSelectionHistory.set(update.cursor, { before:beforePdf, after });
+        pdfSelectionHistory.record(update.cursor, beforePdf, after);
       }
       if (relocatedChart) {
         const destination=sheets().find(item=>mutation.targetSheetId?item.id===mutation.targetSheetId:item.kind==='chartSheet' && item.name===mutation.name);
@@ -1433,19 +1421,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             sheetView?.focus();
         }
       }
-      if (changedSheetInteraction) {
-        const source = sheetHistory.get(previousCursor)?.before;
-        sheetHistory.delete(previousCursor);
-        if (update.cursor===previousCursor) sheetHistory.set(update.cursor,{before:source ?? beforeSheet,after:restoredSheet ?? sheetView?.selectionAnchor()});
-      } else if (movedSheetCursor && !data.direction) {
-        for (const cursor of sheetHistory.keys()) if (cursor >= update.cursor) sheetHistory.delete(cursor);
-        sheetHistory.set(update.cursor, { before: beforeSheet, after: restoredSheet ?? sheetView?.selectionAnchor() });
+      if (changedSheetInteraction && movedSheetCursor) {
+        // The provisional step disappeared when the interaction was replaced.
+        sheetHistory.discardFrom(previousCursor);
+      } else if (changedSheetInteraction || movedSheetCursor && !data.direction) {
+        sheetHistory.record(update.cursor, beforeSheet, restoredSheet ?? sheetView?.selectionAnchor(), changedSheetInteraction);
       }
       if ((movedWordCursor || revisedWordPaste) && !data.direction) {
         if (disposed && wordSelection?.after) rememberWordRange(update.revision,wordSelection.after);
-        if (mergedTyping) beforeSelection=wordSelectionHistory.get(update.cursor)?.before ?? beforeSelection;
-        for (const cursor of wordSelectionHistory.keys()) if (cursor >= update.cursor) wordSelectionHistory.delete(cursor);
-        wordSelectionHistory.set(update.cursor, { before: beforeSelection, after: wordSelection?.after ?? currentWordRange() });
+        wordSelectionHistory.record(update.cursor, beforeSelection, wordSelection?.after ?? currentWordRange(), mergedTyping);
       }
       if (document?.format === 'docx' && ['word.insertMath', 'word.editMathSlot', 'word.writeMathLinear'].includes(text(mutation.kind))) {
         const paragraph = documentRoot.querySelector<HTMLElement>(`[data-paragraph="${CSS.escape(text(mutation.paragraphId))}"]`);
@@ -1513,12 +1497,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }
       if (movedSlideCursor && data.direction && currentSlideIntent && !slideMasterSelection) {
-        const anchor = data.direction === 'undo' ? slideSelectionHistory.get(previousCursor)?.before
-          : slideSelectionHistory.get(update.cursor)?.after;
-        if (anchor) restoreSlideNativeSelection(anchor, true);
+        const anchor = slideFocus.history.restore(data.direction, previousCursor, update.cursor);
+        if (anchor) slideFocus.restore(anchor, true);
       }
       if (movedSlideCursor && currentSlideIntent) {
-        if (slideNavigation) finishSlideNavigationEdit(slideNavigation, beforeSlide?.thumbnails, beforeSlideInsert);
+        if (slideNavigation) slideFocus.finishNavigation(slideNavigation, beforeSlide?.thumbnails, beforeSlideInsert);
         else if (beforeSlideInsert && currentSlide().id === beforeSlide?.slideId) {
           const pages = list(obj(snapshot.presentation).slides);
           const index = pages.findIndex(page => !beforeSlideInsert.has(page.id));
@@ -1582,8 +1565,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }
       if (movedSlideCursor && !data.direction) {
-        for (const cursor of slideSelectionHistory.keys()) if (cursor >= update.cursor) slideSelectionHistory.delete(cursor);
-        slideSelectionHistory.set(update.cursor, { before: beforeSlide, after: currentSlideIntent ? slideNativeSelection() : beforeSlide });
+        slideFocus.history.record(update.cursor, beforeSlide, currentSlideIntent ? slideFocus.capture() : beforeSlide);
       }
     });
     pendingMutation = task.catch(() => { if (sizeEdit) sizeEdit.committed = undefined });
@@ -2253,7 +2235,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (document.format === 'pptx') {
         slideViewport?.remember();
         slideModeViewport = slideViewport?.measure() ?? null;
-        if (!edit) slideEditorSelection = slideNativeSelection();
+        if (!edit) slideEditorSelection = slideFocus.capture();
       }
       // A successful mode transition advances the session revision even
       // without changing the AST. Bind the saved range to the source revision
@@ -2313,7 +2295,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (document.format === 'pptx' && edit && slideEditorSelection && selectionChoice === slideSelectionChoice
         && currentSlide().id === slideEditorSelection.slideId) {
-        restoreSlideNativeSelection({ ...slideEditorSelection, ...availableSlideSelection(currentSlide(), slideEditorSelection) });
+        slideFocus.restore({ ...slideEditorSelection, ...slideFocus.available(currentSlide(), slideEditorSelection) });
       }
     } finally {
       slideModeViewport = undefined;
@@ -5482,150 +5464,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const focused = window.document.activeElement;
     return focusedSlideThumbnail() ?? (ribbon.contains(focused) ? slideClipboardThumbnail : undefined);
   }
-  function slideNativeSelection(focusThumbnails = false): SlideNativeSelection | undefined {
-    const page = currentSlide();
-    const slideId = text(page.id);
-    if (!slideId) return;
-    const available = new Set(editorUI.get('pptx').slideTargets(list(page.elements)).map(({ shape }) => text(shape.id)));
-    const ids = shapeIds.filter(id => available.has(id));
-    const range = slideTextRange?.slideId === slideId && ids.includes(slideTextRange.shapeId) && slideTextRange.cellId === slideCell
-      ? { ...slideTextRange } : undefined;
-    return { slideId, ids, cell: ids.length === 1 ? slideCell : undefined, cellEnd: ids.length === 1 ? slideCellEnd : undefined,
-      chart: ids.length === 1 ? slideChartElement : undefined, range,
-      thumbnails: { ids: [...slidePageSelection.ids], pivot: slidePageSelection.pivot,
-        focused: focusThumbnails ? slideId : focusedSlideThumbnail() } };
-  }
-  function availableSlideSelection(page: Fields, selection: Pick<SlideNativeSelection, 'ids' | 'cell' | 'cellEnd' | 'chart'>, includeHidden = false) {
-    const visible = new Set<Fields>();
-    const targets = new Map<string, Fields>();
-    for (const { shape, parent } of editorUI.get('pptx').slideTargets(list(page.elements))) {
-      if (!includeHidden && shape.hidden === true || obj(shape.locks).noSelect === true || parent && !visible.has(parent)) continue;
-      visible.add(shape);
-      if (typeof shape.id === 'string') targets.set(shape.id, shape);
-    }
-    const ids = selection.ids.filter(id => targets.has(id));
-    const owner = ids.length === 1 ? targets.get(ids[0]!) : undefined;
-    const cell = selection.cell && owner?.type === 'table' && list(owner.rows).some(row => list(row.cells).some(cell =>
-      cell.id === selection.cell && !cell.horizontalMerge && !cell.verticalMerge)) ? selection.cell : undefined;
-    const cellEnd = editorUI.get('pptx').slideTableRange(owner, cell, selection.cellEnd) ? selection.cellEnd : undefined;
-    let chart = owner?.type === 'chart' ? selection.chart : undefined;
-    const appearance = obj(owner?.chartAppearance);
-    if (chart?.seriesIndex !== undefined && Array.isArray(appearance.hiddenSeries) && appearance.hiddenSeries.includes(chart.seriesIndex))
-      chart = { kind: 'plot' };
-    if (chart?.kind === 'legend' && !appearance.legend && !owner?.legend || chart?.kind === 'title' && appearance.titlePresent === false)
-      chart = { kind: 'area' };
-    return { ids, cell, cellEnd, chart };
-  }
-  function restoreSlideThumbnails(selection: SlideThumbnailSelection): void {
-    const available = new Set(list(obj(snapshot.presentation).slides).map(page => text(page.id)));
-    slidePageSelection.ids.clear();
-    for (const id of selection.ids) if (available.has(id)) slidePageSelection.ids.add(id);
-    slidePageSelection.pivot = selection.pivot && available.has(selection.pivot) ? selection.pivot : undefined;
-    slideNavigationView?.sync(selection.focused);
-  }
-  function finishSlideNavigationEdit(intent: SlideNavigationEdit, prior: SlideThumbnailSelection | undefined, before?: ReadonlySet<unknown>): void {
-    const pages = list(obj(snapshot.presentation).slides).map(page => text(page.id));
-    const inserted = before ? pages.filter(page => !before.has(page)) : [];
-    let active: string | undefined;
-    let selected: readonly string[];
-    switch (intent.kind) {
-      case 'insert':
-        active = inserted[0];
-        selected = inserted;
-        break;
-      case 'copy':
-        active = inserted[intent.slideIds.indexOf(intent.active)] ?? inserted[0];
-        selected = inserted;
-        break;
-      case 'move':
-        active = intent.active;
-        selected = intent.slideIds;
-        break;
-      case 'delete':
-        active = pages.includes(intent.active) ? intent.active : pages[Math.min(intent.position, pages.length - 1)];
-        selected = active ? [active] : [];
-        break;
-      case 'retain':
-        active = intent.active;
-        selected = prior?.ids ?? [];
-        break;
-    }
-    if (!active) return;
-    jumpToNativeSlide(active);
-    restoreSlideThumbnails({ ids: selected, pivot: active, focused: active });
-  }
-  function jumpToNativeSlide(slideId: string): HTMLElement | undefined {
-    const index = list(obj(snapshot.presentation).slides).findIndex(item => item.id === slideId);
-    if (index < 0) return;
-    if (slide !== index) openPage?.(index + 1);
-    return documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${index + 1}"]`) ?? undefined;
-  }
-  function restoreSlideNativeSelection(selection: SlideNativeSelection, reveal = false): void {
-    const surface = jumpToNativeSlide(selection.slideId);
-    if (!surface) return;
-    const shapes = new Map(editorUI.get('pptx').slideTargets(list(currentSlide().elements)).map(({ shape }) => [text(shape.id), shape]));
-    const ids = selection.ids.filter(id => shapes.has(id));
-    const cell = selection.cell && surface.querySelector(`[data-slide-cell="${CSS.escape(selection.cell)}"]`) ? selection.cell : undefined;
-    setSlideSelection(ids, surface, cell, cell ? selection.cellEnd : undefined,
-      ids.length === 1 && shapes.get(ids[0]!)?.type === 'chart' ? selection.chart : undefined);
-    const range = selection.range;
-    if (range && ids.includes(range.shapeId) && range.cellId === cell) {
-      const shape = shapes.get(range.shapeId);
-      const content = cell ? list(shape?.rows).flatMap(row => list(row.cells)).find(item => item.id === cell) : shape;
-      const maximum = text(content?.text).length;
-      slideTextRange = { ...range, start: Math.min(maximum, range.start), end: Math.min(maximum, range.end) };
-      paintSlideTextRange();
-      scheduleRibbon();
-    }
-    if (selection.thumbnails) restoreSlideThumbnails(selection.thumbnails);
-    if (reveal && ids.length) {
-      const choice = slideSelectionChoice;
-      requestAnimationFrame(() => {
-        if (disposed || choice !== slideSelectionChoice || surface !== currentSlideSurface()) return;
-        const target = surface.querySelector<HTMLElement>(cell ? `[data-slide-cell="${CSS.escape(cell)}"]`
-          : `[data-slide-shape="${CSS.escape(ids.at(-1)!)}"]`);
-        if (!target) return;
-        const object = target.getBoundingClientRect();
-        const viewport = documentRoot.getBoundingClientRect();
-        const x = object.right <= viewport.left ? object.left - viewport.left - 12
-          : object.left >= viewport.right ? object.right - viewport.right + 12 : 0;
-        const y = object.bottom <= viewport.top ? object.top - viewport.top - 12
-          : object.top >= viewport.bottom ? object.bottom - viewport.bottom + 12 : 0;
-        if (x || y) documentRoot.scrollBy(x, y);
-      });
-    }
-  }
-  function paintSlideTextRange(): void {
-    if (!CSS.highlights || document?.format !== 'pptx') return;
-    const selected = slideTextRange;
-    const shape = selected && documentRoot.querySelector(`.slide-surface[data-document-page="${slide + 1}"] [data-slide-shape="${CSS.escape(selected.shapeId)}"]`);
-    const box = selected?.cellId ? shape?.querySelector('[data-slide-cell="' + CSS.escape(selected.cellId) + '"]')
-      : shape?.querySelector(':scope > .slide-text-box');
-    if (!selected || selected.end <= selected.start || !box || selected.slideId !== currentSlide().id
-      || currentSlideInlineEditor(selected.shapeId, selected.cellId)?.root === window.document.activeElement) {
-      CSS.highlights.delete('office-slide-selection');
-      return;
-    }
-    const ranges: Range[] = [];
-    for (const span of box.querySelectorAll<HTMLElement>('[data-slide-text-offset]')) {
-      let offset = Number(span.dataset.slideTextOffset);
-      if (!Number.isFinite(offset)) continue;
-      const walker = window.document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
-      for (let content = walker.nextNode(); content instanceof Text; content = walker.nextNode()) {
-        const start = Math.max(0, selected.start - offset);
-        const end = Math.min(content.length, selected.end - offset);
-        offset += content.length;
-        if (end <= start) continue;
-        const range = window.document.createRange();
-        range.setStart(content, start);
-        range.setEnd(content, end);
-        ranges.push(range);
-      }
-    }
-    if (ranges.length) CSS.highlights.set('office-slide-selection', new Highlight(...ranges));
-    else CSS.highlights.delete('office-slide-selection');
-  }
-
   function configureSlideTool(drawing?: SlideDrawingTool, brush?: NonNullable<typeof slideBrush>): void {
     if (drawing || brush) stopSlideTableTool();
     const surface = currentSlideSurface();
@@ -6104,7 +5942,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const slideId = text(currentSlide().id);
         if (range && slideId) {
           slideTextRange = { slideId, shapeId, ...range };
-          paintSlideTextRange();
+          slideFocus.paintText();
         }
       }
       if (!focusCard) {
@@ -6786,7 +6624,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 if (!sameFormattingObject()) return;
                 formattingRange = slideTextRange;
                 if (field) slideFormattingInput = { field, valid: validFormatting };
-                paintSlideTextRange();
+                slideFocus.paintText();
               },
               focus: () => {
                 if (!validFormatting()) return;
@@ -6796,7 +6634,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 const selected = primary ? surface?.querySelector<HTMLElement>(
                   '[data-slide-shape="' + CSS.escape(primary) + '"]') : undefined;
                 (editor?.root ?? activeSlideCell() ?? selected ?? surface)?.focus({ preventScroll: true });
-                paintSlideTextRange();
+                slideFocus.paintText();
               },
               preview: style => {
                 undoFormatPreview?.();
@@ -6807,7 +6645,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 if (editor) {
                   if (!range || range.end <= range.start) return;
                   editor.previewSelection(style, range);
-                  undoFormatPreview = () => { editor.previewSelection(undefined, range); paintSlideTextRange() };
+                  undoFormatPreview = () => { editor.previewSelection(undefined, range); slideFocus.paintText() };
                 } else {
                   const targets = slideCell ? [activeSlideCell()]
                     : shapes.map(shape => currentSlideSurface()?.querySelector<HTMLElement>(
@@ -6819,10 +6657,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                   for (const preview of previews) preview.render(editorUI.get('pptx').formatSlideTextSelection(preview.paragraphs, style, range));
                   undoFormatPreview = () => {
                     for (const preview of previews) preview.render(preview.paragraphs);
-                    paintSlideTextRange();
+                    slideFocus.paintText();
                   };
                 }
-                paintSlideTextRange();
+                slideFocus.paintText();
               },
             },
             context: controls => { slideContext = controls },
@@ -7559,7 +7397,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     syncPdfSelectionStatus();
     renderInspector();
     syncSlidePreviewControls();
-    paintSlideTextRange();
+    if (document.format === 'pptx') slideFocus.paintText();
   }
   function flushWordRibbon(): void {
     if (document?.format !== 'docx' || !ribbonFrame) return;
@@ -9765,7 +9603,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!slideId) return;
       const clicked = target.closest<HTMLElement>('[data-slide-shape]');
       const clickedId = clicked?.dataset.slideShape;
-      const selection = slideNativeSelection();
+      const selection = slideFocus.capture();
       const selected = selection?.slideId === slideId && (!clickedId || selection.ids.includes(clickedId)) ? selection : undefined;
       const canvasRange = clicked && editorUI.get('pptx').slideCanvasTextSelection(clicked, slideId);
       const range = canvasRange || selected?.range;
@@ -9832,8 +9670,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!first || !sheetView) { app.showReferenceExcerpt(value, true); return }
       sheetView.restoreSelection({ sheet: anchor.sheet, active: first.start, origin: first.start, extent: first.end, additional });
     } else if (anchor.format === 'pptx') {
-      if (!jumpToNativeSlide(anchor.slideId)) { app.showReferenceExcerpt(value, true); return }
-      restoreSlideNativeSelection({ slideId: anchor.slideId, ids: anchor.shapes, cell: anchor.cell,
+      if (!slideFocus.jump(anchor.slideId)) { app.showReferenceExcerpt(value, true); return }
+      slideFocus.restore({ slideId: anchor.slideId, ids: anchor.shapes, cell: anchor.cell,
         range: anchor.range && { slideId: anchor.slideId, ...anchor.range } });
     } else if (anchor.format === 'pdf') {
       if (anchor.rect) pdfReader?.showOcrRegion(anchor.page,
@@ -10271,8 +10109,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         || document.cursor!==cursor+1 || document.revision===revision || !wordNodes.has(id)
         || !documentRoot.getClientRects().length || wordColorTarget!==target)return;
       const range=editorUI.get('docx').wordParagraphSelection(id,start,end);
-      const change=wordSelectionHistory.get(document.cursor);
-      if(change)wordSelectionHistory.set(document.cursor,{before:change.before,after:range});
+      wordSelectionHistory.refine(document.cursor,range);
       placeWordRange?.(range,true);
     };
     return Object.assign(release, { isCurrent,selectLink });
@@ -11891,7 +11728,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 if (!ownsRange()) return;
                 slideMenus?.closeTools();
                 if (cancelled) slideTextRange = undefined;
-                paintSlideTextRange();
+                slideFocus.paintText();
                 scheduleRibbon();
               },
             });
@@ -12134,7 +11971,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                   ...(obj(obj(placement.shape.textBody).properties).vertical==='east-asian-vertical'?{vertical:'east-asian-vertical'}:{}),
                 } });
               } catch (error) {
-                if (stillPlacedHere()) restoreSlideNativeSelection(placement.before);
+                if (stillPlacedHere()) slideFocus.restore(placement.before);
                 throw error;
               }
               return;
@@ -12172,7 +12009,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               slideTextPlacement = undefined;
               node.remove();
               if (!committed && !cancelled && placement.recovery) slideRecovery.forget(placement.recovery);
-              if (restore) restoreSlideNativeSelection(placement.before);
+              if (restore) slideFocus.restore(placement.before);
               if (focus) {
                 const prior = shapeIds.at(-1);
                 const target = prior ? surface.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(prior) + '"]') : undefined;
@@ -12183,7 +12020,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             resumeSlideProjection();
             slideMenus?.closeTools();
             if (cancelled && slideTextRange?.slideId === slideId && slideTextRange.shapeId === shapeId) slideTextRange = undefined;
-            paintSlideTextRange();
+            slideFocus.paintText();
           };
           const edit = (range?: SlideTextEntry) => {
             const initial = range ?? (slideTextRange?.slideId === slideId && slideTextRange.shapeId === shapeId ? slideTextRange : undefined);
@@ -12240,7 +12077,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const placeTextBox = (bounds: SlideTextBoxBounds, recovery?: FailedSlideText, vertical=false) => {
           if (surface !== currentSlideSurface() || document?.mode !== 'edit' || slideMasterSelection || editingSignal.aborted) return;
           currentSlideInlineEditor()?.finish();
-          const before = slideNativeSelection();
+          const before = slideFocus.capture();
           if (!before || before.slideId !== item.id) return;
           setSlideSelection([], surface);
           const shape = { type: 'shape', id: recovery?.address.shapeId ?? 'text-placement:' + crypto.randomUUID(),
@@ -13223,10 +13060,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             deactivateSlideInteractions(previous);
             if (!editable || !previous) return;
             const pageId = text(slides[number - 1]?.id);
-            const saved = slideTextPlacement?.slideId === pageId ? slideTextPlacement.before
-              : { ids: shapeIds, cell: slideCell, cellEnd: slideCellEnd, chart: slideChartElement };
-            if (pageId && saved.ids.length) slidePageSelections.set(pageId, { ...saved, ids: [...saved.ids] });
-            else slidePageSelections.delete(pageId);
+            slideFocus.remember(pageId, slideTextPlacement?.slideId === pageId ? slideTextPlacement.before : undefined);
             slideHoverReset.get(previous)?.();
             const editor = previous.querySelector<HTMLElement>('[data-slide-inline-editor]');
             if (editor) slideInlineEditors.get(editor)?.finish();
@@ -13256,8 +13090,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               slideNavigationView?.pageChanged(index);
               selectSlideSection(undefined);
               if (slidePathTarget) setSlidePathTarget();
-              const remembered = editable ? slidePageSelections.get(text(slides[slide]?.id)) : undefined;
-              const restored = remembered && availableSlideSelection(slides[slide]!, remembered);
+              const restored = editable ? slideFocus.recall(slides[slide]!) : undefined;
               shapeIds = restored ? restored.ids : [];
               slideCell = restored ? restored.cell : undefined;
               slideCellEnd = restored ? restored.cellEnd : undefined;
@@ -13268,7 +13101,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 JSON.stringify({ slideId: slides[slide]?.id, ids: shapeIds, cell: slideCell, cellEnd: slideCellEnd }));
               else if (editable) localStorage.removeItem(slideSelectionKey);
               slideTextRange = undefined;
-              paintSlideTextRange();
+              slideFocus.paintText();
               paintSlideSelection(documentRoot, []);
               if (shapeIds.length) paintSlideSelection(pages[slide] ?? null, shapeIds, slideCell, slideCellEnd);
               if (previous?.contains(window.document.activeElement)) documentRoot.focus({ preventScroll: true });
@@ -14234,6 +14067,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         objects: {copy: copySlideObjects, cut: cutSlideObjects, paste: pasteSlideObjects},
       } satisfies Parameters<typeof createSlideClipboardSelection>[0];
       const presentation = editorUI.get('pptx');
+      slideFocus = presentation.createSlideSelection({
+        documentRoot, currentSlide, focusedSlideThumbnail, currentSlideSurface, currentSlideInlineEditor,
+        setSlideSelection, scheduleRibbon, thumbnails: slidePageSelection,
+        get index() { return slide },
+        get slides() { return list(obj(snapshot.presentation).slides) },
+        get selection() { return { ids: shapeIds, cell: slideCell, cellEnd: slideCellEnd, chart: slideChartElement } },
+        get choice() { return slideSelectionChoice },
+        get disposed() { return disposed },
+        get range() { return slideTextRange },
+        set range(value) { slideTextRange = value },
+        openPage: page => openPage?.(page),
+        syncThumbnails: focus => slideNavigationView?.sync(focus),
+      });
       slideClipboard = presentation.createSlideClipboardSelection(selection);
       slideMenus = presentation.createSlideCanvasMenus(selection, {
         documentRoot, host, textActions: slideClipboard.textActions, referenceAction,
@@ -14252,7 +14098,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         track: popup => { slideFormattingPopup = popup },
       });
       slideRecovery = presentation.createSlideTextRecovery({
-        app, id, jumpToNativeSlide, currentSlideSurface, selectSlideShape,
+        app, id, jumpToNativeSlide: slideFocus.jump, currentSlideSurface, selectSlideShape,
         textEditors: slideTextEditors, cellEditors: slideCellEditors, textBoxPlacers: slideTextBoxPlacers,
         get editable() { return !disposed && document?.mode === 'edit' },
         get presentation() { return obj(snapshot.presentation) },
@@ -14447,7 +14293,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           } catch { /* Ignore a damaged selection record. */ }
         }
         if (value.document.mode === 'edit') {
-          const selected = availableSlideSelection(slides[slide] ?? {}, {
+          const selected = slideFocus.available(slides[slide] ?? {}, {
             ids: shapeIds, cell: slideCell, cellEnd: slideCellEnd, chart: slideChartElement,
           }, true);
           shapeIds = selected.ids;
@@ -14486,7 +14332,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           // the viewer's range when undo rebuilds the paper.
           if (movement.to === movement.from + 1 &&
               value.document.cursor === document.cursor + 1) {
-            wordSelectionHistory.set(value.document.cursor, { before: range, after: wordHistorySelection });
+            wordSelectionHistory.record(value.document.cursor, range, wordHistorySelection);
           }
         }
       }
@@ -14649,7 +14495,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (state.cursor !== document.cursor) {
           if (document.format === 'docx') { wordSelectionHistory.clear(); wordRevisionHistory.clear() }
           if (document.format === 'xlsx') sheetHistory.clear();
-          if (document.format === 'pptx') slideSelectionHistory.clear();
+          if (document.format === 'pptx') slideFocus.history.clear();
           if (document.format === 'pdf') pdfSelectionHistory.clear();
         }
         await load(true, undefined, state.wordPositionChanges &&

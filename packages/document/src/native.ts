@@ -251,13 +251,15 @@ export class NativeFormat implements DocumentEngine {
     const password = outputPassword ?? (saveId !== undefined && native?.encrypted?.() ? source.password : undefined);
     if (password !== undefined && !native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
     if (saveId !== undefined && (typeof saveId !== 'string' || !saveId.trim())) throw new Error('无效的保存标识');
+    const useOriginal = outputPassword === undefined && unchanged && this.driver.originalIfUnchanged;
     const attempt = saveId === undefined ? undefined : { saveId };
     if (attempt) {
-      if (native) this.driver.compatibility?.checkSave?.(native);
+      if (native) this.driver.compatibility?.checkSave?.(native,
+        useOriginal && options?.newFile === true ? 'original-copy' : 'save');
       this.publications.set(live, attempt);
     }
     try {
-      const serialized = !native || (outputPassword === undefined && unchanged && this.driver.originalIfUnchanged)
+      const serialized = !native || useOriginal
         ? source.bytes
         : attempt && native.serializeForSave ? native.serializeForSave(password, signal)
         : password !== undefined ? native.serializeEncrypted!({ password }) : native.serialize();

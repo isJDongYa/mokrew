@@ -154,13 +154,8 @@ test('PDF-K-191/193/200 only the verified redacted output is available in a sepa
   const base=owner.context({workspace,session},new AbortController().signal);
   const context={...base,callId:'release-only',turnId:'release',session:{...base.session,
     turns:[{input:{references:[{kind:'document',documentId:other}]},steps:[]}]}};
-  const call=async(name,args)=>{
-    const plan=await runtime.tools.prepare(name,args,context);
-    let result=await plan.execute();
-    if(result.detailResource) result=JSON.parse(runtime.resources.bytes(result.detailResource));
-    if (!result.ok) throw new Error(result.text);
-    return result;
-  };
+  const {invokeInTurn}=await import('../document-agent-fixture.mjs');
+  const call=(name,args)=>invokeInTurn(runtime,context,name,args);
   const agentRead=async args=>JSON.parse((await call('document_read',args)).text).content;
   const release=await agentRead({id:other,pdf:{scope:'text'}});
   assert.notEqual(release.documentId,before.documentId);

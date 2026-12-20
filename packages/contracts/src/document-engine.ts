@@ -40,6 +40,8 @@ export interface DocumentAsset { bytes: Uint8Array; mimeType: string }
 export interface DocumentCompileOptions {
   password?: string;
   saveId?: string;
+  /** Set by the destination owner for a new file. Never supplied by document commands. */
+  newFile?: boolean;
   copy?: CopyConfirmation;
   signal?: AbortSignal;
 }

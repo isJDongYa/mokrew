@@ -148,6 +148,32 @@ test('ordinary local safety checks do not require a receiver or mutate an author
   assert.deepEqual(await engine.serialize('a',false),new Uint8Array([0]));
 });
 
+test('only an exact source copy to a new file is identified as original-copy by the save policy', async t => {
+  const checked = [];
+  const engine = new NativeFormat('pptx', {
+    originalIfUnchanged: true,
+    compatibility: { version:'1', review:()=>flags, checkSave(_,operation) { checked.push(operation) } },
+    open: async () => ({
+      outputReceipt:()=>true, restoreCleanCursor(){}, acceptSaved(){}, close(){},
+      serialize:()=>new Uint8Array([2]), serializeEncrypted:()=>new Uint8Array([3]),
+    }),
+  });
+  t.after(()=>engine.release());
+  await engine.open({id:'a',name:'a.pptx',bytes:new Uint8Array([1]),history:[],cursor:0,cleanCursor:0});
+  for (const [saveId,unchanged,options,expected,byte] of [
+    ['overwrite',true,{},'save',1],
+    ['original',true,{newFile:true},'original-copy',1],
+    ['modified',false,{newFile:true},'save',2],
+    ['encrypted',true,{newFile:true,password:'fixture'},'save',3],
+  ]) {
+    const bytes=await engine.serialize('a',unchanged,{saveId,...options});
+    assert.deepEqual(bytes,new Uint8Array([byte]));
+    assert.equal(checked.pop(),expected);
+    engine.saved('a',bytes,saveId);
+  }
+  assert.equal(checked.length,0);
+});
+
 test('receipts also identify an unchanged original, including revision zero',async t=>{
   let revision=0;
   const acknowledgements=[];

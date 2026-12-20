@@ -25,7 +25,7 @@ export type CompatibilityAdapter = {
   // Providers only receive their own bound session. They resolve scope,
   // effective settings, permissions and dependencies through that session's AST.
   review(native: NativeSession, request: ReviewContext): ReviewResult | Promise<ReviewResult>;
-  checkSave?(native: NativeSession): void;
+  checkSave?(native: NativeSession, operation: 'save' | 'original-copy'): void;
 };
 function labels(value: readonly string[]): readonly string[] {
   if (!Array.isArray(value) || value.length>4096) fail('文档检查范围无效');

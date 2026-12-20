@@ -131,7 +131,7 @@
   "worksheet-output": {"script": "scripts/xlsx-checks/worksheet-output.mjs", "input": "environment", "minimum": 3},
   "protection-access": {"script": "scripts/xlsx-checks/protection-access.mjs", "input": "environment", "minimum": 15},
   "delimited": {"script": "scripts/xlsx-checks/delimited.mjs", "input": "environment", "minimum": 10},
-  "table-filters": {"script": "scripts/xlsx-checks/table-filters.mjs", "input": "environment", "minimum": 12},
+  "table-filters": {"script": "scripts/xlsx-checks/table-filters.mjs", "input": "environment", "minimum": 13},
   "formula-inputs": {"script": "scripts/xlsx-checks/formula-inputs.mjs", "input": "environment", "minimum": 1},
   "operand-edits": {"script": "scripts/xlsx-checks/operand-edits.mjs", "input": "environment", "minimum": 1},
   "view-selection": {"script": "scripts/xlsx-checks/view-selection.mjs", "input": "environment", "minimum": 3},

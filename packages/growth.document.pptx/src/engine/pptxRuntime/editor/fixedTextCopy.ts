@@ -1,8 +1,18 @@
-import { renderPage, type Source } from '../render/pageRaster.js';
 import { applyPptxTransaction } from './transaction.js';
 
 type Fields = Readonly<Record<string, any>>;
-type Draft = { ast: Fields; sourceEntries: ReadonlyMap<string, Uint8Array>; revision: number };
+export type Draft = { ast: Fields; sourceEntries: ReadonlyMap<string, Uint8Array>; revision: number };
+
+// The command planner consumes layout observations only. The session owns the
+// renderer and supplies the same measurement for preflight and verification.
+export type MeasureBoxes = (source: {ast: Fields; entries: Draft['sourceEntries']; snapshot: string},
+  slide: Fields, signal?: AbortSignal) => readonly {
+    shapeId: string; cellId?: string; inherited: boolean; fit: string; scale: number;
+    lineSpaceReduction?: number; measured: boolean; limitations: readonly unknown[];
+    clippedRanges: readonly unknown[]; overflow: {x: number; y: number};
+    fonts: readonly {fallback?: boolean; digest?: string}[];
+    lines: readonly {end?: number}[];
+  }[];
 type Fit = {
   page: number; shapeId: string; slideId: string; scale: number; sizes: number[];
   fontIds: string[]; breaks: number[];
@@ -10,9 +20,9 @@ type Fit = {
 
 // Measure on the current AST. Only include explicit normal AutoFit text.
 // Inherited and unfamiliar content must not be converted to guessed styles.
-export function planFixedText(draft: Draft, snapshot: string, omitHidden: boolean, signal?: AbortSignal,
+export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBoxes, omitHidden: boolean, signal?: AbortSignal,
   selected?: {slideId:string;shapeId:string}) {
-  const source:Source = {ast:draft.ast,entries:draft.sourceEntries,snapshot};
+  const source = {ast:draft.ast,entries:draft.sourceEntries,snapshot};
   const commands: Fields[] = [], changes:Fit[] = [], blockers:string[] = [];
   const pages: Fields[] = draft.ast.presentation.slides;
   for (const [index,slide] of pages.entries()) {
@@ -25,7 +35,7 @@ export function planFixedText(draft: Draft, snapshot: string, omitHidden: boolea
     }
     slide.elements.forEach(visit);
     if (!candidates.length) continue;
-    const {boxes}=renderPage(source,slide,{width:640},signal);
+    const boxes=measure(source,slide,signal);
     for (const shape of candidates) {
       const {id:shapeId}=shape;
       const slideId=slide.id, page=index+1;
@@ -66,7 +76,7 @@ export function planFixedText(draft: Draft, snapshot: string, omitHidden: boolea
   if (!blockers.length) {
     try {
       const probe=applyPptxTransaction(draft,{kind:'document.batch',commands},{signal,dryRun:true},draft.revision);
-      verifyFixedText(probe,changes,snapshot,signal);
+      verifyFixedText(probe,changes,snapshot,measure,signal);
     } catch(error) {
       signal?.throwIfAborted();
       blockers.push(error instanceof Error ? error.message : String(error));
@@ -75,13 +85,13 @@ export function planFixedText(draft: Draft, snapshot: string, omitHidden: boolea
   return {commands,changes,blockers};
 }
 
-export function verifyFixedText(draft:Pick<Draft, "ast"|"sourceEntries">, changes:Fit[], snapshot:string, signal?:AbortSignal) {
+export function verifyFixedText(draft:Pick<Draft, "ast"|"sourceEntries">, changes:Fit[], snapshot:string, measure:MeasureBoxes, signal?:AbortSignal) {
   if (!changes.length) return;
-  const source:Source={ast:draft.ast,entries:draft.sourceEntries,snapshot};
+  const source={ast:draft.ast,entries:draft.sourceEntries,snapshot};
   for (const slideId of new Set(changes.map(c=>c.slideId))) {
     const slide=draft.ast.presentation.slides.find((s:Fields)=>s.id===slideId);
     if (!slide) throw new Error('固定字号的来源页面已变更。');
-    const {boxes}=renderPage(source,slide,{width:640},signal);
+    const boxes=measure(source,slide,signal);
     for (const c of changes.filter(item=>item.slideId===slideId)) {
       const b=boxes.find(item=>!item.cellId && !item.inherited && item.shapeId===c.shapeId);
       if (!b || !b.measured || b.scale!==1 || b.fit!=='none' || b.clippedRanges.length || b.overflow.x || b.overflow.y ||

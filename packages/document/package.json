@@ -11,6 +11,7 @@
     "./drawing/shapePresets": { "types": "./src/drawing/shapePresets.ts", "default": "./dist/drawing/shapePresets.js" },
     "./ui/document-inline": { "types": "./src/ui/document-inline.ts", "default": "./dist/ui/document-inline.js" },
     "./ui/document-search": { "types": "./src/ui/document-search.ts", "default": "./dist/ui/document-search.js" },
+    "./ui/selection-history": { "types": "./src/ui/selection-history.ts", "default": "./dist/ui/selection-history.js" },
     "./ui/document-output": { "types": "./src/ui/document-output.ts", "default": "./dist/ui/document-output.js" },
     "./ui/office-properties": { "types": "./src/ui/office-properties.ts", "default": "./dist/ui/office-properties.js" },
     "./ui/office-images": { "types": "./src/ui/office-images.ts", "default": "./dist/ui/office-images.js" },

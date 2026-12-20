@@ -26,7 +26,7 @@ import { localSlideRules, slideRenderOptions, slideTargets } from './render/fitP
 import { createPptxPageCache } from './render/pageCache.js';
 import { resetPptxFontIndex } from './render/localFonts.js';
 import { createFrameProjection } from './render/authorFrames.js';
-import { candidateTextFit, compareLayout, inspectPage } from './render/pageInspection.js';
+import { candidateTextFit, compareLayout, inspectPage, measurePageText } from './render/pageInspection.js';
 import { searchPptxPresentation } from './render/searchProjection.js';
 import { editPlan } from './editor/editPlan.js';
 import { drawingRevisionJournal } from './ast/drawingRevision.js';
@@ -133,6 +133,10 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   let encryptedSource = options.encryptedSource === true;
   const pageCache = createPptxPageCache(options.pageCacheBytes);
   const rules = localSlideRules(options.rules);
+  const targetMeasurement = target => {
+    const renderOptions = slideRenderOptions(target, rules);
+    return (source, shape, signal) => candidateTextFit(source, shape, signal, renderOptions);
+  };
   const exports = createPptxExportQueue(pageCache, rules);
   const sessionId = 'pptx:' + randomBytes(16).toString('hex');
   const sourceDigest = sha256Hex(input);
@@ -241,7 +245,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     };
     // A later edit may refer to a newly allocated row or column by its stable key.
     // Recovery must reproduce those native IDs before replaying the next edit.
-    const fitted=command.fitTarget===undefined ? undefined : prepareTargetFit(working,command,rules,signal);
+    const fitted=command.fitTarget===undefined ? undefined : prepareTargetFit(working,command,targetMeasurement,signal);
     const resolved=fitted?.combined ?? command;
     const tracks = tableTrackJournal(replayTrackIds);
     const modifications = drawingRevisionJournal(replayModificationIds);
@@ -360,7 +364,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         throw new Error('请选择单个文本框的文字修改。');
       const before=snapshot();
       if (previewOptions.target!==undefined || command.fitTarget!==undefined) return {revision,targets:slideTargets,
-        ...prepareTargetFit(before,{...command,fitTarget:previewOptions.target??command.fitTarget},rules,signal)};
+        ...prepareTargetFit(before,{...command,fitTarget:previewOptions.target??command.fitTarget},targetMeasurement,signal)};
       const tryEdit=edit=>applyPptxTransaction(before,edit,{...options,signal,dryRun:true},revision);
       const draft=tryEdit(command);
       const measure=candidate=>candidateTextFit({ast:candidate.ast,entries:candidate.sourceEntries,
@@ -671,10 +675,10 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       }
       assertEditable();
       const draft = snapshot();
-      const plan = planDeliveryCopy(draft, sessionId + '@' + revision, previewOptions.selection, previewOptions.signal);
+      const plan = planDeliveryCopy(draft, sessionId + '@' + revision, previewOptions.selection, measurePageText, previewOptions.signal);
       if (previewOptions.view === 'presentation-delivery-plan') return plan.preview;
       if (plan.preview.confirmation !== previewOptions.confirmation) throw new Error('文稿或清理范围已变化，请重新检查交付影响。');
-      const candidate = prepareDeliveryCopy(draft, plan, previewOptions.signal);
+      const candidate = prepareDeliveryCopy(draft, plan, measurePageText, previewOptions.signal);
       previewOptions.signal?.throwIfAborted();
       const compiled = compilePptxArchive(candidate.ast, candidate.sourceEntries, initialEntries);
       previewOptions.signal?.throwIfAborted();
@@ -827,7 +831,10 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         compile:copy=>compilePptxArchive(copy.ast,copy.sourceEntries,initialEntries).bytes,
       },request);
     },
-    checkSave() {
+    checkSave(operation) {
+      // An unchanged copy retains the complete source package and its edit policy.
+      // No edit grant is issued. The recipient must authenticate independently.
+      if (operation === 'original-copy' && documentAst === initialAst) return;
       assertEditable();
       if(documentAst!==initialAst && digitalSignatureParts.length)
         throw new Error('签名演示文稿需要先明确移除数字签名。');

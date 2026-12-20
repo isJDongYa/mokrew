@@ -11,7 +11,7 @@ import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
 
 type PresentationSession = NativeSession & {
   compatibility(request:ReviewContext,canvas:boolean):ReviewResult;
-  checkSave():void;
+  checkSave(operation: 'save' | 'original-copy'): void;
   inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): unknown;
   validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
 };
@@ -26,7 +26,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
     compatibility:{
       version:'pptx-compatibility/1',
       targets:slideTargets,
-      checkSave:native=>(native as PresentationSession).checkSave(),
+      checkSave:(native,operation)=>(native as PresentationSession).checkSave(operation),
       async review(native,request) {
         const session=native as PresentationSession;
         if (!device) return session.compatibility(request,true);

@@ -5,6 +5,7 @@ import { applyPptxTransaction } from './editor/transaction.js';
 import { planFixedText, verifyFixedText } from './editor/fixedTextCopy.js';
 import { localFontGeneration, localFont } from './render/localFonts.js';
 import { slideRenderOptions, type SlideRules } from './render/fitPolicy.js';
+import { measurePageText } from './render/pageInspection.js';
 import { renderPage } from './render/pageRaster.js';
 import { chartSourceOwners } from './ast/chartSharing.js';
 
@@ -128,7 +129,7 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
     const owner=selected.find(o=>o.id===object);
     if(!owner?.shape?.textBody || selected.length!==1) issue(object??whole,'select-one-text-shape','blocked');
     else {
-      const plan=planFixedText(draft,version,false,signal,{slideId:owner.slide.id,shapeId:owner.shape.id});
+      const plan=planFixedText(draft,version,measurePageText,false,signal,{slideId:owner.slide.id,shapeId:owner.shape.id});
       if(plan.blockers.length || plan.changes.length!==1) issue(owner.id,'cannot-fix-text-losslessly','blocked');
       else {
         const change=plan.changes[0]!;
@@ -143,7 +144,7 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
           compile(signal) {
             signal?.throwIfAborted();
             const candidate=applyPptxTransaction(draft,{kind:'document.batch',commands:plan.commands},{signal},draft.revision);
-            verifyFixedText(candidate,plan.changes,version,signal);
+            verifyFixedText(candidate,plan.changes,version,measurePageText,signal);
             signal?.throwIfAborted();
             return compile({...candidate,revision:draft.revision});
           },

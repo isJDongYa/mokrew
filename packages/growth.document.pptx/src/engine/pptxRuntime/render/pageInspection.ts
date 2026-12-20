@@ -153,6 +153,10 @@ function resizeProposal(box: TextBox, slide: Props, page: Props, afterEdit = fal
 
 // The caller measures the candidate AST. Merely opening the presentation or
 // moving the caret cannot produce a persistent transform.
+export function measurePageText(source: Source, slide: Props, signal?: AbortSignal) {
+  return renderPage(source, slide, {width:640}, signal).boxes;
+}
+
 export function candidateTextFit(source:Source, target:{slideId:string;shapeId:string}, signal?:AbortSignal, options?:Props) {
   const {slide}=selectPptxPage(source.ast.presentation,{slideId:target.slideId});
   const raster=renderPage(source,slide,{width:640,...options},signal);

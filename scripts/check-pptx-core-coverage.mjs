@@ -37,7 +37,8 @@ const suites = [
   'ole-fallback', 'package', 'parser-ast', 'path-points', 'powerpoint-media-timing',
   'shape-adjustments', 'slide-notes', 'slide-relationships', 'table-style-presence', 'text-effects',
   'text-paint', 'transitional-compatibility', 'visual-reference', 'vml-group-clip', 'vml-source-inspection',
-  'vml', 'wordart',
+  'vml', 'wordart', 'geometry-boundaries', 'linked-range', 'local-rules', 'object-branches',
+  'page-identities', 'playback-revisions', 'table-frames', 'fit-solver', 'fixed-fit', 'transaction-effects',
 ];
 const scripts = join(root, 'scripts');
 async function run(suite) {
@@ -51,7 +52,7 @@ async function run(suite) {
   mkdirSync(artifact);
   const child = spawn(process.execPath, ['--import', pathToFileURL(join(scripts, 'pptx-ast-guard.mjs')).href,
     join(scripts, 'check-pptx-' + suite + '.mjs'), input, artifact], {
-    cwd: root, env: { ...process.env, MOKREW_DOCUMENT_TREE: tree, MOKREW_PPTX_GUARD_REPORT: report },
+    cwd: root, env: { ...process.env, MOKREW_TEST1_DIR: test1, MOKREW_DOCUMENT_TREE: tree, MOKREW_PPTX_GUARD_REPORT: report },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';

@@ -1,4 +1,4 @@
-import { planFixedText, verifyFixedText } from './fixedTextCopy.js';
+import { planFixedText, verifyFixedText, type Draft, type MeasureBoxes } from './fixedTextCopy.js';
 import { planConventionalPaths } from '../ast/conventionalPaths.js';
 import { deliveryChoices as choices, type DeliveryPolicy } from '../ast/deliveryCopy.js';
 import { pptxDependencyUsage } from '../ast/dependencies.js';
@@ -8,10 +8,9 @@ import { decodePptxStaticPicture, encodePptxPicture, pptxPictureCanvas } from '.
 import { applyPptxTransaction } from './transaction.js';
 
 type Fields = Readonly<Record<string, any>>;
-type Draft = { ast: Fields; sourceEntries: ReadonlyMap<string, Uint8Array>; revision: number };
 type Picture = { slideId: string; shapeId: string; source: string; mime: string; crop: Fields; shared: boolean };
 
-export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unknown, signal?: AbortSignal) {
+export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unknown, measure: MeasureBoxes, signal?: AbortSignal) {
   if (!Array.isArray(selection) || !selection.length || selection.some(k => !choices.includes(k))
     || new Set(selection).size !== selection.length) throw new TypeError('请选择交付副本的处理范围。');
   const { presentation: deck, source } = draft.ast;
@@ -59,7 +58,7 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
   }
   if (policy.hiddenSlides && hiddenSlides.length === deck.slides.length) blockers.push('至少需要保留一页。');
   if (policy.croppedImages && pictures.length > 64) blockers.push('裁剪对象超过单份副本的处理上限。');
-  const fixed = policy.fixedText ? planFixedText(draft,snapshot,policy.hiddenSlides,signal) : undefined;
+  const fixed = policy.fixedText ? planFixedText(draft,snapshot,measure,policy.hiddenSlides,signal) : undefined;
   if (fixed) blockers.push(...fixed.blockers);
   const properties = deck.package.properties;
   const personalProperties = ['creator','lastModifiedBy','lastPrinted'].filter(k=>properties.core?.[k] !== undefined)
@@ -75,7 +74,7 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
 
 // Build an isolated candidate with the same locked-target and relationship
 // checks as a human edit. Only the explicit export path can enter this step.
-export function prepareDeliveryCopy(draft: Draft, plan: ReturnType<typeof planDeliveryCopy>, signal?: AbortSignal) {
+export function prepareDeliveryCopy(draft: Draft, plan: ReturnType<typeof planDeliveryCopy>, measure: MeasureBoxes, signal?: AbortSignal) {
   const { policy, pictures, preview } = plan;
   if (preview.blockers.length) throw new Error(preview.blockers.join('、'));
   const commands: Fields[] = [...(plan.fixed?.commands ?? [])];
@@ -99,6 +98,6 @@ export function prepareDeliveryCopy(draft: Draft, plan: ReturnType<typeof planDe
       { kind: 'presentation.setImageCrop', slideId, shapeId, crop: { left: 0, top: 0, right: 0, bottom: 0 } });
   }
   const candidate = commands.length ? applyPptxTransaction(draft, { kind: 'document.batch', commands }, { signal }, draft.revision) : draft;
-  if (plan.fixed) verifyFixedText(candidate,plan.fixed.changes,preview.snapshot,signal);
+  if (plan.fixed) verifyFixedText(candidate,plan.fixed.changes,preview.snapshot,measure,signal);
   return { ...candidate, ast: Object.freeze({ ...candidate.ast, deliveryCopy: policy }) };
 }

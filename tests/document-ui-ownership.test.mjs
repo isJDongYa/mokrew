@@ -1,3 +1,5 @@
+import { createSlideSelection } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-selection.js';
+import { SelectionHistory } from '../dist/tree/node_modules/@mokrew/document/dist/ui/selection-history.js';
 import { captureOutput } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-output.js';
 import { waitForDocumentMatch } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-search.js';
 import assert from 'node:assert/strict';
@@ -134,4 +136,100 @@ test('document output rejects a different source, later revision and closed view
   view.abort();
   assert.throws(next.check, { name: 'AbortError' });
   assert.throws(() => captureOutput(host, 'changed'), { name: 'AbortError' });
+});
+
+test('selection restoration follows the committed undo edge and drops abandoned redo positions', () => {
+  const history = new SelectionHistory();
+  history.record(1, 'p1', 'p2');
+  history.record(2, 'p2', 'p3');
+  history.record(3, 'p3', 'p4');
+  assert.equal(history.restore('undo', 3, 2), 'p3');
+  assert.equal(history.restore('redo', 2, 3), 'p4');
+  history.record(2, 'p2', 'replacement');
+  assert.equal(history.restore('redo', 1, 2), 'replacement');
+  assert.equal(history.restore('redo', 2, 3), undefined);
+  assert.equal(history.restore('undo', 1, 0), 'p1');
+  assert.equal(history.restore('edit', 1, 2), undefined);
+});
+
+test('typing and replacement preserve the first selection and only refine the committed result', () => {
+  const history = new SelectionHistory();
+  history.refine(1, 'orphan');
+  assert.equal(history.restore('redo', 0, 1), undefined);
+  history.record(1, { anchor: 0 }, { anchor: 1 });
+  history.record(1, { anchor: 1 }, { anchor: 2 }, true);
+  history.refine(1, { anchor: 3 });
+  assert.deepEqual(history.restore('undo', 1, 0), { anchor: 0 });
+  assert.deepEqual(history.restore('redo', 0, 1), { anchor: 3 });
+  history.record(2, undefined, 'provisional');
+  history.record(2, 'fallback', 'new', true);
+  assert.equal(history.restore('undo', 2, 1), 'fallback');
+  history.discardFrom(2);
+  assert.equal(history.restore('redo', 1, 2), undefined);
+  assert.deepEqual(history.restore('redo', 0, 1), { anchor: 3 });
+  history.clear();
+  assert.equal(history.restore('undo', 1, 0), undefined);
+});
+
+test('independent views cannot share a selection or review target at the same cursor', () => {
+  const a = new SelectionHistory(), b = new SelectionHistory();
+  const notes = { id: undefined, resolvedIndex: 0 };
+  a.record(1, { id: 'review-1' }, notes);
+  b.record(1, { page: 1 }, { page: 3 });
+  assert.deepEqual(a.restore('redo', 0, 1), notes);
+  assert.deepEqual(b.restore('redo', 0, 1), { page: 3 });
+  a.clear();
+  assert.deepEqual(b.restore('undo', 1, 0), { page: 1 });
+});
+
+test('slide selections stay scoped to each viewport, ignoring hidden or locked descendants', () => {
+  const page = {id:'p1', elements:[
+    {id:'visible'}, {id:'group',hidden:true,children:[{id:'child'}]},
+    {id:'locked',locks:{noSelect:true},children:[{id:'inherited'}]},
+  ]};
+  const selection = {ids:['missing','child','inherited','visible']};
+  const first = createSlideSelection({selection}), second = createSlideSelection({selection});
+  first.remember(page.id);
+  selection.ids.length = 0;
+  assert.equal(second.recall(page), undefined);
+  assert.deepEqual(first.recall(page).ids, ['visible']);
+  assert.deepEqual(first.available(page, {ids:['child','inherited']}, true).ids, ['child']);
+  first.remember(page.id);
+  assert.equal(first.recall(page), undefined);
+});
+
+test('restoring a slide checks table merges and chart visibility against the current AST view', () => {
+  const focus = createSlideSelection({});
+  const page = {elements:[
+    {id:'t',type:'table',columns:[{},{},{}],rows:[{cells:[
+      {id:'a',row:0,column:0}, {id:'b',row:0,column:1}, {id:'c',row:0,column:2,horizontalMerge:true},
+    ]}]},
+    {id:'c',type:'chart',chartAppearance:{hiddenSeries:[2],titlePresent:false}},
+  ]};
+  const table = (cell, cellEnd) => focus.available(page,{ids:['t'],cell,cellEnd});
+  assert.equal(table('a','b').cellEnd,'b');
+  assert.equal(table('a','c').cellEnd,undefined);
+  assert.equal(table('c','b').cell,undefined);
+  const chart = target => focus.available(page,{ids:['c'],chart:target}).chart;
+  assert.deepEqual(chart({kind:'series',seriesIndex:2}),{kind:'plot'});
+  assert.deepEqual(chart({kind:'title'}),{kind:'area'});
+  assert.deepEqual(chart({kind:'legend'}),{kind:'area'});
+  assert.equal(focus.available(page,{ids:['c','t'],chart:{kind:'title'},cell:'a'}).cell,undefined);
+});
+
+test('slide navigation tracks copied active page, last-page deletion and retained thumbnail focus', () => {
+  const thumbnails = {ids:new Set()}, changes = [];
+  const host = {
+    slides:['a','b','c','d'].map(id=>({id})), index:0, thumbnails,
+    documentRoot:{querySelector:()=>null}, openPage:number=>changes.push(number),
+    syncThumbnails:focused=>changes.push([focused,thumbnails.pivot,...thumbnails.ids]),
+  };
+  const focus = createSlideSelection(host);
+  focus.finishNavigation({kind:'copy',active:'b',slideIds:['a','b']},undefined,new Set(['a','b']));
+  assert.deepEqual(changes,[4,['d','d','c','d']]);
+  host.slides.pop();
+  focus.finishNavigation({kind:'delete',active:'d',position:3});
+  assert.deepEqual(changes.slice(-2),[3,['c','c','c']]);
+  focus.finishNavigation({kind:'retain',active:'b'},{ids:['a','d','b']});
+  assert.deepEqual(changes.slice(-2),[2,['b','b','a','b']]);
 });

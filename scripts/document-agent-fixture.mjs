@@ -49,7 +49,18 @@ export async function withDocumentWorkspace(output, name, check) {
 }
 
 export async function invokeDocumentTool(runtime, workspace, name, input) {
-  let reply = await runtime.dispatch('tool.invoke', { workspace, name, input });
+  const reply = await runtime.dispatch('tool.invoke', { workspace, name, input });
+  return expandToolReply(runtime, reply);
+}
+
+// Keep the actual turn, document references and session permissions when
+// exercising a tool as part of an Agent call.
+export async function invokeInTurn(runtime, context, name, input) {
+  const plan = await runtime.tools.prepare(name, input, context);
+  return expandToolReply(runtime, await plan.execute());
+}
+
+function expandToolReply(runtime, reply) {
   if (reply.detailResource) reply = JSON.parse(runtime.resources.bytes(reply.detailResource).toString('utf8'));
   if (!reply.ok) throw new Error(reply.text);
   return reply;

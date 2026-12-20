@@ -68,7 +68,13 @@ try {
   const copyPath = join(project,'read-only-copy.pptx');
   await dispatch('document.save',{id:copyDocument,path:copyPath,session:copySession});
   assert.deepEqual(readFileSync(copyPath),original);
+  await assert.rejects(dispatch('document.mode',{id:copyDocument,session:copySession,edit:true}),locked);
+  await assert.rejects(dispatch('document.save',{id:copyDocument,session:copySession}),locked);
   await dispatch('document.discard',{id:copyDocument,session:copySession});
+  const reopenedCopy=await dispatch('document.open',{path:copyPath,session:copySession});
+  await assert.rejects(dispatch('document.mode',{id:reopenedCopy.id,session:copySession,edit:true}),locked);
+  assert.deepEqual(readFileSync(copyPath),original);
+  await dispatch('document.discard',{id:reopenedCopy.id,session:copySession});
   await assert.rejects(call('document.mode',{edit:true,modifyPassword:fixturePassword+'x'}),locked);
   assert.equal(record(id).modifyPasswordCredential,undefined);
   assert.equal(record(id).history.length,0);

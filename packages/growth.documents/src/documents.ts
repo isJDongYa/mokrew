@@ -2744,7 +2744,9 @@ export class Documents {
       this.writing.set(binding,saveId);
       acquired=true;
     }
-    const output = unchanged ? undefined : relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, { saveId, ...(entry.format!=='pdf' && {signal}) });
+    const output = unchanged ? undefined : relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, {
+      saveId, newFile: path !== entry.path && !replace, ...(entry.format!=='pdf' && {signal}),
+    });
     const bytes = output && Buffer.from(output);
     const latest = this.get(id);
     if (snapshotHistory && (this.engines.get(id)!==session || this.pdfPublications.get(session)!==publication)) {

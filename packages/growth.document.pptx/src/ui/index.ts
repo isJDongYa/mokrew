@@ -2,6 +2,7 @@ export { slideCanvasTextSelection, slideTextOffset, sameSlideTextRange } from '.
 export { createSlideOutput } from './slide-output.js';
 export { createSlideInspector } from './slide-inspector.js';
 export { createSlideCanvasMenus } from './slide-canvas-menus.js';
+export { createSlideSelection, type SlideNativeSelection } from './slide-selection.js';
 export { createSlideClipboardSelection } from './slide-clipboard-selection.js';
 export { createSlideTextRecovery, type SlideTextSource } from './slide-text-recovery.js';
 export const uiVersion = 1;
