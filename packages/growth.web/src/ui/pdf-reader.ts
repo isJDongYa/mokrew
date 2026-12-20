@@ -111,7 +111,7 @@ type Options = {
   openClassicModelWindow?: (annotationId:string)=>void;
   annotationSelection?: () => Fields | undefined;
   annotationBatch?: () => Set<string> | undefined;
-  drawingChanged?: ()=>void;
+  drawingChanged?: (ended?:'escape'|'finish')=>void;
   continuousAnnotations?:()=>boolean;
   editAnnotationVertices?: (page:number,annotation:Fields,geometry:number[])=>void;
   objectSelection?: () => PdfSelection | undefined;
@@ -1911,10 +1911,10 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     cancelInkErasing?.();
     clearMarkup();
     clearHover();
-    drawing(mode,finish,selection,()=>{
+    drawing(mode,finish,selection,escaped=>{
       drawingPlacement=undefined;
-      ended?.();
-      options.drawingChanged?.();
+      ended?.(escaped);
+      options.drawingChanged?.(escaped?'escape':'finish');
     },preview,shape,calibration);
     drawingPlacement=label;
     options.drawingChanged?.();

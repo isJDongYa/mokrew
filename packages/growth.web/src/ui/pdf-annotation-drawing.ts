@@ -28,7 +28,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     measurement:(values:{length:number;area?:number},calibration:PdfDrawingCalibration,message?:string)=>string }) {
   const namespace = 'http://www.w3.org/2000/svg';
   let work: { mode: PdfDrawingMode; finish: (drawing: PdfDrawing) => void; target?: Target; pointer?: number;
-    points: Point[]; selection?: PdfDrawingSelection; origin?: Point; dragging?: boolean; ended?: () => void;
+    points: Point[]; selection?: PdfDrawingSelection; origin?: Point; dragging?: boolean; ended?: (escaped:boolean) => void;
     preview?: PointerPreview; last?:Point; shape?:PdfShapePreview; calibration?:PdfDrawingCalibration } | undefined;
   const overlay = document.createElementNS(namespace, 'svg');
   overlay.classList.add('pdf-annotation-sketch');
@@ -196,7 +196,8 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     } else overlay.removeAttribute('data-pdf-placement-snapped');
     if (overlay.parentElement !== target.stage) target.stage.append(overlay);
   }
-  function cancel() {
+  const cancel=()=>end(false);
+  function end(escaped:boolean) {
     const previous = work;
     work = undefined;
     if (previous?.pointer !== undefined && previous.target?.stage.hasPointerCapture(previous.pointer)) {
@@ -208,7 +209,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     previous?.preview?.clear();
     delete viewport.dataset.pdfDrawing;
     delete viewport.dataset.pdfImageResize;
-    previous?.ended?.();
+    previous?.ended?.(escaped);
   }
   function finish() {
     const current = work;
@@ -345,7 +346,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
       || event.key!=='Escape' && !(event.key==='Enter' && multiPoint(work.mode))
         && !(event.key==='Backspace' && closedPolygon(work.mode))) return;
     stop(event);
-    if (event.key === 'Escape') cancel();
+    if (event.key === 'Escape') end(true);
     else if (event.key==='Backspace') {
       work.points.pop();
       if (!work.points.length) { work.target=undefined; overlay.remove(); hint.remove() }
@@ -353,7 +354,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     } else finish();
   }, { capture: true, signal });
   signal.addEventListener('abort', cancel, { once: true });
-  function start(mode: PdfDrawingMode, onFinish: (drawing: PdfDrawing) => void, selection?: PdfDrawingSelection, ended?: () => void,
+  function start(mode: PdfDrawingMode, onFinish: (drawing: PdfDrawing) => void, selection?: PdfDrawingSelection, ended?: (escaped:boolean) => void,
     preview?: PointerPreview, shape?:PdfShapePreview, calibration?:PdfDrawingCalibration) {
     cancel();
     work = { mode, finish: onFinish, points: [], selection, ended, preview, shape,calibration };

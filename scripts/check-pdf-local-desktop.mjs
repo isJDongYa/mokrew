@@ -5447,3 +5447,25 @@ export async function checkImageCenter(ctx){
   await historyStep(ctx,'重做',1);assert.deepEqual(await placement(ctx),current);
   await saveCopy(ctx,F,'pdf-local-center');assert.deepEqual(await placement(ctx),current);
 }
+export async function checkInsertReview(ctx){
+  const {ui,evaluate,hit,until,shot,project}=ctx;
+  const original=readFileSync(join(project,A));
+  await editReady(ctx,A,1);
+  await hit('show insert group',tab('开始'));
+  const state=()=>evaluate('Object.assign({},'+ui('.pdf-document')+'.dataset)');
+  const initial=await state();
+  await hit('insert a page object',ribbon('插入对象'));
+  await hit('pick annotation from insertion menu',menuItem('便笺和文本框 · 批注'));
+  await hit('arm rectangle','[role=menuitemradio][aria-label="矩形标注"]');
+  await until(()=>evaluate(ui(bar+'.pdf-context-title')+'?.textContent==="矩形标注"'),'show chosen annotation tool');
+  const active=await state();
+  await shot('pdf-insert-annotation');
+  await key(ctx,'Escape',27);
+  await until(()=>evaluate('!'+ui('[data-pdf-drawing]')),'leave the active annotation');
+  const after=await state();
+  console.log('annotation insertion',initial,active,after);
+  assert.equal(after.pdfTool,initial.pdfTool);
+  assert.deepEqual(readFileSync(join(project,A)),original);
+  assert.equal(await cursor(ctx),0);
+  await shot('pdf-insert-annotation-escape');
+}

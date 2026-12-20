@@ -49,6 +49,7 @@ export type PdfReviewTools = {
   hideReview?:boolean;
   toggleReview?:()=>Promise<void>;
   runCommand?:(tab:string,id:string)=>void;
+  insertAnnotation?:(launch:()=>void)=>void;
   organizePages?:()=>void;
   selectedPages?:()=>number[];
   pageSample?:(page:number,cancel:AbortSignal)=>Promise<HTMLCanvasElement|undefined>|undefined;
@@ -240,14 +241,16 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   repeatAnnotation.title=tools.label(repeatLabel(lastLabel))+' · '+(canPlace(lastKind)?
     review?.continuous && (lastKind==='Square'||lastKind==='Circle')?repeating:once :unavailable);
   repeatAnnotation.dataset.pdfRepeatAnnotation='';
-  const moreAnnotations=tools.action(['在页上添加批注','Add annotation on page'],'chevron-down',anchor=>{
+  const chooseAnnotation=(anchor:HTMLElement,insert=false)=>{
     const release=review?.holdRibbonMenu?.();
-    moreAnnotations.focus({preventScroll:true});
-    moreAnnotations.setAttribute('aria-expanded','true');
+    anchor.focus({preventScroll:true});
+    anchor.setAttribute('aria-expanded','true');
     tools.app.popups.menu(anchor,directAnnotations.map(([label,glyph,kind],index)=>({label:tools.label(label),icon:glyph,disabled:!canPlace(kind),
-      checked:(previousPlacement.get(tools.app) ?? 0)===index,run:()=>launch(index),
-    })),{onClose:()=>{ moreAnnotations.setAttribute('aria-expanded','false');release?.() }});
-  },{compact:true,disabled:!directAnnotations.some(([, ,kind])=>canPlace(kind))});
+      checked:(previousPlacement.get(tools.app) ?? 0)===index,run:()=>insert?review?.insertAnnotation?.(()=>launch(index)):launch(index),
+    })),{onClose:()=>{ anchor.setAttribute('aria-expanded','false');release?.() }});
+  };
+  const moreAnnotations=tools.action(['在页上添加批注','Add annotation on page'],'chevron-down',anchor=>chooseAnnotation(anchor),
+    {compact:true,disabled:!directAnnotations.some(([, ,kind])=>canPlace(kind))});
   if (moreAnnotations.disabled) moreAnnotations.title=unavailable;
   moreAnnotations.setAttribute('aria-haspopup','menu');
   moreAnnotations.setAttribute('aria-expanded','false');
@@ -455,7 +458,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
       run:()=>tools.app.act(()=>review.export('filtered')) },
     { label: tools.label(['导出全部批注','Export all annotations']),run:()=>tools.app.act(()=>review.export('all')) },
   ] : []);
-  return { addNote, addTextBox, continuous, placeAnnotation, shapeStyle, stamp, stampGallery, caret, replaceSuggestion, callout, attachment, appearance, move, deletion, eraseInk,inkEraser,
+  return { addNote, addTextBox, continuous, placeAnnotation, chooseAnnotation, moreAnnotations, shapeStyle, stamp, stampGallery, caret, replaceSuggestion, callout, attachment, appearance, move, deletion, eraseInk,inkEraser,
     importData, exportData,
     ink: draw(['墨迹批注', 'Ink annotation'], 'pen-tool', 'ink'), arrow: draw(['箭头批注', 'Arrow annotation'], 'arrow-up-right', 'arrow'),
     line:draw(['直线批注','Line annotation'],'slash','line'),

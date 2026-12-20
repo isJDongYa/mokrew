@@ -3151,6 +3151,7 @@ try {
       pathHit: ['./check-pdf-path-hit-desktop.mjs', 'pdfPathHitFixtures', 'checkPdfPathHitDesktop'],
       annexQ: ['./check-pdf-annex-q-desktop.mjs', 'pdfAnnexQFixtures', 'checkPdfAnnexQDesktop'],
       overprint: ['./check-pdf-overprint-desktop.mjs', 'pdfOverprintFixtures', 'checkPdfOverprintDesktop'],
+      pdfInsertComment: ['./check-pdf-local-desktop.mjs','pdfLocalTextFixtures','checkInsertReview'],
       pdfTopBounds: ['./check-pdf-vector-objects-desktop.mjs','pdfVectorFixtures','checkTopBounds'],
       pdfArrangeObjects: ['./check-pdf-vector-objects-desktop.mjs','pdfVectorFixtures','checkPdfArrangeDesktop'],
       vectorObjects: ['./check-pdf-vector-objects-desktop.mjs', 'pdfVectorFixtures', 'checkPdfVectorDesktop'],

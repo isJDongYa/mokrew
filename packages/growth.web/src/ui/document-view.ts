@@ -1218,6 +1218,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let pdfFilling = false;
   let pdfReturnToFill = false;
   let pdfLinkEditing = false;
+  let pdfAnnotationOrigin:string|undefined;
   let pdfTextOnly = false;
   function setPdfLinkEditing(active:boolean): void {
     pdfLinkEditing=active;
@@ -8593,6 +8594,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ? (anchor,page)=>confirmPdfPageDeletion(anchor,[page]) : undefined,
         duplicatePage:page=>applyCommand({edit:{operation:'duplicatePage',pageNumber:page,position:page+1}},page+1),
         runCommand:officeRibbon.runCommand,
+        insertAnnotation:launch=>{
+          const origin=ribbon.querySelector<HTMLElement>('[data-office-tab][aria-selected="true"]')?.dataset.officeTab;
+          officeRibbon.activate('comment',false,()=>{
+            pdfAnnotationOrigin=origin;
+            launch();
+          });
+        },
         organizePages:()=>app.act(async()=>{
           // The compact ribbon opens this command in a modal group. Release
           // its pointer and focus capture before selecting a thumbnail.
@@ -21786,7 +21794,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             syncRibbon();
             documentRoot.focus({preventScroll:true});
           }),
-          drawingChanged:scheduleRibbon,
+          drawingChanged:ended=>{
+            if (ended) {
+              const origin=pdfAnnotationOrigin;
+              pdfAnnotationOrigin=undefined;
+              if (ended==='escape' && origin && !disposed) officeRibbon.activate(origin,true);
+            }
+            scheduleRibbon();
+          },
           readClassicModel: async (annotationId,assetRef,signal)=>
             (await get({view:'model-preview',annotationId,assetRef},signal)).content,
           openClassicModelWindow: openPdfSpecialAnnotations,
