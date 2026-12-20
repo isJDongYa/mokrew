@@ -706,7 +706,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...optional('linkTarget', linkTarget),
             ...optional('previewResourceId', previewPath ? context.addResource(previewPath) : undefined),
             ...optional('shapeId', shapeId),
-            ...optional('name', attachmentName || getOoxmlAttribute(preview, undefined, 'title')
+            ...optional('name', attachmentName || (linkTarget && getOoxmlAttribute(shape,'','alt')) || getOoxmlAttribute(preview, undefined, 'title')
                 || getOoxmlAttribute(shape, undefined, 'title') || programId),
             ...optional('attachmentName', attachmentName),
             ...optional('programId', programId),

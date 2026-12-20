@@ -1633,7 +1633,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       || node?.closest<HTMLElement>('.office-page[data-section]')?.dataset.section;
   }
   function currentWordRange(): WordHistorySelection | undefined {
-    if (!wordEditable() || wordTarget.picture || wordTarget.chart || wordTarget.diagram || wordTarget.shape) return undefined;
+    if (!wordEditable() || wordTarget.picture || wordTarget.attachment || wordTarget.chart || wordTarget.diagram || wordTarget.shape) return undefined;
     const range = wordPaperSelection(documentRoot) ?? visibleWordTextRange();
     if (wordTarget.textBox && !wordTextBoxParagraphs.has(text(wordTarget.paragraph?.id))) return;
     if (range) return range;
@@ -4555,6 +4555,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       nativeInsert(['批注','Comment'],['批注','Comment']);
       nativeInsert(['插入文件内容','Insert text from file'],['文件…','File…']);
       nativeInsert(['插入图表','Insert chart'],['图表…','Chart…']);
+      nativeInsert(['插入对象','Insert object'],['对象…','Object…']);
       nativeInsert(['书签','Bookmark'],['书签…','Bookmark…']);
       nativeInsert(['链接','Link'],['超链接…','Hyperlink…']);
       const references:Caption=['引用','References'];
@@ -9239,7 +9240,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         tools.action(['页面网格线','Page gridlines'],'grid-3x3',button=>{
           button.setAttribute('aria-pressed',String(documentRoot.toggleAttribute('data-word-show-grid')));
         },{disabled:!hasGrid,pressed:documentRoot.hasAttribute('data-word-show-grid')}));
-      const allowed = block && wordEditable() && !outlineTools.enabled() && !wordStoryEdit && !wordTarget.cellRange && !wordTarget.picture && !wordTarget.chart
+      const allowed = block && wordEditable() && !outlineTools.enabled() && !wordStoryEdit && !wordTarget.cellRange && !wordTarget.picture && !wordTarget.attachment && !wordTarget.chart
         && !wordTarget.diagram && !wordTarget.shape && !wordTarget.textBox && !selectedEquation && !wordTableBorderMode && !wordBoxTool
         && !wordFormatBrush && !wordControlParagraphs.has(owner) && !wordNoteParagraphs.has(owner) && !wordTextBoxParagraphs.has(owner)
         && obj(obj(word.settings).documentProtection).enforcement !== true;
@@ -13742,7 +13743,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       else node.prepend(...badges);
     };
     return blocks.filter(block => block.inParagraph !== true).map(block => {
-      if (block.drawingKind === 'embedded-object') return renderWordEmbeddedObject(block, picture, local);
+      if (block.drawingKind === 'embedded-object') {
+        const frame = renderWordEmbeddedObject(block, picture, local);
+        const id = text(block.drawingId);
+        if (!story && !printing && id && wordEditable()) {
+          frame.dataset.wordGraphic = id;
+          frame.dataset.wordEmbeddedAnchor = text(block.anchorParagraphId);
+          frame.contentEditable = 'false';
+          frame.tabIndex = 0;
+          frame.setAttribute('role','img');
+          frame.setAttribute('aria-label',frame.title);
+          wordGraphics.set(id,block);
+        }
+        return frame;
+      }
       if (block.drawingKind === 'retained') {
         const placeholder = element('div', 'word-preserved-object');
         placeholder.contentEditable = 'false';
@@ -14730,17 +14744,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const pictureElement = node.closest<HTMLElement>('[data-word-picture]');
     const graphicElement = node.closest<HTMLElement>('[data-word-graphic]');
-    const anchor = (pictureElement ?? graphicElement)?.dataset.wordFloatingAnchor;
+    const anchor = (pictureElement ?? graphicElement)?.dataset.wordFloatingAnchor ?? graphicElement?.dataset.wordEmbeddedAnchor;
     const owner = node.closest<HTMLElement>('[data-paragraph]');
     const selected = anchor && !wordTextBoxParagraphs.has(owner?.dataset.paragraph ?? '')
       ? documentRoot.querySelector<HTMLElement>('[data-paragraph="' + CSS.escape(anchor) + '"]') : owner;
     const paragraph = selected?.dataset.paragraph ?? '';
-    const block = wordNodes.get(paragraph);
+    const block = wordNodes.get(paragraph || anchor || '');
     const find = (key: string) => wordNodes.get(node.closest<HTMLElement>('[data-word-' + key + ']')?.getAttribute('data-word-' + key) ?? '');
     const table = find('table'); const row = find('row'); const cell = find('cell');
     const picture = wordPictures.get(pictureElement?.dataset.wordPicture ?? '');
     const graphic = wordGraphics.get(graphicElement?.dataset.wordGraphic ?? '');
     const chart = graphic?.drawingKind === 'chart' ? graphic : undefined;
+    const attachment = graphic?.drawingKind === 'embedded-object' ? graphic : undefined;
     const selectedNodeId = graphicElement?.dataset.wordDiagramNode;
     // Selecting a SmartArt node fires both the drawing click and a later
     // selectionchange. Reuse the target for that second notification so it
@@ -14757,7 +14772,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const floatingPeers = floatPlane
       ? [...floatPlane.querySelectorAll<HTMLElement>('[data-word-picture]')].map(frame => frame.dataset.wordPicture!)
       : undefined;
-    if (!block && !table) return;
+    if (!block && !table && !attachment) return;
     const equation = wordEquationAddress(node);
     const equationElement = equation && node.closest<HTMLElement>('[data-word-equation-ordinal]');
     const equationChanged = equation?.paragraphId !== selectedEquation?.paragraphId || equation?.ordinal !== selectedEquation?.ordinal;
@@ -14798,7 +14813,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const section = sectionAt(node) || wordSection;
     const editingBoxText = wordTextBoxParagraphs.has(paragraph);
     const activeObject = pictureElement ?? (editingBoxText ? undefined : graphicElement) ?? equationElement;
-    if (!equationChanged && wordTarget.paragraph === block && wordTarget.picture === picture && wordTarget.chart === chart && wordTarget.diagram === diagram
+    if (!equationChanged && wordTarget.paragraph === block && wordTarget.picture === picture && wordTarget.chart === chart && wordTarget.attachment === attachment && wordTarget.diagram === diagram
       && wordTarget.shape === shape && wordTarget.textBox === textBox
       && wordTarget.table === table && wordTarget.cell === cell && wordTarget.start === start && wordTarget.end === end
       && wordTarget.backward === backward
@@ -14833,10 +14848,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     // when the active DOM node survives an incremental text projection.
     const sameBodyCaret = selection?.isCollapsed && !equationChanged && !activeObject && !graphicElement
       && !cellRange && !table && !wordTarget.cellRange && !wordTarget.table && !wordTarget.picture
-      && !wordTarget.chart && !wordTarget.diagram && !wordTarget.shape && !wordTarget.textBox
+      && !wordTarget.attachment && !wordTarget.chart && !wordTarget.diagram && !wordTarget.shape && !wordTarget.textBox
       && wordTarget.paragraph?.id === paragraph && selected?.classList.contains('office-active-object')
       && selected.matches('.office-page > p[data-word-paper-text]');
-    Object.assign(wordTarget, { paragraph: block, picture, chart, diagram, shape, textBox,
+    Object.assign(wordTarget, { paragraph: block, picture, chart, attachment, diagram, shape, textBox,
       textBoxes: textBox ? [...wordGraphics.values()].filter(item => item.drawingKind === 'text-box') : undefined,
       floatingPeers, table, row, cell, start, end, listRange, cellRange, revisionRange, backward,
       nestedTextRange: revisionRange && [revisionRange.start,revisionRange.end].some(({paragraphId}) =>
@@ -17788,7 +17803,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (blank && !page) {
         closeWordFormatBar?.();
         clearWordInactiveSelection();
-        if (selectedEquation || wordTarget.picture || wordTarget.chart || wordTarget.diagram || wordTarget.shape || wordTarget.textBox || wordTarget.cellRange) {
+        if (selectedEquation || wordTarget.picture || wordTarget.attachment || wordTarget.chart || wordTarget.diagram || wordTarget.shape || wordTarget.textBox || wordTarget.cellRange) {
           selectedEquation = undefined;
           for (const key of Object.keys(wordTarget) as (keyof WordSelection)[]) delete wordTarget[key];
           documentRoot.querySelectorAll(':is([data-word-picture],[data-word-graphic],[data-word-equation-ordinal])[data-selected]')
@@ -18290,7 +18305,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         command({ command: { kind: 'word.deleteDrawing', drawingId } });
         return;
       }
-      const exitGraphic = event.key === 'Escape' && object.matches('[data-word-chart],[data-word-diagram]');
+      const exitGraphic = event.key === 'Escape' && object.matches('[data-word-chart],[data-word-diagram],[data-word-embedded-object]');
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || exitGraphic) {
         const right = event.key !== 'ArrowLeft';
         const paragraph = object.closest<HTMLElement>('[data-paragraph]');
@@ -18313,7 +18328,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           placeWordRange?.(wordParagraphSelection(anchor, offset, offset), true);
           return;
         }
-        if (object.matches('[data-word-text-box],[data-word-chart],[data-word-diagram]')) {
+        if (object.matches('[data-word-text-box],[data-word-chart],[data-word-diagram],[data-word-embedded-object]')) {
           // A paragraph containing just an inline drawing may have no editable text of its own.
           event.preventDefault();
           const cell = object.closest('[data-word-cell]');
@@ -20793,7 +20808,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         });
         const paragraphId = text(wordTarget.paragraph?.id);
         const pictureId = text(wordTarget.picture?.drawingId);
-        const graphicId = text(wordTarget.chart?.drawingId ?? wordTarget.diagram?.drawingId ?? wordTarget.shape?.drawingId ?? wordTarget.textBox?.drawingId);
+        const graphicId = text(wordTarget.attachment?.drawingId ?? wordTarget.chart?.drawingId ?? wordTarget.diagram?.drawingId ?? wordTarget.shape?.drawingId ?? wordTarget.textBox?.drawingId);
         const previousText = text(wordTarget.paragraph?.text);
         const previousRange = { start: wordTarget.start ?? 0, end: wordTarget.end ?? previousText.length };
         const previousCells = wordTarget.cellRange;

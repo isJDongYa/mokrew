@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
+import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
 import {session,book} from './check-docx-shape-drawing-desktop.mjs';
 import {chartFixtures} from './check-docx-chart-desktop.mjs';
 import {trackingInputs,trackedChart,workbook,trackingCase,trackingTarget} from './docx-chart-tracking-fixture.mjs';
@@ -107,12 +108,23 @@ async function open(c,key,name){
 }
 
 export async function chartTypes(c){
-  const {d,state,note,pixels,cancel,change,values,reopen}=await open(c,'chartTypes',book[0]);
+  const probe=await open(c,'chartTypes',book[0]);
+  if(process.env.MOKREW_DOCX_SCENARIO==='nativeInsertChart')
+    return runNativeMenu(c,'nativeInsertChart',press=>insertPie(c,probe,()=>press('插入菜单','图表…')));
+  return insertPie(c,probe);
+}
+
+async function insertPie(c,probe,native){
+  const {d,state,note,pixels,cancel,change,values,reopen}=probe;
   assert.deepEqual(await state(),[]);
   const add=async()=>{
     const tab=ribbon+'[data-office-tab=insert]';
-    if(!await d.node(tab,'n.ariaSelected==="true"'))await d.click(tab);
-    await d.tool('插入图表');
+    if(native)await native();
+    else {
+      if(!await d.node(tab,'n.ariaSelected==="true"'))await d.click(tab);
+      await d.tool('插入图表');
+    }
+    await d.observe(field('类型'));
     assert.equal(await d.node(field('类型'),'n.value'),'bar');
     assert.equal(await d.node(field(data),'n.value'),'分类 A\t12\n分类 B\t18\n分类 C\t15');
   };

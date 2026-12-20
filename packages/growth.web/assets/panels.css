@@ -3938,6 +3938,9 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
 .word-embedded-object { display: inline-block; max-inline-size: 100%; vertical-align: baseline }
 .word-embedded-object img { display: block; max-inline-size: 100%; object-fit: contain }
 .word-ink { display: inline-block; max-inline-size: 100%; vertical-align: baseline; }
+.word-object-info { margin:0; color:var(--muted); line-height:1.45 }
+.word-embedded-object[data-word-graphic] { cursor:pointer }
+.word-embedded-object[data-word-graphic]:is([data-selected],:focus-visible),
 .word-ink[data-word-graphic]:is([data-selected],:focus-visible) { outline: 1px solid var(--word-object-stroke); outline-offset: 2px; }
 .word-ink > svg { display: block; inline-size: 100%; block-size: 100%; }
 .word-ink-pad { width: min(480px, calc(100vw - 30px)); max-block-size: calc(100dvh - 36px); padding: 12px;

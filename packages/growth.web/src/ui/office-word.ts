@@ -1721,7 +1721,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       wordInsertField(tools,at,!paragraphId||locked,()=>fieldView?.refresh().pagination)),
       ...(placeTextBox ? [drawingPlacementTools(view,placeTextBox,Boolean(word.trackChanges || target.table || protection.enforcement))] : []),
       tools.group(['附件', 'Attachments'], ...wordEmbeddedObjectTools(view, word, paragraphId || undefined,
-        word.trackChanges !== true && protection.enforcement !== true, Boolean(target.table))),
+        word.trackChanges !== true && protection.enforcement !== true, Boolean(target.table), target.attachment)),
     ),
     tools.tab('draw', ['绘图', 'Draw'], tools.group(['墨迹', 'Ink'],
       ...(view.wordPen?view.wordPen.controls(tools,locked):[]),

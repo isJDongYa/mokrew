@@ -69,6 +69,7 @@ export type WordSelection = {
   webLayout?: boolean;
   paragraph?: Fields;
   picture?: Fields;
+  attachment?: Fields;
   chart?: Fields;
   diagram?: Fields;
   shape?: Fields;
