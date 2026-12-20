@@ -735,6 +735,8 @@ try {
       findRun: ['./check-docx-find-ribbon-desktop.mjs','book','findRun'],
       pasteListSource: ['./check-docx-list-paste-desktop.mjs','pair','pasteListSource'],
       pasteListDestination: ['./check-docx-list-paste-desktop.mjs','pair','pasteListDestination'],
+      listFlow: ['./check-docx-list-flow-desktop.mjs','fixtures','listFlow'],
+      listSectionReset: ['./check-docx-list-flow-desktop.mjs','fixtures','listSectionReset'],
       listStandard: ['./check-docx-list-levels-desktop.mjs','fixtures','listStandard'],
       listExtensions: ['./check-docx-list-levels-desktop.mjs','fixtures','listExtensions'],
       permissionSpans: ["./check-docx-permission-spans-desktop.mjs","sources","checkPermissions"],
