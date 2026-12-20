@@ -322,7 +322,7 @@ export async function checkCreate(c){
   const tabs=()=>c.evaluate('Array.from(document.querySelectorAll(".tab[data-document-id]"),t=>({id:t.dataset.documentId,name:t.querySelector("button.title").ariaLabel,dirty:!!t.querySelector(".tab-dirty:not([hidden])")}))');
   const ribbon='.document-ribbon:not([hidden])',newLabel='本机上的模板…';
   const hasTemplateCommand=()=>existsSync(menu)&&JSON.parse(readFileSync(menu,'utf8')).some(m=>
-    m.route[0]==='文件'&&m.route.at(-1)===newLabel&&m.enabled&&m.visible);
+    m.route.length===2&&m.route[0]==='文件'&&m.route[1]===newLabel&&m.enabled&&m.visible);
   const ready=()=>c.until(async()=>hasTemplateCommand()&&await c.evaluate(
     'document.hasFocus()&&!document.querySelector("dialog[open]")'),'document file commands available');
   const skipped='非模板.dotx';copyFileSync(location(macro),location(skipped));
@@ -341,13 +341,14 @@ export async function checkCreate(c){
   const origin=async stage=>{
     await d.observe(title);await d.expect(title,value);await ready();
     await c.until(ownsMenu,'the native menu belongs to the original document');
+    await c.evaluate('document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))');
     const active=await d.status(),current=await range();
     log(stage,{id:active.id,revision:active.revision,dirty:active.dirty,selection:current,tabs:await tabs()});
     assert.equal(active.id,owner);assert.equal(active.revision,primary.revision);
     assert.equal(active.dirty,true);assert.deepEqual(current,selection);
   };
   const switchBack=async stage=>{
-    await click('.tab button.title[aria-label='+JSON.stringify(name)+']');
+    await click('.tab[data-document-id='+JSON.stringify(owner)+'] button.title[aria-label='+JSON.stringify(name)+']');
     await c.until(async()=>await c.activeDocument()===owner,'origin document');await origin(stage);
   };
   const saveAs=async(send,target)=>{

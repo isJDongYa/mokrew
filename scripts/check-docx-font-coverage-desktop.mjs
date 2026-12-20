@@ -55,8 +55,27 @@ export async function checkFontCoverage(ctx){
   };
   const swap=async activate=>{
     const prior=await stats();
+    const range=()=>evaluate('({text:getSelection().toString(),direction:getSelection().direction,body:document.activeElement?.matches(".document-body,[data-word-paper-text]")})');
+    await d.select(p,p,0,text.length,true);
+    const before=await range();
+    assert.deepEqual(before,{text,direction:'backward',body:true});
+    const readRange=()=>until(async()=>{
+      try {
+        return (await test.read({scope:'selection'})).items.map(
+          ({paragraphId,startOffset,endOffset,text})=>({paragraphId,startOffset,endOffset,text}));
+      } catch (error) {
+        if(error.code!=='docx-layout-unavailable') throw error;
+      }
+    },'publish the paginated selection to the Agent');
+    const agentBefore=await readRange();
+    assert.deepEqual(agentBefore,[{paragraphId:target,startOffset:0,endOffset:text.length,text}]);
     await evaluate(`(async()=>{document.fonts.${activate?'add':'delete'}(window.testFace);await document.fonts.ready;window.dispatchEvent(new Event('focus'));return true})()`);
     await until(async()=> (await stats())?.generation>prior.generation,'reflow changed face');
+    const after=await range();
+    const agentAfter=await readRange();
+    await capture(activate?'selection after font install':'selection after font removal',{before,after,agentBefore,agentAfter});
+    assert.deepEqual(after,before);
+    assert.deepEqual(agentAfter,agentBefore);
   };
   try {
     const first=await measure('installed');

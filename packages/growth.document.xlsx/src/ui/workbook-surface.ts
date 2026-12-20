@@ -21,7 +21,7 @@ import { clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetQuickForma
 import { sheetPictureContext } from './sheet-picture-import.js';
 import { openTabMenu } from './sheet-tab-menu.js';
 import { mountSheetView } from './sheet-view.js';
-import { workbookView } from './workbook-view.js';
+import { bindWorkbookFile, workbookStorage, workbookView } from './workbook-view.js';
 
 type Options = Parameters<typeof mountSheetView>[3];
 type Host = Parameters<typeof connectWorkbookSession>[1] & Parameters<typeof createSheetInspector>[1]
@@ -44,11 +44,15 @@ type Page = Pick<Options, 'editable' | 'signal' | 'revision' | 'picture'>;
 export function createWorkbookSurface(host: Host) {
   const { source, officeRibbon } = host;
   const { app, ribbon, tab, pictureUrl, scope, documentRoot, lifetime } = source;
-  const storage = tab.path ? app.storage(':document-sheet-file:' + JSON.stringify([tab.workspaceId, tab.path]))
-    : app.storage(':document-sheet:' + scope.id);
+  const viewKey = (mounted?: string) => {
+    const key = workbookStorage(app, scope.id, tab.workspaceId, tab.path);
+    return tab.path && !tab.localFile && mounted !== key
+      ? bindWorkbookFile(app, scope.id, tab.workspaceId, tab.path) : key;
+  };
+  const initialStorage = viewKey();
   const shared = Object.assign(source, {
-    storage, commitInput, remoteRevision: -1, dispatch: host.view.tools.dispatch,
-    current: Math.max(0, Number(localStorage.getItem(storage)) || 0),
+    storage: initialStorage, commitInput, remoteRevision: -1, dispatch: host.view.tools.dispatch,
+    current: Math.max(0, Number(localStorage.getItem(initialStorage)) || 0),
     grid: undefined as ReturnType<typeof mountSheetView> | undefined,
     selection: undefined as SheetSelection | undefined,
     sheets: () => records(source.workbook.sheets),
@@ -130,6 +134,8 @@ export function createWorkbookSurface(host: Host) {
 
   function mount(page: Page) {
     language = app.language;
+    // Save As can keep the panel and its document ID while changing the path.
+    const storage = shared.storage = viewKey(shared.storage);
     shared.grid = undefined;
     companion = undefined;
     const { editable, signal, revision, picture } = page;

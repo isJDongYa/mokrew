@@ -131,6 +131,15 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     // invalidates block measurements that declared the changed family.
     if(measuredDuringFontLoad)provisionalFontEpoch++;
     const restore = ops.preserveEquationFocus();
+    // Font completion may replace a paper after the original selection was
+    // restored. Keep only a live text range owned by this editor.
+    const active = documentRoot.ownerDocument.activeElement;
+    const live = documentRoot.ownerDocument.getSelection();
+    if (!restore && wordEditable() && !wordTarget.cellRange && live?.rangeCount &&
+        (active === documentRoot || (active?.matches('[data-word-paper-text]') && documentRoot.contains(active))) &&
+        documentRoot.contains(live.anchorNode) && documentRoot.contains(live.focusNode)) {
+      wordEditing.edits.selection ??= currentWordRange();
+    }
     content();
     restore?.();
     wordReports.schedule();

@@ -8,6 +8,7 @@
   },
   "mokrew": { "linkedExports": true, "browserDirectory": "dist/ui", "browserBundles": ["office-print"] },
   "exports": {
+    "./ui/child-window-styles": { "types": "./src/ui/child-window-styles.ts", "default": "./dist/ui/child-window-styles.js" },
     "./ui/document-inline": { "types": "./src/ui/document-inline.ts", "default": "./dist/ui/document-inline.js" },
     "./ui/document-search": { "types": "./src/ui/document-search.ts", "default": "./dist/ui/document-search.js" },
     "./ui/selection-history": { "types": "./src/ui/selection-history.ts", "default": "./dist/ui/selection-history.js" },

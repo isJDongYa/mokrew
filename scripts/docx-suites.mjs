@@ -23,7 +23,7 @@ const prerequisites = new Map([
   ['edition-iso', 'iso'], ['edition-strict', 'iso'], ['font-iso', 'iso'], ['math-iso', 'iso'],
   ['numbering-iso', 'iso'], ['revision-iso', 'iso'], ['wml-matrix', 'iso'], ['vml-matrix', 'iso'],
 ]);
-const fixtures = new Set(['wml-part-edits','wml-cases','vml-cases','fixture']);
+const fixtures = new Set(['compile-inputs','chart-user-shapes','wml-part-edits','wml-cases','vml-cases','fixture']);
 const filenames = dir => readdirSync(fileURLToPath(new URL(dir, import.meta.url))).sort();
 export function docxSuites() {
   const entries = new Map();
@@ -33,7 +33,7 @@ export function docxSuites() {
   }
   for (const file of filenames('./')) {
     const match = /^check-docx-(.+)\.mjs$/u.exec(file);
-    if (match && !match[1].endsWith('-desktop') && match[1] !== 'iso-catalog') add(match[1], 'scripts/'+file);
+    if (match && !fixtures.has(match[1]) && !match[1].endsWith('-desktop') && match[1] !== 'iso-catalog') add(match[1], 'scripts/'+file);
   }
   for (const folder of ['', 'parts/', 'drawing/']) {
     for (const file of filenames('docx-checks/' + folder)) {
@@ -60,3 +60,11 @@ export function followups(name, output) {
 }
 
 export const schemaChecks = [...prerequisites].filter(([,v]) => v === 'iso').map(([k]) => k);
+
+// Node test reporters publish counters. Some assertion scripts instead
+// write their checks to a fresh artifact directory without using node:test.
+export function docxRunCompleted(output, desktop, artifacts) {
+  if (desktop) return output.split(/\r?\n/u).includes('DOCX desktop complete ' + desktop.batch + '.' + desktop.name);
+  if (/^(?:(?:ℹ|#) (?:tests|pass) 0|1\.\.0)(?:\s|$)/mu.test(output)) return false;
+  return Boolean(output.trim()) || readdirSync(artifacts, { recursive:true, withFileTypes:true }).some(entry => entry.isFile());
+}

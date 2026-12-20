@@ -13,7 +13,7 @@ export async function nativeWordCommands({ evaluate, until, savedChecklistSample
     await until(async () => {
       const current = stamp();
       if (current === undefined || current !== generation || !matches() ||
-          !await evaluate('document.hasFocus()&&!document.querySelector("dialog[open]")')) {
+          !await evaluate('document.hasFocus()&&document.fonts.status==="loaded"&&!document.querySelector("dialog[open]")')) {
         generation = current;
         stableSince = performance.now();
         return false;

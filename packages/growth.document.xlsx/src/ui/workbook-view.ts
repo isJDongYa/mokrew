@@ -3,6 +3,51 @@ import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import type { mountSheetView } from './sheet-view.js';
 
 type Options = Parameters<typeof mountSheetView>[3];
+type ViewOwner = { storage(suffix: string): string };
+
+// Attachments have a document identity but no file until the first successful
+// save. A later file-tree open creates a different identity for the same path.
+export function workbookStorage(app: ViewOwner, id: string, workspace?: string, path?: string): string {
+  return path ? app.storage(':document-sheet-file:' + JSON.stringify([workspace, path]))
+    : app.storage(':document-sheet:' + id);
+}
+
+export function bindWorkbookFile(app: ViewOwner, id: string, workspace: string | undefined, path: string,
+    store?: Storage): string {
+  const from = workbookStorage(app, id);
+  const to = workbookStorage(app, id, workspace, path);
+  if (from === to) return to;
+  // The active sheet and each sheet's viewport are independent preferences.
+  // An existing destination value wins even if its parent has no record.
+  const source: string[] = [];
+  const copied = new Map<string, string>();
+  try {
+    store ??= localStorage;
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
+      if (key === from || key?.startsWith(from + ':')) source.push(key);
+    }
+    for (const key of source) {
+      const target = to + key.slice(from.length);
+      const value = store.getItem(key);
+      if (value === null || store.getItem(target) !== null) continue;
+      store.setItem(target, value);
+      copied.set(target, value);
+    }
+  } catch {
+    // A partial copy would be mistaken for an existing view at the next
+    // mount, overriding any movement since the failed save of preferences.
+    try {
+      for (const [key, value] of copied) if (store?.getItem(key) === value) store.removeItem(key);
+    } catch { /* Access may have been revoked while the tab was open. */ }
+    return from;
+  }
+  try {
+    for (const key of source) store.removeItem(key);
+  } catch { /* The complete file view already owns all preferences. */ }
+  return to;
+}
+
 type Binding = {
   revision: number;
   signal: AbortSignal;

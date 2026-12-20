@@ -226,7 +226,22 @@ async function checkNativeDisplays(context, checkPresenter) {
     for (const [label,color,value] of [['黑屏','black',0],['白屏','white',255]]) {
       await mouseClick(dialog + ' ' + button(label));
       await until(async () => (await audience())?.blank === color,'synchronize both windows in ' + color + ' mode');
-      assert.deepEqual(await centerColor(await capturePptxAudience(context)),[value,value,value,255]);
+      const cover = await evaluate(`(async () => {
+        const view = window.displayTestAudience;
+        await new Promise(done => view.requestAnimationFrame(() => view.requestAnimationFrame(() => done())));
+        const stage = view.document.querySelector(${JSON.stringify(stage)});
+        const style = view.getComputedStyle(stage, '::after');
+        return {
+          formats: [...view.document.head.querySelectorAll('style[data-document-ui]')].map(s => s.dataset.documentUi),
+          mode: stage.dataset.blank, color: style.backgroundColor,
+          full: stage.clientWidth === view.innerWidth && stage.clientHeight === view.innerHeight,
+        };
+      })()`);
+      const image = await capturePptxAudience(context);
+      if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'pptx-117-audience-' + color + '.png'),image.pixels);
+      assert.equal(image.targetId,actualAudienceImage.targetId);
+      assert.deepEqual(cover,{ formats:['pptx'], mode:color, color:`rgb(${value}, ${value}, ${value})`, full:true });
+      assert.deepEqual(await centerColor(image),[value,value,value,255]);
       await mouseClick(dialog + ' ' + button(label));
       await until(async () => (await audience())?.blank === '','return from the same cover');
     }
@@ -250,6 +265,12 @@ async function checkNativeDisplays(context, checkPresenter) {
     assert.equal((await status()).revision,prior.revision);
     await virtual.close();
     await until(async () => !(await desktop()).some(display => display.id === second.id),'deliver the native WindowServer disconnect event');
+    const discard = dialog + ' ' + button('放弃墨迹');
+    await until(() => evaluate('window.displayTestAudience?.closed && !!' + ui(discard)),
+      'disconnect closes the audience and asks the editor whether to keep temporary ink');
+    assert.equal((await status()).revision,prior.revision);
+    await shot('pptx-117-disconnect-ink');
+    await hit('discard the temporary audience stroke', discard);
     await until(() => evaluate(`!${ui(dialog)} && window.displayTestAudience?.closed && document.activeElement === ${ui(launch)}`),
       'disconnect closes both windows, releases playback, and restores the source focus');
     assert.equal(await evaluate(`${ui(zoom)}.value`),'97%');

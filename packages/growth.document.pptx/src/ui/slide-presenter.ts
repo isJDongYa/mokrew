@@ -1,3 +1,4 @@
+import { installWindowStyles } from '@mokrew/document/ui/child-window-styles';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -27,11 +28,12 @@ export async function selectSlideAudience(app: Workbench, anchor: HTMLElement, o
     child.document.title = officeLabel(app, ['mokrew 放映', 'mokrew Slide Show']);
     child.document.documentElement.lang = document.documentElement.lang;
     child.document.documentElement.className = document.documentElement.className;
-    for (const css of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {
-      const link = child.document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = css.href;
-      child.document.head.append(link);
+    const loaded = await installWindowStyles(document, child, 'pptx');
+    if (child.closed) return;
+    if (!loaded || !context.valid()) {
+      child.close();
+      if (!loaded) throw new Error(officeLabel(app, ['放映屏幕样式加载失败', 'Could not load audience display styles']));
+      return;
     }
     for (const font of document.fonts) child.document.fonts.add(font);
     const root = child.document.createElement('main');

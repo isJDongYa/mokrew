@@ -140,6 +140,7 @@ function restoreEditor(data?: Partial<EditorTabs>, owner: ToolOwner = {}): Edito
   for (const tab of Array.isArray(data?.files) ? data.files : []) {
     if (!tab || typeof tab.name !== 'string' || typeof tab.resource !== 'string' || !editorTab(tab)) continue;
     const scoped = { ...tab, sessionId: owner.sessionId, homeWorkspaceId: owner.homeWorkspaceId };
+    if (scoped.type === 'document') scoped.workspaceId ??= owner.homeWorkspaceId;
     const key = tabKey(scoped);
     files.set(key, scoped);
     if (data?.activeFile === tabKey(tab)) activeFile = key;
@@ -312,7 +313,11 @@ export class Workbench {
     this.publishWordTabs();
     if(this.officeWindow)return;
     const { editors, ...window } = this.content;
-    localStorage.setItem(this.storage(':window-content'), JSON.stringify(window));
+    // Tab persistence is independent of the browser's window preferences.
+    // Once a file is saved, quota failure must not interrupt the transition.
+    const state = JSON.stringify(window);
+    try { localStorage.setItem(this.storage(':window-content'), state) }
+    catch (error) { console.warn('Cannot store window preferences', error) }
     for (const [owner, editor] of Object.entries(editors)) {
       const scope = this.recordScope(owner);
       void this.persist('editors', owner, scope, editor).catch(error => this.report(error));
@@ -375,6 +380,9 @@ export class Workbench {
   activeEditorFile(): Tab | undefined {
     const editor = this.editorTabs();
     return editor?.files.find(file => tabKey(file) === editor.activeFile);
+  }
+  private ownerWorkspace(owner: ToolOwner): string | undefined {
+    return owner.sessionId ? this.session(owner.sessionId)?.workspaceId : owner.homeWorkspaceId;
   }
   private requireToolOwner(owner = this.toolOwner): ToolOwner {
     if (owner.sessionId) return { sessionId: this.requireSession(owner.sessionId) };
@@ -1188,7 +1196,7 @@ export class Workbench {
     const owner = this.requireToolOwner(requestedOwner);
     const tree = this.state?.tree;
     const request = this.nextNavigation();
-    workspaceId ??= owner.sessionId ? this.session(owner.sessionId)?.workspaceId : owner.homeWorkspaceId;
+    workspaceId ??= this.ownerWorkspace(owner);
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
     if (file.kind === 'document' && !hasDocumentEditor(file.format)) throw new Error('未安装文档编辑器 ' + file.format);
@@ -1488,11 +1496,12 @@ export class Workbench {
     const resource = await this.api<Resource>('resource.describe', { id });
     if (canOpenDocument(resource.name)) {
       const owner = this.requireToolOwner(requestedOwner);
+      const workspaceId = this.ownerWorkspace(owner);
       const value = await this.requestDocument(resource.name, {
-        resource: id, workspace: session?.workspaceId, ...toolOwnerArgs(owner),
+        resource: id, workspace: workspaceId, ...toolOwnerArgs(owner),
       });
       if (!value) return;
-      await this.openEditorTab({ type: 'document', name: value.name, resource: value.id, workspaceId: session?.workspaceId, ...owner });
+      await this.openEditorTab({ type: 'document', name: value.name, resource: value.id, workspaceId, ...owner });
     } else if (/^(audio|video)\//u.test(resource.mime)) {
       this.previewMedia(resource.name, resource.mime, await this.objectUrl(id));
     } else if (resource.mime.startsWith('image/')) {
@@ -1516,6 +1525,7 @@ export class Workbench {
       name, path: document.path, confirm: async ([path]) => {
         const prepare=scope.id&&this.worksheetBeforeSave.get(scope.id);
         if(prepare)await prepare();
+        const attachment = document.format === 'xlsx' && !document.path ? await loadDocumentClient('xlsx') : undefined;
         const saved = options?.write ? await options.write(path) : await this.api<{ name: string; path: string }>(
           'document.save', { ...scope, path, ...(document.format === 'pptx' ? { revision: document.revision } : {}) });
         if (!saved) return keepPathPickerOpen;
@@ -1523,6 +1533,7 @@ export class Workbench {
         for (const editor of Object.values(this.content.editors)) {
           for (const tab of editor.files) {
             if (tab.type !== 'document' || tab.resource !== scope.id || tab.path === saved.path && tab.name === saved.name) continue;
+            if (attachment && !tab.path && tab.resource) attachment.bindWorkbookFile(this, tab.resource, tab.workspaceId, saved.path);
             const previous = moveDocumentTab(editor, tab, saved);
             this.dirtyDocuments.delete(previous);
             moved = true;

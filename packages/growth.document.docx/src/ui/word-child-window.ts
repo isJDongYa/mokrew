@@ -1,3 +1,4 @@
+import { installWindowStyles } from '@mokrew/document/ui/child-window-styles';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -5,34 +6,6 @@ import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { wordPageWindow } from './word-page-window.js';
 import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
-
-async function installWindowStyles(source: Document, child: Window): Promise<boolean> {
-  const doc = child.document;
-  const events = new AbortController();
-  const pending: Promise<boolean>[] = [];
-  const options = { once: true, signal: events.signal };
-  try {
-    // Copy in cascade order. Each view keeps its own sheet when the source
-    // is unmounted or another format becomes active.
-    for (const original of source.head.querySelectorAll<HTMLLinkElement | HTMLStyleElement>(
-      'link[rel="stylesheet"], style[data-document-ui="docx"]')) {
-      const copy = doc.importNode(original, true);
-      if (original instanceof HTMLLinkElement) {
-        copy.setAttribute('href', original.href);
-        pending.push(new Promise(resolve => {
-          copy.addEventListener('load', () => resolve(true), options);
-          copy.addEventListener('error', () => resolve(false), options);
-        }));
-      }
-      doc.head.append(copy);
-    }
-    const hidden = new Promise<boolean>(resolve =>
-      child.addEventListener('pagehide', () => resolve(false), options));
-    return await Promise.race([hidden, Promise.all(pending).then(values => values.every(Boolean))]);
-  } finally {
-    events.abort();
-  }
-}
 
 type TextSpan = { start: number; end: number };
 type Asset = { mime: string; base64: string };
@@ -254,7 +227,7 @@ export function wordChildWindow(app: Workbench, tab: Tab, handlers: WordWindowHa
       // The browser can expose the child before its links have loaded. In
       // particular panels.css constrains the scroll container. Publishing
       // pages before it is applied loses the initial caret and scroll offset.
-      const loaded = await installWindowStyles(document, child);
+      const loaded = await installWindowStyles(document, child, 'docx');
       if (stopped || child.closed || detached !== state) return;
       if (!loaded) {
         closeWindow();
