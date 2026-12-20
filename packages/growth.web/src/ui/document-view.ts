@@ -86,6 +86,7 @@ import {sampleWordColor} from './word-color-sample.js';
 import {clipWordPaper} from './word-picture.js';
 import {paintGlyphEffects,wordFontSettings,wordParagraphSettings} from './word-format-settings.js';
 import {openWordLink} from './word-link-dialog.js';
+import {bookmarkActions} from './word-bookmark-controls.js';
 import {wordPictureCaptionDialog} from './word-reference-tools.js';
 import {columnizeWordIndexes} from './word-index.js';
 import {wordIndexColumns} from '@mokrew/document/docx/reference-entries';
@@ -21613,19 +21614,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const row = navigationItem(text(bookmark.name),String(pageOf(fragmentAt(text(bookmark.startParagraphId),number(bookmark.startOffset)))),()=>jumpToBookmark(bookmark));
             const actions=element('div','word-nav-actions');
             actions.append(row);
-            if (canEditNavigation) {
-              const name=text(bookmark.name);
-              actions.append(button(local(['重命名书签','Rename bookmark']),event=>{
-                app.form(event.currentTarget as HTMLElement,[{id:'name',label:local(['书签名','Bookmark name']),value:name}],
-                  values=>applyCommand({command:{kind:'word.renameBookmark',bookmarkId:bookmark.id,name:values.name}}));
-              },'pencil'),button(local(['删除书签','Delete bookmark']),event=>{
-                const refs=list(word.fields).filter(f=>text(f.instruction).split(/[\\s"]+/u).includes(name)).length;
-                app.popups.menu(event.currentTarget as HTMLElement,[{
-                  label:local(['确认删除，受影响的引用域','Confirm deletion, affected fields'])+' · '+refs,
-                  run:()=>app.act(()=>applyCommand({command:{kind:'word.deleteBookmark',bookmarkId:bookmark.id}})),
-                }],{caption:name});
-              },'trash-2'));
-            }
+            if (canEditNavigation) actions.append(...bookmarkActions(tools,word,()=>bookmark));
             bookmarkPane.append(actions);
           }
           const tabs = new Map<WordNavMode,{button: HTMLButtonElement; pane: HTMLElement}>();

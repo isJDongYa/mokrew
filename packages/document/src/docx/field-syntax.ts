@@ -1,22 +1,45 @@
-type FieldToken = { value: string; quoted: boolean };
+type FieldToken = { value: string; quoted: boolean; start: number; end: number };
 const valueSwitches = new Set(['*', '@', '#']);
 
 export function wordFieldTokens(source: string): FieldToken[] | undefined {
   const tokens: FieldToken[] = [];
   const matcher = /\s*("(?:\\[\s\S]|[^"\\])*"|[^\s"]+)/gyu;
-  const input = source.trim();
+  const input = source.trimEnd();
   while (matcher.lastIndex < input.length) {
     const match = matcher.exec(input);
     if (!match) return undefined;
     const value = match[1]!;
     const quoted = value.startsWith('"');
-    tokens.push({ value: quoted ? value.slice(1, -1).replace(/\\(["\\])/gu, '$1') : value, quoted });
+    const start=matcher.lastIndex-value.length+(quoted?1:0), end=matcher.lastIndex-(quoted?1:0);
+    tokens.push({ start, end, value: quoted ? value.slice(1, -1).replace(/\\(["\\])/gu, '$1') : value, quoted });
   }
   return tokens;
 }
 
 export function wordFieldSwitchName(token?: FieldToken): string | undefined {
   return token && !token.quoted && /^\\[a-z*#@!]$/iu.test(token.value) ? token.value.slice(1).toLowerCase() : undefined;
+}
+
+// A bookmark name occupies a specific operand. The same switch can mean a
+// range in XE and a numeric restart in SEQ, or be plain text inside a quote.
+export function wordFieldBookmark(source:string) {
+  const tokens=wordFieldTokens(source);
+  const head=tokens?.[0];
+  if (!tokens || !head || head.quoted) return;
+  const command=head.value.toUpperCase();
+  let target:FieldToken|undefined;
+  if (['REF','PAGEREF','NOTEREF','GOTOBUTTON'].includes(command)) target=tokens[1];
+  else {
+    const key=command==='XE'||command==='TA'?'r':['TOC','TOA','INDEX'].includes(command)?'b':
+      command==='HYPERLINK'?'l':undefined;
+    if (!key) return;
+    if (command==='HYPERLINK' && parseWordFieldInstruction(source,['l','o','t'])?.args[0]) return;
+    const at=tokens.findIndex(item=>wordFieldSwitchName(item)===key);
+    if (at<1) return;
+    target=tokens[at+1];
+  }
+  if (!target || !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(target.value)) return;
+  return {name:target.value,start:target.start,end:target.end};
 }
 
 export function parseWordFieldInstruction(

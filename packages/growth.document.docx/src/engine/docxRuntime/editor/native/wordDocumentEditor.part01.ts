@@ -798,10 +798,10 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
         throw new TypeError('DOCX content control title or value is invalid');
     }
     const existing = findOoxmlElements(context.root, context.wordNamespace, 'sdtPr');
-    const id = nextNumericId(new Set(existing.map(node => getOoxmlAttribute(directWordChild(node, 'id'), context.wordNamespace, 'val'))), 1);
+    const used = new Set(existing.map(node => getOoxmlAttribute(directWordChild(node, 'id'), context.wordNamespace, 'val')));
+    const id = nextNumericId(used, 1);
     if (command.controlType === 'group') return wrapWordControls(entries,context,command,id);
     if (command.controlType === 'repeating-section') {
-        const used = new Set(existing.map(node=>getOoxmlAttribute(directWordChild(node,'id'),context.wordNamespace,'val')));
         used.add(id);
         return wrapWordControls(entries, context, command, id, nextNumericId(used,1));
     }
@@ -823,6 +823,24 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     else if (command.controlType === 'picture') {
         kind = wordElement(context, 'picture');
         content = [addWordImage(entries, documentPart, context, command)];
+    }
+    else if (command.controlType === 'building-block' && command.emptyPrompt !== undefined) {
+        if (command.glossaryName !== undefined || command.value || !command.title.trim())
+            throw new TypeError('Choose a named prompt or an existing document part');
+        const prompt = validateControlPrompt(command.emptyPrompt);
+        used.add(id);
+        const child = nextNumericId(used, 1);
+        const properties = wordElement(context, 'sdtPr', [], [
+            wordValElement(context, 'alias', command.title), wordValElement(context, 'id', child),
+            wordElement(context, 'showingPlcHdr'), wordElement(context, 'text'),
+        ]);
+        const slot = wordElement(context, 'sdt', [], [properties,
+            wordElement(context, 'sdtContent', [], [createParagraph(context,[{text:prompt}])])]);
+        if (!contentControlPlaceholder(entries,pkg,context,{sdt:slot},properties,prompt))
+            throw new Error('Unable to store the document part prompt');
+        kind = wordElement(context, 'docPartObj', [], [wordValElement(context,'docPartGallery','Quick Parts'),
+            wordValElement(context,'docPartCategory','General')]);
+        content = [createParagraph(context,[{text:command.title,bold:true}]),slot];
     }
     else if (command.controlType === 'building-block') {
         const glossary = parseRelationships(pkg, documentPart);
@@ -1221,7 +1239,7 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     if (type === 'rich-text' && binding?.name.namespaceUri === OOXML_NAMESPACE.word2012) {
         throw new Error('暂不支持同步绑定到 XML 的富文本控件，原文和数据源已保留。');
     }
-    if (type === 'repeating-section' || type === 'repeating-section-item' || type === 'group') {
+    if (type === 'repeating-section' || type === 'repeating-section-item' || type === 'group' || type === 'building-block') {
         throw new Error(`DOCX ${type} content is edited through its child controls`);
     }
     if (type === 'picture')
@@ -1497,7 +1515,7 @@ function wordContentControlType(properties) {
         ['text', 'plain-text'], ['richText', 'rich-text'], ['checkbox', 'checkbox'],
         ['date', 'date'], ['dropDownList', 'dropdown'], ['comboBox', 'combo-box'],
         ['picture', 'picture'], ['group', 'group'], ['citation', 'citation'],
-        ['equation', 'equation'], ['repeatingSection', 'repeating-section'],
+        ['equation', 'equation'], ['docPartObj', 'building-block'], ['repeatingSection', 'repeating-section'],
         ['repeatingSectionItem', 'repeating-section-item'],
     ];
     if (!properties)
@@ -1747,7 +1765,7 @@ function clearClonedRepeatingSectionItem(item) {
             continue;
         const properties = directWordChild(sdt, 'sdtPr');
         const type = wordContentControlType(properties);
-        if (['repeating-section-item','repeating-section','group','picture'].includes(type)) continue;
+        if (['repeating-section-item','repeating-section','group','picture','building-block'].includes(type)) continue;
         if (type === 'checkbox') {
             const {text,font} = patchWordCheckbox(properties, false);
             replaceWordContentControlText(sdt, text);

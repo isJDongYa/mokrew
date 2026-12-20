@@ -1,5 +1,27 @@
-import { button, element } from './dom.js';
+import {wordFieldBookmark} from '@mokrew/document/docx/field-syntax';
+import { button, element, field } from './dom.js';
 import { records, stringValue, type Fields, type OfficeTools } from './office-ribbon.js';
+
+export function bookmarkActions(tools:OfficeTools, word:Fields, selected:()=>Fields|undefined) {
+  const rename=button(tools.label(['重命名书签','Rename bookmark']),event=>{
+    const mark=selected();
+    if (!mark) return;
+    tools.app.form((event.currentTarget as HTMLElement).getBoundingClientRect(),[
+      {id:'name',label:tools.label(['书签名','Bookmark name']),value:stringValue(mark.name),selectText:true},
+    ],values=>tools.dispatch({kind:'word.renameBookmark',bookmarkId:mark.id,name:values.name}));
+  },'pencil');
+  const remove=button(tools.label(['删除书签','Delete bookmark']),event=>{
+    const mark=selected();
+    if (!mark) return;
+    const name=stringValue(mark.name);
+    const refs=records(word.fields).filter(f=>wordFieldBookmark(stringValue(f.instruction))?.name.toLowerCase()===name.toLowerCase()).length;
+    tools.app.popups.menu((event.currentTarget as HTMLElement).getBoundingClientRect(),[{
+      label:tools.label(['确认删除，受影响的引用域','Confirm deletion, affected fields'])+' · '+refs,
+      run:()=>tools.app.act(()=>tools.dispatch({kind:'word.deleteBookmark',bookmarkId:mark.id})),
+    }],{caption:name});
+  },'trash-2');
+  return [rename,remove];
+}
 
 // Keep the original selection captured by the insert form. Only an explicit
 // navigation action may move it while the user is looking up existing names.
@@ -42,25 +64,39 @@ export function bookmarkControls(tools:OfficeTools, word:Fields, navigate?: (nam
         queueMicrotask(()=>navigate(name));
       };
       const go=button(tools.label(['定位','Go to']),locate);
+      const order=element('select');
+      const sort=tools.label(['排序方式','Sort by']);
+      order.setAttribute('aria-label',sort);
+      order.append(new Option(tools.label(['位置','Location']),'position'),new Option(tools.label(['名称','Name']),'name'));
+      const actions=element('div','actions');
+      const edits=bookmarkActions(tools,word,()=>marks.find(mark=>mark.name===list.value));
+      actions.append(go,...edits);
+      const enable=()=>{for (const action of [go,...edits]) action.disabled=!list.value};
       const reload=()=>{
+        const previous=list.value;
         list.replaceChildren();
-        for (const mark of marks) {
+        const items=order.value==='position'?marks:[...marks].sort((a,b)=>
+          stringValue(a.name).localeCompare(stringValue(b.name),tools.app.language,{numeric:true}));
+        for (const mark of items) {
           const name=stringValue(mark.name);
           if (!name || !show.checked && name.startsWith('_')) continue;
           const option=new Option(name,name);
           option.disabled=!mark.endParagraphId || mark.columnIssue==='empty';
           list.add(option);
         }
-        list.selectedIndex=Array.from(list.options).findIndex(o=>!o.disabled);
-        go.disabled=!list.value;
+        list.value=previous;
+        if (!list.value) list.selectedIndex=Array.from(list.options).findIndex(o=>!o.disabled);
+        enable();
       };
+      order.addEventListener('change',reload);
       show.addEventListener('change',reload);
-      list.addEventListener('change',()=>{go.disabled=!list.value});
+      list.addEventListener('change',enable);
       list.addEventListener('dblclick',locate);
       reload();
       if (marks.some(item=>stringValue(item.name).startsWith('_'))) form.insertBefore(caption,submit);
+      form.insertBefore(field(sort,order),submit);
       form.insertBefore(list,submit);
-      form.insertBefore(go,submit);
+      form.insertBefore(actions,submit);
     }
     return undefined;
   };

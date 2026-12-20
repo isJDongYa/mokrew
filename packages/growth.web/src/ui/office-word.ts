@@ -22,7 +22,7 @@ import { button, element } from './dom.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { alignments, officeViewTools } from './office-workbench.js';
-import { wordInsertField,wordSymbolAndDate } from './word-insert-tools.js';
+import { wordInsertTools } from './word-insert-tools.js';
 import { wordNoteTools } from './word-note-tools.js';
 import { openWordSettings, pts, wordLauncher } from './word-settings.js';
 import { phoneticGuideTool } from './word-phonetic.js';
@@ -1751,13 +1751,13 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
           if (paragraph) openWordLink(tools,owner,word,{paragraph,start,end,picture:target.picture},view.holdWordColorTarget?.(),view.wordLinkLocation?.());
         }, {disabled:!paragraphId || !canTypeFormat || Boolean(range && range.start.paragraphId!==range.end.paragraphId) ||
           word.trackChanges===true || protection.enforcement===true}),
-        tools.form(['书签', 'Bookmark'], 'bookmark', [textField(['书签名', 'Bookmark name'])], paragraphId
+        tools.form(['书签', 'Bookmark'], 'bookmark', [textField(['书签名', 'Bookmark name'])], paragraphId && !locked
           ? values => ({ kind: 'word.insertBookmark', ...selected, name: values.text }) : undefined,
-          'element', bookmarkControls(tools,word,view.openWordBookmark))),
+          'position', bookmarkControls(tools,word,view.openWordBookmark))),
       tools.group(['排版', 'Typography'], dropCap),
       tools.group(['符号与域', 'Symbols and fields'], insertEquation, insertFraction, equationGallery,
-      ...wordSymbolAndDate(tools,at,!paragraphId||word.trackChanges===true||protection.enforcement===true),
-      wordInsertField(tools,at,!paragraphId||locked,()=>fieldView?.refresh().pagination)),
+      ...wordInsertTools(tools,at,!paragraphId||locked,()=>fieldView?.refresh().pagination,word,
+        !target.table&&!target.textBox&&!paragraph?.parentContentControlId)),
       ...(placeTextBox ? [drawingPlacementTools(view,placeTextBox,Boolean(word.trackChanges || target.table || protection.enforcement))] : []),
       tools.group(['附件', 'Attachments'], ...wordEmbeddedObjectTools(view, word, paragraphId || undefined,
         word.trackChanges !== true && protection.enforcement !== true, Boolean(target.table), target.attachment)),

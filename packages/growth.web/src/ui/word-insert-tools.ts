@@ -1,7 +1,7 @@
 import { wordResultSwitch } from '@mokrew/document/docx/table-formula';
 import { wordPageFieldText } from './word/render/word-field-pagination.js';
 import { wordMenuBranch } from './word-native-menu.js';
-import type {OfficeTools,OfficeOption} from './office-ribbon.js';
+import {records,stringValue,type OfficeTools,type OfficeOption,type Caption,type Fields} from './office-ribbon.js';
 import {openWordSettings,flag} from './word-settings.js';
 import {button,element} from './dom.js';
 import {wordSplitButton} from './word-split-button.js';
@@ -37,7 +37,7 @@ export function wordDate(mask:string,date=new Date()) {
   return mask.replace(/yyyy|MM?|dd?|HH|mm|ss/gu,part=>String(parts[part==='yyyy'?part:part[0]!]!).padStart(part.length,'0'));
 }
 
-export function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean,layout:()=>unknown) {
+function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean,layout:()=>unknown) {
   return tools.action(['域','Field'],'braces',anchor=>{
     const pagination=layout() as WordPageMap|undefined;
     const position=wordPageAt(pagination,at.paragraphId,at.offset);
@@ -87,7 +87,8 @@ export function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:
     (node,v)=>{node.textContent='{ '+v.instruction+' }  →  '+v.result});
   },{disabled});
 }
-export function wordSymbolAndDate(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean) {
+export function wordInsertTools(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean,
+  layout:()=>unknown,word:Fields,body:boolean) {
   const insert=(text:string)=>({kind:'word.editTextSelection',paragraphId:at.paragraphId,
     startOffset:at.offset,endOffset:at.offset,text,placeCaretAfter:true});
   const numberDialog=(anchor:HTMLElement)=>{
@@ -206,5 +207,35 @@ export function wordSymbolAndDate(tools:OfficeTools,at:{paragraphId:string;offse
       return insert(result);
     },(node,d)=>{node.textContent=wordDate(d.mask!,now)+' · '+(d.update==='true'?d.mask:tools.label(['固定文字','Plain text']))});
   },{disabled});
-  return [wordSplitButton(symbols,gallery),dates];
+  const fields=wordInsertField(tools,at,disabled,layout);
+  const parts=tools.menu(['文档部件','Quick Parts'],'blocks',()=>{
+    const control=(title:Caption,controlType:string,options:Fields)=>tools.item(title,disabled||!body?undefined:{
+      kind:'word.insertContentControl',afterParagraphId:at.paragraphId,title:tools.label(title),value:'',controlType,...options,
+    });
+    const prompt=(title:Caption,placeholder:Caption)=>control(title,'building-block',{emptyPrompt:tools.label(placeholder)});
+    const prompts=new Set(records(word.contentControls).map(control=>control.placeholderDocumentPart));
+    const custom=records(word.glossary).flatMap(entry=>{
+      const name=stringValue(entry.name);
+      if (!name || prompts.has(name) || !records(entry.blocks).length) return [];
+      const supported=records(entry.blocks).every(block=>block.type==='paragraph'&&
+        records(block.runs).every(run=>!run.image&&!run.fieldId&&!run.href&&!run.math&&!run.controlId));
+      return [{...control([name,name],'building-block',{glossaryName:name}),disabled:disabled||!body||!supported}];
+    });
+    return [
+      {label:tools.label(['日期','Date']),disabled,run:()=>dates.click()},
+      {label:tools.label(['窗体','Forms']),disabled:disabled||!body,run:()=>{},children:[
+        control(['文本','Text'],'text',{emptyPrompt:tools.label(['请在此处输入文字','Enter text here'])}),
+        control(['复核日期','Review date'],'date',{emptyPrompt:tools.label(['请选择日期','Choose a date'])}),
+        control(['复选框','Checkbox'],'checkbox',{checked:false}),
+      ]},
+      {label:tools.label(['自动图文集','AutoText']),disabled:disabled||!body,run:()=>{},children:[
+        prompt(['摘要','Abstract'],['请填写摘要','Enter an abstract']),
+        prompt(['联系信息','Contact details'],['请填写联系人及联系方式','Enter a name and contact details']),
+        prompt(['复核意见','Review notes'],['请填写复核意见','Enter review notes']),
+        ...custom,
+      ]},
+      {label:tools.label(['域…','Field…']),disabled,run:()=>fields.click()},
+    ];
+  },false,'position');
+  return [wordSplitButton(symbols,gallery),dates,parts,fields];
 }
