@@ -7,21 +7,34 @@ import { join } from 'node:path';
 export const openssl = process.env.MOKREW_TEST_OPENSSL ?? 'openssl';
 
 // Keep key material out of document fixtures, saved copies and verification logs.
+function issueTestIdentity(directory) {
+  const run = (...args) => execFileSync(openssl, args, { cwd: directory, stdio: 'pipe' });
+  run('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-x509', '-days', '2',
+    '-subj', '/CN=Mokrew Local Test Root', '-keyout', 'root.key', '-out', 'root.pem',
+    '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign');
+  run('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=Mokrew Test Signer',
+    '-keyout', 'signer.key', '-out', 'request.csr');
+  writeFileSync(join(directory, 'signer.ext'),
+    'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\n');
+  run('x509', '-req', '-in', 'request.csr', '-CA', 'root.pem', '-CAkey', 'root.key',
+    '-CAcreateserial', '-days', '1', '-extfile', 'signer.ext', '-out', 'signer.pem');
+  const root = readFileSync(join(directory, 'root.pem'), 'utf8');
+  return root;
+}
+
 function withTestIdentity(use) {
   const directory = mkdtempSync(join(tmpdir(), 'mokrew-signing-'));
   try {
-    const run = (...args) => execFileSync(openssl, args, { cwd: directory, stdio: 'pipe' });
-    run('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-x509', '-days', '2',
-      '-subj', '/CN=Mokrew Local Test Root', '-keyout', 'root.key', '-out', 'root.pem',
-      '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign');
-    run('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=Mokrew Test Signer',
-      '-keyout', 'signer.key', '-out', 'request.csr');
-    writeFileSync(join(directory, 'signer.ext'),
-      'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\n');
-    run('x509', '-req', '-in', 'request.csr', '-CA', 'root.pem', '-CAkey', 'root.key',
-      '-CAcreateserial', '-days', '1', '-extfile', 'signer.ext', '-out', 'signer.pem');
-    const root = readFileSync(join(directory, 'root.pem'), 'utf8');
-    return use(directory, root);
+    return use(directory, issueTestIdentity(directory));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export async function withSigningFixture(run) {
+  const directory = mkdtempSync(join(tmpdir(), 'mokrew-signing-'));
+  try {
+    return await run(directory, issueTestIdentity(directory));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

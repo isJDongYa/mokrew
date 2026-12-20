@@ -7,14 +7,12 @@ const wasm = process.env.MOKREW_GS_WASM;
 const command = process.env.MOKREW_GS;
 export const compareInks = Boolean(wasm || command);
 
-// This witness runs only after the native writer has produced the actual PDF.
-export async function renderInkComparison(file, base, planes, individual = false) {
-  const args = ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-q', '-sDEVICE=tiffsep', '-r144'];
-  const suffix = plane => '-1' + (plane ? '(' + plane + ')' : '') + '.tif';
-  let read;
-  if (wasm) {
-    const { default: create } = await import(pathToFileURL(wasm));
-    const module = await WebAssembly.compile(readFileSync(new URL('gs.wasm', pathToFileURL(wasm))));
+// The comparison consumes a saved copy outside the native document engine.
+let compiled;
+export async function renderProof(file,base,suffix,args) {
+  if(wasm) {
+    const {default:create}=await import(pathToFileURL(wasm));
+    const module = await (compiled ??= WebAssembly.compile(readFileSync(new URL('gs.wasm',pathToFileURL(wasm)))));
     const mod = await create({
       print() {},
       printErr: line => console.error(line),
@@ -25,15 +23,20 @@ export async function renderInkComparison(file, base, planes, individual = false
       },
     });
     mod.FS.writeFile('/source.pdf', readFileSync(file));
-    assert.equal(mod.callMain([...args, '-sOutputFile=/proof-%d.tif', '/source.pdf']), 0);
-    read = plane => mod.FS.readFile('/proof' + suffix(plane));
-  } else {
-    assert.ok(command, 'An independent Ghostscript installation is required');
-    execFileSync(command, [...args, '-sOutputFile=' + base + '-%d.tif', file]);
-    read = plane => readFileSync(base + suffix(plane));
+    assert.equal(mod.callMain([...args,'-sOutputFile=/proof'+suffix,'/source.pdf']),0);
+    return part=>Buffer.from(mod.FS.readFile('/proof'+part));
   }
+  assert.ok(command,'An independent Ghostscript installation is required');
+  execFileSync(command,[...args,'-sOutputFile='+base+suffix,file]);
+  return part=>readFileSync(base+part);
+}
+
+export async function renderInkComparison(file, base, planes, individual = false) {
+  const args = ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-q', '-sDEVICE=tiffsep', '-r144'];
+  const suffix = plane => '-1' + (plane ? '(' + plane + ')' : '') + '.tif';
+  const artifact=await renderProof(file,base,'-%d.tif',args);
   for (const plane of planes) {
-    const image = read(plane);
+    const image = artifact(suffix(plane));
     writeFileSync(base + (individual ? '-' + plane + '.tif' : suffix(plane)), image);
   }
 }
