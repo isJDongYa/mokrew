@@ -53,3 +53,41 @@ export async function checkPdfFastWebDesktop(context) {
   await toggleMax(false);
   passed('PDF-E219');
 }
+
+export const pdfWebOutputFixtures=['pdf-38-linearized-first-window-and-hints.pdf'];
+export async function checkWebOutput(ctx) {
+  const {editReady,action}=await import('./check-pdf-core-metrics-desktop.mjs');
+  const {hit,ui,evaluate,until,call,shot,project,host,activeDocument,savedChecklistSamples}=ctx;
+  const file=pdfWebOutputFixtures[0],dest=file.replace('.pdf','-web.pdf');
+  await editReady(ctx,file,1);
+  const get=async(view,extra={})=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view,...extra})).content;
+  const source=readFileSync(join(project,file)),path=join(project,dest);
+  const input=await get('fast-web-options');
+  assert.equal(input.version,'12.4.2');
+  console.log('AST input, registered external QPDF linearization, native parse and hint check',input);
+  await hit('open conversion ribbon','.document-ribbon [role=tab][aria-label="转换"]');
+  await hit('open fast Web dialog','.document-ribbon '+action('快速 Web 查看'));
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
+  await hit('write optimized PDF','dialog[data-pdf-fast-web][open] '+action('下载优化的 PDF')+':enabled');
+  await until(()=>existsSync(path),'receive the optimized copy');
+  await call('Page.setDownloadBehavior',{behavior:'default'});
+  assert.deepEqual(readFileSync(join(project,file)),source);
+  const out=readFileSync(path);
+  const region=out.subarray(0,1024).toString('latin1');
+  assert.match(region,/\/Linearized\s+1/u);
+  const field=k=>Number(region.match(new RegExp('/'+k+'\\s+(\\d+)'))?.[1]);
+  const hints=region.match(/\/H\s*\[\s*(\d+)\s+(\d+)/u);
+  assert.equal(field('L'),out.length);
+  assert.ok(+hints[1]>0 && +hints[1]+ +hints[2]<out.length);
+  assert.ok(field('E')>0 && field('E')<out.length && field('T')>0 && field('T')<out.length);
+  console.log('linearization header',region.slice(0,200));
+  console.log(execFileSync(process.env.MOKREW_TEST_QPDF,['--check-linearization',path],{encoding:'utf8'}));
+  copyFileSync(path,join(savedChecklistSamples,dest));
+  await ctx.toggleMax(false);
+  await evaluate(ui('.file-list')+'.dispatchEvent(new KeyboardEvent("keydown",{key:"F10",shiftKey:true,bubbles:true}))');
+  await hit('refresh file tree','[role=menuitem][aria-label="刷新"]');
+  await ctx.openOffice(dest,'canvas.pdf-page');
+  const reopened=await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1});
+  assert.equal(reopened.content.pageCount,field('N'));
+  await shot('pdf-web-copy-reopened');
+}
