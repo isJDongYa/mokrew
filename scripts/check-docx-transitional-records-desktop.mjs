@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {paragraphHistory} from './check-docx-legacy-layout-desktop.mjs';
 import { copyFileSync,mkdirSync,readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas,loadImage } from '@napi-rs/canvas';
@@ -76,6 +77,7 @@ export async function checkDocxTransitionalRecords(context) {
   await valueOf(form+' textarea',amendment);
   await click(form+' button[type=submit]');
   await waitForForm();
+  await paragraphHistory(context,amendment);
 
   const header=first+' > header[data-word-story="header"]';
   await until(()=>evaluate('Boolean('+ui(header)+')'),'find the existing page header');
