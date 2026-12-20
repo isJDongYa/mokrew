@@ -1035,6 +1035,17 @@
 .office-font-size { inline-size: 49px }
 .word-font-combo { display: inline-flex; position: relative; min-inline-size: 0 }
 .word-font-combo > input { inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; padding-inline-end: 15px; cursor: pointer }
+.word-font-combo > input:not(:focus) { text-overflow:ellipsis }
+.word-font-picker .word-font-sets-tip:not([hidden]) { display:grid; grid-template-columns:1fr 1fr; gap:4px; background:var(--selected); padding:6px; border-radius:5px }
+.word-font-sets-tip span { grid-column:1/-1; white-space:normal; font-size:var(--ui-font-secondary) }
+.word-font-sets-tip > button { justify-content:center }
+.word-font-picker .word-font-sets { min-block-size:0; max-block-size:min(380px,42vh); overflow:auto; overscroll-behavior:contain }
+.word-font-sets fieldset { min-inline-size:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; border:0; padding:4px; margin:0 }
+.word-font-sets legend { color:var(--muted); font-size:var(--ui-font-secondary) }
+.word-font-sets fieldset button { display:grid; min-inline-size:0; text-align:start; border:1px solid var(--line); border-radius:4px; padding:5px; gap:3px }
+.word-font-sets button > :is(small,span) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.word-font-sets button > span { font-size:18px }
+.word-font-sets button[aria-pressed=true] { border-color:var(--focus); background:var(--selected) }
 .word-font-combo-caret { position: absolute; inset-inline-end: 3px; top: 50%; translate: 0 -50%; width: 10px; height: 10px; pointer-events: none }
 .word-font-combo-menu { inline-size: min(235px, 85vw); padding: 6px; gap: 4px }
 .word-font-combo-menu > input { inline-size: 100%; min-inline-size: 0 }

@@ -53,6 +53,7 @@ export async function checkDocxT029(context) {
         await show();
         hint = await read(pane + ' .word-font-source', 'textContent');
         preview = await read(pane + ' .word-font-combo-preview', 'style.fontFamily');
+        assert.ok((await read(pane+' [aria-selected=true]','ariaLabel')).startsWith(family));
         assert.ok(hint.includes(family));
         assert.match(hint, source === 'embedded' ? /内嵌/ : /本机缺失.*→/);
         if (source === 'embedded') assert.match(preview, /mokrew Word Font/);
