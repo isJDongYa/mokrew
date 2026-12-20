@@ -466,8 +466,14 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     return tools.action(caption, watermark ? 'stamp' : 'image', anchor => {
       const specs=watermark ? [...pageBoundsFields,field('opacity',['不透明度（%）','Opacity (%)'],'35','number'),
         field('x',['水平位置（%）','Horizontal position (%)'],'50','number'),field('y',['垂直位置（%）','Vertical position (%)'],'50','number'),
-        field('angle',['旋转角度','Rotation (degrees)'],'0','number')] : pageBoundsFields;
-      const rows=specs.map(({id,label,value,type})=>({id,label:tools.label(label),value,type,step:'any'}));
+        field('angle',['旋转角度','Rotation (degrees)'],'0','number'),
+        field('layer',['图片层次','Image stacking'],'front','text',[
+          ['front',['正文上方','Above page content']],['back',['正文下方','Below page content']]])]
+        : [...pageBoundsFields,field('scale',['缩放（%）','Scale (%)'],'100','number'),
+          field('offsetX',['水平偏移（pt）','Horizontal offset (pt)'],'0','number'),
+          field('offsetY',['垂直偏移（pt）','Vertical offset (pt)'],'0','number')];
+      const rows=specs.map(({id,label,value,type,options})=>({id,label:tools.label(label),value,type,step:'any',
+        options:options?.map(([value,caption])=>({value,label:tools.label(caption)}))}));
       const command=(values:Record<string,string>)=>{
         const range = pageBounds(values);
         if (!Number.isSafeInteger(range.pageNumber) || !Number.isSafeInteger(range.lastPage) || range.pageNumber < 1
@@ -479,7 +485,11 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           || position.positionY<0 || position.positionY>1 || Math.abs(position.rotationDegrees)>180)) {
           throw new RangeError(tools.label(['位置须在 0 至 100%，角度须在 ±180°。','Use positions from 0 through 100% and an angle within ±180°.']));
         }
-        return { operation:watermark?'addImageWatermark':'setPageBackground',...range,...(watermark?{...position,opacity}:{}) };
+        if(watermark)return {operation:'addImageWatermark',...range,...position,opacity,layer:values.layer};
+        const scale=Number(values.scale)/100,offsetX=Number(values.offsetX),offsetY=Number(values.offsetY);
+        if(![scale,offsetX,offsetY].every(Number.isFinite)||scale<=0||scale>10||Math.max(Math.abs(offsetX),Math.abs(offsetY))>14400)
+          throw new RangeError(tools.label(['缩放须大于 0 且不超过 1000%，偏移限于 ±14400 pt。','Use a positive scale up to 1000% and offsets within ±14400 pt.']));
+        return {operation:'setPageBackground',...range,scale,offsetX,offsetY};
       };
       tools.app.form(anchor,rows,values=>{
         const plan=command(values);

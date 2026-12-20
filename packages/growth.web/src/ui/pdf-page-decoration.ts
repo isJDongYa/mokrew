@@ -156,7 +156,7 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
         paper.alt=caption;
         paper.src='data:image/png;base64,'+stringValue(result.image);
         paper.hidden=false;
-        const under=edit.operation==='setPageBackground';
+        const under=edit.operation==='setPageBackground'||edit.layer==='back';
         status.textContent=caption+' · '+(edit.operation==='removePageWatermark'
           ? label(['移除选中水印后','After removing the selected watermark'])
           : edit.operation==='removePageDecoration'?label(['移除选中页面装饰后','After removing the selected page decoration'])

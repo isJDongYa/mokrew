@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {copyFileSync,readFileSync,existsSync,mkdirSync} from 'node:fs';
+import {copyFileSync,readFileSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -1037,7 +1037,7 @@ export async function checkPdfLocalMarkedDesktop(ctx){
   console.log('PDF-L134',file,raw.length,'bytes, one revision, 4 absent, RIGHT SURVIVES');
   await shot('pdf-L134-reopened');
 }
-async function changeLocalWord(ctx){
+async function changeLocalWord(ctx,initial=0){
     const {evaluate,ui,call,until}=ctx;
     const text=async()=> (await read(ctx)).map(t=>t.text).join('');
     await openText(ctx,'BOLD ',1);
@@ -1052,9 +1052,9 @@ async function changeLocalWord(ctx){
     assert.equal(await evaluate(ui(input)+'.value'),body.replace('BOLD','RED'));
     await pointClick(ctx,bar+action('应用改字')+':enabled');
     await until(async()=> (await text()).includes('Plain RED Italic'),'apply the new word');
-    await historyStep(ctx,'撤销',0);
+    await historyStep(ctx,'撤销',initial);
     assert.ok((await text()).includes('Plain BOLD Italic'));
-    await historyStep(ctx,'重做',1);
+    await historyStep(ctx,'重做',initial+1);
     assert.ok((await text()).includes('Plain RED Italic'));
 }
 export async function checkPdfLocalCloseDesktop(ctx){
@@ -5214,3 +5214,57 @@ export async function checkBrushItalic(ctx){
   await saveCopy(ctx,A,'pdf-style-italic-to-plain');
   await verify();
 }
+const blueprint49='surface-49-canal-blueprint.png',clearMark='signature-30-blue-review.png';
+export const layerSamples=[importSource,blueprint49,clearMark],backgroundSamples=[A,blueprint49];
+async function placeLayer(ctx,{name='背景图片',file=blueprint49,first=1,last=1,settings={},step,tag}){
+  const {ui,evaluate,hit,until,project,valueOf,waitForForm,shot,savedChecklistSamples}=ctx;
+  const panel='.form-popover ',picker='.path-picker[open] ';
+  const field=label=>panel+'[aria-label="'+label+'"]';
+  const submit=async()=>{
+    await evaluate(ui(panel+'form')+'.requestSubmit()');
+    await waitForForm();
+  };
+  await hit(name,ribbon(name)+':enabled');
+  for(const [key,value] of Object.entries({'起始页':first,'结束页':last,...settings}))
+    await valueOf(field(key),String(value));
+  if(name!=='移除背景'){
+    await submit();
+    await hit('choose '+file,picker+'.path-picker-row[data-path='+JSON.stringify(join(project,file))+']');
+    await hit('read source image',picker+action('确认')+':enabled');
+    const draft=await until(()=>evaluate(ui('.pdf-decoration-draft:not([hidden])')+'?.naturalWidth && '+ui('.pdf-decoration-draft')+'.src'),'render actual page draft '+tag);
+    const label=await evaluate(ui('.pdf-decoration-status')+'.textContent');
+    assert.ok(label.includes(settings['图片层次']==='front'?'正文上方':'正文下方'),label);
+    writeFileSync(join(savedChecklistSamples,tag+'.png'),Buffer.from(draft.split(',')[1],'base64'));
+    await shot('pdf-'+tag+'-preview');
+  }
+  await submit();
+  await readyStep(ctx,step);
+  await historyStep(ctx,'撤销',step-1);
+  await historyStep(ctx,'重做',step);
+  await waitPage(ctx);
+}
+export async function backgroundSource(ctx){
+  await editReady(ctx,A,1);
+  await ctx.hit('page commands',tab('页面'));
+  await placeLayer(ctx,{step:1,tag:'A-image-background'});
+  await ctx.hit('edit original text',tab('编辑'));
+  await changeLocalWord(ctx,1);
+  await saveCopy(ctx,A,'pdf-A-background-red');
+  assert.ok((await joinedPageText(ctx)).includes('Plain RED Italic'));
+  await ctx.shot('pdf-A-background-edited');
+}
+async function surfaceLayer(ctx,layer){
+  const tag='49-'+layer;
+  await editReady(ctx,importSource,1);
+  const old=await joinedPageText(ctx);
+  await ctx.hit('page commands',tab('页面'));
+  await placeLayer(ctx,{step:1,tag:tag+'-full',last:2});
+  await placeLayer(ctx,{step:2,tag:tag+'-scaled',last:2,settings:{'缩放（%）':70,'水平偏移（pt）':12,'垂直偏移（pt）':-8}});
+  await placeLayer(ctx,{step:3,tag,name:'图片水印',file:clearMark,settings:{'图片层次':layer,'水平位置（%）':30,'不透明度（%）':90,'垂直位置（%）':31}});
+  await placeLayer(ctx,{step:4,tag:tag+'-remove',name:'移除背景',first:2,last:2});
+  await saveCopy(ctx,importSource,'pdf-'+tag);
+  assert.equal(await joinedPageText(ctx),old);
+  await ctx.shot('pdf-'+tag+'-reopen');
+}
+export const surfaceFront=ctx=>surfaceLayer(ctx,'front');
+export const surfaceBack=ctx=>surfaceLayer(ctx,'back');
