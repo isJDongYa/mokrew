@@ -24,6 +24,7 @@ export function wordPageAt(layout: WordPageMap | undefined, id: string, offset: 
 }
 
 export { wordChapterNumbers } from './chapter-numbering.js';
+export { formatListCounter } from './list-numbering.js';
 export { cjkListCounter, defaultWordNoteFormat, pageNumberText, wordFootnoteCounter, wordFootnotesRestartByPage } from './note-numbering.js';
 
 // One running head may be shared by many pages. Resolve each occurrence

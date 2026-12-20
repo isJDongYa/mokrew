@@ -22,6 +22,13 @@ const sha256Hex = (data: string | Uint8Array) => createHash('sha256').update(dat
 type Fields = Record<string, unknown>;
 
 type Run = Fields & { text: string; image?: DocxAgentDrawing; revision?: { id?: string; type?: string } };
+type ListLevel = Fields & {index:number};
+type ListSource = {
+  partPath:string;
+  instances:readonly {id:string;abstractId:string;linkedNumberingId?:string;
+    overrides:readonly {index:number;level?:ListLevel;startOverride?:number}[]}[];
+  abstracts:readonly {id:string;levels:readonly ListLevel[];numberingStyleLink?:string}[];
+};
 type Paragraph = Fields & {
   type: 'paragraph'; id: string; text: string; runs: readonly Run[];
   outlineLevel?: number; styleId?: string; paragraphFormat?: Fields;
@@ -44,6 +51,7 @@ export type DocxReadAst = DocxPackageView & {
   container: Parameters<typeof wordStories>[1];
   word: Omit<DocxAgentObjectWord, 'blocks'> & {
     blocks: readonly Block[]; sections: readonly Section[]; trackChanges?: boolean; revisions?: readonly unknown[];
+    numbering?:ListSource;
     editableRanges?: readonly (Fields & {editor?:string})[];
     settings?: { legacyCompatibility?: Record<string,boolean>; documentProtection?: { enforcement?: boolean; edit?: string } };
   };
@@ -69,6 +77,31 @@ const textProperties = ['bold', 'italic', 'strike', 'underline', 'underlineStyle
 
 function pickProperties(record: Fields | undefined, keys: readonly string[]): Fields {
   return Object.fromEntries(keys.flatMap(key => record?.[key] === undefined ? [] : [[key, record[key]]]));
+}
+
+// Report only the requested level. A start override and a replacement
+// definition are separate sources, even when they occur on the same list.
+function listSources(sheet:ListSource|undefined, paragraph:Paragraph) {
+  if (!sheet || !paragraph.numberingId) return;
+  const index = paragraph.numberingLevel ?? 0;
+  const instance = sheet.instances.find(item=>item.id===paragraph.numberingId);
+  if (!instance) return;
+  const level = (item?:ListLevel) => item && ({
+    ...pickProperties(item,['index','format','customFormat','levelText','start','restartAfterLevel','legal',
+      'suffix','alignment','paragraphStyleId','legacy']),
+    paragraphFormat:pickProperties(item.paragraphFormat as Fields|undefined,paragraphProperties),
+    textStyle:pickProperties(item.textStyle as Fields|undefined,textProperties),
+    ...(item.picture?{picture:pickProperties(item.picture as Fields,['id','resourceId','width','height'])}:{}),
+  });
+  const abstract = sheet.abstracts.find(item=>item.id===instance.abstractId);
+  const override = instance.overrides.find(item=>item.index===index);
+  return {
+    partPath:sheet.partPath, abstractId:instance.abstractId, linkedNumberingId:instance.linkedNumberingId,
+    numberingStyleLink:abstract?.numberingStyleLink,
+    base:level(abstract?.levels.find(item=>item.index===index)),
+    override:override && {start:override.startOverride, level:level(override.level)},
+    effective:level(paragraph.numberingDefinition as ListLevel|undefined),
+  };
 }
 
 function isParagraph(block: Block): block is Paragraph {
@@ -168,7 +201,8 @@ function *headings(word: DocxReadAst['word']) {
   for (const entry of walkBody(word)) {
     if (entry.kind !== 'paragraph' || entry.node.outlineLevel === undefined ||
       entry.node.outlineLevel < 0 || entry.node.outlineLevel >= 9 || !entry.node.text.trim()) continue;
-    yield { ...summarizeBlock(entry.node), ...entry.location };
+    yield { ...summarizeBlock(entry.node), ...entry.location,
+      ...(entry.node.listMarker ? {listMarker:pickProperties(entry.node.listMarker as Fields,['kind','text','chapterNumber'])} : {}) };
   }
 }
 
@@ -281,7 +315,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     offsetUnit: 'utf-16', directParagraphFormat: paragraph.directParagraphFormat,
     drawingId: paragraph.drawingId, ordinal: paragraph.ordinal, parentContentControlId: paragraph.parentContentControlId,
     ...(paragraph.numberingId!==undefined?{numberingId:paragraph.numberingId,numberingLevel:paragraph.numberingLevel,
-      listMarker:pickProperties(paragraph.listMarker as Fields|undefined,['kind','text','numberFormat','referenceNumbers','chapterNumber'])}:{}),
+      listMarker:pickProperties(paragraph.listMarker as Fields|undefined,['kind','text','numberFormat','customNumberFormat','referenceNumbers','chapterNumber'])}:{}),
     paragraphFormat: pickProperties(paragraph.paragraphFormat, paragraphProperties),
     formatSources: wordFormatSources(paragraph, undefined, paragraphProperties),
   };
@@ -695,7 +729,8 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
       }
       const characters=Array.from(new Set(slice.runs.map(run=>(run as Fields).styleId).filter(Boolean)),path);
       const owners=wordFormatOwners(entry.node,entry.location.partPath??ast.container.documentPart,word.styleSheet,slice);
-      return {...entry.location,...slice,format:{paragraph:path(entry.node.styleId),characters,common,mixed,owners}};
+      return {...entry.location,...slice,format:{paragraph:path(entry.node.styleId),characters,common,mixed,owners,
+        numbering:listSources(word.numbering,entry.node)}};
     }
     if (entry.kind === 'cell') {
       const grid=wordLogicalGrid(entry.table);

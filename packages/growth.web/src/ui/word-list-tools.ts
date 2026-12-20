@@ -1,3 +1,4 @@
+import { formatListCounter } from '@mokrew/document/docx/pagination';
 import { button,element } from './dom.js';
 import { object, records, stringValue } from './office-ribbon.js';
 import { wordSymbolGlyph } from './word-typography.js';
@@ -73,17 +74,7 @@ export function wordAutomaticList(app:OfficeTools['app'],paragraphId:string,pref
 }
 function preview(node:HTMLElement,levels:ReturnType<typeof preset>,count:number,series=false) {
   node.replaceChildren();
-  const sample=levels.map(l=>{
-    const n=l.start;
-    if (l.format==='decimalEnclosedCircle' && n>0 && n<=20) return String.fromCodePoint(0x245f+n);
-    if (l.format==='chineseCounting'||l.format==='chineseLegalSimplified') return (l.format==='chineseCounting'?'零一二三四五六七八九十':'零壹贰叁肆伍陆柒捌玖拾')[n]??String(n);
-    if (l.format.endsWith('Letter')&&n>=1&&n<=26) return String.fromCharCode((l.format==='upperLetter'?64:96)+n);
-    if (l.format.endsWith('Roman')) {
-      const roman=['','I','II','III','IV','V','VI','VII','VIII','IX','X'][n]||String(n);
-      return l.format==='upperRoman'?roman:roman.toLowerCase();
-    }
-    return String(n);
-  });
+  const sample=levels.map(l=>formatListCounter(l.start,l.format));
   for (const [index,level] of levels.slice(0,count).entries()) {
     const row=element('div','word-numbering-preview');
     const marker=element('span','',level.pattern.replace(/%([1-9])/gu,(_,n:string)=>sample[series ? index : Number(n)-1]!));

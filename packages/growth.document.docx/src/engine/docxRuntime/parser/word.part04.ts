@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { cjkListCounter } from '@mokrew/document/docx/pagination';
+import { formatListCounter } from '@mokrew/document/docx/pagination';
 import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { chartExChoiceSupport } from './wordChartEx.js';
@@ -434,83 +434,6 @@ function nextListMarker(context, numberingId, level, heading) {
         ...optional('customNumberFormat', definition.customFormat),
         ...(definition.textStyle ? { textStyle: definition.textStyle } : {}),
     };
-}
-
-function formatListCounter(value, format, customFormat) {
-    if (format === 'custom' && customFormat)
-        return customListCounter(value, customFormat);
-    if (format === 'upperRoman')
-        return romanNumeral(value);
-    if (format === 'lowerRoman')
-        return romanNumeral(value).toLowerCase();
-    if (format === 'upperLetter')
-        return alphabeticCounter(value);
-    if (format === 'lowerLetter')
-        return alphabeticCounter(value).toLowerCase();
-    if (format === 'decimalZero')
-        return String(value).padStart(2, '0');
-    if (format === 'decimalFullWidth' || format === 'decimalFullWidth2')
-        return substituteListDigits(value, '０１２３４５６７８９');
-    if (format === 'ideographDigital' || format === 'taiwaneseDigital')
-        return substituteListDigits(value, '〇一二三四五六七八九');
-    if (['chineseCounting', 'chineseCountingThousand', 'chineseLegalSimplified', 'taiwaneseCounting',
-        'taiwaneseCountingThousand', 'ideographLegalTraditional', 'japaneseCounting'].includes(format))
-        return cjkListCounter(value, format);
-    if (format === 'decimalEnclosedCircle' && value >= 1 && value <= 20) return String.fromCodePoint(0x245f + value);
-    if (format === 'decimalEnclosedCircleChinese' && value >= 1 && value <= 10) return String.fromCodePoint(0x245f + value);
-    if (format === 'decimalEnclosedParen' && value >= 1 && value <= 20) return String.fromCodePoint(0x2473 + value);
-    if (format === 'decimalEnclosedFullstop' && value >= 1 && value <= 20) return String.fromCodePoint(0x2487 + value);
-    return String(value);
-}
-
-function substituteListDigits(value, digits) {
-    return String(value).replace(/\d/gu, digit => digits[Number(digit)]);
-}
-
-function customListCounter(value, format) {
-    const entries = format.split(',').map((entry) => entry.trim())
-        .filter((entry) => entry && entry !== '...' && entry !== '…');
-    if (entries.length === 0 || !Number.isSafeInteger(value) || value <= 0)
-        return String(value);
-    const numeric = entries.map((entry) => /^0*\d+$/u.test(entry) ? Number(entry) : Number.NaN);
-    if (numeric.every(Number.isFinite) && numeric.every((entry, index) => entry === index + 1)) {
-        return String(value).padStart(entries[0].length, '0');
-    }
-    const index = (value - 1) % entries.length;
-    const repetitions = Math.floor((value - 1) / entries.length) + 1;
-    const entry = entries[index];
-    return entry.length * repetitions <= 4096 ? entry.repeat(repetitions) : String(value);
-}
-
-function alphabeticCounter(value) {
-    if (!Number.isSafeInteger(value) || value <= 0)
-        return String(value);
-    let remaining = value;
-    let output = '';
-    while (remaining > 0) {
-        remaining -= 1;
-        output = String.fromCharCode(65 + (remaining % 26)) + output;
-        remaining = Math.floor(remaining / 26);
-    }
-    return output;
-}
-
-function romanNumeral(value) {
-    if (!Number.isSafeInteger(value) || value <= 0 || value >= 4_000)
-        return String(value);
-    const numerals = [
-        [1_000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
-        [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
-    ];
-    let remaining = value;
-    let output = '';
-    for (const [unit, numeral] of numerals) {
-        while (remaining >= unit) {
-            output += numeral;
-            remaining -= unit;
-        }
-    }
-    return output;
 }
 
 function parsePart(pkg, partPath, families, compatibility = {}) {
@@ -1116,4 +1039,4 @@ function isStyleType(value) {
 function optional(key, value) {
     return value === undefined ? {} : { [key]: value };
 }
-export { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, formatListCounter, customListCounter, alphabeticCounter, romanNumeral, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional };
+export { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional };

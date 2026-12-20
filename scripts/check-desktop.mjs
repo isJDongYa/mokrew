@@ -733,6 +733,8 @@ try {
       eqSparse: ['./check-docx-equation-assistant-desktop.mjs','fixtures','eqSparse'],
       eqFormats: ['./check-docx-equation-assistant-desktop.mjs','fixtures','eqFormats'],
       findRun: ['./check-docx-find-ribbon-desktop.mjs','book','findRun'],
+      listStandard: ['./check-docx-list-levels-desktop.mjs','fixtures','listStandard'],
+      listExtensions: ['./check-docx-list-levels-desktop.mjs','fixtures','listExtensions'],
       permissionSpans: ["./check-docx-permission-spans-desktop.mjs","sources","checkPermissions"],
       findStories: ['./check-docx-find-ribbon-desktop.mjs','searchStory','findStories'],
       findReview: ['./check-docx-find-ribbon-desktop.mjs','searchReview','findReview'],
