@@ -46,12 +46,14 @@ async function batch(context,key,size){
       active:tabs.find(t=>t.active)?.name??null,surface:!!document.querySelector('.document-body .office-page'),
       workspace:!!document.querySelector('#activity'),empty:!tabs.length?editor?.innerText.slice(0,240):undefined};
   }+')('+JSON.stringify(modal)+')');
+  const initial=await ui();
   const snapshot=async(step,open,active,dirty)=>{
     const state=await ui();note(step,{...state,hashes:names.map((_,i)=>disk(i))});
     assert.deepEqual(state.tabs.map(t=>t.name),open.map(i=>files[i]));
-    assert.deepEqual(state.allTabs,['mokrew',...open.map(i=>files[i])]);
+    assert.deepEqual(state.allTabs,[...initial.allTabs,...open.map(i=>files[i])]);
     assert.deepEqual(state.tabs.filter(t=>t.dirty).map(t=>t.name),dirty.map(i=>files[i]));
     assert.equal(state.active,files[active]??null);
+    assert.equal(state.activeTitle,files[active]??initial.activeTitle);
     assert.deepEqual(state.tabs.map(t=>t.id),open.map(i=>ids[i]));
     assert.ok(state.workspace);assert.equal(state.prompt,null);
     await shot(key+'-'+step);
@@ -182,7 +184,7 @@ export async function checkAll(context){
   await snapshot('after-cancel',[2],2,[2]);await live(2);
   await inspect(0,true);await inspect(1,false);await inspect(2,false);
   await right(2,'retry');await run('关闭全部');await reply(2,'保存','save-third',[2]);
-  const end=await snapshot('empty',[],null,[]);assert.equal(end.surface,false);assert.equal(end.activeTitle,'mokrew');
+  const end=await snapshot('empty',[],null,[]);assert.equal(end.surface,false);
   await verify(0,true);await verify(1,false);await verify(2,true);
   finish('UI-Z036');
 }
