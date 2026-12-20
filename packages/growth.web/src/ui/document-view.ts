@@ -4889,6 +4889,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       entries.push(...commands.filter(item=>!promoted.has(item)&&item!==markup&&(item.section!==section||!direct.has(item.label))));
     }
     entries.push(...wordDocumentMenus(app,tab.workspaceId,id,openLocalWordDocument));
+    const windows=local(['窗口','Window']);
+    const group=local(['拆分窗口','Split window']);
+    entries.push(...wordPair.splitCommands().map(action=>({...action,section:windows,group})));
+    entries.push({section:windows,label:local(['并排查看…','View side by side…']),
+      checked:wordPair.comparing(),disabled:!wordPair.canCompare(),run:()=>wordPair.compare()});
+    entries.push({section:windows,label:local(['同步滚动','Synchronous scrolling']),
+      checked:wordPair.linked(),disabled:!wordPair.comparing(),run:wordPair.sync});
     const keys=new Set<string>();
     return entries.filter(e=>{
       const key=JSON.stringify([e.section,e.group,e.subgroup,e.label]);

@@ -102,6 +102,7 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
       const application:MenuItemConstructorOptions[]=[{role:'about'},{type:'separator'}];
       const template:MenuItemConstructorOptions[]=[{role:'appMenu',submenu:application}];
       let help:MenuItemConstructorOptions|undefined;
+      let windows:MenuItemConstructorOptions|undefined;
       for(const [label,contents] of sections) {
         const submenu:MenuItemConstructorOptions[]=[];
         for(const [group,entries] of contents) {
@@ -117,6 +118,9 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
           submenu.push({type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'});
         }
         if(label==='帮助'||label==='Help')help={role:'help',label,submenu};
+        else if(label==='窗口'||label==='Window')windows={role:'windowMenu',label,submenu:[
+          {role:'minimize'},{role:'zoom'},{type:'separator'},...submenu,{type:'separator'},{role:'front'},
+        ]};
         else template.push({label,submenu});
       }
       if(installCli){
@@ -127,7 +131,7 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
       }
       application.push({role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},
         {type:'separator'},{role:'quit'});
-      template.push({role:'windowMenu'},help??{role:'help'});
+      template.push(windows??{role:'windowMenu'},help??{role:'help'});
       const menu=Menu.buildFromTemplate(template);
       const edit=menu.items.find(item=>item.label==='编辑'||item.label==='Edit')?.submenu;
       if (edit) {

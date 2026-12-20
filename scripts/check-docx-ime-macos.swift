@@ -191,6 +191,8 @@ func run() throws {
         }
         let routes = [
             "工具": ["本地备份…","拼写检查…","设置拼写检查语言…","中文简繁转换…","字数统计…","修订","比较…"],
+            "拆分窗口": ["水平拆分","垂直拆分","取消拆分","dismiss"],
+            "窗口": ["并排查看…","同步滚动"],
             "工作区": ["docx-01-operations-handbook.docx","巡检乙.docx"],
             "文件": ["1 docx-01-operations-handbook.docx","2 docx-01-operations-handbook.docx","1 巡检乙.docx","2 巡检乙.docx","本地备份…","备份管理…","文字偏好设置…","页面设置…","属性…","文件加密…","打印","打印预览","导出 PDF","导出页面图片"],
             "编辑": ["复制","剪切","粘贴","选择性粘贴…","查找…","替换…","定位…","全选"],
@@ -228,6 +230,11 @@ func run() throws {
         output("ready " + previousIdentifier)
         while let command = readLine(), command != "stop" {
             let pair = command.components(separatedBy: "/")
+            if command == "document/focus" {
+                try focus(app)
+                output("done " + command)
+                continue
+            }
             if pair.count == 3, pair[0] == "hover", foreground(app), hover == nil,
                let x=Double(pair[1]), let y=Double(pair[2]), x.isFinite, y.isFinite,
                let previous=CGEvent(source:nil)?.location {
@@ -278,7 +285,11 @@ func run() throws {
                 if pair[0] == "页眉横线颜色" { path.append(pair[0]) }
                 if pair[1] == "dismiss" { try pressMenu(path, app: app, cancel:true) }
                 else { try pressMenu(path + [pair[1]], app: app) }
-            } else if ["文件","工具","工作区"].contains(pair[0]) {
+            } else if pair[0] == "拆分窗口" {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                if pair[1] == "dismiss" { try pressMenu(["窗口","拆分窗口"], app:app, cancel:true) }
+                else { try pressMenu(["窗口"] + pair, app:app) }
+            } else if ["文件","工具","工作区","窗口"].contains(pair[0]) {
                 guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
                 try pressMenu(pair, app: app)
             } else if ["编辑","清除"].contains(pair[0]) {

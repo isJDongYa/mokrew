@@ -1213,6 +1213,15 @@ async function splitEdit(context,horizontal,native){
   const endSide=horizontal?body:other,firstSide=horizontal?other:body;
   await scroll(context,endSide,1);await t.idle();
   await d.observe(p(endSide,last));
+  const tail=horizontal?0:1;
+  const edge=await panes(context,t,'bottom of viewport');
+  assert.ok(edge[tail].progress>.98&&Math.abs(edge[1-tail].top-moved[1-tail].top)<3);
+  // A short page in a horizontal print split can end in a full pane of
+  // blank page margin. Locate the last line after verifying the true edge.
+  if (horizontal&&!web) {
+    await evaluate(query(p(endSide,last))+'.scrollIntoView({block:"center",behavior:"instant"});true');
+    await t.idle();
+  }
   const seen=await evaluate('('+function(a,b){
     return [a,b].map(selector=>{
       const n=document.querySelector(selector),r=n.getBoundingClientRect(),v=n.closest('.document-body').getBoundingClientRect();
@@ -1220,15 +1229,14 @@ async function splitEdit(context,horizontal,native){
     });
   }+')('+q(p(endSide,last))+','+q(p(firstSide,target))+')');
   const split=await panes(context,t,'independent scroll');
-  const tail=horizontal?0:1;
   t.log('first and last',{seen});
-  assert.ok(seen.every(n=>n.visible)&&split[tail].progress>.98&&Math.abs(split[1-tail].top-moved[1-tail].top)<3);
+  assert.ok(seen.every(n=>n.visible)&&split[tail].progress>.75&&Math.abs(split[1-tail].top-moved[1-tail].top)<3);
   await t.shot('extremes');
   await d.clickGlyph(p(firstSide,target),3);
   await points('active side',target,3);
   const active=await panes(context,t,'editing pane');
   assert.ok(horizontal?active[0].y<active[1].y:active[0].x>active[1].x);
-  assert.ok(active[1].progress>.95);
+  assert.ok(Math.abs(active[1].top-split[tail].top)<4);
   const insert=horizontal?'上窗':'右窗',updated=target.text.slice(0,3)+insert+target.text.slice(3);
   const expected=model(word);expected[1][1]=updated;
   const both=async(label,changed)=>{
@@ -1253,3 +1261,69 @@ async function splitEdit(context,horizontal,native){
 }
 export const webSplitEdit=c=>splitEdit(c,true);
 export const verticalSplitEdit=c=>splitEdit(c,false);
+
+export async function nativeWindowSplit(c){
+  const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+  const key=process.env.MOKREW_DOCX_SCENARIO;
+  const horizontal=key==='nativeWindowHorizontal';
+  assert.ok(horizontal||key==='nativeWindowVertical');
+  await runNativeMenu(c,key,async(press,rows)=>{
+    const labels=['水平拆分','垂直拆分','取消拆分'];
+    const enabled=async split=>c.until(()=>{
+      const entries=rows('拆分窗口').filter(e=>e.type!=='separator');
+      if(entries.length!==3)return;
+      assert.deepEqual(entries.map(e=>e.route.at(-1)),labels);
+      return entries[0].enabled&&entries[1].enabled&&entries[2].enabled===split&&
+        entries[0].checked===(split&&horizontal)&&entries[1].checked===(split&&!horizontal);
+    },'native split window state '+split);
+    await splitEdit(c,horizontal,async(group,label)=>{
+      await enabled(label==='取消拆分');
+      await c.until(()=>c.evaluate('document.hasFocus()&&!document.getAnimations().some(a=>a.playState==="running"&&a.effect.getTiming().iterations!==Infinity)'),'stable foreground window');
+      await press(group,label);
+      if(label!=='dismiss')await enabled(label!=='取消拆分');
+    });
+  });
+}
+export const dualBook=[...book,...mixed];
+export async function nativeWindowCompare(c){
+  const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+  await runNativeMenu(c,'nativeWindowCompare',async(press,rows)=>{
+    const first=await start(c,book[0],'compare-first');
+    const entry=label=>rows('窗口').find(e=>e.route[1]===label);
+    const compare='并排查看…',sync='同步滚动';
+    await c.until(()=>entry(compare)?.enabled===false&&entry(sync)?.enabled===false,'one open file cannot be compared');
+    await first.noChange();await first.shot('disabled');
+    await c.toggleMax(false);
+    const t=await start(c,mixed[0],'compare-second'),{d}=t;
+    const readFirst=()=>c.host.runtime.dispatch('document.preview',{id:first.baseline.id});
+    const current=async()=>model((await readFirst()).content.word);
+    const initial=model(first.word);assert.deepEqual(await current(),initial);
+    await press('窗口',compare,{[compare]:false});
+    const candidate='.menu [role^=menuitem][aria-label$="'+book[0]+'"]';
+    await d.observe(candidate);
+    const choices=await c.evaluate('Array.from(document.querySelectorAll(".menu [role^=menuitem]"),b=>b.getAttribute("aria-label"))');
+    t.log('choices',{choices});assert.equal(choices.length,1);assert.ok(choices[0].endsWith(book[0]));
+    await t.shot('choices');await t.click(candidate);
+    await d.observe(other+' p[data-paragraph]');await t.idle();
+    const state=await panes(c,t,'paired');assert.ok(state.every(o=>o.range>200));
+    await press('窗口',sync,{[sync]:false,[compare]:true});
+    await c.until(()=>entry(sync)?.checked,'scroll synchronized');
+    for(const [side,fraction] of [[body,.25],[other,.65],[body,1],[other,0]]){
+      await scroll(c,side,fraction);
+      await c.until(async()=>(await panes(c,t)).every(v=>Math.abs(v.progress-fraction)<.005),'native synchronized scroll '+fraction);
+      await panes(c,t,'linked '+fraction);
+    }
+    await t.shot('linked');await press('窗口',sync,{[sync]:true});
+    await c.until(()=>entry(sync)?.checked===false,'scroll unlinked');
+    await scroll(c,other,.4);await t.idle();
+    const independent=await panes(c,t,'unlinked');assert.equal(independent[0].top,0);assert.ok(independent[1].top>100);
+    await t.shot('independent');
+    await press('窗口',compare,{[compare]:true});await d.observe('.word-paired-view[hidden]');
+    await c.until(()=>entry(sync)?.enabled===false,'single scroll restored');
+    await t.noChange();assert.deepEqual(await current(),initial);
+    const status=await c.host.runtime.dispatch('document.status',{id:first.baseline.id});
+    assert.equal(status.dirty,false);assert.equal(status.revision,first.baseline.revision);
+    assert.equal(sha(readFileSync(join(c.project,book[0]))),first.report.initial);
+    await t.shot('closed');c.passed('UI-N140');
+  });
+}

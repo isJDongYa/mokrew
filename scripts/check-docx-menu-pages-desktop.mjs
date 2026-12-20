@@ -39,6 +39,7 @@ const native=async(c,key,run)=>{
   const rows=group=>existsSync(path)?JSON.parse(readFileSync(path,'utf8')).filter(row=>
     (group==='中文版式'||group==='背景')?row.route[0]==='格式'&&row.route[1]===group:
     group==='格式菜单'?row.route[0]==='格式'&&row.route.length===2:
+    key.startsWith('nativeWindow')?row.route[0]==='窗口'&&(group==='窗口'?row.route.length===2:row.route[1]===group):
     key.startsWith('nativeInsert')?row.route[0]==='插入'&&(group==='插入菜单'?row.route.length===2:row.route[1]===group):
     key==='nativeHeaderRule'?row.route[0]==='插入'&&row.route[1]==='页眉横线'&&row.route[2]==='页眉横线颜色':
     key.startsWith('nativeTool')?row.route[0]==='工具'&&row.route.length===2:
@@ -53,6 +54,7 @@ const native=async(c,key,run)=>{
   info.restored=await useMacInput(helper,c.desktopPid,async(send,source)=>{
     info.original=source;
     await run(async(group,title,expected={})=>{
+      if(key==='nativeFileIdentity'||key.startsWith('nativeWindow'))await send('document/focus');
       const entries=await c.until(()=>{
         const r=rows(group);
         return r.some(i=>i.visible&&(title==='dismiss'||i.enabled&&i.route.at(-1)===title))&&

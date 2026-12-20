@@ -365,14 +365,17 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     if (layout==='split') { close(); return }
     splitAs('horizontal');
   }
-  function splitOptions(anchor:HTMLElement) {
-    app.popups.menu(anchor,[
+  function splitCommands() {
+    return [
       {label:local(['水平拆分','Split horizontally']),icon:'rows-2',checked:layout==='split'&&!vertical(),run:()=>splitAs('horizontal')},
       {label:local(['垂直拆分','Split vertically']),icon:'columns-2',checked:layout==='split'&&vertical(),run:()=>splitAs('vertical')},
       {label:local(['取消拆分','Remove split']),separated:true,disabled:layout!=='split',run:close},
-    ]);
+    ];
   }
-  function compare(anchor: HTMLElement) {
+  function splitOptions(anchor:HTMLElement) {
+    app.popups.menu(anchor,splitCommands());
+  }
+  function compare(anchor?: HTMLElement) {
     if (pair) { close(); return }
     const others=peers();
     const start=(other:Tab)=>{
@@ -384,8 +387,18 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       comparisons.set(other,pair);
       set('compare');
     };
-    if (others.length===1) start(others[0]!);
-    else if (others.length) app.popups.menu(anchor,others.map(other=>({label:other.path??other.name,run:()=>start(other)})));
+    if (anchor && others.length===1) start(others[0]!);
+    else if (others.length) {
+      // A native command has no ribbon anchor. Place its chooser within the
+      // current document, even while the corresponding ribbon tab is hidden.
+      const bounds=center.getBoundingClientRect();
+      const target=anchor??new DOMRect(bounds.left+bounds.width/2,bounds.top,0,0);
+      const labels=others.map(other=>other.name);
+      app.popups.menu(target,others.map(other=>({
+        label:labels.indexOf(other.name)===labels.lastIndexOf(other.name)?other.name:other.localFile??other.path??other.name,
+        run:()=>start(other),
+      })));
+    }
   }
   function sync() {
     if (!pair) return;
@@ -594,7 +607,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   }
   let otherCount=peers().length;
   return {
-    open,split,splitOptions,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow(),
+    open,split,splitOptions,splitCommands,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow(),
     newWindow:native?()=>app.act(()=>openWindow()):undefined,
     hasWindow,closeWindow:()=>{closeWindow();handlers.changed()},
     splitting:()=>layout==='split',

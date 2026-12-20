@@ -148,7 +148,7 @@ async function batch(context,key,size){
 export async function checkNativeIdentity(context){
   const key='nativeFileIdentity';
   const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
-  await runNativeMenu(context,key,async(send,rows)=>{
+  await runNativeMenu(context,key,async(send,rows,helper)=>{
     const {add,ui,d,note,inspect,snapshot,run,right,reply,finish}=await batch(context,key,2);
     const {call,activeDocument,evaluate,until,project,shot}=context;
     const ids=[],points=[];
@@ -173,6 +173,7 @@ export async function checkNativeIdentity(context){
     const recent=()=>rows('文件').map(r=>r.route[1]).filter(s=>/^[12] /u.test(s));
     const open=()=>rows('工作区').map(r=>[r.route[1],r.checked,r.enabled]);
     const check=async(i,stage,count=2)=>{
+      await helper('document/focus');
       const title=files[i]+' · mokrew';
       const names=files.slice(0,count);
       const order=[i,1-i].slice(0,ids.length).map((n,index)=>(index+1)+' '+files[n]);
@@ -183,7 +184,8 @@ export async function checkNativeIdentity(context){
           await evaluate('document.title')===title;
       },stage+' menu, title, recent order and document identity').catch(async error=>{
         note(stage+' timeout',{recent:recent(),workspace:open(),tabs:await ui(),id:await activeDocument(),
-          title:await evaluate('document.title'),commands:await evaluate('window.fileIdentityMenu||[]')});
+          title:await evaluate('document.title'),commands:await evaluate('window.fileIdentityMenu||[]'),
+          focus:await evaluate('({active:document.hasFocus(),dialog:!!document.querySelector("dialog[open]"),element:document.activeElement?.className})')});
         throw error;
       });
       await d.observe('.document-body .office-page');
