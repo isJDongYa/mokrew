@@ -520,7 +520,7 @@ function wordTableAppearance(node: HTMLElement, source: Fields, fallback: Fields
 type SearchCursor = Pick<Range, 'endContainer' | 'endOffset'> & {
   word?:{page:number; paragraph:string; offset:number};
 };
-type WordHistorySelection = WordPaperRange & { collected?: (WordPaperRange & {active:boolean})[] };
+type WordHistorySelection = WordPaperRange & { additive?:boolean; collected?: (WordPaperRange & {active:boolean})[] };
 type PdfNavigationSection = 'thumbnails' | 'bookmarks' | 'attachments' | 'layers';
 // Switching editor tabs unmounts the previous panel. Keep projections only while that tab and revision are alive.
 const pdfTabViews=new WeakMap<Tab,{
@@ -1660,7 +1660,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!wordEditable() || wordTarget.picture || wordTarget.attachment || wordTarget.chart || wordTarget.diagram || wordTarget.shape) return undefined;
     const range = wordPaperSelection(documentRoot) ?? visibleWordTextRange();
     if (wordTarget.textBox && !wordTextBoxParagraphs.has(text(wordTarget.paragraph?.id))) return;
-    if (range) return range;
+    if (range) return activeWordRanges()?.captured ?? range;
     if (wordTarget.revisionRange) return { ...wordTarget.revisionRange, backward:wordTarget.backward };
     const id = text(wordTarget.paragraph?.id);
     if (id) return wordParagraphSelection(id,wordTarget.start ?? 0,wordTarget.end ?? 0);
@@ -1668,13 +1668,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function wordParagraphSelection(paragraphId: string, start: number, end: number, repeatedOnPage?: number): WordHistorySelection {
     return { start: { paragraphId, offset: start, repeatedOnPage }, end: { paragraphId, offset: end, repeatedOnPage } };
   }
-  function editCollectedWordRanges(ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font' | 'replace', value?:string): (() => Promise<void>) | undefined {
-    const word = obj(snapshot.word);
-    const protection = obj(obj(word.settings).documentProtection);
-    const guarded = protection.enforcement === true;
-    if (!ranges.length || !document || !wordEditable() || word.trackChanges === true ||
-      guarded && (protection.edit !== 'readOnly' || action !== 'delete' && action!=='replace' && protection.formatting)) return;
-    const revision = document.revision;
+  function collectedWordTarget(ranges:readonly Range[],additive=false) {
+    const word=obj(snapshot.word);
+    const protection=obj(obj(word.settings).documentProtection);
+    if (!ranges.length || !wordEditable() || word.trackChanges===true ||
+        additive && protection.enforcement && (protection.edit!=='readOnly' || protection.formatting)) return;
     const parts: WordFormatRange[] = [];
     for (const range of ranges) {
       const start = wordPaperPoint(documentRoot, range.startContainer, range.startOffset);
@@ -1686,13 +1684,29 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       parts.push({ paragraph, start: start.offset, end: end.offset });
     }
     if (!wordRangeAllowed(word,parts)) return;
-    const first = parts[0]!;
-    const id = text(first.paragraph?.id);
     const collected=parts.map((part,index)=>({
       ...wordParagraphSelection(text(part.paragraph?.id),part.start,part.end),
       backward:wordCopySelection.backward(ranges[index]!),active:wordCopySelection.active(ranges[index]!),
     }));
-    const captured={...(collected.find(item=>item.active)??collected[0]!),collected};
+    const captured={...(collected.find(item=>item.active)??collected[0]!),collected,additive};
+    return {parts,captured};
+  }
+  function activeWordRanges() {
+    const ranges=wordCopySelection.formattingRanges();
+    return ranges && collectedWordTarget(ranges,true);
+  }
+  function editCollectedWordRanges(ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font' | 'replace', value?:string): (() => Promise<void>) | undefined {
+    const word = obj(snapshot.word);
+    const protection = obj(obj(word.settings).documentProtection);
+    const guarded = protection.enforcement === true;
+    if (!ranges.length || !document || !wordEditable() || word.trackChanges === true ||
+      guarded && (protection.edit !== 'readOnly' || action !== 'delete' && action!=='replace' && protection.formatting)) return;
+    const revision = document.revision;
+    const target=collectedWordTarget(ranges);
+    if (!target) return;
+    const {parts,captured}=target;
+    const first=parts[0]!;
+    const id=text(first.paragraph?.id);
     const replacement=action==='replace'?value??'':'';
     const command: Fields | undefined = action==='font' ? wordRunFormatting(parts).patch({fontFamily:value})
       : action !== 'delete' && action!=='replace' ? wordRunFormatting(parts).toggle(action)
@@ -8360,7 +8374,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }, {
         count: openWordCount,
         select: selectWordScope,
-        copy: wordCopySelection.open, collected: wordCopySelection.summary(),
+        copy: wordCopySelection.open, collected: wordCopySelection.summary(), formatting: activeWordRanges()?.parts,
         presentation: anchor => {
           const selection = currentWordRange();
           showWordSelectionSlides(tools, anchor, selection ? wordSelectionSlides(list(obj(snapshot.word).blocks), selection) : []);
@@ -16516,7 +16530,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       closeWordFormatBar?.();
       if (await prepareWordQuickAction(selected)) await operation();
     });
-    return wordSelectionFormatBar(wordQuickTools(selected, true), selected.parts, word, {
+    const joined=activeWordRanges();
+    const formatted=joined ? {...selected,range:joined.captured,parts:joined.parts} : selected;
+    return wordSelectionFormatBar(wordQuickTools(formatted, true), formatted.parts, word, {
       ribbon:tools, typography:wordTypography, previewFont:previewWordFont, previewColor:previewWordColor, hold:holdWordColorTarget,
       copy:() => app.act(() => copyWordText(selected.plain, selected.html, selected.range)),
       cut:clipboard && (() => write(() => cutWord(clipboard,selected,selected.range))),
@@ -18100,6 +18116,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         run: () => app.act(() => tools.dispatch({ kind: 'word.selectAutoTextFieldEntry', fieldId, entryId: choice.id })), })),
     ], { word: document.format === 'docx', toolbar: document.format === 'docx' ? wordTableMenuToolbar(event.target) : undefined });
   });
+  let extendWordSelection: ReturnType<typeof wordCopySelection.extend>;
   let lastPaperClick: { id: number; x: number; y: number } | undefined;
   documentRoot.addEventListener('pointerdown', event => {
     if (document?.format !== 'docx' || !(event.target instanceof Element)) return;
@@ -18113,6 +18130,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (event.button !== 0) return;
     paperInteraction++;
     wordTyping = undefined;
+    extendWordSelection=wordEditable() && !wordStoryEdit && !wordFormatBrush && !paperInput.composing
+      ? wordCopySelection.extend(event,ranges=>!!collectedWordTarget(ranges,true)) : undefined;
     lastPaperClick = { id: event.pointerId, x: event.clientX, y: event.clientY };
     if (event.target.closest('[data-word-story]') && !wordStoryEdit) wordBodyRange = currentWordRange();
     const target = wordCell(event.target);
@@ -18143,7 +18162,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     documentRoot.setAttribute('data-word-cell-drag','');
     paintWordCellRange(documentRoot,range);
   });
-  const cancelTablePreview = () => { clearTablePreview(); wordPointerCell = undefined };
+  const cancelTablePreview = () => { clearTablePreview(); wordPointerCell = undefined; extendWordSelection=undefined };
   window.addEventListener('pointerup', event => {
     if (!(event.target instanceof Node) || !documentRoot.contains(event.target)) cancelTablePreview();
     else clearTablePreview();
@@ -18155,6 +18174,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (event.button !== 0 && document?.format === 'docx') return;
     const start = lastPaperClick;
     lastPaperClick = undefined;
+    const extend=extendWordSelection;
+    extendWordSelection=undefined;
+    if (wordEditable()) extend?.(event);
     const paragraph = wordInputTarget(event.target);
     if (paragraph) {
       const range = window.document.caretRangeFromPoint(event.clientX, event.clientY);
@@ -18658,7 +18680,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!selected) return;
       const collapsed = selected.range.start.paragraphId === selected.range.end.paragraphId
         && selected.range.start.offset === selected.range.end.offset;
-      const formatting = wordRunFormatting(selected.parts, collapsed ? wordTyping?.format ?? {} : undefined, wordRangeAllowed(obj(snapshot.word),selected.parts));
+      const parts=activeWordRanges()?.parts ?? selected.parts;
+      const formatting = wordRunFormatting(parts, collapsed ? wordTyping?.format ?? {} : undefined, wordRangeAllowed(obj(snapshot.word),parts));
       const key = event.key.toLowerCase();
       event.preventDefault();
       event.stopPropagation();
@@ -21636,7 +21659,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               view.setEnd(b.node,b.offset);
               return [{range:view,backward,active}];
             });
-            if(restored.length===range.collected.length)wordCopySelection.restore(restored);
+            if(restored.length===range.collected.length)wordCopySelection.restore(restored,range.additive);
           }
           const collapsed = range.start.paragraphId === range.end.paragraphId && range.start.offset === range.end.offset;
           const firstFragment = fragmentAt(range.start.paragraphId, range.start.offset, range.start.fragmentEnd, range.start.repeatedOnPage);

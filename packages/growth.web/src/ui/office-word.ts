@@ -37,7 +37,7 @@ import { openWordListDialog, wordListGallery } from './word-list-tools.js';
 import { wordPageControls, wordPaperSizes } from './word-page-settings.js';
 import { tableFormulaGroup, wordTableStyleTab } from './word-table-settings.js';
 import { wordStyleStrip } from './word-paragraph-layout.js';
-import { isWordTextEditable, wordFormattingTarget, wordRangeAllowed, wordFontControls, wordParagraphStyleGallery, wordParagraphStyles, wordRunFormatting } from './word-format-controls.js';
+import { isWordTextEditable, wordFormattingTarget, wordRangeAllowed, wordFontControls, wordParagraphStyleGallery, wordParagraphStyles, wordRunFormatting, type WordFormatRange } from './word-format-controls.js';
 import type { OfficeView, WordSelection } from './office-workbench.js';
 import type { wordFieldProfile } from './word-field-profile.js';
 import { wordStyleControls, updateWordStyleFromSelection } from './word-style-controls.js';
@@ -115,7 +115,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   formatBrush?: { available: boolean; armed: boolean; toggle: (event: MouseEvent) => void; marker?:boolean; mark?:(name:string)=>void },
   proofing?: WordProofing, pairedView?: ReturnType<typeof import('./word-paired-view.js').createWordPairedView>, mailMerge?: WordMailMerge,
   controlDesign?: WordControlSelection,
-  selectionTools?: { select: (scope:'paragraph'|'body'|'all'|'similar')=>void; collected:string; count: (anchor: HTMLElement) => void; copy: (anchor: HTMLElement) => void; presentation: (anchor: HTMLElement) => void },
+  selectionTools?: { select: (scope:'paragraph'|'body'|'all'|'similar')=>void; collected:string; formatting?:WordFormatRange[]; count: (anchor: HTMLElement) => void; copy: (anchor: HTMLElement) => void; presentation: (anchor: HTMLElement) => void },
   pictureCrop?: WordPictureCropActions, placeTextBox?: (vertical?:boolean, object?:Fields,repeat?:boolean) => void, previewColor?: (color?: string) => void,
   tableBorders?: { pen: WordTablePen; mode?: WordTableBorderMode; toggle: (mode: WordTableBorderMode) => void; preview: WordPreviewTableBorder }, marks?:WordMarkOptions, numbers?:WordStorySurface): OfficeTab[] {
   const tools = view.tools;
@@ -137,7 +137,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const crossesStory = across && target.nestedTextRange;
   const permitted = !crossesStory && wordRangeAllowed(word,parts);
   const canTypeFormat = !across && (simple || isWordTextEditable(runs.map(({href: _, ...run})=>run)));
-  const formatting = wordRunFormatting(parts, canTypeFormat ? target.typingFormat : undefined, permitted);
+  const formatting = wordRunFormatting(selectionTools?.formatting ?? parts, canTypeFormat ? target.typingFormat : undefined, permitted);
   const { canFormat, format, patch } = formatting;
   const listRange = target.listRange ?? { startParagraphId: paragraphId, endParagraphId: paragraphId };
   const listed = paragraph?.listType;

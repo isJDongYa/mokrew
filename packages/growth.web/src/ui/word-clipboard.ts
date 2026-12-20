@@ -249,6 +249,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   const ranges: Range[] = [];
   const backwards=new WeakSet<Range>();
   let activeRange:Range|undefined;
+  let additive=false;
   let highlight: Highlight | undefined;
   const isBodyPosition = (node: Node) => documentBody.contains(node)
     && !(node instanceof Element ? node : node.parentElement)?.closest('[data-word-story], .word-page-story, .word-page-notes, [hidden], [data-word-repeated-header]');
@@ -273,6 +274,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   function clear(): void {
     ranges.length = 0;
     activeRange=undefined;
+    additive=false;
     paint();
     highlight = undefined;
   }
@@ -297,6 +299,40 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
       }
     }
     paint();
+  }
+
+  // The collection menu intentionally survives clicks elsewhere. A modifier
+  // drag instead binds format commands to the live selection until it changes.
+  function formattingRanges() {
+    if (!additive || !activeRange || !ranges.every(validRange)) return;
+    const live = documentBody.ownerDocument.getSelection();
+    if (!live?.rangeCount || live.isCollapsed) return;
+    const current = live.getRangeAt(0);
+    if (activeRange.compareBoundaryPoints(Range.START_TO_START,current)===0 &&
+        activeRange.compareBoundaryPoints(Range.END_TO_END,current)===0) return ranges;
+  }
+
+  function extend(start:PointerEvent, allowed:(ranges:readonly Range[])=>boolean) {
+    const modifier=navigator.platform.startsWith('Mac') ? start.metaKey&&!start.ctrlKey : start.ctrlKey&&!start.metaKey;
+    if (!modifier || start.altKey || start.shiftKey || start.pointerType!=='mouse') {
+      if (additive) clear();
+      return;
+    }
+    const live=documentBody.ownerDocument.getSelection();
+    if (!live?.rangeCount || live.isCollapsed || !(start.target instanceof Element) ||
+        !start.target.closest('p[data-word-paper-text]') || start.target.closest('button,a,input,textarea,select,[data-word-cell]')) return;
+    const prior=live.getRangeAt(0).cloneRange(), backward=live.direction==='backward';
+    if (!validRange(prior)) return;
+    const previous=formattingRanges();
+    return (end:PointerEvent)=>{
+      if (end.pointerId!==start.pointerId || Math.hypot(end.clientX-start.clientX,end.clientY-start.clientY)<4
+          || !live.rangeCount || live.isCollapsed || !validRange(prior)) return;
+      const next=live.getRangeAt(0);
+      if (!validRange(next) || !allowed([...(previous??[prior]),next])) return;
+      if (!previous) { clear(); collect(prior,backward) }
+      collect(next,live.direction==='backward');
+      additive=ranges.length>1;
+    };
   }
 
   async function copy(selected: readonly Range[]): Promise<void> {
@@ -362,9 +398,10 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     ], { caption: summary() || label('已收集选区','Collected selections')+' · 0' });
   }
 
-  function restore(items:readonly {range:Range;backward?:boolean;active:boolean}[]){
+  function restore(items:readonly {range:Range;backward?:boolean;active:boolean}[],joined=false){
     if(items.some(item=>!validRange(item.range)))return;
     ranges.length=0;
+    additive=joined;
     for(const {range,backward,active} of items){
       ranges.push(range);
       if(backward)backwards.add(range);
@@ -372,7 +409,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     }
     paint();
   }
-  return { open, clear, summary, restore, backward:(range:Range)=>backwards.has(range), active:(range:Range)=>range===activeRange };
+  return { open, clear, summary, restore, extend, formattingRanges, backward:(range:Range)=>backwards.has(range), active:(range:Range)=>range===activeRange };
 }
 
 // Ordinary paste can only resolve the most recent clipboard marker.

@@ -874,6 +874,8 @@ try {
       artTransform: ['./check-docx-art-gallery-desktop.mjs','book','artTransform'],
       insertParagraph: ['./check-docx-insert-paragraph-desktop.mjs','book','insertParagraph'],
       cornerMenu: ['./check-docx-corner-menu-desktop.mjs','files','cornerMenu'],
+      dropThenBold: ['./check-docx-selection-tools-desktop.mjs','book','dropThenBold'],
+      additiveUnderline: ['./check-docx-selection-tools-desktop.mjs','selectionFixtures','additiveUnderline'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],
