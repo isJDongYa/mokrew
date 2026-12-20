@@ -10119,3 +10119,8 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .word-zoom-preview output {max-width:44%; font-variant-numeric:tabular-nums}
 .word-color-sample { position: fixed; z-index: 2050; inset: auto auto 16px 16px; inline-size: max-content; block-size: fit-content; padding: 6px 9px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px #0002; pointer-events: none }
 .word-color-sample::before { content: ''; display: inline-block; inline-size: 14px; block-size: 14px; margin-inline-end: 6px; border: 1px solid var(--line); vertical-align: text-bottom; background-color: var(--word-picked, transparent) }
+.word-phonetic-preview {
+  grid-column: 1 / -1; text-align: center; padding: 14px 8px; line-height: 1.4;
+  border: 1px solid var(--border); border-radius: 4px; max-block-size: 155px; overflow: auto;
+}
+:is(.word-phonetic-preview, .word-run) ruby[dir=rtl] > :is(rt, span) { direction: ltr; unicode-bidi: isolate }

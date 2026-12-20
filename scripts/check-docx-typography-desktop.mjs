@@ -39,7 +39,8 @@ export async function checkDocxTypography({ openOffice, reopenSavedOffice, saveD
   }
   const submit = fields => evaluate('(() => {' +
     'const form=' + q(form) + '; for(const [label,value] of Object.entries(' + JSON.stringify(fields) + ')) {' +
-    'form.querySelector("[aria-label="+JSON.stringify(label)+"]").value=value;' +
+    'const field=form.querySelector("[aria-label="+JSON.stringify(label)+"]");field.value=value;' +
+    'field.dispatchEvent(new Event("input",{bubbles:true}));field.dispatchEvent(new Event("change",{bubbles:true}));' +
     '}form.requestSubmit();})()');
   async function styled(selector, style, value) {
     return until(() => evaluate(q(selector) + ' && getComputedStyle(' + q(selector) + ').' + style + ' === ' + JSON.stringify(value)),

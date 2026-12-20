@@ -421,6 +421,8 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return reparseWordChange(ast, command, ast.meta.nodeId, 'insert');
   }
   if (isWordTextSelectionEdit(command)) {
+    if (command.kind==='word.setPhoneticGuide' && (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement))
+      throw new Error('当前文档不允许修改注音');
     if (command.kind === 'word.transformText' && (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement)) {
       throw new Error('请先停止修订并解除保护，再转换文字。');
     }

@@ -211,5 +211,6 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
     return rows;
   });
   return {group:tools.group(['文字处理','Text tools'],typography,tools.rows([conversions],[cleanup])),
-    cleanup,paragraphItems,openTypography,disabledTypography,quick,openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
+    cleanup,paragraphItems,openTypography,disabledTypography,quick,changeCase:(anchor:HTMLElement)=>openConversion(anchor,false,true),
+    openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
 }

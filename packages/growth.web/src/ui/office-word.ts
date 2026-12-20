@@ -24,6 +24,7 @@ import { alignments, officeViewTools } from './office-workbench.js';
 import { wordInsertField,wordSymbolAndDate } from './word-insert-tools.js';
 import { wordNoteTools } from './word-note-tools.js';
 import { openWordSettings, pts, wordLauncher } from './word-settings.js';
+import { phoneticGuideTool } from './word-phonetic.js';
 import { wordTextTools } from './word-text-tools.js';
 import { wordSizeLimit } from './word-font-combo.js';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
@@ -305,14 +306,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         ['angle', ['尖括号', 'Angle']], ['curly', ['花括号', 'Curly']],
       ] },
     ], canFormat ? values => patch({ eastAsianLayout: { vertical: false, combine: true, combineBrackets: values.brackets } })! : undefined),
-    tools.form(['拼音指南', 'Phonetic guide'], 'languages', [
-      { id: 'guide', label: ['读音', 'Reading'] },
-      { id: 'language', label: ['标注语言', 'Guide language'], value: 'zh-CN' },
-      { id: 'fontSize', label: ['读音字号（pt）', 'Guide size (pt)'], type: 'number', value: '8' },
-    ], canFormat && simple && word.trackChanges !== true ? values => ({
-      kind: 'word.setPhoneticGuide', paragraphId, startOffset: start, endOffset: end, guide: values.guide,
-      language: values.language, fontSize: Number(values.fontSize), baseFontSize: numeric(format.fontSize) || 11,
-    }) : undefined),
+    phoneticGuideTool(tools,paragraphId,runs,original,start,end,numeric(format.fontSize)||11,
+      permitted && !across && !protection.enforcement && word.trackChanges!==true),
     tools.command(['恢复横排', 'Restore horizontal characters'], 'text-align-start',
       patch({ eastAsianLayout: { vertical: false, combine: false, verticalCompress: false, combineBrackets: 'none' } })),
   ];
@@ -473,6 +468,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   phonetic.disabled ||= end<=start || !!across || !/\p{Script=Han}/u.test(original.slice(start,end));
   const readingMenu = tools.menu(['拼音指南选项','Phonetic options'],'chevron-down',[
     {label:tools.label(['拼音指南','Phonetic guide']),disabled:phonetic.disabled,run:()=>phonetic.click()},
+    {label:tools.label(['更改大小写','Change case']),disabled:!permitted || !paragraphId || !!protection.enforcement || word.trackChanges===true,
+      run:()=>homeText.changeCase(readingMenu)},
     {label:tools.label(['带圈字符','Enclose characters']),disabled:homeText.disabledTypography,
       run:()=>homeText.openTypography(readingMenu,'enclose',['带圈字符','Enclose characters'])},
     {...tools.item(['字符边框','Character border'],patch({border:bordered?null:{style:'single',width:.5,space:0}})),checked:bordered},

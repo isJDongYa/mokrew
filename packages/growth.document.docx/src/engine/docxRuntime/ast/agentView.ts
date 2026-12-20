@@ -62,7 +62,7 @@ const textProperties = ['bold', 'italic', 'strike', 'underline', 'underlineStyle
   'color', 'themeColor', 'themeShade', 'themeTint', 'highlight', 'highlightName', 'styleId', 'href', 'linkTip', 'linkHistory', 'fieldId',
   'verticalAlign', 'complexBold', 'complexItalic', 'complexScript', 'hidden', 'capitalization', 'snapToGrid',
   'language', 'eastAsiaLanguage', 'bidiLanguage', 'characterSpacing', 'characterScale', 'position', 'kerning', 'openType', 'openTypeEnabled',
-  'scaling', 'fitWidth', 'emphasis', 'doubleStrike', 'glyphFill', 'glyphOutline', 'glyphShadow', 'glyphReflection', 'glyphGlow', 'glyphDepth'];
+  'scaling', 'fitWidth', 'border', 'eastAsianLayout', 'emphasis', 'doubleStrike', 'glyphFill', 'glyphOutline', 'glyphShadow', 'glyphReflection', 'glyphGlow', 'glyphDepth'];
 
 function pickProperties(record: Fields | undefined, keys: readonly string[]): Fields {
   return Object.fromEntries(keys.flatMap(key => record?.[key] === undefined ? [] : [[key, record[key]]]));

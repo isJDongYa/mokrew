@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {unzipSync} from 'fflate';
+import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import {validateOoxmlSchema} from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/schemaValidation.js';
+const root=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','docx');
+const file='docx-04-multilingual-formatting.docx';
+const base=readFileSync(join(root,file));
+const id='word:para:E0000001';
+const command={kind:'word.setPhoneticGuide',paragraphId:id,startOffset:0,endOffset:2};
+const read=session=>{
+  const {nodeRef,...item}=session.read({scope:'paragraph',id,explainFormat:true}).word;
+  return item;
+};
+test('bare and annotated ranges use base offsets and preserve styled base runs',()=>{
+  const s=open(file,base);
+  s.apply({kind:'word.setRunFormat',paragraphId:id,startOffset:0,endOffset:1,format:{bold:true,color:'#6F0022'}});
+  const before=read(s);
+  s.apply({...command,guide:'duì zhāo',fontSize:8.5,baseFontSize:14,alignment:'left',raise:1.5});
+  const first=read(s);
+  assert.equal(first.text,before.text);
+  assert.equal(first.runs[0].ruby.annotation,'duì zhāo');
+  s.apply({...command,guide:'duì zhào',alignment:'distributeLetter',fontSize:9});
+  const edited=read(s);
+  assert.deepEqual(edited.runs[0].ruby,{annotation:'duì zhào',alignment:'distributeLetter',fontSize:9,
+    raise:1.5,baseFontSize:14,language:'zh-CN'});
+  const bytes=s.save();
+  const main={path:'word/document.xml',contentType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'};
+  const validation=validateOoxmlSchema(new Map(Object.entries(unzipSync(bytes))),[main],'transitional');
+  assert.equal(validation.checkedParts,1);assert.deepEqual(validation.issues,[]);
+  const reopened=open(file,bytes);assert.deepEqual(read(reopened),edited);
+  for(const patch of [{startOffset:1,remove:true},{endOffset:3,guide:'新读音'},{guide:''},{guide:'a',remove:true},{guide:'a',alignment:'xyz'}]){
+    assert.throws(()=>reopened.apply({...command,...patch}));
+    assert.deepEqual(read(reopened),edited);
+  }
+  reopened.apply({...command,remove:true});
+  const plain=read(reopened);
+  assert.equal(plain.text,before.text);
+  assert.ok(plain.runs[0].bold);assert.equal(plain.runs[0].color,before.runs[0].color);
+  assert.equal(plain.runs[1].color,before.runs[1].color);
+  assert.ok(!plain.runs.some(r=>r.ruby));
+  assert.ok(reopened.undo());assert.deepEqual(read(reopened),edited);
+  assert.ok(reopened.redo());assert.deepEqual(read(reopened),plain);
+  reopened.close();s.close();assert.deepEqual(readFileSync(join(root,file)),base);
+});
+test('adjacent readings remain independent of one another',()=>{
+  const s=open(file,base);
+  const second={...command,startOffset:2,endOffset:4};
+  s.apply({...command,guide:'duì zhào'});
+  s.apply({...second,guide:'hùn pái'});
+  assert.deepEqual(read(s).runs.slice(0,2).map(r=>r.ruby.annotation),['duì zhào','hùn pái']);
+  s.apply({...second,remove:true});
+  assert.deepEqual(read(s).runs.filter(r=>r.ruby).map(r=>r.text),['对照']);
+  assert.throws(()=>s.apply({...second,remove:true}));s.close();
+});

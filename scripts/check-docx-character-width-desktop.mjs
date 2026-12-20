@@ -174,3 +174,137 @@ export async function titleBorder(c){
   assert.equal(paper.lines,wrapped.paper.lines);
   c.passed('UI-H009');
 }
+
+async function reading(c,mixed){
+  const key=mixed?'mixed-reading':'title-reading';
+  const {t,d,original,note,select,read,action,menu,selector,reopen,relax,id}=await characters(c,key,
+    mixed?typography[0]:handbook[0],mixed?2:0);
+  const form='.form-popover form',preview=form+' .word-phonetic-preview';
+  const field=label=>form+' [aria-label="'+label+'"]';
+  const button='.document-ribbon:not([hidden]) button[aria-label="拼音指南"]';
+  const base=mixed?'银行':'北湾';
+  const a=mixed?'yín xíng':'bèi wān',b=mixed?'yín háng':'běi wān';
+  const selectRuby=async()=>{
+    await d.observe(selector+' ruby');
+    await d.node(selector,`(()=>{
+      const leaf=n.querySelector("ruby").closest("[data-word-inline-length]");
+      n.closest(".document-body").focus();
+      const range=document.createRange(),selection=getSelection();
+      range.selectNode(leaf);selection.removeAllRanges();selection.addRange(range);
+      leaf.dispatchEvent(new PointerEvent("pointerup",{bubbles:true}));
+    })()`);
+    await relax();
+  };
+  const open=async(existing=false)=>{
+    if(existing)await selectRuby();
+    else assert.equal(await select(0,2),base);
+    await menu('拼音指南选项','拼音指南');
+    await d.observe(preview);
+    assert.equal(await d.node(preview+' ruby span','n.textContent'),base);
+    assert.equal(await d.node(field('读音'),'n.value'),existing?a:'');
+  };
+  const fill=async(text,alignment,size,stage)=>{
+    await d.node(field('读音'),'(n.focus(),n.select())');await c.call('Input.insertText',{text});
+    await d.change(field('注音对齐'),alignment);await d.change(field('读音字号（pt）'),size);
+    const witness=await d.node(preview,`({base:n.querySelector("span").textContent,reading:n.querySelector("rt").textContent,
+      align:n.querySelector("ruby").style.getPropertyValue("ruby-align"),fontSize:n.querySelector("rt").style.fontSize})`);
+    assert.equal(witness.reading,text);assert.equal(witness.base,base);
+    assert.equal(witness.align,alignment==='left'?'start':alignment==='distributeSpace'?'space-around':'center');
+    assert.equal(witness.fontSize,size+'pt');note('preview-'+stage,{witness});
+    await c.shot(key+'-preview-'+stage);
+  };
+  const submit=()=>d.click(form+' button[type=submit]:enabled');
+  if(mixed){
+    await action('prepare',async()=>{
+      await t.edit({kind:'word.editTextSelection',paragraphId:id,startOffset:0,endOffset:0,text:'银行 A7'});
+      await c.until(()=>d.node(selector,'n.textContent.startsWith("银行 A7")'),'mixed reading prefix');
+    });
+    for(const [from,to,disabled] of [[0,0,true],[3,5,true],[0,4,false],[0,2,false]]){
+      await select(from,to);
+      assert.equal(await d.node(button,'n.disabled'),disabled);
+      note('availability',{from,to,disabled});
+    }
+  }
+  const baseline=await read(),depth=(await d.status()).cursor;
+  await open();await fill(a,'left',8,'cancel');await d.press('Escape','Escape',27);
+  await c.until(()=>d.node(form,'!n'),'dismiss reading preview');
+  assert.equal((await d.status()).cursor,depth);assert.deepEqual(await read(),baseline);
+  const one=await action('apply',async()=>{await open();await fill(a,'left',8,'first');await submit()});
+  assert.equal(one.after.text,baseline.text);assert.equal(one.after.runs[0].ruby.annotation,a);
+  const changed=await action('revise',async()=>{await open(true);await fill(b,'distributeSpace',9,'revised');await submit()});
+  const witness=changed.after.runs.filter(r=>r.ruby);
+  assert.equal(witness.length,1);assert.equal(witness[0].text,base);
+  assert.equal(witness[0].ruby.fontSize,9);assert.equal(witness[0].ruby.alignment,'distributeSpace');
+  assert.equal(witness[0].ruby.annotation,b);
+  assert.equal(await d.node(selector+' ruby rt','n.textContent'),b);
+  if(mixed){
+    const moved=await action('move',async()=>{
+      await t.edit({kind:'word.editTextSelection',paragraphId:id,startOffset:0,endOffset:0,expectedLength:baseline.text.length,text:'先到'});
+      await c.until(()=>d.node(selector,'n.textContent.startsWith("先到银行")'),'move annotated word');
+    });
+    assert.equal(moved.after.runs.find(r=>r.ruby).startOffset,2);
+    assert.equal(moved.after.runs.find(r=>r.ruby).ruby.annotation,b);
+    await action('remove',async()=>{
+      await selectRuby();await menu('拼音指南选项','拼音指南');
+      assert.equal(await d.node(field('读音'),'n.value'),b);
+      await d.change(field('操作'),'remove');assert.equal(await d.node(preview+' rt','n.hidden'),true);
+      await c.shot(key+'-remove-preview');await submit();
+    });
+    const {cold}=await reopen();assert.ok(!cold.runs.some(r=>r.ruby));
+    assert.equal(cold.text,'先到银行 A7'+original.text);
+    c.passed('UI-T035','UI-T093');
+  }else{
+    const {cold}=await reopen();assert.deepEqual(cold,changed.after);
+    assert.equal(await d.node(selector+' ruby rt','n.textContent'),b);
+    c.passed('UI-H006');
+  }
+}
+
+export const titleReading=c=>reading(c,false);
+export const mixedReading=c=>reading(c,true);
+
+async function convert(c,mixed) {
+  const key=mixed?'mixed-case':'title-case';
+  const {t,d,original,select,action,menu,selector,reopen,id,read,body}=await characters(c,key,
+    mixed?multilingual[0]:handbook[0],mixed?3:0);
+  const href='https://example.org/observatory?route=A7';
+  const inserted=[{text:'mOkReW',href,format:{bold:true,color:'8C193D'}},{text:' Q9 北湾. rIvEr 42! ',format:{italic:true}}];
+  const prefix=inserted.map(r=>r.text).join('');
+  const neighbor=body.items[mixed?4:1].id;
+  const adjacent=await read(neighbor);
+  const setup=await action('prepare',async()=>{
+    await t.edit({kind:'word.editTextSelection',paragraphId:id,startOffset:0,endOffset:0,styleMode:'source',runs:inserted});
+    await c.until(()=>d.node(selector,'n.textContent.startsWith("mOkReW")'),'styled prefix with link');
+  });
+  assert.equal(setup.after.runs[0].href,href);
+  const appearance=p=>p.runs.map(({text,...format})=>format);
+  const all=[
+    ['upper','MOKREW Q9 北湾. RIVER 42! '],['lower','mokrew q9 北湾. river 42! '],
+    ['sentence','Mokrew q9 北湾. River 42! '],
+    ['fullWidth','Ｍｏｋｒｅｗ　ｑ９　北湾．　Ｒｉｖｅｒ　４２！　'],['halfWidth','Mokrew q9 北湾. River 42! '],
+  ];
+  let prior=prefix;
+  for(const [kind,value] of all.slice(0,mixed?5:3)){
+    const {after}=await action(kind,async()=>{
+      assert.equal(await select(0,prefix.length),prior);
+      if(mixed)await d.command('文字转换');
+      else await menu('拼音指南选项','更改大小写');
+      await d.observe(d.modal+' [name=scope]');
+      assert.equal(await d.node(d.modal+' [name=scope]','n.value'),'selection');
+      await d.fill('action',kind);
+      await c.shot(key+'-dialog-'+kind);
+      await d.submit();
+    });
+    assert.equal(after.text,value+original.text);
+    assert.deepEqual(appearance(after),appearance(setup.after));
+    assert.deepEqual(after.paragraphFormat,original.paragraphFormat);
+    assert.deepEqual(await read(neighbor),adjacent);
+    prior=value;
+  }
+  const {cold}=await reopen();
+  assert.equal(cold.text,prior+original.text);assert.equal(cold.runs[0].href,href);
+  assert.deepEqual(await read(neighbor),adjacent);
+  c.passed(mixed?'UI-T096':'UI-H007');
+}
+export const titleCase=c=>convert(c,false);
+export const mixedCase=c=>convert(c,true);

@@ -8,6 +8,7 @@
 - `{"kind":"word.setRunFormat","paragraphId":"P","startOffset":0,"endOffset":2,"format":{"bold":true,"italic":true}}` 仅传要改的属性。用 `paragraph` 的 explainFormat 复核直接格式与继承来源。跨多段分别计算边界。
 - `{"kind":"word.setParagraphFormat","paragraphId":"P","paragraphFormat":{"alignment":"right"}}` 修改段落对齐。先查 `styles` 区分修改局部段落与整个样式，主题或样式变更后核对所有使用者。
 - `{"kind":"word.insertParagraph","afterParagraphId":"P","text":"下一段"}` 插入正文。用 body 定位新段。分页符、分节、页眉继承和段落分页属性分别处理，不能靠重复换行模拟。
+- `{"kind":"word.setPhoneticGuide","paragraphId":"P","startOffset":0,"endOffset":2,"guide":"yín háng","alignment":"distributeSpace","fontSize":9,"language":"zh-CN"}` 为“银行”添加或修改注音。范围按基字计算。先读 `paragraph` 的 `runs[].ruby.annotation`，修改时选全一组基字。仅清除该组注音时使用相同范围与 `"remove":true`，省略读音字段。向注音前后插入正文时，用刚读取的段落文本长度填写 `word.editTextSelection` 的 `expectedLength`。
 
 ## 表格和批处理
 

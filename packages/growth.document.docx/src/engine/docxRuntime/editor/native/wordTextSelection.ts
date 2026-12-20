@@ -271,20 +271,64 @@ function replaceFoundRanges(context, command) {
   }
 }
 function phoneticGuide(context, source, props, command) {
-  const range = split(context, source, command.startOffset, command.endOffset);
-  const base = range.selection.map(wordVisibleTextValue).join('');
-  const guide = typeof command.guide === 'string' ? command.guide.trim() : '';
-  if (!base || !guide || base.length > 512 || guide.length > 512 || /[\r\n\t]/u.test(base + guide)) {
+  const {startOffset:start,endOffset:end}=command;
+  // A reading is not a second editable interval. Address it by the complete
+  // base range and leave all of its authored base runs in place.
+  let offset=0, existing;
+  for(const run of childOoxmlElements(source)){
+    const next=offset+wordVisibleTextLength(run);
+    const ruby=isWord(run,'r') && directWordChild(run,'ruby');
+    if(ruby && start<next && offset<end){
+      if(start!==offset || end!==next || childOoxmlElements(run).some(child=>child!==ruby&&!isWord(child,'rPr')))
+        throw new Error('请完整选择一组带注音的文字');
+      const base=directWordChild(ruby,'rubyBase');
+      if(!base || !childOoxmlElements(base).every(plainRun))throw new Error('此注音含有复杂基字内容');
+      existing={run,ruby,base};
+      break;
+    }
+    offset=next;
+  }
+  if(command.remove===true){
+    if(!existing || command.guide!==undefined)throw new TypeError('请完整选择要删除注音的文字');
+    source.children.splice(source.children.indexOf(existing.run),1,...existing.base.children);
+    return;
+  }
+  const range=existing?undefined:split(context,source,start,end,false,undefined,undefined,false,true);
+  const base=existing?wordVisibleTextValue(existing.base):range.selection.map(wordVisibleTextValue).join('');
+  const guide=typeof command.guide==='string'?command.guide.trim():'';
+  if(!base || !guide || base.length>512 || guide.length>512 || /[\r\n\t]/u.test(base+guide)) {
     throw new TypeError('Select one piece of Word text and provide its phonetic guide');
   }
-  const language = Intl.getCanonicalLocales(command.language || 'zh-CN')[0];
-  const run = createEditableRunNode(context, { text: base, ruby: {
-    alignment: command.alignment ?? 'center', fontSize: command.fontSize ?? 8, raise: command.raise ?? 0,
-    baseFontSize: command.baseFontSize ?? 11, language, annotationRuns: [{ text: guide }], baseRuns: [{ text: base }],
-  } });
-  const rubyBase = directWordChild(directWordChild(run, 'ruby'), 'rubyBase');
-  rubyBase.children = range.selection.filter(node => isWord(node, 'r'));
-  source.children = [...(props ? [props] : []), ...range.before, run, ...range.after];
+  const current=existing && directWordChild(existing.ruby,'rubyPr');
+  const val=key=>current && getOoxmlAttribute(directWordChild(current,key),context.wordNamespace,'val');
+  const half=(key,fallback)=>val(key)===undefined?fallback:Number(val(key))/2;
+  const language=Intl.getCanonicalLocales(command.language || val('lid') || 'zh-CN')[0];
+  const run=createEditableRunNode(context,{text:base,ruby:{
+    alignment:command.alignment ?? val('rubyAlign') ?? 'center',fontSize:command.fontSize ?? half('hps',8),
+    raise:command.raise ?? half('hpsRaise',0),baseFontSize:command.baseFontSize ?? half('hpsBaseText',11),
+    language,annotationRuns:[{text:guide}],baseRuns:[{text:base}],
+  }});
+  const ruby=directWordChild(run,'ruby');
+  if(existing){
+    const rt=directWordChild(existing.ruby,'rt');
+    const [annotation,extra]=rt?childOoxmlElements(rt):[];
+    const target=annotation && directWordChild(annotation,'t');
+    if(!current || !target || extra || !plainRun(annotation)
+      || childOoxmlElements(annotation).some(node=>node!==target&&!isWord(node,'rPr')))
+      throw new Error('复杂注音不能用单行读音覆盖');
+    const next=directWordChild(ruby,'rubyPr');
+    for(const [field,key] of [['alignment','rubyAlign'],['fontSize','hps'],['raise','hpsRaise'],['baseFontSize','hpsBaseText'],['language','lid']]){
+      if(command[field]===undefined)continue;
+      const prop=directWordChild(current,key);
+      if(!prop)throw new Error('注音属性不完整');
+      const value=getOoxmlAttribute(directWordChild(next,key),context.wordNamespace,'val');
+      setOoxmlAttribute(prop,ooxmlName(context.wordPrefix,'val',context.wordNamespace),value);
+    }
+    target.children=[{kind:'text',value:guide}];
+    return;
+  }
+  directWordChild(ruby,'rubyBase').children=range.selection.filter(node=>isWord(node,'r'));
+  source.children=[...(props?[props]:[]),...range.before,run,...range.after];
 }
 
 function dropCap(context, source, props, command) {

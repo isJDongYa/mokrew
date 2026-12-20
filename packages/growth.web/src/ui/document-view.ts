@@ -255,6 +255,7 @@ import { renderWordChart } from './word-chart.js';
 import { placeWordDrawingConnections } from './word-shape-connections.js';
 import { bindDiagramNodes, clearDiagramNode, renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
 import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
+import { alignRuby } from './word-phonetic.js';
 import { renderWordShape, wordShapePreview } from './word-shape-geometry.js';
 import { wordAlignmentItems, wordCanGroup, wordGroupItems, wordGroupSelection } from './word-grouping.js';
 import { renderWordTextBox, wordTextBoxFlows, emptyWordBoxFlows } from './word-text-box.js';
@@ -14116,8 +14117,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           annotation.lang = text(ruby.language);
           if (number(ruby.fontSize)) annotation.style.fontSize = points(ruby.fontSize);
           const base = element('ruby');
-          base.style.setProperty('ruby-align', ruby.alignment === 'left' ? 'start' : ruby.alignment === 'right' ? 'end'
-            : ruby.alignment === 'distributeSpace' ? 'space-around' : ruby.alignment === 'distributeLetter' ? 'space-between' : 'center');
+          alignRuby(base,text(ruby.alignment));
           if (number(ruby.baseFontSize)) base.style.fontSize = points(ruby.baseFontSize);
           const baseRuns = list(ruby.baseRuns);
           if (!baseRuns.length) base.append(...span.childNodes);
