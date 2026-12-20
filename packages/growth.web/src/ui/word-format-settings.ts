@@ -455,8 +455,9 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[],
       lastRule=next;
       return {lineSpacing:String(multiples[next] ?? (next==='auto'?factor:points))};
     };
+    const autoAlignment=props.every(p=>p.alignment===undefined);
     const fields:Field[] = [
-      {key:'alignment',title:['对齐方式','Alignment'],value:read('alignment','left'),
+      {key:'alignment',title:['对齐方式','Alignment'],value:read('alignment',read('bidi',false)?'right':'left'),explicit:autoAlignment,
         options:opt(['left','左对齐','Left'],['center','居中','Center'],['right','右对齐','Right'],['justify','两端对齐','Justify'],['distribute','分散对齐','Distributed'])},
       {key:'outlineLevel',title:['大纲级别','Outline level'],value:paragraphs.every(p=>p.outlineLevel===first?.outlineLevel)?first?.outlineLevel ?? 9:undefined,options:[['9',['正文文本','Body text']],...levels]},
       ...sideFields('left',['文本之前','Before text'],['文本之前单位','Before text unit']),
@@ -530,15 +531,20 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[],
         return d['delete'+i] === 'true' || !position ? [] : [{position,alignment:d['align'+i],leader:d['leader'+i]}];
       });
       if (Object.keys(result).length) return apply(result);
-    },(node,d)=>{
+    },(node,d,dirty)=>{
       node.textContent = stringValue(first?.text).slice(0,120) || tools.label(['示例段落','Sample paragraph']);
       const inset=(side:string)=>Math.max(0,Math.min(100,12+numeric(Number(d[side]))*(d[side+'Unit']==='chars'?size:1)*4/3))+'px';
       node.style.paddingInlineStart = inset('leftIndent');
       node.style.textIndent = d.special==='none'?'0':Number(d.amount)*(d.special==='hangingIndent'?-1:1)+(d.indentUnit==='chars'?'em':'pt');
       node.style.paddingInlineEnd = inset('rightIndent');
       node.style.fontSize = size+'pt';
-      node.style.textAlign = d.alignment==='distribute'?'justify':d.alignment ?? '';
-      node.style.textAlignLast = d.alignment==='distribute'?'justify':'auto';
+      // Reflect the implicit start edge in the preview without creating a physical alignment.
+      const automatic=autoAlignment&&!dirty.has('alignment');
+      const alignment=automatic?(d.bidi==='true'?'right':'left'):d.alignment;
+      const align=node.closest('form')?.querySelector<HTMLSelectElement>('[name=alignment]');
+      if (automatic && align) align.value=alignment!;
+      node.style.textAlign = alignment==='distribute'?'justify':alignment ?? '';
+      node.style.textAlignLast = alignment==='distribute'?'justify':'auto';
       node.style.direction = d.bidi==='true'?'rtl':'ltr';
       const multiple = d.lineRule==='auto'||!!multiples[d.lineRule!];
       const requested = Number(d.lineSpacing);

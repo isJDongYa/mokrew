@@ -1390,6 +1390,7 @@ try {
       topSplitKeyboard: ['./check-docx-top-desktop.mjs','localWordFixtures','checkDocxTopSplitKeyboard'],
       ...Object.fromEntries(['initialRestore','initialMargin'].map(name=>[name,
         ['./check-docx-drop-cap-desktop.mjs','samples','dropVariants']])),
+      mixedDirections: ['./check-docx-paragraph-directions-desktop.mjs','mixed','mixedDirections'],
       webNavigation: ['./check-docx-tools-views-desktop.mjs','book','webNavigation'],
       ...Object.fromEntries(['toolsMixed','toolsEast'].map(name=>[name,
         ['./check-docx-tools-views-desktop.mjs','mixed','toolsView']])),
