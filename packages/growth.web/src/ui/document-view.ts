@@ -5308,20 +5308,41 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function generatePdfContents(anchor:HTMLElement) {
     const total=number(snapshot.pageCount), state=document, signal=request?.signal;
     if(!total || !state || !signal) return;
-    app.form(anchor.getBoundingClientRect(),[
-      {id:'title',label:local(['目录标题','Contents title']),value:local(['目录','Contents'])},
-      {id:'position',label:local(['插入前页码','Insert before page']),type:'number',value:'1'},
-    ],async ({title='',position='1'})=>{
-      const page=Number(position);
-      if(!Number.isSafeInteger(page)||page<1||page>total+1) {
-        throw new RangeError(local(['请选择有效的目录插入位置。','Choose a valid contents insertion position.']));
-      }
-      const planned=await get({view:'contents-plan',title,position:page,language:local(['zh','en'])},signal);
+    const at=anchor.getBoundingClientRect();
+    const assertCurrent=(revision:unknown)=>{
       signal.throwIfAborted();
-      if(document?.revision!==state.revision || planned.document.revision!==state.revision) {
+      if(document?.revision!==state.revision || revision!==state.revision) {
         throw new Error(local(['PDF 已修改，请重新生成目录。','The PDF changed. Generate the contents again.']));
       }
-      await applyCommand({edit:obj(planned.content.edit)},page);
+    };
+    app.act(async()=>{
+      const found=await get({view:'contents-plan',action:'inspect'},signal);
+      assertCurrent(found.document.revision);
+      const current=found.content;
+      const pages=Array.isArray(current.pages)?current.pages.map(Number):[];
+      const apply=async(action:'add'|'update'|'remove',params:Fields={})=>{
+        assertCurrent(found.document.revision);
+        const planned=await get({view:'contents-plan',action,...params,language:local(['zh','en'])},signal);
+        assertCurrent(planned.document.revision);
+        await applyCommand({edit:obj(planned.content.edit)},number(planned.content.page));
+      };
+      const form=()=>app.form(at,[
+        {id:'title',label:local(['目录标题','Contents title']),value:text(current.title)||local(['目录','Contents'])},
+        {id:'position',label:local(['插入前页码','Insert before page']),type:'number',value:String(pages[0]??1)},
+        {id:'levels',label:local(['书签层级','Bookmark levels']),value:current.topLevel?'top':'all',options:[
+          {value:'all',label:local(['全部层级','All levels'])},{value:'top',label:local(['仅一级书签','Top level only'])},
+        ]},
+      ],async ({title='',position='1',levels})=>{
+        await apply(pages.length?'update':'add',{title,position:Number(position),topLevel:levels==='top'});
+      });
+      if(!pages.length){ form(); return }
+      const range=pages.join(', ');
+      app.popups.menu(at,[
+        {label:local(['更新目录','Update contents']),icon:'refresh-cw',run:form},
+        {label:local(['删除目录页 '+range,'Remove contents pages '+range]),icon:'trash-2',danger:true,
+          run:()=>app.popups.menu(at,[{label:local(['确认删除目录页 '+range,'Confirm removal of contents pages '+range]),
+            danger:true,run:()=>app.act(()=>apply('remove'))}])},
+      ],{caption:local(['已生成目录页 '+range,'Generated contents pages '+range])});
     });
   }
   function previewPdfOffice(format:'pptx'|'xlsx'|'docx',anchor:HTMLElement) {

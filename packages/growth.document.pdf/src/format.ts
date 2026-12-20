@@ -357,10 +357,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if (request.view === 'contents-plan') {
         signal?.throwIfAborted();
-        const [{planPdfContentsPages},{PdfDocumentModel}]=await Promise.all([
+        const [{pdfGeneratedContents,planPdfContentsPages},{PdfDocumentModel}]=await Promise.all([
           import('./engine/pdfRuntime/editing/pdfContentsPages.js'),import('./engine/pdfRuntime/document/pdfDocumentModel.js'),
         ]);
         if(!(model instanceof PdfDocumentModel)) throw new Error('请在 PDF 编辑模式生成目录。');
+        if(request.action==='inspect')return pdfGeneratedContents(model);
         const plan = planPdfContentsPages(model,request,page=>request.language==='en'?'Page '+page:'第 '+page+' 页',
           text=>editableOcrGlyphs(text,engineOptions.environmentBonds));
         return { ...plan, edit: pdfEditorIntent(plan.command) };

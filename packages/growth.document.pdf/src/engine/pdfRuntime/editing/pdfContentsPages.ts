@@ -1,4 +1,6 @@
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
+import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
+import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
 import { buildPdfOutlineFonts, type Glyph } from './pdfOutlineFonts.js';
 import { maxPdfObjectNumber, pdfDict, pdfRef } from './pdfSessionMutationValues.js';
 import { createPdfLinkAnnotationEntries } from './pdfLinkAnnotationEditing.js';
@@ -10,7 +12,7 @@ import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 type Run={text:string;x:number;y:number;size:number;link?:true};
 type Target={kind:'page';pageNumber:number}|{kind:'named';name:string};
 type ContentsLink={x:number;y:number;width:number;height:number;target:Target};
-type ContentsPage={kind:'pdf.writeContentsPage';pageNumber:number;runs:Run[];links:ContentsLink[];glyphs:Record<string,Glyph>};
+type ContentsPage={kind:'pdf.writeContentsPage';title:string;topLevel:boolean;timestamp:string;pageNumber:number;runs:Run[];links:ContentsLink[];glyphs:Record<string,Glyph>};
 type ContentsRow={title:string;pageNumber:number;depth:number;name?:string};
 const width=612,height=792;
 const pad=52, top=730,low=57;
@@ -62,15 +64,53 @@ function lines(value:string,available:number,size:number,glyphs:Record<string,Gl
   return out;
 }
 
+export function pdfGeneratedContents(model:PdfDocumentModel) {
+  const pages:number[]=[];
+  let title='',topLevel=false;
+  for(const [index,page] of model.getPages().entries()) {
+    const piece=page.dict.entries.PieceInfo;
+    if(!piece) continue;
+    const info=model.resolve(piece);
+    if(!isPdfDict(info)||!info.entries.MokrewContents) continue;
+    const entry=model.resolve(info.entries.MokrewContents);
+    if(!isPdfDict(entry)||!entry.entries.Private) continue;
+    const data=model.resolve(entry.entries.Private);
+    if(!isPdfDict(data)||data.entries.Version!==1 || typeof data.entries.Title!=='string') continue;
+    pages.push(index+1);
+    if(pages.length===1) {
+      title=cleaned(decodePdfTextString(data.entries.Title));
+      topLevel=data.entries.TopLevel===true;
+    }
+  }
+  return {pages,title,topLevel};
+}
+
 export function planPdfContentsPages(model:PdfDocumentModel, request:Record<string,unknown>,
   localPageTitle:(page:number)=>string, glyphed:(texts:string[])=>Record<string,Glyph>) {
-  const title=cleaned(request.title);
-  const position=request.position;
-  const pageCount=model.getPages().length;
+  const current=pdfGeneratedContents(model);
+  const action=request.action??'add';
+  if(!['add','update','remove'].includes(String(action)))throw new RangeError('请选择目录操作。');
+  if(action==='add' && current.pages.length)throw new Error('已有生成的目录页，请更新或删除现有目录。');
+  if(action!=='add'&&!current.pages.length)throw new Error('没有可更新或删除的目录页。');
+  const removed=new Set(current.pages);
+  const retained:number[]=[];
+  const index=new Map<number,number>();
+  for(let n=1;n<=model.getPages().length;n++) if(!removed.has(n))index.set(n,retained.push(n));
+  if(!retained.length)throw new Error('至少需要保留一页正文。');
+  const removal=removed.size?[{kind:'pdf.keepPages',pageNumbers:retained}]:[];
+  if(action==='remove')return {page:Math.min(current.pages[0]!,retained.length),count:0,rows:0,
+    command:{kind:'document.batch',commands:removal}};
+  const title=cleaned(request.title??current.title);
+  const topLevel=request.topLevel??current.topLevel;
+  const position=request.position??current.pages[0];
   if(!title || title.length>100) throw new RangeError('目录标题必须是 1 至 100 个字符。');
-  if(typeof position!=='number' || !Number.isSafeInteger(position) || position<1 || position>pageCount+1)
+  if(typeof topLevel!=='boolean') throw new TypeError('请选择有效的目录层级。');
+  if(typeof position!=='number' || !Number.isSafeInteger(position) || position<1 || position>retained.length+1)
     throw new RangeError('请选择有效的目录插入位置。');
-  const entries=pdfContentsRows(model,localPageTitle);
+  const entries=pdfContentsRows(model,n=>localPageTitle(index.get(n)??n))
+    .filter(row=>index.has(row.pageNumber)&&(!topLevel||row.depth===0))
+    .map(row=>({...row,pageNumber:index.get(row.pageNumber)!}));
+  const timestamp='D:'+new Date().toISOString().slice(0,19).replace(/[-:T]/gu,'')+'Z';
   if(!entries.length || entries.length>300 || entries.some(entry=>entry.title.length>1000))
     throw new RangeError('目录支持最多 300 个条目，每个标题最多 1000 字。');
   const glyphs=glyphed([title,...entries.map(entry=>entry.title),'0123456789. ']);
@@ -114,10 +154,10 @@ export function planPdfContentsPages(model:PdfDocumentModel, request:Record<stri
       links.push({x,y,width:span,height:lineHeight,target:row.name?{kind:'named',name:row.name}:{kind:'page',pageNumber}});
     }
     const characters=new Set(plan.content.flatMap(run=>Array.from(run.text)));
-    return {kind:'pdf.writeContentsPage',pageNumber:position+i,runs:plan.content,links,
+    return {kind:'pdf.writeContentsPage',title,topLevel,timestamp,pageNumber:position+i,runs:plan.content,links,
       glyphs:Object.fromEntries([...characters].map(char=>[char,glyphs[char]!]))};
   });
-  return {page:position,count:created,rows:entries.length,command:{kind:'document.batch',commands:[...insertions,...writes]}};
+  return {page:position,count:created,rows:entries.length,command:{kind:'document.batch',commands:[...removal,...insertions,...writes]}};
 }
 
 export function buildPdfContentsPage(model:PdfDocumentModel,command:ContentsPage) {
@@ -145,6 +185,12 @@ export function buildPdfContentsPage(model:PdfDocumentModel,command:ContentsPage
     objects.push({ref,value});
     return ref;
   };
+  if(!command.title||command.title!==cleaned(command.title)||command.title.length>100||typeof command.topLevel!=='boolean')
+    throw new RangeError('目录标题或层级无效。');
+  checkedPdfTimestamp(command.timestamp);
+  const pieceInfo=pdfDict({MokrewContents:pdfDict({LastModified:command.timestamp,Private:pdfDict({
+    Version:1,Title:Buffer.from(encodePdfTextStringHex(command.title),'hex').toString('latin1'),TopLevel:command.topLevel,
+  })})});
   const {codes,fonts}=buildPdfOutlineFonts(command,add,'MokrewContents');
   const content=command.runs.flatMap(({text,x,y,size,link})=>{
     const pieces:{font:string;hex:string}[]=[];
@@ -158,6 +204,7 @@ export function buildPdfContentsPage(model:PdfDocumentModel,command:ContentsPage
   }).join('\n');
   const links=command.links.map(link=>add(pdfDict(createPdfLinkAnnotationEntries(link,source.pageRef,pages))));
   objects.push({ref:source.pageRef,value:pdfDict({...source.dict.entries,
+    PieceInfo:pieceInfo,LastModified:command.timestamp,
     Resources:pdfDict({...source.resources.entries,Font:pdfDict(fonts)}),Contents:add(pdfAuthoredContentDraft(content)),Annots:links})});
   return {objects};
 }

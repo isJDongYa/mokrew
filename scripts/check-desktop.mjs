@@ -3097,6 +3097,7 @@ try {
       pdfCoreWord: ['./check-pdf-docx-conversion-desktop.mjs','pdfCoreWordFixtures','checkPdfCoreWordDesktop'],
       pdfDocxConversion: ['./check-pdf-docx-conversion-desktop.mjs', 'pdfDocxConversionFixtures', 'checkPdfDocxConversionDesktop'],
       pdfLinkedContents: ['./check-pdf-linked-contents-desktop.mjs', 'pdfLinkedContentsFixtures', 'checkPdfLinkedContentsDesktop'],
+      pdfContentsRevision: ['./check-pdf-linked-contents-desktop.mjs','pdfLinkedContentsFixtures','checkPdfContentsRevision'],
       pdfHistoricalEngineering: ['./check-pdf-historical-engineering-desktop.mjs', 'pdfHistoricalEngineeringFixtures', 'checkPdfHistoricalEngineeringDesktop'],
       pdfConformanceCopy: ['./check-pdf-conformance-copy-desktop.mjs', 'pdfConformanceCopyFixtures', 'checkPdfConformanceCopyDesktop'],
       printProfiles: ['./check-pdf-print-profiles-desktop.mjs', 'pdfPrintProfileFixtures', 'checkPdfPrintProfilesDesktop'],
