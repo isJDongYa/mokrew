@@ -1,5 +1,7 @@
 """Resolve schema imports only from the installed archives and the supplied ISO edition."""
+from contextlib import contextmanager
 from io import BytesIO
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from zipfile import ZipFile
 from hashlib import sha256
@@ -48,3 +50,16 @@ class Schemas:
         parser, docs = self.profiles[edition]
         root = xml.fromstring(docs[filename], parser, base_url=filename)
         return '{' + root.get('targetNamespace') + '}', xml.XMLSchema(root)
+
+@contextmanager
+def schema_directory(catalogs):
+    """xmlschema follows local references. Expose only validated XSD filenames."""
+    with TemporaryDirectory() as directory:
+        schemas = Path(directory)
+        for family, profile in catalogs.items():
+            for edition, (_, files) in profile.profiles.items():
+                where = schemas / (edition + family)
+                where.mkdir()
+                for filename, data in files.items():
+                    (where / filename).write_bytes(data)
+        yield schemas

@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createCanvas } from '@napi-rs/canvas';
+import { installed } from '../document-check.mjs';
+import { numericSource } from '../pptx-chart-numeric-source.mjs';
+import { changedParts } from '../pptx-external-agent-roundtrip.mjs';
+import { assertSlideCompilation, decks, session } from './support/deck.mjs';
+
+const { read, output, build } = decks('chart-elements');
+const { createPptxDocumentSession } = await session();
+const { paintOfficeChart } = await installed('document/dist/drawing/office-chart.js');
+const fixture = 'pptx-07-tables-and-charts.pptx';
+const bytes = read(fixture);
+const open=(input=bytes)=>createPptxDocumentSession(fixture,input);
+const chart=session=>session.ast().presentation.slides[2].elements.find(shape=>shape.type==='chart');
+const target=session=>({slideId:session.ast().presentation.slides[2].id,shapeId:chart(session).id});
+const apply=(session,setting)=>session.apply({kind:'presentation.setChartLayout',mode:'element',...target(session),setting});
+const dataChart = doc => doc.ast().presentation.slides[1].elements.find(entry => entry.type === 'chart');
+
+// Check the compiler's declaration against the actual ZIP and the cold chart schema.
+function serialize(doc, part, source = bytes) {
+  const saved = doc.serialize({archiveMode:'full'});
+  assertSlideCompilation(doc, 'full', part);
+  assert.deepEqual(changedParts(source, saved), [part]);
+  return saved;
+}
+
+async function validate(doc, part) {
+  const result = await doc.validateSchema({part});
+  assert.equal(result.checkedParts, 1);
+  assert.equal(result.invalidParts, 0, JSON.stringify(result.issues));
+}
+
+const near=(a,b)=>assert.ok(Math.abs(a-b)<.001,a+' expected '+b);
+
+function render(chart) {
+  const context=createCanvas(640,320).getContext('2d');
+  const calls=[],scene=[];
+  const tracked=new Proxy(context,{set(target,key,value){target[key]=value;return true},get(target,key){
+    const value=target[key];
+    if (typeof value!=='function') return value;
+    return (...args)=>{
+      if (['fillText','lineTo','moveTo','strokeRect','fillRect','setLineDash'].includes(key)) calls.push([key,...args]);
+      return value.apply(target,args);
+    };
+  }});
+  paintOfficeChart(tracked,chart,{},scene);
+  return {scene,calls};
+}
+
+test('PPTX chart element settings compile only chart2.xml, round-trip and paint the selected axes and series',async()=>{
+  const session=open();
+  const originalChart=chart(session);
+  const observed=[];
+  try {
+    const settings=[
+      {element:'axis',axis:'value',visible:true},{element:'axis',axis:'category',visible:false},
+      {element:'axis',axis:'category',visible:true},
+      ...['majorHorizontal','majorVertical','minorVertical'].map(grid=>({element:'grid',grid,visible:true})),
+      ...['dropLines','hiLowLines',null].map(lines=>({element:'lines',lines})),
+      ...[150,50,null].map(gap=>({element:'bars',gap})),
+      ...['stdErr','percentage','stdDev','fixedVal',null].map(type=>({element:'errors',seriesIndex:1,errors:type?{
+        type,value:type==='percentage'?5:1,direction:type==='fixedVal'?'minus':'both'}:null})),
+      ...['linear','exp','movingAvg','linear',null].map((type,index)=>({element:'trend',seriesIndex:0,trend:type?{
+        type,forward:index===3?2:0,period:2,equation:type!=='movingAvg'}:null})),
+    ];
+    assert.throws(()=>apply(session,{element:'axis',axis:'bogus',visible:false}));
+    assert.throws(()=>apply(session,{element:'trend',seriesIndex:0,trend:{type:'movingAvg',period:9,forward:0,equation:false}}));
+    assert.throws(()=>apply(session,{element:'errors',seriesIndex:1,errors:{type:'percentage',value:-1,direction:'both'}}));
+    for (const setting of settings) {
+      const result=apply(session,setting);
+      assert.deepEqual(result.changedParts,[originalChart.partPath]);
+      assert.equal(apply(session,setting).changed,false);
+      const live=chart(session), saved=serialize(session,live.partPath);
+      const reopened=open(saved);
+      try {
+        const cold=chart(reopened);
+        assert.deepEqual(cold.chartAppearance,live.chartAppearance);
+        assert.deepEqual(cold.series,originalChart.series);
+        await validate(reopened, live.partPath);
+        const {scene,calls}=render(cold);
+        const plot=scene.find(region=>region.target.kind==='plot').box;
+        assert.equal(scene.some(region=>region.target.kind==='axis' && region.target.axis==='category'),!cold.chartAppearance.hideCategory);
+        const segments=calls.flatMap(([op,x,y],i)=>op==='moveTo' && calls[i+1]?.[0]==='lineTo'?[[x,y,...calls[i+1].slice(1)]]:[]);
+        const lines=segments.filter(([x,y,right])=>x===right && x>plot.x && x<plot.x+plot.width && y>plot.y && y<plot.y+plot.height);
+        if (setting.element==='bars' && setting.gap!==null) {
+          const widths=calls.filter(([op])=>op==='strokeRect').map(row=>row[3]);
+          assert.equal(widths.length,3);
+          for (const width of widths) near(width,plot.width/3/(1+setting.gap/100));
+        }
+        if (setting.lines==='dropLines') assert.ok(lines.some(([,y,,bottom])=>bottom===plot.y+plot.height && bottom>y));
+        if (setting.lines==='hiLowLines') assert.ok(lines.some(([,y,,bottom])=>bottom<plot.y+plot.height && bottom>y));
+        if (setting.errors) {
+          const amount={stdErr:Math.sqrt(91/3)/Math.sqrt(3),percentage:2,stdDev:Math.sqrt(91/3),fixedVal:1}[setting.errors.type];
+          const length=plot.height*amount/Math.max(50,46+(setting.errors.type==="stdDev"?amount:0))*(setting.errors.direction==='minus'?1:2);
+          assert.ok(lines.some(([x,a,,b])=>Math.abs(x-plot.x-plot.width/6)<.001 && Math.abs(Math.abs(a-b)-length)<.001),
+            JSON.stringify({lines,setting,length,plot}));
+        }
+        if (setting.trend?.equation) assert.ok(calls.some(([op,s])=>op==='fillText' && String(s).startsWith('y = ')));
+        observed.push({setting,plot,lines,formula:calls.find(([op,s])=>op==='fillText' && String(s).startsWith('y = '))?.[1]});
+      } finally {reopened.close()}
+    }
+    writeFileSync(join(output,'chart-element-readings.json'),JSON.stringify({build,observed},null,2));
+  } finally {session.close()}
+});
+
+test('PPTX chart titles, data labels, tables and legend positions use plotted values and leave the workbook intact',()=>{
+  const session=open(), readings=[];
+  const apply=(kind,fields)=>session.apply({kind:'presentation.'+kind,...target(session),...fields});
+  function snapshot(code) {
+    const live=chart(session);
+    const cold=open(serialize(session,live.partPath));
+    try {
+      assert.deepEqual(chart(cold).chartAppearance,live.chartAppearance);
+      assert.deepEqual(chart(cold).series,live.series);
+      const {scene,calls}=render(chart(cold));
+      const plot=scene.find(item=>item.target.kind==='plot').box;
+      const labels=scene.filter(item=>item.target.kind==='label');
+      const legend=scene.find(item=>item.target.kind==='legend')?.box;
+      readings.push({code,plot,legend,labels});
+      return {scene,calls,plot,labels,legend};
+    } finally {cold.close()}
+  }
+  try {
+    const original=chart(session);
+    for (const [code,feature] of [[26,{text:''}],[27,{text:'Station readings',overlay:false}],[28,{text:'Station readings',overlay:true}]]) {
+      apply('setChartTitle',feature);
+      const {plot,scene}=snapshot(code);
+      assert.equal(scene.some(item=>item.target.kind==='title'),Boolean(feature.text));
+      assert.equal(plot.y,code===27?49:17);
+    }
+    apply('setChartTitle',{text:original.title,overlay:false});
+    const labels=(position,showValue)=>apply('setChartDataLabels',{position,showValue,showSeries:false,showCategory:false,separator:', '});
+    for (const [code,pos] of [[31,'ctr'],[32,'l'],[33,'r'],[34,'t'],[35,'b']]) {
+      labels(pos,true);
+      const {labels:tags,plot}=snapshot(code);
+      assert.equal(tags.length,6);
+      for (const label of tags) {
+        const {seriesIndex,pointIndex}=label.target;
+        const amount=original.series[seriesIndex].values[pointIndex];
+        const x=plot.x+plot.width*(pointIndex+.5)/3,y=plot.y+plot.height*(1-amount/50);
+        const rect=label.box;
+        assert.equal(label.label,String(amount));
+        if (pos==='ctr') near(rect.x+rect.width/2,x);
+        if (pos==='l') near(rect.x+rect.width,x-6);
+        if (pos==='r') near(rect.x,x+6);
+        if (pos==='t') assert.ok(rect.y+rect.height<=y);
+        if (pos==='b') assert.ok(rect.y>y);
+      }
+    }
+    labels('b',false);
+    const baseline=snapshot(30);
+    assert.equal(baseline.labels.length,0);
+    for (const [code,keys] of [[38,true],[39,false]]) {
+      apply('setChartDataTable',{visible:true,keys});
+      const {calls,plot}=snapshot(code);
+      assert.ok(plot.height<baseline.plot.height);
+      const values=calls.filter(call=>call[0]==='fillText' && call[3]>plot.y+plot.height).map(call=>call[1]);
+      assert.deepEqual(values.slice(0,11),['North Pier','Outer Bay','Tide Beacon','Readings','42','38','50','Prior period','40','35','46']);
+      assert.equal(calls.filter(([op,x,y,w,h])=>op==='fillRect' && w===7 && h===6).length,keys?2:0);
+    }
+    apply('setChartDataTable',{visible:false});
+    assert.deepEqual(snapshot(37).plot,baseline.plot);
+    for (const [code,position] of [[51,null],[52,'r'],[53,'t'],[54,'l'],[55,'b'],[56,'tr']]) {
+      apply('setChartLegend',{position});
+      const {calls,plot,legend}=snapshot(code);
+      assert.equal(Boolean(legend),!!position);
+      if (!legend) continue;
+      assert.deepEqual(calls.filter(c=>c[0]==='fillText').slice(-2).map(c=>c[1]),['Readings','Prior period']);
+      if (position.startsWith('r') || position==='tr') assert.ok(plot.x+plot.width<legend.x);
+      if (position==='t') assert.ok(legend.y+legend.height<plot.y);
+      if (position==='l') assert.ok(legend.x+legend.width<plot.x);
+      if (position==='b') assert.ok(legend.y>plot.y+plot.height);
+    }
+    writeFileSync(join(output,'chart-text-readings.json'),JSON.stringify({build,readings},null,2));
+  } finally {session.close()}
+});
+
+test('PPTX selected data changes preserve category bindings and only rewrite chart series',async()=>{
+  const session=open();
+  try {
+    const initial=dataChart(session);
+    const action=(action,seriesIndex=0)=>session.apply({kind:'presentation.setChartSeriesSource',action,seriesIndex,
+      slideId:session.ast().presentation.slides[1].id,shapeId:initial.id});
+    assert.throws(()=>action('earlier'));
+    assert.throws(()=>action('later',1));
+    for (const [op,index] of [['later',0],['earlier',0],['transpose',0],['transpose',2],['remove',1]]) {
+      const result=action(op,index);
+      assert.deepEqual(result.changedParts,[initial.partPath]);
+      const saved=serialize(session,initial.partPath);
+      const cold=open(saved);
+      try {
+        const live=dataChart(session);
+        assert.deepEqual(dataChart(cold).chartAppearance,live.chartAppearance);
+        assert.deepEqual(dataChart(cold).series,live.series);
+        await validate(cold, initial.partPath);
+        if (op==='transpose' && index===0) {
+          assert.deepEqual(live.series.map(row=>row.name),['North Pier','Outer Bay','Tide Beacon']);
+          assert.deepEqual(live.series[2].values,[50,46]);
+          assert.deepEqual(live.series[2].categories,['Readings','Prior period']);
+        }
+        if (op==='transpose' && index===2) assert.deepEqual(live.series,initial.series);
+        if (op==='later') {
+          assert.deepEqual(live.series.map(row=>row.index),[1,0]);
+          assert.throws(()=>action('transpose'));
+        }
+      } finally {cold.close()}
+    }
+    assert.throws(()=>action('remove'));
+  } finally {session.close()}
+});
+
+for (const chartType of ['horizontal','line','bar','radar','area','combo','pie','scatter','bubble','stock']) {
+  test('PPTX chart family '+chartType+' retains references, generates a valid plot and reopens',async()=>{
+    const source=['scatter','bubble','stock'].includes(chartType)?numericSource(bytes,chartType==='stock'):bytes;
+    const session=open(source);
+    const before=dataChart(session);
+    const target={slideId:session.ast().presentation.slides[1].id,shapeId:before.id};
+    const set=chartType=>session.apply({kind:'presentation.setChartType',...target,chartType});
+    try {
+      if (chartType==='pie') {
+        for (const type of ['pie','scatter','bubble','stock']) assert.throws(()=>set(type),/cannot be safely converted/u);
+        assert.deepEqual(dataChart(session),before);
+        session.apply({kind:'presentation.setChartSeriesSource',...target,action:'remove',seriesIndex:1});
+        assert.throws(()=>set('combo'),/cannot be safely converted/u);
+      }
+      if (chartType==='bar') set('line');
+      const change=set(chartType);
+      assert.deepEqual(change.changedParts,[before.partPath]);
+      const live=dataChart(session),saved=serialize(session,before.partPath,source);
+      const cold=open(saved);
+      try {
+        const after=dataChart(cold);
+        await validate(cold, before.partPath);
+        for (const key of ['chartType','direction','editableData','canChangeChartType','axes','plotAxisIds','plotOptions','plots','series','chartAppearance','seriesPaints']) {
+          assert.deepEqual(after[key],live[key],key);
+        }
+        const selector={ ...target,scope:'chart',seriesIndex:0,pointIndex:0 };
+        for (const doc of [session,cold]) {
+          const agent=doc.preview({view:'pptx-agent-ast',selector}).pptx.chart;
+          assert.equal(agent.series.selectedPoint.color,'#17685F');
+          if (chartType==='combo') {
+            const line=doc.preview({view:'pptx-agent-ast',selector:{...selector,plotIndex:1}}).pptx.chart;
+            assert.equal(line.series.selectedPoint.color,'#E7BD80');
+          }
+        }
+        if (chartType==='combo') {
+          assert.deepEqual(after.plots.flatMap(plot=>plot.series),before.series);
+          assert.deepEqual(after.plots.map(plot=>plot.type),['bar','line']);
+        } else if (chartType==='bubble') {
+          assert.deepEqual(after.series[0].xValues,[45101,45102,45103]);
+          assert.deepEqual(after.series[0].bubbleSizes,[40,35,46]);
+          assert.equal(after.series[0].bubbleFormula,before.series[1].valueFormula);
+        } else if (chartType==='scatter') {
+          assert.deepEqual(after.series.map(s=>s.values),before.series.map(s=>s.values));
+          assert.deepEqual(after.series[0].xValues,[45101,45102,45103]);
+        } else assert.deepEqual(after.series,chartType==='pie'?before.series.slice(0,1):before.series);
+        const {scene}=render(after);
+        assert.ok(scene.some(region=>region.target.kind==='point' || region.target.kind==='series'));
+        writeFileSync(join(output,'plot-'+chartType+'.pptx'),saved);
+      } finally {cold.close()}
+    } finally {session.close()}
+  });
+}

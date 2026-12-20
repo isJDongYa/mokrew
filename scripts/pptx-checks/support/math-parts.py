@@ -18,7 +18,7 @@ EDITIONS = {'E': 'ecma-2016', 'I': 'iso-2026'}
 
 # Local helper modules are loaded from the verified scripts, never the test output.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from schema_archives import Schemas
+from schema_archives import Schemas, schema_directory
 
 def host_projection(root):
     result = deepcopy(root)
@@ -136,10 +136,8 @@ def verify(directory, fixtures, installed, alternate, node, catalog=None):
     if catalog:
         verify_declarations(directory, fixtures, catalogs, node, catalog)
 
-
 def verify_declarations(root, fixtures, catalogs, node, catalog):
     import subprocess
-    from tempfile import TemporaryDirectory
     import equations
     import equation_properties
     import equation_types
@@ -148,17 +146,7 @@ def verify_declarations(root, fixtures, catalogs, node, catalog):
     support = Path(__file__).resolve().parent
     equations_dir = root / 'math-declarations'
     settings_dir = root / 'math-properties'
-    with TemporaryDirectory() as directory:
-        # xmlschema resolves cross-schema type references from a local directory.
-        # Only materialize the named XSD members, never a complete ZIP extraction.
-        schemas = Path(directory)
-        for family, profile in catalogs.items():
-            for edition, (_, files) in profile.profiles.items():
-                where = schemas / (edition + family)
-                where.mkdir()
-                for filename, data in files.items():
-                    (where / filename).write_bytes(data)
-
+    with schema_directory(catalogs) as schemas:
         equations.prepare(catalog, schemas, root, equations_dir)
         subprocess.run([node, support / 'math-declarations.mjs', equations_dir], check=True)
         equations.verify(catalog, schemas, root, equations_dir)
@@ -176,7 +164,6 @@ def verify_declarations(root, fixtures, catalogs, node, catalog):
         print('Verified', len(expected), 'distinct math declarations across both families and editions')
     assert sha256(catalog.read_bytes()).hexdigest() == digest
     (root / 'catalog.sha256').write_text(digest + '\n')
-
 
 if __name__ == '__main__':
     verify(*map(Path, sys.argv[1:]))
