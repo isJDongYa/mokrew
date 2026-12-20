@@ -126,26 +126,42 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
       report.tables++;
       report.cells+=cells.length;
     };
-    const picture=async(page:number,pageData:Fields,image?:Fields)=>{
+    const picture=async(page:number,pageData:Fields,image?:Fields,anchor?:string)=>{
       const asset=image?await source.asset(id,str(image.resourceId)):await source.render(id,page,signal);
       if(!asset||!['image/png','image/jpeg'].includes(asset.mimeType)){
+        if(anchor)throw new Error('无法绘制 PDF 第 '+page+' 页，未生成缺页的 Word 副本。');
         report.omitted.push({page,kind:'image',id:image?.occurrenceId,reason:'unavailable-image-codec'});return;
       }
       if((totalBytes+=asset.bytes.byteLength)>48*1024*1024)throw new RangeError('图片总量超过 48 MiB，请缩小转换范围。');
       const w=num((image??pageData).width),h=num((image??pageData).height);
-      const scale=Math.min(440/w,620/h,1);
+      const scale=anchor?1:Math.min(440/w,620/h,1);
       if(!(w>0&&h>0))throw new Error('无法确定 Word 图像尺寸。');
       const ext=asset.mimeType==='image/jpeg'?'jpg':'png';
       const name='PDF-'+page+'-'+(++report.pictures)+'.'+ext;
       apply({kind:'word.insertImage',fileName:name,alt:'PDF · '+page,width:w*scale,height:h*scale,
+        ...(anchor?{paragraphId:anchor,offset:0,placement:'floating',horizontalOffset:0,verticalOffset:0}:{}),
         mimeType:asset.mimeType,base64:Buffer.from(asset.bytes).toString('base64')});
       blankAvailable=false;
     };
+    let anchor=first;
+    const sizes=list(full.pageSizes);
     for(const [index,page] of pages.entries()){
       signal.throwIfAborted();
       if(mode==='fixed'){
-        if(index)apply({kind:'word.insertPageBreak'});
-        await picture(page,list(full.pageSizes)[page-1]!);
+        // Each PDF page needs its own paper and page-relative origin, including mixed sizes.
+        const paper=sizes[page-1]!;
+        let section=sectionId;
+        if(index){
+          const next='word:para:'+(0x54000000+index).toString(16).toUpperCase();
+          apply({kind:'word.insertParagraph',text:'',paragraphId:next});
+          apply({kind:'word.insertSectionBreak',afterParagraphId:anchor,sectionStart:'nextPage'});
+          anchor=next;
+          section=str(list((await word()).sections)[index]?.id);
+          if(!section)throw new Error('无法为 PDF 第 '+page+' 页创建 Word 节。');
+        }
+        apply({kind:'word.setSectionLayout',sectionId:section,pageWidth:paper.width,pageHeight:paper.height,
+          margins:{left:0,top:0,right:0,bottom:0}});
+        await picture(page,paper,undefined,anchor);
         report.rasterized.push({page,kind:'whole-page',reason:'fixed-layout'});
         continue;
       }
@@ -212,6 +228,18 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
          blocks.filter(b=>b.type==='image').length!==report.pictures||
          blocks.filter(b=>b.type==='paragraph'&&b.text).length<report.paragraphs)
         throw new Error('重开 Word 文档时发现内容丢失。');
+      if(mode==='fixed'){
+        const sections=list(word.sections);
+        const images=blocks.filter(b=>b.type==='image');
+        for(const [i,page] of pages.entries()){
+          const layout=obj(sections[i]?.pageLayout),paper=sizes[page-1]!;
+          for(const dimension of ['width','height']){
+            const expected=num(paper[dimension]);
+            if(Math.abs(num(layout[dimension])-expected)>.026||Math.abs(num(images[i]?.[dimension])-expected)>.001)
+              throw new Error('Word 无法保留 PDF 第 '+page+' 页的原始纸张尺寸。');
+          }
+        }
+      }
       const images:{key:string;asset:{bytes:Uint8Array;mimeType:string}}[]=[];
       for(const block of blocks)if(block.type==='image'){
         const key=str(block.resourceId);

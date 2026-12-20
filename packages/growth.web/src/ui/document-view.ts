@@ -5409,7 +5409,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       {value:'continuous',label:local(['合并相邻续表，省略重复表头','Join adjacent continuations and omit repeated headers'])},
     ]}]:format==='docx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'flow',options:[
       {value:'flow',label:local(['流式排版，可编辑文字和表格','Reflow with editable text and tables'])},
-      {value:'fixed',label:local(['固定版面，每页转成一张图片','Fixed layout with one image per page'])},
+      {value:'fixed',label:local(['固定版面，保留原纸张大小，每页转成一张图片','Fixed layout with one image at the original page size'])},
     ]}]:format==='pptx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'layers',options:[
       {value:'layers',label:local(['可编辑文字与页面背景','Editable text over page background'])},
       {value:'image',label:local(['整页图片，保留外观','Page images with fixed appearance'])},
