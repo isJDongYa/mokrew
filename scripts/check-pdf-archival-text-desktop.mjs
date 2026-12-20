@@ -16,6 +16,7 @@ export async function checkArchivalText(ctx) {
     const results='.pdf-profile-inspection[open] .pdf-profile-inspection-results[aria-busy=false]';
     await resize(1420,895);
     for(const [i,file] of archivalTextFixtures.entries()){
+        if(i)await ctx.toggleMax(false);
         await owner(ctx);
         await openOffice(file,page(1));
         const source=createHash('sha256').update(readFileSync(join(project,file))).digest('hex');
@@ -49,7 +50,16 @@ export async function checkArchivalText(ctx) {
             clip.stdin.end('stop\n');
             assert.equal((await done)[0],0);
         }
-        await evaluate(ui('button.document-mode[aria-label="编辑"]')+'?.click()');
+        if(await evaluate('!!'+ui('button.document-mode[aria-label="编辑"]')))
+            await hit('edit the selected archival copy','button.document-mode[aria-label="编辑"]');
+        await until(()=>evaluate('!!'+ui('.document-ribbon:not([hidden]) [role=tab][aria-label="编辑"]')),
+            'mount the PDF editing ribbon after changing modes');
+        await until(()=>evaluate(`(()=>{
+            const button=${ui('.document-ribbon:not([hidden]) [role=tab][aria-label="编辑"]')},
+                box=button?.getBoundingClientRect();
+            return !!box?.width&&button.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)) ||
+                !!${ui('.document-ribbon .office-tab-overflow')}?.offsetWidth;
+        })()`),'wait for the actual ribbon target');
         await hit('edit tools','.document-ribbon:not([hidden]) [role=tab][aria-label="编辑"]');
         await hit('inspect profile','.document-ribbon:not([hidden]) button[aria-label="检查 PDF 配置"]');
         const text=await until(async()=>{

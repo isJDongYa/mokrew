@@ -187,8 +187,12 @@ export async function checkPdfFieldGroupDesktop({activeDocument,call,evaluate,hi
   const a=await at(120,324),z=await at(408,169);
   await mouse('mousePressed',a);
   await mouse('mouseMoved',z);
+  await shot('pdf-field-marquee-preview');
   await mouse('mouseReleased',z);
-  await waitGroup(3);
+  await waitGroup(3).catch(async error=>{
+    await shot('pdf-field-marquee-after');
+    throw error;
+  });
   await align('垂直等距分布');
   const distributed=await until(async()=>{
     const current=await fields();

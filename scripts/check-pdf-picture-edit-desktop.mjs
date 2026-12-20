@@ -349,12 +349,20 @@ export async function checkPdfInPlacePictureEditingDesktop({host,activeDocument,
   const mouse=(type,position,button='left')=>call('Input.dispatchMouseEvent',{type,...position,button,
     buttons:type==='mouseReleased'?0:button==='right'?2:1,clickCount:type==='mouseMoved'?0:1});
   const clickPaper=async(x,y,button='left')=>{
-    const position=await point(x,y);
+    const position=await until(async()=>{
+      const first=await point(x,y);
+      if(!await evaluate('!!document.elementFromPoint('+first.x+','+first.y+')?.closest('+JSON.stringify(view)+')'))return;
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      const next=await point(x,y);
+      return first.x===next.x && first.y===next.y && next;
+    },'wait for the live PDF image point after page layout');
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...position});
     await mouse('mousePressed',position,button);await mouse('mouseReleased',position,button);
   };
   async function replace() {
     await clickPaper(286,206,'right');
-    await hit('open the right-click replacement command for the actual image','[role=menuitem][aria-label="替换图片"]:enabled');
+    await hit('open the right-click replacement command for the actual image','[role=menuitem][aria-label="替换图片"]:enabled')
+      .catch(async error=>{await shot('pdf-image-replacement-menu-failure');throw error});
     const picker='.path-picker[open]';
     await hit('choose the differently proportioned replacement image on disk',picker+' .path-picker-row[data-path='+JSON.stringify(join(project,squareImage))+']');
     await hit('confirm the chosen image',picker+' '+btn('确认')+':enabled');
@@ -392,6 +400,11 @@ export async function checkPdfInPlacePictureEditingDesktop({host,activeDocument,
 
   const resizeCrop=async()=>{
     await clickPaper(287,206);
+    await until(()=>evaluate(ui('.pdf-selection-status:not([hidden])')+'?.textContent==="图片"'),
+      'select the replaced image on the physical page').catch(async error=>{
+      await shot('pdf-uncropped-image-selection');
+      throw error;
+    });
     if(workbench)await workbench.crop();
     else{
       await hit('show the picture-format editing tools',ribbon+' [role=tab][aria-label="图片格式"]');

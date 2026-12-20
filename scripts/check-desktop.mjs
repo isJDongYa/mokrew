@@ -9712,10 +9712,15 @@ try {
             const control = form.querySelector('[aria-label="' + label + '"]');
             if (!control) throw new Error('Missing PDF annotation form field ' + label);
             control.value = value;
+            control.dispatchEvent(new Event('input',{bubbles:true}));
+            control.dispatchEvent(new Event('change',{bubbles:true}));
           }
           form.requestSubmit();
         })()`);
-        await waitForForm();
+        await waitForForm().catch(async error=>{
+          await shot('pdf-annotation-form-rejected');
+          throw new Error(error.message+' '+await evaluate(ui('.form-popover')+'?.innerText'),{cause:error});
+        });
         await settle();
       };
       const gesture = async events => {

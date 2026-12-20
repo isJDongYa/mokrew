@@ -363,8 +363,8 @@ export async function checkPdfAccessibleReadingDesktop(context) {
   await page(2,'unavailable');
   await valueOf(pageField,'1');
   await hit('enter PDF editing before changing a real field name','button.document-mode[aria-label="编辑"]');
-  await hit('open field commands','[role=tab][aria-label="填写并签名"]');
-  await hit('edit the real field alternate name','button[aria-label="编辑字段说明"]:not(:disabled)');
+  await hit('open field commands','.document-ribbon [role=tab][aria-label="填写并签名"]');
+  await hit('edit the real field alternate name','.document-ribbon button[aria-label="编辑字段说明"]:not(:disabled)');
   await hit('choose the manifest field','[role=menuitem][aria-label="manifestRef"]');
   await valueOf('.form-popover input[aria-label="字段说明"]',savedFieldName);
   await evaluate(ui('.form-popover form')+'.requestSubmit()');

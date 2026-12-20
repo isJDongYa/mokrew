@@ -168,6 +168,8 @@ export async function checkPdfLayerPanelDesktop({activeDocument,workspace,firstC
     const layerVisibility={[overlay.id]:await checked('Print overlay')};
     const projected=await query({scope:'text',page:1,layerMode:'visible',layerVisibility});
     const all=await query({scope:'text',page:1,layerMode:'all',layerVisibility});
+    await until(()=>evaluate('!!'+ui(page(1)+' .pdf-text')+'?.textContent'),
+      'wait for the visible text layer before comparing it with the AST');
     for(const term of ['PRINT LAYER','SCREEN LAYER','NEGATED GROUP','SINGLE GROUP']) {
       const shown=await matches(term);
       assert.equal(projected.items.some(i=>i.text===term),shown,term);
