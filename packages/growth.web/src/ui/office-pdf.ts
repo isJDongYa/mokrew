@@ -1496,6 +1496,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.action(['保存 PDF/A 副本', 'Save PDF/A copy'], 'archive', () => tools.app.act(() => review?.conformanceCopy?.()),
         {disabled:!review?.conformanceCopy}),
       tools.action(['快速 Web 查看', 'Fast Web View'], 'globe', () => tools.app.act(() => review?.fastWebCopy()), {disabled:!review}),
+      tools.action(['压缩 PDF','Compress PDF'],'shrink',()=>review?.batchOutput?.('compress'),{disabled:!review?.batchOutput}),
       tools.action(['清理未使用的资源', 'Clean unused resources'], 'eraser', () => tools.app.act(() => review?.resourceCleanup()), {disabled:!review}))),
   ];
   if (canReplaceNestedImage && !canEditImage) tabs.push({ ...tools.tab('picture', ['图片格式', 'Picture format'],

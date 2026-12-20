@@ -53,7 +53,7 @@ type PdfAst = ReturnType<typeof createPdfDocumentAst>;
 // These views would republish PDF object bytes outside the signed byte ranges.
 // Keep signature inspection, the compatible incremental save and read-only proofs available.
 const rewrittenCopies=new Set([
-  'ocr-layer-copy','watermark-copy','form-fields-copy','annotation-flatten-copy','clean-copy','page-copy','resource-cleanup-copy','resource-cleanup-options',
+  'ocr-layer-copy','watermark-copy','compressed-copy','form-fields-copy','annotation-flatten-copy','clean-copy','page-copy','resource-cleanup-copy','resource-cleanup-options',
   'fast-web-copy','fast-web-options','conformance-copy','conformance-copy-options',
   'text-redaction-options','text-redacted-copy','content-redacted-copy','redaction-plan',
 ]);
@@ -806,6 +806,16 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           return {destination,image:canvas.toBuffer('image/png').toString('base64')};
         }));
         return {pages,summaries,thumbnails,more:offset+thumbnails.length<pages.length};
+      }
+      if(request.view==='compressed-copy'){
+        if(!ast||!native||signedPdf||certification||protectedPdf||legacyPageReorderOnly||access?.modify===false||
+          access?.copy===false||typeof request.publish!=='function')throw new Error('仅可压缩允许修改和复制、无签名且未加密的 PDF。');
+        const {compressedPdfCopy}=await import('./compressed-copy.js');
+        const cancel=signal??new AbortController().signal;
+        const {bytes,compression}=await compressedPdfCopy(ast,request.quality,drawing,cancel);
+        if(native.ast?.()!==ast)throw new Error('PDF 已修改，请重新检查压缩选项。');
+        if(request.inspect!==true)request.publish(bytes);
+        return {compression};
       }
       if(request.view==='watermark-copy'){
         if(!ast||!native||signedPdf||certification||protectedPdf||legacyPageReorderOnly||access?.modify===false||

@@ -1149,7 +1149,7 @@ export class Documents {
     }
     const provider = await this.engine(entry);
     if(request.view==='pdf-import-source')throw new Error('页面来源仅供导入事务使用。');
-    if(entry.format==='pdf'&&(request.view==='watermark-copy'||request.view==='finalized-copy'))
+    if(entry.format==='pdf'&&(request.view==='watermark-copy'||request.view==='compressed-copy'||request.view==='finalized-copy'))
       throw new Error('该副本只允许写入独立输出文件。');
     if(entry.format==='pdf' && request.captureOffice!==undefined)throw new Error('PDF 来源快照仅供转换时使用。');
     if (planning) request={...request,edit:await this.preparePdfEdit(id,provider,record(request.edit),signal)};
@@ -2580,6 +2580,18 @@ export class Documents {
     return {path:target,name:basename(target),size:bytes.length,version:report.digest,report};
   }
 
+  private async compressedPdfCopy(reader:PdfOutputReader,request:Fields,signal:AbortSignal) {
+    const {provider,id,verify}=reader;
+    verify();
+    let bytes:Uint8Array|undefined;
+    const result=record(await provider.project(id,{view:'compressed-copy',quality:request.quality,
+      inspect:request.inspect===true,publish:(data:Uint8Array)=>{bytes=data}},signal));
+    verify();
+    const compression=record(result.compression);
+    if(request.inspect!==true&&(!bytes?.length||compression.after!==bytes.length))throw new Error('压缩副本长度不匹配。');
+    return {bytes:bytes??new Uint8Array(),compression};
+  }
+
   private async watermarkedPdfCopy(reader:PdfOutputReader,request:Fields,signal:AbortSignal) {
     const {provider,id,verify}=reader;
     verify();
@@ -2594,9 +2606,9 @@ export class Documents {
   async savePdfConversion(id:string, target:string, request:Fields, signal:AbortSignal) {
     const entry=this.get(id);
     const format=request.format;
-    const watermark=request.copy==='pdf-watermark-copy';
+    const watermark=request.copy==='pdf-watermark-copy',compress=request.copy==='pdf-compress-copy';
     if (entry.format!=='pdf' || (format!=='docx' && format!=='xlsx' && format!=='pptx' && format!=='pdf')
-      || (format==='pdf' && (request.replaceVersion!==undefined || !watermark && request.copy!=='pdf-ocr-copy'))
+      || (format==='pdf' && (request.replaceVersion!==undefined || !watermark && !compress && request.copy!=='pdf-ocr-copy'))
       || (format!=='pdf' && request.copy!=='pdf-office-conversion')
       || extname(target).toLowerCase()!=='.'+format || target===entry.path) throw new Error('请选择匹配转换格式的独立输出文件。');
     let verifySource:(()=>void)|undefined;
@@ -2615,6 +2627,10 @@ export class Documents {
     };
     const previous=current();
     if(request.inspect===true) {
+      if(compress){
+        const {compression}=await this.withPdfOutput(entry,'active',signal,reader=>this.compressedPdfCopy(reader,request,signal));
+        return {path:target,version:previous?.version,compression};
+      }
       if(!watermark)return {path:target,version:previous?.version};
       const {written,skipped}=await this.withPdfOutput(entry,'active',signal,reader=>this.watermarkedPdfCopy(reader,request,signal));
       return {path:target,version:previous?.version,written,skipped};
@@ -2632,7 +2648,9 @@ export class Documents {
     const context=this.context(request,signal);
     const pages=Array.isArray(request.pages)?[...request.pages]:request.pages;
     let origin:Fields|undefined;
-    const converted=format==='pdf'
+    const converted=compress
+      ? await this.withPdfOutput(entry,'active',signal,reader=>this.compressedPdfCopy(reader,request,signal))
+      :format==='pdf'
       ? watermark
         ? await this.withPdfOutput(entry,'active',signal,reader=>this.watermarkedPdfCopy(reader,request,signal))
         : await this.withPdfOutput(entry,'active',signal,reader=>this.searchablePdfCopy(reader,request,signal))
@@ -2649,6 +2667,7 @@ export class Documents {
     return {path:target,name:basename(target),size:bytes.length,version:versionOf(Buffer.from(bytes)),
       ...(origin?{pdfOutput:{id,origin,pages,format,path:target}}:{}),
       ...('skipped' in converted?{skipped:converted.skipped}:{}),
+      ...('compression' in converted?{compression:converted.compression}:{}),
       ...('written' in converted?{written:converted.written}:{})};
   }
 
@@ -3681,7 +3700,7 @@ export const documentOperations = {
       const path=owner.tools.path(owner.context(args,signal),args.path);
       return owner.savePdfFinalization(id,path,args,signal);
     }
-    if (args.copy === 'pdf-office-conversion' || args.copy === 'pdf-ocr-copy' || args.copy==='pdf-watermark-copy') {
+    if (args.copy === 'pdf-office-conversion' || args.copy === 'pdf-ocr-copy' || args.copy==='pdf-watermark-copy' || args.copy==='pdf-compress-copy') {
       const path=owner.tools.path(owner.context(args,signal),args.path);
       return owner.savePdfConversion(id,path,args,signal);
     }

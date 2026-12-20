@@ -14,7 +14,7 @@ function unsafe():never {
 
 // For a definition edit the caller must have reviewed every invocation. Walk
 // physical Do nodes including unpainted layers, and reject non-page consumers.
-function imageUses(model:PdfDocumentModel, ref:Ref) {
+export function pdfImageDefinitionUses(model:PdfDocumentModel, ref:Ref) {
   const uses:string[]=[];
   const target=objectKey(ref.objectNumber,ref.generationNumber);
   const guard=new Set<string>();
@@ -98,7 +98,7 @@ export function planPdfImageDefinition(model:PdfDocumentModel,command:Record<str
   const supported=new Set(['Type','Subtype','Width','Height','BitsPerComponent','ColorSpace','Filter','DecodeParms',
     'Length','Decode','SMask','Mask','Interpolate','Intent','Name']);
   if (Object.keys(source.dict.entries).some(k=>!supported.has(k))) unsafe();
-  const actual=imageUses(model,ref);
+  const actual=pdfImageDefinitionUses(model,ref);
   const approved=[...expectedInstances].sort();
   if (actual.length!==approved.length || actual.some((key,i)=>key!==approved[i]))
     throw new Error('PDF 图片定义的实例清单已变化或不完整，请重新查询每页的 objects');

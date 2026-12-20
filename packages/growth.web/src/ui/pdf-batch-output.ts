@@ -9,7 +9,8 @@ import type { Workbench } from './web.js';
 type Source = { id:string; name:string; path?:string; revision:number; format:string };
 type Decision={lineId:number;text:string;confirmed:boolean};
 type Proposal={pageNumber:number;candidateId:string;decisions:Decision[]};
-type Plan = { proposals?:Proposal[]; path:string; pages:number[]; format:string; languages?:string[]; replaceVersion?:string; watermark?:Fields };
+type Compression={quality:string;before:number;after:number;processed:number;reduced:number;skipped:number};
+type Plan = { quality?:string; proposals?:Proposal[]; path:string; pages:number[]; format:string; languages?:string[]; replaceVersion?:string; watermark?:Fields };
 type Item = {
   container:HTMLLIElement; previous:HTMLButtonElement; next:HTMLButtonElement;
   status:HTMLElement; range:HTMLInputElement; target:HTMLInputElement; strategy:HTMLSelectElement;
@@ -26,14 +27,14 @@ export function pdfRangeCaption(snapshot:Fields, pages:number[]) {
 }
 
 export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:string}, active:Source, initial:string,
-  editor:boolean, lifetime:AbortSignal, mode:'office'|'ocr'|'watermark-add'|'watermark-remove') {
-  const ocr=mode==='ocr';
+  editor:boolean, lifetime:AbortSignal, mode:'office'|'ocr'|'compress'|'watermark-add'|'watermark-remove') {
+  const ocr=mode==='ocr',compress=mode==='compress';
   const removing=mode==='watermark-remove',watermark=removing||mode==='watermark-add';
   const maxPages=ocr||watermark?200:80;
   if(lifetime.aborted)return;
   const t=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const dialog=element('dialog','pdf-compose-dialog pdf-office-batch');
-  const title=removing?t('批量删除水印','Batch remove watermark'):watermark?t('批量添加水印','Batch add watermark')
+  const title=compress?t('压缩 PDF','Compress PDF'):removing?t('批量删除水印','Batch remove watermark'):watermark?t('批量添加水印','Batch add watermark')
     :ocr?t('批量识别文字','Batch text recognition'):t('批量转换','Batch conversion');
   dialog.setAttribute('aria-label',title);
   const heading=element('header','pdf-compose-heading');
@@ -42,7 +43,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
   const folder=input(t('输出目录','Output folder'),active.path?.replace(/[^/\\]+$/u,'')??'');
   const format=element('select');
   format.setAttribute('aria-label',t('转换格式','Convert to'));
-  if(ocr||watermark)format.append(new Option('PDF','pdf'));
+  if(compress||ocr||watermark)format.append(new Option('PDF','pdf'));
   else for(const [label,value] of [['Word','docx'],['Excel','xlsx'],['PowerPoint','pptx']] as const)format.append(new Option(label,value));
   const list=element('ol','pdf-office-batch-files');
   const items:Item[]=[];
@@ -50,7 +51,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
   info.setAttribute('role','status');
   const footer=element('footer','pdf-compose-footer');
   const check=button(t('检查输出','Review outputs'),()=>void run(false));
-  const start=button(watermark?t('生成水印副本','Create watermark copies')
+  const start=button(compress?t('生成压缩副本','Save compressed copies'):watermark?t('生成水印副本','Create watermark copies')
     :ocr?t('生成可搜索副本','Create searchable copies'):t('开始转换','Convert'),()=>void run(true));
   const cancel=button(t('停止','Stop'),()=>operation?.abort());
   start.disabled=true;
@@ -137,7 +138,8 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     const strategy=element('select');
     strategy.setAttribute('aria-label',t('遇到重名','On conflict'));
     strategy.append(new Option(t('自动改名','Rename'),'rename'),new Option(t('跳过','Skip'),'skip'));
-    if(ocr)target.value+='-OCR';
+    if(compress)target.value+=t('-压缩','-compressed');
+    else if(ocr)target.value+='-OCR';
     else if(watermark)target.value+=removing?t('-已去水印','-unmarked'):t('-水印','-marked');
     else strategy.append(new Option(t('覆盖指定版本','Replace reviewed version'),'replace'));
     const detail=element('span','pdf-office-batch-pages'),status=element('span','pdf-office-batch-state');
@@ -152,7 +154,8 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     retry.hidden=true;
     header.append(label,element('small','',path),retry,previous,next,remove);
     const values=element('div','pdf-office-batch-values');
-    values.append(field(t('物理页码','Page numbers'),range),field(t('输出文件名','Output name'),target),
+    if(!compress)values.append(field(t('物理页码','Page numbers'),range));
+    values.append(field(t('输出文件名','Output name'),target),
       field(t('遇到重名','On conflict'),strategy));
     if(ocr) {
       values.append(field(t('识别语言','Recognition language'),language),
@@ -167,6 +170,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     updateOrder();
     let snapshot:Fields={};
     function describe() {
+      if(compress){detail.textContent=t('全 '+item.total+' 页','All '+item.total+' pages');return}
       const pages=selectedPages(item);
       detail.textContent=pages.length ? pdfRangeCaption(snapshot,pages)
         : t('请输入有效页码。每份最多选择 '+maxPages+' 页。','Enter valid pages. Choose up to '+maxPages+' pages per file.');
@@ -236,15 +240,34 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     } finally { operation=undefined;busy(false) }
   }
   const picker={workspace:scope.workspace,accept:app.tr('confirm')};
+  const quality=element('select');
+  quality.setAttribute('aria-label',t('图像质量','Picture quality'));
+  quality.append(new Option(t('保真 · 保留原像素','Lossless · keep pixels'),'lossless'),
+    new Option(t('降低图像分辨率 · 宽高减半','Reduce resolution · half dimensions'),'half'));
   controls.append(field(t('输出目录','Output folder'),folder),button(t('选择目录','Choose folder'),()=>{
     openPathPicker(app,{...picker,kind:'directory',title:t('选择输出目录','Choose output folder'),
       async confirm([path]){ folder.value=path;clearPlans() }});
-  }),watermark?element('span','muted',t('仅生成新副本，原件不变。','New copies only. Originals are preserved.')):
+  }),compress?field(t('图像质量','Picture quality'),quality):watermark?element('span','muted',t('仅生成新副本，原件不变。','New copies only. Originals are preserved.')):
     ocr?element('span','muted',t('保留原件及原生文字，仅写入新副本。','Keep original files and text. Write new copies only.')):
     field(t('转换格式','Convert to'),format),button(t('添加 PDF','Add PDFs'),()=>{
     openPathPicker(app,{...picker,kind:'file',multiple:true,title:t('添加 PDF','Add PDFs'),
       async confirm(paths){await enqueue(paths)}});
   }));
+  if(compress){
+    const purpose=element('span','muted pdf-compression-scope');
+    controls.append(purpose);
+    const explain=()=>{
+      purpose.textContent=t('另存整份副本，重写文件结构，保留原生文字、表单和附件。仅处理普通 RGB 图片，蒙版和其他不支持的图片保留。结果可能更大。','Saves a separate, fully rewritten PDF. Text, forms and attachments stay intact. Only supported RGB images are processed. Masks and other images are retained. Output may grow.')+
+        (quality.value==='half'?t('降采样不可逆，细节会减少。',' Downsampling permanently loses detail.')
+          :t('不降采样，不损失像素。',' No downsampling or pixel loss.'));
+    };
+    quality.addEventListener('change',()=>{
+      for(const item of items){item.finished=false;item.status.textContent=''}
+      clearPlans();
+      explain();
+    });
+    explain();
+  }
   folder.addEventListener('input',clearPlans);
   folder.addEventListener('change',clearPlans);
   if(watermark){
@@ -322,21 +345,28 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     plan.proposals=proposals;
   }
   function save(source:Source,plan:Plan,inspect:boolean,signal:AbortSignal) {
-    return app.api<{version?:string;size?:number;path:string;written?:number[];skipped?:number[]}>('document.save',{
-      ...scope,id:source.id,revision:source.revision,copy:watermark?'pdf-watermark-copy':ocr?'pdf-ocr-copy':'pdf-office-conversion',...plan,inspect,
-      ...(ocr||watermark?{}:plan.format==='xlsx'?{pdfCellMode:'display'}:{pdfLayout:plan.format==='docx'?'flow':'image'}),
+    return app.api<{version?:string;size?:number;path:string;written?:number[];skipped?:number[];compression?:Compression}>('document.save',{
+      ...scope,id:source.id,revision:source.revision,copy:compress?'pdf-compress-copy':watermark?'pdf-watermark-copy':ocr?'pdf-ocr-copy':'pdf-office-conversion',...plan,inspect,
+      ...(compress||ocr||watermark?{}:plan.format==='xlsx'?{pdfCellMode:'display'}:{pdfLayout:plan.format==='docx'?'flow':'image'}),
     },signal);
   }
+  function report(summary?:Compression,preview=false){
+    if(!summary)return '';
+    const {quality,before,after,processed,reduced,skipped}=summary;
+    return ' · '+(quality==='half'?t('减半','Half resolution'):t('保真','Lossless'))+
+      ' · '+before+' B → '+(preview?t('预计 ','Estimated '):'')+after+' B'+
+      t(' · 重编码 '+processed+'，降采样 '+reduced+'，跳过 '+skipped,' · Re-encoded '+processed+', reduced '+reduced+', skipped '+skipped);
+  }
   async function prepare(item:Item,source:Source,used:Set<string>,signal:AbortSignal) {
-    const pages=selectedPages(item);
-    if(!pages.length) throw new Error(t('页码范围无效。','Invalid page range.'));
+    const pages=compress?[]:selectedPages(item);
+    if(!compress&&!pages.length) throw new Error(t('页码范围无效。','Invalid page range.'));
     const stem=item.target.value.trim();
     if(!stem || /^\.{1,2}$/u.test(stem) || /[\\/\u0000]/u.test(stem))throw new Error(t('请输入文件名，不含目录。','Enter a file name without a folder.'));
     const dir=(item.directory.value.trim()||folder.value.trim()).replace(/[\\/]+$/u,'');
     for(let n=1;n<=1000;n++) {
       const name=stem+(n===1?'':' ('+n+')')+'.'+format.value;
       const path=dir+'/'+name;
-      const plan={path,pages,format:format.value,...(watermark?{watermark:watermarkChoice()}
+      const plan={path,pages,format:format.value,...(compress?{quality:quality.value}:watermark?{watermark:watermarkChoice()}
         :ocr?{languages:item.language.value?[item.language.value]:[]}:{})};
       const key=path.normalize('NFC').toLowerCase();
       const reserved=used.has(key);
@@ -356,7 +386,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
       item.plan=existing?{...plan,replaceVersion:existing}:plan;
       item.retry.hidden=true;
       item.status.textContent=(existing?t('覆盖 · ','Replace · '):n===1?t('新建 · ','Create · '):t('改名 · ','Rename · '))+path
-        +(watermark&&review?.written?t(' · 选中页 ',' · Pages ')+review.written.join(', '):'');
+        +report(review?.compression,true)+(watermark&&review?.written?t(' · 选中页 ',' · Pages ')+review.written.join(', '):'');
       return;
     }
     throw new Error(t('请另选文件名。','Choose a different name.'));
@@ -386,7 +416,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
               ocr?t('正在识别 · ','Recognizing · '):t('正在转换 · ','Converting · '))+plan.path;
             if(ocr)await recognize(item,item.source,plan,signal);
             const result=await save(item.source,plan,false,signal);
-            item.status.textContent=t('已保存 · ','Saved · ')+result.path+' · '+result.size+' B'+
+            item.status.textContent=t('已保存 · ','Saved · ')+result.path+(result.compression?report(result.compression):' · '+result.size+' B')+
               (result.written?t(' · 写入页 ',' · Pages written ')+result.written.join(', '):'')+
               (result.skipped?.length?t(' · 未匹配页 ',' · No match ')+result.skipped.join(', '):'');
             item.finished=true;

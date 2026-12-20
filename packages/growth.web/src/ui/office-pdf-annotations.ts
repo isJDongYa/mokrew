@@ -31,7 +31,7 @@ export type PdfReviewTools = {
   openMedia?: () => void;
   generateContents?: (anchor:HTMLElement) => void;
   tableReview?: import('./pdf-table-review.js').TableReviewService;
-  batchOutput?: (purpose:'office'|'ocr'|'watermark-add'|'watermark-remove') => void;
+  batchOutput?: (purpose:'office'|'ocr'|'compress'|'watermark-add'|'watermark-remove') => void;
   previewOffice?: (format: 'pptx'|'xlsx'|'docx', anchor:HTMLElement) => void;
   open: () => void;
   selectAnnotations?:()=>void;
