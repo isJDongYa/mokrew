@@ -259,8 +259,8 @@ export function editPdfDocumentAst(before, edit, { clock, replay = false, enviro
             if(resolved.watermarkGlyphs!==undefined)throw new Error('水印字形只能由编辑器生成。');
             if(resolved.decoration?.role==='watermark'){
                 validatePdfDecoration(resolved);
-                if(/[^\x20-\xff]/u.test(resolved.text))
-                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds)};
+                if(resolved.decoration.face||/[^\x20-\xff]/u.test(resolved.text))
+                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds,resolved.decoration.face)};
             }
         }
         const prepared = replay ? resolved : preparePdfDocumentOperation(resolved, clock);

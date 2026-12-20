@@ -7,7 +7,7 @@ type FontPath =
   | { type: 'curveTo'; x1: number; y1: number; x2: number; y2: number; x3: number; y3: number }
   | { type: 'closePath' };
 type Glyph = { width: number; path: OutlineSegment[] };
-export function pdfSystemGlyphs(lines: string[], environment: Parameters<typeof resolvePdfSystemFont>[1]) {
+export function pdfSystemGlyphs(lines: string[], environment: Parameters<typeof resolvePdfSystemFont>[1], preferred='Helvetica') {
   const glyphs: Record<string, Glyph> = {};
   const characters = new Set(lines.flatMap(line => Array.from(line)));
   if (characters.size > 4096) throw new RangeError('Too many different characters in the editable PDF text');
@@ -15,7 +15,7 @@ export function pdfSystemGlyphs(lines: string[], environment: Parameters<typeof 
     if (/^\s$/u.test(char)) { glyphs[char] = { width: 278, path: [] }; continue }
     const codePoint = char.codePointAt(0);
     let selected: Glyph | undefined;
-    for (const family of ['Helvetica', 'SimSun']) {
+    for (const family of new Set([preferred,'SimSun','Helvetica'])) {
       resolvePdfSystemFont(family, environment, ({ trueTypeFont }) => {
         const id = trueTypeFont?.glyphIndexForCodePoint(codePoint);
         if (!id) return false;

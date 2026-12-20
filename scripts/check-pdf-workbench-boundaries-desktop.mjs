@@ -3,7 +3,7 @@ import {chmodSync,copyFileSync,existsSync,readFileSync,writeFileSync} from 'node
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {action,editReady,page,owner,reader,stage,tool} from './check-pdf-core-metrics-desktop.mjs';
-import {historyStep,gesture,glyph,openText,key,exposePdfRibbonCommand as expose} from './check-pdf-local-desktop.mjs';
+import {historyStep,waitPage,gesture,glyph,openText,key,exposePdfRibbonCommand as expose} from './check-pdf-local-desktop.mjs';
 import {profile} from './check-pdf-text-tools-desktop.mjs';
 
 const A='pdf-ui-visual-native-backgrounds-20261210.pdf';
@@ -1564,3 +1564,164 @@ async function checkPersistentColumns(ctx,compact) {
 }
 export const columnWidthsWide=ctx=>checkPersistentColumns(ctx,false);
 export const columnWidthsCompact=ctx=>checkPersistentColumns(ctx,true);
+
+const tileSettings={'文字':'审阅2026','水印字体':'SimSun','字号（pt）':'16','不透明度（%）':'42','旋转角度':'20','平铺间距（pt）':'100'};
+async function watermarkForm(ctx,values){
+  for(const [label,value] of Object.entries(values)){
+    const field=panel+'[aria-label="'+label+'"]';
+    await ctx.until(()=>ctx.evaluate('Boolean('+ctx.ui(field)+')'),'watermark field '+label);
+    await ctx.valueOf(field,value);
+  }
+}
+async function applyDecoration(ctx,status,step){
+  await press(ctx,panel+action('应用'));
+  await ctx.until(async()=>(await status()).cursor===step,'apply decoration '+step).catch(async cause=>{
+    throw new Error(cause.message+' '+await ctx.evaluate(ctx.ui(panel+'.pdf-decoration-status')+'?.textContent'),{cause});
+  });
+}
+async function verifyTile(ctx,query,pages,angle){
+  const data=[];
+  for(let page=1;page<=3;page++){
+    const items=(await query('page',{page})).decorations??[];
+    assert.equal(items.length,pages.includes(page)?1:0,'one group on the selected pages only '+page);
+    for(const mark of items){
+      assert.equal(mark.text,'审阅2026');
+      assert.equal(mark.fontSize,16);
+      assert.equal(mark.decoration.id,'tiles');
+      assert.equal(mark.decoration.face,'SimSun');
+      assert.deepEqual(mark.decoration.grid,[1,1,100,100]);
+      assert.ok(Math.abs(mark.opacity-.42)<.00001);
+      assert.ok(Math.abs(mark.rotationDegrees-(page===2?90:0)-angle)<.001);
+    }
+    data.push(items);
+  }
+  const id=await ctx.activeDocument();
+  const search=await ctx.host.runtime.dispatch('document.preview',{id,view:'search',query:'Canal map'});
+  assert.ok(search.content.matches.length);
+  return data;
+}
+async function tiles(ctx,compact){
+  const {query,status,persist,record}=await prepare(ctx,compact,watermarkFile);
+  await ctx.hit('page tools',tab('页面'));
+  await press(ctx,await expose(ctx,'背景颜色'));
+  await watermarkForm(ctx,{'结束页':'3','颜色':'#c7dfc7'});
+  await applyDecoration(ctx,status,1);
+  await historyStep(ctx,'撤销',0);
+  await historyStep(ctx,'重做',1);
+  await waitPage(ctx);
+  await press(ctx,await expose(ctx,'添加文字水印'));
+  await watermarkForm(ctx,{...tileSettings,'组名（同组替换）':'tiles','结束页':'2'});
+  const single=await inspectPaper(ctx,1,record,'watermark-single');
+  await watermarkForm(ctx,{'水印排列':'tile','平铺间距（pt）':'80','旋转角度':'30'});
+  const dense=await inspectPaper(ctx,1,record,'watermark-dense',single);
+  await watermarkForm(ctx,{'平铺间距（pt）':'100','旋转角度':'20'});
+  await inspectPaper(ctx,1,record,'watermark-regular',dense);
+  await applyDecoration(ctx,status,2);
+  const initial=()=>verifyTile(ctx,query,[1,2],20);
+  await initial();
+  await historyStep(ctx,'撤销',1);
+  await verifyTile(ctx,query,[],20);
+  await historyStep(ctx,'重做',2);
+  await initial();
+  await persist('watermark-tiled');
+  await initial();
+  if(await ctx.evaluate('Boolean('+ctx.ui(action('编辑')+'.document-mode')+')'))await ctx.hit('enable editing',action('编辑')+'.document-mode');
+  await ctx.hit('page tools',tab('页面'));
+  const prior=(await status()).cursor;
+  await waitPage(ctx);
+  await ctx.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  await press(ctx,await expose(ctx,'更新文字水印'));
+  await watermarkForm(ctx,{'选择水印组':'tiles','起始页':'2','结束页':'3','旋转角度':'-25'});
+  await inspectPaper(ctx,2,record,'watermark-new-range');
+  await applyDecoration(ctx,status,prior+1);
+  const updated=()=>verifyTile(ctx,query,[2,3],-25);
+  await updated();
+  await historyStep(ctx,'撤销',prior);
+  await initial();
+  await historyStep(ctx,'重做',prior+1);
+  await updated();
+  await persist('watermark-updated');
+  await record('watermark-updated-reopen',undefined,{marks:await updated()});
+}
+export const tilesWide=ctx=>tiles(ctx,false);
+export const tilesCompact=ctx=>tiles(ctx,true);
+
+const watermarkArt='signature-30-green-review.png';
+export const waterStyleSamples=[A,E,watermarkArt];
+async function saveWater(ctx,compact){
+  const {ui,evaluate,until,project,hit,valueOf}=ctx;
+  const first=await prepare(ctx,compact,A);
+  const text=async()=>press(ctx,await expose(ctx,'添加文字水印'));
+  const close=async()=>{
+    await key(ctx,'Escape',27);
+    await until(()=>evaluate('!'+ui(panel.trim())),'close unsaved preview');
+  };
+  const save=async(name,control)=>{
+    await watermarkForm(ctx,{'样式名称':name});
+    await press(ctx,panel+action(control));
+    await until(()=>evaluate(ui(panel+'.pdf-decoration-status')+'?.textContent.includes("已保存到本机")'),'save a local style');
+    await close();
+  };
+  const image=async(useTemplate)=>{
+    await press(ctx,await expose(ctx,'图片水印'));
+    if(useTemplate)await valueOf('.form-popover [aria-label="图片水印样式"]','测试画稿');
+    await evaluate(ui('.form-popover form')+'.requestSubmit()');
+    if(!useTemplate){
+      const picker='.path-picker[open] ';
+      await hit('select the original PNG',picker+'.path-picker-row[data-path='+JSON.stringify(join(project,watermarkArt))+']');
+      await hit('use PNG',picker+action('确认')+':enabled');
+    }
+    await until(()=>evaluate(ui(panel+'.pdf-decoration-draft:not([hidden])')+'?.naturalWidth'),'image watermark preview');
+  };
+  await hit('page controls',tab('页面'));
+  await text();
+  await watermarkForm(ctx,{...tileSettings,'组名（同组替换）':'source-only'});
+  await save('测试字样','保存水印样式');
+  await image(false);
+  await watermarkForm(ctx,{'不透明度（%）':'66','图片层次':'back'});
+  await inspectPaper(ctx,1,first.record,'style-save-art');
+  await save('测试画稿','保存图片及样式');
+  assert.equal((await first.status()).dirty,false);
+  const stored=await evaluate(`JSON.parse(Object.entries(localStorage).find(([k])=>k.endsWith(':pdf-watermark-styles'))[1])`);
+  assert.equal(stored.length,2);
+  assert.ok(!JSON.stringify(stored).includes('source-only'));
+  for(const style of stored){
+    const keys=Object.keys(style.values);
+    for(const key of ['group','last','first','name','document','path','revision'])assert.ok(!keys.includes(key));
+  }
+  assert.equal(stored[1].image.dataBase64,readFileSync(join(project,watermarkArt)).toString('base64'));
+  await ctx.hit('reader before restart',action('只读')+'.document-mode');
+  await until(()=>evaluate('!!'+ui('.document-reading-controls:not([hidden])')),'reader active');
+  await ctx.toggleMax(false);
+  const title='.tab button.title[aria-label='+JSON.stringify(A)+']';
+  await hit('close source',title+' ~ .tab-close');
+  await until(()=>evaluate('!'+ui(title)),'source closed before restart');
+  const restart=await ctx.restartPdfWindow();
+  assert.ok(restart.currentPid>0&&restart.priorPid!==restart.currentPid);
+  const {query,status,record,persist}=await prepare(ctx,compact,E);
+  await hit('page controls',tab('页面'));
+  await text();
+  await valueOf(watermarkSelector,'saved:测试字样');
+  for(const [key,value] of Object.entries(tileSettings))assert.equal(await evaluate(ui(panel+'[aria-label="'+key+'"]')+'.value'),value);
+  assert.equal(await evaluate(ui(decorationField('组名（同组替换）'))+'.value'),'watermark');
+  assert.equal(await evaluate(ui(decorationField('结束页'))+'.value'),'6');
+  await watermarkForm(ctx,{'结束页':'1'});
+  await inspectPaper(ctx,1,record,'restored-watermark-text');
+  await applyDecoration(ctx,status,1);
+  await historyStep(ctx,'撤销',0);await historyStep(ctx,'重做',1);
+  await waitPage(ctx);
+  await image(true);
+  assert.equal(await evaluate(ui(decorationField('不透明度（%）'))+'.value'),'66');
+  assert.equal(await evaluate(ui(decorationField('图片层次','select'))+'.value'),'back');
+  await inspectPaper(ctx,1,record,'restored-watermark-image');
+  await applyDecoration(ctx,status,2);
+  await historyStep(ctx,'撤销',1);await historyStep(ctx,'重做',2);
+  await persist('watermark-style-reuse');
+  const marks=(await query('page',{page:1})).decorations;
+  assert.equal(marks.length,1);
+  assert.equal(marks[0].text,'审阅2026');
+  assert.equal(hash(readFileSync(first.path)),first.source);
+  await record('restored-styles-reopened',undefined,{restart,marks,styles:stored.map(item=>({name:item.name,keys:Object.keys(item.values)}))});
+}
+export const saveWaterWide=ctx=>saveWater(ctx,false);
+export const saveWaterCompact=ctx=>saveWater(ctx,true);

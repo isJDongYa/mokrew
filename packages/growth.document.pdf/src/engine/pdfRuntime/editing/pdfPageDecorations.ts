@@ -7,13 +7,31 @@ import {pdfPageToUserTransform,pdfPageUserSpaceTransform,pdfPageViewportSize} fr
 import {pdfDict,pdfName} from './pdfSessionMutationValues.js';
 
 type Role='watermark'|'header'|'footer'|'page-number'|'bates';
-type Group={role:Role;id:string;policy?:'sequence'|'fixed';start?:number;prefix?:string};
+type Grid=[number,number,number,number];
+type Group={role:Role;face?:string;grid?:Grid;id:string;policy?:'sequence'|'fixed';start?:number;prefix?:string};
 type Placement={decoration:Group;text:string;x:number;y:number;rotationDegrees?:number;fontSize?:number;opacity?:number;color?:number[]};
 type RecordValue=Record<string,any>;
 const subtypes={watermark:'Watermark',header:'Header',footer:'Footer','page-number':'Footer',bates:'Footer'};
 const series=(g:Group)=>g.role+':'+g.id;
 const transform=([a,b,c,d,e,f]:number[],x:number,y:number)=>[a!*x+c!*y+e!,b!*x+d!*y+f!] as const;
 
+// A tiled mark is a single identified stream. Every copy uses the first
+// show operation and an exact translation, with no per-tile font resources.
+function tileOffsets(grid?:Grid) {
+    const offsets:(readonly [number,number])[]=[[0,0]];
+    if(!grid)return offsets;
+    const [across,down,dx,dy]=grid;
+    for(let y=-down;y<=down;y++)for(let x=-across;x<=across;x++){
+        if(x||y)offsets.push([x*dx,y*dy] as const);
+    }
+    return offsets;
+}
+function validGrid(grid:unknown):grid is Grid {
+    if(!Array.isArray(grid)||grid.length!==4)return false;
+    const [across,down,dx,dy]=grid;
+    return [across,down].every(n=>Number.isSafeInteger(n)&&n>=0)&&
+        (2*across+1)*(2*down+1)<=225&&[dx,dy].every(n=>Number.isFinite(n)&&n>0&&n<=14400);
+}
 export function validatePdfDecoration(c:Placement) {
     const g=c.decoration;
     if (!g || typeof g!=='object'||typeof g.role!=='string'||!Object.hasOwn(subtypes,g.role)||typeof g.id!=='string'||
@@ -22,6 +40,10 @@ export function validatePdfDecoration(c:Placement) {
             ? !c.text.trim()||/[\p{Control}\p{Surrogate}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(c.text)||new Set(c.text).size>255
             : /[^\x20-\xff]/u.test(c.text)))
         throw new Error('请指定有效的 PDF 页面装饰类型、组名和单行文字');
+    if(g.face!==undefined&&(g.role!=='watermark'||!['Helvetica','Times-Roman','Courier','SimSun'].includes(g.face)))
+        throw new Error('请选择支持的文字水印字体。');
+    if(g.grid!==undefined&&(g.role!=='watermark'||!validGrid(g.grid)))
+        throw new Error('请增大水印间距，每页最多支持 225 个平铺位置。');
     if (g.policy!==undefined&&g.policy!=='sequence'&&g.policy!=='fixed') throw new Error('页面装饰更新策略无效');
     if (g.policy==='sequence'&&(g.role!=='page-number'||!Number.isSafeInteger(g.start)||g.start!<0||
         !Number.isSafeInteger(g.start!+1_000_000)||typeof g.prefix!=='string'||g.prefix.length>512||
@@ -31,9 +53,21 @@ export function validatePdfDecoration(c:Placement) {
 export function pdfDecorationMetadata(c:Placement) {
     const g=c.decoration;
     return {MokrewDecoration:pdfDict({V:1,Role:pdfName(g.role),Group:pdfName(g.id),
+        ...(g.face?{Face:pdfName(g.face)}:{}),...(g.grid?{Grid:g.grid}:{}),
         Policy:pdfName(g.policy??'fixed'),...(g.policy==='sequence'?{Start:g.start,Prefix:g.prefix}:{})})};
 }
 export function pdfDecorationOperations(c:Placement,ops:unknown[]) {
+    if(c.decoration.grid){
+        const operators=ops as RecordValue[];
+        const index=operators.findIndex(op=>op.operator==='Tm');
+        const tm=operators[index]!,show=operators[index+1]!;
+        const [a,b,u,v,x,y]=tm.operands;
+        const tiles=tileOffsets(c.decoration.grid).slice(1).flatMap(([dx,dy])=>[
+            {operator:'Tm',operands:[a,b,u,v,x+dx,y+dy]},
+            {operator:'Tj',operands:[...show.operands]},
+        ]);
+        ops=[...ops.slice(0,index+2),...tiles,...ops.slice(index+2)];
+    }
     return [{operator:'BDC',operands:[pdfName('Artifact'),pdfDict({Type:pdfName('Pagination'),
         Subtype:pdfName(subtypes[c.decoration.role]),MokrewGroup:pdfName(c.decoration.id)})]},
         ...ops,{operator:'EMC',operands:[]}];
@@ -51,23 +85,32 @@ function authored(model:RecordValue,ref:any,page:RecordValue) {
     const stream=model.resolve(ref);
     const data=stream?.dict?.entries?.MokrewDecoration?.entries;
     if (data?.V!==1)return;
-    const g:Group={role:data.Role?.value,id:data.Group?.value,policy:data.Policy?.value,
+    if(data.Grid!==undefined&&!validGrid(data.Grid))return;
+    if(data.Face!==undefined&&data.Face?.kind!=='name')return;
+    const g:Group={...(data.Face?{face:data.Face.value}:{}),...(data.Grid?{grid:data.Grid}:{}),role:data.Role?.value,id:data.Group?.value,policy:data.Policy?.value,
         ...(data.Policy?.value==='sequence'?{start:data.Start,prefix:data.Prefix}:{})};
     if (typeof g.role!=='string'||!Object.hasOwn(subtypes,g.role)||typeof g.id!=='string')return;
     const ast=readPdfDocumentContentStreamAst(model as any,stream,{ref});
     const nodes=ast.nodes as unknown as RecordValue[];
+    const offsets=tileOffsets(g.grid);
     const pattern=nodes.map(n=>n.operator).join(' ');
     const tag=nodes[0]?.operands?.[1]?.entries;
-    if (ast.opaque||!/^BDC q (gs )?rg BT Tf Tm Tj ET Q EMC$/u.test(pattern)||
+    if (ast.opaque||pattern!=='BDC q '+(nodes[2]?.operator==='gs'?'gs ':'')+'rg BT Tf '+'Tm Tj '.repeat(offsets.length)+'ET Q EMC'||
         nodes[0]?.operands?.[0]?.value!=='Artifact'||tag?.Type?.value!=='Pagination'||
         tag.Subtype?.value!==subtypes[g.role]||tag.MokrewGroup?.value!==g.id)return;
     const args=(op:string)=>nodes.find(n=>n.operator===op)?.operands;
     const [font,size]=args('Tf');
-    const [a,b,,,x,y]=args('Tm');
+    const [a,b,u,v,x,y]=args('Tm');
     const encoded=args('Tj')[0],color=args('rg');
     if(typeof encoded!=='string'||encoded.length>540||
         ![a,b,x,y,size,...color].every(Number.isFinite)||size<1e-6||size>14400||color.length!==3||
         color.some((n:number)=>n<0||n>1))return;
+    const first=nodes.findIndex(node=>node.operator==='Tm');
+    for(const [i,[dx,dy]] of offsets.entries()){
+        const tm=nodes[first+i*2]?.operands,show=nodes[first+i*2+1]?.operands;
+        if(tm?.length!==6||show?.length!==1||show[0]!==encoded||
+            [a,b,u,v,x+dx,y+dy].some((n,k)=>!Number.isFinite(tm[k])||Math.abs(n-tm[k])>.001))return;
+    }
     let text=encoded;
     if(g.role==='watermark'&&/^MokrewWatermark\d+$/u.test(font?.value)){
         const resources=model.resolve(page.dict.entries.Resources)??page.resources;
@@ -116,7 +159,7 @@ function decorationRole(role:unknown):Role {
 
 export function pdfDecorationTargets(model:RecordValue, requested:unknown, signal?:AbortSignal) {
     const role=decorationRole(requested);
-    const targets:{pageNumber:number;groupId:string;nodeId:string;text:string}[]=[];
+    const targets:{pageNumber:number;groupId:string;nodeId:string;text:string;style?:RecordValue}[]=[];
     const ambiguous:number[]=[];
     for(const [index,page] of model.getPages().entries()){
         signal?.throwIfAborted();
@@ -127,8 +170,16 @@ export function pdfDecorationTargets(model:RecordValue, requested:unknown, signa
             seen.add(id);
         }
         if(duplicates.size)ambiguous.push(index+1);
-        for(const {decoration:{id},nodeId,text} of marks){
-            if(!duplicates.has(id))targets.push({pageNumber:index+1,groupId:id,nodeId,text});
+        for(const mark of marks){
+            const {decoration:{id,face,grid},nodeId,text}=mark;
+            if(duplicates.has(id))continue;
+            const unit=page.userUnit||1;
+            const style=role==='watermark'?{
+                rotationDegrees:((mark.rotationDegrees!-(page.rotation||0)+540)%360)-180,
+                fontSize:mark.fontSize!*unit,color:mark.color,opacity:mark.opacity??1,face,
+                ...(grid?{spacing:[grid[2]*unit,grid[3]*unit]}:{}),
+            }:undefined;
+            targets.push({pageNumber:index+1,groupId:id,nodeId,text,...(style?{style}:{})});
         }
     }
     return {targets,ambiguous};

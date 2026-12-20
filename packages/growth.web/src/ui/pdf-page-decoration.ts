@@ -1,3 +1,4 @@
+import {watermarkStyleControls,type WatermarkImage} from './pdf-watermark-styles.js';
 import { element, field, input } from './dom.js';
 import { numeric, records, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeField, OfficeTools } from './office-ribbon.js';
@@ -8,6 +9,7 @@ export type PdfDecorationPreview = (edit:Fields,page:number,signal:AbortSignal)=
 export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, options: {
   first: number; last: number; text: string; number: number; digits: number; fontSize: number; color: number[];
   offsetX?:number; offsetY?:number; angle?:number; opacity?:number;
+  face?:string;pattern?:string;spacing?:number;
   group?:string; parity?:string; numbering?:string; alignment?:string;
 }): Fields {
   const sizes = records(snapshot.pageSizes);
@@ -31,7 +33,9 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     throw new RangeError('PDF decoration requires valid offsets, an angle from −180° through 180°, and opacity above zero');
   }
   const measure = document.createElement('canvas').getContext('2d');
-  if (measure) measure.font = fontSize + 'px Arial, Helvetica, sans-serif';
+  const face=kind==='watermark'?options.face:undefined;
+  const font=face==='Courier'?'Courier New':face==='Times-Roman'?'Times New Roman':face==='SimSun'?'Songti SC':'Arial';
+  if (measure) measure.font = fontSize + 'px "'+font+'", "Songti SC", sans-serif';
   const id=(options.group??kind).trim();
   const parity=options.parity??'all';
   if(!/^[A-Za-z0-9_-]{1,48}$/u.test(id))throw new Error('Use 1–48 letters, digits, underscores or hyphens for a group name');
@@ -63,8 +67,17 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     const point = rotation === 90 ? { x: left + b, y: bottom + i }
       : rotation === 180 ? { x: right - i, y: bottom + b }
       : rotation === 270 ? { x: right - b, y: top - i } : { x: left + i, y: top - b };
+    const spacing=options.spacing??144;
+    let grid:number[]|undefined;
+    if(kind==='watermark'&&options.pattern==='tile'){
+      if(!Number.isFinite(spacing)||spacing<=0||spacing>14400)throw new Error('Invalid watermark spacing');
+      const step=spacing/unit;
+      const cols=Math.floor((right-left)/(2*step)),rows=Math.floor((top-bottom)/(2*step));
+      if((2*cols+1)*(2*rows+1)>225)throw new Error('请增大水印间距，每页最多支持 225 个平铺位置。');
+      grid=[cols,rows,step,step];
+    }
     return [{ operation: 'appendText', pageNumber: first + index, text: value, ...point, fontSize: fontSize / unit,
-      decoration:{role:kind,id,...(sequence?{policy:'sequence',start:number,prefix:text}:{policy:'fixed'})},
+      decoration:{role:kind,id,...(face?{face}:{}),...(grid?{grid}:{}),...(sequence?{policy:'sequence',start:number,prefix:text}:{policy:'fixed'})},
       color, rotationDegrees: (rotation + angle) % 360, ...(opacity===1 ? {} : {opacity}) }];
   });
   if(!commands.length)throw new Error('No page in the selected range matches this parity');
@@ -73,7 +86,7 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
 
 export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DOMRect,
   fields:OfficeField[], prepare:(values:Record<string,string>)=>Fields, inspect:PdfDecorationPreview,
-  options:{page:number;total:number;signal:AbortSignal;automatic?:boolean;note?:string;commit?:(edit:Fields)=>Promise<void>}): void {
+  options:{page:number;total:number;signal:AbortSignal;automatic?:boolean;note?:string;watermarkImage?:WatermarkImage;commit?:(edit:Fields)=>Promise<void>}): void {
   if (options.signal.aborted) return;
   const label=tools.label.bind(tools);
   const panel=element('div','menu form-popover pdf-decoration-form');
@@ -169,17 +182,16 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
   }
   preview.addEventListener('click',showPreview);
   const preset=inputs.find(item=>item.id==='preset')?.control;
+  if(preset||options.watermarkImage)watermarkStyleControls(tools,settings,inputs,status,()=>prepare(values()),options.watermarkImage);
   preset?.addEventListener('change',()=>{
     if(!preset.value)return;
+    previewing=true;
+    if(preset.value.startsWith('saved:'))return;
     const text=preset.value;
-    const style:Record<string,string>={text,size:'42',angle:'32',opacity:'32',
+    const style:Record<string,string>={text,face:'',pattern:'single',spacing:'144',size:'42',angle:'32',opacity:'32',
       color:text==='内部资料'?'#475d74':'#b0232a',offsetX:'0',offsetY:'0'};
     for(const {id,control} of inputs)if(style[id]!==undefined)control.value=style[id];
-    previewing=true;
   });
-  if(preset)for(const {id,control} of inputs)if(['text','size','angle','opacity','color','offsetX','offsetY'].includes(id)){
-    control.addEventListener('input',()=>{preset.value=''});
-  }
   function queuePreview():void {
     if (!previewing || confirm.disabled) return;
     dispose();

@@ -1182,7 +1182,7 @@ export async function checkPdfLocalBoundaryDesktop(ctx) {
   assert.deepEqual(await formatted(),expected);
   assert.equal(full(expected).split(' ').length,3);
 }
-export {gesture,glyph,key,openText,historyStep,theme};
+export {gesture,glyph,key,openText,historyStep,theme,waitPage};
 export async function compactPdfEditor(ctx){
   const {resize,toggleMax,until,evaluate,ui}=ctx;
   await resize(1280,900);

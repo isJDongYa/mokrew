@@ -2673,6 +2673,10 @@ try {
       pdfBenchQuickCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','quickCompact'],
       pdfBenchSwitchWide: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','switchWide'],
       pdfBenchSwitchCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','quickFixtures','switchCompact'],
+      pdfBenchTilesWide: ['./check-pdf-workbench-boundaries-desktop.mjs','markFixtures','tilesWide'],
+      pdfBenchTilesCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','markFixtures','tilesCompact'],
+      pdfBenchSaveWaterWide: ['./check-pdf-workbench-boundaries-desktop.mjs','waterStyleSamples','saveWaterWide'],
+      pdfBenchSaveWaterCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','waterStyleSamples','saveWaterCompact'],
       pdfBenchWaterWide: ['./check-pdf-workbench-boundaries-desktop.mjs','pageFixtures','waterWide'],
       pdfBenchWaterCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','pageFixtures','waterCompact'],
       pdfBenchRemoveWide: ['./check-pdf-workbench-boundaries-desktop.mjs','markFixtures','removeWide'],
@@ -3863,7 +3867,7 @@ try {
     const focused = focusedDocx ? docxScenarios : focusedXlsx ? xlsxScenarios : nativePptxScenario || focusedPptx ? pptxScenarios : pdfScenarios;
     // Keep the original runtime and temporary client profile across a restart.
     const restartPdf=process.env.MOKREW_PDF_SCENARIO_ONLY==='1' && !bundled && !pdfWeb &&
-      /^pdfBench(?:ImposeMix|RepeatConversion)(?:Wide|Compact)$/.test(process.env.MOKREW_PDF_SCENARIO??'');
+      /^pdfBench(?:ImposeMix|RepeatConversion|SaveWater)(?:Wide|Compact)$/.test(process.env.MOKREW_PDF_SCENARIO??'');
     const restartTestClient = async () => {
       assert.ok((docxScenarioOnly || restartPdf) && !launchServices && child?.pid);
       if(restartPdf)assert.ok(profile && child.spawnargs.includes('--user-data-dir='+profile));

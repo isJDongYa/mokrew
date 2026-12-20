@@ -12,6 +12,7 @@ import { pdfFieldGroupTools, pdfFieldTools } from './office-pdf-field-tools.js';
 import { pdfFlattenControl } from './pdf-flatten-controls.js';
 import { pdfRedactionTools } from './office-pdf-redaction.js';
 import { pdfAnnotationTools } from './office-pdf-annotations.js';
+import {watermarkStyles,type WatermarkImage} from './pdf-watermark-styles.js';
 import { pdfDecorationCommands, showPdfDecorationForm } from './pdf-page-decoration.js';
 import { pdfBookmarkTools } from './pdf-bookmark-tools.js';
 import { pdfPageRange } from './pdf-ocr-panel.js';
@@ -391,6 +392,12 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
             ['严禁复制',['严禁复制','Do not copy']], ['内部资料',['内部资料','Internal use']],
           ]),field('first',['起始页','First page'],'1','number'),field('last',['结束页','Last page'],String(total),'number')]
         : pageBoundsFields),
+      ...(kind==='watermark'?[field('face',['水印字体','Watermark typeface'],'','text',[
+        ['',['自动','Automatic']],['Helvetica',['Helvetica','Helvetica']],['Times-Roman',['Times','Times']],
+        ['Courier',['Courier','Courier']],['SimSun',['宋体','Songti']]]),
+        field('pattern',['水印排列','Watermark pattern'],'single','text',[
+          ['single',['单个','Single']],['tile',['平铺','Tile']]]),
+        field('spacing',['平铺间距（pt）','Tile pitch (pt)'],'144','number')]:[]),
       field('group',['组名（同组替换）','Group (replace same group)'],kind),
       field('parity',['应用到','Apply to'],'all'),
       ...(kind==='header'||kind==='footer'?[field('alignment',['对齐方式','Alignment'],'left','text',[
@@ -406,6 +413,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       field('angle',['旋转角度','Rotation (degrees)'],kind==='watermark'?'28':'0','number'),
       field('opacity',['不透明度（%）','Opacity (%)'],'100','number'),
     ], values => pdfDecorationCommands(snapshot, kind, { first: Number(values.first), last: Number(values.last),
+      face:values.face,pattern:values.pattern,spacing:Number(values.spacing),
       group:values.group,parity:values.parity,numbering:values.numbering,alignment:values.alignment,
       text: values.text ?? '', number: Number(values.number), digits: Number(values.digits), fontSize: Number(values.size),
       color: rgb(values.color ?? '#222222'),offsetX:Number(values.offsetX),offsetY:Number(values.offsetY),
@@ -460,6 +468,52 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         commit:edit=>preview.commit(edit,numeric(result.revision),preview.signal)});
     });
   },{disabled:!review?.previewDecoration});
+  const updateWatermark=tools.action(['更新文字水印','Update text watermark'],'refresh-cw',anchor=>{
+    const preview=review?.previewDecoration;
+    if(!preview)return;
+    const bounds=anchor.getBoundingClientRect();
+    tools.app.popups.close();
+    tools.app.act(async()=>{
+      const result=await preview.decorations('watermark',preview.signal);
+      if(preview.signal.aborted)return;
+      const groups=new Map<string,Fields[]>();
+      for(const item of records(result.targets)){
+        const id=stringValue(item.groupId);
+        if(!groups.has(id))groups.set(id,[]);
+        groups.get(id)!.push(item);
+      }
+      if(!groups.size||Array.isArray(result.ambiguous)&&result.ambiguous.length){
+        tools.app.alert(tools.label(['未找到可唯一定位的文字水印组。','Cannot identify unique text watermark groups.']));
+        return;
+      }
+      const choices:OfficeOption[]=[...groups].map(([id,items])=>{
+        const caption=id+' · '+stringValue(items[0]?.text)+' · '+items.map(item=>item.pageNumber).join(', ');
+        return [id,[caption,caption]];
+      });
+      const initial=choices[0]![0],items=groups.get(initial)!;
+      showPdfDecorationForm(tools,bounds,[
+        field('group',['选择水印组','Watermark group'],initial,'text',choices),
+        field('first',['起始页','First page'],String(items[0]!.pageNumber),'number'),
+        field('last',['结束页','Last page'],String(items.at(-1)!.pageNumber),'number'),
+        field('angle',['旋转角度','Rotation (degrees)'],String(numeric(object(items[0]!.style).rotationDegrees).toFixed(2)),'number'),
+      ],values=>{
+        const marks=groups.get(values.group??'');
+        if(!marks?.length)throw new Error(tools.label(['请重新选择水印组。','Choose the group again.']));
+        const source=marks[0]!,style=object(source.style);
+        const first=Number(values.first),last=Number(values.last);
+        const plan=pdfDecorationCommands(snapshot,'watermark',{first,last,number:0,digits:0,group:values.group,
+          text:stringValue(source.text),angle:Number(values.angle),color:style.color as number[],
+          face:stringValue(style.face),opacity:numeric(style.opacity),fontSize:numeric(style.fontSize),
+          ...(Array.isArray(style.spacing)?{pattern:'tile',spacing:numeric(style.spacing[0])}:{})});
+        const removed=marks.filter(mark=>numeric(mark.pageNumber)<first||numeric(mark.pageNumber)>last)
+          .map(({pageNumber,nodeId,groupId})=>({operation:'removePageWatermark',pageNumber,nodeId,groupId}));
+        return {operation:'batch',edits:[...(plan.operation==='batch'?records(plan.edits):[plan]),...removed]};
+      },preview.inspect,{page:numeric(items[0]!.pageNumber),total,signal:preview.signal,automatic:true,
+        note:tools.label(['新范围内按该组首项样式居中更新。移除此组在范围外的水印，保留其他组和背景。',
+          'Center the first style of this group on the new range. Remove it elsewhere and keep other groups and backgrounds.']),
+        commit:edit=>preview.commit(edit,numeric(result.revision),preview.signal)});
+    });
+  },{disabled:!review?.previewDecoration});
   const removeWatermark=removeDecoration('watermark',['删除水印','Remove watermark']);
   const surfaceImage = (watermark: boolean) => {
     const caption: Caption = watermark ? ['图片水印', 'Image watermark'] : ['背景图片', 'Background image'];
@@ -491,16 +545,23 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           throw new RangeError(tools.label(['缩放须大于 0 且不超过 1000%，偏移限于 ±14400 pt。','Use a positive scale up to 1000% and offsets within ±14400 pt.']));
         return {operation:'setPageBackground',...range,scale,offsetX,offsetY};
       };
-      tools.app.form(anchor,rows,values=>{
-        const plan=command(values);
+      const saved=watermark?watermarkStyles(tools).filter(item=>item.image):[];
+      const fields=saved.length?[{id:'template',label:tools.label(['图片水印样式','Image watermark style']),value:'',
+        options:[{value:'',label:tools.label(['选择本地图片','Choose a local image'])},...saved.map(item=>({value:item.name,label:item.name}))]},...rows]:rows;
+      tools.app.form(anchor,fields,values=>{
+        const chosen=saved.find(item=>item.name===values.template);
+        const settings={...values,...chosen?.values};
+        const plan=command(settings);
         const location=anchor.getBoundingClientRect();
-        view.file(caption,anchor,['png','jpeg','jpg'],async data=>{
-          const asset={mimeType:data.mime,dataBase64:data.base64};
+        const show=async(asset:WatermarkImage)=>{
           const preview=review?.previewDecoration;
           if (!preview) { await tools.dispatch({...plan,...asset}); return }
-          showPdfDecorationForm(tools,location,specs.map(spec=>({...spec,value:values[spec.id]})),
-            next=>({...command(next),...asset}),preview.inspect,{page:plan.pageNumber,total,signal:preview.signal,automatic:true});
-        });
+          showPdfDecorationForm(tools,location,specs.map(spec=>({...spec,value:settings[spec.id]})),
+            next=>({...command(next),...asset}),preview.inspect,{page:plan.pageNumber,total,signal:preview.signal,automatic:true,
+              watermarkImage:watermark?asset:undefined});
+        };
+        if(chosen?.image)return show(chosen.image);
+        view.file(caption,anchor,['png','jpeg','jpg'],data=>show({mimeType:data.mime,dataBase64:data.base64}));
       });
     });
   };
@@ -1310,7 +1371,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           values => ({ operation: 'setPageBackground', ...pageBounds(values), color: rgb(values.color ?? '#ffffff') })),
         surfaceImage(false), surfaceImage(true),
       ], [decorateForm(['移除背景', 'Remove background'], 'eraser', pageBoundsFields,
-        values => ({ operation: 'setPageBackground', ...pageBounds(values), color: null })),removeWatermark])),
+        values => ({ operation: 'setPageBackground', ...pageBounds(values), color: null })),updateWatermark,removeWatermark])),
       tools.group(['批量水印','Watermark copies'],tools.rows([
         tools.action(['批量添加水印','Batch add watermark'],'files',()=>review?.batchOutput?.('watermark-add'),{disabled:!review?.batchOutput}),
       ],[
