@@ -18,7 +18,9 @@ with source.open("rb") as stream:
         signature = validate_pdf_signature(reader.embedded_signatures[0], signer_validation_context=trust)
         assert signature.intact and signature.valid and signature.trusted
     else:
-        identity = SimpleEnvelopeKeyDecrypter.load_pkcs12(certs / "alina.p12", b"synthetic-only-85")
+        recipient = sys.argv[5] if case == "two-recipients" else "alina"
+        assert recipient in ("alina", "bruno")
+        identity = SimpleEnvelopeKeyDecrypter.load_pkcs12(certs / f"{recipient}.p12", b"synthetic-only-85")
         status = reader.decrypt_pubkey(identity)
     if case in ("F190", "F191"):
         assert status.mac_status.name == "SUCCESSFUL"

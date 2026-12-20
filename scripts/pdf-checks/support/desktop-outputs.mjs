@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { buildId } from '../../document-check.mjs';
 
 export function desktopOutputs(scenario) {
-  assert.match(scenario,/^pdf[A-Za-z0-9]+$/u);
+  assert.match(scenario,/^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)?$/u);
   const root=process.env.MOKREW_PDF_DESKTOP_RESULTS;
   assert.ok(root,'Set MOKREW_PDF_DESKTOP_RESULTS to the verified desktop output directory');
   const saved=join(root,scenario,'saved');

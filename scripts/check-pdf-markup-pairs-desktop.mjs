@@ -104,9 +104,17 @@ async function check(ctx,rotated){
   const target=await text();
   const selected=rotated?'ROTATED 327':'CONTRO';
   assert.equal(target.text.slice(0,selected.length),selected);
+  const original=readFileSync(file).toString('latin1');
+  assert.match(original,/\/BaseFont\s+\/Helvetica\s+\/Encoding\s+\/WinAnsiEncoding\s+\/Name\s+\/F1\s+\/Subtype\s+\/Type1\b/u);
+  assert.doesNotMatch(original,/\/FontDescriptor\b/u);
+  assert.deepEqual([target.fontName,target.fontSize,target.fontSource],['Helvetica',17,'standard-font']);
+  assert.deepEqual(target.sourceCodes.slice(0,selected.length).map(g=>g.code),Array.from(Buffer.from(selected,'ascii')));
+  // With no descriptor, annotations reserve a quarter em below the baseline.
+  // This is independent of the narrower selection and caret bounds.
+  assert.deepEqual(target.markupBounds,[800,-250]);
   const first=target.glyphs[0],last=target.glyphs[selected.length-1];
   const quad=(glyph,offset,ascent)=>glyph.baseline.map((v,i)=>v+offset*(glyph.endPoint[i]-v)+ascent*(glyph.emTop[i]-v));
-  const expected=[...quad(first,0,.8),...quad(last,1,.8),...quad(first,0,-.2),...quad(last,1,-.2)];
+  const expected=[...quad(first,0,.8),...quad(last,1,.8),...quad(first,0,-.25),...quad(last,1,-.25)];
   log('geometry',{state:await state(),target,selected,expected});
   await hit('fit the sheet','button[aria-label="适应整页"]');
   await hit('review tools','.document-ribbon [role=tab][aria-label="批注"]');

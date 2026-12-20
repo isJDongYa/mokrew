@@ -1,19 +1,19 @@
+import {pdfDriver, documentSource} from './support/format-driver.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { test } from 'node:test';
-import { installed } from '../document-check.mjs';
-import { overprintFixture, buildOverprintFixture, width, height, points } from '../pdf-overprint-fixture.mjs';
-import { canvas } from './support/raster.mjs';
-import { engine, fixtures, out as output, sample, sha, verifier, parse, compile } from './support/runtime.mjs';
-import { exercise, ref } from './support/standard-session.mjs';
-import { verify } from './support/standard-verify.mjs';
-import { compareInks, renderInkComparison } from './support/ink-comparison.mjs';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {readFileSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {test} from 'node:test';
+
+import {overprintFixture, buildOverprintFixture, width, height, points} from '../pdf-overprint-fixture.mjs';
+import {canvas} from './support/raster.mjs';
+import {engine, fixtures, out as output, sample, sha, verifier, parse, compile} from './support/runtime.mjs';
+import {exercise, ref} from './support/standard-session.mjs';
+import {verify} from './support/standard-verify.mjs';
+import {compareInks, renderInkComparison} from './support/ink-comparison.mjs';
 
 const { createCanvas, Image, DOMMatrix, loadImage } = canvas;
 const cli = process.env.MOKREW_MUTOOL;
-const { create } = await installed('growth.document.pdf/dist/format.js');
 const { decodePdfStreamData } = await engine('filters/pdfFilters');
 const { applyPdfDocumentAstMutation: apply, readPdfAstContentStream: content,
   replacePdfContentStreamAstNodes: replace } = await engine('document/pdfDocumentAst');
@@ -57,7 +57,7 @@ function buildPlates(input){
 
 const intent='output-intent:9:0';
 const blocked=()=>{throw new Error('The PDF engine must not spawn an external proofer')};
-const make=()=>create({context:async()=>({createCanvas,Image,DOMMatrix})},{existsSync,readFileSync},{spawn:blocked});
+const make=()=>pdfDriver({spawn:blocked});
 
 function assertOverprinted(values) {
   const [cyan,green,red,yellow]=values;
@@ -73,6 +73,29 @@ async function sampleOverprint(png) {
   return Object.values(points).map(([x,y])=>[...context.getImageData(Math.floor(x*image.width/width),Math.floor((height-y)*image.height/height),1,1).data]);
 }
 
+test('Generate a four-channel press profile, embed it and proof native overprint output',async()=>{
+  const profile=join(output,'process.icc');
+  verify('press-profile',profile,'cmyk');
+  const icc=readFileSync(profile);
+  assert.equal(icc.toString('ascii',16,20),'CMYK');
+  const bytes=buildOverprintFixture(icc);
+  writeFileSync(join(output,'generated-process.pdf'),bytes);
+  const source=parse(bytes).model.resolve(ref(8));
+  assert.deepEqual(decodePdfStreamData(source.data,source.dict),icc);
+  const driver=make();
+  await driver.open(documentSource('proof',overprintFixture,bytes));
+  try {
+    const state=await driver.project('proof',{view:'output-proof',outputIntent:intent,page:1,overprint:true});
+    assert.equal(state.engine,'mokrew');
+    assert.equal(state.profile.id,intent);
+    const pixels=Buffer.from(state.image,'base64');
+    writeFileSync(join(output,'generated-process.png'),pixels);
+    assertOverprinted(await sampleOverprint(pixels));
+  } finally {
+    await driver.close('proof');
+  }
+});
+
 test('PDF-K-077 native process and spot inks from the current AST, without spawning a PDF tool',async()=>{
   const path=join(fixtures,overprintFixture);
   const bytes=sample(overprintFixture);
@@ -81,7 +104,7 @@ test('PDF-K-077 native process and spot inks from the current AST, without spawn
   const icc=decodePdfStreamData(sourceIcc.data,sourceIcc.dict);
   assert.deepEqual(bytes,buildOverprintFixture(icc));
   const driver=make();
-  const doc=(id,bytes)=>({id,name:overprintFixture,bytes,history:[],cursor:0,cleanCursor:0});
+  const doc=(id,bytes)=>documentSource(id,overprintFixture,bytes);
   await driver.open(doc('source',bytes));
   assert.equal((await driver.project('source',{view:'output-proof-options'})).available,true);
   const render=async id=>{

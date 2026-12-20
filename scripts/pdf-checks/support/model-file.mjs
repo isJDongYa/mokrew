@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { out, sample, sha } from './runtime.mjs';
 
-const { writePdfWithFullCrossReference } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { createPdfFile, writePdfWithFullCrossReference } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 
 export const name = value => ({ kind: 'name', value });
 export const dict = entries => ({ kind: 'dict', entries });
@@ -24,7 +24,8 @@ export function modelFile() {
       data: compress ? deflateSync(bytes) : bytes });
   };
   function finish(root, info, id, version = '2.0') {
-    return writePdfWithFullCrossReference(objects, { Root: root, Info: info, ...(id ? { ID: [id, id] } : {}) }, version);
+    if (!info && !id) return createPdfFile(objects, root, undefined, version);
+    return writePdfWithFullCrossReference(objects, { Root: root, ...(info ? { Info: info } : {}), ...(id ? { ID: [id, id] } : {}) }, version);
   }
   return { add, replace, stream, finish };
 }

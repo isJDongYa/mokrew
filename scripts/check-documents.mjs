@@ -5,12 +5,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 const { RunningTree } = await installed('tree/dist/startup.js');
-const { readArchiveText, readOoxmlArchive } = await installed('document/dist/opc/opc/package.js');
-const { decryptOfficeOpenXmlPackage } = await installed('document/dist/opc/ooxml/encryption.js');
-const { parseOoxmlPackageModel, ooxmlContentTypeForPart } = await installed('document/dist/opc/ooxml/packageModel.js');
-const { firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } = await installed('document/dist/opc/ooxml/xmlAst.js');
-const { inspectXlsxPackage } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/package.js');
-const { sheetAddress, sheetRange } = await installed('document/dist/sheet-layout.js');
 
 const wordExtensions = new Set(['docx', 'docm', 'dotx', 'dotm']);
 const spreadsheetExtensions = new Set(['xlsx', 'xlsm', 'xltx', 'xltm']);
@@ -118,7 +112,7 @@ function validatePreview(format, content) {
   if (format === 'pptx') assert.ok(Array.isArray(content.presentation?.slides), '缺少 PPTX 幻灯片结构');
   if (format === 'pdf') assert.ok(content.pages?.length === 1 && content.pageSizes?.length, '缺少 PDF 首页面绘制指令');
 }
-function worksheetEdit(content) {
+function worksheetEdit(content, sheetRange) {
   const worksheets = content.workbook.sheets.filter(item => !item.kind || item.kind === 'worksheet');
   const available = worksheets.find(item => !item.protection?.sheet);
   if (available) return { kind: 'sheet.setCell', sheet: available.id, cell: 'A1', value: revisionText };
@@ -130,13 +124,16 @@ function worksheetEdit(content) {
     if (cell) return { kind: 'sheet.setCell', sheet: sheet.id, cell, value: revisionText };
   }
 }
-function editFor(format, content) {
+function editFor(format, content, sheet) {
   if (format === 'docx') return { kind: 'word.insertParagraph', text: revisionText };
-  if (format === 'xlsx') return worksheetEdit(content);
+  if (format === 'xlsx') return worksheetEdit(content, sheet.sheetRange);
   if (format === 'pptx') return { kind: 'presentation.addSlide', name: revisionText };
   return { kind: 'pdf.appendText', pageNumber: 1, text: revisionText, x: 24, y: 24 };
 }
-function validateInvalidatedCalculationChain(before, after, missing) {
+async function validateInvalidatedCalculationChain(before, after, missing, readArchiveText) {
+  const { parseOoxmlPackageModel, ooxmlContentTypeForPart } = await installed('document/dist/opc/ooxml/packageModel.js');
+  const { firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } = await installed('document/dist/opc/ooxml/xmlAst.js');
+  const { inspectXlsxPackage } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/package.js');
   const original = new Map(Object.entries(before));
   const saved = new Map(Object.entries(after));
   const packageModel = parseOoxmlPackageModel(original);
@@ -155,17 +152,18 @@ function validateInvalidatedCalculationChain(before, after, missing) {
   assert.ok(['0', 'false'].includes(getOoxmlAttribute(flags, '', 'calcCompleted')), '计算链移除后应标记重算未完成');
 }
 
-function validatePackage(format, original, result) {
+async function validatePackage(format, original, result) {
   assert.ok(!original.equals(result), '原生文件未发生变化');
   if (format === 'pdf') {
     assert.ok(result.subarray(0, original.length).equals(original), 'PDF 未保留原文件字节');
     return;
   }
+  const { readArchiveText, readOoxmlArchive } = await installed('document/dist/opc/opc/package.js');
   const logicalParts = bytes => Object.fromEntries(readOoxmlArchive(bytes));
   const before = logicalParts(original);
   const after = logicalParts(result);
   const missing = Object.keys(before).filter(part => !part.endsWith('/') && !after[part]);
-  if (format === 'xlsx' && missing.length === 1) validateInvalidatedCalculationChain(before, after, missing[0]);
+  if (format === 'xlsx' && missing.length === 1) await validateInvalidatedCalculationChain(before, after, missing[0], readArchiveText);
   else assert.deepEqual(missing, [], 'OOXML 组件丢失');
   assert.ok(Object.entries(after).some(([part, bytes]) =>
     part.endsWith('.xml') && Buffer.from(bytes).includes(revisionText)), '写回的 XML 中没有编辑内容');
@@ -255,7 +253,8 @@ try {
         result.steps.push(stage);
       }
       stage = 'edit';
-      let command = editFor(format, content);
+      const sheetLayout = format === 'xlsx' ? await installed('document/dist/sheet-layout.js') : undefined;
+      let command = editFor(format, content, sheetLayout);
       const change = async args => {
         const { revision } = await runtime.dispatch('document.status', { id });
         return runtime.dispatch('document.command', { id, revision, ...args });
@@ -371,7 +370,7 @@ try {
         if (format === 'xlsx' && command.cell === 'A1') {
           const sheet = content.workbook.sheets.find(item => item.id === command.sheet);
           const pivot = sheet.pivotTables?.some(item => {
-            const range = sheetRange(item.location?.reference ?? '');
+            const range = sheetLayout.sheetRange(item.location?.reference ?? '');
             return range?.start.row === 1 && range.start.column === 1;
           });
           const validated = file === fixtures('xlsx', 's-g066-20261218-075120-K3z82b', 'tdf104310-2.xlsx');
@@ -381,7 +380,7 @@ try {
             assert.deepEqual(await runtime.dispatch('document.status', { id }), before);
             assert.deepEqual(readFileSync(target), original);
             result.steps.push(pivot ? 'reject-pivot-overwrite' : 'reject-invalid-input');
-            const row = Math.max(sheet.maxRow, ...sheet.pivotTables.map(t => sheetRange(t.location.reference).end.row)) + 1;
+            const row = Math.max(sheet.maxRow, ...sheet.pivotTables.map(t => sheetLayout.sheetRange(t.location.reference).end.row)) + 1;
             assert.ok(Number.isSafeInteger(row) && row <= 1048576);
             command = { ...command, cell:'B' + row };
           }
@@ -444,9 +443,10 @@ try {
         if (copyReason) assert.deepEqual(readFileSync(target), original);
         const saved = readFileSync(openArgs.path);
         if (officePassword) {
+          const { decryptOfficeOpenXmlPackage } = await installed('document/dist/opc/ooxml/encryption.js');
           const unlock = bytes => decryptOfficeOpenXmlPackage(bytes, { password: officePassword, cryptography });
-          validatePackage(format, unlock(original), unlock(saved));
-        } else validatePackage(format, original, saved);
+          await validatePackage(format, unlock(original), unlock(saved));
+        } else await validatePackage(format, original, saved);
         assert.ok(readFileSync(source).equals(original), '实际文档被修改');
         result.steps.push(stage);
         stage = 'reopen';
@@ -458,7 +458,7 @@ try {
         if (format === 'pptx') assert.equal(reopened.presentation.slides.length, content.presentation.slides.length + 1);
         if (format === 'pdf') assert.ok(JSON.stringify(reopened.pages).includes(revisionText), '重开后缺少写入的 PDF 文字');
         if (format === 'xlsx') {
-          const { row, column } = sheetAddress(command.cell);
+          const { row, column } = sheetLayout.sheetAddress(command.cell);
           const grid = (await runtime.dispatch('document.preview', {
             id, sheet: command.sheet, rowStart: row, columnStart: column, rowCount: 1, columnCount: 1,
           })).content;
