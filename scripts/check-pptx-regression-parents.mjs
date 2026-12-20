@@ -10,8 +10,8 @@ import { sha256 } from './pptx-external-agent-roundtrip.mjs';
 import { verifyRegressionParents } from './pptx-checks/support/parent-diagnostics.mjs';
 import { verifyParts } from './pptx-checks/support/verify-parts.mjs';
 
-assert.ok(process.argv[2] && process.argv[3] && process.argv[4],
-  'Pass the PPTX catalog, the design TSV directory and the historical diagnostics directory');
+assert.equal(process.argv.length,8,
+  'Pass the PPTX catalog, design TSV directory, historical diagnostics, closed-copy index, OPC schema ZIP and auxiliary XSD directory');
 const support=resolve(process.argv[4]);
 const catalog=resolve(process.argv[2]);
 const design=resolve(process.argv[3]);
@@ -78,4 +78,4 @@ verifyInputs();
 assert.equal(sha256(readFileSync(image)),imageHash);
 writeFileSync(join(run,'parents.json'),JSON.stringify({build:buildId(),tasks,imageHash},null,2));
 await verifyRegressionParents(run,tasks,receipts,support,sample);
-verifyParts('parent-parts',[run,support]);
+verifyParts('parent-parts',[run,support,catalog,...process.argv.slice(5).map(name=>resolve(name))]);

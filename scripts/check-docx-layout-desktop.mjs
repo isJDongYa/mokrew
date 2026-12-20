@@ -598,7 +598,10 @@ export async function checkDocxParagraphSurfaces(context) {
       await until(() => evaluate('Boolean(' + ui(selector) + ')'), label + ' · ' + name);
       await context.valueOf(selector, value);
     }
-    await context.mouseClick(form + ' [type=submit]');
+    const submit = form + ' [type=submit]';
+    await evaluate(ui(submit)+'.scrollIntoView({block:"nearest"})');
+    await until(() => context.mousePoint(submit).catch(() => undefined), label + ' submit is visible above the backdrop');
+    await context.mouseClick(submit);
     await waitForForm();
   };
   await click('button.document-mode[aria-label="编辑"]');

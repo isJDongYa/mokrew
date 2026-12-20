@@ -155,7 +155,7 @@ export async function verifyRegressionParents(run,tasks,receipts,support,sample)
   }
   assert.equal(new Set(files.map(row=>row.path)).size,60);
   const exact=files.filter(row=>row.historical===row.sha256).length;
-  const result={files,exact,historicalIndex:archived.entries,unreplayed:archived.clear.length};
+  const result={files,exact,historicalIndex:archived.entries,controls:archived.clear.length};
   writeFileSync(join(run,'parent-checks.json'),JSON.stringify(result,null,2));
-  console.log('Direct parents',files.length,'historical SHA matches',exact,'catalog only',archived.clear.length);
+  console.log('Direct parents',files.length,'historical SHA matches',exact,'controls to inspect',archived.clear.length);
 }

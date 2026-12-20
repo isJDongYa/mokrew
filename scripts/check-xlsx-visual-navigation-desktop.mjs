@@ -72,7 +72,10 @@ export async function checkXlsxVisualNavigation({ activeDocument, call, evaluate
   await range('C4:D4');
   await address('D4');
   await clickShift(cell('F6'));
-  await range('D4:F6');
+  await range('D4');
+  assert.equal(await evaluate(ui(name)+'.getAttribute("aria-description")'),'D4:F6');
+  assert.deepEqual(await evaluate(`[...${ui(grid)}.querySelectorAll('td[aria-selected=true]')].map(td=>td.dataset.cell).sort()`),
+    ['D4','D5','D6','E4','E5','E6','F4','F5','F6']);
   await address('D4');
   await shot('xlsx-visual-018-reversed-and-shift-click');
 
@@ -85,7 +88,9 @@ export async function checkXlsxVisualNavigation({ activeDocument, call, evaluate
   assert.ok(await evaluate('document.querySelectorAll('+JSON.stringify(grid+' td[data-cell]')+').length < 10000'));
   await choose('D4');
   await mouseClick(corner);
-  await range('A1:XFD1048576');
+  await range('A1');
+  await address('A1');
+  assert.equal(await evaluate(ui(name)+'.getAttribute("aria-description")'),'A1:XFD1048576');
   assert.equal(await evaluate(ui(corner)+'.getAttribute("aria-pressed")'),'true');
   await shot('xlsx-visual-022-logical-whole-sheet');
   await mouseClick(cell('E4'));
@@ -164,43 +169,43 @@ export async function checkXlsxVisualNavigation({ activeDocument, call, evaluate
   const row = index => heading('row',index);
   const column = index => heading('column',index);
   const selectedHeading = selector => wait(selector+'[data-selected-heading]','the complete heading is marked as selected');
+  const selectedAxis = async (ref, first) => {
+    await range(first);
+    await address(first);
+    assert.equal(await evaluate(ui(name)+'.getAttribute("aria-description")'),ref);
+  };
   await choose('B5');
   await mouseClick(row(5));
-  await range('A5:XFD5');
-  await address('B5');
+  await selectedAxis('A5:XFD5','A5');
   await selectedHeading(row(5));
   assert.notEqual(await colorAt(row(5)),await colorAt(row(6)));
   assert.equal(await headingCursor(row(6)),'e-resize');
   const rowEdge = row(6)+' > .worksheet-heading-resize';
   assert.equal(await headingCursor(rowEdge),'row-resize');
   await mouseClick(rowEdge);
-  await range('A5:XFD5');
+  await selectedAxis('A5:XFD5','A5');
   await dragHeading(row(5),row(7));
-  await range('A5:XFD7');
-  await address('B5');
+  await selectedAxis('A5:XFD7','A5');
   for (const index of [5,6,7]) await selectedHeading(row(index));
   await shot('xlsx-visual-020-row-heading-drag');
   await dragHeading(row(5),row(3));
-  await range('A3:XFD5');
-  await address('B5');
+  await selectedAxis('A3:XFD5','A5');
   assert.equal(await evaluate('Boolean('+ui(row(4))+')'),false);
   await selectedHeading(row(3));
   await key(' ',shift);
-  await range('A5:XFD5');
+  await selectedAxis('A5:XFD5','A5');
   await choose('C5');
   await key(' ',primary);
-  await range('C1:C1048576');
-  await address('C5');
+  await selectedAxis('C1:C1048576','C1');
   await selectedHeading(column(3));
   await dragHeading(column(3),column(1));
-  await range('A1:C1048576');
-  await address('C5');
+  await selectedAxis('A1:C1048576','C1');
   for (const index of [1,2,3]) await selectedHeading(column(index));
   await shot('xlsx-visual-021-column-heading-drag');
   assert.equal(await headingCursor(column(3)),'s-resize');
   assert.equal(await headingCursor(column(3)+' > .worksheet-heading-resize'),'col-resize');
   await mouseClick(column(3)+' > .worksheet-heading-resize');
-  await range('A1:C1048576');
+  await selectedAxis('A1:C1048576','C1');
   await unchanged(hidden,hiddenBefore);
 
   const native = async () => Object.fromEntries((await host.runtime.dispatch('document.preview',{id:await activeDocument(),
@@ -266,11 +271,11 @@ export async function checkXlsxVisualNavigation({ activeDocument, call, evaluate
   await wait(filter,'the authored filter control is ready');
   await choose('C5');
   await mouseClick(column(3));
-  await range('C1:C1048576');
+  await selectedAxis('C1:C1048576','C1');
   await mouseClick(filter);
   await wait('.worksheet-filter-picker','the filter button opens its own picker');
-  await address('C5');
-  await range('C1:C1048576');
+  await address('C1');
+  await selectedAxis('C1:C1048576','C1');
   await shot('xlsx-visual-021-filter-button-keeps-column');
   await key('Escape');
   await until(()=>evaluate('!'+ui('.worksheet-filter-picker')),'Escape dismisses only the filter picker');

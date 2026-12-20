@@ -49,7 +49,11 @@ export async function checkXlsxVisualMode({ activeDocument,call,evaluate,gridVal
   assert.equal((await status()).revision,base.revision);
   assert.deepEqual(readFileSync(file),original);
   await hit('attempt to enter reader while the draft needs correction','button.document-mode[aria-label="只读"]');
-  await until(()=>evaluate(ui(inCell)+'?.value === "=SUM(" && '+ui(name)+'?.value === "D4"'),'the incomplete draft stays in the source editor');
+  await until(()=>evaluate(`(() => {
+    const input=${ui(inCell)}, functions=${ui(name)};
+    return input?.value==="=SUM(" && input.dataset.cell==="D4" && input===document.activeElement
+      && input.getAttribute('aria-invalid')==="true" && functions.readOnly && functions.getAttribute('aria-description')==="D4";
+  })()`),'the incomplete formula stays focused in its source cell while the name box lists functions');
   assert.equal((await status()).mode,'edit');
   await shot('xlsx-visual-048-incomplete-formula-held');
   await call('Input.insertText',{text:'D5,D6)'});

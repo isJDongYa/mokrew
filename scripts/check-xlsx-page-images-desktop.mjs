@@ -1,5 +1,6 @@
+import {finishedOutput} from './print-download.mjs';
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync,existsSync,mkdirSync,copyFileSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {getDocument,OPS} from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -42,7 +43,7 @@ export async function checkPageImages(ctx) {
     await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:folder});
     const path=join(folder,source.replace(/\.xlsx$/u,'.pdf'));
     await click(exportButton);
-    await until(()=>existsSync(path),mode+' PDF on disk',30000);
+    await until(()=>finishedOutput(path),mode+' PDF on disk',30000);
     const id=(await host.runtime.dispatch('document.open',{path})).id;
     const pages=(await host.runtime.dispatch('document.preview',{id,view:'text'})).content.pages;
     assert.equal(pages.length,count);

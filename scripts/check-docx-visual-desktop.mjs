@@ -4256,7 +4256,7 @@ export async function checkDocxPaperTableBorderPanel(context) {
     assert.ok(menu.box.top >= menu.viewport.top && menu.box.bottom <= menu.viewport.bottom);
     assert.ok(menu.handles.every(handle => menu.box.right <= handle.left || menu.box.left >= handle.right
       || menu.box.bottom <= handle.top || menu.box.top >= handle.bottom));
-    assert.deepEqual(menu.labels, ['表格样式', '表格边框', '合并单元格']);
+    assert.deepEqual(menu.labels, ['表格样式', '表格边框', '合并单元格', '插入', '删除']);
     await shot('docx-table-' + axis + '-quick-tools-at-viewport-edge');
     return { selectedCells, menu };
   };
@@ -7353,16 +7353,11 @@ export async function checkDocxPaperProjection(context) {
   await change(110);
   await mouseClick(zoom + ' button[aria-label="缩小"]');
   await change(100);
-  await mouseClick(field);
-  const modifiers = process.platform === 'darwin' ? 4 : 2;
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65,
-    modifiers, commands: ['selectAll'] });
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers });
-  await typing('135');
-  assert.equal(await percentage(), '135', 'typing replaces the editable percentage');
-  await press('Enter', 'Enter', 13);
+  await setPaperZoomPercent(context, 135);
   await change(135);
   await mouseClick(slider);
+  assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(slider)})`), true,
+    'clicking the zoom rail gives the slider keyboard focus');
   const beforeKey = parseInt(await percentage(), 10);
   await press(beforeKey < 400 ? 'ArrowRight' : 'ArrowLeft', beforeKey < 400 ? 'ArrowRight' : 'ArrowLeft', beforeKey < 400 ? 39 : 37);
   await change(beforeKey + (beforeKey < 400 ? 1 : -1));
@@ -19300,6 +19295,7 @@ async function setPaperZoomPercent(context, percent) {
   await call('Input.dispatchKeyEvent', { type: 'keyDown', ...shortcut, commands: ['selectAll'] });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', ...shortcut });
   await call('Input.insertText', { text: String(percent) });
+  assert.equal(await evaluate(`document.querySelector('${field}').value`), String(percent), 'typing replaces the editable percentage');
   await press('Enter', 'Enter', 13);
   await until(() => evaluate(`document.querySelector('${zoom}').value === '${percent}%'`),
     `the paper zoom control reports ${percent}%`);

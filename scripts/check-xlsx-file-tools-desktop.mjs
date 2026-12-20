@@ -1,13 +1,15 @@
 // MOKREW_XLSX_SCENARIO_ONLY=1 MOKREW_XLSX_SCENARIO=fileTools node scripts/check-desktop.mjs
 import assert from 'node:assert/strict';
-import {mkdirSync, readFileSync, existsSync} from 'node:fs';
+import {mkdirSync, readFileSync, copyFileSync} from 'node:fs';
+import {loadImage} from '@napi-rs/canvas';
+import {finishedOutput} from './print-download.mjs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {unzipSync} from 'fflate';
 
 const source = 'xlsx-47-retention-draft-journey.xlsx';
 export const fileToolsFixtures = [source];
-export async function checkFileTools({resize, openOffice, activeDocument, evaluate, ui, until, host,
+export async function checkFileTools({resize, openOffice, activeDocument, evaluate, ui, until, host, savedChecklistSamples,
   call, hit, pressEnter, shot, passed, project, mousePoint}) {
   const quick = '.office-quick-actions';
   const panel = '.sheet-file-panel';
@@ -52,8 +54,25 @@ export async function checkFileTools({resize, openOffice, activeDocument, evalua
       await invoke(output+button('开始输出'));
       await gone(output);
       const path = join(directory,source.replace(/\.xlsx$/u, '.'+ext));
-      await until(() => existsSync(path), 'generated '+ext);
-      assert.equal(readFileSync(path).subarray(0,4).toString('hex'),magic);
+      await until(() => finishedOutput(path), 'complete worksheet '+ext, 30_000);
+      const bytes = readFileSync(path);
+      assert.equal(bytes.subarray(0,4).toString('hex'),magic);
+      if (ext === 'pdf') {
+        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+        const task = getDocument({ data: new Uint8Array(bytes), isEvalSupported: false });
+        try {
+          const pdf = await task.promise;
+          assert.ok(pdf.numPages > 0);
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            assert.ok((await page.getOperatorList()).fnArray.length > 0, 'exported worksheet page has content');
+          }
+        } finally { await task.destroy() }
+      } else {
+        const image = await loadImage(bytes);
+        assert.ok(image.width > 0 && image.height > 0);
+      }
+      if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'xlsx-file-tools.'+ext));
     }
   } finally { await call('Page.setDownloadBehavior',{behavior:'default'}) }
   passed('U-A10 local PDF and PNG bytes');

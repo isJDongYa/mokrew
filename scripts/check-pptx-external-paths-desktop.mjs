@@ -1,4 +1,4 @@
-import { completePptxDownload as download } from './check-pptx-download.mjs';
+import { downloadedZip as download } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

@@ -932,13 +932,19 @@ export async function checkXlsxVisualGridlines({ activeDocument, evaluate, hit, 
   const visibility = visible => until(()=>evaluate(ui(grid)+'?.dataset.gridlines === '+JSON.stringify(String(visible))),
     'the actual gridline setting is '+visible);
   const edges = (ref,side) => evaluate(`(() => {
-    const style=getComputedStyle(${ui(cell(ref))});
-    return [style.border${side}Width,style.border${side}Color];
+    const cell=${ui(cell(ref))};
+    const style=getComputedStyle(cell);
+    return [style.border${side}Width,style.border${side}Color,cell.style.border${side}Width,style.border${side}Style];
   })()`);
   const authored = async () => {
-    assert.deepEqual(await edges('A3','Right'),['1px','rgb(70, 177, 225)']);
+    // Medium2 has an outer frame and horizontal rules, with no inner vertical rule.
+    for (const [ref,side] of [['A3','Left'],['A3','Top'],['A3','Bottom'],['F3','Right']]) {
+      const [width,color,authored,style]=await edges(ref,side);
+      assert.deepEqual([authored,style,color],['1px','solid','rgb(70, 177, 225)'],ref+' '+side);
+      assert.ok(parseFloat(width)>0);
+    }
+    assert.equal((await edges('A3','Right'))[1],'rgba(0, 0, 0, 0)');
     assert.equal((await edges('B3','Left'))[0],'0px');
-    assert.deepEqual(await edges('A3','Bottom'),['1px','rgb(70, 177, 225)']);
     assert.equal((await edges('A4','Top'))[0],'0px');
   };
   const path = join(project,filename);

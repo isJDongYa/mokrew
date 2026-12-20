@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {unzipSync} from 'fflate';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -130,7 +129,7 @@ export async function checkXlsxNativeViewport({activeDocument,call,desktopPid,ev
 }
 
 export async function checkXlsxPaired({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,click,resize,project,
-  savedChecklistSamples,host,pressEnter,valueOf,ui,passed,mouseClick,tree,call,toggleMax}) {
+  savedChecklistSamples,host,pressEnter,valueOf,ui,passed,mouseClick,call,toggleMax}) {
   const wait = (selector,label) => until(() => evaluate('Boolean('+ui(selector)+')'),label);
   const read = (root,ref,expected) => until(() => evaluate(ui(cell(root,ref))+'?.textContent.trim() === '+JSON.stringify(expected)),root+' '+ref+' shows '+expected);
   const select = async (root,ref) => {
@@ -227,33 +226,23 @@ export async function checkXlsxPaired({openOffice,reopenSavedOffice,saveDocument
   const liveOrigin = () => evaluate(`[Math.abs(${ui(bottomRight)}.scrollLeft),${ui(bottomRight)}.scrollTop]`);
   await until(async () => (await liveOrigin()).every(offset => offset > 0),
     'the four-pane view applies its authored origin before saving');
-  await evaluate(`(() => {
-    const save=Storage.prototype.setItem;
-    window.splitWrites=[];
-    Storage.prototype.setItem=function(key,value) {
-      if (key.includes('xlsx-46')&&key.endsWith(':workbook:sheet:1:grid')&&!key.includes(':companion:')) {
-        const state=JSON.parse(value);
-        window.splitWrites.push({layout:state.layout,offsets:state.offsets,stack:new Error().stack.split(String.fromCharCode(10)).slice(2,6)});
-      }
-      return save.call(this,key,value);
-    };
-  })()`);
+  const savedOrigin = await liveOrigin();
   await saveDocument();
   await reopenSavedOffice(fixture,primary+grid);
   await wait(pane('bottomRight'),'native split is reopened in the reader');
-  const { sheetAxes } = await import(pathToFileURL(join(tree,'node_modules/@mokrew/document/dist/sheet-layout.js')).href);
   const reopenedSheet = (await host.runtime.dispatch('document.preview',{ id:await activeDocument(),view:'workbench' })).content.workbook.sheets[0];
   const authored = reopenedSheet.paneOrigins.find(item => item.name === 'bottomRight');
   assert.deepEqual([authored.row,authored.column],[15,4]);
-  const axes = sheetAxes(reopenedSheet.layout);
-  const nativeOrigin = [axes.columns.offset(authored.column),axes.rows.offset(authored.row)];
-  try {
-    await until(async () => (await liveOrigin()).every((value,index) => Math.abs(value - nativeOrigin[index]) < 2),
-      'the reopened bottom-right pane starts at the native origin');
-  } catch (error) {
-    throw new Error(error.message + ' · ' + JSON.stringify({ expected:nativeOrigin,actual:await liveOrigin(),
-      writes:await evaluate('window.splitWrites.slice(-10)') }),{ cause:error });
-  }
+  // The installed font and display scale determine the actual pixel width of a column.
+  // Check the authored cell's edges and hit target, as well as the offsets across reopening.
+  await until(async () => (await liveOrigin()).every((value,index) => Math.abs(value-savedOrigin[index])<2)
+    && await evaluate(`(() => {
+      const pane=${ui(bottomRight)}, target=pane.querySelector('td[data-cell="D15"]');
+      if (!target) return false;
+      const frame=pane.getBoundingClientRect(), bounds=target.getBoundingClientRect();
+      return Math.abs(bounds.left-frame.left)<2 && Math.abs(bounds.top-frame.top)<2
+        && document.elementFromPoint(frame.left+3,frame.top+3)?.closest('td')===target;
+    })()`), 'the reopened bottom-right pane begins at the saved D15 edges and hit target');
   const controls = name => '[data-worksheet-pane-zoom=' + JSON.stringify(name) + ']:not([hidden]) input';
   const focusPane = async name => {
     const scroll = pane(name)+' .worksheet-scroll';
@@ -272,8 +261,12 @@ export async function checkXlsxPaired({openOffice,reopenSavedOffice,saveDocument
   assert.equal(await scalar('topRight'),'1');
   const frame = await evaluate(`[
     ...document.querySelectorAll(${JSON.stringify(primary+' .worksheet-pane')})
-  ].map(item => [item.clientWidth,item.querySelector('.worksheet-scroll').getBoundingClientRect().width])`);
-  assert.ok(frame.every(([parent,content])=>Math.abs(content-parent)<3));
+  ].map(item => {
+    const pane=item.getBoundingClientRect(), scroll=item.querySelector('.worksheet-scroll').getBoundingClientRect();
+    return ['left','top','right','bottom'].map(edge=>Math.abs(pane[edge]-scroll[edge]));
+  })`);
+  assert.equal(frame.length,4);
+  assert.ok(frame.every(delta=>delta.every(d=>d<3)),JSON.stringify(frame));
   await focusPane('topLeft');
   assert.equal(await evaluate(ui(controls('topLeft')) + '.value'),'130%');
   await shot('xlsx-paired-independent-native-pane-zoom');

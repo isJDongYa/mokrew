@@ -235,19 +235,29 @@ export async function checkXlsxVisualScroll({activeDocument,call,evaluate,hit,ho
   await wait(name,'the native address field is ready');
   await locate('D4');
   const start = await state();
-  const pinned = await evaluate(ui(cell('B2'))+'.getBoundingClientRect().top');
+  const pinnedTop = () => evaluate(ui(cell('B2'))+'.getBoundingClientRect().top');
+  const pinned = await pinnedTop();
+  const checkPinned = async () => {
+    const top = await pinnedTop();
+    const scale = await evaluate('window.devicePixelRatio');
+    assert.ok(Math.abs(top - pinned) * scale < 0.5 && Math.round(top * scale) === Math.round(pinned * scale),
+      JSON.stringify({ pinned, top, scale }));
+  };
   await wheel(await mousePoint(scroller),0,180);
   await until(async()=>(await offsets())[1]>50,'native wheel moves the sheet through its scroll viewport');
-  assert.equal(await evaluate(ui(cell('B2'))+'.getBoundingClientRect().top'),pinned);
+  await checkPinned();
   await selected('D4');
   await locate('D4');
   await until(async()=>(await offsets())[1]===0,'locating the active cell returns to the original scroll position');
   const geometry = await evaluate(`(() => {
     const node=${ui(scroller)}, box=node.getBoundingClientRect();
+    const horizontal=${ui('.worksheet-tab-scrollbar[role=scrollbar]')};
     return {x:box.right-(node.offsetWidth-node.clientWidth)/2,y:box.top,end:box.bottom,
-      width:node.offsetWidth-node.clientWidth,height:node.offsetHeight-node.clientHeight};
+      width:node.offsetWidth-node.clientWidth,height:horizontal.offsetHeight-horizontal.clientHeight,
+      innerHeight:node.offsetHeight-node.clientHeight, track:horizontal.getBoundingClientRect().width};
   })()`);
-  assert.ok(geometry.width>=10 && geometry.height>=10,JSON.stringify(geometry));
+  assert.ok(geometry.width>=10 && geometry.height>=10 && geometry.track>0,JSON.stringify(geometry));
+  assert.equal(geometry.innerHeight,0,'a single pane has just one horizontal rail in the tab strip');
   const rail = {x:geometry.x,y:geometry.y+(geometry.end-geometry.y)*.7};
   await pointer('mousePressed',rail,1);
   await pointer('mouseReleased',rail,0);
@@ -263,13 +273,16 @@ export async function checkXlsxVisualScroll({activeDocument,call,evaluate,hit,ho
   await pointer('mouseReleased',moved,0);
   try { await until(async()=>(await offsets())[1]>10_000,'dragging the vertical native thumb moves to a distant worksheet position') }
   catch (error) { throw new Error(error.message+' · '+JSON.stringify({geometry,offsets:await offsets()}),{cause:error}) }
-  assert.equal(await evaluate(ui(cell('B2'))+'.getBoundingClientRect().top'),pinned);
+  await checkPinned();
   await locate('D4');
 
+  await stable();
+  const beforeShift=await offsets();
+  assert.ok(Math.abs(beforeShift[1])<1,'D4 returns to the top of the scrolling area');
   await wheel(await mousePoint(scroller),0,140,8);
   await until(async()=>(await offsets())[0]>30,'Shift plus wheel scrolls horizontally');
   const shifted = await offsets();
-  assert.equal(shifted[1],0);
+  assert.equal(shifted[1],beforeShift[1],'horizontal wheel preserves the vertical scroll offset');
   await mouseClick('.worksheet-display');
   const popup = '[role=menu]:not([hidden])';
   await wait(popup,'the grid display menu has focus');
@@ -288,11 +301,27 @@ export async function checkXlsxVisualScroll({activeDocument,call,evaluate,hit,ho
   await until(()=>evaluate(ui(zoom)+'?.value === "110%"'),'the zoom button increases the percentage of the selected worksheet');
   await wheel(await mousePoint(scroller),0,124);
   await until(async()=>(await offsets())[1]>60,'the active worksheet address stays selected while it scrolls away');
-  const zoomAnchor = await offsets();
+  // Zoom rounds each row height separately. Measure the same point in the
+  // first scrolling row instead of comparing unscaled absolute offsets.
+  const rowAnchor = () => evaluate(`(() => {
+    const heads=${ui(grid)}.querySelector('.worksheet-row-heads');
+    const locked=[...heads.querySelectorAll('.worksheet-fixed-heading')].at(-1);
+    const edge=locked.getBoundingClientRect().bottom;
+    const row=[...heads.querySelectorAll('[data-index]:not(.worksheet-fixed-heading)')]
+      .find(e=>e.getBoundingClientRect().bottom>edge);
+    const rect=row.getBoundingClientRect();
+    return {index:Number(row.dataset.index),fraction:(edge-rect.top)/rect.height,height:rect.height};
+  })()`);
+  await settled();
+  const zoomAnchor = await rowAnchor();
+  assert.ok(zoomAnchor.index>4);
   await wheel(await mousePoint(scroller),0,-36,2);
   await until(()=>evaluate('parseFloat('+ui(zoom)+'.value)>110'),'the pinch wheel updates the current zoom control');
   await selected('D4');
-  assert.ok(Math.abs((await offsets())[1]-zoomAnchor[1])<=1,'the offscreen active cell does not replace the viewport anchor on zoom');
+  await settled();
+  const afterZoom = await rowAnchor();
+  const delta = afterZoom.index - zoomAnchor.index + afterZoom.fraction - zoomAnchor.fraction;
+  assert.ok(Math.abs(delta)*afterZoom.height<=1.5,JSON.stringify({zoomAnchor,afterZoom}));
   await locate('D4');
   assert.equal(initialZoom,'100%');
   await valueOf(zoom,'125%');

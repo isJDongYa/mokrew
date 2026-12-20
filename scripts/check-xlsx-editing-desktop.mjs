@@ -25,7 +25,7 @@ export function checkXlsxDraftLifecycle(context) {
 }
 
 export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,click,toggleMax,resize,
-  project,savedChecklistSamples,host,call,pressEnter,valueOf,ui,passed}, draftOnly = false) {
+  project,savedChecklistSamples,host,firstChat,call,pressEnter,valueOf,ui,passed}, draftOnly = false) {
   const wait = (selector,description) => until(() => evaluate('Boolean('+ui(selector)+')'),description);
   const hidden = (selector,description) => until(() => evaluate('!'+ui(selector)),description);
   const cellValue = (ref,value) => until(() => evaluate(ui(cell(ref)) + '?.textContent.trim() === ' + JSON.stringify(value)),
@@ -245,7 +245,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
       await wait(close,'the copy prompts before closing a dirty workbook');
       await hit(label,close+' button[aria-label='+JSON.stringify(label)+']');
       await hidden(savedTab,'the edited copy was closed');
-      if (label==='保存并关闭') await host.runtime.dispatch('document.discard',{id:openId});
+      if (label==='保存') await host.runtime.dispatch('document.discard',{id:openId});
       await showFiles();
       await openOffice(preserved,grid);
       assert.notEqual(await activeDocument(),openId);
@@ -254,7 +254,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
     await select('B4');
     await pressEnter(formula,'Discard this cell edit');
     await cellValue('B4','Discard this cell edit');
-    await closeCopy('放弃');
+    await closeCopy('不保存');
     assert.deepEqual(readFileSync(saved),preservedBytes);
     await cellValue('B4',previous);
     await clickMode();
@@ -265,7 +265,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
     await cellValue('B4',previous);
     await hit('redo the edit before closing the copy',ribbon('重做'));
     await cellValue('B4','Saved on closing the copy');
-    await closeCopy('保存并关闭');
+    await closeCopy('保存');
     await cellValue('B4','Saved on closing the copy');
     await cellValue('B2','校验完毕');
     await cellValue('C2','618.00');
@@ -291,7 +291,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   const workspace=host.runtime.snapshot().workspaces.find(item=>item.path===project);
   assert.ok(workspace);
   const invoke=async(name,input)=>{
-    let result=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name,input});
+    let result=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,session:firstChat.id,name,input});
     if(result.detailResource)result=JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
     return result;
   };

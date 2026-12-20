@@ -136,6 +136,7 @@ function wordZoomBar(slider:HTMLInputElement,change:(value:number)=>void) {
   slider.addEventListener('pointerdown',event=>{
     if (!event.isPrimary || event.button!==0) return;
     event.preventDefault();
+    slider.focus({preventScroll:true});
     slider.setPointerCapture(event.pointerId);
     move(event);
   });
