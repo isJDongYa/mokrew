@@ -96,6 +96,11 @@ export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Ui
   const input = parseDocxDocumentAst(entries, 'Template.dotx');
   if (input.container.identity !== 'template' || input.container.signatureInspection.signatures.length)
     throw new Error('A DOCX draft requires an unsigned, macro-free DOTX template');
+  const ast=wordContainerAst(input,entries,filePath,'document');
+  return sessionFromAst(filePath, ast, entries, compressed, undefined, options);
+}
+
+function wordContainerAst(input,entries,filePath,identity:'document'|'template'){
   const part = input.xmlParts.find(part => part.path === '[Content_Types].xml');
   const draft = createDocxXmlPartDraft(part);
   const root = draft.tree.children.find(node => node.kind === 'element');
@@ -103,13 +108,13 @@ export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Ui
   const item = root.children.find(node => node.kind === 'element' && node.name.localName === 'Override'
     && node.attributes.some(attr => attr.name.localName === 'PartName' && attr.value === path));
   const type = item?.attributes.find(attr => attr.name.localName === 'ContentType');
-  if (!type || type.value !== input.container.contentType) throw new Error('Cannot locate DOTX main part declaration');
-  type.value = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+  if (!type || type.value !== input.container.contentType) throw new Error('Cannot locate Word main part declaration');
+  type.value = 'application/vnd.openxmlformats-officedocument.wordprocessingml.'+identity+'.main+xml';
   const parts = input.xmlParts.map(value => value === part ? draft.commit() : value);
   const ast = parseDocxDocumentAst(entries, filePath, parts, input.sourceMissingTargets,
     input.embeddedWorkbooks, input.sourceReferenceProblems);
-  if (ast.container.identity !== 'document') throw new Error('Invalid template content type');
-  return sessionFromAst(filePath, ast, entries, compressed, undefined, options);
+  if (ast.container.identity !== identity) throw new Error('Invalid Word package content type');
+  return ast;
 }
 
 function sessionFromAst(filePath, documentAst, sourceEntries, compressed, originalBytes, options) {
@@ -750,6 +755,19 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       if (!chosen) throw new Error('请选择当前 Word 文档中的 XML 部件');
       const xml = documentAst.xmlParts.find(part => part.path === chosen.path) ?? readDocxXmlPart(chosen.path, sourceEntries);
       return sourceAttributes(xml, sessionId + '/' + revision, chosen, working, request, signal);
+    },
+    publishWordContainer(target,publish,signal) {
+      requireOpen();
+      signal?.throwIfAborted();
+      const {container}=documentAst;
+      const identity=target==='.dotx'?'template':target==='.docx'?'document':undefined;
+      if(!identity||container.identity!==(identity==='template'?'document':'template')||
+          encryptedSource||container.signatureInspection.signatures.length||
+          container.parts.some(p=>/vbaProject|vbaData/iu.test(p.path)||/vbaProject/iu.test(p.contentType)))
+        throw new Error('仅支持无宏、未签名、未加密的 DOCX 与 DOTX 之间另存副本。');
+      const ast=wordContainerAst(documentAst,sourceEntries,filePath.replace(/\.[^.]+$/u,target),identity);
+      signal?.throwIfAborted();
+      publish(compileDocxArchive(ast,sourceEntries,'incremental',originals));
     },
     composePages({range,additional,publish}, signal) {
       requireOpen();

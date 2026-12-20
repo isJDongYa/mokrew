@@ -1,10 +1,12 @@
-import { button, element, icon, type MenuAction } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import {button,element,field,icon,type MenuAction} from './dom.js';
+import {officeLabel,records,type Fields} from './office-ribbon.js';
+import {openPathPicker} from './path-picker.js';
 import type { Workbench } from './web.js';
 import { wordFolderCaption } from './word-open-document.js';
 
 export type WordFileAction = MenuAction & {
   protectedCopy?: MenuAction;
+  otherFormat?: MenuAction;
   fileCommand?: 'new' | 'open' | 'save' | 'saveAs' | 'pdf' | 'image' | 'print' | 'preview' | 'protect' |
     'history' | 'reviewCopy' | 'inspect' | 'final' | 'download' | 'preferences';
 };
@@ -35,7 +37,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     // Restore the captured paper range before a command reads the selection or
     // opens a modal. A file switch manages its own focus.
     if (action === create || action === saveWord || action === command('save') || action === print || action === preview ||
-        action === manual || action === pdf || action === image || action === originalImages || action === saveAs ||
+        action === manual || action === pdf || action === image || action === originalImages || action === saveAs || action === saveAs?.otherFormat ||
         action === protect || action === protect?.protectedCopy || action === history || action === command('final') ||
         action === command('preferences') || protect?.children?.includes(action) || history?.children?.includes(action)) cancel();
     action.run();
@@ -109,7 +111,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
         action === image ? local('输出为图片', 'Export images') : action.label);
       line.append(item);
       if (action === load) initial = item;
-      const options = action === print ? [print, preview, manual] : action === saveAs ? [saveWord, copy, protect?.protectedCopy] :
+      const options = action === print ? [print, preview, manual] : action === saveAs ? [saveWord, saveAs?.otherFormat, copy, protect?.protectedCopy] :
         action === create ? [create,...(create.children??[])] : action === image ? [originalImages] : action.children;
       const children = options?.filter((child): child is MenuAction => !!child);
       if (children) {
@@ -181,4 +183,61 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
   });
   anchor.setAttribute('aria-expanded', 'true');
   back();
+}
+
+export function wordFormatCopy(app:Workbench,scope:Fields,source:{name:string;path?:string;revision:number},
+  pkg:Fields,signal:AbortSignal,opened:(path:string)=>Promise<void>){
+  const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
+  const current=String(pkg.expectedExtension);
+  const locked=pkg.encryptedSource===true||records(pkg.signatures).length>0||!['.docx','.dotx'].includes(current);
+  const types=[
+    ['.docx',local('Word 文档','Word document')],['.dotx',local('Word 模板','Word template')],
+    ['.docm',local('启用宏的 Word 文档','Macro-enabled Word document')],
+    ['.dotm',local('启用宏的 Word 模板','Macro-enabled Word template')],
+  ] as const;
+  if(!types.some(([ext])=>ext===current))throw new Error(local('无法识别本地 Word 文件类型','Unknown Word package type'));
+  const root=element('dialog','word-settings word-format-copy');
+  const caption=local('其他可保存格式','Other save formats');
+  root.setAttribute('aria-label',caption);
+  const form=element('form');
+  const type=element('select');
+  type.setAttribute('aria-label',local('文件类型','File type'));
+  for(const [ext,title] of types)if(ext===current||!locked&&['.docx','.dotx'].includes(ext))
+    type.add(new Option(title+' (*'+ext+')',ext));
+  type.value=current;
+  const proposed=element('output');
+  proposed.setAttribute('aria-live','polite');
+  const base=source.name.replace(/(?:\.do[ct][xm])+$/iu,'')+local('-副本','-copy');
+  const update=()=>{proposed.textContent=base+type.value};
+  type.onchange=update;update();
+  const hint=element('p','muted',locked?
+    local('含宏、加密或签名文稿仅能保留原类型。','Macro-enabled, encrypted or signed files must keep their original type.'):
+    local('另存为独立副本，保留当前文稿。','Save an independent copy and keep the current document.'));
+  const footer=element('div','word-settings-footer');
+  const submit=button(local('保存副本…','Save copy…'),()=>{},undefined,'primary-button');
+  submit.type='submit';
+  footer.append(button(app.tr('cancel'),()=>root.close()),submit);
+  form.append(element('h2','',caption),field(local('文件类型','File type'),type),proposed,hint,footer);
+  root.append(form);
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const extension=type.value;
+    openPathPicker(app,{
+      kind:'save',workspace:typeof scope.workspace==='string'?scope.workspace:undefined,
+      title:caption,accept:app.tr('save'),name:base+extension,path:source.path,
+      async confirm([path]){
+        if(!path.toLowerCase().endsWith(extension))throw new Error(local('所选文件类型需要后缀 ','The file type requires ')+extension);
+        if(path===source.path)throw new Error(local('请选择其他副本名称。','Choose a different name for the copy.'));
+        await app.api('document.save',{...scope,revision:source.revision,path,
+          copy:current===extension?'word-reviewed':'word-container'},signal);
+        saved=path;
+      },
+      async accepted(){if(saved){root.close();await opened(saved)}},
+    });
+  };
+  let saved:string|undefined;
+  const close=()=>root.close();
+  signal.addEventListener('abort',close,{once:true});
+  root.onclose=()=>{signal.removeEventListener('abort',close);root.remove()};
+  document.body.append(root);root.showModal();type.focus();
 }

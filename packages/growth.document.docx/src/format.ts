@@ -22,6 +22,7 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   inspectSourceAttributes(request: Record<string, unknown>, signal?: AbortSignal): WordSourceAttributes;
   convertConformance(target: WordConformance, publish: ((bytes: Uint8Array) => void) | undefined,
     password?: string, signal?: AbortSignal): Promise<WordConversion>;
+  publishWordContainer(target:'.docx'|'.dotx',publish:(bytes:Uint8Array)=>void,signal?:AbortSignal):void;
   composePages(request: Record<string, unknown>, signal?: AbortSignal): void;
   previewMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl): unknown;
   exportMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl, signal?: AbortSignal): unknown;
@@ -104,6 +105,12 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
       if (request.view === 'word-source-attributes') {
         if (!native) throw new Error('Word 文档没有可检查的原生封装');
         return (native as WordSession).inspectSourceAttributes(request, signal);
+      }
+      if (request.view === 'word-container') {
+        const {target,publish}=request;
+        if(!native||source.password!==undefined||typeof publish!=='function'||(target!=='.docx'&&target!=='.dotx'))
+          throw new Error('请选择未加密的 DOCX 文稿或 DOTX 模板。');
+        return (native as WordSession).publishWordContainer(target,publish as (bytes:Uint8Array)=>void,signal);
       }
       if (request.view === 'word-compose-pages') {
         if (!native || typeof request.publish!=='function') throw new Error('请选择可编辑的本地 DOCX 文件。');

@@ -29,7 +29,7 @@ import { wordDocumentOutput } from './word-document-output.js';
 import { wordOutputPages } from './word-output-pages.js';
 import { openWordDocument, rememberWordDocument, wordDocumentMenus, wordRecentDocuments } from './word-open-document.js';
 import { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
-import { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
+import { openWordFileMenu, wordFormatCopy, type WordFileAction } from './word-file-menu.js';
 import { wordPreferences, wordPasteChoices } from './word-preferences.js';
 import { confirmPresentationReplace, pptxFileActions, recentPresentations, rememberPresentation } from './pptx-file-actions.js';
 import { openPathPicker } from './path-picker.js';
@@ -4044,7 +4044,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     : signature.status === 'invalid'
       ? local(['签名失效', 'Invalid signature'])
       : local(['签名状态无法验证', 'Signature status unavailable']);
-  function saveCurrentAs(): void {
+  function saveCurrentAs():void {chooseSaveDestination(false)}
+  function chooseSaveDestination(chooseFormat:boolean):void {
     app.act(async () => {
       if (document?.format === 'pptx') await flushSlideEdits();
       else await commitInput(true);
@@ -4054,6 +4055,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       await pendingMutation;
       if (!document) return;
+      if(chooseFormat&&document.format==='docx'&&request){
+        wordFormatCopy(app,scope,document,obj(snapshot.wordPackage),request.signal,openWordVersionCopy);
+        return;
+      }
       const protection = document.format === 'pptx' ? snapshot.modificationProtection : undefined;
       const notice = protection === 'unsupported'
         ? local(['副本将保留原修改限制。当前无法验证修改密码，副本仍只能预览。',
@@ -4214,7 +4219,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         fileCommand: 'open' as const, label:local(['打开','Open']), icon:'folder-open', run:chooseLocalWordDocument,
       }]:[]),
       { fileCommand: 'save' as const, label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
-      { fileCommand: 'saveAs' as const, label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs },
+      { fileCommand: 'saveAs' as const, label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs,
+        otherFormat:item.format==='docx'?{label:local(['其他可保存格式…','Other save formats…']),icon:'file-text',
+          run:()=>chooseSaveDestination(true)}:undefined },
       ...(item.format==='pdf' ? [] : [{
         label:local(['兼容性检查','Compatibility check']),icon:'file-check',
         run:()=>app.act(async()=>{
