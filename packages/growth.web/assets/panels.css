@@ -2723,6 +2723,7 @@
 }
 .word-page-story { position: absolute; inset-inline: var(--page-left, 32px) var(--page-right, 32px) }
 .word-chart { position: relative; display: inline-grid; vertical-align: baseline; max-inline-size: 100%; overflow: hidden; background: white }
+.word-chart-preview { display:grid; place-items:center; min-block-size:136px; color:var(--muted) }
 .word-chart > img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain }
 .word-chart-fallback { display: grid; place-items: center; padding: 8px; border: 1px solid #dbe2eb; color: #334052; font-size: 11pt; text-align: center }
 .word-chart:is([data-selected], :focus-visible) { outline: 1px solid var(--word-object-stroke) }

@@ -328,3 +328,21 @@ test('DOCX-K-169 cancelling workbook and relationship transactions never publish
   }
   if(output){mkdirSync(output,{recursive:true});writeFileSync(join(output,'cancellation.json'),JSON.stringify(evidence,null,2))}
 });
+
+test('inserting a chart between paragraphs with positional IDs preserves every existing address', () => {
+  const fixture = 'docx-01-operations-handbook.docx';
+  const source = readFileSync(join(samples, '__echoink_document_fixtures__', 'docx', fixture));
+  const session = open(fixture, source);
+  const paragraphs = doc => doc.ast().word.blocks.filter(block => block.type === 'paragraph').map(p => p.id);
+  const before = paragraphs(session);
+  assert.ok(before.length > 2);
+  session.apply({ ...insert('Pressure'), afterParagraphId: before[0] });
+  const withChart = paragraphs(session);
+  assert.equal(withChart.length, before.length + 1);
+  assert.equal(new Set(withChart).size, withChart.length);
+  assert.deepEqual([withChart[0], ...withChart.slice(2)], before);
+  assert.ok(session.undo());
+  assert.deepEqual(paragraphs(session), before);
+  assert.ok(session.redo());
+  assert.deepEqual(paragraphs(open(fixture, session.serialize())), withChart);
+});

@@ -1599,7 +1599,7 @@ export function insertWordChart(entries, documentPartPath, context, command) {
     const occupied = new Set(descendantElementsByLocalName(context.root, 'docPr')
         .map(node => getOoxmlAttribute(node, undefined, 'id')));
     const drawingId = nextNumericId(occupied, 1);
-    const namespaces = { w: context.wordNamespace, r, wp, a, c };
+    const namespaces = { r, wp, a, c };
     const inline = ooxmlElement(ooxmlName('wp', 'inline', wp), [], [
         ooxmlElement(ooxmlName('wp', 'extent', wp), [unqualifiedAttribute('cx', '4572000'), unqualifiedAttribute('cy', '2286000')]),
         ooxmlElement(ooxmlName('wp', 'docPr', wp), [unqualifiedAttribute('id', drawingId), unqualifiedAttribute('name', title || 'Chart ' + drawingId)]),
@@ -1612,9 +1612,10 @@ export function insertWordChart(entries, documentPartPath, context, command) {
     const declarations = Object.entries(namespaces).map(([prefix, value]) => ({
         name: ooxmlName('xmlns', prefix, 'http://www.w3.org/2000/xmlns/'), value,
     }));
-    const drawing = ooxmlElement(ooxmlName('w', 'drawing', namespaces.w), [], [inline]);
-    const run = ooxmlElement(ooxmlName('w', 'r', namespaces.w), [], [drawing]);
-    insertBodyBlock(context, command.afterParagraphId, ooxmlElement(ooxmlName('w', 'p', namespaces.w), declarations, [run]));
+    const paragraph = createParagraph(context, []);
+    const drawing = wordElement(context, 'drawing', declarations, [inline]);
+    paragraph.children.push(wordElement(context, 'r', [], [drawing]));
+    insertBodyBlock(context, command.afterParagraphId, paragraph);
 }
 
 // Some legacy writers serialized unsigned axis IDs as signed 32-bit

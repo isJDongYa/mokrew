@@ -980,6 +980,8 @@ try {
       ooLegend: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkLegend'],
       ooPoint: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkPoint'],
       ooDiagram: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkDiagram'],
+      chartTypes: ['./check-docx-chart-gallery-desktop.mjs','book','chartTypes'],
+      chartDesign: ['./check-docx-chart-gallery-desktop.mjs','chartFixtures','chartDesign'],
       localSmart: ['./check-docx-local-diagrams-desktop.mjs','processInputs','localSmart'],
       localFlow: ['./check-docx-local-diagrams-desktop.mjs','flowInputs','localFlow'],
       retainedDiagram: ['./check-docx-local-diagrams-desktop.mjs','mindInputs','retainedDiagram'],

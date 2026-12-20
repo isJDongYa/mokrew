@@ -71,6 +71,32 @@ export function renderWordChart(drawing: Fields, unavailable: string, edit?: Wor
   return frame;
 }
 
+type ChartFields = Record<string, string>;
+const invalidData: Caption = ['请为每个分类填写一个有效数值', 'Enter one valid number for every category'];
+
+function chartSeries(values: ChartFields) {
+  const data = (values.data ?? '').trim().split(/\r?\n/u).map(line => line.split('\t'));
+  if (!values.name?.trim() || data.length > 10_000 ||
+      data.some(row => row.length !== 2 || !row[0]?.trim() || !row[1]?.trim() || !Number.isFinite(Number(row[1])))) return;
+  return { name: values.name.trim(), categories: data.map(row => row[0]!.trim()), values: data.map(row => Number(row[1])) };
+}
+
+// Keep previews entirely local to the dialog. Reuse paper rendering so changes
+// to chart labels, blank cells and series colors carry through on submission.
+function chartPreview(view: OfficeView, form: HTMLFormElement, read: () => ChartFields, draft: (fields: ChartFields) => Fields | undefined) {
+  const frame = element('div', 'word-chart-preview');
+  frame.setAttribute('aria-label', view.tools.label(['图表预览', 'Chart preview']));
+  const refresh = () => {
+    const chart = draft(read());
+    frame.replaceChildren(chart ? renderWordChart({ chart, width: 204, height: 102 }, view.tools.label(['无法预览', 'Preview unavailable']))
+      : view.tools.label(invalidData));
+  };
+  form.prepend(frame);
+  form.addEventListener('input', refresh);
+  form.addEventListener('change', refresh);
+  refresh();
+}
+
 export function insertWordChartTool(view: OfficeView, disabled: boolean, afterParagraphId: string): HTMLElement {
   const tools = view.tools;
   return tools.form(['插入图表', 'Insert chart'], 'chart-column', [
@@ -82,14 +108,15 @@ export function insertWordChartTool(view: OfficeView, disabled: boolean, afterPa
     { id: 'data', label: ['每行填写一组分类与数值，用制表符分隔', 'One category and value per line, separated by a tab'],
       type: 'textarea', value: tools.label(['分类 A\t12\n分类 B\t18\n分类 C\t15', 'Category A\t12\nCategory B\t18\nCategory C\t15']) },
   ], disabled ? undefined : values => {
-    const data = (values.data ?? '').trim().split(/\r?\n/u).map(line => line.split('\t'));
-    if (!values.name?.trim() || data.some(row => row.length !== 2 || !row[0]?.trim() || !row[1]?.trim() || !Number.isFinite(Number(row[1])))) {
-      throw new Error(tools.label(['请为每个分类填写一个有效数值', 'Enter one valid number for every category']));
-    }
+    const series = chartSeries(values);
+    if (!series) throw new Error(tools.label(invalidData));
     return { kind: 'word.insertChart', title: values.title ?? '', chartType: values.type,
-      ...(afterParagraphId ? { afterParagraphId } : {}),
-      series: [{ name: values.name.trim(), categories: data.map(row => row[0]!.trim()), values: data.map(row => Number(row[1])) }],
-    };
+      ...(afterParagraphId ? { afterParagraphId } : {}), series: [series] };
+  }, 'element', (form, read): undefined => {
+    chartPreview(view, form, read, values => {
+      const series = chartSeries(values);
+      return series && { format: 'classic', title: values.title, plots: [{ type: values.type, direction: 'column', series: [series] }] };
+    });
   });
 }
 
@@ -111,21 +138,28 @@ export function wordChartRibbon(view: OfficeView, drawing: Fields, readOnly: boo
   const disabled = readOnly || !drawingId;
   const types = !disabled && classic && plots.length === 1 && (column || primary?.type === 'line')
     && (!grouping || ['clustered', 'standard'].includes(grouping))
-    ? [column ? tools.item(['折线图', 'Line'], update({ chartType: 'line' }))
-      : tools.item(['柱形图', 'Column'], update({ chartType: 'column' }))] : [];
+    ? [{ ...tools.item(column ? ['折线图', 'Line'] : ['柱形图', 'Column'], update({ chartType: column ? 'line' : 'column' })),
+      leadingSample: () => renderWordChart({ ...drawing, width: 132, height: 66,
+        chart: { ...chart, plots: [{ ...primary, type: column ? 'line' : 'bar', direction: 'column' }] } }, '') }] : [];
   const editSeries = (source: boolean) => editableSeries.map(({ plotIndex, seriesIndex, series, cached }, index) => {
     const name = stringValue(series.name);
     const caption: Caption = name ? [name, name] : [`系列 ${index + 1}`, `Series ${index + 1}`];
     const field = source
       ? { id: 'range', label: ['工作表区域', 'Worksheet range'] as Caption, value: stringValue(series.valueFormula) }
       : { id: 'values', label: ['数据值（每行一个）', 'Values, one per line'] as Caption, type: 'textarea' as const, value: cached.join('\n') };
+    const numbers = (values: ChartFields) => (cached.includes(null) ? values.values ?? '' : (values.values ?? '').trim())
+      .split(/\r?\n/u).map((row,i) => row.trim() ? Number(row) : cached[i] === null ? null : NaN);
     const control: HTMLButtonElement = tools.form(caption, source ? 'table-2' : 'list-ordered', [field], values => {
-      const data = source ? { valueFormula: values.range?.trim() } : {
-        values: (cached.includes(null) ? values.values ?? '' : (values.values ?? '').trim()).split(/\r?\n/u)
-          .map((row,i) => row.trim() ? Number(row) : cached[i] === null ? null : NaN),
-      };
+      const data = source ? { valueFormula: values.range?.trim() } : { values: numbers(values) };
       return update({ embeddedSeries: { plotIndex, seriesIndex, ...data } });
-    }, 'element', source ? undefined : (form): undefined => {
+    }, 'element', source ? undefined : (form, read): undefined => {
+      if (plots.length === 1) chartPreview(view, form, read, fields => {
+        const values = numbers(fields);
+        if (values.length !== cached.length || values.some((value, i) => cached[i] === null ? value !== null : !Number.isFinite(value))) return;
+        const items = records(primary?.series).map((item, i) => i !== seriesIndex ? item
+          : { ...item, values, valueIndexes: undefined });
+        return { ...chart, plots: [{ ...primary, series: items }] };
+      });
       // The chart can be drilled down after the ribbon is built. Resolve
       // the highlighted point when the form opens, within this document.
       const root = control.closest('.document-ribbon')?.parentElement;
@@ -203,7 +237,9 @@ export function wordChartRibbon(view: OfficeView, drawing: Fields, readOnly: boo
     tools.group(['图表', 'Chart'],
       tools.form(['图表标题', 'Chart title'], 'text', [
         { id: 'title', label: ['标题', 'Title'], value: stringValue(chart.title) },
-      ], disabled || !chart.format ? undefined : values => update({ title: values.title ?? '' })),
+      ], disabled || !chart.format ? undefined : values => update({ title: values.title ?? '' }), 'element', (form, read): undefined => {
+        chartPreview(view, form, read, values => ({ ...chart, title: values.title }));
+      }),
       tools.menu(['更改图表类型', 'Change chart type'], 'chart-column', types),
       ...filterForm(true),...filterForm(false),
       ...(classic && records(chart.axes).some(axis=>Number(axis.id)<0)
