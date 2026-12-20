@@ -1,3 +1,4 @@
+import { wordReading } from './word-reading.js';
 import {openTabMenu} from './sheet-tab-menu.js';
 import {askMerge,mergePreference} from './sheet-merge-actions.js';
 import {bindSheetWindow,nativeSheetGroup,notifySheetRevision} from './sheet-window-state.js';
@@ -3207,30 +3208,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }), 'copy');
   const viewEvents = new AbortController();
   liveSpelling.listen(viewEvents.signal);
-  let utterance:SpeechSynthesisUtterance|undefined;
-  const stopReading=()=>{
-    if(!utterance)return;
-    utterance=undefined;
-    window.speechSynthesis.cancel();
-  };
-  viewEvents.signal.addEventListener('abort',stopReading,{once:true});
-  function readSelectedWord(value:string){
-    const synth=window.speechSynthesis;
-    const voices=synth?.getVoices().filter(voice=>voice.localService)??[];
-    const preferred=/\p{Script=Han}/u.test(value)?'zh':navigator.language.split('-')[0]!;
-    const voice=voices.find(v=>v.lang.startsWith(preferred))??voices.find(v=>v.default)??voices[0];
-    if(!voice){
-      app.alert(local(['本机没有可用的离线朗读声音。','No offline voice is available on this device.']));
-      return;
-    }
-    stopReading();
-    const next=new SpeechSynthesisUtterance(value);
-    next.voice=voice;
-    next.lang=voice.lang;
-    next.onend=next.onerror=()=>{if(utterance===next)utterance=undefined};
-    utterance=next;
-    synth.speak(next);
-  }
+  const readerVoice=wordReading(viewEvents.signal,()=>app.alert(
+    local(['本机没有可用的离线朗读声音。','No offline voice is available on this device.'])));
   const refreshWordFontMetrics = () => {
     if (disposed || document?.format!=='docx' || !wordTypography || !documentRoot.isConnected) return;
     if (paperInput.composing) {
@@ -17395,9 +17374,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         {label:local(['选择性粘贴','Paste special']),icon:'clipboard-list',shortcut:mac?'⌃⌘V':'Ctrl+Alt+V',sample:pasteState('any'),
           run:()=>app.act(()=>wordPasteSpecial(documentRoot,false,selection,point))});
     }
-    if (utterance) actions.push({label:local(['停止朗读','Stop reading']),run:stopReading});
+    const narration=readerVoice.current();
+    if(narration) actions.push(
+      narration.paused ? {label:local(['继续朗读','Resume reading']),run:narration.resume} :
+        {label:local(['暂停朗读','Pause reading']),run:narration.pause},
+      {label:local(['停止朗读','Stop reading']),run:readerVoice.stop});
     if (selection?.plain && window.speechSynthesis) actions.push({
-      label:local(['朗读所选文字','Read selection aloud']),run:()=>readSelectedWord(selection.plain)});
+      label:local(['朗读所选文字','Read selection aloud']),run:()=>readerVoice.start(selection.plain)});
     if (selection && range) {
       const selectedTools = wordQuickTools(selection);
       actions.push(...wordSelectionDialogs(selection));
@@ -23600,6 +23583,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (reason && reason!=='tab') await flushSlideEdits(reason === 'close');
       };
       if (document?.format === 'docx') return async (reason?: 'close' | 'workspace' | 'tab') => {
+        if(reason)readerVoice.stop();
         await commitInput(true);
         // A submitted paragraph command no longer needs the paper DOM. The
         // departing panel hands it to the document's queue for the next reader.

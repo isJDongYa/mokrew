@@ -1284,6 +1284,11 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       return view;
     });
     groupTrack.replaceChildren(...groupViews.map(view => view.slot));
+    if(wordRibbon){
+      for(const item of ribbon.querySelectorAll<HTMLElement>('button[aria-haspopup]:not([aria-expanded])')){
+        item.setAttribute('aria-expanded','false');
+      }
+    }
     renderPins();
     fit();
     if (refocus && !tabs.contains(document.activeElement)) tabButtons.get(current)?.focus({ preventScroll: true });
@@ -1356,12 +1361,18 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
           temporary.add('developer');
           tabs.before(actions);
           actions.append(customizeOffice);
+          const mac=navigator.platform.startsWith('Mac'),modifier=mac?'Meta+':'Control+';
+          const shortcuts:Record<string,string>={save:'S',print:'P',preview:'Alt+P',undo:'Z',redo:mac?'Shift+Z':'Y'};
+          for(const {id,control} of wordActions??[]){
+            if(shortcuts[id])control.setAttribute('aria-keyshortcuts',modifier+shortcuts[id]);
+          }
           file.prepend(fileGlyph);
           preferences?.load();
         } else {
           for(const {control} of wordActions??[]) {
             control.hidden=!quick.includes(control);
             delete control.dataset.wordQuick;
+            control.removeAttribute('aria-keyshortcuts');
           }
           for (const control of quick) pinnedActions.before(control);
           allTabs.after(actions);

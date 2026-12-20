@@ -564,6 +564,7 @@ try {
       wordTabAccess: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkAccess'],
       wordDefaultTemplate: ['./check-docx-default-template-desktop.mjs','fixtures','check'],
       galleryGlyphs: ['./check-docx-gallery-states-desktop.mjs','book','glyphs'],
+      speechAccess: ['./check-docx-speech-access-desktop.mjs','files','speechAccess'],
       galleryStates: ['./check-docx-gallery-states-desktop.mjs','stateFiles','states'],
       galleryStyles: ['./check-docx-gallery-states-desktop.mjs','book','styles'],
       galleryHints: ['./check-docx-gallery-states-desktop.mjs','hintFiles','hints'],

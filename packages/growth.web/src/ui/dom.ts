@@ -252,7 +252,8 @@ export class Popups {
     const wordParent = side === 'right' && anchor instanceof HTMLElement && anchor.closest('[data-word-menu]')
       && anchor.matches('[aria-haspopup="menu"]') ? anchor : undefined;
     wordParent?.setAttribute('aria-expanded', 'true');
-    const wordTrigger = !passive && anchor instanceof HTMLElement && anchor.hasAttribute('data-word-split-arrow')
+    const wordTrigger = passive ? undefined : anchor instanceof HTMLElement &&
+      anchor.matches('[data-word-split-arrow], [data-word-ribbon] button[aria-haspopup]')
       ? anchor : restore?.hasAttribute('data-word-split-arrow') ? restore : undefined;
     if (wordTrigger) {
       wordTrigger.setAttribute('aria-expanded', 'true');
