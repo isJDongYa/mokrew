@@ -1,4 +1,5 @@
 // @ts-nocheck
+import {inkRecognitions} from '../wordInkRecognition.js';
 import {drawingExtensions,gvmlRelationship} from '../wordDrawingExtensions.js';
 import { extendedSymbol } from '../wordExtendedSymbol.js';
 import { activeDrawingBlips, shapeVisibility } from '../wordHiddenAppearance.js';
@@ -909,7 +910,13 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
 }
 
 function parseWordInkContent(pkg, partPath) {
-    return parseInkMl(pkg.readXmlPart?.(partPath)?.tree ?? pkg.readText(partPath), partPath);
+    const source = pkg.readXmlPart?.(partPath)?.tree ?? pkg.readText(partPath);
+    if (!source) return;
+    const document = typeof source==='string' ? parseOoxmlXml(source,partPath) : source;
+    const model = parseInkMl(document,partPath);
+    if (!model) return;
+    const recognitions = inkRecognitions(firstOoxmlElement(document,INKML_NAMESPACE,'ink'));
+    return recognitions.length ? {...model,recognitions} : model;
 }
 
 function parseTable(table, relationships, context, sourcePartPath = context.documentPart, location = {}) {

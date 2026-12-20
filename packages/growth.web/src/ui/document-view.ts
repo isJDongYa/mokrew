@@ -17031,6 +17031,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const drawing=objectFrame && (wordGraphics.get(objectFrame.dataset.wordGraphic??'') ?? wordPictures.get(objectFrame.dataset.wordPicture??''));
     if(drawing && canChange && !word.trackChanges && !obj(drawing.anchor).locked){
       if (drawing.drawingKind==='chart' && objectFrame) actions.push(...chartTableActions(tools,drawing,objectFrame));
+      if(drawing.drawingKind==='ink') for(const removeRecognition of list(obj(drawing.ink).recognitions)){
+        const name=text(removeRecognition.shapeName)||text(removeRecognition.interpretationId);
+        actions.push(tools.item(['移除墨迹识别结果 '+name,'Remove ink recognition '+name],
+          {kind:'word.updateInk',drawingId:drawing.drawingId,removeRecognition},'eraser'));
+      }
       for(const removeDrawingExtension of list(drawing.drawingExtensions)){
         const name=text(removeDrawingExtension.name)||text(removeDrawingExtension.relationshipId);
         const member=text(removeDrawingExtension.memberId);

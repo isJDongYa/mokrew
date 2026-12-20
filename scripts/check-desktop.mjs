@@ -901,6 +901,7 @@ try {
       chartTable: ['./check-docx-chart-table-desktop.mjs','book','table'],
       npMultiple: ['./check-docx-native-pdf-desktop.mjs','folderFixtures','npMultiple'],
       npFolders: ['./check-docx-native-pdf-desktop.mjs','folderFixtures','npFolders'],
+      inkRecognition: ['./check-docx-ink-recognition-desktop.mjs','book','remove'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],

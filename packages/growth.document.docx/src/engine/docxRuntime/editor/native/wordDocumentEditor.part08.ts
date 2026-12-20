@@ -1,4 +1,7 @@
 // @ts-nocheck
+import { removeInkRecognition } from '../../wordInkRecognition.js';
+import { activeWordElements } from './wordDocumentEditor.part04.js';
+import { checkDrawingLocks } from './wordShapeGrouping.js';
 import { localDiagramParts } from './wordLocalDiagram.js';
 import { wordDrawingFrame } from './wordDrawingFrame.js';
 import { wordNodes } from './wordNodes.js';
@@ -479,7 +482,11 @@ function insertWordInk(entries, documentPartPath, context, command) {
 
 function updateWordInk(entries, documentPartPath, context, command) {
     const single = command.traceId !== undefined;
-    if (single) {
+    const removing = command.removeRecognition !== undefined;
+    if (removing) {
+        if (Object.keys(command).some(key=>!['kind','drawingId','removeRecognition'].includes(key)))
+            throw new TypeError('请单独移除墨迹识别结果');
+    } else if (single) {
         if (command.brush !== undefined || command.traces !== undefined || typeof command.traceId !== 'string')
             throw new TypeError('A DOCX ink trace edit takes one traceId and points');
         validateInkTraces([{id:command.traceId,points:command.points}]);
@@ -494,6 +501,21 @@ function updateWordInk(entries, documentPartPath, context, command) {
     const root = document.children.find((node) => node.kind === 'element' && node.name.namespaceUri === INKML_NAMESPACE && node.name.localName === 'ink');
     if (!root)
         throw new Error(`DOCX InkML root is invalid: ${target.partPath}`);
+    if (removing) {
+        const drawing = findParent(context.root, target.placement);
+        const rel = partRelationshipById(entries, documentPartPath, target.relationshipId, false, partChanges);
+        const {relationshipAttributes,strictRelationshipAttributes,word2010,wordprocessingDrawing,strictWordprocessingDrawing} = OOXML_NAMESPACE;
+        if (!drawing || !activeWordElements(context).has(drawing) || !isWord(drawing,'drawing') ||
+            ![word2010,wordprocessingDrawing,strictWordprocessingDrawing,context.wordNamespace].includes(target.contentPart.name.namespaceUri) ||
+            ![relationshipAttributes+'/customXml',strictRelationshipAttributes+'/customXml'].includes(rel?.type) ||
+            ['true','1'].includes(getOoxmlAttribute(target.placement,'','locked')) ||
+            descendantElementsByLocalName(target.contentPart,'cpLocks').some(n=>['true','1'].includes(getOoxmlAttribute(n,'','noSelect'))))
+            throw new Error('当前墨迹不可编辑');
+        checkDrawingLocks(target.placement,['noSelect']);
+        removeInkRecognition(root,command.removeRecognition);
+        partChanges.write(target.partPath,document);
+        return;
+    }
     const channels = inkTraceFormatChannels(root);
     const formats = descendantElementsByLocalName(root, 'traceFormat').filter(n=>n.name.namespaceUri===INKML_NAMESPACE);
     if (!channels.length) channels.push('X','Y');
