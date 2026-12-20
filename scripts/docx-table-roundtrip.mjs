@@ -23,9 +23,16 @@ function structure(s) {
   const summary=[];
   const visit=blocks=>{
     for (const t of blocks.filter(b=>b.type==='table')) {
-      const view=readDocxAgentView(s.ast(),{scope:'table',id:t.id,limit:100}).word;
-      assert.equal(view.gridIssues,undefined);
-      assert.equal(view.items.length,t.rows.length);
+      const rows=[];
+      let page;
+      do {
+        page=readDocxAgentView(s.ast(),{scope:'table',id:t.id,offset:rows.length,limit:100}).word;
+        assert.equal(page.gridIssues,undefined);
+        assert.equal(page.offset,rows.length);
+        rows.push(...page.items);
+        if(page.nextOffset!==undefined) assert.ok(page.items.length && page.nextOffset===rows.length);
+      } while(page.nextOffset!==undefined);
+      assert.equal(rows.length,t.rows.length);
       const width=t.columnWidths.reduce((total,w)=>total+Math.round(w*20),0)/20;
       if(t.width?.type==='points') assert.equal(t.width.value,width,t.id);
       const spans=[];
@@ -37,7 +44,7 @@ function structure(s) {
           const span=c.colSpan??1;
           assert.equal(c.gridColumnIndex,x);
           assert.equal(c.blocks.filter(b=>!(b.type==='image'&&b.inParagraph)).at(-1)?.type,'paragraph','cell terminator '+c.id);
-          const projection=view.items[y].cells[j];
+          const projection=rows[y].cells[j];
           assert.equal(projection.id,c.id);
           let master=c.id;
           if(c.verticalMerge==='continue'){

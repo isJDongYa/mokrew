@@ -295,6 +295,8 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         paragraphIndex: 0,
         defaultDpi: documentSettings?.officeSettings?.defaultImageDpi,
         openTypeEnabled: documentSettings?.officeSettings?.enableOpenTypeFeatures === true,
+        tableStyleOverride: documentSettings?.officeSettings?.overrideTableStyleFontSizeAndJustification === true,
+        multirowHeaderStyle: documentSettings?.officeSettings?.differentiateMultirowTableHeaders === true,
         sourceNodes,
         altChunkId(element) {
             const source = sourceNodes.get(element)?.source;
@@ -837,10 +839,14 @@ function parseStyles(document, themeFonts, partPath) {
             const own = raw.get(current);
             const base = resolved.get(parent(current));
             const outlineLevel = own.summary.outlineLevel ?? base?.summary.outlineLevel;
+            const isDefault = current === (defaultParagraphStyleId ?? 'Normal');
             resolved.set(current, {
                 summary: { ...own.summary, ...optional('outlineLevel', outlineLevel), ...(cyclic.has(current) ? { inheritanceCycle: true } : {}) },
                 paragraph: mergeParagraphFormats(base?.paragraph, own.paragraph),
                 run: { ...(base?.run ?? {}), ...own.run },
+                // An explicitly equal value on a derived style is not a default.
+                defaultSize: own.run.fontSize === undefined ? base?.defaultSize : isDefault,
+                defaultJustification: own.paragraph.alignment === undefined ? base?.defaultJustification : isDefault,
                 ...((base?.table || own.table) ? { table: mergeTableStyle(base?.table, own.table) } : {}),
                 directProperties: own.directProperties,
                 computedProperties: mergeStylePropertySets(defaultProperties, base?.computedProperties, own.directProperties),
@@ -1479,12 +1485,26 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         : undefined;
     const numberingLevel = numberingId === '0' ? undefined : directProperties.numberingLevel ?? associated ?? style?.paragraph.numberingLevel;
     const numberingDefinition = levels?.get(numberingLevel ?? 0);
+    // MS-DOCX 2.3.1. Only the 11/12 pt and left defaults yield to a
+    // table definition. Retain the same layers for subsequent Agent reads.
+    let paragraphStyleRun = style?.run;
+    let styleFormat = style?.paragraph;
+    if (tableTextStyle && !context.tableStyleOverride) {
+        if (style?.defaultSize && (paragraphStyleRun.fontSize === 11 || paragraphStyleRun.fontSize === 12)
+            && tableTextStyle.run?.fontSize !== undefined) {
+            paragraphStyleRun = { ...paragraphStyleRun };
+            delete paragraphStyleRun.fontSize;
+        }
+        if (style?.defaultJustification && styleFormat.alignment === 'left' && tableTextStyle.paragraph?.alignment !== undefined) {
+            styleFormat = { ...styleFormat };
+            delete styleFormat.alignment;
+        }
+    }
     const paragraphFormat = themedParagraph(context.themeFonts,context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat,
-        style?.paragraph, directProperties);
+        styleFormat, directProperties);
     // A cell without w:pStyle uses the document default only as a fallback.
     // Retain its font metrics but let the table's own ink accompany its fill.
     // Explicit paragraph styles, character styles and runs still win.
-    let paragraphStyleRun=style?.run;
     if (!styleId && tableTextStyle?.run?.color && paragraphStyleRun) {
         paragraphStyleRun={...paragraphStyleRun};
         for (const key of ['color','themeColor','themeTint','themeShade']) delete paragraphStyleRun[key];
@@ -1543,7 +1563,7 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
     const editableSource = sourcePartPath === context.documentPart && !location.parentContentControlId ? anchor?.source : undefined;
     bindParagraphInputs(block.runs, { source: editableSource, input: { id, paragraphRun, relationships,
         defaultRun: context.defaultRun, tableRun: tableTextStyle?.run, styleRun: paragraphStyleRun,
-        formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, style?.paragraph],
+        formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, styleFormat],
         styles: context.styles, themeFonts: context.themeFonts, documentPart: context.documentPart } });
     // VML/OLE and retained drawings have a separate display block, but
     // the owning paragraph is still the original XML anchor.

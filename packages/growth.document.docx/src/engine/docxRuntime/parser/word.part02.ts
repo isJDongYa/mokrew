@@ -943,6 +943,16 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
         return scope;
     }
     const rows = wordTableMembers(table, 'tr', wrappers);
+    // Repetition is always driven by the leading tblHeader rows. The
+    // compatibility switch only extends their first-row formatting.
+    let styledHeaders = 1;
+    if (context.multirowHeaderStyle) {
+        const end = rows.findIndex(row => {
+            const flag = directWordChild(directWordChild(row, 'trPr'), 'tblHeader');
+            return !(flag ? onOffElement(flag) : resolvedStyle.row?.repeatHeader);
+        });
+        styledHeaders = Math.max(1, end < 0 ? rows.length : end);
+    }
     // A table can retain a style's conditional definitions while removing tblLook.
     // Keep the base and wholeTable formats, without inventing active regions.
     const look = tableSurface.look ?? {
@@ -978,7 +988,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
             const reviewMarkers = [...wordRevisionMarkers(rowProperties), ...wordRevisionMarkers(exceptions)];
             const rowExceptionProperties = parseTableSurface(exceptions);
             const rowLook = rowExceptionProperties.look ?? look;
-            const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, undefined, undefined, tableSurface);
+            const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, undefined, undefined, tableSurface);
             const rowSurface = rowConditions.reduce((current, condition) => ({ ...current, ...condition.row }), { ...resolvedStyle.row });
             const shape = rowGrids[rowIndex];
             const cells = shape.cells;
@@ -1015,7 +1025,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                         ? wordAttribute(merge, 'val') === 'restart' ? 'restart' : 'continue'
                         : undefined;
                     const regions = [];
-                    const cellConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, gridColumnIndex, columnCount, tableSurface, colSpan, regions);
+                    const cellConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, gridColumnIndex, columnCount, tableSurface, colSpan, regions);
                     const conditionalCell = cellConditions.reduce((current, condition) => mergeTableCellSurface(current, condition.cell), resolvedStyle.cell);
                     const margins = { ...conditionalCell?.margins, ...tableSurface.cellMargins, ...rowExceptionProperties.cellMargins };
                     const styledCell = Object.keys(margins).length ? mergeTableCellSurface(conditionalCell, { margins }) : conditionalCell;
@@ -1194,8 +1204,8 @@ function tableConditionalRegion(element) {
     return { ...optional('mask', mask), flags };
 }
 
-function tableConditionalStyles(style, look, rowIndex, rowCount, cellIndex, cellCount, surface = style.table, span = 1, types = []) {
-    const bandRowIndex = rowIndex - (look.firstRow ? 1 : 0);
+function tableConditionalStyles(style, look, rowIndex, rowCount, styledHeaders, cellIndex, cellCount, surface = style.table, span = 1, types = []) {
+    const bandRowIndex = rowIndex - (look.firstRow ? styledHeaders : 0);
     if (look.horizontalBanding && bandRowIndex >= 0)
         types.push(Math.floor(bandRowIndex / (surface.rowBandSize ?? 1)) % 2 === 0 ? 'band1Horz' : 'band2Horz');
     if (cellIndex !== undefined && cellCount !== undefined) {
@@ -1207,7 +1217,7 @@ function tableConditionalStyles(style, look, rowIndex, rowCount, cellIndex, cell
         if (look.lastColumn && cellIndex + span === cellCount)
             types.push('lastCol');
     }
-    if (look.firstRow && rowIndex === 0)
+    if (look.firstRow && rowIndex < styledHeaders)
         types.push('firstRow');
     if (look.lastRow && rowIndex === rowCount - 1)
         types.push('lastRow');

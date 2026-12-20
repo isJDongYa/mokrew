@@ -95,7 +95,10 @@ export function wordOfficeSettings(root: Node, compatibility: Compatibility[]) {
     }
     const flags = new Map(compatibility.filter(item => item.uri === 'http://schemas.microsoft.com/office/word')
         .map(({ name, value }) => [name, wordBoolean(value, OOXML_NAMESPACE.wordprocessingml)]));
-    if (flags.has('enableOpenTypeFeatures')) properties.enableOpenTypeFeatures = flags.get('enableOpenTypeFeatures');
+    for (const flag of ['enableOpenTypeFeatures','overrideTableStyleFontSizeAndJustification','differentiateMultirowTableHeaders']) {
+        const value = flags.get(flag);
+        if (value !== undefined) properties[flag] = value;
+    }
     // MS-DOCX 2.3.7–8. The missing legacy switch means move the line, unlike
     // an explicit false. Preserve both source switches in compatibility.
     if (flags.has('allowHyphenationAtTrackBottom') || flags.has('useWord2013TrackBottomHyphenation')) {
