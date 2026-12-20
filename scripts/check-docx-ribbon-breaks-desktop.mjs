@@ -454,8 +454,9 @@ export async function rbCover(context){
       return [...document.querySelectorAll(q)].map(n=>[n.ariaLabel,n.innerText,n.disabled]);
     }+')('+JSON.stringify(gallery+'button')+')');
     d.note(step+'-library',{available,covers});
-    assert.deepEqual(covers.map(e=>e[0]),['Dock intake cover','Follow-up cover','删除封面页']);
-    assert.deepEqual(covers.map(e=>e[2]),[false,false,!replacing]);
+    assert.deepEqual(covers.map(e=>e[0]),['Dock intake cover','Follow-up cover',
+      '晶格型','格纹型','自然型','色块型','标准型','简约型','黑白型','设计型','删除封面页']);
+    assert.deepEqual(covers.map(e=>e[2]),[...Array(10).fill(false),!replacing]);
     assert.ok(covers[0][1].includes(coverTitle));assert.ok(covers[1][1].includes(replacementTitle));
     await context.shot('rb-cover-'+step+'-library');await d.click(gallery+label(name)+':enabled');
   };
@@ -515,9 +516,12 @@ export async function rbCover(context){
   await context.toggleMax(false);await d.scenario(book);await d.idle();
   for(const t of ['insert','layout']){
     const state=await coverAvailability(context,d,t);
-    d.note(t+'-disabled',{source:sample.hash,name:book,state});
-    assert.ok(state.every(item=>item.disabled&&item.description.includes('没有本地封面部件')));
-    await context.shot('rb-cover-'+t+'-disabled');
+    d.note(t+'-builtin',{source:sample.hash,name:book,state});
+    assert.ok(state.every(item=>!item.disabled));
+    await d.button(local);await d.observe(gallery+'button[data-word-cover-template]');
+    await d.observe(gallery+label('删除封面页')+':disabled');
+    await context.shot('rb-cover-'+t+'-builtin');
+    await d.press('Escape','Escape',27);
   }
   assert.equal(sample.check(),sample.hash);
   d.finish('T121','T182');

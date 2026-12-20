@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/documentAst.mjs
+import { coverArea } from './native/wordCoverDesign.js';
+import { coverDesigns } from '@mokrew/document/docx/cover-pages';
 import { selectedChartRelationship } from '../wordChartDrawing.js';
 import { bindDerivedPlan, fieldEditPlan } from './derivedPlan.js';
 import { fieldSourceStamp } from '../fieldCache.js';
@@ -625,6 +627,13 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.insertCoverPage') {
     if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) throw new Error('The DOCX cover cannot be edited while protected or tracked');
     if (command.remove === true) return reparseWordChange(ast, command, ast.meta.nodeId, 'remove');
+    if (command.template !== undefined) {
+      const design=coverDesigns.find(entry=>entry.id===command.template);
+      if (!design || command.entryId!==undefined) throw new Error('请选择一个有效的内置封面');
+      const area=coverArea(ast.word.sections[0]?.pageLayout ?? ast.word.pageLayout);
+      return Object.freeze({...reparseWordChange(ast,command,ast.meta.nodeId,'insert'),
+        writeCommand:{kind:command.kind,template:design.id,entryName:design.name,area}});
+    }
     const ordinal = ast.word.glossary.findIndex(entry => entry.id === command.entryId);
     const entry = ast.word.glossary[ordinal];
     if (!entry?.blocks.length || !['coverpg', 'cover pages'].includes(entry.gallery?.trim().toLowerCase())) {

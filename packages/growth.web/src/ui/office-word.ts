@@ -825,7 +825,12 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const removeCover=()=>oldCover?tools.command(['删除封面','Remove cover'],'trash-2',
     canCover ? {kind:'word.insertCoverPage',remove:true} : undefined):undefined;
   const coverPage = ()=>{
+    const reason=canCover?'':tools.label(word.trackChanges===true ?
+      ['修订时无法替换封面','Cover editing is unavailable while tracking changes'] :
+      ['文档受保护，无法编辑封面','Cover editing is unavailable in a protected document']);
+    const gallery=wordCoverGallery(tools,covers,!!oldCover,reason);
     const control=tools.action(['封面','Cover page'],'book-open',anchor=>{
+      if(!covers.length) {gallery.click();return}
       const options = covers.map(item=>{
         const name = stringValue(item.name);
         return [stringValue(item.id),[name,name]] as const;
@@ -837,15 +842,12 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         const heading = tools.label(oldCover?['替换现有封面','Replace current cover']:['插入到正文之前','Insert before document body']);
         node.textContent=heading + ' · ' + records(template?.blocks).map(b=>stringValue(b.text)).filter(Boolean).join(' · ').slice(0,180);
       });
-    },{disabled:!canCover || !covers.length});
-    if(control.disabled){
-      const reason=tools.label(!covers.length ? ['当前文档没有本地封面部件','No local cover building blocks in this document'] :
-        word.trackChanges===true ? ['修订时无法替换封面','Cover editing is unavailable while tracking changes'] :
-          ['文档受保护，无法编辑封面','Cover editing is unavailable in a protected document']);
+    },{disabled:!canCover});
+    if(reason){
       control.dataset.hint=control.title=reason;
       control.setAttribute('aria-description',reason);
     }
-    return split(control,wordCoverGallery(tools,covers,!!oldCover,control.getAttribute('aria-description')??''));
+    return split(control,gallery);
   };
   const contentsTables = records(word.contentsTables);
   const contentsOptions = contentsTables.flatMap((item, index) => {

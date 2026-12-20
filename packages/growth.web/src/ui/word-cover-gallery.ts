@@ -1,8 +1,25 @@
+import {coverDesigns} from '@mokrew/document/docx/cover-pages';
 import {button, element} from './dom.js';
 import {type Fields, type OfficeTools, numeric, records, solidColor, stringValue} from './office-ribbon.js';
 
-// Read the document's own glossary. A tile names an existing entry, not a copy
-// of its runs: the normal cover-page command imports the original relationships.
+function preview(design:(typeof coverDesigns)[number]){
+  const page=element('span','word-cover-preview');
+  page.setAttribute('aria-hidden','true');
+  for(const {shape,x,y,w,h,color} of design.art){
+    const mark=element('span');
+    mark.dataset.coverPaint=shape;
+    Object.assign(mark.style,{left:x/5.2+'%',top:y/7.2+'%',width:w/5.2+'%',height:h/7.2+'%',backgroundColor:'#'+color});
+    page.append(mark);
+  }
+  for(const line of design.lines){
+    const text=element('span','word-cover-preview-text',line.text);
+    Object.assign(text.style,{left:line.x/5.2+'%',top:line.y/7.2+'%',fontSize:line.size/5.2+'cqw',
+      fontWeight:line===design.lines[0]?'700':'400',color:'#'+line.color,writingMode:line.vertical?'vertical-rl':'horizontal-tb'});
+    page.append(text);
+  }
+  return page;
+}
+
 export function wordCoverGallery(tools:OfficeTools, covers:Fields[], hasCover:boolean, reason:string) {
   const gallery=tools.action(['封面选项','Cover options'],'chevron-down',anchor=>{
     const panel=element('div','menu word-style-gallery word-cover-gallery');
@@ -10,21 +27,28 @@ export function wordCoverGallery(tools:OfficeTools, covers:Fields[], hasCover:bo
     panel.setAttribute('role','dialog');
     panel.setAttribute('aria-label',tools.label(['本地封面','Local covers']));
     const categories=new Map<string,HTMLElement>();
-    const select=(change:Fields)=>{
-      tools.app.popups.close();
-      tools.app.act(()=>tools.dispatch({kind:'word.insertCoverPage',...change}));
-    };
-    const operation=tools.label(hasCover?['替换现有封面','Replace current cover']:['插入到正文之前','Insert before document body']);
-    panel.append(element('strong','word-style-gallery-sample',operation));
-    for(const cover of covers){
-      const category=stringValue(cover.category)||tools.label(['本地封面','Local covers']);
+    const library=element('div','word-cover-library');
+    library.tabIndex=0;
+    library.setAttribute('aria-label',tools.label(['封面模板','Cover templates']));
+    const section=(category:string)=>{
       let tiles=categories.get(category);
       if(!tiles){
         tiles=element('div','word-style-gallery-tiles');
         tiles.style.cssText='grid-auto-rows:146px;max-block-size:none;overflow:visible';
         categories.set(category,tiles);
-        panel.append(element('span','word-style-gallery-mixed',category),tiles);
+        library.append(element('div','word-style-gallery-mixed',category),tiles);
       }
+      return tiles;
+    };
+    const select=(change:Fields)=>{
+      tools.app.popups.close();
+      tools.app.act(()=>tools.dispatch({kind:'word.insertCoverPage',...change}));
+    };
+    const operation=tools.label(hasCover?['替换现有封面','Replace current cover']:['插入到正文之前','Insert before document body']);
+    panel.append(element('strong','word-style-gallery-sample',operation),library);
+    for(const cover of covers){
+      const category=stringValue(cover.category)||tools.label(['本地封面','Local covers']);
+      const tiles=section(category);
       const name=stringValue(cover.name);
       const tile=button(name,()=>select({entryId:cover.id}));
       tile.dataset.wordCover=stringValue(cover.id);
@@ -45,6 +69,13 @@ export function wordCoverGallery(tools:OfficeTools, covers:Fields[], hasCover:bo
       }
       tile.replaceChildren(page,element('span','word-style-gallery-sample',name));
       tiles.append(tile);
+    }
+    for(const design of coverDesigns){
+      const tile=button(design.name,()=>select({template:design.id}));
+      tile.dataset.wordCoverTemplate=design.id;
+      tile.title=design.name;
+      tile.replaceChildren(preview(design),element('span','word-style-gallery-sample',design.name));
+      section(design.category).append(tile);
     }
     const remove=button(tools.label(['删除封面页','Remove cover page']),()=>select({remove:true}));
     remove.disabled=!hasCover;
