@@ -17,7 +17,7 @@ export function writeWordTableContentEdit(context, command) {
     if (command.kind === 'word.pasteTable') {
         if (command.tableId !== undefined && command.text === undefined) {
             const source = requireTable(context, command.tableId);
-            const copy = copyWordTable(context, source, command.afterParagraphId);
+            const copy = copyWordTable(context, source);
             insertBodyBlock(context, command.afterParagraphId, copy);
             return;
         }

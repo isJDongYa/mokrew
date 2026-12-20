@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { wordTableRowGrid, wordTableCellSpan } from '../../wordTableGrid.js';
@@ -9,7 +10,7 @@ import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
 import { insertWordPropertyChild, patchWordTableWidth, setWordTableProperties, setWordTableRowProperties } from './wordDocumentEditor.part06.js';
 import { assertWordBlockRemoval, createTableCell, ensureWordTableGrid, setTableCellVerticalMerge, tableCellVerticalMerge } from './wordDocumentEditor.part07.js';
 import { directWordChild, ensureWordChild, findParent, insertAfter, isWord,
-  assertGridSize, deterministicWordIdentifier, pointsToTwips, removeDirectWordChild, removeNode, visit, wordAttribute, wordElement, wordName } from './wordDocumentEditor.part09.js';
+  assertGridSize, pointsToTwips, removeDirectWordChild, removeNode, visit, wordAttribute, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
 const commands = new Set(['word.deleteTable', 'word.deleteLastTableBand', 'word.reshapeTable', 'word.positionTable', 'word.splitTable', 'word.distributeTableRows', 'word.distributeTableColumns',
   'word.resizeTableColumn', 'word.resizeTable', 'word.moveTable', 'word.reorderTableBand', 'word.autoFitTable',
@@ -115,7 +116,7 @@ function reorderTableBand(context, table, { axis, fromId, toId, position, copy =
   const groups = byRow ? [{ parent: table, items: rows }] : [
     { parent: grid, items: columns }, ...rows.map((parent, index) => ({ parent, items: tracks[index] })),
   ];
-  const duplicate = copy ? copyTableBandNodes(context, groups.map(group => group.items[source]), fromId, toId) : undefined;
+  const duplicate = copy ? copyTableBandNodes(context, groups.map(group => group.items[source])) : undefined;
   for (const [index, { parent, items }] of groups.entries()) {
     const node = duplicate?.[index] ?? items[source];
     if (!copy) removeNode(parent, node);
@@ -148,38 +149,19 @@ function orderTableProperties(context, properties) {
 
 // Copy from the authorized live table, never arbitrary XML or relationship IDs.
 // Source and destination share the main part, numbering, styles and media.
-export function copyWordTable(context, table, afterParagraphId) {
+export function copyWordTable(context, table) {
   visit(table, node => {
     if (tableBandBoundaries.has(node.name.localName))
       throw new Error('Cannot paste a DOCX table with range markers, fields or tracked content');
   });
-  return copyTableBandNodes(context, [table], getOoxmlAttribute(table, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id'),
-    afterParagraphId, true)[0];
+  return copyTableBandNodes(context, [table], true)[0];
 }
 
-function copyTableBandNodes(context, items, from, to, wholeTable = false) {
-  const identities = {
-    paragraph: ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010),
-    text: ooxmlName('w14', 'textId', OOXML_NAMESPACE.word2010),
-    structure: ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers),
-  };
-  const used = new Set(), drawings = new Set();
-  visit(context.root, node => {
-    if (wholeTable && node.name.localName === 'docPr') drawings.add(getOoxmlAttribute(node, '', 'id'));
-    for (const name of Object.values(identities)) {
-      const value = getOoxmlAttribute(node, name.namespaceUri, name.localName);
-      if (value) used.add(value.toUpperCase());
-    }
+function copyTableBandNodes(context, items, wholeTable = false) {
+  const drawings = new Set();
+  if (wholeTable) visit(context.root, node => {
+    if (node.name.localName === 'docPr') drawings.add(getOoxmlAttribute(node, '', 'id'));
   });
-  let index = 0;
-  const identity = length => {
-    let value;
-    do {
-      value = deterministicWordIdentifier(context.partPath, 'table-band-copy', from + '/' + to + '/' + index++, length, 0).toUpperCase();
-    } while (used.has(value));
-    used.add(value);
-    return value;
-  };
   const copies=items.map(item => {
     const node = cloneOoxmlNode(item);
     const assign = copy => {
@@ -192,11 +174,9 @@ function copyTableBandNodes(context, items, from, to, wholeTable = false) {
         setOoxmlAttribute(copy, ooxmlName('', 'id', ''), id);
       }
       if (wholeTable) reidentifyWordDrawing(copy);
-      if (isWord(copy, 'p')) {
-        setOoxmlAttribute(copy, identities.paragraph, identity(8));
-        setOoxmlAttribute(copy, identities.text, undefined);
-      } else if (['tbl', 'tr', 'tc'].includes(copy.name.localName) && copy.name.namespaceUri === context.wordNamespace) {
-        setOoxmlAttribute(copy, identities.structure, identity(32).toLowerCase());
+      if (isWord(copy, 'p') || isWord(copy, 'tr')) reidentifyWordText(copy);
+      if (['tbl', 'tr', 'tc'].includes(copy.name.localName) && copy.name.namespaceUri === context.wordNamespace) {
+        setOoxmlAttribute(copy, ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers), nextDocumentIdentifierBytes(16).toString('hex'));
       }
     };
     assign(node);

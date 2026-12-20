@@ -587,8 +587,9 @@ function sectionBreakAtWordCaret(context, paragraph, bodyIndex, offset) {
 
     ensureStableParagraphIdentifiers(context);
     const added = createParagraph(context, []);
-    added.attributes.push(...paragraph.attributes.filter(({ name }) => name.namespaceUri !== OOXML_NAMESPACE.word2010
-        || name.localName !== 'paraId' && name.localName !== 'textId').map(({ name, value }) => ({ name, value })));
+    added.attributes.push(...paragraph.attributes.filter(({ name }) =>
+        !(name.namespaceUri === OOXML_NAMESPACE.word2010 && ['paraId', 'textId'].includes(name.localName))
+        && !(name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'id')).map(({ name, value }) => ({ name, value })));
     const addedProperties = properties ? cloneOoxmlNode(properties) : undefined;
     if (addedProperties) {
         removeDirectWordChild(addedProperties, 'pPrChange');

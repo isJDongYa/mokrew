@@ -166,7 +166,12 @@ function reindexMergeRecipient(context, copy, number, path) {
   const existingIds = findOoxmlElements(context.root, namespace, 'bookmarkStart').map(node => Number(getOoxmlAttribute(node, namespace, 'id'))).filter(Number.isSafeInteger);
   let bookmarkID = existingIds.reduce((largest, item) => Math.max(largest, item), 0) + 1;
   let drawingID = 1;
+  const paragraphIds = new Set();
   visitOoxmlElements(context.body, node => {
+    const native = getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId');
+    if (native) paragraphIds.add(native.toUpperCase());
+    const privateId = isWord(node,'p') && getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
+    if (privateId) paragraphIds.add(privateId.toUpperCase());
     if (node.name.localName !== 'docPr') return;
     const value = Number(getOoxmlAttribute(node, '', 'id'));
     if (Number.isSafeInteger(value)) drawingID = Math.max(drawingID, value + 1);
@@ -174,13 +179,23 @@ function reindexMergeRecipient(context, copy, number, path) {
   let index = 0;
   visitOoxmlElements(copy, node => {
     const name = node.name.localName;
-    if (isWord(node, 'p') && getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId')) {
-      setOoxmlAttribute(node, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010),
-        deterministicWordIdentifier(path, 'merge-paragraph-' + number, index++, 8, 0).toUpperCase());
+    if ((isWord(node, 'p') || isWord(node, 'tr')) && getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId')) {
+      let id;
+      do {
+        const value = deterministicWordIdentifier(path, 'merge-paragraph-' + number, index++, 8, 0);
+        id = (parseInt(value,16) & 0x7fffffff).toString(16).toUpperCase().padStart(8,'0');
+      } while (id === '00000000' || paragraphIds.has(id));
+      paragraphIds.add(id);
+      setOoxmlAttribute(node, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), id);
+      setOoxmlAttribute(node, ooxmlName('w14', 'textId', OOXML_NAMESPACE.word2010), undefined);
     }
     if (getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')) {
-      setOoxmlAttribute(node, ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers),
-        deterministicWordIdentifier(path, 'merge-' + name + '-' + number, index++, 32, 0));
+      let key;
+      do {
+        key = deterministicWordIdentifier(path, 'merge-' + name + '-' + number, index++, name === 'p' ? 8 : 32, 0);
+      } while (name === 'p' && paragraphIds.has(key.toUpperCase()));
+      if (name === 'p') paragraphIds.add(key.toUpperCase());
+      setOoxmlAttribute(node, ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), key);
     }
     if (name === 'docPr' && getOoxmlAttribute(node, '', 'id')) setOoxmlAttribute(node, ooxmlName('', 'id', ''), String(drawingID++));
     if (!isWord(node, 'bookmarkStart')) return;

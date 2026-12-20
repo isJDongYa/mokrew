@@ -1000,6 +1000,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
             return {
                 id: rowId,
                 ...optional('paraId', getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')),
+                ...optional('textId', getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'textId')),
                 ...optional('parentContentControlId', rowLocation.parentContentControlId),
                 ...optional('sourceSpan', rowAnchor?.span),
                 ...(reviewMarkers.length ? { reviewMarkers } : {}),

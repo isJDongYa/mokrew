@@ -275,6 +275,8 @@ try {
       vmlPreset: ['./check-docx-vml-position-desktop.mjs','files','vmlPreset'],
       vendorPreserve: ['./check-docx-legacy-ownership-desktop.mjs','vendor','vendorPreserve'],
       mirrorOn: ['./check-docx-mirror-desktop.mjs','files','mirrorOn'],
+      rowCopy: ['./check-docx-row-identities-desktop.mjs','files','rowCopy'],
+      rowConflict: ['./check-docx-row-identities-desktop.mjs','files','rowConflict'],
       floatToPage: ['./check-docx-floating-column-desktop.mjs','files','floatToPage'],
       floatToColumn: ['./check-docx-floating-column-desktop.mjs','files','floatToColumn'],
       floatBreakOn: ['./check-docx-floating-break-desktop.mjs','files','floatBreakOn'],

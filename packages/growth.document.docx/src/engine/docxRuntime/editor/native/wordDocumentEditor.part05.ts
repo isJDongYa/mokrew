@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
 import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
-import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
+import { nativeWordIdentifier } from '../../wordIdentifiers.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
 import { wordNamespaces, applyWordDocumentCommand, materializeWordAltChunk, deleteWordAltChunk, createAltChunkMaterializedBlock, altChunkRunEdit, requireWordAltChunkTarget, updateWordContentControl, insertWordRepeatingSectionItem, deleteWordRepeatingSectionItem, openWordContentControl, wordContentControlType, assertWordContentControlEditable, parseContentControlBoolean, patchWordCheckbox, setExistingOrWordAttribute, replaceWordContentControlText, wordDataBinding, repeatingSectionItemIndex, requireWordRepeatingSection, wordRepeatingSectionItems, assertRepeatingSectionItemMutationAllowed, assertArrayIndex, resolveRepeatingSectionBinding, renumberClonedContentControls, clearClonedRepeatingSectionItem, clearCustomXmlLeafValues } from './wordDocumentEditor.part01.js';
@@ -966,8 +966,10 @@ function nextNumericId(used, preferred) {
 
 function createParagraph(context, runs, format, requestedId) {
     const id = requestedId === undefined ? randomWordId() : validatedNewParagraphIdentifier(context, requestedId);
-    const paragraph = wordElement(context, 'p', [attribute(ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), id)]);
-    ensureIgnorableNamespace(context.root, 'w14', OOXML_NAMESPACE.word2010);
+    const identity = nativeWordIdentifier(id) ? ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010)
+        : ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
+    const paragraph = wordElement(context, 'p', [attribute(identity, id)]);
+    ensureIgnorableNamespace(context.root, identity.prefix, identity.namespaceUri);
     paragraph.children.push(...runs.map((run) => createEditableRunNode(context, run)));
     if (format)
         patchParagraphFormat(context, paragraph, format);
@@ -979,7 +981,9 @@ function validatedNewParagraphIdentifier(context, value) {
     if (!match)
         throw new TypeError(`DOCX paragraph id is invalid: ${value}`);
     const id = match[1].toUpperCase();
-    if (wordParagraphs(context).some((paragraph, index) => paragraphId(paragraph, index).toLowerCase() === `word:para:${id}`.toLowerCase()))
+    if (wordParagraphs(context).some((paragraph, index) => paragraphId(paragraph, index).toLowerCase() === `word:para:${id}`.toLowerCase())
+        || findOoxmlElements(context.document, context.wordNamespace, 'tr').some(row =>
+            getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase() === id))
         throw new Error(`DOCX paragraph id already exists: ${value}`);
     return id;
 }

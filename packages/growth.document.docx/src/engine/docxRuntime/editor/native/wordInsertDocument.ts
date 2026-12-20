@@ -244,6 +244,7 @@ export function insertWordDocument(entries,dest,context,command) {
       let id=randomWordId();
       while (paragraphIds.has(id)) id=randomWordId();
       paragraphIds.add(id);
+      setOoxmlAttribute(node,ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers),undefined);
       setOoxmlAttribute(node,ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),id);
     }
     for (const child of childOoxmlElements(node)) walk(child,owner,target);

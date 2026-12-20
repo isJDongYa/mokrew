@@ -20,6 +20,9 @@ function indexOf(ast: any) {
   const duplicates = new Set<string>();
   function visitXml(node: any, path: number[]) {
     if (node.kind === 'element' && ['sdt', 'txbxContent', 'ins', 'del', 'moveFrom', 'moveTo', 'AlternateContent'].includes(node.name.localName)) return;
+    // An edit in a versioned row may advance both text stamps. Let the
+    // enclosing transaction reconcile its ancestors in one draft.
+    if (node.name?.localName === 'tr' && hasTextVersion(node)) return;
     const id = inlineParagraphId(node);
     if (id) {
       const key = id.toLowerCase();

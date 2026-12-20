@@ -1431,7 +1431,7 @@ export function projectEditedInlineParagraph(source, input, propertiesChanged = 
         const text = runs.length === 1 ? value : previous.text.slice(0,offset) + value + previous.text.slice(limit);
         inlineIds.set(source, input.id);
         bindParagraphInputs(runs, { source, input });
-        return { runs, text };
+        return { runs, text, ...optional('textId', getOoxmlAttribute(source, OOXML_NAMESPACE.word2010, 'textId')) };
     }
     const { paragraphRun, relationships, styles, themeFonts, documentPart } = input;
     const inline = parseInlineNodes(source.children, {
@@ -1440,7 +1440,8 @@ export function projectEditedInlineParagraph(source, input, propertiesChanged = 
     }, { documentPart, styles, themeFonts, hiddenFieldText: new WeakSet(), fieldResultNodes: new WeakMap() });
     inlineIds.set(source, input.id);
     bindParagraphInputs(inline.runs, { source, input });
-    const result = { runs: inline.runs, text: inline.runs.map(run => run.text).join('') };
+    const result = { runs: inline.runs, text: inline.runs.map(run => run.text).join(''),
+        ...optional('textId', getOoxmlAttribute(source, OOXML_NAMESPACE.word2010, 'textId')) };
     if (!propertiesChanged) return result;
     const directParagraphFormat = parseParagraphProperties(directWordChild(source, 'pPr'));
     return { ...result, directParagraphFormat,
@@ -1537,6 +1538,8 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
     const block = {
         type: 'paragraph',
         id,
+        ...optional('paraId', getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId')),
+        ...optional('textId', getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'textId')),
         ...optional('sourceSpan', anchor?.span),
         ...optional('parentContentControlId', location.parentContentControlId),
         text,

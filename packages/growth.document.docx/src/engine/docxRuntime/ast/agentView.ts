@@ -27,7 +27,7 @@ type Paragraph = Fields & {
 type Cell = {
   id: string; parentContentControlId?: string; gridColumnIndex: number; colSpan?: number; verticalMerge?: string; blocks: readonly Block[];
 };
-type Row = { id: string; paraId?: string; parentContentControlId?: string; repeatHeader?: boolean; gridBefore?: number; gridAfter?: number; cells: readonly Cell[] };
+type Row = { id: string; paraId?: string; textId?: string; parentContentControlId?: string; repeatHeader?: boolean; gridBefore?: number; gridAfter?: number; cells: readonly Cell[] };
 type Table = {
   type: 'table'; id: string; parentContentControlId?: string; caption?: string; columnWidths: readonly number[]; rows: readonly Row[];
 };
@@ -272,6 +272,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     });
   }
   return {
+    ...pickProperties(paragraph, ['paraId','textId']),
     type: paragraph.type, id: paragraph.id, styleId: paragraph.styleId, outlineLevel: paragraph.outlineLevel,
     interval: 'half-open', length: text.length, startOffset: offset, endOffset, text: text.slice(offset, endOffset),
     nextOffset: endOffset < text.length ? endOffset : undefined, runs,
@@ -302,7 +303,7 @@ function readTable(table: Table, offset: number, limit: number, column?: number,
       } : {column,columnWidth:table.columnWidths[column-1]}),
     },
     ...arrayPage(table.rows, offset, limit, (row, index) => ({
-      ...(row.paraId ? {paraId:row.paraId} : {}),
+      ...pickProperties(row,['paraId','textId']),
       ...(row.parentContentControlId ? { parentContentControlId:row.parentContentControlId } : {}),
       id: row.id, row: index + 1, repeatHeader:row.repeatHeader===true, gridBefore: row.gridBefore, gridAfter: row.gridAfter,
       ...pickProperties(row,['height','heightRule','cantSplit']),

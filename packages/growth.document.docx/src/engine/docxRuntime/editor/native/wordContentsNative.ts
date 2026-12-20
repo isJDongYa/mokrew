@@ -81,9 +81,11 @@ export function writeWordHeadingContents(context, command) {
         const contents = command.hyperlinks && name
             ? [wordElement(context, 'hyperlink', [wordAttribute(context, 'anchor', name), wordAttribute(context, 'history', '1')], runs)]
             : runs;
-        const requestedId = index === 0 && group && getOoxmlAttribute(group.start, OOXML_NAMESPACE.word2010, 'paraId');
+        const previousId = index === 0 && group && group.start.attributes.find(({name}) =>
+            name.namespaceUri === OOXML_NAMESPACE.word2010 && name.localName === 'paraId'
+            || name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'id');
         return wordElement(context, 'p', [
-            { name: ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), value: requestedId || idFor() },
+            previousId ? { ...previousId } : { name: ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), value: idFor() },
         ], [properties, ...contents]);
     });
     const first = nodes[0];

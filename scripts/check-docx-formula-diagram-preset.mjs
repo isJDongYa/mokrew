@@ -108,7 +108,7 @@ for(const target of [1,0,2])await trial('WC-096','D047','math-delete-'+target,ma
   return {command:{kind:'word.deleteMath',mathId:selected.id},verify(current){
     const after=equations(current);
     assert.equal(after.length,2);
-    assert.equal(xml(current,main).split('<w:body>')[1].replace(/ w14:paraId="E[0-9A-F]{7}"/gu,''),exact.split('<w:body>')[1],'only that OMML root is removed');
+    assert.equal(xml(current,main).split('<w:body>')[1].replace(/ eink:id="E[0-9A-F]{7}"/gu,''),exact.split('<w:body>')[1],'only that OMML root is removed');
     assert.equal(current.ast().word.blocks.find(p=>p.id===paragraph).text,expected);
     const kept=objects.filter((_,i)=>i!==target);
     for(const [i,obj] of after.entries()){

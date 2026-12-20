@@ -15,7 +15,7 @@ import { parseWordDocumentSettings, parseWordFontTable, parseWordWebSettings, wo
 import { parseWordExtensions } from './wordExtension.js';
 import { parseRelationships, resolveOfficeDocumentPart, } from '@mokrew/document/opc/projection/xml';
 import { parseWordChartContent, parseWordDiagramContent, } from './wordDrawing.js';
-import { stableWordNodeId, syntheticWordParagraphId } from '../wordIdentifiers.js';
+import { stableWordNodeId, storedWordParagraphId, syntheticWordParagraphId } from '../wordIdentifiers.js';
 import { parseWordCustomXmlStores, resolveWordCustomXmlBinding, summarizeWordCustomXmlStore, wordCustomXmlSelectionValue, } from './customXmlBinding.js';
 import { DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordContent, parseWordGlossary, parseRevisionSummaries, deduplicateWordStructuralRevisionSummaries, collapseWordMoveRevisionSummaries, collapseWordMoveRevisionSide, parseWordMovePairMetadata, revisionSummaryType, revisionSummaryText, wordToggleEnabled, parseStyles, parseStylePropertySet, optionalStyleProperty, mergeStylePropertySets, mergeStylePropertyElements, stylePropertyElementIdentity, resolveLinkedStyle, parseLatentStyles, latentStyleSummary, optionalOnOffAttribute, wordBooleanValue, styleToggleSummary, optionalNumberSummary, parseTableStyle, mergeTableStyle, mergeTableSurface, mergeTableCellSurface, parseNumbering, parseNumberingLevel, parseWordBlocks, parseAltChunk, parseParagraph } from './word.part01.js';
 import { parseInlineNodes, parseOfficeMathElement, parseRun, wordDynamicBlockKind, parseWordPositionalTab, parseWordRuby, parseRunImages, parseWordInkContent, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber, parseTable, parseTableSurface, parseTableRowSurface, parseTableCellSurface, parseTableLook, tableConditionalStyles } from './word.part02.js';
@@ -642,7 +642,7 @@ function blockText(blocks) {
 }
 
 function paragraphIdentifier(paragraph, index) {
-    const nativeId = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
+    const nativeId = storedWordParagraphId(paragraph);
     return `word:para:${nativeId ?? syntheticWordParagraphId(index)}`;
 }
 

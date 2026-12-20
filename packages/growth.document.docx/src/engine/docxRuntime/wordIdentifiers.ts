@@ -12,6 +12,20 @@ export function wordSupplementarySymbolMarker(node, text) {
         name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'symbol' && value === code);
 }
 
+// MS-DOCX §§2.6.2.3–4 restrict paraId and textId to positive 31-bit
+// integers. Synthetic paragraph addresses use the private structural
+// namespace, just like table and cell addresses.
+export function nativeWordIdentifier(value) {
+    return /^[0-7][\da-f]{7}$/iu.test(value) && value !== '00000000';
+}
+
+export function storedWordParagraphId(node) {
+    const id = getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId');
+    if (id !== undefined) return id;
+    const structural = getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
+    return /^[\da-f]{8}$/iu.test(structural) ? structural : undefined;
+}
+
 export function syntheticWordParagraphId(index) {
     if (!Number.isSafeInteger(index) || index < 0 || index > 0x0fff_ffff) {
         throw new RangeError(`DOCX paragraph index is outside the stable id range: ${index}`);

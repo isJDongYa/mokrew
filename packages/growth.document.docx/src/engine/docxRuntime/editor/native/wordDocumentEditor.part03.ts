@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { reidentifyWordText } from './wordIdentifiers.js';
 import { extendedSymbol, setExtendedSymbol } from '../../wordExtendedSymbol.js';
 import { usesIntrinsicResult } from '../../wordIntrinsicFields.js';
 import { cacheNamespace } from '../../fieldCache.js';
@@ -1495,7 +1496,7 @@ function moveWordParagraphs(context, command, trackChanges) {
     const destinationParagraphs = sourceParagraphs.map((paragraph) => {
         markMovedParagraph(context, paragraph, 'moveFrom', nextId, author, date);
         const destination = cloneOoxmlNode(paragraph);
-        setOoxmlAttribute(destination, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), randomWordId());
+        reidentifyWordText(destination);
         replaceMovedParagraphKind(context, destination, 'moveFrom', 'moveTo', nextId, author, date);
         return destination;
     });

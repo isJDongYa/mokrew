@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
 import { bindingChecksumNamespace } from '../../wordBindingChecksum.js';
 import { controlFormattingPermission, wordRepeatedSection } from '../../parser/wordOfficeFeatures.js';
 import { removeControlLinks } from '../../wordControlLinks.js';
@@ -1454,9 +1455,13 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
     const clone = cloneOoxmlNode(sourceItem);
     renumberClonedContentControls(target.root, clone);
     ensureIgnorableNamespace(target.root, 'w14', OOXML_NAMESPACE.word2010);
-    for (const paragraph of findOoxmlElements(clone, clone.name.namespaceUri, 'p')) {
-        setOoxmlAttribute(paragraph, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), randomWordId());
-    }
+    visit(clone, node => {
+        if (isWord(node,'p') || isWord(node,'tr')) reidentifyWordText(node);
+        if (node.name.namespaceUri === clone.name.namespaceUri && ['tbl','tr','tc'].includes(node.name.localName)
+            && getOoxmlAttribute(node,OOXML_NAMESPACE.mokrewWordIdentifiers,'id'))
+            setOoxmlAttribute(node,ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers), nextDocumentIdentifierBytes(16).toString('hex'));
+        reidentifyWordDrawing(node);
+    });
     if (command.copy!==undefined && typeof command.copy!=='boolean') throw new TypeError('Invalid repeating section copy option');
     if (command.copy!==true) clearClonedRepeatingSectionItem(clone);
     // Media relationships may be shared. Drawing identities must remain unique.
@@ -1469,7 +1474,6 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
         while(used.has(String(next)))next++;
         setOoxmlAttribute(n,attr.name,String(next++));
     }
-    visit(clone,reidentifyWordDrawing);
     remapCopiedDrawingExtensions([clone]);
     const sourceIndex = repeating.content.children.indexOf(sourceItem);
     repeating.content.children.splice(sourceIndex + (command.position === 'after' ? 1 : 0), 0, clone);
