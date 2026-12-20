@@ -141,7 +141,8 @@ export const library=['docx-43-east-canal-shift-register.docx'];
 
 export async function checkDocParts(c){
   const key=process.env.MOKREW_DOCX_SCENARIO,existing=key==='savedDocParts';
-  const name=existing?library[0]:form[0];
+  const forms=key==='quickForms',general=forms||key==='quickText';
+  const name=general?book[0]:existing?library[0]:form[0];
   const {t,d,note,wait,history}=await session(c,key,name);
   await c.resize(1790,976);
   const state=async()=>({
@@ -159,10 +160,13 @@ export async function checkDocParts(c){
     if(!await d.node(tab,'n.ariaSelected==="true"'))await d.click(tab);
     await d.tool('文档部件');await d.observe(menu('自动图文集'));
     const entries=await list();assert.deepEqual(entries,['日期','窗体','自动图文集','域…']);
-    await d.click(menu('自动图文集'));await d.observe(menu('复核意见'));
+    const submenu=menu(forms?'窗体':'自动图文集');
+    if(general)await c.call('Input.dispatchMouseEvent',{type:'mouseMoved',...await c.mousePoint(submenu),buttons:0});
+    else await d.click(submenu);
+    await d.observe(menu(forms?'复核日期':'复核意见'));
     const library=(await list()).filter(item=>!entries.includes(item));
     note(label,{entries,library});
-    assert.deepEqual(library,['摘要','联系信息','复核意见',...(existing?['Gate release note']:[])]);
+    assert.deepEqual(library,forms?['文本','复核日期','复选框']:['摘要','联系信息','复核意见',...(existing?['Gate release note']:[])]);
     await c.shot(label);
   };
   const edit=async(label,fn)=>{
@@ -176,14 +180,46 @@ export async function checkDocParts(c){
   if(await d.node(menu('自动图文集'),'!!n'))await d.press('Escape','Escape',27);
   await wait(depth);assert.deepEqual(await state(),initial);
   await show('chosen');
+  const at=initial.body.findIndex(p=>p.id===spot.id)+1;
+  if(forms){
+    await edit('inserted',()=>d.click(menu('文本')));
+    const child=current.controls.find(ctrl=>ctrl.type==='plain-text'&&ctrl.title==='文本');
+    assert.ok(child.showingPlaceholder);assert.equal(child.text,'请在此处输入文字');
+    assert.equal(current.body[at].parentContentControlId,child.id);
+    const input='.office-page [data-word-control-id="'+child.id+'"]';
+    await d.observe(input);await d.clickGlyph(input,2);
+    const value='北岸检查完成';
+    await edit('filled',()=>d.typing(value));
+    const filled=current.controls.find(ctrl=>ctrl.id===child.id);
+    assert.equal(filled.text,value);assert.ok(!filled.showingPlaceholder);
+    assert.deepEqual(current.body.filter((_,i)=>i!==at),initial.body);
+    const back=paper(spot.id);await d.clickGlyph(back,2);await d.select(back,back,2,2);
+    const pos=await d.cursor();assert.equal(pos.id,spot.id);assert.equal(pos.offset,2);
+    await edit('outside',()=>d.typing('核'));
+    assert.equal(current.body[at-1].preview,spot.preview.slice(0,2)+'核'+spot.preview.slice(2));
+    assert.deepEqual(current.controls.find(ctrl=>ctrl.id===child.id),filled);
+    await t.pages('live');await t.reopen();await t.pages('reopened');
+    const cold=await state();note('cold',cold);assert.deepEqual(cold,current);await c.shot('reopened');
+    c.passed('UI-I118');return;
+  }
   const title=existing?'Gate release note':'复核意见';
   await edit('inserted',()=>d.click(menu(title)));
   const part=current.controls.find(item=>item.type==='building-block'&&item.title===title);
   assert.ok(part);
   const category=existing?{gallery:'autoText',category:'Shift handover',unique:false}:{gallery:'Quick Parts',category:'General',unique:false};
   assert.deepEqual(part.buildingBlock,category);
-  const at=initial.body.findIndex(p=>p.id===spot.id)+1;
   assert.equal(current.body[at].preview,title);
+  const formatting=async()=>{
+    const group=[];
+    for(const item of current.body.slice(at,at+2)){
+      const p=await t.read({scope:'paragraph',id:item.id});
+      group.push(p.runs.map(r=>[r.text,!!r.bold]));
+    }
+    note('styles',{group});
+    assert.deepEqual(group[0],[[title,true]]);assert.ok(group[1].every(r=>!r[1]));
+    assert.deepEqual(current.body.filter((_,i)=>i<at||i>at+1),initial.body);
+  };
+  await formatting();
   assert.equal(current.body[at].parentContentControlId,part.id);
   if(!existing){
     const prompt='请填写复核意见',value='复核完毕，资料齐全。';
@@ -206,5 +242,5 @@ export async function checkDocParts(c){
   for(const old of initial.controls)assert.deepEqual(current.controls.find(p=>p.id===old.id),old);
   await t.pages('live');await t.reopen();await t.pages('reopened');
   const cold=await state();note('cold',cold);assert.deepEqual(cold,current);await c.shot('reopened');
-  c.passed('UI-T149');
+  await formatting();c.passed('UI-T149','UI-I119');
 }

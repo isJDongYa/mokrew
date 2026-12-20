@@ -1436,6 +1436,8 @@ try {
         ['./check-docx-drop-cap-desktop.mjs','samples','dropVariants']])),
       cjkBoundary: ['./check-docx-text-breaks-desktop.mjs','kinsokuFiles','checkCjkBoundary'],
       latinWords: ['./check-docx-text-breaks-desktop.mjs','bidirectionalFiles','checkLatinWords'],
+      quickForms: ['./check-docx-bookmark-places-desktop.mjs','book','checkDocParts'],
+      quickText: ['./check-docx-bookmark-places-desktop.mjs','book','checkDocParts'],
       localDocParts: ['./check-docx-bookmark-places-desktop.mjs','form','checkDocParts'],
       savedDocParts: ['./check-docx-bookmark-places-desktop.mjs','library','checkDocParts'],
       bookmarkPlaces: ['./check-docx-bookmark-places-desktop.mjs','book','checkBookmarkPlaces'],

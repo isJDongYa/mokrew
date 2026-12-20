@@ -223,12 +223,12 @@ export function wordInsertTools(tools:OfficeTools,at:{paragraphId:string;offset:
     });
     return [
       {label:tools.label(['日期','Date']),disabled,run:()=>dates.click()},
-      {label:tools.label(['窗体','Forms']),disabled:disabled||!body,run:()=>{},children:[
+      {label:tools.label(['窗体','Forms']),disabled:disabled||!body,hoverOpen:true,run:()=>{},children:[
         control(['文本','Text'],'text',{emptyPrompt:tools.label(['请在此处输入文字','Enter text here'])}),
         control(['复核日期','Review date'],'date',{emptyPrompt:tools.label(['请选择日期','Choose a date'])}),
         control(['复选框','Checkbox'],'checkbox',{checked:false}),
       ]},
-      {label:tools.label(['自动图文集','AutoText']),disabled:disabled||!body,run:()=>{},children:[
+      {label:tools.label(['自动图文集','AutoText']),disabled:disabled||!body,hoverOpen:true,run:()=>{},children:[
         prompt(['摘要','Abstract'],['请填写摘要','Enter an abstract']),
         prompt(['联系信息','Contact details'],['请填写联系人及联系方式','Enter a name and contact details']),
         prompt(['复核意见','Review notes'],['请填写复核意见','Enter review notes']),
