@@ -1,3 +1,4 @@
+import {saveWordPictures} from './word-pictures.js';
 import { DocumentCopies, projectDocument, reviewDocument } from './compatibility.js';
 import { type Binding, DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
 import { docxSelection, docxRevisionConflict, type DocxSelection } from './docx-history.js';
@@ -2388,6 +2389,19 @@ export class Documents {
     return {...result,existingVersion:undefined};
   }
 
+  async exportWordPictures(id:string,context:ToolContext,args:Fields,signal:AbortSignal) {
+    const source=this.get(id);
+    const verify=()=>{
+      signal.throwIfAborted();
+      const current=this.get(id);
+      if(source.format!=='docx'||current.revision!==args.revision||current.version!==source.version||current.path!==source.path)
+        throw new Error('文档已变化，请重新选择图片。');
+    };
+    const path=(name:string)=>this.tools.path(context,name,{mode:'write',followTargetSymlink:false});
+    return saveWordPictures(this.files,path(string(args.path,'保存路径')),args,path,
+      resource=>this.previewResource(id,resource,args.revision),verify);
+  }
+
   async savePresentationPictures(id:string,target:string,request:Fields,signal:AbortSignal) {
     const source=this.get(id);
     const validate=()=>{
@@ -3609,6 +3623,7 @@ export const documentOperations = {
       const target=owner.tools.path(owner.context(args,signal),string(args.path,'保存路径'),{mode:'write'});
       return owner.worksheetOutput(id,args,signal,target);
     }
+    if (args.copy === 'word-pictures') return owner.exportWordPictures(id,owner.context(args,signal),args,signal);
     if (args.copy === 'pptx-pictures') {
       const context=owner.context(args,signal);
       return owner.savePresentationPictures(id,owner.tools.path(context,args.path,{mode:'write',followTargetSymlink:false}),args,signal);

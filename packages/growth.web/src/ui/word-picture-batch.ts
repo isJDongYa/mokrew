@@ -1,8 +1,10 @@
+import {imageOutputs,imageOutputOptions,type ImageOutput} from './word-picture-output.js';
 import {button,element} from './dom.js';
 import type {OfficeView} from './office-workbench.js';
 import {numeric,object,records,stringValue,type Caption,type Fields,type OfficeTools} from './office-ribbon.js';
 
 const pictureTasks={
+  ...imageOutputs,
   compress:['图片压缩','Compress pictures'],size:['修改尺寸','Resize pictures'],
   crop:['批量裁剪','Crop pictures'],rotate:['旋转所有图片','Rotate pictures'],
 } satisfies Record<string,Caption>;
@@ -13,10 +15,14 @@ export function pictureBatchMenu(view:OfficeView,locked:boolean,current=''){
     label:tools.label(current?short:title),run:()=>view.processWordPictures?.(action,current),
   });
   return tools.menu(current?['批量处理图片','Batch picture tools']:['图片批量处理','Batch pictures'],'images',locked?[]:[
+    item('export',imageOutputs.export,['导出文档内图片','Export document pictures']),
+    item('convert',imageOutputs.convert,imageOutputs.convert),
+    item('rename',imageOutputs.rename,imageOutputs.rename),
     item('compress',['压缩体积','Compress pictures'],['图片批量压缩','Compress pictures']),
     item('size',['修改尺寸','Resize pictures'],['图片批量改尺寸','Resize pictures']),
     item('crop',['裁剪','Crop'],['图片批量裁剪','Crop pictures']),
     item('rotate',['旋转','Rotate'],pictureTasks.rotate),
+    item('text',imageOutputs.text,imageOutputs.text),item('watermark',imageOutputs.watermark,['图片批量加水印','Watermark pictures']),
   ]);
 }
 
@@ -24,7 +30,7 @@ type Source={base64:string;mime:string};
 type Asset=Source & {image:HTMLImageElement;bytes:number};
 type Crop={top:number;bottom:number;left:number;right:number};
 type Preview={commands:Fields[];image:string;size:string;bytes?:number};
-type Host={read:(id:string)=>Promise<Source>;valid:()=>boolean;signal:AbortSignal};
+type Host={save:(items:ImageOutput[],single:boolean)=>void;read:(id:string)=>Promise<Source>;valid:()=>boolean;signal:AbortSignal};
 const blank={top:0,bottom:0,left:0,right:0};
 const bytes=(data:string)=>data.length*3/4-(data.endsWith('==')?2:data.endsWith('=')?1:0);
 const cm=(value:number)=>Math.round(value*254/72)/100;
@@ -67,7 +73,9 @@ function resize(item:Fields,width:number,height:number,locked:boolean) {
 
 export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureTask,current:string,host:Host){
   const label=(value:Caption)=>tools.label(value);
-  const pictures=bodyPictures(records(word.blocks));
+  const exportTask=Object.hasOwn(imageOutputs,task)?task as keyof typeof imageOutputs:undefined;
+  const single=['png','jpeg','raw'].includes(task);
+  const pictures=bodyPictures(records(word.blocks)).filter(item=>!single||item.drawingId===current);
   const dialog=element('dialog','word-settings word-picture-batch');
   const title=label(pictureTasks[task]);
   dialog.setAttribute('aria-label',title);dialog.dataset.task=task;
@@ -76,7 +84,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
   const display=element('div','word-batch-list'),summary=element('output','word-batch-summary');
   const error=element('div','word-settings-error');
   const footer=element('div','word-settings-footer');
-  const apply=button(label(['应用','Apply']),()=>{},undefined,'primary');
+  const apply=button(label(exportTask?['导出…','Export…']:['应用','Apply']),()=>{},undefined,'primary');
   apply.type='submit';apply.disabled=true;
   footer.append(button(label(['取消','Cancel']),()=>dialog.close()),apply);
   const add=<T extends HTMLElement>(name:Caption,input:T)=>{
@@ -96,10 +104,12 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     select.value=initial;return select;
   };
   const toggle=(on:boolean)=>{const field=element('input');field.type='checkbox';field.checked=on;return field};
-  const range=add(['范围','Range'],option(task==='compress'&&current?'current':'all',[
+  const range=add(['范围','Range'],option((task==='compress'||single)&&current?'current':'all',[
     ['current',['当前图片','Current picture']],['all',['正文全部图片','All body pictures']],['custom',['勾选图片','Selected pictures']],
   ]));
   range.options[0]!.disabled=!current;
+  range.disabled=single;
+  const output=exportTask&&imageOutputOptions(exportTask,{label,add,option,number,toggle});
   const fixed=object(object(word.settings).officeSettings).discardImageEditingData===true;
   const factor=number(50,1,100),quality=number(82,1,100),discard=toggle(fixed);
   const width=number(6,.01,352,.01),height=number(4,.01,352,.01),lock=toggle(true);
@@ -112,7 +122,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     add(['宽度（厘米）','Width (cm)'],width);add(['高度（厘米）','Height (cm)'],height);
     add(['锁定各图纵横比','Lock each aspect ratio'],lock);height.disabled=true;
   }else if(task==='crop')add(['裁剪比例','Crop ratio'],ratio);
-  else add(['旋转方向','Rotation'],rotation);
+  else if(task==='rotate')add(['旋转方向','Rotation'],rotation);
   const notice=element('p','word-batch-note');
   const checked=(id:string)=>range.value==='all'||range.value==='current'&&current===id;
   const cache=new Map<string,Promise<Asset>>();
@@ -177,19 +187,23 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     const sample=clipped(image,crop,Math.min(1,240/Math.max(sourceWidth,sourceHeight)));
     return {commands:[style({crop,width:w,height:h})],image:sample.toDataURL(),size:size(w,h)+' · X '+crop.left+'%  Y '+crop.top+'%'};
   };
-  let version=0,commands:Fields[]=[],busy=false;
+  let version=0,commands:Fields[]=[],exports:ImageOutput[]=[],busy=false;
   const update=async()=>{
     const round=++version;apply.disabled=true;commands=[];error.textContent='';
-    height.disabled=lock.checked;
-    notice.textContent=task==='compress'&&discard.checked
+    height.disabled=lock.checked;output?.controls();exports=[];
+    notice.textContent=output
+      ?label(['导出为本地文件。重名时自动加序号，原图和文档保持不变。','Exports local copies with unique names. Original pictures and the document stay unchanged.'])
+      :task==='compress'&&discard.checked
       ?label(['应用后只保留裁剪框内的图像。保存前可撤销。','Applying keeps the visible crop only. You can undo the change.'])
       :label(['仅处理正文中的内嵌 PNG 和 JPEG。未勾选的图片保持原样。','Only embedded PNG and JPEG body pictures are processed. Unchecked pictures are unchanged.']);
     const selected=rows.filter(row=>row.check.checked);
     const stats=selected.length+' / '+rows.length+' · '+new Set(selected.map(r=>r.resource)).size+label([' 个源文件',' source files']);
     summary.textContent=stats;
     if(!form.checkValidity()||busy){display.setAttribute('aria-busy','false');return}
+    let names:Map<string,string>|undefined;
+    try{names=output?.names(selected)}catch(reason){error.textContent=String(reason);display.setAttribute('aria-busy','false');return}
     display.setAttribute('aria-busy','true');
-    const next:Fields[]=[];
+    const next:Fields[]=[],files:ImageOutput[]=[];
     let original=0,estimate=0,failed=false;
     for(const row of rows){
       if(round!==version||!dialog.open)return;
@@ -205,6 +219,23 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
           row.description.textContent=asset.image.naturalWidth+' × '+asset.image.naturalHeight+' px · '+asset.bytes+' B';
           continue;
         }
+        if(output){
+          const name=names?.get(row.id),image=asset.image;
+          row.thumbnail.src=image.src;
+          if(!name){
+            row.description.textContent=label(['已选择相同源文件','Shared source already selected']);
+            continue;
+          }
+          const next:ImageOutput={name,resource:row.resource};
+          let width=image.naturalWidth,height=image.naturalHeight;
+          if(output.format.value!=='source'){
+            const canvas=clipped(image,output.visible.checked?cropOf(row.item):blank,1);
+            const url=output.draw(canvas);next.raster=url.split(',')[1]!;
+            row.thumbnail.src=url;width=canvas.width;height=canvas.height;
+          }
+          row.description.textContent=name+' · '+width+' × '+height+' px';
+          files.push(next);continue;
+        }
         const result=preview(row,asset);
         row.thumbnail.src=result.image;
         row.thumbnail.style.transform='rotate('+numeric(result.commands[0]!.rotation??row.item.rotation)+'deg)';
@@ -218,10 +249,11 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
       }
     }
     if(round!==version)return;
+    if(output)summary.textContent=stats+' · '+files.length+label([' 个文件',' files']);
     if(estimate)summary.textContent=stats+' · '+label(['按引用合计 ','By reference '])+original+' → '+estimate+' B';
     if(failed)error.textContent=label(['请取消勾选无法处理的图片。','Deselect pictures that could not be processed.']);
     display.setAttribute('aria-busy','false');commands=next;
-    apply.disabled=failed||!commands.length;
+    exports=files;apply.disabled=failed||!(output?files:commands).length;
   };
   form.addEventListener('change',event=>{
     if(event.target===range&&range.value!=='custom')for(const row of rows)row.check.checked=!row.check.disabled&&checked(row.id);
@@ -229,11 +261,12 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     void update();
   });
   form.addEventListener('input',event=>{
-    if(event.target instanceof HTMLInputElement&&event.target.type==='number')void update();
+    if(event.target instanceof HTMLInputElement&&['number','text','color'].includes(event.target.type))void update();
   });
   form.onsubmit=async event=>{
-    event.preventDefault();if(busy||apply.disabled||!commands.length)return;
+    event.preventDefault();if(busy||apply.disabled)return;
     if(!host.valid()){error.textContent=label(['文档已变化，请重新打开图片工具。','The document changed. Reopen picture tools.']);return}
+    if(output){dialog.close();host.save(exports,output.single);return}
     busy=true;apply.disabled=true;
     try{
       await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
