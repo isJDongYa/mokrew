@@ -557,6 +557,8 @@ try {
       tabCloseOther: ['./check-docx-tab-close-desktop.mjs','fixtures','checkOther'],
       tabCloseAll: ['./check-docx-tab-close-desktop.mjs','fixtures','checkAll'],
       wordTabSave: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkSave'],
+      wordTabProperties: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkProperties'],
+      wordTabHistory: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkHistory'],
       wordTabSaveAs: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkSaveAs'],
       tabClosePin: ['./check-docx-tab-close-desktop.mjs','fixtures','checkPin'],
       tabCloseRight: ['./check-docx-tab-close-desktop.mjs','fixtures','checkRight'],

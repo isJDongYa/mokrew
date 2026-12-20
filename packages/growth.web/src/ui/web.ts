@@ -42,6 +42,8 @@ import type { ManagementPage, Preferences, SettingsSection } from './management.
 import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
 import { keepPathPickerOpen, openPathPicker } from './path-picker.js';
+import { openWordFileDetails } from './word-file-details.js';
+import { openOfficeFileVersions } from './word-file-versions.js';
 import { rememberWordDocument } from './word-open-document.js';
 import { rememberWorkbook, showSheetTabMenu, workbookTab } from './sheet-file-menu.js';
 import { failedSlideTexts, slideTextDraftsFor } from './slide-text-drafts.js';
@@ -2033,6 +2035,29 @@ export class Workbench {
       if (word) save.focus();
     });
   }
+  private async inspectWordTab(tab:Tab,page:'properties'|'history'):Promise<void> {
+    const panel=this.windows.get('editor')?.panel;
+    if (!panel) return;
+    if (panel.key===tabKey(tab) && panel.inspectWordTab) return panel.inspectWordTab(page);
+    // A background tab has no mounted editor. Read its own session without
+    // selecting it, so the editor's draft and selection stay in place.
+    const restore=panel.preserveCloseSelection?.();
+    const scope=this.documentScope(tab);
+    const {document:source,content}=page==='properties'
+      ? await this.api<{document:OpenDocument;content:Record<string,unknown>}>('document.preview',{...scope,view:'workbench'})
+      : {document:await this.api<OpenDocument>('document.status',scope),content:{}};
+    if (source.format!=='docx' || source.id!==tab.resource || this.windows.get('editor')?.panel!==panel ||
+        !this.editorTabs(tab)?.files.includes(tab) || document.querySelector('dialog[open]')) return;
+    const controller=new AbortController();
+    const modal=page==='properties'
+      ? openWordFileDetails(this,source,content,controller.signal,page,undefined,undefined,{workspace:scope.workspace})
+      : openOfficeFileVersions(this,scope,source,controller.signal,
+          path=>this.openPath(path,tab.workspaceId,undefined,tab),'docx',undefined,page);
+    modal?.addEventListener('close',()=>{
+      controller.abort();
+      if (this.windows.get('editor')?.panel===panel && !document.querySelector('dialog[open]')) restore?.();
+    },{once:true});
+  }
   private async saveWordTab(tab:Tab,asCopy:boolean):Promise<void> {
     const key=tabKey(tab);
     const panel=this.windows.get('editor')?.panel;
@@ -2174,6 +2199,8 @@ export class Workbench {
       this.popups.menu(anchor,[
         {label:this.tr('save'),icon:'save',sample:()=>element('span','word-tab-save'),run:()=>this.act(()=>this.saveWordTab(tab,false))},
         {label:this.tr('saveAs'),icon:'save-all',sample:()=>element('span','word-tab-save-as'),run:()=>this.act(()=>this.saveWordTab(tab,true))},
+        {label:this.language==='en'?'Version history':'历史版本',icon:'history',run:()=>this.act(()=>this.inspectWordTab(tab,'history'))},
+        {label:this.language==='en'?'Properties':'属性',icon:'info',run:()=>this.act(()=>this.inspectWordTab(tab,'properties'))},
         {label:this.language==='en'?(pin?'Unpin':'Pin tab'):(pin?'取消固定':'固定标签'),icon:'pin',run:()=>this.toggleWordPin(tab)},
         {label:this.tr('close'),icon:'x',separated:true,disabled:pin,run:()=>this.closeTabs([tab])},
         {label:this.language==='en'?'Close others':'关闭其他',disabled:!others.length,run:()=>this.closeTabs(others)},

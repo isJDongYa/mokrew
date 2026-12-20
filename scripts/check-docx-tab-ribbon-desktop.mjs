@@ -13,12 +13,14 @@ const btn=(root,label)=>root+' button[aria-label='+q(label)+']';
 const p='.document-body .office-page p[data-paragraph="word:para:E0000001"]';
 export const checkSave=context=>check(context,false);
 export const checkSaveAs=context=>check(context,true);
-async function check(ctx,as){
+export const checkProperties=context=>check(context,false,'z030');
+export const checkHistory=context=>check(context,false,'z029');
+async function check(ctx,as,inspect){
   const d=localDocxDriver(ctx);
   const {project,mediaFixture,call,resize,evaluate,mousePoint,mouseClick,shot,activeDocument,until,host,passed,waitForFolder}=ctx;
   const src=join(mediaFixture,'__echoink_document_fixtures__','docx',name);
   const original=sha(readFileSync(src));
-  const key=as?'z022':'z021';
+  const key=inspect??(as?'z022':'z021');
   const report={source:original,events:[]};
   const idle=()=>evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   const log=(stage,extra)=>{report.events.push({stage,...extra});d.record(key,null,report)};
@@ -59,14 +61,108 @@ async function check(ctx,as){
     const [left,right]=actions;
     assert.ok(left.width>0&&right.width>0&&right.x>=left.x+left.width);
     assert.ok(Math.abs(left.y+left.height/2-right.y-right.height/2)<1);
-    log('menu',{target:i,point,actions,titles:await titles()});assert.equal(await activeDocument(),ids[1]);
+    log('menu',{target:i,point,actions,titles:await titles()});assert.equal(await activeDocument(),ids.at(-1));
   };
   await resize(1690,1000);
+  const details='.word-file-details[open]',field=details+' input[aria-label="标题"]';
+  const preview=async(id,view='workbench')=>(await host.runtime.dispatch('document.preview',{id,view})).content;
+  const metadata=async id=>(await preview(id)).wordPackage.properties.core;
+  const title=i=>'北湾观测站运行手册'+mark[i];
+  const selection=()=>evaluate('({text:getSelection().toString(),direction:getSelection().direction,owner:getSelection().focusNode?.parentElement?.closest("[data-paragraph]")?.dataset.paragraph})');
+  const rename=async i=>{
+    const original=await metadata(ids[i]);
+    await right(i);await click(btn(menu,'属性'));await d.observe(field);
+    await evaluate('document.querySelector('+q(field)+').select()');
+    await d.typing(title(i));await click(btn(details,'确定'));
+    const changed=async()=>(await metadata(ids[i])).title===title(i);
+    await until(changed,'new title in the active tab');
+    await d.roundtrip(async()=>(await metadata(ids[i])).title===original.title,changed);
+    log('rename',{i,original,updated:await metadata(ids[i]),undoRedo:true});
+  };
+  const properties=async i=>{
+    await right(i);await shot(key+'-target-'+i);await click(btn(menu,'属性'));
+    const bytes=statSync(files[i]).size;
+    await d.observe(details+' [data-word-file-bytes="'+bytes+'"]');
+    const rows=await evaluate('Object.fromEntries(Array.from(document.querySelectorAll('+q(details+' dt')+'),dt=>[dt.innerText,dt.nextElementSibling.querySelector("input")?.value??dt.nextElementSibling.innerText]))');
+    const core=await metadata(ids[i]);
+    log('properties',{i,rows,bytes,core});
+    assert.equal(rows.文件名,name);assert.equal(rows.位置,files[i]);assert.equal(rows.格式,'DOCX');
+    assert.equal(rows.标题,title(i));assert.equal(rows.主题,core.subject);assert.equal(rows.作者,core.creator);
+    assert.equal(rows.保存状态,i===0?'已保存':'有未保存的修改');
+    assert.equal(await visible(field),i===1);
+    await shot(key+'-details-'+i);await click(btn(details,'关闭'));
+  };
+  const versions='.word-file-versions[open]',compare='.word-compare-dialog[open]';
+  const draft='〔乙待保存〕';
+  const history=async i=>{
+    await right(i);await click(btn(menu,'历史版本'));
+    const pick=kind=>versions+' [data-word-version='+q(kind)+']';
+    await d.observe(pick('backup'));
+    const state=await preview(ids[i],'word-file-versions');
+    assert.equal(state.source.path,files[i]);assert.equal(state.dirty,i===1);
+    assert.equal(state.backup.version,original);assert.equal(state.disk.file.version,disk()[i]);
+    const list=await evaluate('document.querySelector('+q(versions)+').innerText');
+    for(const value of [files[i],original,disk()[i],'文件时间'])assert.ok(list.includes(value),list);
+    log('versions',{i,state,list});await shot(key+'-versions-'+i);
+    for(const kind of i===1?['disk','backup']:['backup']){
+      await click(pick(kind));await click(btn(versions,'预览所选版本'));
+      await d.observe(compare+' .word-compare-row');
+      const rows=await evaluate('Array.from(document.querySelectorAll(".word-compare-row"),r=>Array.from(r.children,c=>c.textContent))');
+      const current=initial.text+mark[i]+(i===1?draft:'');
+      const previous=initial.text+(kind==='disk'?mark[i]:'');
+      log('compared',{i,kind,current,previous,rows:rows.filter(([left])=>left.includes(mark[i]))});
+      assert.deepEqual(rows.find(([left])=>left.includes(mark[i])),[current,previous]);
+      await shot(key+'-'+kind+'-'+i);await click(btn(compare,'关闭比对'));
+    }
+    await click(btn(versions,'恢复备份副本'));await waitForFolder(join(project,folders[i]));
+    await shot(key+'-cancel-'+i);await click(btn(d.picker,'取消'));
+    await d.observe(versions);await click(btn(versions,'关闭'));
+    assert.deepEqual(await preview(ids[i],'word-file-versions'),state);
+  };
+  const recover=async hashes=>{
+    const folder=join(project,folders[0]),restored=name.replace('.docx','-restored.docx');
+    const path=join(folder,restored),occupied='existing-'+name,target=join(folder,occupied);
+    const picker=d.picker,input=picker+' .path-picker-details input',save=picker+' .path-picker-accept:enabled';
+    const assertDraft=async()=>{
+      const state=await preview(ids[1],'word-file-versions');
+      assert.ok(state.dirty);assert.equal((await preview(ids[1])).word.blocks[1].text,initial.text+mark[1]+draft);
+      assert.deepEqual(disk(),hashes);
+    };
+    await right(0);await click(btn(menu,'历史版本'));await click(btn(versions,'恢复备份副本'));
+    await waitForFolder(folder);
+    assert.equal(await evaluate('document.querySelector('+q(input)+').value'),restored);
+    await click(save);
+    await until(async()=>(await d.status()).path===path,'restored backup in a new tab');
+    await d.observe(p);assert.equal(sha(readFileSync(path)),original);assert.equal((await d.word()).blocks[1].text,initial.text);
+    await assertDraft();await shot(key+'-restored');
+    copyFileSync(path,join(ctx.savedChecklistSamples,restored));
+    copyFileSync(files[0],target);
+    ids.push(await activeDocument());
+    await right(2);await click(btn(menu,'另存为'));await waitForFolder(folder);
+    await evaluate('document.querySelector('+q(input)+').select()');await d.typing(occupied);
+    const confirmation='dialog.word-replace-file[open]';
+    for(const answer of ['取消','替换']){
+      await click(save);await d.observe(confirmation);
+      assert.ok((await evaluate('document.querySelector('+q(confirmation)+').innerText')).includes(target));
+      assert.equal(await evaluate('document.activeElement.ariaLabel'),'取消');await shot(key+'-'+answer);
+      assert.equal(sha(readFileSync(target)),hashes[0]);await click(btn(confirmation,answer));
+      await until(async()=>!await visible(confirmation),'replacement dismissed');await assertDraft();
+      log('replacement',{answer,path,target,source:hashes,original});
+    }
+    await until(async()=>(await d.status()).path===target,'saved restored tab as a separate replacement');
+    await d.observe(p);assert.equal((await d.word()).blocks[1].text,initial.text);
+    assert.notEqual(sha(readFileSync(target)),hashes[0]);assert.equal(sha(readFileSync(path)),original);
+    await right(2);await click(btn(menu,'关闭'));ids.pop();
+    await click(tag(ids[1])+' button.title');await d.observe(p);await assertDraft();
+    log('draft-preserved',{target:sha(readFileSync(target)),restored:sha(readFileSync(path)),draft:(await d.word()).blocks[1].text});
+    await shot(key+'-draft');
+  };
   let initial;
   for(const i of [0,1]){
     ids[i]=await show(i);
     if(await visible('button.document-mode[aria-label="编辑"]'))await click('button.document-mode[aria-label="编辑"]');
     await d.observe('.document-ribbon:not([hidden])');
+    if(inspect==='z030')await rename(i);
     const origin=(await d.word()).blocks[1];initial??=origin;
     assert.deepEqual(origin,initial);
     const n=origin.text.length,after=origin.text+mark[i];
@@ -76,6 +172,40 @@ async function check(ctx,as){
     await d.observe(badge(i));log('edit',{i,after,undoRedo:true,titles:await titles()});
   }
   assert.deepEqual(disk(),[original,original]);
+  if(inspect){
+    await right(0);await click(btn(menu,'保存'));
+    await until(async()=>disk()[0]!==original&&!await visible(badge(0)),'background tab saved');
+    if(inspect==='z029'){
+      await ctx.saveDocument();await until(async()=>!await visible(badge(1)),'active tab saved');
+      const edited=initial.text+mark[1],end=edited.length;
+      await d.clickGlyph(p,end);await d.select(p,p,end,end);await d.typing(draft);
+      await d.expect(p,edited+draft);await d.roundtrip(w=>w.blocks[1].text===edited,w=>w.blocks[1].text===edited+draft);
+    }
+    const hashes=disk();
+    for(const i of [1,0]){
+      await d.clickGlyph(p,1);await d.select(p,p,0,4,true);
+      const expected=await selection();
+      assert.deepEqual(expected,{text:initial.text.slice(0,4),direction:'backward',owner:'word:para:E0000001'});
+      if(inspect==='z030')await properties(i);else await history(i);
+      await idle();
+      log('returned',{i,selection:await selection(),active:await activeDocument(),disk:disk(),tabs:await titles()});
+      assert.deepEqual(await selection(),expected);
+      assert.deepEqual(disk(),hashes);assert.equal(await activeDocument(),ids[1]);await d.observe(badge(1));
+      await shot(key+'-closed-'+i);
+    }
+    if(inspect==='z029')await recover(hashes);
+    copyFileSync(files[0],join(ctx.savedChecklistSamples,key+'-saved.docx'));
+    await right(0);await click(btn(menu,'关闭'));
+    await until(async()=>!await visible(tag(ids[0])),'background tab closed');
+    assert.equal(await activeDocument(),ids[1]);await d.observe(badge(1));
+    await host.runtime.dispatch('document.discard',{id:ids[0]});
+    const reopened=await show(0);assert.notEqual(reopened,ids[0]);
+    assert.equal((await d.word()).blocks[1].text,initial.text+mark[0]);
+    if(inspect==='z030')assert.equal((await metadata(reopened)).title,title(0));
+    log('reopened',{id:reopened,metadata:await metadata(reopened),hashes});
+    await shot(key+'-reopened');assert.equal(sha(readFileSync(src)),original);
+    passed('UI-'+key.toUpperCase());return;
+  }
   await right(0);await shot(key+'-target');
   await click(btn(menu,as?'另存为':'保存'));
   if(as){

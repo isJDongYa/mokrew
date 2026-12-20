@@ -4140,10 +4140,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const revision=source.revision;
     return openWordFileDetails(app, source, snapshot, signal, page, encryptCopy, source.mode === 'edit'
       ? () => ribbon.querySelector<HTMLButtonElement>('[data-office-tab="review"]')?.click() : undefined, {
-        diskSize:source.path ? async()=>{
-          const inspected=await invoke(app,'file_inspect',{path:source.path},scope.workspace,signal);
-          return obj(inspected.value).size;
-        } : undefined,
+        workspace:scope.workspace,
         rename:source.mode==='edit' && wordEditable() ? async value=>{
           if (signal.aborted || document?.id!==source.id || document.revision!==revision || !wordEditable())
             throw new Error(local(['文稿已改变，请重新打开属性。','The document changed. Reopen Properties.']));
@@ -23113,6 +23110,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!observedPath || !paths.has(observedPath)) return;
       sourcePending = true;
       await watch();
+    },
+    get inspectWordTab() {
+      if (document?.format !== 'docx') return;
+      return (page:'properties'|'history') => page==='history' ? wordVersions(page)() : wordDetails(page)();
     },
     get saveWordTab() {
       if (document?.format !== 'docx') return;
