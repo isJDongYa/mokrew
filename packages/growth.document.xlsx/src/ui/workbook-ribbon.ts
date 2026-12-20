@@ -1,3 +1,4 @@
+import { workbookFinalized } from './workbook-view.js';
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WorkbookContext } from './sheet-workbench.js';
@@ -76,7 +77,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
   function tabs(drawing: Fields | undefined, bindMenus: (toggle: () => void, menu: SheetMenuExtras) => void) {
     return sheetRibbon(sheetHost, sheets(), () => shared.selection, drawing, obj(shared.workbook.calculation),
         list(shared.workbook.namedStyles), obj(shared.workbook.theme), {...obj(shared.workbook.protection),
-          final:list(obj(shared.workbook.documentProperties).custom).some(c=>c.name==='_MarkAsFinal'&&c.value===true)},
+          final:workbookFinalized(shared.workbook)},
         () => list(shared.workbook.definedNameEntries), () => shared.workbook.dateSystem === '1904' ? '1904' : '1900',
         sheetActions.audit.run, sheetActions.audit.traces.length > 0, editSheetNumberFormat, editSheetCellFormat, (anchor, selection,quick) => {
           if(quick==='circle'||quick==='clearCircles'){

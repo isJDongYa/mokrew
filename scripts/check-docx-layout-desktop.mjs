@@ -591,14 +591,14 @@ export async function checkDocxParagraphSurfaces(context) {
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   };
   const surface = async (label, values) => {
-    await hit(label, 'button[aria-label="' + label + '"]:not(:disabled)');
-    await evaluate(`(() => {
-      const form = ${ui('.form-popover form')};
-      for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
-        form.querySelector('[aria-label="' + name + '"]').value = value;
-      }
-      form.requestSubmit();
-    })()`);
+    await clickWordRibbon(context, 'button[aria-label="' + label + '"]:enabled');
+    const form = '.form-popover form';
+    for (const [name, value] of Object.entries(values)) {
+      const selector = form + ' [aria-label="' + name + '"]';
+      await until(() => evaluate('Boolean(' + ui(selector) + ')'), label + ' · ' + name);
+      await context.valueOf(selector, value);
+    }
+    await context.mouseClick(form + ' [type=submit]');
     await waitForForm();
   };
   await click('button.document-mode[aria-label="编辑"]');
@@ -723,14 +723,24 @@ export async function checkDocxParagraphPagination(context) {
   assert.deepEqual(oversized.flatMap(([, lines]) => lines), Array.from({ length: 30 }, (_, index) => index + 1));
   await click('button.document-mode[aria-label="编辑"]');
   await hit('open paragraph pagination controls', '[role=tab][data-office-tab=layout]');
-  const select = async label => {
-    await until(() => evaluate(`(() => {
-      const paragraph = ${paragraphs(label)}[0];
-      if (!paragraph?.hasAttribute('data-paragraph')) return false;
-      paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-      return paragraph.classList.contains('office-active-object');
-    })()`), 'select Word paragraph ' + label);
+  const { localDocxDriver } = await import('./check-docx-visual-desktop.mjs');
+  const paper = localDocxDriver(context);
+  const select = async (label, continuation = false) => {
+    const target = await until(() => evaluate(`(() => {
+      const node = ${paragraphs(label)}.find(p => !${continuation} || Number(p.dataset.wordFragmentStart) > 0);
+      return node && { id: node.dataset.paragraph, start: Number(node.dataset.wordFragmentStart ?? 0) };
+    })()`), 'locate the Word fragment for ' + label);
+    const selector = '.document-body[data-word-paper-editor] p[data-paragraph=' + JSON.stringify(target.id) + ']'
+      + (continuation ? '[data-word-fragment-start="' + target.start + '"]' : '');
+    // A synthetic pointerup alone can leave the insertion point in the preceding paragraph.
+    await paper.observe(selector);
+    await paper.clickGlyph(selector, continuation ? 0 : 2);
+    await until(async () => {
+      const cursor = await paper.cursor();
+      return cursor?.id === target.id && (!continuation || cursor.offset === target.start);
+    }, 'place the native caret in ' + label);
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    return target;
   };
   await select('STAY TOGETHER');
   await hit('disable Keep lines together on the selected paragraph', 'button[aria-label="段中不分页"][aria-pressed=true]');
@@ -771,28 +781,21 @@ export async function checkDocxParagraphPagination(context) {
   await select('PAGE FLOW END');
   await setHeight('atLeast', '14.25');
   await until(async () => await height() > fixedHeight, 'minimum spacing grows to fit the original 30-point text');
-  const sourceOffset = await evaluate(`(() => {
-    const fragment = ${paragraphs('Measurement-')}.find(p => Number(p.dataset.wordFragmentStart) > 0);
-    if (!fragment) return;
-    fragment.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
-    return Number(fragment.dataset.wordFragmentStart);
-  })()`);
-  assert.ok(sourceOffset > 0, 'automatic line wrapping creates a continuation in a later page');
-  const input = '.document-inline-input';
-  await until(() => evaluate(`Boolean(${ui(input)})`), 'the continuation opens its native paragraph editor');
-  const [source, caret] = await evaluate(`[${ui(input)}.value, ${ui(input)}.selectionStart]`);
-  assert.equal(caret, sourceOffset);
+  const { id, start } = await select('Measurement-', true);
+  assert.ok(start > 0, 'automatic line wrapping creates a continuation in a later page');
+  const paragraphText = word => word.blocks.find(block => block.id === id)?.text;
+  const source = paragraphText(await paper.word());
   assert.match(source, /Measurement-001[\s\S]+Measurement-060/u);
-  await evaluate(`(() => {
-    const field = ${ui(input)};
-    field.value = ${JSON.stringify(source.slice(0, caret) + 'Verified ' + source.slice(caret))};
-    field.blur();
-  })()`);
+  const changed = source.slice(0, start) + 'Verified ' + source.slice(start);
+  await paper.typing('Verified ');
+  await until(async () => paragraphText(await paper.word()) === changed, 'continuation edits the original AST paragraph at the fragment start');
+  await paper.roundtrip(word => paragraphText(word) === source, word => paragraphText(word) === changed);
   await until(() => evaluate(`${paragraphs('Measurement-')}.some(p => p.textContent.includes('Verified'))`), 'changing a continuation reflows the same source paragraph');
   await saveDocument();
   assert.match(savedXml(), /<w:spacing[^>]*w:line="285"[^>]*w:lineRule="atLeast"/u);
   assert.match(savedXml(), /Measurement-001[\s\S]+Verified [\s\S]+Measurement-060/u);
   await reopenSavedOffice(name, pageNine);
+  assert.equal(paragraphText(await paper.word()), changed);
   assert.ok(await height() > fixedHeight);
   assert.ok(await evaluate(`${paragraphs('Measurement-')}.some(p => p.textContent.includes('Verified'))`));
   copySample(project,name,savedChecklistSamples);

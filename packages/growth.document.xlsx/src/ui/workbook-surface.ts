@@ -1,7 +1,14 @@
+import { createWorkbookFiles } from './workbook-files.js';
+import { button } from '@mokrew/workbench/ui/elements';
+import { createWorkbookInput } from './workbook-input.js';
+import { revealSheetAnchor, sheetConversationAnchor } from './sheet-conversation.js';
+import { connectWorkbookSession } from './workbook-session.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { blurOfficeInput } from '@mokrew/document/ui/office-workbench';
+import { createSheetInspector } from './sheet-inspector.js';
 import { createWorkbookTransactions } from './workbook-transactions.js';
-import { object, type Fields } from '@mokrew/contracts/field-values';
+import { object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
-import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { createSheetSelectionActions } from './sheet-selection-actions.js';
 import { createSheetTransfer } from './sheet-transfer.js';
@@ -17,33 +24,48 @@ import { mountSheetView } from './sheet-view.js';
 import { workbookView } from './workbook-view.js';
 
 type Options = Parameters<typeof mountSheetView>[3];
-type Host = {
-  shared: WorkbookContext;
+type Host = Parameters<typeof connectWorkbookSession>[1] & Parameters<typeof createSheetInspector>[1]
+  & Parameters<typeof createWorkbookFiles>[2] & {
+  source: Omit<WorkbookContext, 'selection' | 'grid' | 'sheets' | 'storage' | 'commitInput' | 'remoteRevision' | 'dispatch'>;
+  center: HTMLElement;
+  mode: HTMLElement;
+  renderInspector(): void;
   view: OfficeView;
   file: Parameters<typeof createWorkbookEditing>[3];
   search: Parameters<typeof createSheetSearch>[1];
-  officeRibbon: Pick<ReturnType<typeof createOfficeRibbon>, 'current' | 'activate'>;
   workspace: HTMLElement;
   syncRibbon(): void;
-  current(): number;
-  companion(): ReturnType<typeof createSheetCompanion> | undefined;
-  selected(selection?: SheetSelection): void;
-  select(index: number): void;
   reference(cell: HTMLElement): MenuAction | undefined;
 };
-type Page = Pick<Options, 'editable' | 'signal' | 'revision' | 'picture'
-  | 'circledValidationSheets' | 'statusTools'>;
+type Page = Pick<Options, 'editable' | 'signal' | 'revision' | 'picture'>;
 
 // Per-document state survives grid remounts. Commands and reads below belong
 // to one revision and use the same workbook source as the companion window.
 export function createWorkbookSurface(host: Host) {
-  const { shared, officeRibbon } = host;
-  const { app, ribbon, tab, storage, pictureUrl } = shared;
+  const { source, officeRibbon } = host;
+  const { app, ribbon, tab, pictureUrl, scope, documentRoot, lifetime } = source;
+  const storage = tab.path ? app.storage(':document-sheet-file:' + JSON.stringify([tab.workspaceId, tab.path]))
+    : app.storage(':document-sheet:' + scope.id);
+  const shared = Object.assign(source, {
+    storage, commitInput, remoteRevision: -1, dispatch: host.view.tools.dispatch,
+    current: Math.max(0, Number(localStorage.getItem(storage)) || 0),
+    grid: undefined as ReturnType<typeof mountSheetView> | undefined,
+    selection: undefined as SheetSelection | undefined,
+    sheets: () => records(source.workbook.sheets),
+  });
+  documentRoot.classList.add('sheet-document');
+  const inspector = createSheetInspector(shared, host, caption => officeLabel(app, caption));
+  const circledValidationSheets = new Set<string>();
+  let companion: ReturnType<typeof createSheetCompanion> | undefined;
+  let restoreFocus = false;
+  let language = app.language;
   const actions = createSheetSelectionActions(shared);
   const search = createSheetSearch(shared, host.search);
-  const copySheet = createSheetTransfer(shared, tab, shared.scope, shared.lifetime);
-  const { view, clipboard, close } = createWorkbookEditing(shared, host.view, actions, host.file);
-  const { tools, localData } = view;
+  const input = createWorkbookInput(shared, actions, search, host);
+  const copySheet = createSheetTransfer(shared, tab, scope, lifetime);
+  const { view, clipboard, close: closeEditing } = createWorkbookEditing(shared, host.view, actions, host.file);
+  const { tools } = view;
+  const files = createWorkbookFiles(shared, view, host);
   const { review, tabs, pivot, palette, format } = createWorkbookRibbon(shared, view, actions, search, clipboard);
   let grouped: string[] = [];
   let beforeDrawing: string | undefined;
@@ -52,10 +74,31 @@ export function createWorkbookSurface(host: Host) {
   let extras: SheetMenuExtras | undefined;
 
   const edits = createWorkbookTransactions(shared, actions.audit.clear, () => { drawing = undefined });
-  app.worksheetBeforeSave.set(shared.scope.id, edits.flushZoom);
-  shared.lifetime.addEventListener('abort', () => {
-    if (app.worksheetBeforeSave.get(shared.scope.id) === edits.flushZoom) app.worksheetBeforeSave.delete(shared.scope.id);
-  }, { once: true });
+  const session = connectWorkbookSession(shared, host, edits, actions.audit.clear, files.versions);
+
+  function commitInput(wait = false) {
+    if (!shared.grid) {
+      blurOfficeInput(shared.host);
+      return;
+    }
+    const pending = shared.grid.commitInput();
+    if (pending && !wait) app.act(() => pending);
+    return pending;
+  }
+
+  async function flush() {
+    await commitInput(true);
+    await shared.pending;
+    if (shared.grid?.hasDraft()) throw new Error(officeLabel(app, ['请先完成工作表输入。', 'Finish the current entry first.']));
+  }
+
+  function resetGrid() {
+    const active = documentRoot.ownerDocument.activeElement;
+    const editing = shared.document?.mode === 'edit';
+    restoreFocus = editing && !!(active?.matches('.worksheet-scroll') || input.readyCell(active))
+      && documentRoot.contains(active);
+    if (!editing) actions.reset();
+  }
 
   function selectDrawing(value?: Fields) {
     if (drawing === value) return;
@@ -85,12 +128,15 @@ export function createWorkbookSurface(host: Host) {
     }
   }
 
-  function mount(root: HTMLElement, toolbar: HTMLElement, page: Page) {
+  function mount(page: Page) {
+    language = app.language;
+    shared.grid = undefined;
+    companion = undefined;
     const { editable, signal, revision, picture } = page;
     const { source: workbook, finalized, tabCommands, duplicateName, reservedNames, initial, calculation } =
       workbookView(shared.workbook, { signal, revision, storage, editable, request: shared.read, dispatch: tools.dispatch });
     const source = {
-      ...workbook, current: host.current, picture, pictureUrl,
+      ...workbook, current: () => shared.current, picture, pictureUrl,
       comparisonChanged: () => shared.grid?.refreshComparison(), focusPrimary: () => shared.grid?.focus(),
     };
     if (!editable) grouped = [];
@@ -98,24 +144,28 @@ export function createWorkbookSurface(host: Host) {
     const pictureMenu = sheetPictureContext(view, () => shared.selection, fields => source.read(fields,signal),
       change => shared.grid?.pickLocalRange(change), pictureUrl);
     const { selection, drawing: retainDrawing } = edits.consumeRestore();
-    const grid = mountSheetView(app, root, toolbar, {
-      ...page, ...source, retainDrawing, zoomEdits: edits.zoomEdits,
+    const grid = mountSheetView(app, documentRoot, view.pageTools, {
+      ...page, ...source, statusTools: session.statusTools, circledValidationSheets, retainDrawing, zoomEdits: edits.zoomEdits,
       spell: window.mokrew?.checkSpelling ? review.spell : undefined,
       downloadAttachment: view.sheetAttachment,
       openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
       openAnnotation: (anchor, sheetId, cell) => review.annotations(anchor, 'view', { sheet: sheetId, cell }),
       reservedNames, initial, calculation, storage, finalized, editable: writable,
-      companion: mode => host.companion()?.open(mode), companionControls: host.companion,
-      compareTo: own => host.companion()?.compareTo(own),
+      companion: mode => companion?.open(mode), companionControls: () => companion,
+      compareTo: own => companion?.compareTo(own),
       auditFormula: actions.audit.run, traces: editable ? actions.audit.traces : [],
       ...(editable && finalized ? { resumeEditing: () => tools.dispatch({ kind:'workbook.setFinal', final:false }) } : {}),
       select(index) {
-        if (host.current() !== index) edits.navigate();
-        host.select(index);
+        if (shared.current !== index) edits.navigate();
+        shared.current = index;
+        localStorage.setItem(storage, String(index));
+        companion?.primaryChanged();
+        host.renderInspector();
       }, commit: actions.commit,
       commitValue: (sheetId,cell,value) => shared.write({ kind:'sheet.setCell', sheet:sheetId, cell, value }),
       selected(value) {
-        host.selected(value);
+        shared.selection = value;
+        session.notify();
         shared.scheduleRibbon();
         if (writable) pivot(value);
       },
@@ -152,24 +202,49 @@ export function createWorkbookSurface(host: Host) {
         transfer: actions.transfer, fill: actions.dragFill, smartFill: gesture => actions.smartFill(shared.selection,gesture),
       } : {}),
     });
-    return {
-      grid,
-      restore(notify: () => void, focus: boolean) {
-        // Selecting cells clears object focus. The object must be restored last.
-        if (selection) grid.restoreSelection(selection);
-        notify();
-        grid.setPainter(actions.painter);
-        if (retainDrawing) grid.restoreDrawing();
-        else if (focus) grid.focus();
-      },
-      companion: (center: HTMLElement) => createSheetCompanion(app,center,storage + ':companion',source),
-    };
+    shared.grid = grid;
+    // Selecting cells clears object focus. Restore the object last.
+    if (selection) grid.restoreSelection(selection);
+    session.notify();
+    grid.setPainter(actions.painter);
+    if (retainDrawing) grid.restoreDrawing();
+    else if (restoreFocus) grid.focus();
+    companion = createSheetCompanion(app, host.center, storage + ':companion', source);
   }
 
   return {
-    mount, actions, search, localData, review, close,
+    mount, resetGrid, commitInput, flush, inspector, input, search, files,
+    capture: (target: Element) => sheetConversationAnchor(target, shared.selection),
+    reveal: (anchor: Parameters<typeof revealSheetAnchor>[0]) => revealSheetAnchor(anchor, shared.grid),
+    readingTools() {
+      const result = [button(officeLabel(app, ['工作表查找选项', 'Worksheet find options']),
+        event => search.show(event.currentTarget as HTMLElement), 'list-filter')];
+      if (review.hasAnnotations()) result.push(button(officeLabel(app, ['批注与备注', 'Comments and notes']),
+        event => review.annotations(event.currentTarget as HTMLElement, 'view'), 'messages-square'));
+      if (shared.workbook.revisionHistory) result.push(button(officeLabel(app, ['工作簿修订历史', 'Workbook revision history']),
+        event => review.revisionHistory(event.currentTarget as HTMLElement), 'history'));
+      return result;
+    },
+    prepareRevision: session.prepareRevision, syncStatus: session.syncStatus, observeRevision: session.observeRevision,
+    restoreViewport() {
+      shared.grid?.restoreViewport();
+      companion?.restoreViewport();
+    },
+    restoreLayoutFocus() {
+      if (shared.grid?.hasDraft()) shared.grid.focus();
+    },
+    languageChanged() {
+      if (language === app.language) return false;
+      shared.grid?.remember();
+      return true;
+    },
+    close() {
+      closeEditing();
+      search.pause();
+      actions.reset();
+    },
     tabs: () => tabs(drawing, bindMenus),
-    edits,
+    beginEdit: edits.begin, flushZoom: edits.flushZoom,
   };
 
   function bindMenus(toggle: () => void, menu: SheetMenuExtras) {

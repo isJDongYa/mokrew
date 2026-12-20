@@ -129,10 +129,10 @@ function bodyMarkup(documentBody: HTMLElement, range: Range, nodes?:ReadonlyMap<
   }).join('');
 }
 
-export function createWordCopySelection(app: Workbench, documentBody: HTMLElement, options?: {
+export function createWordCopySelection(app: Workbench, documentBody: HTMLElement, options: {
   edit: (ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font' | 'replace', value?:string) => (() => Promise<void>) | undefined;
-  locked?: (ranges:readonly Range[])=>number;
-  notify?: (description:string) => void;
+  locked: (ranges:readonly Range[])=>number;
+  notify: (description:string) => void;
 }) {
   const label = (chinese: string, english: string) => officeLabel(app, [chinese, english]);
   const key = 'word-copy-selection';
@@ -147,12 +147,12 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   const summary = () => {
     if (!ranges.length) return '';
     const count=ranges.reduce((sum,r)=>sum+countWordText(plainWordRange(documentBody,r)),0);
-    const locked=options?.locked?.(ranges)??0;
+    const locked=options.locked(ranges);
     return label('已收集选区','Collected selections')+' · '+ranges.length+' · '+label('字数 ','Words ')+count+
       (locked?' · '+label('只读 ','Read-only ')+locked:'');
   };
   function paint(): void {
-    options?.notify?.(summary());
+    options.notify(summary());
     if (!CSS.highlights) return;
     if (ranges.length) {
       highlight = new Highlight(...ranges);
@@ -214,9 +214,9 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
       && validRange(selected) && plainWordRange(documentBody, selected) ? selected.cloneRange() : undefined;
     for (let index = ranges.length - 1; index >= 0; index--) if (!validRange(ranges[index]!)) ranges.splice(index, 1);
     paint();
-    const edit = (action: 'delete' | 'bold' | 'italic') => options?.edit(ranges, action);
+    const edit = (action: 'delete' | 'bold' | 'italic') => options.edit(ranges, action);
     const erase = edit('delete'), emphasize = edit('bold'), slant = edit('italic');
-    const unavailable = options?.locked?.(ranges) ? label('已收集选区包含只读文字。可复制，不能批量修改。','Collected ranges include read-only text. Copying is available, editing is disabled.')
+    const unavailable = options.locked(ranges) ? label('已收集选区包含只读文字。可复制，不能批量修改。','Collected ranges include read-only text. Copying is available, editing is disabled.')
       : label('收集同一段内可编辑的文字范围。', 'Collect editable text ranges contained within individual paragraphs.');
     app.popups.menu(anchor, [
       { label: label('复制当前正文选区', 'Copy current body selection'), icon: 'copy', disabled: !current,
@@ -232,14 +232,14 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
           run:()=>app.form(anchor,[{id:'font',label:label('字体','Font')}],async values=>{
             const font=values.font?.trim();
             if (!font || font.length>255 || /[\r\n\0]/u.test(font)) throw new Error(label('请输入有效字体名称。','Enter a valid font name.'));
-            const apply=options?.edit(ranges,'font',font);
+            const apply=options.edit(ranges,'font',font);
             if (apply) await apply();
           }) },
         { label: label('倾斜已收集选区', 'Italicize collected selections'), icon:'italic', disabled: !slant,
           disabledReason: unavailable, run: () => { if (slant) app.act(slant) } },
         { label: label('替换已收集选区','Replace collected selections'),icon:'replace',disabled:!erase,disabledReason:unavailable,
           run:()=>app.form(anchor,[{id:'replacement',label:label('替换为','Replace with')}],async values=>{
-            const replace=options?.edit(ranges,'replace',values.replacement??'');
+            const replace=options.edit(ranges,'replace',values.replacement??'');
             if(replace)await replace();
           }) },
         { label: label('删除已收集选区', 'Delete collected selections'), icon: 'trash-2', disabled: !erase,

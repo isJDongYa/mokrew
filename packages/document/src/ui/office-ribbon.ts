@@ -245,7 +245,6 @@ function groupCommands(group: OfficeGroup): HTMLElement[] {
 
 export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage: string, file: HTMLButtonElement, quick: HTMLElement[],
   pinFormat?: () => string | undefined, holdWordTarget?: () => () => void, wordActions?:QuickAction[],
-    sheetQuick: [string, HTMLButtonElement, boolean][] = [],focusSheet?:()=>void,
     tabTransition?: {commit:(id:string)=>Promise<void|false>|undefined; refresh:()=>void}) {
   const head = element('div', 'office-ribbon-head');
   const actions = element('div', 'office-quick-actions');
@@ -361,12 +360,20 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       ]:[])]);
   }
   const quickKey = app.storage(':sheet-quick-commands');
-  const defaultIds = sheetQuick.filter(([, , enabled]) => enabled).map(([id]) => id);
-  let quickIds = new Set(defaultIds);
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(quickKey) ?? 'null');
-    if (Array.isArray(saved)) quickIds = new Set(saved.filter(id => sheetQuick.some(([key]) => key === id)));
-  } catch { /* Keep default buttons when preferences are unreadable. */ }
+  let sheetQuick: [string, HTMLButtonElement, boolean][] = [];
+  let focusSheet: (() => void) | undefined;
+  let defaultIds: string[] = [];
+  let quickIds = new Set<string>();
+  function attachSheet(commands: typeof sheetQuick, focus: () => void) {
+    sheetQuick = commands;
+    focusSheet = focus;
+    defaultIds = commands.filter(([, , enabled]) => enabled).map(([id]) => id);
+    quickIds = new Set(defaultIds);
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(quickKey) ?? 'null');
+      if (Array.isArray(saved)) quickIds = new Set(saved.filter(id => commands.some(([key]) => key === id)));
+    } catch { /* Keep default buttons when preferences are unreadable. */ }
+  }
   const autoKey = app.storage(':sheet-ribbon-auto-collapse');
   let autoCollapse = localStorage.getItem(autoKey) !== 'false';
   const narrow = window.matchMedia('(max-width: 480px)');
@@ -1282,6 +1289,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
 
   setFolded(folded);
   return {
+    attachSheet,
     attachWord(setup: (app: Workbench, ribbon: HTMLElement, firstPin: HTMLElement, actions: QuickAction[],
       folded: () => boolean, fold: (value: boolean) => void, fit: () => void, hold?: () => () => void) => QuickPreferences) {
       if (wordActions) preferences ??= setup(app, ribbon, pinnedActions, wordActions, () => folded, setFolded, fit, holdWordTarget);

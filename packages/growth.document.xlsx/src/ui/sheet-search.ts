@@ -3,22 +3,21 @@ import { locateDocumentMatch, selectMatch } from '@mokrew/document/ui/document-s
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openSheetFindReplace, type SheetFindSnapshot, type SheetFindHit } from './sheet-find-replace.js';
 import { requiresDataValidation } from './sheet-validation.js';
-import type { SelectionHost } from './sheet-workbench.js';
+import type { WorkbookContext } from './sheet-workbench.js';
 
-type SearchHost = Pick<SelectionHost,'app'|'host'|'document'|'signal'|'selection'|'grid'|'pending'|
+type SearchHost = Pick<WorkbookContext,'scope'|'documentRoot'|'app'|'host'|'document'|'signal'|'selection'|'grid'|'pending'|
   'read'|'write'|'commitInput'|'sheets'>;
 type Navigation = {
   find: HTMLInputElement;
-  documentRoot: HTMLElement;
   found(query:string):void;
-  openPage(page:number):void;
 };
 
 const parkedDialogs = new WeakMap<SearchHost['app'], Map<string,SheetFindSnapshot>>();
 
 export function createSheetSearch(context:SearchHost, navigation:Navigation) {
   const { app, host, sheets, read:get } = context;
-  const { find, documentRoot, openPage } = navigation;
+  const { find } = navigation;
+  const { documentRoot, scope: { id } } = context;
   const local = (caption:Caption) => officeLabel(app,caption);
   let activeDialog: ReturnType<typeof openSheetFindReplace> | undefined;
   let generation = 0;
@@ -26,7 +25,7 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
   let previous: {query:string;index:number;revision:number} | undefined;
 
   function openSheetSearch(replace: boolean,restored?:SheetFindSnapshot,special=false): void {
-    if (context.document?.format !== 'xlsx' || context.document.mode !== 'edit') return;
+    if (context.document?.mode !== 'edit') return;
     close();
     const serial = generation;
     const controller = openSheetFindReplace(app,host,replace,{
@@ -37,7 +36,7 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
       async search(criteria) {
         await context.commitInput();
         await context.pending;
-        if (context.document?.format !== 'xlsx' || context.document.mode !== 'edit') throw new Error(local(['工作表已关闭','The worksheet closed']));
+        if (context.document?.mode !== 'edit') throw new Error(local(['工作表已关闭','The worksheet closed']));
         const {id, revision} = context.document;
         const signal = context.signal;
         const check = (actual: number) => {
@@ -128,9 +127,9 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
     navigation.found(query);
     context.grid?.locate(text(hit.sheet),ref);
     const range=await locateDocumentMatch(documentRoot,'td[data-cell="'+CSS.escape(ref)+'"]',query,active);
-    if(range && active()) selectMatch(range,openPage);
+    if(range && active()) selectMatch(range);
   }
-  function pause(id:string) {
+  function pause() {
     if (activeDialog?.dialog.open) {
       const parked=parkedDialogs.get(app) ?? new Map<string,SheetFindSnapshot>();
       if(!parked.has(id) && parked.size>=16) parked.delete(parked.keys().next().value!);
@@ -145,7 +144,8 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
     activeDialog?.close();
     activeDialog=undefined;
   }
-  function resume(id:string) {
+  function resume() {
+    if (context.document?.mode !== 'edit') return;
     const parked=parkedDialogs.get(app);
     const restored=parked?.get(id);
     if(restored) {

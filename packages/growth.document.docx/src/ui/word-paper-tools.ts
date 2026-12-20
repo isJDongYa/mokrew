@@ -42,8 +42,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
   const { signal, editable, ruler, center, officeRibbon, wordActions, wordTablePen, syncRibbon } = ops;
   const local = (caption: Caption) => officeLabel(app, caption);
   const command = (edit: { command: Fields }) => app.act(() => context.write(edit));
-  const structural = () => wordEditable() && word.trackChanges !== true
-    && obj(obj(word.settings).documentProtection).enforcement !== true;
+  const { structural } = wordEditing;
   const canSelect = () => wordEditable() && !context.inStory && !ops.drawing && !wordEditing.painter.current;
 
   function removePaperBreak(target: WordBreakTarget, anchor: HTMLElement): void {

@@ -1,3 +1,4 @@
+import { newWordParagraphId, wordParagraphSelection } from './word-paragraphs.js';
 import type { WordPrintSource } from './word-print-snapshot.js';
 import type { createWordPagination } from './word-pagination.js';
 import type { mountWordPageTargets } from './word-page-targets.js';
@@ -9,7 +10,7 @@ import { createWordTyping, type WordTypingHost } from './word-typing.js';
 import { defaultWordPaste } from './word-paste-options.js';
 import { wordTableClipboard } from './word-table-selection.js';
 import type { WordProofing } from './word-proofing.js';
-import { object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { records as list, numeric as number, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { WordSelection } from './word-workbench.js';
@@ -39,6 +40,7 @@ export type WordEditingContext = WordTypingHost & {
   host: HTMLElement;
   documentRoot: HTMLElement;
   lifetime: AbortSignal;
+  readonly paintSignal?: AbortSignal;
   paragraphs: WordParagraphIndex;
   wordSurface: ReturnType<typeof createWordSelectionSurface>;
   wordTarget: WordSelection;
@@ -59,7 +61,7 @@ export type WordEditingContext = WordTypingHost & {
   currentWordRange(): WordHistorySelection | undefined;
   refreshMenu(): void;
   read(request: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number }; content: Fields }>;
-  write(edit: { command: Fields; replaceWordPaste?: boolean },
+  write(edit: { command: Fields; replaceWordPaste?: boolean; selectPlacedDrawing?: boolean },
     selection?: { before?: WordHistorySelection; after?: WordHistorySelection }): Promise<void>;
 };
 
@@ -106,6 +108,71 @@ export function createWordEditing(context: WordEditingContext) {
     if (value) await clipboard.copy(value.plain ?? text(wordTarget.paragraph?.text).slice(value.startOffset, value.endOffset), '');
   }
 
+  async function dispatch(native: Fields, activateTable: () => void) {
+    const { currentWordRange, targets: wordTargets, scheduleRibbon } = context;
+    const { wordNodes } = context.paragraphs;
+    if (native.kind === 'word.insertLineBreak') {
+      const range=currentWordRange();
+      if (range && range.start.paragraphId===native.paragraphId && range.end.paragraphId===native.paragraphId &&
+        range.start.offset===native.offset && range.end.offset===native.offset) {
+        // Menu focus must return to the paper before the input transaction
+        // captures its caret. Keep the normal post-edit interaction guard.
+        if (wordTargets?.place(range,true)) typing.input({type:'insertLineBreak',text:'',range});
+      }
+      return;
+    }
+    if (native.kind === 'word.setTypingFormat') {
+      const range = currentWordRange();
+      if (!range || range.start.paragraphId !== native.paragraphId || range.end.paragraphId !== native.paragraphId
+        || range.start.offset !== native.offset || range.end.offset !== native.offset) return;
+      const format=obj(native.format);
+      const keep=!format.clear && typing.current?.paragraphId===range.start.paragraphId && typing.current.offset===range.start.offset;
+      const next:Fields={...(keep?typing.current?.format:undefined)};
+      if (format.color!==undefined) {
+        delete next.themeColor;
+        delete next.themeTint;
+        delete next.themeShade;
+      }
+      if (format.fontFamily || format.asciiFont) delete next.latinFontTheme;
+      if (format.fontFamily || format.eastAsiaFont) delete next.eastAsiaFontTheme;
+      if (format.latinFontTheme) delete next.asciiFont;
+      if (format.eastAsiaFontTheme) delete next.eastAsiaFont;
+      typing.current = { paragraphId: range.start.paragraphId, offset: range.start.offset, format: { ...next, ...format } };
+      wordTargets?.place(range, true);
+      scheduleRibbon();
+      return;
+    }
+    if ((native.kind==='word.insertSymbol' || native.kind==='word.editTextSelection' && native.placeCaretAfter)
+        && wordEditable()) {
+      const {placeCaretAfter,...command}=native;
+      const offset=native.kind==='word.insertSymbol'?number(native.offset)+(number(native.codePoint)>0xffff?2:1):number(native.startOffset)
+        +(typeof placeCaretAfter==='number'?placeCaretAfter:text(native.text).length);
+      return context.write({ command }, { after: wordParagraphSelection(text(native.paragraphId),offset,offset) });
+    }
+    if (wordEditable() && (native.kind==='word.insertImage' ||
+        native.kind==='document.batch' && list(native.commands).length>0 && list(native.commands).every(c=>c.kind==='word.insertImage'))) {
+      return context.write({command:native,selectPlacedDrawing:true});
+    }
+    if (native.kind === 'word.insertTable' && wordEditable()) {
+      const { paperOffset, ...insert } = native;
+      const paragraphId = text(native.afterParagraphId);
+      const source = wordNodes.get(paragraphId);
+      const length = text(source?.text).length;
+      const offset = typeof paperOffset === 'number' ? paperOffset : length;
+      const firstParagraphId = newWordParagraphId();
+      const table = { ...insert, firstParagraphId, ...(source && offset === 0 && length ? { position: 'before' } : {}) };
+      const split = source && offset > 0 && offset < length
+        ? { kind: 'word.splitAtSelection', paragraphId, startOffset: offset, endOffset: offset, newParagraphId: newWordParagraphId() }
+        : undefined;
+      return context.write({ command: split ? { kind: 'document.batch', commands: [split, table] } : table },
+        { after: wordParagraphSelection(firstParagraphId, 0, 0) }).then(()=>{
+          if(!context.lifetime.aborted && wordEditable() && wordTarget.paragraph?.id===firstParagraphId && wordTarget.table)
+            activateTable();
+        });
+    }
+    return context.write({ command: native });
+  }
+
   function ribbonActions() {
     const spelling: WordProofing | undefined = wordEditable() ? {
       live: proofing.live, scan: proofing.scan, language: proofing.language,
@@ -140,6 +207,9 @@ export function createWordEditing(context: WordEditingContext) {
   }
 
   return {
+    dispatch,
+    structural: () => wordEditable() && context.model.trackChanges !== true
+      && obj(obj(context.model.settings).documentProtection).enforcement !== true,
     edits: createWordTransactions(context, clipboard.closeResult),
     proofing, clipboard, ribbonActions, typing, paragraph,
     painter: { get current() { return wordFormatBrush }, set: setWordFormatBrush },

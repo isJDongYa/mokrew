@@ -1,6 +1,6 @@
 import { wordContextMenu, type WordQuickSelection } from './word-context-menu.js';
-import { wordPasteFormats, type createWordCopySelection } from './word-clipboard.js';
-import { isWordTextEditable, wordSimilarText, wordRangeAllowed, wordRunFormatting, wordSelectionFormatBar, type WordFormatRange } from './word-format-controls.js';
+import { wordPasteFormats, createWordCopySelection } from './word-clipboard.js';
+import { isWordTextEditable, wordRangePermission, wordSimilarText, wordRangeAllowed, wordRunFormatting, wordSelectionFormatBar, type WordFormatRange } from './word-format-controls.js';
 import { wordFormatSample } from './word-format-painter.js';
 import { wordPaperPoint } from './word-paper-input.js';
 import { wordCell, wordCellRange, wordTableCells } from './word-table-selection.js';
@@ -11,7 +11,7 @@ import { wordParagraphSelection } from './word-paragraphs.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { officeLabel, officeLinkTarget, type Caption } from '@mokrew/workbench/ui/values';
-import { cursor, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { cursor, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { bindWordGestures } from './word-paper-gestures.js';
 import type { WordEditingContext, createWordEditing } from './word-editing.js';
 import type { WordWorkbench } from './word-workbench.js';
@@ -28,7 +28,7 @@ export type WordInteractionHost = {
   pen: WordTablePen;
   readonly previewBorder: ReturnType<typeof wordTableBorderPreview>;
   readonly signal?: AbortSignal;
-  readonly copySelection: ReturnType<typeof createWordCopySelection>;
+  statusAnchor: HTMLElement;
   readonly comments: ReturnType<typeof createWordComments>;
   readonly equations: ReturnType<typeof createWordEquationEditor>;
   readonly pageEditor: ReturnType<typeof createWordPageEditor>;
@@ -49,9 +49,37 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
   const local = (caption: Caption) => officeLabel(app, caption);
   const { editWordTextBox } = bindWordGestures(context, wordEditing, ops, showWordFormatBar);
 
+  const wordCollectedStatus = element('button','word-font-warning word-collected-status');
+  wordCollectedStatus.hidden = true;
+  ops.statusAnchor.before(wordCollectedStatus);
+  const copySelection = createWordCopySelection(app, documentRoot, { edit: editCollectedWordRanges,
+    locked: ranges=>{
+      const word=context.model;
+      const protection=obj(obj(word.settings).documentProtection);
+      if (!protection.enforcement) return 0;
+      const allowed=wordRangePermission(word);
+      return ranges.filter(range=>{
+        const start=wordPaperPoint(documentRoot,range.startContainer,range.startOffset);
+        const end=wordPaperPoint(documentRoot,range.endContainer,range.endOffset);
+        return !start || start.paragraphId!==end?.paragraphId || !allowed?.(start.paragraphId,start.offset,end.offset);
+      }).length;
+    },
+    notify: description=>{
+      wordCollectedStatus.textContent=description;
+      wordCollectedStatus.hidden=!description;
+      const button=ribbon.querySelector<HTMLElement>('[data-word-collected]');
+      if (button) {
+        button.dataset.wordCollected=description;
+        button.title=description || button.getAttribute('aria-label') || '';
+      }
+    },
+  });
+  wordCollectedStatus.addEventListener('mousedown', event=>event.preventDefault());
+  wordCollectedStatus.addEventListener('click', ()=>copySelection.open(wordCollectedStatus));
+
   function selectWordScope(scope:'paragraph'|'body'|'all'|'similar') {
     context.formatBar?.();
-    ops.copySelection.clear();
+    copySelection.clear();
     if (scope === 'paragraph') {
       const block = wordTarget.paragraph;
       if (block) context.place(wordParagraphSelection(text(block.id),0,text(block.text).length),true);
@@ -121,7 +149,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const id = text(first.paragraph?.id);
     const collected=parts.map((part,index)=>({
       ...wordParagraphSelection(text(part.paragraph?.id),part.start,part.end),
-      backward:ops.copySelection.backward(ranges[index]!),active:ops.copySelection.active(ranges[index]!),
+      backward:copySelection.backward(ranges[index]!),active:copySelection.active(ranges[index]!),
     }));
     const captured={...(collected.find(item=>item.active)??collected[0]!),collected};
     const replacement=action==='replace'?value??'':'';
@@ -374,7 +402,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
   }
 
   return {
-    selectWordScope, editCollectedWordRanges, prepareWordQuickAction, wordQuickTools, showWordFormatBar, focusMissingReference,
+    selectWordScope, copySelection, prepareWordQuickAction, wordQuickTools, showWordFormatBar, focusMissingReference,
     followWordLink, editWordTextBox, openMenu, openKeyboardMenu,
   };
 }

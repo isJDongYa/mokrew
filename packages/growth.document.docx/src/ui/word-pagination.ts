@@ -1,11 +1,13 @@
+import { wordFragmentStart } from './word/render/word-paragraph-flow.js';
+import type { WordViewportAnchor } from './word-edit-mode.js';
 import { wordFontMetricsId } from './word-typography.js';
-import { countWordBody, wordOutlineFlow } from './word-reading-tools.js';
+import { countWordText, countWordParagraph, countWordBody, wordOutlineFlow } from './word-reading-tools.js';
 import { createWordPaperReports } from './word-paper-reports.js';
 import { initialDocxExtent, docxLayoutProfiles } from '@mokrew/docx-shared/reflow';
 import { mountWordPages } from './word-pages.js';
 import { wordReadingOrder } from './word-reading-order.js';
 import { hiddenWordPaperBlocks, mountWordPaperFolds, wordPaperHeadingRanges } from './word-paper-fold.js';
-import { wordTextBoxFlows } from './word-text-box.js';
+import { emptyWordBoxFlows, wordTextBoxFlows } from './word-text-box.js';
 import { layoutWordTabs } from './word/render/word-tabs.js';
 import { paintWordDropCaps } from './word/render/word-typography-layout.js';
 import { renderWordPages } from './word-paper-renderer.js';
@@ -41,7 +43,11 @@ type PaginationHost = {
   refreshRulers(): void;
   refreshStatus(): void;
   restore(anchor: { id: string; offset: number; top: number }): void;
-  setWordBodyCount(count: number): void;
+  wordCountStatus: HTMLElement;
+  readonly blockingTool: boolean;
+  readonly ribbonPaints: number;
+  invalidateText(): void;
+  refreshRibbon(sameRun?: boolean): void;
 };
 
 export function wordPrintSurface(host: HTMLElement) {
@@ -53,9 +59,9 @@ export function wordPrintSurface(host: HTMLElement) {
 }
 
 export function createWordPagination(context: WordEditingContext, wordEditing: ReturnType<typeof createWordEditing>, ops: PaginationHost) {
-  const { app, documentRoot, wordEditable, currentWordRange, wordSurface, scheduleRibbon, lifetime } = context;
+  const { app, documentRoot, wordTarget, wordEditable, currentWordRange, wordSurface, scheduleRibbon, lifetime } = context;
   const { wordNodes } = context.paragraphs;
-  const { savedWord, wordFocus, wordPageStatus, wordStatusTools, pageTools, flushWordRibbon, content, setWordBodyCount } = ops;
+  const { savedWord, wordFocus, wordPageStatus, wordStatusTools, pageTools, flushWordRibbon, content, wordCountStatus } = ops;
   const { id } = context.scope;
   const local = (caption: Caption) => officeLabel(app, caption);
   const collapsedHeadings = new Set<string>();
@@ -378,7 +384,110 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     return { pages, noteTarget, pagesView, foldedBlocks, openPage };
   }
 
+  let wordBodyWords = 0;
+  function setWordBodyCount(count: number, selection = '', whole = false): void {
+    wordBodyWords = count;
+    const label = selection ? local(['字数 ', 'Words ']) + (whole ? count : countWordText(selection)) + '/' + count
+      : local(['正文词数 ', 'Body words ']) + count;
+    if (wordCountStatus.textContent !== label) wordCountStatus.textContent = label;
+  }
+
+  // The AST remains authoritative. A text-only projection can retain the
+  // existing shaped runs when their entire formatting tree still matches.
+  // Avoid invalidating layout for every table in a large editable root.
+  function patchWordRunText(paragraph:HTMLElement, rendered:HTMLElement):boolean {
+    const edits:{node:Text;value:string}[]=[];
+    function compare(old:Node,next:Node):boolean {
+      if (old instanceof Text && next instanceof Text) {
+        if (old.data!==next.data) edits.push({node:old,value:next.data});
+        return true;
+      }
+      if (!(old instanceof HTMLSpanElement && next instanceof HTMLSpanElement) ||
+          old.attributes.length!==next.attributes.length || old.childNodes.length!==next.childNodes.length) return false;
+      for (const attr of old.attributes) if (next.getAttribute(attr.name)!==attr.value) return false;
+      for (let i=0;i<old.childNodes.length;i++) if (!compare(old.childNodes[i]!,next.childNodes[i]!)) return false;
+      return true;
+    }
+    if (paragraph.childNodes.length!==rendered.childNodes.length) return false;
+    for (let i=0;i<paragraph.childNodes.length;i++) {
+      const child=paragraph.childNodes[i]!;
+      if (!(child instanceof HTMLElement && child.classList.contains('word-run')) ||
+          !compare(child,rendered.childNodes[i]!))return false;
+    }
+    for (const {node,value} of edits) node.data=value;
+    return true;
+  }
+  function repaintWordText(paragraphId: string): boolean {
+    const wordTargets = context.targets;
+    if (!wordEditable() || !wordTargets || !wordEditing.edits.selection || wordEditing.typing.events.composing
+      || ops.pair.paired() || context.inStory || ops.fields.design.active || ops.blockingTool) return false;
+    const word = context.model;
+    if (word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true
+      || list(word.fields).some(field => !ops.fields.isWordPageField(field)) || list(word.comments).length || list(word.revisions).length
+      || list(word.bookmarks).some(item => item.startParagraphId === paragraphId || item.endParagraphId === paragraphId)
+      || documentRoot.querySelector('[data-word-float-plane], .word-column-guide')) return false;
+    const block = list(word.blocks).find(item => item.id === paragraphId);
+    const previous = wordNodes.get(paragraphId);
+    const matches = wordTargets?.fragments?.get(paragraphId) ??
+      documentRoot.querySelectorAll<HTMLElement>('p[data-paragraph="' + CSS.escape(paragraphId) + '"]');
+    const paragraph = matches[0];
+    const isPlain = (value: Fields | undefined) => value?.type === 'paragraph' && !value.numberingId
+      && typeof value.outlineLevel !== 'number' && !value.parentContentControlId && text(value.text)
+      && !/[\t\r\n\f\v]/u.test(text(value.text))
+      && list(value.runs).every(run => !run.field && !run.break && !run.noteReference && !run.revision && !run.contentControl
+        && !run.math && !run.ruby && !run.image && !run.resourceId && !run.href);
+    if (!block || !previous || !isPlain(block) || !isPlain(previous) || matches.length !== 1
+      || !paragraph?.matches(':is(.office-page, .word-column) > p[data-word-paper-text]')
+      || paragraph.querySelector('a, [data-word-inline-length], [data-word-control-run]')
+      || paragraph.matches('[data-word-vertical-flow], [data-word-drop-cap], [data-word-continues], [data-word-fragment-start]')) return false;
+    const page = paragraph.closest<HTMLElement>('.office-page');
+    if (!page || page.hidden) return false;
+    const numberOnPaper = Number(page.dataset.documentPage);
+    const bounds = paragraph.getBoundingClientRect();
+    const width = paragraph.scrollWidth;
+    const [rendered] = ops.blocks([{ ...block, wordPageLayout: previous.wordPageLayout }],
+      { word, markup: true, printing: false, deferredImages: false, floats: new Map(), textBoxFlows: emptyWordBoxFlows });
+    if (!rendered) return false;
+    // Keep the existing paragraph node so page, navigation and selection indices still refer to it.
+    // Full pagination handles edits that change its footprint or cross a semantic boundary.
+    if (paragraph.lang !== rendered.lang) paragraph.lang = rendered.lang;
+    if (paragraph.style.lineBreak !== rendered.style.lineBreak) paragraph.style.lineBreak = rendered.style.lineBreak;
+    if (paragraph.style.overflowWrap !== rendered.style.overflowWrap) paragraph.style.overflowWrap = rendered.style.overflowWrap;
+    const reusedRun = patchWordRunText(paragraph,rendered);
+    if (!reusedRun) paragraph.replaceChildren(...rendered.childNodes);
+    const sameWordRun = reusedRun && list(block.runs).length===1 && paragraphId===wordTarget.paragraph?.id
+      && wordTarget.start===wordTarget.end && !wordTarget.listRange && !wordTarget.cellRange
+      && wordEditing.edits.selection.start.paragraphId===wordEditing.edits.selection.end.paragraphId
+      && wordEditing.edits.selection.start.offset===wordEditing.edits.selection.end.offset;
+    const measured = paragraph.getBoundingClientRect();
+    if (measured.height !== bounds.height || measured.width !== bounds.width || paragraph.scrollWidth > width) return false;
+
+    ops.invalidateText();
+    setWordBodyCount(wordBodyWords + countWordParagraph(block) - countWordParagraph(previous));
+    ops.nav.invalidate(numberOnPaper);
+    wordEditing.proofing.active?.refresh();
+    const paints = ops.ribbonPaints;
+    wordTargets.place(wordEditing.edits.selection, true);
+    wordReports.schedule();
+    wordEditing.edits.selection = undefined;
+    if (ops.ribbonPaints === paints) ops.refreshRibbon(sameWordRun);
+    return true;
+  }
+
+  function wordViewportAnchor(): WordViewportAnchor | undefined {
+    const viewport = documentRoot.getBoundingClientRect();
+    for (const paragraph of documentRoot.querySelectorAll<HTMLElement>('[data-paragraph]')) {
+      if (paragraph.closest('[hidden], [data-word-repeated-header], .word-page-story, .word-page-notes')) continue;
+      const box = paragraph.getBoundingClientRect();
+      if (!box.height || box.bottom <= viewport.top + 8 || box.top >= viewport.bottom) continue;
+      const id = paragraph.dataset.paragraph;
+      if (id) return { id, offset: wordFragmentStart(paragraph), top: box.top - viewport.top };
+    }
+  }
+
   return {
+    anchor: wordViewportAnchor, repaintWordText,
+    updateCount: (selection: string, whole: boolean) => setWordBodyCount(wordBodyWords, selection, whole),
     mount, renderWordPapers, paintWordPageStatus, reports: wordReports,
     get pages() { return wordPapers },
     get page() { return wordPage },

@@ -3,12 +3,17 @@ import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { officePropertyRows } from '@mokrew/document/ui/office-properties';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { SelectionHost } from './sheet-workbench.js';
+import type { WorkbookContext } from './sheet-workbench.js';
 
 type Property = (caption: Caption, value: string, parent: HTMLElement) => void;
 
-export function createSheetInspector(source: Pick<SelectionHost, 'selection' | 'workbook' | 'sheets'>,
-  inspector: HTMLElement, local: (caption: Caption) => string) {
+type Panes = {
+  inspector: HTMLElement;
+  navigation: HTMLElement;
+  properties: HTMLElement;
+};
+export function createSheetInspector(source: WorkbookContext & { current: number },
+  { inspector, navigation, properties }: Panes, local: (caption: Caption) => string) {
   const collapsed = new Set<string>();
 
   function remember(): void {
@@ -18,7 +23,13 @@ export function createSheetInspector(source: Pick<SelectionHost, 'selection' | '
     }
   }
 
-  function render(sheet: number, property: Property): void {
+  function render(property: Property): void {
+    if (!source.document || properties.hidden || inspector.contains(inspector.ownerDocument.activeElement)) return;
+    remember();
+    const heading = properties.querySelector('.office-side-title span');
+    if (heading) heading.textContent = local(['属性', 'Properties']);
+    inspector.replaceChildren();
+    property(['文件', 'File'], source.document.name, inspector);
     const group = (key:string,caption:Caption) => {
       const details = element('details','worksheet-property-group');
       details.dataset.sheetPropertyGroup = key;
@@ -38,7 +49,7 @@ export function createSheetInspector(source: Pick<SelectionHost, 'selection' | '
     for (const [label, value] of [...rows.identity, ...rows.details]) property(label, value, workbookGroup);
     property(['公司', 'Company'], text(obj(metadata.extended).Company),workbookGroup);
     for (const [label, value] of rows.custom) property(label, value, workbookGroup);
-    const current = source.sheets()[sheet];
+    const current = source.sheets()[source.current];
     const worksheetGroup = group('sheet',['当前工作表','Current worksheet']);
     const sheetKinds: Record<string, Caption> = { worksheet:['工作表', 'Worksheet'], chartSheet:['图表工作表', 'Chart sheet'],
       dialogSheet:['旧式对话表', 'Legacy dialog sheet'], macroSheet:['旧式宏表', 'Legacy macro sheet'] };
@@ -56,5 +67,22 @@ export function createSheetInspector(source: Pick<SelectionHost, 'selection' | '
     property(['拆分窗格起点', 'Split pane origins'], positions.join(' · '),worksheetGroup);
   }
 
-  return { render, remember };
+  return {
+    render,
+    beforeToggle() {
+      if (properties.hidden) return;
+      remember();
+      return () => source.grid?.restoreObjectFocus();
+    },
+    layout(visible: boolean, showWidth: (visible: boolean) => void) {
+      navigation.hidden = true;
+      properties.toggleAttribute('data-sheet-properties', true);
+      properties.hidden = !visible;
+      inspector.tabIndex = 0;
+      inspector.setAttribute('role', 'region');
+      inspector.setAttribute('aria-label', local(['工作表属性', 'Worksheet properties']));
+      inspector.setAttribute('aria-keyshortcuts', 'F6 Shift+F6');
+      showWidth(visible);
+    },
+  };
 }
