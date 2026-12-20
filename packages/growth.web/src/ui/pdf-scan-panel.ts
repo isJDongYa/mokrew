@@ -5,7 +5,7 @@ import type { PdfOcrBox } from './pdf-ocr-panel.js';
 import type { Workbench } from './web.js';
 
 type Selection = { page: number; total: number; pages: number[]; image?: string; region?: PdfOcrBox };
-export type ScanFilter = { turn: number; deskew: number; ink: string; quality?: number };
+export type ScanFilter = { turn: number; deskew: number; ink: string; clearPaper: boolean; quality?: number };
 type Statistics = { originalBytes: number; outputBytes: number; removed: number };
 export type ScanPreview = Statistics & { before: string; after: string; beforeSize: number[]; afterSize: number[] };
 export type ScanPrepared = Statistics & { edits: Record<string, unknown>[] };
@@ -48,6 +48,10 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   const rotation = rotationField.querySelector('select')!;
   const deskewLabel = local('纠偏角度', 'Deskew angle');
   const deskew = numeric(deskewLabel, '0', -15, 15, .1);
+  const paperField=pick(local('去除扫描底色','Remove paper tint'),[
+    ['keep',local('关闭','Off')],['clear',local('浅色纸张与阴影','Paper and light shadows')],
+  ]);
+  const paper=paperField.querySelector('select')!;
   const inkField = pick(local('去除标记', 'Remove marks'), [
     ['none', local('关闭', 'Off')], ['blue', local('蓝色', 'Blue')], ['red', local('红色', 'Red')],
     ['green', local('绿色', 'Green')], ['dark', local('选区内深色笔迹', 'Dark marks in selected region')],
@@ -66,17 +70,37 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   status.setAttribute('role', 'status');
   let busy = false;
   let dialog: HTMLDialogElement | undefined;
-  const inputs = [range, rotation, deskew, ink, quality, template];
+  const inputs = [range, rotation, deskew, paper, ink, quality, template];
   const taskButton = (label: string, icon: string, run: (signal: AbortSignal) => Promise<void>) =>
     textButton(label, () => app.act(() => task(run)), icon);
-  const preview = taskButton(local('预览校正', 'Preview correction'), 'eye', async signal => {
-    const selection = service.selection();
-    const revision = service.revision();
-    const result = await service.preview(selection, readFilter(), signal);
-    if (service.revision() !== revision) throw changed();
-    signal.throwIfAborted();
-    showPreview(selection.page, result);
-  });
+  let pending:AbortController|undefined;
+  const cancelPreview=()=>{
+    pending?.abort();
+    pending=undefined;
+  };
+  for(const control of inputs)control.addEventListener('input',cancelPreview);
+  const preview=textButton(local('预览校正', 'Preview correction'),()=>app.act(async()=>{
+    if(busy)return;
+    cancelPreview();
+    const controller=new AbortController();
+    pending=controller;
+    const signal=AbortSignal.any([lifetime.signal,controller.signal]);
+    const selection=service.selection();
+    const revision=service.revision();
+    status.textContent='';
+    try {
+      const result=await service.preview(selection,readFilter(),signal);
+      if(signal.aborted || controller!==pending)return;
+      const current=service.selection();
+      if(service.revision()!==revision || current.page!==selection.page || current.image!==selection.image
+        || JSON.stringify(current.region)!==JSON.stringify(selection.region))throw changed();
+      showPreview(selection.page,result);
+    } catch(error) {
+      if(!signal.aborted)status.textContent=error instanceof Error?error.message:String(error);
+    } finally {
+      if(controller===pending)pending=undefined;
+    }
+  }),'eye');
   const apply = taskButton(local('应用到指定页', 'Apply to page range'), 'check', async signal => {
     const selection = service.selection();
     const chosen = readPages(selection);
@@ -111,7 +135,7 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   const render = taskButton(local('导出页面图像', 'Export page images'), 'download', async () => service.pageOutput(readPages(service.selection()),template.value));
 
   const filters = element('div', 'pdf-scan-fields');
-  filters.append(rotationField, field(deskewLabel, deskew), inkField, field(qualityLabel, quality));
+  filters.append(rotationField, field(deskewLabel, deskew), paperField, inkField, field(qualityLabel, quality));
   const actions = element('div', 'pdf-scan-actions');
   actions.append(preview, apply);
   const exports = element('div', 'pdf-scan-actions');
@@ -145,12 +169,13 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
     if (![deskew, quality].every(control => control.checkValidity())) {
       throw new Error(local('请输入范围内的校正数值', 'Enter correction values within the allowed range'));
     }
-    return { turn: Number(rotation.value), deskew: Number(deskew.value), ink: ink.value,
+    return { turn: Number(rotation.value), deskew: Number(deskew.value), ink: ink.value, clearPaper: paper.value==='clear',
       ...(quality.value ? { quality: Number(quality.value) } : {}) };
   }
 
   async function task(run: (signal: AbortSignal) => Promise<void>) {
     if (busy) return;
+    cancelPreview();
     busy = true;
     status.textContent = '';
     update();

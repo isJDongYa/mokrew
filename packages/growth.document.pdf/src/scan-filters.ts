@@ -5,11 +5,11 @@ type Canvas = Awaited<ReturnType<CanvasEnvironment['context']>>;
 export type ScanInk = 'none' | 'blue' | 'red' | 'green' | 'dark';
 export type ScanRect = [number, number, number, number];
 export type ScanScope = { bounds: ScanRect; contains(x: number, y: number): boolean };
-export interface ScanFilter { turn: number; deskew: number; ink: ScanInk; quality?: number }
+export interface ScanFilter { turn: number; deskew: number; ink: ScanInk; clearPaper: boolean; quality?: number }
 export function scanFilter(value: unknown): ScanFilter {
   const data = record(value);
   for (const key of Object.keys(data)) {
-    if (!['turn','deskew','ink','quality'].includes(key)) throw new TypeError('Unknown scan parameter ' + key);
+    if (!['turn','deskew','ink','clearPaper','quality'].includes(key)) throw new TypeError('Unknown scan parameter ' + key);
   }
   function number(key: string, min: number, max: number) {
     const entry = data[key] ?? 0;
@@ -20,10 +20,11 @@ export function scanFilter(value: unknown): ScanFilter {
   if (turn % 90) throw new RangeError('Scan rotation must be a quarter turn');
   const ink = data.ink ?? 'none';
   if (ink !== 'none' && ink !== 'blue' && ink !== 'red' && ink !== 'green' && ink !== 'dark') throw new TypeError('Invalid scan ink color');
+  if (data.clearPaper !== undefined && typeof data.clearPaper !== 'boolean') throw new TypeError('Invalid paper correction');
   const quality = data.quality === undefined ? undefined : number('quality', 25, 95);
-  return { turn, deskew: number('deskew', -15, 15), ink, quality };
+  return { turn, deskew: number('deskew', -15, 15), ink, clearPaper: data.clearPaper===true, quality };
 }
-export const editsScanPixels = (filter: ScanFilter) => filter.deskew !== 0 || filter.ink !== 'none' || filter.quality !== undefined;
+export const editsScanPixels = (filter: ScanFilter) => filter.clearPaper || filter.deskew !== 0 || filter.ink !== 'none' || filter.quality !== undefined;
 const luma = (r: number, g: number, b: number) => .2126*r + .7152*g + .0722*b;
 
 function imageBackground(data: Uint8ClampedArray, width: number, height: number): [number, number, number] {
@@ -40,6 +41,59 @@ function imageBackground(data: Uint8ClampedArray, width: number, height: number)
   corner.sort((a,b)=>luma(a[0]!,a[1]!,a[2]!)-luma(b[0]!,b[1]!,b[2]!));
   const color = corner[Math.floor(corner.length*.83)];
   return color ? [color[0]!,color[1]!,color[2]!] : [255,255,255];
+}
+
+// Estimate the local paper tone from the upper quartile of low-chroma
+// samples. A pictorial area, a mask edge or a dark rule is not paper.
+function clearPaper(data:Uint8ClampedArray,width:number,height:number,signal:AbortSignal) {
+  const step=Math.max(24,Math.ceil(Math.min(width,height)/24));
+  const cols=Math.ceil(width/step),rows=Math.ceil(height/step);
+  const paper=new Float32Array(rows*cols);
+  for (let row=0;row<rows;row++) {
+    signal.throwIfAborted();
+    for(let col=0;col<cols;col++) {
+      const histogram=new Uint32Array(256);
+      let count=0,total=0;
+      for(let y=row*step;y<Math.min((row+1)*step,height);y+=2) {
+        for(let x=col*step;x<Math.min((col+1)*step,width);x+=2) {
+          const i=(y*width+x)*4;
+          const r=data[i]!,g=data[i+1]!,b=data[i+2]!;
+          total++;
+          if(data[i+3]!==255 || Math.max(r,g,b)-Math.min(r,g,b)>22)continue;
+          const tone=Math.round(luma(r,g,b));
+          if(tone<145)continue;
+          histogram[tone]!++;
+          count++;
+        }
+      }
+      if(count<total*.45)continue;
+      let above=0;
+      for(let tone=255;tone>=145;tone--) {
+        above+=histogram[tone]!;
+        if(above>=count*.25) {paper[row*cols+col]=tone;break}
+      }
+    }
+  }
+  for(let y=0;y<height;y++) {
+    if(y%32===0)signal.throwIfAborted();
+    const v=Math.max(0,(y+.5)/step-.5),top=Math.floor(v),bottom=Math.min(rows-1,top+1),fy=v-top;
+    for(let x=0;x<width;x++) {
+      const i=(y*width+x)*4;
+      const r=data[i]!,g=data[i+1]!,b=data[i+2]!;
+      const chroma=Math.max(r,g,b)-Math.min(r,g,b);
+      if(data[i+3]!==255||chroma>22)continue;
+      const u=Math.max(0,(x+.5)/step-.5),left=Math.floor(u),right=Math.min(cols-1,left+1),fx=u-left;
+      const local=(1-fy)*((1-fx)*paper[top*cols+left]!+fx*paper[top*cols+right]!)
+        +fy*((1-fx)*paper[bottom*cols+left]!+fx*paper[bottom*cols+right]!);
+      if(local<145)continue;
+      // Fade only close to the estimated tone. Preserve ink and colored stamps.
+      const blend=Math.min(1,(luma(r,g,b)-local+25)/22,(23-chroma)/9);
+      if(blend<=0)continue;
+      data[i]=r+(255-r)*blend;
+      data[i+1]=g+(255-g)*blend;
+      data[i+2]=b+(255-b)*blend;
+    }
+  }
 }
 
 function eraseInk(data: Uint8ClampedArray, width: number, height: number, ink: Exclude<ScanInk, 'none'>,
@@ -107,6 +161,10 @@ export async function adjustScan(drawing: Canvas, input: Uint8Array, filter: Sca
     removed=eraseInk(pixels.data,base.width,base.height,filter.ink,background,region,signal);
     context.putImageData(pixels,0,0);
   }
+  if(filter.clearPaper){
+    clearPaper(pixels.data,base.width,base.height,signal);
+    context.putImageData(pixels,0,0);
+  }
   let result=base;
   if (filter.deskew!==0) {
     result=drawing.createCanvas(base.width,base.height);
@@ -114,7 +172,7 @@ export async function adjustScan(drawing: Canvas, input: Uint8Array, filter: Sca
     const radians=filter.deskew*Math.PI/180;
     const cos=Math.abs(Math.cos(radians)), sin=Math.abs(Math.sin(radians));
     const scale=Math.min(base.width/(base.width*cos+base.height*sin),base.height/(base.width*sin+base.height*cos));
-    rotated.fillStyle='rgb('+background.join(',')+')';
+    rotated.fillStyle=filter.clearPaper?'white':'rgb('+background.join(',')+')';
     rotated.fillRect(0,0,result.width,result.height);
     rotated.translate(result.width/2,result.height/2);
     rotated.rotate(radians);
