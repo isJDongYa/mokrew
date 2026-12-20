@@ -450,6 +450,39 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   text-decoration: underline dotted 1.5px var(--word-review-color) !important;
   text-underline-offset: .12em;
 }
+/* Screen annotations are siblings of the paper, never part of the print tree. */
+.word-review-balloons {
+  position: relative; flex: none; inline-size: clamp(168px, 19%, 248px);
+  border-inline-start: 1px solid var(--line); background: var(--chrome);
+}
+.word-review-balloons > svg {
+  position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; overflow: visible;
+  pointer-events: none; fill: none; stroke-dasharray: 3 3; stroke-opacity: .76;
+}
+.word-balloon-list { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain }
+.word-balloon:not([hidden]) {
+  position: absolute; inset-inline: 5px; display: grid; gap: 3px; padding: 6px 8px;
+  border-inline-start: 2px solid var(--balloon-ink); border-radius: 3px;
+  text-align: start; font-size: 12px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere;
+  color: var(--text); background: color-mix(in srgb, var(--balloon-ink) 7%, var(--chrome));
+}
+.word-balloon:is(:hover,:focus-visible) { background: var(--accent-fill) }
+.word-balloon-header { display: flex; flex-wrap: wrap; gap: 3px 6px; align-items: center }
+.word-balloon-header strong { font-weight: 600 }
+.word-balloon-header time { font-size: 11px; color: var(--muted) }
+.word-balloon-avatar {
+  display: grid; place-items: center; background: var(--balloon-ink); color: white; border-radius: 50%;
+  inline-size: 20px; block-size: 20px; font: 600 10px/1 system-ui;
+}
+.word-balloon-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden }
+.document-body[data-word-unshaded-comments] ::highlight(word-comment-mark),
+.document-body[data-word-unshaded-comments] ::highlight(word-comment-selected) { background-color: transparent }
+/* Keep text nodes and AST offsets intact when the removed text moves to a balloon. */
+.document-body[data-word-review-balloons="content"] .office-page span[data-word-revision-visible="true"]:is(
+  [data-word-revision-type="delete"],[data-word-revision-type="move-from"]
+):not([data-word-revision-badge],[data-word-inline-length]) {
+  display: inline-block; inline-size: 0; white-space: nowrap; overflow: clip
+}
 .word-revision-badge {
   display: inline-block;
   inline-size: 0;

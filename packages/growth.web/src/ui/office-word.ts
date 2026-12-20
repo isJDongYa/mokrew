@@ -22,7 +22,7 @@ import { button, element } from './dom.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { alignments, officeViewTools } from './office-workbench.js';
-import { wordInsertTools } from './word-insert-tools.js';
+import { wordBuildingBlockTool, wordInsertTools } from './word-insert-tools.js';
 import { wordNoteTools } from './word-note-tools.js';
 import { openWordSettings, pts, wordLauncher } from './word-settings.js';
 import { phoneticGuideTool } from './word-phonetic.js';
@@ -1571,19 +1571,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       {label:tools.label(['文档拆分','Split document']),icon:'split',run:()=>view.wordDocumentOutput?.(documentOutput!,'split')},
       {label:tools.label(['文档合并','Merge documents']),icon:'files',run:()=>view.wordDocumentOutput?.(documentOutput!,'merge')},
     ]);
-  const buildingBlock = tools.form(['构建基块控件', 'Building block control'], 'blocks', [
-        { id: 'name', label: ['文档部件', 'Document part'], options: records(word.glossary).map(entry => {
-          const name = stringValue(entry.name);
-          return [name, [name, name]];
-        }) },
-      ], records(word.glossary).length ? values => insert('insertContentControl', {
-        controlType: 'building-block', title: values.name, value: '', glossaryName: values.name,
-      }) : undefined);
-  if (!records(word.glossary).length) {
-    const why=tools.label(['此文档没有构建基块库。原有控件内容将保留。','This document has no building block library. Existing controls are preserved.']);
-    buildingBlock.title=buildingBlock.dataset.hint=why;
-    buildingBlock.setAttribute('aria-description',why);
-  }
+  const buildingBlock = wordBuildingBlockTool(tools,word,
+    !locked&&!target.table&&!target.textBox&&!paragraph?.parentContentControlId ? paragraphId : undefined);
   const closeDeveloper = () => {
     const close = tools.primary(tools.action(['关闭开发工具','Close developer tools'], 'square-x',
       () => view.wordSwitchTab?.('tools')));

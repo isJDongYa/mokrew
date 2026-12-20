@@ -1,7 +1,7 @@
 import { wordResultSwitch } from '@mokrew/document/docx/table-formula';
 import { wordPageFieldText } from './word/render/word-field-pagination.js';
 import { wordMenuBranch } from './word-native-menu.js';
-import {records,stringValue,type OfficeTools,type OfficeOption,type Caption,type Fields} from './office-ribbon.js';
+import {records,stringValue,type OfficeTools,type OfficeField,type OfficeOption,type Caption,type Fields} from './office-ribbon.js';
 import {openWordSettings,flag} from './word-settings.js';
 import {button,element} from './dom.js';
 import {wordSplitButton} from './word-split-button.js';
@@ -87,6 +87,43 @@ function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:number}
     (node,v)=>{node.textContent='{ '+v.instruction+' }  →  '+v.result});
   },{disabled});
 }
+function localWordParts(word:Fields){
+  const prompts=new Set(records(word.contentControls).map(control=>control.placeholderDocumentPart));
+  return records(word.glossary).flatMap(entry=>{
+    const name=stringValue(entry.name);
+    if(!name||prompts.has(name)||!records(entry.blocks).length)return [];
+    const supported=records(entry.blocks).every(block=>block.type==='paragraph'&&
+      records(block.runs).every(run=>!run.image&&!run.fieldId&&!run.href&&!run.math&&!run.controlId));
+    return [{name,supported,gallery:stringValue(entry.gallery),category:stringValue(entry.category)}];
+  });
+}
+
+export function wordBuildingBlockTool(tools:OfficeTools,word:Fields,afterParagraphId?:string){
+  const parts=localWordParts(word).filter(p=>p.supported);
+  const empty=!parts.length;
+  const blank:Caption=['无可用文档部件，插入空白块 · Quick Parts / General',
+    'No local parts available. Insert a blank block · Quick Parts / General'];
+  const options:OfficeOption[]=empty?[['blank',blank]]:parts.map(({name,gallery,category})=>{
+    const text=[gallery,category,name].filter(Boolean).join(' / ');
+    return [name,[text,text]];
+  });
+  const title=tools.label(['构建基块','Building block']);
+  const fields:OfficeField[]=[{id:'name',label:['文档部件','Document part'],options}];
+  if(empty)fields.push({id:'title',label:['标题','Title'],value:title});
+  const control=tools.form(['构建基块控件','Building block control'],'blocks',fields,afterParagraphId?values=>({
+    kind:'word.insertContentControl',afterParagraphId,controlType:'building-block',value:'',
+    ...(empty?{title:values.title?.trim()||title,emptyPrompt:tools.label(['请填写构建基块内容','Enter building block text'])}
+      :{title:values.name,glossaryName:values.name}),
+  }):undefined);
+  if(!afterParagraphId&&empty){
+    const why=tools.label(['此文档没有构建基块库。原有控件内容将保留。可在正文中插入空白块。',
+      'No local building blocks available. Existing content is preserved. Insert a blank block in the body.']);
+    control.title=control.dataset.hint=why;
+    control.setAttribute('aria-description',why);
+  }
+  return control;
+}
+
 export function wordInsertTools(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean,
   layout:()=>unknown,word:Fields,body:boolean) {
   const insert=(text:string)=>({kind:'word.editTextSelection',paragraphId:at.paragraphId,
@@ -213,14 +250,9 @@ export function wordInsertTools(tools:OfficeTools,at:{paragraphId:string;offset:
       kind:'word.insertContentControl',afterParagraphId:at.paragraphId,title:tools.label(title),value:'',controlType,...options,
     });
     const prompt=(title:Caption,placeholder:Caption)=>control(title,'building-block',{emptyPrompt:tools.label(placeholder)});
-    const prompts=new Set(records(word.contentControls).map(control=>control.placeholderDocumentPart));
-    const custom=records(word.glossary).flatMap(entry=>{
-      const name=stringValue(entry.name);
-      if (!name || prompts.has(name) || !records(entry.blocks).length) return [];
-      const supported=records(entry.blocks).every(block=>block.type==='paragraph'&&
-        records(block.runs).every(run=>!run.image&&!run.fieldId&&!run.href&&!run.math&&!run.controlId));
-      return [{...control([name,name],'building-block',{glossaryName:name}),disabled:disabled||!body||!supported}];
-    });
+    const custom=localWordParts(word).map(({name,supported})=>({
+      ...control([name,name],'building-block',{glossaryName:name}),disabled:disabled||!body||!supported,
+    }));
     return [
       {label:tools.label(['日期','Date']),disabled,run:()=>dates.click()},
       {label:tools.label(['窗体','Forms']),disabled:disabled||!body,hoverOpen:true,run:()=>{},children:[

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {open,q} from './check-docx-story-paper-desktop.mjs';
+import {open,q,action,book,ribbon} from './check-docx-story-paper-desktop.mjs';
 import {installMemoryClipboard} from './docx-memory-clipboard.mjs';
 
 export const files=['docx-46-cedar-well-input-clipboard.docx'];
@@ -111,4 +111,65 @@ async function exercise(c){
   await d.expect(last,original.replace(term,replacement));await c.shot(key+'-replaced');
   const {changed}=await t.save();assert.deepEqual(changed,['word/document.xml']);await check('reopened',true);
   d.record(key,files[0],t.report);
+}
+
+export {book};
+export async function ribbonContext(c){
+  const t=await open(c,book[0],'ribbon-context'),{d}=t;
+  const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
+  const option=name=>'.overlay-layer [role=menuitem][aria-label='+q(name)+']';
+  const add=option('固定到快捷工具栏'),remove=option('从快捷工具栏移除');
+  const pin='.office-pinned-actions [data-office-pinned][aria-label="加粗"]';
+  const state=()=>inspect(c,s=>{
+    const root=document.querySelector(s);
+    return {tab:root.querySelector('[data-office-tab][aria-selected=true]').dataset.officeTab,
+      active:root.querySelector('button:active')?.ariaLabel,
+      pressed:root.querySelector('.office-ribbon-body button[aria-label="加粗"]')?.ariaPressed,
+      menus:Array.from(document.querySelectorAll('.overlay-layer [role=menuitem]'),n=>n.ariaLabel),
+      pins:Array.from(root.querySelectorAll('[data-office-pinned]'),n=>n.ariaLabel)};
+  },ribbon);
+  const context=async(stage,query,menu)=>{
+    const point=query?await c.mousePoint(query):await inspect(c,s=>{
+      const area=document.querySelector(s),box=area.getBoundingClientRect();
+      for(let y=box.bottom-4;y>box.top+4;y-=4)for(let x=box.right-16;x>box.left+16;x-=8){
+        const hit=document.elementFromPoint(x,y);
+        if(hit?.matches('.office-ribbon-body,.office-ribbon-groups,.office-group-track,.office-ribbon-head')&&area.contains(hit))return {x,y};
+      }
+    },ribbon);
+    assert.ok(point,stage);
+    const fire=type=>c.call('Input.dispatchMouseEvent',{type,x:point.x,y:point.y,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1});
+    await fire('mousePressed');const pressed=await state();await fire('mouseReleased');
+    if(menu)await d.observe(menu);
+    await t.idle();const result=await state();
+    t.log(stage,{point,pressed,result});
+    assert.equal(result.tab,'home');assert.ok(!result.active);
+    assert.equal(result.pressed,'false');assert.equal((await d.status()).cursor,0);
+    if(!menu)assert.deepEqual(result.menus,[]);
+    else assert.ok(result.menus.includes(menu===add?'固定到快捷工具栏':'从快捷工具栏移除'));
+    await c.shot('ribbon-context-'+stage);
+  };
+  const p=d.line('E0000001'),base=t.word.blocks[1];
+  await d.clickGlyph(p,1);await d.observe(action('加粗')+'[aria-pressed=false]');await t.idle();
+  for(const id of ['home','insert'])await context(id,tab(id));
+  await context('space');
+  await t.click(tab('insert'));assert.equal((await state()).tab,'insert');
+  await t.click(tab('home'));assert.equal((await state()).tab,'home');
+  await context('secondary',action('斜体'),add);
+  await d.press('Escape','Escape',27);await t.idle();assert.deepEqual((await state()).pins,[]);
+  await context('bold',action('加粗'),add);
+  await t.click(add);assert.deepEqual((await state()).pins,['加粗']);
+  await context('pinned',pin,remove);
+  await t.click(remove);assert.deepEqual((await state()).pins,[]);
+  assert.deepEqual((await d.word()).blocks,t.word.blocks);
+  await d.clickGlyph(p,1);assert.equal(await d.select(p,p,0,4),base.text.slice(0,4));
+  await t.edit(()=>t.click(action('加粗')));
+  const check=async(stage,on)=>{
+    const w=await d.word(),bold=b=>b.runs.flatMap(r=>Array.from(r.text,()=>!!r.bold));
+    assert.deepEqual(w.blocks.map(b=>b.text),t.word.blocks.map(b=>b.text));
+    assert.deepEqual(bold(w.blocks[1]),bold(base).map((v,i)=>on&&i<4?true:v));
+    t.log(stage,{bold:bold(w.blocks[1]).slice(0,6)});
+  };
+  assert.ok(!base.runs[0].bold);await check('left-click',true);
+  await t.round(check);await t.save();await check('cold',true);
+  c.passed('UI-F011');
 }

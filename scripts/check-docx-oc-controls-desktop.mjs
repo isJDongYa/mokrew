@@ -11,7 +11,7 @@ const form='docx-06-content-controls.docx',release='docx-39-west-reach-calibrati
   xml='docx-76-xml-control-mapping.docx',pictures='docx-23-valve-marker-pictures.docx';
 export const ocTextFixtures=[form,release],ocDesignFixtures=[form,guard,xml],ocEntryFixtures=[form,guard],
   ocDateFixtures=[form],ocDropFixtures=[form],ocCheckFixtures=[release,guard],ocPhotoFixtures=[release,pictures],ocPhotoPromptFixtures=[...book,pictures],
-  ocBlockFixtures=[release,register],ocRepeatFixtures=[register,xml,guard],ocNamespaceFixtures=[register],ocGridFixtures=book;
+  ocBlockFixtures=[...book,release,register],ocRepeatFixtures=[register,xml,guard],ocNamespaceFixtures=[register],ocGridFixtures=book;
 const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
 const btn=label=>'button[aria-label="'+label+'"]';
 const popup='.form-popover form',field=label=>popup+' [aria-label="'+label+'"]';
@@ -423,7 +423,52 @@ export async function ocPhoto(c){
   c.passed(...(prompt?['UI-D016-prompt']:['UI-T308','UI-D016-replace']));
 }
 export async function ocBlock(c){
-  const plain=await start(c,release,'oc-nolibrary'),label='构建基块控件';
+  const label='构建基块控件';
+  const choose=async(t,value,caption)=>{
+    await t.press(label);
+    const select=field('文档部件');
+    await t.d.observe(select);
+    const parts=await c.evaluate('Array.from('+ui(select)+'.options,n=>[n.value,n.label])');
+    t.log('local parts',{parts});
+    assert.deepEqual(parts,[[value,caption]]);
+    await t.shot('parts');
+  };
+  const blank=await start(c,book[0],'oc-empty-library');
+  const heading=await blank.focus();
+  assert.equal(blank.word.glossary.length,0);
+  const empty='无可用文档部件，插入空白块 · Quick Parts / General';
+  await choose(blank,'blank',empty);
+  await blank.d.press('Escape','Escape',27);await blank.idle();
+  assert.deepEqual((await blank.d.word()).blocks,blank.word.blocks);
+  assert.equal((await blank.d.status()).cursor,0);
+  await choose(blank,'blank',empty);
+  await blank.fill({'标题':'交接记录'});
+  const created=await blank.step('empty part',()=>blank.click(popup+' button[type=submit]:enabled'));
+  const block=w=>{
+    const parent=w.contentControls.find(v=>v.type==='building-block'&&v.title==='交接记录');
+    assert.deepEqual(parent.buildingBlock,{gallery:'Quick Parts',category:'General',unique:false});
+    const child=w.contentControls.find(v=>v.parentContentControlId===parent.contentControlId);
+    assert.equal(child.type,'plain-text');assert.ok(child.showingPlaceholder);
+    assert.equal(child.text,'请填写构建基块内容');
+    assert.ok(w.glossary.some(entry=>entry.name===child.placeholderDocumentPart));
+    const at=w.blocks.findIndex(p=>p.id===heading.id)+1;
+    assert.equal(w.blocks[at].parentContentControlId,parent.contentControlId);
+    assert.equal(w.blocks[at].text,parent.title);assert.ok(w.blocks[at].runs[0].bold);
+    assert.equal(w.blocks[at+1].parentContentControlId,child.contentControlId);
+    assert.equal(w.blocks[at+1].text,child.text);
+    assert.deepEqual(w.blocks.filter((_,i)=>i!==at&&i!==at+1),blank.word.blocks);
+    return {parent,child};
+  };
+  const pair=block(created);
+  await blank.show(node(pair.child.contentControlId));await blank.shot('inserted');
+  const reopened=await blank.cold('blank');
+  assert.deepEqual(block(reopened.w),pair);
+  assert.ok(strFromU8(reopened.zip['word/glossary/document.xml']).includes(pair.child.text));
+  await blank.resume();await blank.focus();await choose(blank,'blank',empty);
+  await blank.d.press('Escape','Escape',27);await blank.idle();
+  assert.ok(!(await blank.d.status()).dirty);
+  await c.toggleMax(false);
+  const plain=await start(c,release,'oc-nolibrary');
   const x=info(plain.word,'Release instruction'),s=para(plain.word.blocks.find(b=>b.parentContentControlId===x.contentControlId));
   await plain.show(s);await plain.click(s);await plain.to();
   const title=await plain.read(action(label),'title');
@@ -433,7 +478,9 @@ export async function ocBlock(c){
   await plain.d.expect(s,x.text);await plain.shot('retained');assert.ok(!(await plain.d.status()).dirty);await c.toggleMax(false);
   const t=await start(c,register,'oc-block'),{d}=t,name='Gate release note';
   const old=unzipSync(readFileSync(join(c.project,register)))['word/glossary/document.xml'];
-  await t.focus();const next=await t.submit(label,{'文档部件':name});
+  await t.focus();await choose(t,name,'autoText / Shift handover / '+name);
+  await t.fill({'文档部件':name});
+  const next=await t.step(label,()=>t.click(popup+' button[type=submit]:enabled'));
   const check=w=>{
     const control=info(w,name);assert.deepEqual(control.buildingBlock,{gallery:'autoText',category:'Shift handover',unique:false});
     const group=w.blocks.filter(p=>p.parentContentControlId===control.contentControlId);
@@ -459,7 +506,27 @@ export async function ocBlock(c){
   assert.deepEqual(updated.group,[inserted.group[0],target[1]]);
   const saved=await t.cold('instance',read);assert.deepEqual(check(saved.w),updated);
   assert.equal(sha(saved.zip['word/glossary/document.xml']),sha(old));
-  c.passed('UI-T309');
+  await t.resume();
+  const original=saved.w.blocks.find(p=>p.id===body[1].id);
+  const phrase='returned to service',at=original.text.indexOf(phrase),replacement='opened after inspection';
+  assert.ok(at>0);await t.show(para(original));await d.clickGlyph(para(original),at);
+  assert.equal(await d.select(para(original),para(original),at,at+phrase.length),phrase);
+  const replaced=await t.step('replace in block',()=>d.typing(replacement),read);
+  const verify=w=>{
+    const instance=check(w);
+    assert.equal(instance.control.contentControlId,id);
+    assert.deepEqual(instance.group,[inserted.group[0],original.text.replace(phrase,replacement)]);
+    const untouched=value=>value.blocks.filter(p=>p.id!==original.id);
+    assert.deepEqual(untouched(w),untouched(saved.w));
+    assert.deepEqual(w.blocks.filter(p=>p.parentContentControlId!==id),t.word.blocks);
+    assert.deepEqual(w.contentControls.filter(v=>v.contentControlId!==id),t.word.contentControls);
+    return instance;
+  };
+  const result=verify(replaced);await t.shot('replaced');
+  const final=await t.cold('replaced',read);
+  assert.deepEqual(verify(final.w),result);
+  assert.equal(sha(final.zip['word/glossary/document.xml']),sha(old));
+  c.passed('UI-T309','UI-D017');
 }
 // Combine qualified WML properties with unrelated elements/attributes of
 // the same local name. Only the workspace copy is edited.

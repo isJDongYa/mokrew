@@ -9437,7 +9437,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const word = obj(snapshot.word);
       const owner = text(wordTarget.paragraph?.id);
       const block = wordNodes.get(owner);
-      wordReview.renderPane(workspace,center,list(word.revisions),locateWordReview);
+      wordReview.renderPane(workspace,center,list(word.revisions),locateWordReview,wordComments.balloonAnchors);
       const viewTab = tabs.find(tab=>tab.id==='view');
       const reviewTab=tabs.find(tab=>tab.id==='review');
       const finalCaption = (mark:boolean):Caption => mark ? ['标记为定稿','Mark as final'] : ['继续编辑','Edit anyway'];
