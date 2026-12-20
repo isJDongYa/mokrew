@@ -1,3 +1,4 @@
+import {gvmlPart} from '../wordDrawingExtensions.js';
 import { shapeStyleReferences, type ThemeFormats } from './wordThemeFormats.js';
 import { wordShapeTextNode, readWordTextBox, shapeCaption } from './wordTextBox.js';
 import { groupDrawingOptions } from '../wordDrawingOptions.js';
@@ -12,7 +13,7 @@ type Rect = ReturnType<typeof rectangle>;
 type Transform = ReturnType<typeof transform> & {name?:string};
 type Resource = { resourceId: string; relationshipId: string };
 type Relationship = (relationshipId: string) => Resource | undefined;
-type RelatedDrawing = (kind: 'chart' | 'ink', relationshipId: string) => { partPath: string; model: unknown } | undefined;
+type RelatedDrawing = (kind: 'chart' | 'ink' | 'gvmlInk', relationshipId: string) => { partPath: string; model: unknown } | undefined;
 type Shape = Transform & {
   kind: 'shape';
   modelId?: string;
@@ -29,7 +30,7 @@ type Group = Transform & { kind: 'group'; modelId?: string; padding: Rect; items
 type GraphicalContent = Transform & { kind: 'chart' | 'ink'; modelId?: string; partPath: string; model: unknown };
 type Node = Shape | Picture | Group | GraphicalContent;
 type DrawingGroup = { kind: 'locked-canvas' | 'word-canvas' | 'shape-group'; fill?:string; viewport: Rect; items: Group[]; unsupported: string[];
-  drawingOptions?:ReturnType<typeof groupDrawingOptions> };
+  gvml?:boolean; drawingOptions?:ReturnType<typeof groupDrawingOptions> };
 
 const wordGroup = ns.wordprocessingGroup;
 const canvases = new Set<string>([ns.lockedCanvas, ns.strictLockedCanvas]);
@@ -74,7 +75,8 @@ function shapeLabel(shape:XmlElement):ReturnType<typeof parseLabel> {
 }
 
 export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: number; height?: number }, resolvePicture: Relationship,
-  resolveDrawing: RelatedDrawing, theme: Record<string, string> = {}, formats?:ThemeFormats): DrawingGroup | undefined {
+  resolveDrawing: RelatedDrawing, theme: Record<string, string> = {}, formats?:ThemeFormats,
+  original:(node:XmlElement)=>XmlElement=node=>node): DrawingGroup | undefined {
   const graphic = children(drawing).find(item => main.has(item.name.namespaceUri) && item.name.localName === 'graphic');
   const data = child(graphic, 'graphicData');
   const uri = attr(data, 'uri');
@@ -85,6 +87,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
       || main.has(uri) && item.name.localName === 'grpSp'));
   if (!root) return;
   const standard=drawingParts.has(uri);
+  const gvml=main.has(uri);
   if (canvas && (graphic?.name.namespaceUri!==data?.name.namespaceUri||children(data).length!==1)) return;
   if (standard) {
     const family=uri===ns.strictWordprocessingDrawing?ns.strictDrawingml:ns.drawingml;
@@ -112,7 +115,21 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
     const modelId = attr(identity, 'id');
     const items: Node[] = [];
     const standalone=standard && source===root && source.name.localName==='wsp';
-    for (const item of standalone?[source]:children(source)) {
+    const members=standalone?[source]:children(source);
+    // A direct a14:contentPart can be marked ignorable. Read this specific
+    // GVML member without opting into arbitrary a14 Choice branches.
+    if(gvml && !members.some(n=>n.name.namespaceUri===ns.drawing2010 && n.name.localName==='contentPart')){
+      const originalMembers=children(original(source));
+      if(originalMembers.some(n=>n.name.namespaceUri===ns.drawing2010 && n.name.localName==='contentPart')){
+        const selected=new Map(members.map(child=>[original(child),child]));
+        const merged=originalMembers.flatMap(child=>{
+          const projected=selected.get(child);
+          return projected?[projected]:child.name.namespaceUri===ns.drawing2010 && child.name.localName==='contentPart'?[child]:[];
+        });
+        if(merged.filter(child=>child.name.namespaceUri!==ns.drawing2010).length===members.length)members.splice(0,members.length,...merged);
+      }
+    }
+    for (const item of members) {
       const { localName, namespaceUri } = item.name;
       if (canvasRoot) {
         if (namespaceUri===uri && ['whole','bg','extLst'].includes(localName)) continue;
@@ -137,18 +154,20 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
       }
       if (localName === 'contentPart' || localName === 'graphicFrame') {
         const ink = localName === 'contentPart';
-        if (ink && ![ns.word2010,ns.wordprocessingDrawing,ns.strictWordprocessingDrawing].some(n=>n===namespaceUri)) {
+        const part=ink && gvml && source.name.namespaceUri===uri && source.name.localName==='grpSp'
+          ? gvmlPart(item as Parameters<typeof gvmlPart>[0]) : undefined;
+        if (ink && !part && ![ns.word2010,ns.wordprocessingDrawing,ns.strictWordprocessingDrawing].some(n=>n===namespaceUri)) {
           issues.add(localName);
           continue;
         }
         const graphic = child(child(item, 'graphic'), 'graphicData');
         const chart = children(graphic).find(node => node.name.localName === 'chart'
           && (node.name.namespaceUri === ns.chart || node.name.namespaceUri === ns.strictChart));
-        const relationship = relationId(ink ? item : chart, 'id');
+        const relationship = part?.relationshipId ?? relationId(ink ? item : chart, 'id');
         const kind = ink ? 'ink' : 'chart';
-        const content = relationship && resolveDrawing(kind, relationship);
+        const content = relationship && resolveDrawing(part?'gvmlInk':kind, relationship);
         const named = child(item, 'cNvPr') ?? child(child(item, ink ? 'nvContentPartPr' : 'nvGraphicFramePr'), 'cNvPr');
-        if (content) items.push({ kind, ...transform(child(item, 'xfrm')), modelId:attr(named, 'id'), name:attr(named,'name'), ...content });
+        if (content) items.push({ kind, ...transform(child(item, 'xfrm')), modelId:attr(named, 'id'), name:attr(named,'name'), ...(part?{relationshipId:part.relationshipId,bwMode:part.bwMode}:{}), ...content });
         else issues.add(localName);
         continue;
       }
@@ -192,5 +211,6 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
   const viewport = { x:tree.x, y:tree.y, width:tree.width, height:tree.height };
   const fill=canvas ? paint(children(root).find(item=>item.name.namespaceUri===uri && item.name.localName==='bg'), theme) : undefined;
   return { kind:locked ? 'locked-canvas' : canvas ? 'word-canvas' : 'shape-group', ...(fill?{fill}:{}), viewport, items:[tree], unsupported:[...issues],
+    ...(gvml?{gvml:true}:{}),
     ...(locked||standard?{drawingOptions:groupDrawingOptions(root as Parameters<typeof groupDrawingOptions>[0])}:{}) };
 }

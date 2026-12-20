@@ -1,4 +1,6 @@
 // @ts-nocheck
+import {gvmlRelationship,removeDrawingExtension} from '../../wordDrawingExtensions.js';
+import {activeWordElements} from './wordDocumentEditor.part04.js';
 import {writePictureLink} from './wordHyperlinkEditing.js';
 import { changeShapeVisibility } from '../../wordHiddenAppearance.js';
 import { wordChartReferenceIssue, selectedChartRelationship, chartExNamespace, chartDrawingLink, editChartDrawing } from '../../wordChartDrawing.js';
@@ -1435,7 +1437,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
             .filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml)
             .filter((element) => getOoxmlAttribute(element, undefined, 'id') === command.drawingId)
             .filter((element) => descendantElementsByLocalName(element, 'imagedata').length > 0);
-        if (legacy.length === 1 && command.pictureLink===undefined && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
+        if (legacy.length === 1 && command.removeDrawingExtension===undefined && command.pictureLink===undefined && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
             && command.pictureStyle === undefined && command.crop === undefined && command.hidden === undefined
             && command.layerTarget === undefined && command.shapeAdjustment === undefined && command.shapePathPoint === undefined
             && command.shapeVisibility === undefined && command.shapeFill===undefined && command.shapeOutline===undefined && command.shapeText===undefined) {
@@ -1463,6 +1465,18 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     let placement = findParent(context.root, docPr);
     if (!placement || (placement.name.localName !== 'inline' && placement.name.localName !== 'anchor')) {
         throw new Error(`DOCX image placement is invalid: ${command.drawingId}`);
+    }
+    if (command.removeDrawingExtension!==undefined) {
+        const drawing=findParent(context.root,placement);
+        if (Object.keys(command).some(key=>!['kind','drawingId','removeDrawingExtension'].includes(key))
+           || !drawing || !activeWordElements(context).has(drawing)
+           || ['1','true','on'].includes(getOoxmlAttribute(placement,'','locked'))) throw new Error('请单独选择可编辑的图形扩展');
+        checkDrawingLocks(placement,['noSelect']);
+        removeDrawingExtension(placement,command.removeDrawingExtension,id=>{
+            const rel=partRelationshipById(entries,documentPartPath,id);
+            return gvmlRelationship(rel) && entries.has(resolveRelationshipTarget(documentPartPath,rel.target));
+        });
+        return;
     }
     const data = descendantElementsByLocalName(placement, 'graphicData')[0];
     if (data && childOoxmlElements(data,OOXML_NAMESPACE.wordprocessingCanvas,'wpc').length) {

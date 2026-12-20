@@ -1064,6 +1064,7 @@ try {
       ribbonIndexMarks: ['./check-docx-index-stories-desktop.mjs','samples','checkIndexStories'],
       nativeInsertIndexMarks: ['./check-docx-index-stories-desktop.mjs','samples','checkIndexStories'],
       ribbonIndex: ['./check-docx-menu-references-desktop.mjs','book','checkReferenceMenu'],
+      gvml: ['./check-docx-gvml-desktop.mjs','sources','gvml'],
       drawingCanvas: ['./check-docx-canvas-desktop.mjs','book','checkCanvas'],
       nativeInsertPicture: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkInsert'],
       nativeInsertArt: ['./check-docx-art-gallery-desktop.mjs','book','artGallery'],

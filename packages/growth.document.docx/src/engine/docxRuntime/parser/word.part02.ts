@@ -1,4 +1,5 @@
 // @ts-nocheck
+import {drawingExtensions,gvmlRelationship} from '../wordDrawingExtensions.js';
 import { extendedSymbol } from '../wordExtendedSymbol.js';
 import { activeDrawingBlips, shapeVisibility } from '../wordHiddenAppearance.js';
 import { retainedDrawingCommands } from './wordDrawingCommands.js';
@@ -523,20 +524,29 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
     // independent of the masked placement used by broad picture lookups.
     const groupContainer = source !== run && placementContainer
         ? childOoxmlElements(source, placementContainer.name.namespaceUri, placementContainer.name.localName)[0] : placementContainer;
+    const gvmlTarget=id=>{
+        const rel=relationships.get(id);
+        const target=gvmlRelationship(rel) && internalDocxTarget(rel);
+        return target && context.pkg.hasPart(target) ? target : undefined;
+    };
+    const originalNode=node=>context.sourceNodes?.get(node)?.source??node;
+    const extensions=drawingExtensions(originalNode(groupContainer),id=>!!gvmlTarget(id));
     const group = groupContainer && readWordDrawingGroup(groupContainer, { width, height }, id => {
         const target = internalDocxTarget(relationships.get(id));
         const resourceId = target && context.addResource(target);
         return resourceId ? { resourceId, relationshipId: id } : undefined;
     }, (kind, id) => {
-        const partPath = kind==='ink'?inkTarget(id):internalDocxTarget(relationships.get(id));
+        const partPath = kind==='gvmlInk'?gvmlTarget(id):kind==='ink'?inkTarget(id):internalDocxTarget(relationships.get(id));
+        if(kind==='gvmlInk' && context.pkg.partTypes?.get(partPath)?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml')return;
         if (!partPath || !context.pkg.hasPart(partPath)) return;
-        const model = kind === 'ink' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath, context.themeFonts?.themePalette?.palette);
+        const model = kind === 'ink' || kind==='gvmlInk' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath, context.themeFonts?.themePalette?.palette);
         return model ? { partPath, model } : undefined;
-    }, context.themeFonts?.themePalette?.palette, context.themeFonts?.themePalette?.formats);
+    }, context.themeFonts?.themePalette?.palette, context.themeFonts?.themePalette?.formats,originalNode);
     if (group) return [{
         type: 'drawing',
         id: `word:drawing:${context.drawingIndex++}`,
         drawingKind: group.kind,
+        ...optional('drawingExtensions',extensions),
         inParagraph: true,
         placement,
         ...optional('drawingId', drawingId),
@@ -600,6 +610,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             type: 'image',
             ...sources,
             ...optional('pictureLink',pictureLink),
+            ...optional('drawingExtensions',primary&&extensions),
             ...pictureResolution(blip, primary?.fill, context.defaultDpi),
             placement,
             ...optional('drawingId', drawingId),

@@ -23,4 +23,6 @@
 
 比较合并使用服务命令 `word.mergeComparison`，需要授权的当前比较结果。多项操作用 `document.batch`。`document.removeDigitalSignatures` 只有明确授权移除签名时才可使用。不要自行提交派生写入计划。
 
+对 `document_read` 在 `drawings` 返回的 `drawingExtensions`，可把单项原值作为 `word.setImageProperties` 的 `removeDrawingExtension`，同时指定 `drawingId`。仅移除选中对象的标记或内容引用，保留关联部件和其他图元。该操作独立提交。
+
 用 `word.insertCanvas` 在 `afterParagraphId` 后插入绘图画布。传给 `word.insertShape` 的 `canvasId` 取自画布的 `drawingId`。画布内的 `horizontalOffset` 和 `verticalOffset` 从画布左上角起按磅计算。移动整块画布用 `word.setImageProperties`，移动其中的图形用 `word.transformGroupMembers`，后者的位移单位为 EMU。

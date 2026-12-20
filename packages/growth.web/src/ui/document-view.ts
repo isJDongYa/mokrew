@@ -14426,7 +14426,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (legacyPicture) rendered.dataset.wordVmlImage = pictureId;
         const inlineGroup=image.placement==='inline' && image.drawingId && ['shape-group','word-canvas'].includes(text(obj(image.group).kind));
         if (!story && !printing && wordEditable() && word.trackChanges !== true
-          && obj(obj(word.settings).documentProtection).enforcement !== true && (wordCanGroup(image) || inlineGroup)) {
+          && obj(obj(word.settings).documentProtection).enforcement !== true && !obj(image.group).gvml && (wordCanGroup(image) || inlineGroup)) {
           if (inlineGroup) rendered.dataset.wordGroupInline='';
           rendered.dataset.wordGroupMember = text(image.drawingId);
           rendered.toggleAttribute('data-word-locked-aspect',image.lockAspect===true);
@@ -16688,6 +16688,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       || protection.edit==='trackedChanges' && !protection.formatting;
     const clipboard = range && canEditText ? wordClipboardSelection(range) : undefined;
     const actions: MenuAction[] = [];
+    const objectFrame=target.closest<HTMLElement>('[data-word-graphic],[data-word-picture]');
+    const drawing=objectFrame && (wordGraphics.get(objectFrame.dataset.wordGraphic??'') ?? wordPictures.get(objectFrame.dataset.wordPicture??''));
+    if(drawing && canChange && !word.trackChanges && !obj(drawing.anchor).locked){
+      for(const removeDrawingExtension of list(drawing.drawingExtensions)){
+        const name=text(removeDrawingExtension.name)||text(removeDrawingExtension.relationshipId);
+        const title:Caption=removeDrawingExtension.kind==='contentPart'
+          ? ['移除内容引用 '+name,'Remove content reference '+name]
+          : removeDrawingExtension.kind==='isCanvas'?['移除画布标记','Remove canvas flag']:['移除阴影遮挡设置','Remove shadow obscuration'];
+        actions.push(tools.item(title,{kind:'word.setImageProperties',drawingId:drawing.drawingId,removeDrawingExtension},'eraser'));
+      }
+    }
     const member=target.closest<HTMLElement>('[data-word-group-member]');
     const selected=member?.hasAttribute('data-word-group-selected') && grouping.homeArrangement();
     const selectionCommand=selected && (selected.ungroup || selected.group);
