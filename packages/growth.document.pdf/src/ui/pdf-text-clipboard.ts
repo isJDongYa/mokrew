@@ -1,0 +1,195 @@
+import { object as obj, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import type { Workbench } from '@mokrew/growth.web/ui/web';
+import { button, cursor, element, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import type { createPdfOutput } from './pdf-output.js';
+import { pdfNativeTextSelection, samePdfEditorNode, type PdfSelection } from './pdf-selection.js';
+
+type Selection = NonNullable<ReturnType<typeof pdfNativeTextSelection>>;
+type ClipboardHost = {
+  app: Workbench;
+  host: HTMLElement;
+  documentRoot: HTMLElement;
+  lifetime: AbortSignal;
+  readonly document?: { id: string; mode: string; revision: number; name: string };
+  readonly selection: PdfSelection;
+  readonly snapshot: Fields;
+  readonly page: number;
+  readonly signal?: AbortSignal;
+  referenceAction(target: Element, separated?: boolean): MenuAction | undefined;
+  read(fields: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number }; content: Fields }>;
+  apply(edit: Fields): Promise<void>;
+};
+
+function replace({ range, target, pageNumber }: Selection, text: string): Fields {
+  return { operation: 'replaceText', pageNumber, target, replacements: [{ ...range, text }] };
+}
+
+export function createPdfTextClipboard(context: ClipboardHost, output: Pick<ReturnType<typeof createPdfOutput>, 'selection'>) {
+  const { app, documentRoot, host, lifetime, referenceAction } = context;
+  const local = (caption: Caption) => officeLabel(app, caption);
+  const source = () => pdfNativeTextSelection(context.selection);
+  const canCopy = () => obj(context.snapshot.pdfAccess).copy !== false;
+  const canEdit = () => context.document?.mode === 'edit' && context.snapshot.pdfLegacyPageReorderOnly !== true
+    && context.snapshot.pdfCertifiedAnnotationsOnly !== true && obj(context.snapshot.pdfAccess).modify !== false;
+  const textTool = () => ['general', 'content'].includes(documentRoot.dataset.pdfTool ?? 'general');
+
+  // Clipboard access and page reads may finish after another document or
+  // revision has taken over the view. Keep the selected AST target with the edit.
+  function capture(selection?: Selection) {
+    const { document, signal, page, selection: target } = context;
+    if (!document || document.mode !== 'edit') return;
+    const { id, revision, name } = document;
+    const current = () => !lifetime.aborted && !signal?.aborted && context.document?.id === id
+      && context.document.mode === 'edit' && context.document.revision === revision;
+    const apply = async (edit: Fields) => {
+      if (current() && canEdit()) await context.apply(edit);
+    };
+
+    async function cut() {
+      if (!selection || !current() || !canEdit() || !canCopy()) return;
+      await navigator.clipboard.writeText(selection.selected);
+      if (canCopy()) await apply(replace(selection, ''));
+    }
+
+    async function paste(value?: string, insert = false) {
+      if (!current() || !canEdit()) return;
+      const input = value ?? await navigator.clipboard.readText();
+      if (!current() || !canEdit()) return;
+      const plain = input.replace(/\r\n?/gu,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/gu,'').replace(/\t/gu,'    ');
+      if (!plain.trim()) return;
+      if (plain.length>100_000) throw new RangeError(local(['PDF 粘贴文本最多 100000 个字符','Paste up to 100,000 PDF characters']));
+      if (selection) {
+        if (!plain.includes('\n')) { await apply(replace(selection, plain)); return }
+        const result = await context.read({ page: selection.pageNumber }, signal);
+        if (!current() || result.document.id !== id || result.document.revision !== revision) return;
+        const page=list(result.content.pages)[0];
+        const block=list(page?.textBlocks).find(item=>item.id===selection.blockId);
+        const run=list(page?.textItems).find(item=>samePdfEditorNode(selection.target,item.editTarget));
+        const start=number(run?.textBlockStart)+selection.range.start;
+        const end=number(run?.textBlockStart)+selection.range.end;
+        if (block?.canEditText!==true || typeof block.text!=='string' || run?.textBlockId!==block.id
+          || block.text.slice(start,end)!==selection.selected) {
+          throw new Error(local(['这段文字的现有样式只支持单行粘贴。','This text’s formatting supports single-line paste.']));
+        }
+        await apply({operation:'setTextBlockGeometry',pageNumber:selection.pageNumber,target:block.target,
+          text:block.text.slice(0,start)+plain+block.text.slice(end)});
+        return;
+      }
+      if (!insert) {
+        throw new Error(local(['请先选中文字，或双击文字块定位输入。','Select text or double-click a text block to position the insertion point.']));
+      }
+      const bounds=list(context.snapshot.pageSizes)[page-1];
+      const box=Array.isArray(bounds?.cropBox) ? bounds.cropBox as number[] : [0,0,612,792];
+      const location=target.point ?? {x:box[0]!+28,y:box[3]!-44};
+      const lines=plain.split('\n');
+      const commands=lines.flatMap((line,index)=>line
+        ? [{operation:'appendText',pageNumber:page,text:line,x:location.x,y:location.y-index*17,fontSize:12}] : []);
+      await apply(commands.length === 1 ? commands[0]! : { operation: 'batch', edits: commands });
+    }
+    return { name, signal, current, apply, cut, paste };
+  }
+
+  function commands() {
+    if (!canEdit()) return {};
+    return {
+      cutSelection: canCopy() && source() ? () => {
+        const edit = capture(source());
+        if (edit) app.act(edit.cut);
+      } : undefined,
+      pasteText: () => {
+        const edit = capture(source());
+        if (edit) app.act(() => edit.paste(undefined, true));
+      },
+    };
+  }
+
+  function handles(event: ClipboardEvent) {
+    return canEdit() && textTool() && !(event.target instanceof Element
+      && event.target.closest('input,textarea,select,[contenteditable=true]'));
+  }
+  host.addEventListener('cut', event => {
+    if (!handles(event) || !event.clipboardData || !canCopy()) return;
+    const selection = source();
+    if (!selection) return;
+    const edit = capture(selection);
+    if (!edit) return;
+    event.preventDefault();
+    event.clipboardData.setData('text/plain', selection.selected);
+    app.act(() => edit.apply(replace(selection, '')));
+  }, { signal: lifetime });
+  host.addEventListener('paste', event => {
+    if (!handles(event)) return;
+    const plain = event.clipboardData?.getData('text/plain');
+    if (!plain) return;
+    const edit = capture(source());
+    if (!edit) return;
+    event.preventDefault();
+    app.act(() => edit.paste(plain));
+  }, { signal: lifetime });
+
+  function openContext(event:MouseEvent,target:Element): boolean {
+    const page=target.closest('.pdf-stage');
+    if (!textTool() || !page
+      || target.closest('input,textarea,[contenteditable],.pdf-page-widget,.pdf-popup-note') || documentRoot.hasAttribute('data-pdf-drawing')) return false;
+    const pdfTarget = context.selection;
+    const selected = source();
+    const drawn=documentRoot.ownerDocument.getSelection();
+    const range=drawn?.rangeCount ? drawn.getRangeAt(0) : undefined;
+    if (!selected || !range || range.toString()!==selected.selected || !page.contains(range.startContainer)
+      || !page.contains(range.endContainer) || !canCopy()) return false;
+    const keyboard=event.clientX===0 && event.clientY===0;
+    if (!keyboard && !Array.from(range.getClientRects()).some(rect=>event.clientX>=rect.left && event.clientX<=rect.right
+      && event.clientY>=rect.top && event.clientY<=rect.bottom)) return false;
+    const edit = capture(selected);
+    if (!edit) return false;
+    const { apply, current, signal } = edit;
+    const editable = canEdit();
+    const actions: MenuAction[] = [
+      { label: local(['复制', 'Copy']), icon: 'copy', run: () => app.act(async () => {
+        if (current() && canCopy()) await navigator.clipboard.writeText(selected.selected);
+      }) },
+      { label: local(['提取所选文字', 'Extract selected text']), icon: 'file-text', run: () => {
+        if (!current() || !canCopy() || !signal) return;
+        const filename = safeFilename(edit.name.replace(/\.pdf$/iu, ''), 'document') + '-selection.txt';
+        output.selection(local(['只输出当前所选原文', 'Selected text only']), element('pre', '', selected.selected), filename,
+          () => downloadFile(new Blob([selected.selected], { type: 'text/plain;charset=utf-8' }), filename), signal);
+      } },
+    ];
+    if (editable) actions.push(
+      { label: local(['剪切', 'Cut']), icon: 'scissors', run: () => app.act(edit.cut) },
+      { label: local(['粘贴到选区', 'Paste into selection']), icon: 'clipboard-paste', run: () => app.act(() => edit.paste()) },
+      { label: local(['删除所选文字', 'Delete selected text']), icon: 'eraser', run: () => app.act(() => apply(replace(selected, ''))) },
+    );
+    const reference = referenceAction(target, true);
+    if (reference) actions.push(reference);
+    let toolbar:HTMLElement|undefined;
+    if (editable && !pdfTarget.text?.ocrBlock) {
+      toolbar=element('div','pdf-quick-text-format');
+      toolbar.setAttribute('role','toolbar');
+      toolbar.setAttribute('aria-label',local(['所选文字格式','Selected text formatting']));
+      toolbar.addEventListener('mousedown',down=>down.preventDefault());
+      const {range,target,pageNumber}=selected;
+      const appearance=obj(pdfTarget.text?.editorAppearance);
+      const size=number(pdfTarget.text?.fontSize);
+      const style=(caption:Caption,glyph:string,value:Fields,pressed?:boolean)=>{
+        const control=button(local(caption),()=>app.act(async()=>{
+          app.popups.closeAll();
+          await apply({operation:'setTextStyle',pageNumber,target,...range,style:value});
+        }),glyph);
+        if (pressed!==undefined) control.setAttribute('aria-pressed',String(pressed));
+        return control;
+      };
+      toolbar.append(style(['粗体','Bold'],'bold',{bold:appearance.bold!==true},appearance.bold===true),
+        style(['斜体','Italic'],'italic',{italic:appearance.italic!==true},appearance.italic===true));
+      if (size>1 && size<200) toolbar.append(style(['减小字号','Decrease font size'],'minus',{size:size-1}),
+        element('span','muted',Number(size.toFixed(1))+' pt'),style(['增大字号','Increase font size'],'plus',{size:size+1}));
+    }
+    event.preventDefault();
+    app.popups.menu(keyboard?range.getBoundingClientRect():cursor(event),actions,{toolbar});
+    return true;
+  }
+
+  return { openContext, commands };
+}

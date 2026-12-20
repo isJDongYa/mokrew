@@ -1,3 +1,4 @@
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { captureOutput, type OutputHost } from '@mokrew/document/ui/document-output';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
@@ -104,5 +105,34 @@ export function createPdfOutput(host: PdfOutputHost) {
     },filename);
   }
 
-  return { images, commit, exportData, cleanCopy };
+  function selection(label:string,node:HTMLElement,filename:string,download:()=>void,signal:AbortSignal){
+    const dialog=element('dialog','pdf-scan-preview pdf-selection-output');
+    const header=element('header');
+    header.append(element('strong','',label),button(local(['关闭','Close']),()=>dialog.close(),'x'));
+    const footer=element('footer');footer.append(element('span','muted',filename),
+      button(local(['下载所选内容','Download selection']),()=>{download();dialog.close()},undefined,'primary-button'));
+    dialog.append(header,node,footer);
+    const stop=()=>dialog.close();
+    signal.addEventListener('abort',stop,{once:true});
+    dialog.addEventListener('close',()=>{signal.removeEventListener('abort',stop);dialog.remove()},{once:true});
+    document.body.append(dialog);dialog.showModal();
+  }
+
+  function extractPicture(page:number, image:Fields) {
+    app.act(async () => {
+      const owner=host.document,signal=host.signal;
+      if(!owner||!signal||!image.resourceId||obj(host.snapshot.pdfAccess).copy===false)return;
+      const result=await read({view:'scan-export',mode:'original',resourceId:image.resourceId,pageNumbers:[page],template:'{name}-p{page}-original'},signal);
+      signal.throwIfAborted();
+      if(owner.revision!==result.document.revision||host.document?.id!==owner.id||host.document.revision!==owner.revision)throw new Error(local(['请重新选择图片。','Select the image again.']));
+      const data=result.content as ScanExport;
+      if(data.entries.length!==1||!data.mimeType.startsWith('image/'))throw new Error(local(['无法单独导出。','Cannot extract a single image.']));
+      const description=local(['选中原图 · 包含裁剪范围外的原始像素，不含页面文字、框线或控制柄。','Original image with uncropped pixels. Excludes page text, outlines and handles.']);
+      const node=element('img');node.src='data:'+data.mimeType+';base64,'+data.base64;node.alt=text(image.name);
+      selection(description,node,data.name,()=>downloadFile(new Blob(
+        [decodeBase64(data.base64)],{type:data.mimeType}),data.name),signal);
+    });
+  }
+
+  return { images, commit, exportData, cleanCopy, selection, extractPicture };
 }

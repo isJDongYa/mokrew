@@ -88,7 +88,7 @@ import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 
 import type {
   PdfWorkQueue, PdfWork, createPdfLayers, createPdfSearch, PdfSearchState, PdfImageFit,
-  PdfAnnotationImportPreview, createPdfOutput, PdfRedactionMark, PdfFormImportPreview, createPdfContext,
+  PdfAnnotationImportPreview, createPdfOutput, createPdfTextClipboard, PdfRedactionMark, PdfFormImportPreview, createPdfContext,
   mountPdfReader, PdfCanvasTool, PdfViewLocation, PdfTextMarkup,
   PdfReviewDisplay, createPdfOcrPanel, PdfPageImportPreview, PdfOcrBox, PdfOcrResult, createPdfScanPanel,
   ScanExport, ScanPrepared, ScanPreview, openPdfComparison, PdfComparison,
@@ -710,6 +710,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let pdfRibbonMenu: {reader:typeof pdfReader; refresh:boolean}|undefined;
   let slideSearch: ReturnType<typeof createSlideSearch>;
   let pdfOutput: ReturnType<typeof createPdfOutput>;
+  let pdfClipboard: ReturnType<typeof createPdfTextClipboard>;
   let pdfFind: ReturnType<typeof createPdfSearch>;
   let pdfReadNavigation: PdfNavigationSection | undefined;
   let pdfOrganizing = false;
@@ -1580,65 +1581,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     app.popups.menu(anchor.getBoundingClientRect(),[{label,icon:'trash-2',
       danger:true,run:()=>app.act(()=>editPdfTextBlocks(selection,undefined,revision))}]);
   }
-  const pdfNativeTextSelection = () => editorUI.get('pdf').pdfNativeTextSelection(pdfTarget);
-  function pdfClipboardSelection(event:ClipboardEvent): boolean {
-    return document?.format==='pdf' && document.mode==='edit' && snapshot.pdfLegacyPageReorderOnly!==true
-      && ['general','content'].includes(documentRoot.dataset.pdfTool ?? 'general') && !(event.target instanceof Element
-      && event.target.closest('input,textarea,select,[contenteditable=true]'));
-  }
-  function replacePdfClipboard(selection:NonNullable<ReturnType<typeof pdfNativeTextSelection>>,value:string): Fields {
-    const {range,target,pageNumber}=selection;
-    return {operation:'replaceText',pageNumber,target,replacements:[{...range,text:value}]};
-  }
-  const pastePdfClipboard = async (value:string, selection=pdfNativeTextSelection(), insert=false) => {
-    if (document?.format!=='pdf' || document.mode!=='edit' || snapshot.pdfLegacyPageReorderOnly===true) return;
-    const plain=value.replace(/\r\n?/gu,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/gu,'').replace(/\t/gu,'    ');
-    if (!plain.trim()) return;
-    if (plain.length>100_000) throw new RangeError(local(['PDF 粘贴文本最多 100000 个字符','Paste up to 100,000 PDF characters']));
-    if (selection) {
-      if (!plain.includes('\n')) { await applyCommand({edit:replacePdfClipboard(selection,plain)}); return }
-      const generation=document.revision;
-      const result=await get({page:selection.pageNumber},request?.signal);
-      if (result.document.revision!==generation || document.revision!==generation) return;
-      const page=list(result.content.pages)[0];
-      const block=list(page?.textBlocks).find(item=>item.id===selection.blockId);
-      const run=list(page?.textItems).find(item=>editorUI.get('pdf').samePdfEditorNode(selection.target,item.editTarget));
-      const start=number(run?.textBlockStart)+selection.range.start;
-      const end=number(run?.textBlockStart)+selection.range.end;
-      if (block?.canEditText!==true || typeof block.text!=='string' || run?.textBlockId!==block.id
-        || block.text.slice(start,end)!==selection.selected) {
-        throw new Error(local(['这段文字的现有样式只支持单行粘贴。','This text’s formatting supports single-line paste.']));
-      }
-      await applyCommand({edit:{operation:'setTextBlockGeometry',pageNumber:selection.pageNumber,target:block.target,
-        text:block.text.slice(0,start)+plain+block.text.slice(end)}});
-      return;
-    }
-    if (!insert) {
-      throw new Error(local(['请先选中文字，或双击文字块定位输入。','Select text or double-click a text block to position the insertion point.']));
-    }
-    const bounds=list(snapshot.pageSizes)[pdf-1];
-    const box=Array.isArray(bounds?.cropBox) ? bounds.cropBox as number[] : [0,0,612,792];
-    const location=pdfTarget.point ?? {x:box[0]!+28,y:box[3]!-44};
-    const lines=plain.split('\n');
-    const commands=lines.flatMap((line,index)=>line
-      ? [{operation:'appendText',pageNumber:pdf,text:line,x:location.x,y:location.y-index*17,fontSize:12}] : []);
-    await applyCommand({edit:commands.length===1 ? commands[0] : {operation:'batch',edits:commands}});
-  };
-  host.addEventListener('cut',event=>{
-    if (!pdfClipboardSelection(event) || !event.clipboardData || obj(snapshot.pdfAccess).copy===false) return;
-    const selection=pdfNativeTextSelection();
-    if (!selection) return;
-    event.preventDefault();
-    event.clipboardData.setData('text/plain',selection.selected);
-    command({edit:replacePdfClipboard(selection,'')});
-  });
-  host.addEventListener('paste',event=>{
-    if (!pdfClipboardSelection(event) || !event.clipboardData) return;
-    const plain=event.clipboardData.getData('text/plain');
-    if (!plain) return;
-    event.preventDefault();
-    app.act(()=>pastePdfClipboard(plain));
-  });
   host.addEventListener('keydown', event => {
     const annotation=pdfTarget.annotation;
     if (document?.format==='pdf' && document.mode==='edit' && documentRoot.dataset.pdfTool==='annotation'
@@ -6991,18 +6933,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           renderInspector();
         }),
         translateSelection: pdfTarget.selectedText ? translatePdfSelection : undefined,
-        cutSelection: pdfNativeTextSelection() ? () => app.act(async()=>{
-          const selection=pdfNativeTextSelection();
-          const revision=document?.revision;
-          if (!selection) return;
-          await navigator.clipboard.writeText(selection.selected);
-          if (document?.revision===revision) await applyCommand({edit:replacePdfClipboard(selection,'')});
-        }) : undefined,
-        pasteText: () => app.act(async()=>{
-          const revision=document?.revision;
-          const plain=await navigator.clipboard.readText();
-          if (document?.revision===revision) await pastePdfClipboard(plain,pdfNativeTextSelection(),true);
-        }),
+        ...pdfClipboard.commands(),
         findReplace:pdfFind.replace,
         textBrush:pdfTextBrush?.revision===document.revision ? pdfTextBrush?.style : undefined,
         brushSource:brushLabel(),
@@ -7154,19 +7085,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }),
         fieldProperties:openFieldProperties,
         beforeFormData:pdfOutput.commit,
-        extractPicture:obj(snapshot.pdfAccess).copy===false?undefined:(page,image)=>app.act(async()=>{
-          const owner=document,signal=request?.signal;
-          if(!owner||!signal||!image.resourceId)return;
-          const result=await get({view:'scan-export',mode:'original',resourceId:image.resourceId,pageNumbers:[page],template:'{name}-p{page}-original'},signal);
-          signal.throwIfAborted();
-          if(owner.revision!==result.document.revision||document?.revision!==owner.revision)throw new Error(local(['请重新选择图片。','Select the image again.']));
-          const data=result.content as ScanExport;
-          if(data.entries.length!==1||!data.mimeType.startsWith('image/'))throw new Error(local(['无法单独导出。','Cannot extract a single image.']));
-          const description=local(['选中原图 · 包含裁剪范围外的原始像素，不含页面文字、框线或控制柄。','Original image with uncropped pixels. Excludes page text, outlines and handles.']);
-          const node=element('img');node.src='data:'+data.mimeType+';base64,'+data.base64;node.alt=text(image.name);
-          pdfSelectionOutput(description,node,data.name,()=>downloadFile(new Blob(
-            [decodeBase64(data.base64)],{type:data.mimeType}),data.name),signal);
-        }),
+        extractPicture: obj(snapshot.pdfAccess).copy === false ? undefined : pdfOutput.extractPicture,
         placeFill:date=>app.act(async()=>{
           await pdfOutput.commit();
           pdfFilling=true;pdfReturnToFill=false;pdfTarget={page:pdf};syncRibbon();
@@ -10215,89 +10134,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     else schedule();
   }
 
-  function pdfSelectionOutput(label:string,node:HTMLElement,filename:string,download:()=>void,signal:AbortSignal){
-    const dialog=element('dialog','pdf-scan-preview pdf-selection-output');
-    const header=element('header');
-    header.append(element('strong','',label),button(local(['关闭','Close']),()=>dialog.close(),'x'));
-    const footer=element('footer');footer.append(element('span','muted',filename),
-      button(local(['下载所选内容','Download selection']),()=>{download();dialog.close()},undefined,'primary-button'));
-    dialog.append(header,node,footer);
-    const stop=()=>dialog.close();
-    signal.addEventListener('abort',stop,{once:true});
-    dialog.addEventListener('close',()=>{signal.removeEventListener('abort',stop);dialog.remove()},{once:true});
-    window.document.body.append(dialog);dialog.showModal();
-  }
-  function openPdfTextContext(event:MouseEvent,target:Element): boolean {
-    const page=target.closest('.pdf-stage');
-    if (!['general','content'].includes(documentRoot.dataset.pdfTool ?? 'general') || !page
-      || target.closest('input,textarea,[contenteditable],.pdf-page-widget,.pdf-popup-note') || documentRoot.hasAttribute('data-pdf-drawing')) return false;
-    const selected=pdfNativeTextSelection();
-    const drawn=window.getSelection();
-    const range=drawn?.rangeCount ? drawn.getRangeAt(0) : undefined;
-    if (!selected || !range || range.toString()!==selected.selected || !page.contains(range.startContainer)
-      || !page.contains(range.endContainer) || obj(snapshot.pdfAccess).copy===false) return false;
-    const keyboard=event.clientX===0 && event.clientY===0;
-    if (!keyboard && !Array.from(range.getClientRects()).some(rect=>event.clientX>=rect.left && event.clientX<=rect.right
-      && event.clientY>=rect.top && event.clientY<=rect.bottom)) return false;
-    const revision=document?.revision;
-    const editable=snapshot.pdfCertifiedAnnotationsOnly!==true && obj(snapshot.pdfAccess).modify!==false;
-    const current=()=>document?.mode==='edit' && document.revision===revision;
-    const apply=(edit:Fields)=>{ if (current()) return applyCommand({edit}) };
-    const actions:MenuAction[]=[
-      {label:local(['复制','Copy']),icon:'copy',run:()=>app.act(async()=>{
-        if (current()) await navigator.clipboard.writeText(selected.selected);
-      })},
-      {label:local(['提取所选文字','Extract selected text']),icon:'file-text',run:()=>{
-        const signal=request?.signal;
-        if(!current()||!signal||!document)return;
-        const filename=safeFilename(document.name.replace(/\.pdf$/iu,''),'document')+'-selection.txt';
-        const label=local(['只输出当前所选原文','Selected text only']);
-        pdfSelectionOutput(label,element('pre','',selected.selected),filename,
-          ()=>downloadFile(new Blob([selected.selected],{type:'text/plain;charset=utf-8'}),filename),signal);
-      }},
-    ];
-    if (editable) actions.push(
-      {label:local(['剪切','Cut']),icon:'scissors',run:()=>app.act(async()=>{
-        if (!current()) return;
-        await navigator.clipboard.writeText(selected.selected);
-        await apply(replacePdfClipboard(selected,''));
-      })},
-      {label:local(['粘贴到选区','Paste into selection']),icon:'clipboard-paste',run:()=>app.act(async()=>{
-        if (!current()) return;
-        const plain=await navigator.clipboard.readText();
-        if (current()) await pastePdfClipboard(plain,selected);
-      })},
-      {label:local(['删除所选文字','Delete selected text']),icon:'eraser',run:()=>app.act(()=>apply(replacePdfClipboard(selected,'')))},
-    );
-    const reference = referenceAction(target, true);
-    if (reference) actions.push(reference);
-    let toolbar:HTMLElement|undefined;
-    if (editable && !pdfTarget.text?.ocrBlock) {
-      toolbar=element('div','pdf-quick-text-format');
-      toolbar.setAttribute('role','toolbar');
-      toolbar.setAttribute('aria-label',local(['所选文字格式','Selected text formatting']));
-      toolbar.addEventListener('mousedown',down=>down.preventDefault());
-      const {range,target,pageNumber}=selected;
-      const appearance=obj(pdfTarget.text?.editorAppearance);
-      const size=number(pdfTarget.text?.fontSize);
-      const style=(caption:Caption,glyph:string,value:Fields,pressed?:boolean)=>{
-        const control=button(local(caption),()=>app.act(async()=>{
-          app.popups.closeAll();
-          await apply({operation:'setTextStyle',pageNumber,target,...range,style:value});
-        }),glyph);
-        if (pressed!==undefined) control.setAttribute('aria-pressed',String(pressed));
-        return control;
-      };
-      toolbar.append(style(['粗体','Bold'],'bold',{bold:appearance.bold!==true},appearance.bold===true),
-        style(['斜体','Italic'],'italic',{italic:appearance.italic!==true},appearance.italic===true));
-      if (size>1 && size<200) toolbar.append(style(['减小字号','Decrease font size'],'minus',{size:size-1}),
-        element('span','muted',Number(size.toFixed(1))+' pt'),style(['增大字号','Increase font size'],'plus',{size:size+1}));
-    }
-    event.preventDefault();
-    app.popups.menu(keyboard?range.getBoundingClientRect():cursor(event),actions,{toolbar});
-    return true;
-  }
-
   function openFieldProperties():void {
     if(document?.format!=='pdf'||document.mode!=='edit'||!request||!pdfTarget.field||pdfFilling)return;
     const revision=document.revision,selection=pdfTarget;
@@ -10309,7 +10145,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!(event.target instanceof Element) || event.defaultPrevented || document?.mode !== 'edit') return;
     if (document.format === 'pptx' && slideMenus?.open(event, event.target)) return;
     if (document.format==='pdf') {
-      if (openPdfTextContext(event,event.target)) return;
+      if (pdfClipboard.openContext(event,event.target)) return;
       const target=pdfReader?.contextWidget(event.target,event.clientX,event.clientY);
       if (target) {
         event.preventDefault();
@@ -13895,32 +13731,31 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       });
     }
     if (format === 'pdf') {
-      pdfLayers = editorUI.get('pdf').createPdfLayers(app, load, edit => applyCommand({ edit }));
+      const pdfUI = editorUI.get('pdf');
+      pdfLayers = pdfUI.createPdfLayers(app, load, edit => applyCommand({ edit }));
       navigation.append(pdfLayers.root);
-      pdfOutput = editorUI.get('pdf').createPdfOutput({
-        app, read: get, lifetime: viewEvents.signal,
-        get document() { return document },
+      const pdfHost = {
+        app, host, documentRoot, find, read: get, lifetime: viewEvents.signal, referenceAction,
+        get document() { return document?.format === 'pdf' ? document : undefined },
         get snapshot() { return snapshot },
         get signal() { return request?.signal },
         get pending() { return pendingMutation },
         get page() { return pdf },
-        commit: () => pdfReader?.commitTextEdit(),
-      });
-      pdfFind = editorUI.get('pdf').createPdfSearch({
-        app, documentRoot, find, lifetime:viewEvents.signal, read:get,
-        get document() { return document?.format==='pdf' ? document : undefined },
-        get snapshot() { return snapshot },
+        get selection() { return pdfTarget },
         get reader() { return pdfReader },
-        get signal() { return request?.signal },
-        found(query) { lastFoundText=query },
-        openPage(page) { openPage?.(page) },
-        async apply(edit) { await applyCommand({edit}) },
-      });
+        commit: () => pdfReader?.commitTextEdit(),
+        found(query: string) { lastFoundText = query },
+        openPage(page: number) { openPage?.(page) },
+        async apply(edit: Fields) { await applyCommand({ edit }) },
+      };
+      pdfOutput = pdfUI.createPdfOutput(pdfHost);
+      pdfClipboard = pdfUI.createPdfTextClipboard(pdfHost, pdfOutput);
+      pdfFind = pdfUI.createPdfSearch(pdfHost);
       workspace.append(pdfFind.root);
       pdfReadingQuality.before(pdfFind.navigation,pdfFind.source);
-      pdfContext = editorUI.get('pdf').createPdfContext(local);
+      pdfContext = pdfUI.createPdfContext(local);
       host.insertBefore(pdfContext.root, ruler);
-      pdfQueue = new (editorUI.get('pdf').PdfWorkQueue)();
+      pdfQueue = new (pdfUI.PdfWorkQueue)();
     }
     mountedFormat = format;
   }
