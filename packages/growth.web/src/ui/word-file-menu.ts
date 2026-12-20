@@ -6,7 +6,7 @@ import { wordFolderCaption } from './word-open-document.js';
 export type WordFileAction = MenuAction & {
   protectedCopy?: MenuAction;
   fileCommand?: 'new' | 'open' | 'save' | 'saveAs' | 'pdf' | 'image' | 'print' | 'preview' | 'protect' |
-    'history' | 'reviewCopy' | 'inspect' | 'final' | 'download';
+    'history' | 'reviewCopy' | 'inspect' | 'final' | 'download' | 'preferences';
 };
 
 export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: WordFileAction[],
@@ -37,7 +37,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     if (action === create || action === saveWord || action === command('save') || action === print || action === preview ||
         action === manual || action === pdf || action === image || action === originalImages || action === saveAs ||
         action === protect || action === protect?.protectedCopy || action === history || action === command('final') ||
-        protect?.children?.includes(action) || history?.children?.includes(action)) cancel();
+        action === command('preferences') || protect?.children?.includes(action) || history?.children?.includes(action)) cancel();
     action.run();
   }
   function entry(action: MenuAction, caption = action.label) {
@@ -128,7 +128,8 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
   }
   group(create, load, command('save'), saveAs, pdf, image, print, preview);
   group(protect, command('final'), history, copy, command('inspect'), command('download'));
-  group(...pool);
+  group(...[...pool].filter(item=>item.fileCommand!=='preferences'));
+  group(command('preferences'));
   const first = (box: HTMLElement) => box.querySelector<HTMLButtonElement>('[role=menuitem]:enabled');
   function back() {
     if (initial) { show(initial); initial.focus() }

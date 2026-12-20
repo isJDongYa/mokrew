@@ -1,5 +1,5 @@
 import { wordMenuBranch } from './word-native-menu.js';
-import {button,element} from './dom.js';
+import {button,element,type MenuAction} from './dom.js';
 import {object,solidColor,type Fields} from './office-ribbon.js';
 import type {OfficeView} from './office-workbench.js';
 import {openWordSettings,opt} from './word-settings.js';
@@ -10,7 +10,8 @@ const gradient=['自定义渐变…','Custom gradient…'] as const;
 const tile=['平铺','Tile'] as const;
 const stretch=['拉伸','Stretch'] as const;
 
-function backgroundActions(view:OfficeView,word:Fields,anchor:HTMLElement) {
+type BackgroundView = Pick<OfficeView,'tools'|'file'>;
+function backgroundActions(view:BackgroundView,word:Fields,anchor:HTMLElement,restore?:()=>void) {
   const {tools}=view;
   const close=()=>tools.app.popups.close();
   const fill=solidColor(word.pageBackground)||'#ffffff';
@@ -29,8 +30,12 @@ function backgroundActions(view:OfficeView,word:Fields,anchor:HTMLElement) {
         const box=element('span','word-background-sample');
         box.style.backgroundImage='url("'+photo.src+'")';
         box.style.backgroundSize=d.backgroundMode==='tile'?'40% auto':'100% 100%';
-        preview.replaceChildren(box,element('span','',file.name));
-      });
+        const caption=element('div','word-background-caption');
+        caption.append(element('div','',file.name),element('span','muted',tools.label([
+          '应用于整篇文稿。勾选“打印背景”后才会打印图片。',
+          'Applies to the whole document. Enable Print background to print the picture.'])));
+        preview.replaceChildren(box,caption);
+      },restore);
     });
   };
   const chooseGradient=()=>{
@@ -48,6 +53,15 @@ function backgroundActions(view:OfficeView,word:Fields,anchor:HTMLElement) {
     });
   };
   return {choosePicture,chooseGradient};
+}
+
+export function wordBackgroundChoice(view:BackgroundView,word:Fields,anchor:HTMLElement,restore:()=>void):MenuAction {
+  const {tools}=view;
+  const {choosePicture}=backgroundActions(view,word,anchor,restore);
+  return {label:tools.label(['更换背景','Change background']),icon:'paint-bucket',hoverOpen:true,run:()=>{},
+    children:[{label:tools.label(['本地图片','Local picture']),icon:'image',
+      sample:()=>element('small','muted',tools.label(['整篇文稿','Whole document'])),
+      run:()=>choosePicture(object(word.pageBackgroundImage).tile?'tile':'frame')}]};
 }
 
 export function wordBackgroundCommands(view:OfficeView, word:Fields, anchor:HTMLElement, watermark:(anchor:HTMLElement)=>void) {

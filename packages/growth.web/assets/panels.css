@@ -2654,7 +2654,12 @@
 /* Reflections extend below their source. Keep them out of the page gutter
    even when the source picture is selected in the editor. */
 .office-page:has(.word-picture-surface[data-word-reflection]):not(:has(.word-picture-crop-box)) { overflow: clip }
-.office-workspace[data-word-paper-tone="warm"] { --word-screen-paper: #f5ebcf }
+.office-workspace[data-word-paper-tone="warm"], .word-preference-sheet[data-word-paper-tone="warm"] { --word-screen-paper: #f5ebcf }
+.word-settings-preview:has(.word-preference-sheet) { display:flex; align-items:center; gap:14px }
+.word-preference-sheet {
+  display:grid; place-items:center; flex:0 0 116px; min-height:76px; padding:4px; text-align:center;
+  border:1px solid var(--line); color:var(--word-paper-ink, #202126); background:var(--word-screen-paper, #fff);
+}
 .word-flow { margin: 0; padding: clamp(12px, 2cqw, 24px); min-inline-size: 0; inline-size: 100%; min-block-size: 100%; box-shadow: none }
 .word-flow-notes { border-block-start: 1px solid #9f998b; margin-block-start: 24px; padding-block-start: 12px }
 .word-outline-summary { cursor: pointer; color: inherit }
@@ -7513,6 +7518,9 @@ label.word-default-template { display: flex; align-items: center; gap: 5px; whit
 .word-background-other > summary { cursor: pointer; padding: 5px 8px; list-style-position: inside }
 .word-background-other > summary:hover { background: var(--hover) }
 .word-background-split { display: grid; grid-template-columns: minmax(0,1fr) 32px }
+.word-settings-preview:has(.word-background-caption) { display:flex; align-items:center; gap:14px }
+.word-settings-preview:has(.word-background-caption) .word-background-sample { flex:none }
+.word-background-caption { min-width:0; overflow-wrap:anywhere }
 .word-background-sample {
   display: grid; place-items: center; width: 110px; height: 104px; border: 1px solid #ccd2dc;
   overflow: hidden; color: #374151; background: white; margin-inline: auto;

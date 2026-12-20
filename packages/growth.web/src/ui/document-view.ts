@@ -24,9 +24,11 @@ import { toolOwnerArgs } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
+import { wordBackgroundChoice } from './word-background.js';
 import { openWordDocument, rememberWordDocument, wordRecentDocuments } from './word-open-document.js';
 import { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
 import { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
+import { wordPreferences, wordPasteChoices } from './word-preferences.js';
 import { confirmPresentationReplace, pptxFileActions, recentPresentations, rememberPresentation } from './pptx-file-actions.js';
 import { openPathPicker } from './path-picker.js';
 import { patchWordProjection } from './word/word-paragraph-update.js';
@@ -795,7 +797,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const wordLayoutPreference = localStorage.getItem(wordLayoutKey);
   let wordLayout: WordLayout = wordLayoutPreference === 'web' || wordLayoutPreference === 'outline' ? wordLayoutPreference : 'pages';
   const wordToneKey = savedWord + ':paper-tone';
-  let wordPaperTone = localStorage.getItem(wordToneKey) === 'warm';
+  const wordPrefs = wordPreferences(app);
+  let wordPaperTone = (localStorage.getItem(wordToneKey) ?? wordPrefs.tone()) === 'warm';
   type WordNavMode = 'outline' | 'pages' | 'sections' | 'bookmarks' | 'find';
   const wordNavigationKey=savedWord+':nav-position';
   let wordNavSide:'left'|'right'=localStorage.getItem(wordNavigationKey)==='right'?'right':'left';
@@ -836,11 +839,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordSpelling: ReturnType<typeof mountWordSpelling>;
   let proofingPanel:ReturnType<typeof openWordSpelling>|undefined;
   let wordSearchHighlight: Highlight | undefined;
-  const wordPasteKey = app.storage(':docx-default-paste');
-  function defaultWordPaste(): WordPasteMode {
-    const stored = localStorage.getItem(wordPasteKey);
-    return stored === 'plain' || stored === 'destination' ? stored : 'source';
-  }
+  const defaultWordPaste = wordPrefs.paste;
   let wordSearchMatches: Highlight | undefined;
   let wordSearchHits: WordFindHit[] = [];
   let wordSearchFrame = 0;
@@ -3734,17 +3733,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     items.push({ label:local(['选择性粘贴','Paste special']), icon:'clipboard-list', separated:true,
       disabled:!formats.length, disabledReason:empty, run:special });
     if (!captured) {
-      const defaults = [
-        ['source',['保留源格式','Keep source formatting']],
-        ['destination',['匹配目标格式','Match destination formatting']],
-        ['plain',['仅保留文本','Keep text only']],
-      ] as const;
       hints.push(local(['设置粘贴主按钮的默认方式','Set the default for the Paste button']));
       items.push({label:local(['设置默认粘贴…','Set default paste…']),icon:'settings',run:()=>{
         if (!valid()) return;
-        app.popups.menu(rect, defaults.map(([mode,title])=>({
+        app.popups.menu(rect, wordPasteChoices.map(([mode,title])=>({
           label:local(title),checked:mode===defaultWordPaste(),run:()=>{
-            if (valid()) localStorage.setItem(wordPasteKey,mode);
+            if (valid()) wordPrefs.setPaste(mode);
           },
         })),{onClose:restore});
       }});
@@ -4404,6 +4398,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       { fileCommand: 'download' as const, label: local(['下载原格式', 'Download in original format']), icon: 'download', run: () => download.click() },
       ...(item.format === 'pdf' ? [{ label: local(['导出全文纯文本', 'Export full text']), icon: 'file-text', run: () => app.act(() => exportPdf('text')) }] : []),
       { label: local(['文档属性', 'Document properties']), icon: 'info', separated: true, run: () => { display.properties = true; syncDisplay(); renderInspector(); syncRibbon() } },
+      ...(item.format==='docx' ? [{fileCommand:'preferences' as const,label:local(['文字偏好设置…','Word preferences…']),
+        icon:'settings',separated:true,run:()=>wordPrefs.open(tools,ribbon,wordFileReturn())}] : []),
     ];
   }
   const fileMenu = button(local(['文件', 'File']), event => {
@@ -17085,6 +17081,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (selection && range) {
       const selectedTools = wordQuickTools(selection);
       actions.push(...wordSelectionDialogs(selection));
+      if (selection.plain && canChange && word.trackChanges!==true && word.documentFamily!=='strict' && list(word.sections).length)
+        actions.push(wordBackgroundChoice({tools:selectedTools,file:view.file},word,documentRoot,wordFileReturn()));
       const paint = selection.plain && selectionPainter(selection);
       const persistent = selection.plain && selectionPainter(selection,true);
       if (paint && persistent) {
