@@ -188,6 +188,11 @@ export async function checkPdfFormActionSignatureDesktop(context) {
   try {
     assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(action)}).length`),1);
     assert.equal((await field('BlockedExternalTarget')).widgets[0].action.uri,'file:///mokrew-form-check.pdf');
+    assert.equal(await evaluate(`(()=>{
+      const target=${ui(link)},r=target.getBoundingClientRect();
+      return target.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    })()`),true,'the transparent signature overlay must not cover an adjacent link');
+    await shot('pdf-form-action-and-signature-hit-targets');
     await mouseClick(link);
     await until(()=>evaluate(`${ui(confirmation+' .pdf-link-address')}?.textContent===${JSON.stringify(destination)}
       && ${ui(accept)}?.disabled && ${ui(confirmation+' [role=status]')}?.textContent.includes('离线')`),

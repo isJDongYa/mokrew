@@ -1649,6 +1649,9 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const frame = element('div', 'pdf-page-widget');
         if (!options.editing) frame.dataset.pdfReadingSignature='';
         const trigger = button(label, options.openSignatures, undefined, 'pdf-page-signature-field');
+        // The canvas paints the field. Invisible wrapping text would extend
+        // this button's hit area across adjacent widgets at small scales.
+        trigger.textContent='';
         trigger.title=label;
         const bubble=element('span','pdf-page-signature-state',state);
         bubble.setAttribute('aria-hidden','true');
