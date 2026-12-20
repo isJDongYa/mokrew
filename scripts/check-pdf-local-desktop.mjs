@@ -285,7 +285,7 @@ export async function checkPdfLocalGridDesktop(ctx) {
   await openOffice(E,page(1));
   await hit('edit the six-page file',action('编辑')+'.document-mode');
   await hit('open the page tab',tab('页面'));
-  await hit('enter the page grid',action('多列组织页面'));
+  await hit('enter the page grid',ribbon('多列组织页面'));
   await until(()=>evaluate('document.querySelectorAll("[data-pdf-grid] .office-pdf-thumbnail canvas").length===6'),'six thumbnails in the page grid');
   const input=grid+'input[aria-label="选择物理页码"]';
   const read=()=>evaluate(`[...document.querySelectorAll("[data-pdf-grid] [data-office-pdf-page][aria-pressed=true]")].map(row=>+row.dataset.officePdfPage)`);

@@ -96,3 +96,25 @@ test('PDF-K-147 resource namespaces, keep physical page only and reject unresolv
   assert.equal(b.ast(),before);
   b.close();
 });
+
+test('PDF-U04-024 two columns align by row and keep the link from part two to the next sheet',()=>{
+  const doc=open(book,sample(book));
+  const edit={operation:'stitchPages',direction:'grid',pageNumbers:[1,2,3],columns:2};
+  for(const columns of [0,-1,1.5,4,undefined]){
+    const before=doc.ast();
+    assert.throws(()=>doc.apply({...edit,columns}),/列数/);
+    assert.equal(doc.ast(),before);
+  }
+  check(doc,edit);
+  const {ast}=persist(doc,'two-columns');
+  assert.equal(ast.pages.length,4);
+  assert.deepEqual(ast.pages[0].mediaBox,[0,0,1152,1584]);
+  const link=links(ast)[0];
+  assert.equal(link.destination.pageNumber,2);
+  assert.deepEqual(link.rect,[664,1356,778,1379]);
+  const rows=read(ast,{scope:'text',page:1,order:'drawing'}).items;
+  const first=rows.find(v=>v.text==='Foreword'),second=rows.find(v=>v.text==='Deck control'),third=rows.find(v=>v.text==='Divider');
+  assert.ok(first.x<612 && first.y>792);
+  assert.ok(second.x>=612 && second.y>792);
+  assert.ok(third.x<612 && third.y<792);
+});

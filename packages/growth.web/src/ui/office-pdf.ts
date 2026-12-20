@@ -843,21 +843,35 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       {id:'direction',label:tools.label(['拼接方向','Direction']),value:'horizontal',options:[
         {value:'horizontal',label:tools.label(['从左到右','Left to right'])},
         {value:'vertical',label:tools.label(['从上到下','Top to bottom'])},
+        {value:'grid',label:tools.label(['多列，逐行排列','Grid, row by row'])},
       ]},
+      {id:'columns',label:tools.label(['拼接列数','Columns']),value:'2',type:'number',min:'1',step:'1',enabledWhen:{id:'direction',value:'grid'}},
     ],async values=>tools.dispatch({operation:'stitchPages',pageNumbers:pdfPageRange(values.range??'',total,16),
-      direction:values.direction}),undefined,undefined,form=>{
+      direction:values.direction,...(values.direction==='grid'?{columns:Number(values.columns)}:{})}),undefined,undefined,form=>{
       const summary=element('div','pdf-range-summary');
       const update=()=>{
         const pages=pdfPageRange(form.querySelector('input')!.value,total,16);
-        const selectedSizes=pages.map(n=>records(snapshot.pageSizes)[n-1]!);
-        const sizes=selectedSizes.map(size=>[numeric(size.width),numeric(size.height)]);
-        const across=form.querySelector('select')!.value==='horizontal';
-        const dimension=(axis:number)=>Math.round(sizes.reduce((total,size)=>across===(axis===0)
-          ? total+size[axis]! : Math.max(total,size[axis]!),0));
-        form.querySelector('button')!.disabled=pages.length<2;
-        summary.textContent=pages.length<2?tools.label(['请选择 2 至 16 页','Choose 2 to 16 pages']):
-          pages.map(pageCaption).join('、')+' → '+tools.label(['一张新纸','One new sheet'])+' · '+dimension(0)+' × '+dimension(1)+' pt\n'+
-          tools.label(['合并 PDF 文件会按顺序追加多页。页面尺寸只改纸张大小。','Merge appends separate pages. Page size changes only the sheet dimensions.']);
+        const direction=form.querySelector('select')!.value;
+        const columns=direction==='grid'?form.querySelector<HTMLInputElement>('input[type=number]')!.valueAsNumber
+          :direction==='horizontal'?pages.length:1;
+        const button=form.querySelector('button')!;
+        button.disabled=true;
+        if(pages.length<2){summary.textContent=tools.label(['请选择 2 至 16 页','Choose 2 to 16 pages']);return}
+        if(!Number.isSafeInteger(columns)||columns<1||columns>pages.length){
+          summary.textContent=tools.label(['列数不能超过选中的页数。','Choose no more columns than pages.']);return;
+        }
+        const sizes=pages.map(n=>records(snapshot.pageSizes)[n-1]!);
+        const sumMax=(key:'width'|'height',groups:number,index:(i:number)=>number)=>
+          Math.round(Array.from({length:groups},(_,k)=>Math.max(...sizes.filter((_,i)=>index(i)===k).map(size=>numeric(size[key]))))
+            .reduce((a,b)=>a+b,0));
+        const rows=Math.ceil(pages.length/columns);
+        const width=sumMax('width',columns,i=>i%columns),height=sumMax('height',rows,i=>Math.floor(i/columns));
+        button.disabled=width>14400||height>14400;
+        summary.textContent=pages.map(pageCaption).join('、')+' → '+tools.label(['一张新纸','One new sheet'])
+          +' · '+width+' × '+height+' pt · '+rows+' × '+columns+'\n'+
+          tools.label(['合并 PDF 文件会按顺序追加多页。页面尺寸只改纸张大小。','Merge appends separate pages. Page size changes only the sheet dimensions.'])
+          +'\n'+tools.label(['链接目标将改到新页。无法安全转换的链接或批注会阻止拼接。','Links move to the new sheet. Unsafe link or annotation conversions prevent stitching.'])
+          +(button.disabled?' '+tools.label(['超过纸张尺寸上限。','Sheet size exceeds the limit.']):'');
       };
       form.prepend(summary);form.addEventListener('input',update);form.addEventListener('change',update);update();
     });
@@ -1179,6 +1193,33 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         field('width', ['宽度（页面单位）', 'Width (page units)'], String(mediaBox[2]! - mediaBox[0]!), 'number'),
         field('height', ['高度（页面单位）', 'Height (page units)'], String(mediaBox[3]! - mediaBox[1]!), 'number'),
       ], values => action('setPageGeometry', { mediaBox: [mediaBox[0], mediaBox[1], mediaBox[0]! + Number(values.width), mediaBox[1]! + Number(values.height)] })),
+      tools.action(['统一纸张尺寸','Uniform paper size'],'scaling',anchor=>{
+        const selected=review?.selectedPages?.()??[];
+        const fields=[
+          {id:'pages',label:tools.label(['纸张页码范围','Paper page range']),value:(selected.length?selected:[pageNumber]).join(',')},
+          {id:'width',label:tools.label(['纸张宽度（pt）','Paper width (pt)']),value:String(pageWidth),type:'number',step:'any'},
+          {id:'height',label:tools.label(['纸张高度（pt）','Paper height (pt)']),value:String(pageHeight),type:'number',step:'any'},
+        ];
+        tools.app.pdfForm(anchor,fields,async values=>{
+          const pages=pdfPageRange(values.pages??'',total);
+          const w=Number(values.width),h=Number(values.height);
+          if(!pages.length || ![w,h].every(v=>Number.isFinite(v)&&v>0&&v<=14400))
+            throw new Error(tools.label(['请检查页码范围和纸张尺寸。','Check the page range and paper dimensions.']));
+          const sizes=records(snapshot.pageSizes);
+          const edits=pages.map(page=>{
+            const original=sizes[page-1]!;
+            const [x,y]=original.mediaBox as [number,number,number,number];
+            const unit=numeric(original.userUnit)||1,sideways=numeric(original.rotation)%180;
+            return {operation:'setPageGeometry',pageNumber:page,
+              mediaBox:[x,y,x+(sideways?h:w)/unit,y+(sideways?w:h)/unit]};
+          });
+          await tools.dispatch({operation:'batch',edits});
+        },undefined,undefined,form=>{
+          form.prepend(element('p','pdf-range-summary',tools.label([
+            '按页面显示方向更改纸张，保留已有裁剪框。缩小纸张可能遮住内容。要调整正文比例，请用“缩放与平移内容”。',
+            'Change paper in its displayed orientation and retain existing crop boxes. Smaller sheets can clip content. Use Scale and move content to resize artwork.'])));
+        });
+      }),
       tools.form(['缩放与平移内容', 'Scale and move content'], 'move', [
         field('percent', ['正文、批注和表单等比缩放（%）', 'Content, annotations and forms (%)'], '100', 'number'),
         field('dx', ['缩放后向右平移（页面单位）', 'Move right after scaling (page units)'], '0', 'number'),

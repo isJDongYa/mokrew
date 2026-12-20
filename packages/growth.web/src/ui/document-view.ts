@@ -4789,24 +4789,38 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const label=text(list(snapshot.pageLabels).find(item=>number(item.pageNumber)===page)?.label);
     return label && label!==String(page) ? page+' · '+label : String(page);
   }
-  function reversePdfPages(anchor:HTMLElement):void {
+  function reversePdfPages(anchor:HTMLElement,selection?:number[]):void {
     const state=document,total=number(snapshot.pageCount);
-    if(state?.mode!=='edit' || total<2)return;
+    if(state?.mode!=='edit' || total<2 || selection&&selection.length<2)return;
+    const order=Array.from({length:total},(_,i)=>i+1);
+    const group=selection??[...order];
+    const positions=new Map<number,number>();
+    for(const [i,page] of group.entries()){
+      const next=group[group.length-i-1]!;
+      order[page-1]=next;
+      positions.set(page,next);
+    }
+    const destination=(page:number)=>positions.get(page)??page;
     const summary=element('div','pdf-delete-pages-summary');
-    summary.append(element('strong','',local(['整本页序反转，不镜像页面','Reverse order without mirroring pages'])),
-      element('p','',local(['新首页 ','First '])+pdfPageCaption(total)+local([' · 新末页 ',' · Last '])+pdfPageCaption(1)),
+    summary.append(element('strong','',local(selection
+      ? ['仅将选中页逆序，其他页位置不变','Reverse selected pages in place']
+      : ['整本页序反转，不镜像页面','Reverse order without mirroring pages'])),
+      element('p','',selection?group.map(pdfPageCaption).join('、')+' → '+group.slice().reverse().map(pdfPageCaption).join('、')
+        : local(['新首页 ','First '])+pdfPageCaption(total)+local([' · 新末页 ',' · Last '])+pdfPageCaption(1)),
       element('p','',local(['标签、旋转和引用跟随原页','Labels, rotation and references follow the original pages'])));
     const links=element('div','pdf-range-summary');
     for(const link of list(snapshot.pageLinks)) {
       const from=number(link.from),to=number(link.to);
-      if(from>0 && to>0)links.append(element('div','',pdfPageCaption(from)+' → '+pdfPageCaption(to)
-        +local(['　变为 ','　becomes '])+(total+1-from)+' → '+(total+1-to)));
+      if(from>0 && to>0 && (positions.has(from)||positions.has(to)))links.append(element('div','',pdfPageCaption(from)+' → '+pdfPageCaption(to)
+        +local(['　变为 ','　becomes '])+destination(from)+' → '+destination(to)));
     }
     summary.append(links);
     app.popups.menu(anchor,[{label:app.tr('cancel'),run:()=>anchor.focus()},
-      {label:local(['确认逆序','Reverse all pages']),run:()=>app.act(async()=>{
-        if (document?.revision!==state.revision || document.mode!=='edit' || disposed)throw new Error(local(['请重新预览页序。','Preview page order again.']));
-        await applyCommand({edit:{operation:'keepPages',pageNumbers:Array.from({length:total},(_,i)=>total-i)}},total+1-pdf);
+      {label:local(['确认逆序','Confirm reversal']),run:()=>app.act(async()=>{
+        if (document?.id!==state.id || document.revision!==state.revision || document.mode!=='edit' || disposed
+          || selection && selection.join(',')!==selectedPdfPages().join(','))
+          throw new Error(local(['请重新预览页序。','Preview page order again.']));
+        await applyCommand({edit:{operation:'keepPages',pageNumbers:order}},destination(pdf));
       })}],{toolbar:summary});
   }
   function selectedPdfPages() {
@@ -5003,7 +5017,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   const pdfExtractPages = button(local(['抽取选中页', 'Extract selected pages']), event => exportPdfPageRanges(event.currentTarget as HTMLElement,false), 'file-output');
   const pdfSplitPages = button(local(['按范围拆分', 'Split by range']), event => exportPdfPageRanges(event.currentTarget as HTMLElement,true), 'split');
-  pdfOrganizeActions.append(pdfMovePages,pdfCopyPages,pdfRotatePages,pdfDeletePages,pdfExtractPages,pdfSplitPages);
+  const reverseSelection=button(local(['选中页逆序','Reverse selected pages']),event=>
+    reversePdfPages(event.currentTarget as HTMLElement,selectedPdfPages()),'list-end');
+  pdfOrganizeActions.append(pdfMovePages,pdfCopyPages,reverseSelection,pdfRotatePages,pdfDeletePages,pdfExtractPages,pdfSplitPages);
   let pdfWide: {section?:PdfNavigationSection;organizing:boolean;scroll:number}|undefined;
   const gridTools=element('div','pdf-grid-tools');
   const gridRange=input(local(['选择物理页码','Select physical page range']),'');
@@ -5550,6 +5566,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     pdfSplitPages.disabled=number(snapshot.pageCount)<2;
     pdfSplitPages.title=pdfSplitPages.disabled?local(['拆分文件至少需要两页。','Splitting files needs at least two pages.']):pdfSplitPages.getAttribute('aria-label')!;
     pdfCopyPages.disabled = !canAssemble || !selected.length;
+    reverseSelection.disabled = !canAssemble || selected.length<2;
     pdfRotatePages.disabled=gridLeft.disabled=gridRight.disabled=pdfCopyPages.disabled;
     pdfCopyPages.hidden = pdfRotatePages.hidden = pdfDeletePages.hidden = pdfExtractPages.hidden = pdfSplitPages.hidden = snapshot.pdfLegacyPageReorderOnly === true;
     for (const thumb of navContent.querySelectorAll<HTMLElement>('[data-office-pdf-page]')) {
