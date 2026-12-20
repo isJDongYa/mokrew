@@ -5,10 +5,10 @@ import type { Workbench } from './web.js';
 import type { ScanExport } from './pdf-scan-panel.js';
 
 export function showPdfImageOutput(app:Workbench,initial:number[],total:number,signal:AbortSignal,
-  generate:(options:Record<string,unknown>,signal:AbortSignal)=>Promise<ScanExport>,save:(data:Blob,name:string)=>void) {
+  generate:(options:Record<string,unknown>,signal:AbortSignal)=>Promise<ScanExport>,save:(data:Blob,name:string)=>void,scan=false) {
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const dialog=element('dialog','pdf-scan-preview pdf-image-output');
-  const title=local('导出页面图像','Export page images');
+  const title=scan?local('转为扫描版 PDF','Convert to scanned PDF'):local('导出页面图像','Export page images');
   dialog.setAttribute('aria-label',title);
   const header=element('header');
   header.append(element('strong','',title),button(local('关闭','Close'),()=>dialog.close(),'x'));
@@ -54,6 +54,14 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
   };
   const forms=toggle(local('表单外观','Form appearances'));
   const comments=toggle(local('真实批注','Document annotations'));
+  const textLayer=scan?toggle(local('添加可搜索的 OCR 文字层','Add searchable OCR text')):undefined;
+  if(textLayer){
+    textLayer.checked=false;
+    format.parentElement!.hidden=background.parentElement!.hidden=true;
+    options.append(element('p','muted',local(
+      '选 1 至 64 页另存图像副本。默认不能检索文字。勾选后仅识别导出的可见图像，结果可能有误。图像化不能替代安全脱敏。',
+      'Save 1–64 pages as a separate image-only PDF. Optional OCR recognizes visible pixels and may contain errors. Use redaction to remove sensitive data.')));
+  }
   const preview=element('img');
   preview.alt=local('第一页输出预览','First selected page');
   const box=element('figure');
@@ -73,7 +81,7 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
     if(background.disabled&&!jpeg)background.value=pngBackground;
     background.disabled=jpeg;
     if(jpeg)background.value='white';
-    const label=local('导出 ','Export ')+format.value.toUpperCase();
+    const label=scan?local('另存扫描版 PDF','Save scanned PDF'):local('导出 ','Export ')+format.value.toUpperCase();
     submit.setAttribute('aria-label',label);
     submit.lastChild!.textContent=label;
   }
@@ -93,14 +101,16 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
     submit.disabled=true;
     status.textContent=local('正在渲染…','Rendering…');
     try {
-      const pages=pdfPageRange(range.value,total,200,true);
+      const pages=pdfPageRange(range.value,total,scan?64:200,true);
       if (!pages.length) throw new Error(local('页码范围无效','Invalid page range'));
       if(format.value==='jpeg'&&(!quality.value||!quality.validity.valid))throw new Error(local('请输入 1 到 100 的整数品质。','Enter an integer quality from 1 to 100.'));
       const file=await generate({pageNumbers:download ? pages : pages.slice(0,1),dpi:dpi.valueAsNumber,imageFormat:format.value,
+        ...(scan&&download?{mode:'scan',textLayer:!!textLayer?.checked}:{}),
         ...(format.value==='jpeg'?{quality:quality.valueAsNumber}:{}),
         background:background.value,color:color.value,turn:Number(turn.value),crop:margins.map(node=>node.valueAsNumber),printComments:comments.checked,printForms:forms.checked},cancel);
       cancel.throwIfAborted();
       if (download) {
+        if(scan&&file.mimeType!=='application/pdf')throw new Error(local('扫描版副本生成失败','Scanned PDF creation failed'));
         save(new Blob([Uint8Array.from(atob(file.base64),letter=>letter.charCodeAt(0))],{type:file.mimeType}),file.name);
         dialog.close();
         return;
@@ -111,7 +121,7 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
       cancel.throwIfAborted();
       preview.hidden=false;
       caption.textContent=local('第 ','Page ')+pages[0]+' · '+preview.naturalWidth+' × '+preview.naturalHeight+' px';
-      status.textContent=pages.length+local(' 页',' pages')+' · '+(pages.length>1?'ZIP · ':'')+format.value.toUpperCase();
+      status.textContent=pages.length+local(' 页',' pages')+' · '+(scan?'PDF':(pages.length>1?'ZIP · ':'')+format.value.toUpperCase());
       submit.disabled=false;
     } catch (error) {
       if (!cancel.aborted) {

@@ -1168,7 +1168,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (request.view === 'scan-export') {
         const cancel=signal??new AbortController().signal;
         const {dpi,turn=0,crop=[0,0,0,0],background='white',color='sRGB',imageFormat='png',quality=92}=request;
-        if (request.mode!=='page' || dpi===undefined) {
+        const scan=request.mode==='scan';
+        if(scan){
+          if(protectedPdf||signedPdf||certification||legacyPageReorderOnly||access?.copy===false)
+            throw new Error('仅可从允许复制且未加密、无签名的 PDF 生成扫描版副本。');
+          if(dpi===undefined||imageFormat!=='png'||background!=='white')throw new Error('扫描版副本需要白色背景的 PNG 页面及分辨率。');
+        }
+        if (!scan&&(request.mode!=='page' || dpi===undefined)) {
           if (request.background!==undefined || request.color!==undefined || request.imageFormat!==undefined || request.quality!==undefined)
             throw new Error('请指定整页输出及分辨率。');
           return exportScanImages(document,request,raster,cancel);
@@ -1183,7 +1189,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           || ![0,90,180,270].includes(turn) || !Array.isArray(crop) || crop.length!==4
           || crop.some(value=>!Number.isFinite(value) || value<0 || value>14400)) throw new RangeError('请检查分辨率、裁剪范围和旋转角度。');
         const scale=dpi/72;
-        return exportScanImages(document,request,raster,cancel,async page=>{
+        const render=async(page:number)=>{
           const preview=await document.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
           const selected=preview.pages[0];
           const w=Math.ceil(selected.width*scale),h=Math.ceil(selected.height*scale);
@@ -1221,7 +1227,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const jpeg=imageFormat==='jpeg';
           const bytes=jpeg?pdfJpegDensity(output.toBuffer('image/jpeg',quality),dpi):pdfPngDensity(output.toBuffer('image/png'),dpi);
           return {bytes,mimeType:jpeg?'image/jpeg':'image/png',width:output.width,height:output.height};
-        });
+        };
+        if(scan){
+          const {rasterPdfCopy}=await import('./scan-copy.js');
+          const name=source.name.replace(/\.pdf$/iu,'')+'-scan.pdf';
+          return rasterPdfCopy(drawing,ocr,request,name,dpi,readingTree.pages.length,render,cancel);
+        }
+        return exportScanImages(document,request,raster,cancel,render);
       }
       if (request.view === 'search' || request.view === 'search-matches') {
         const unreadable: number[] = [];

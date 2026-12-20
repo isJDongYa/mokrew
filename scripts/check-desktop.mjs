@@ -2924,6 +2924,7 @@ try {
       pdfViewContracts: ['./check-pdf-view-contracts-desktop.mjs','viewFixtures','checkViewContracts'],
       pdfDecorations: ['./check-pdf-decorations-desktop.mjs','decorationFixtures','checkDecorations'],
       pdfImageExtract: ['./check-pdf-image-extract-desktop.mjs','imageExtractFixtures','checkImageExtract'],
+      pdfScanCopy: ['./check-pdf-scan-copy-desktop.mjs','scanCopyFixtures','checkScanCopy'],
       pdfScanCorrection: ['./check-pdf-scan-correction-desktop.mjs','correctionFixtures','checkScanCorrection'],
       pdfScanInput: ['./check-pdf-scan-input-desktop.mjs','scanInputFixtures','checkScanInput'],
       pdfEditCycle: ['./check-pdf-edit-cycle-desktop.mjs','editFixtures','checkEditCycle'],

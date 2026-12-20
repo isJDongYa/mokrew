@@ -8952,6 +8952,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         openScan: () => showPdfInspector('scan'),
         compare: choosePdfComparison,
         composeScan: () => openPdfScanComposer(app, scope.workspace, tab),
+        scanCopy:obj(snapshot.pdfAccess).copy===false?undefined:()=>app.act(async()=>{
+          await flushPdfFieldValue();
+          openPdfImageOutput([pdf],undefined,true);
+        }),
         exportPageText: () => {
           const pages = selectedPdfPages();
           return exportPdf('text', { pageNumbers: pages.length ? pages : [pdf] });
@@ -12090,9 +12094,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         downloadOfficeAsset);
     });
   }
-  function openPdfImageOutput(pages:number[],template='{name}-{page}') {
+  function openPdfImageOutput(pages:number[],template='{name}-{page}',scan=false) {
     if (!request || !document) return;
-    showPdfImageOutput(app,pages,number(snapshot.pageCount),request.signal,pdfPageRenderer(template),downloadOfficeAsset);
+    showPdfImageOutput(app,pages,number(snapshot.pageCount),request.signal,pdfPageRenderer(template),downloadOfficeAsset,scan);
   }
   async function flushPdfFieldValue():Promise<void>{
     const owner=document?.id;

@@ -1361,7 +1361,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           tools.app.popups.menu(anchor,[{label:tools.app.tr('cancel'),run:()=>anchor.focus()}],{toolbar:guide});
         }))),
     tools.tab('convert', ['转换', 'Convert'], tools.group(['创建 PDF', 'Create PDF'],
-      tools.action(['图像转 PDF', 'Images to PDF'], 'file-image', () => review?.composeScan(), { disabled: !review })),
+      tools.action(['图像转 PDF', 'Images to PDF'], 'file-image', () => review?.composeScan(), { disabled: !review }),
+      tools.action(['转为扫描版 PDF','Convert to scanned PDF'],'scan',()=>review?.scanCopy?.(),{disabled:!review?.scanCopy})),
     tools.group(['输出', 'Export'],
       tools.action(['预览转 PowerPoint', 'Preview PowerPoint conversion'], 'presentation', anchor => review?.previewOffice?.('pptx',anchor),
         {disabled:!review?.previewOffice}),
