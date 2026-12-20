@@ -4,7 +4,7 @@ import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { archivedSessionTreeRows, tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
 import { button, element, icon, input } from './dom.js';
-import type { Anchor } from './dom.js';
+import type { Anchor, MenuAction } from './dom.js';
 import { createDocumentView } from './document-view.js';
 import { createEditorPanel } from './editor.js';
 import { createFilePanel, createSearchPanel } from './explorer.js';
@@ -25,6 +25,7 @@ export interface Panel {
   saveWordTab?: (asCopy: boolean) => void;
   exportWordTabImages?: (tab:Tab) => void;
   inspectWordTab?: (page: 'properties' | 'history') => void;
+  wordTemplateChoice?: () => MenuAction;
   restoreViewport?: () => void;
   restoreLayoutFocus?: () => void;
   preserveViewport?: () => (() => void) | undefined;

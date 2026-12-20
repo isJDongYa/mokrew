@@ -561,6 +561,8 @@ try {
       wordTabHistory: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkHistory'],
       wordTabImages: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkImages'],
       wordTabLocation: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkLocation'],
+      wordTabAccess: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkAccess'],
+      wordDefaultTemplate: ['./check-docx-default-template-desktop.mjs','fixtures','check'],
       imagePages: ['./check-docx-export-images-desktop.mjs','book','checkImagePages'],
       imageReview: ['./check-docx-export-images-desktop.mjs','review','checkImageReview'],
       wordTabSaveAs: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkSaveAs'],

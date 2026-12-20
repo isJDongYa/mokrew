@@ -20,6 +20,7 @@ export const checkSaveAs=context=>check(context,true);
 export const checkProperties=context=>check(context,false,'z030');
 export const checkImages=context=>check(context,false,'z027');
 export const checkLocation=context=>check(context,false,'z026');
+export const checkAccess=context=>check(context,false,'z001');
 export const checkHistory=context=>check(context,false,'z029');
 async function check(ctx,as,inspect){
   const d=localDocxDriver(ctx);
@@ -225,7 +226,10 @@ async function check(ctx,as,inspect){
     if(i===0)await images?.activeFile();
   }
   assert.deepEqual(disk(),[original,original]);
-  if(images)await images.tabs(p);
+  if(inspect==='z001'){
+    const {verifyAccess}=await import('./check-docx-tab-access-desktop.mjs');
+    await verifyAccess(ctx,{d,click,log,idle,selection,visible,ids,files,folders,paragraph:p,marks:mark});
+  }else if(images)await images.tabs(p);
   else if(inspect){
     await right(0);await click(btn(menu,'保存'));
     await until(async()=>disk()[0]!==original&&!await visible(badge(0)),'background tab saved');
@@ -311,5 +315,6 @@ async function check(ctx,as,inspect){
     log('reopen',{id:reopened,text:saved.text,format:saved.paragraphFormat,tabs:await titles()});
   }
   assert.equal(sha(readFileSync(src)),original);
-  if(images)passed('UI-Z027','UI-Z028');else passed(as?'UI-Z022':'UI-Z021');
+  if(inspect==='z001')passed('UI-Z001','UI-F001','UI-F003','UI-F004','UI-F021');
+  else if(images)passed('UI-Z027','UI-Z028');else passed(as?'UI-Z022':'UI-Z021');
 }

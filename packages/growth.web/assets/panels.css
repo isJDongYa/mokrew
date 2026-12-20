@@ -7371,7 +7371,20 @@ dialog.word-diagram-editor {inline-size:min(620px,92vw);padding:20px}
 .word-file-menu:has(.word-file-recent[hidden]):has(.word-file-submenu[hidden]) { inline-size: min(212px, calc(47vw - 6px)) }
 .word-file-menu:has(.word-file-recent[hidden]):has(.word-file-submenu[hidden]) .word-file-commands { flex-basis: 100% }
 .word-file-recent, .word-file-submenu { flex: 1 }
-.word-file-recent > strong { display: block; padding: 9px; border-block-end: 1px solid var(--line); margin-bottom: 4px }
+label.word-default-template { display: flex; align-items: center; gap: 5px; white-space: nowrap }
+.word-tab-list { inline-size: min(410px, calc(100vw - 16px)); padding: 9px; display: grid; gap: 6px }
+.word-tab-list input { inline-size: 100%; min-inline-size: 0 }
+.word-tab-rows { max-block-size: 54vh; overflow: auto }
+.word-tab-row { display: flex; align-items: center }
+.word-tab-row button.word-tab-pick { flex: 1; min-inline-size: 0; display: flex; text-align: start; gap: 7px; align-items: center }
+.word-tab-row .tab-copy { flex: 1 }
+.word-tab-row .tab-copy span { white-space: nowrap }
+.word-tab-pick[aria-current=true] { background: var(--accent-fill) }
+.word-tab-pick .tab-dirty { color: var(--focus); font-size: 8px }
+.tab button.word-tab-location { inline-size: 22px; min-block-size: 24px; padding: 3px; color: var(--secondary) }
+.tab .word-tab-location .icon { inline-size: 13px; block-size: 13px }
+.word-file-menu .word-file-recent button.word-file-refresh { inline-size: 26px; min-block-size: 26px; padding: 5px }
+.word-file-recent > strong { display: flex; align-items: center; justify-content: space-between; padding: 5px 9px; border-block-end: 1px solid var(--line); margin-bottom: 4px }
 .word-file-row { display: flex; border-radius: 6px; align-items: center }
 .word-file-row:has([aria-current=true]), .word-file-row:hover,
 .word-file-recent button:is(:hover,:focus-visible), .word-file-submenu button:is(:hover,:focus-visible) { background: var(--accent-fill) }

@@ -527,6 +527,9 @@ const pdfTabViews=new WeakMap<Tab,{
   pane:ReturnType<ReturnType<typeof createPdfSearchPane>['state']>;
 }>();
 const wordImagePrefs = new WeakMap<Tab,WordImagePreferences>();
+const wordTabPositions = new WeakMap<Tab,{
+  id:string;revision:number;mode:string;layout:WordLayout;top:number;left:number;
+}>();
 const pausedSheetFind = new WeakMap<Workbench,Map<string,SheetFindSnapshot>>();
 type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
 type WordPaperChange = {
@@ -4105,16 +4108,38 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await app.openPath(path, tab.workspaceId, undefined, tab);
     if (app.activeEditorFile()?.localFile === path) rememberWordDocument(app, tab.workspaceId, path);
   }
+  const defaultTemplateKey=app.storage(':word-default-template:'+(tab.workspaceId??''));
+  function wordDefaultTemplates():MenuAction[]{
+    if(!app.localRuntime)return [];
+    const path=localStorage.getItem(defaultTemplateKey);
+    const actions:MenuAction[]=[{
+      label:local(['从默认模板新建','New from default template']),icon:'file-plus',disabled:!path,
+      disabledReason:!path?local(['请先通过“本机上的模板”设定默认模板。','Choose a default in Templates on this computer first.']):undefined,
+      run:()=>app.act(async()=>{
+        if(!path || localStorage.getItem(defaultTemplateKey)!==path)return;
+        await commitInput(true);await pendingMutation;
+        if(!disposed && document?.format==='docx')await app.newWordDraft(tab,undefined,path);
+      }),
+    }];
+    if(path)actions.push({label:local(['清除默认模板','Clear default template']),icon:'x',
+      run:()=>{if(localStorage.getItem(defaultTemplateKey)===path)localStorage.removeItem(defaultTemplateKey)}});
+    return actions;
+  }
   function wordTemplateChoice():MenuAction {
     const label=local(['本机上的模板…','Templates on this computer…']);
     return {label,icon:'file-text',run:()=>{
       const cancelled=wordFileReturn();
+      const extra=element('label','word-default-template');
+      const setDefault=input(local(['设为当前工作区的默认模板','Set as default for this workspace']),'','checkbox');
+      extra.append(setDefault,setDefault.ariaLabel!);
       openPathPicker(app,{
         kind:'file',title:label,accept:local(['新建','Create']),workspace:tab.workspaceId,
-        path:tab.localFile,accepts:name=>/\.dotx$/iu.test(name),cancelled,
+        path:tab.localFile,accepts:name=>/\.dotx$/iu.test(name),cancelled,extra:app.localRuntime?extra:undefined,
         confirm:async ([path])=>{
           await commitInput(true);await pendingMutation;
-          if(!disposed&&document?.format==='docx')await app.newWordDraft(tab,undefined,path);
+          if(disposed || document?.format!=='docx')return;
+          const created=await app.newWordDraft(tab,undefined,path);
+          if(created && setDefault.checked && app.localRuntime)localStorage.setItem(defaultTemplateKey,path);
         },
       });
     }};
@@ -4174,7 +4199,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         icon: 'shield-check', disabled: true, disabledReason: local(['原始签名仅供查看', 'The original signature is read-only']), run: () => undefined,
       }] : []),
       ...(item.format==='docx' ? [{
-        fileCommand: 'new' as const, label:local(['新建…','New…']),icon:'file-plus',run:newWordDraft,children:[wordTemplateChoice()],
+        fileCommand: 'new' as const, label:local(['新建…','New…']),icon:'file-plus',run:newWordDraft,children:[wordTemplateChoice(),...wordDefaultTemplates()],
       },{
         fileCommand: 'open' as const, label:local(['打开','Open']), icon:'folder-open', run:chooseLocalWordDocument,
       }]:[]),
@@ -4389,7 +4414,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const anchor = event.currentTarget as HTMLElement;
     if (item.format === 'docx') {
       const extension=text(obj(snapshot.wordPackage).expectedExtension);
-      openWordFileMenu(app, anchor, actions, wordRecentDocuments(app, tab.workspaceId),
+      openWordFileMenu(app, anchor, actions, () => wordRecentDocuments(app, tab.workspaceId),
         path => app.act(() => openLocalWordDocument(path)), wordFileReturn(), () => app.act(() => printWordDocument(undefined, 'manual')),
         /^\.do[ct][xm]$/iu.test(extension)?extension:/\.do[ct][xm]$/iu.exec(item.name)?.[0]??'.docx');
       return;
@@ -22935,6 +22960,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         app.markTabDirty(tab, document.dirty);
         paintWordSaveStatus();
       }
+      if(document.format==='docx'){
+        const position=wordTabPositions.get(tab);
+        if(position){
+          wordTabPositions.delete(tab);
+          // Restore only after pagination and caret placement have finished.
+          if(position.id===id && position.revision===document.revision &&
+              position.mode===document.mode && position.layout===wordLayout){
+            documentRoot.scrollTo({top:position.top,left:position.left,behavior:'instant'});
+          }
+        }
+      }
       if(sameTab){
         find.value=restored.pane.query;
         pdfSearch=sameRevision?restored.search:undefined;
@@ -23173,6 +23209,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if(!document)return;
       return (target:Tab)=>app.act(()=>printWordDocument(undefined,'images',target.resource===id?undefined:target));
     },
+    wordTemplateChoice,
     get inspectWordTab() {
       if (document?.format !== 'docx') return;
       return (page:'properties'|'history') => page==='history' ? wordVersions(page)() : wordDetails(page)();
@@ -23205,6 +23242,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           section:pdfReadNavigation,filling:pdfFilling,pane:pdfResults.state(),search:pdfSearch,pendingMatch:pendingPdfMatch});
       }
       closeSlideViewOptions?.();
+      if(document?.format==='docx' && documentRoot.isConnected && documentRoot.clientHeight){
+        wordTabPositions.set(tab,{id,revision:document.revision,mode:document.mode,layout:wordLayout,
+          top:documentRoot.scrollTop,left:documentRoot.scrollLeft});
+      }
       const editingWord = document?.format === 'docx' && wordEditable();
       const editingSheet = document?.format === 'xlsx' && document.mode === 'edit';
       const editingPresentation = document?.format === 'pptx' && document.mode === 'edit';

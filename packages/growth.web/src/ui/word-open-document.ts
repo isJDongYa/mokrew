@@ -49,6 +49,13 @@ export function wordRecentDocuments(app: Workbench, workspace?: string): (Recent
   return [...paths].slice(0, historyLimit).map(path => ({ ...saved.get(path), path, name: path.split(/[\\/]/u).pop() || path }));
 }
 
+// Keep parent directory names visible for identically named drafts. The
+// complete path remains available in the accessible name and hover text.
+export function wordFolderCaption(path:string):string {
+  const folder=path.replaceAll('\\','/').split('/').slice(0,-1);
+  return folder.length>2?'… / '+folder.slice(-2).join(' / '):folder.join('/')||'/';
+}
+
 function fileSize(size: number): string {
   if (size < 1024) return size + ' B';
   if (size < 1024 ** 2) return (size / 1024).toFixed(2) + ' KB';

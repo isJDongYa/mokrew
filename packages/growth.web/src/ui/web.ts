@@ -45,6 +45,7 @@ import { keepPathPickerOpen, openPathPicker } from './path-picker.js';
 import { openWordFileDetails } from './word-file-details.js';
 import { openOfficeFileVersions } from './word-file-versions.js';
 import { rememberWordDocument } from './word-open-document.js';
+import { openWordTabList } from './word-tab-list.js';
 import { rememberWorkbook, showSheetTabMenu, workbookTab } from './sheet-file-menu.js';
 import { failedSlideTexts, slideTextDraftsFor } from './slide-text-drafts.js';
 import type { WordPrintSettings } from './office-print.js';
@@ -1285,6 +1286,7 @@ export class Workbench {
         sessionId:owner.sessionId,homeWorkspaceId:owner.homeWorkspaceId};
       if (wordTab(origin)) draft.wordDraftOrigin=tabKey(origin);
       await this.openEditorTab(draft);
+      return true;
     } finally { this.creatingWordDraft=false }
   }
 
@@ -2165,6 +2167,19 @@ export class Workbench {
     this.saveContent();
     this.render();
   }
+  private wordTabLocation(tab:Tab):MenuAction|undefined {
+    const reveal=window.mokrew?.revealWordFile;
+    if(!this.localRuntime || !reveal)return;
+    return {
+      label:this.language==='en'?'Show in folder':'打开文件位置',icon:'folder-open',
+      run:()=>this.act(async()=>{
+        if(!tab.resource || !this.editorTabs(tab)?.files.includes(tab))return;
+        const result=await reveal(tab.resource);
+        if(result==='unsaved')this.alert(this.language==='en'?'Save this document before showing its location.':'请先保存这份文稿，再打开文件位置。');
+        if(result==='missing')this.alert(this.language==='en'?'The file has moved or is no longer accessible.':'文件已移走或无法读取。');
+      }),
+    };
+  }
   private tabMenu(tab: EditorFile, anchor: Anchor): void {
     const open = this.editorTabs(tab)?.files ?? [];
     // The file strip can also contain the repository, editors and media.
@@ -2206,17 +2221,7 @@ export class Workbench {
       const pin=pinnedWordTab(tab);
       const panel=this.windows.get('editor')?.panel;
       const images=panel?.exportWordTabImages;
-      const location:MenuAction[]=[];
-      const reveal=window.mokrew?.revealWordFile;
-      if(this.localRuntime && reveal) location.push({
-        label:this.language==='en'?'Show in folder':'打开文件位置',icon:'folder-open',
-        run:()=>this.act(async()=>{
-          if(!tab.resource || !this.editorTabs(tab)?.files.includes(tab))return;
-          const result=await reveal(tab.resource);
-          if(result==='unsaved')this.alert(this.language==='en'?'Save this document before showing its location.':'请先保存这份文稿，再打开文件位置。');
-          if(result==='missing')this.alert(this.language==='en'?'The file has moved or is no longer accessible.':'文件已移走或无法读取。');
-        }),
-      });
+      const location=this.wordTabLocation(tab);
       const conversion:MenuAction[]=[];
       if(images&&window.mokrew?.wordPrintPdf){
         const exportPages=()=>{
@@ -2228,7 +2233,7 @@ export class Workbench {
       this.popups.menu(anchor,[
         {label:this.tr('save'),icon:'save',sample:()=>element('span','word-tab-save'),run:()=>this.act(()=>this.saveWordTab(tab,false))},
         {label:this.tr('saveAs'),icon:'save-all',sample:()=>element('span','word-tab-save-as'),run:()=>this.act(()=>this.saveWordTab(tab,true))},
-        ...location,
+        ...(location?[location]:[]),
         ...conversion,
         {label:this.language==='en'?'Version history':'历史版本',icon:'history',run:()=>this.act(()=>this.inspectWordTab(tab,'history'))},
         {label:this.language==='en'?'Properties':'属性',icon:'info',run:()=>this.act(()=>this.inspectWordTab(tab,'properties'))},
@@ -2446,7 +2451,26 @@ export class Workbench {
       dirty.setAttribute('aria-label', dirty.title);
       const buffer = file.type === 'editor' ? this.editorBuffer(key) : undefined;
       dirty.hidden = !(this.dirtyDocuments.has(key) || buffer && buffer.text !== buffer.original);
-      tab.append(label, dirty, close);
+      tab.append(label);
+      const location=active && wordTab(file) ? this.wordTabLocation(file) : undefined;
+      if(location){
+        const path=file.localFile??file.path;
+        const hint=path??(this.language==='en'?'This draft has not been saved':'新稿尚未保存');
+        const control=button(this.language==='en'?'Document location':'文稿位置',()=>{
+          const restore=this.windows.get('editor')?.panel.preserveCloseSelection?.();
+          control.setAttribute('aria-expanded','true');
+          this.popups.menu(control,[{...location,disabled:!path,disabledReason:!path?hint:undefined}],{
+            caption:hint,onClose:()=>{control.setAttribute('aria-expanded','false');restore?.()},
+          });
+        },path?'monitor':'file-plus','word-tab-location');
+        control.setAttribute('aria-haspopup','menu');
+        control.setAttribute('aria-expanded','false');
+        control.dataset.hint=hint;
+        control.setAttribute('aria-description',hint);
+        control.onmousedown=event=>{if(event.button===0)event.preventDefault()};
+        tab.append(control);
+      }
+      tab.append(dirty,close);
       tab.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); this.tabMenu(file, cursor(event)) });
       label.addEventListener('keydown', event => {
         if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
@@ -2477,15 +2501,16 @@ export class Workbench {
       });
       tabs.append(tab);
     }
-    const currentWord=editor.files.find(file=>tabKey(file)===editor.activeFile && file.type==='document' && /\.docx$/iu.test(file.name));
+    const currentWord=editor.files.find(file=>tabKey(file)===editor.activeFile && wordTab(file));
     if(currentWord){
       const plus=button(this.language==='en'?'New Word document':'新建文字文稿',()=>this.act(()=>this.newWordDraft(currentWord)),'plus','word-new-draft');
       plus.dataset.wordNewDraft='';
       const choices=button(this.language==='en'?'New document options':'新建文稿选项',()=>{
         const restore=this.windows.get('editor')?.panel.preserveCloseSelection?.();
         choices.setAttribute('aria-expanded','true');
+        const template=this.windows.get('editor')?.panel.wordTemplateChoice?.();
         this.popups.menu(choices,[{label:this.language==='en'?'Word document':'文字',icon:'file-text',
-          run:()=>this.act(()=>this.newWordDraft(currentWord))}],{onClose:()=>{
+          run:()=>this.act(()=>this.newWordDraft(currentWord))},...(template?[template]:[])],{initialFocus:0,onClose:()=>{
           choices.setAttribute('aria-expanded','false');
           restore?.();
         }});
@@ -2498,13 +2523,24 @@ export class Workbench {
     }
     if (!editor.files.length) tabs.append(element('h2', 'window-title', this.tr('editor')));
     const step = (direction: number) => tabs.scrollBy({ left: direction * Math.max(65, tabs.clientWidth * .75), behavior: 'instant' });
-    const list = button(this.tr('openFiles'), event => this.popups.menu(event.currentTarget as HTMLElement,
+    const list = currentWord ? button(this.language==='en'?'Browse tabs':'访问标签页', event=>{
+      const restore=this.windows.get('editor')?.panel.preserveDockLayout?.();
+      openWordTabList(this,event.currentTarget as HTMLElement,editor.files.map(file=>{
+        const key=tabKey(file),buffer=file.type==='editor'?this.editorBuffer(key):undefined;
+        return {name:file.name,location:file.localFile??file.path,active:key===editor.activeFile,
+          changed:this.dirtyDocuments.has(key)||!!buffer&&buffer.text!==buffer.original,
+          pinned:pinnedWordTab(file)||!!file.pinned||this.pinnedPresentations.has(key),
+          select:()=>select(file),close:()=>{if(this.editorTabs()===editor && editor.files.includes(file))this.closeTabs([file])},
+        };
+      }),restore);
+    },'list','word-tab-access window-action') : button(this.tr('openFiles'), event => this.popups.menu(event.currentTarget as HTMLElement,
       editor.files.map(file => {
         const context = this.fileContext(file);
         return { label: file.name + (context ? ' · ' + context : ''), icon: tabKey(file) === editor.activeFile ? 'check' : undefined,
           run: () => select(file) };
       })), 'list', 'tab-pagination');
-    list.setAttribute('aria-haspopup', 'menu');
+    if(currentWord)list.onmousedown=event=>{if(event.button===0)event.preventDefault()};
+    list.setAttribute('aria-haspopup',currentWord?'dialog':'menu');
     row.append(button(this.tr('previousTabs'), () => step(-1), 'chevron-left', 'tab-pagination'), tabs,
       button(this.tr('nextTabs'), () => step(1), 'chevron-right', 'tab-pagination'), list, this.windowMenuButton(dock));
     tabs.addEventListener('scroll', () => updateTabOverflow(tabs), { passive: true });

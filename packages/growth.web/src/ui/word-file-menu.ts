@@ -1,6 +1,7 @@
 import { button, element, icon, type MenuAction } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
 import type { Workbench } from './web.js';
+import { wordFolderCaption } from './word-open-document.js';
 
 export type WordFileAction = MenuAction & {
   protectedCopy?: MenuAction;
@@ -9,7 +10,7 @@ export type WordFileAction = MenuAction & {
 };
 
 export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: WordFileAction[],
-  recent: { path: string; name: string }[], open: (path: string) => void, cancel: () => void, manualDuplex: () => void,
+  recent: () => { path: string; name: string }[], open: (path: string) => void, cancel: () => void, manualDuplex: () => void,
   extension: string): void {
   const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const panel = element('div', 'menu word-file-menu');
@@ -50,14 +51,24 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     }
     return item;
   }
-  files.append(element('strong', '', local('最近使用', 'Recent')));
-  for (const file of recent) {
-    const item = entry({ label: file.name, icon: 'file-text', run: () => open(file.path) });
-    item.title = file.path;
-    item.lastElementChild!.append(element('small', '', file.path));
-    files.append(item);
+  const heading=element('strong','',local('最近使用','Recent'));
+  const refresh=button(local('刷新最近使用','Refresh recent files'),drawRecent,'refresh-cw','word-file-refresh');
+  refresh.setAttribute('role','menuitem');
+  heading.append(refresh);
+  function drawRecent() {
+    const items=recent();
+    files.replaceChildren(heading);
+    for (const file of items) {
+      const item = entry({ label: file.name, icon: 'file-text', run: () => open(file.path) });
+      item.title = file.path;
+      item.setAttribute('aria-description',file.path);
+      item.lastElementChild!.append(element('small', '', wordFolderCaption(file.path)));
+      files.append(item);
+    }
+    if (!items.length) files.append(element('p', 'menu-label', local('无最近文件', 'No recent files')));
+    if (files.isConnected) refresh.focus();
   }
-  if (!recent.length) files.append(element('p', 'menu-label', local('无最近文件', 'No recent files')));
+  drawRecent();
   function show(item: HTMLButtonElement, subitems = branches.get(item)) {
     if (current === item && secondary.hidden === !subitems) return;
     current?.removeAttribute('aria-current');
