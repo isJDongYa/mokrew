@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
 import {session,book} from './check-docx-shape-drawing-desktop.mjs';
 import {chartFixtures} from './check-docx-chart-desktop.mjs';
+import {trackingInputs,trackedChart,workbook,trackingCase,trackingTarget} from './docx-chart-tracking-fixture.mjs';
 
 export {book,chartFixtures};
 const ribbon='.document-ribbon:not([hidden]) ';
@@ -162,4 +163,60 @@ export async function chartDesign(c){
   const final=await change('numbers',()=>values(linked,[51,49,55]));
   assert.deepEqual(final.series[0].values,[51,49,55]);assert.deepEqual(final.series[1].values,[35,35,35]);
   await reopen(final);
+}
+
+export {trackingInputs};
+export async function trackPoints(c){
+  const key=process.env.MOKREW_DOCX_SCENARIO;
+  const track=key==='chartCell';
+  const file=join(c.project,trackingInputs[0]);
+  const initial=trackingCase(...trackingInputs.map(name=>readFileSync(join(c.project,name))),track?undefined:'false');
+  writeFileSync(file,initial);
+  const {d,t,note,draw,wait,history}=await session(c,key,trackingInputs[0]);
+  const chart=image('11');
+  const current=async()=> (await draw('11')).chart.plots[0].series;
+  const pixels=async()=>{
+    await c.until(()=>d.node(chart,'n?.complete&&n.naturalWidth===640'),'chart raster');
+    return d.node(chart,`(()=>{
+      const canvas=document.createElement('canvas');canvas.width=640;canvas.height=320;
+      const ctx=canvas.getContext('2d');ctx.drawImage(n,0,0);
+      const pixels=ctx.getImageData(0,0,640,320).data;
+      const column=(r,g,b)=>{
+        const xs=[];
+        for(let i=0;i<pixels.length;i+=4)if(pixels[i]===r&&pixels[i+1]===g&&pixels[i+2]===b)xs.push(i/4%640);
+        return xs.length?[Math.min(...xs),Math.max(...xs)]:[];
+      };
+      return {pink:column(171,20,121),green:column(19,145,87),labels:n.getAttribute('aria-description')};
+    })()`);
+  };
+  const focus=async()=>{
+    await d.observe(chart);await d.node(chart,'n.scrollIntoView({block:"center",behavior:"instant"})');
+    await d.click(chart);await d.click(ribbon+'[role=tab][aria-label="图表设计"]');
+  };
+  await focus();
+  const before=await current(),depth=(await d.status()).cursor,original=await pixels();
+  note('original',{before,original});assert.ok(original.pink.length && original.green.length);
+  assert.match(original.labels,/From B2.*From B3/u);await c.shot(key+'-original');
+  await d.click(series(true,'Measured'));await d.change(field('工作表区域'),trackingTarget);
+  await c.shot(key+'-reference');await d.click(form+'button[type=submit]');
+  await wait(depth+1);await d.idle();
+  const after=await current(),changed=await pixels();note('changed',{after,changed});
+  assert.deepEqual(after[0].values,[39,52,68]);assert.deepEqual(after[1],before[1]);
+  assert.deepEqual(changed.pink,track?[]:original.pink);
+  assert.deepEqual(changed.green,track?original.pink:original.green);
+  assert.equal(changed.labels.includes('From B2'),!track);assert.match(changed.labels,/From B3/u);
+  assert.deepEqual(after[0].dataLabels.points.map(p=>[p.index,p.textSource.value]),track?[[0,'From B3']]:[[0,'From B2'],[1,'From B3']]);
+  await c.shot(key+'-changed');
+  await history('撤销',depth);assert.deepEqual(await current(),before);assert.deepEqual(await pixels(),original);
+  await history('重做',depth+1);assert.deepEqual(await current(),after);assert.deepEqual(await pixels(),changed);
+  await t.reopen();await t.pages('after-reopen');assert.deepEqual(await current(),after);
+  const parts=unzipSync(readFileSync(file)),source=unzipSync(initial);
+  const xml=strFromU8(parts[trackedChart]);
+  assert.ok(xml.includes(trackingTarget));
+  assert.equal(xml.includes('AB1479'),!track);assert.equal(xml.includes('From B2'),!track);
+  for(const path of [workbook,'word/settings-track.xml'])assert.deepEqual(parts[path],source[path]);
+  await d.click('button.document-mode[aria-label="编辑"]');await focus();
+  assert.deepEqual(await pixels(),changed);await d.click(series(true,'Measured'));
+  assert.equal(await d.node(field('工作表区域'),'n.value'),trackingTarget);
+  note('reopened',{state:await current(),pixels:changed});await c.shot(key+'-reopened');c.passed(key);
 }

@@ -3,6 +3,8 @@ import { changeShapeVisibility } from '../../wordHiddenAppearance.js';
 import { wordChartReferenceIssue, selectedChartRelationship, chartExNamespace, chartDrawingLink, editChartDrawing } from '../../wordChartDrawing.js';
 import { editChartDrawingOptions, editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { removeOfficeChartExtension, restoreChartPoint } from '../../wordChartExtensions.js';
+import { chartTrackingRefBased } from '../../parser/wordOfficeFeatures.js';
+import { moveChartPointOverrides } from '../../wordChartPointExtensions.js';
 import { restoreChartFilter } from '../../wordChartFilters.js';
 import { setWordChartOptions } from '../../wordChartOptions.js';
 import { docxStage } from '../../diagnostics.js';
@@ -1891,7 +1893,9 @@ function updateWordChart(entries, documentPartPath, context, command) {
     if (command.plotSpacing !== undefined || command.axisLabelOffset !== undefined)
         setWordChartSpacing(plotArea, plots, command, chartPrefix, chartNamespace);
     if (command.embeddedSeries) {
-        patchWordEmbeddedChartSeries(entries, partChanges, chartPartPath, root, plots, command.embeddedSeries, chartPrefix, chartNamespace);
+        const track = command.embeddedSeries.valueFormula !== undefined
+            && chartTrackingRefBased(openWordSettingsPart(entries, documentPartPath, context)?.root);
+        patchWordEmbeddedChartSeries(entries, partChanges, chartPartPath, root, plots, command.embeddedSeries, chartPrefix, chartNamespace, track);
     }
     for (const edit of command.series ?? []) {
         const plot = plots[validatedStructureIndex(edit.plotIndex, plots.length, false, 'chart plot index')];
@@ -2028,7 +2032,7 @@ function editWordChartLevel(staged, root, plots, target, count, edit, namespace)
     }
 }
 
-function patchWordEmbeddedChartSeries(entries, partChanges, part, root, plots, edit, prefix, namespace) {
+function patchWordEmbeddedChartSeries(entries, partChanges, part, root, plots, edit, prefix, namespace, track = false) {
     const plot = plots[validatedStructureIndex(edit.plotIndex, plots.length, false, 'chart plot index')];
     const series = childOoxmlElements(plot).filter(({ name }) => name.localName === 'ser');
     const target = series[validatedStructureIndex(edit.seriesIndex, series.length, false, 'chart series index')];
@@ -2155,6 +2159,7 @@ function patchWordEmbeddedChartSeries(entries, partChanges, part, root, plots, e
         }]);
         staged.update(changes);
     }
+    if (track && next !== previous) moveChartPointOverrides(target, previous, next);
     patchChartSeriesValues(target, 'val', values, true, prefix, namespace, sparse);
     setElementText(formula, next);
 }

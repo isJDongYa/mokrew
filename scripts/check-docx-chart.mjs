@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
+import {trackingInputs,trackingCase,trackingTarget} from './docx-chart-tracking-fixture.mjs';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { readChartWorkbookValues } from '../dist/tree/node_modules/@mokrew/document/dist/drawing/chartWorkbook.js';
@@ -345,4 +346,26 @@ test('inserting a chart between paragraphs with positional IDs preserves every e
   assert.deepEqual(paragraphs(session), before);
   assert.ok(session.redo());
   assert.deepEqual(paragraphs(open(fixture, session.serialize())), withChart);
+});
+
+for(const flag of [undefined,'false','1','off'])test('chart references follow '+(flag??'implicit true')+' on the settings relationship',()=>{
+  const original=trackingCase(...trackingInputs.map(file=>readFileSync(join(samples,'__echoink_document_fixtures__','docx',file))),flag);
+  const enabled=flag===undefined||flag==='1';
+  const session=open(name,original);
+  assert.equal(session.ast().word.settings.officeSettings.chartTrackingRefBased,enabled);
+  const initial=series(session);
+  assert.deepEqual(initial.pointColors,{0:'#AB1479',1:'#139157'});
+  const check=doc=>{
+    const s=series(doc);
+    assert.deepEqual(s.values,[39,52,68]);
+    assert.deepEqual(s.pointColors,enabled?{0:'#139157'}:initial.pointColors);
+    assert.deepEqual(s.dataLabels.points.map(p=>[p.index,p.textSource.value]),enabled?[[0,'From B3']]:[[0,'From B2'],[1,'From B3']]);
+    assert.deepEqual(plot(doc).series[1].values,[35,35,35]);
+  };
+  session.apply(editSeries({valueFormula:trackingTarget}));check(session);
+  assert.ok(session.undo());assert.deepEqual(session.serialize(),Buffer.from(original));
+  assert.ok(session.redo());check(open(name,session.serialize()));
+  session.apply(editSeries({valueFormula:range}));
+  assert.deepEqual(series(session).pointColors,enabled?undefined:initial.pointColors);
+  assert.deepEqual(series(session).dataLabels.points,enabled?undefined:initial.dataLabels.points);
 });

@@ -59,6 +59,12 @@ export function wordOpenType(node: Node) {
     return Object.keys(features).length ? { openType: features } : {};
 }
 
+// MS-DOCX 2.5.1.2 uses the WordprocessingML CT_OnOff attribute on a w15 element.
+export function chartTrackingRefBased(root: Node) {
+    const field = officeChild(root, w15, 'chartTrackingRefBased');
+    return field && enabled(val(field, root.name.namespaceUri));
+}
+
 type Compatibility = { uri: string; name: string; value: string };
 export function wordOfficeSettings(root: Node, compatibility: Compatibility[]) {
     const properties: Record<string, unknown> = {};
@@ -66,6 +72,8 @@ export function wordOfficeSettings(root: Node, compatibility: Compatibility[]) {
         const id = val(officeChild(root, ns, 'docId'), ns);
         if (id !== undefined) properties[key] = id;
     }
+    const track = chartTrackingRefBased(root);
+    if (track !== undefined) properties.chartTrackingRefBased = track;
     const dpi = wordDecimal(val(officeChild(root, w14, 'defaultImageDpi'), w14));
     if (dpi !== undefined) properties.defaultImageDpi = dpi;
     for (const name of ['conflictMode', 'discardImageEditingData']) {

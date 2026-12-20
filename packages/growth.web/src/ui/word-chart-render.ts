@@ -51,6 +51,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
       label: stringValue(item.name ?? item.title),
       labels: dataPoints(item.categories ?? item.categoryValues ?? item.xValues).map(value => String(value ?? '')),
       mode: stringValue(item.mode),
+      pointColors: object(item.pointColors),
       trendlines: readChartTrendlines(item.trendlines),
       axisIds: Array.isArray(item.axisIds) ? item.axisIds : [],
       errors: records(item.errorBars),
@@ -91,7 +92,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     let angle = -Math.PI / 2;
     for (const [index, value] of first.values.entries()) {
       const end = angle + Math.max(0, value) / total * Math.PI * 2;
-      context.fillStyle = palette[index % palette.length]!;
+      context.fillStyle = stringValue(first.pointColors[index]) || palette[index % palette.length]!;
       context.beginPath();
       context.moveTo(centerX, centerY);
       context.arc(centerX, centerY, radius, angle, end);
@@ -111,7 +112,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     context.font = '14px sans-serif';
     first.labels.slice(0, 12).forEach((label, index) => {
       const y = 60 + index * 19;
-      context.fillStyle = palette[index % palette.length]!;
+      context.fillStyle = stringValue(first.pointColors[index]) || palette[index % palette.length]!;
       context.fillRect(width * .65, y - 11, 12, 12);
       context.fillStyle = '#334052';
       context.fillText(label, width * .65 + 18, y, width * .33);
@@ -175,7 +176,8 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   context.beginPath(); context.rect(left - 2, top - 3, right - left + 4, bottom - top + 6); context.clip();
   for (const [line, item] of series.entries()) {
     const scale = scales.forSeries(item), mapY = scale.number, baseline = scale.baseline;
-    context.fillStyle = context.strokeStyle = palette[line % palette.length]!;
+    const color = palette[line % palette.length]!;
+    context.fillStyle = context.strokeStyle = color;
     const mode = plots.length > 1 ? item.mode : kind;
     const points: OfficeChartRegion[] | undefined = regions && [];
     const report = (index: number, x: number, y: number, width: number, height: number) => points?.push({
@@ -183,13 +185,13 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
       x, y, width, height,
     });
     if (mode.includes('line') || mode.includes('area')) {
-      const segments: { x: number; y: number }[][] = [];
+      const segments: { x: number; y: number; index: number }[][] = [];
       let segment: typeof segments[number] | undefined;
       for (const [index,value] of item.values.entries()) {
         if (item.missing.has(index)) { if (blank === 'gap') segment = undefined; continue }
         if (!segment) { segment = []; segments.push(segment) }
         const x = xAt(item,index), y = mapY(value);
-        segment.push({ x, y });
+        segment.push({ x, y, index });
         if (points) report(index, x - 6, y - 6, 12, 12);
       }
       for (const points of segments) {
@@ -211,6 +213,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
         for (const point of points.slice(1)) context.lineTo(point.x,point.y);
         context.stroke();
         for (const point of points) {
+          context.fillStyle = stringValue(item.pointColors[point.index]) || color;
           context.beginPath(); context.arc(point.x,point.y,3.5,0,Math.PI*2); context.fill();
         }
       }
@@ -219,6 +222,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
       item.values.forEach((value, index) => {
         const x = xAt(item, index) + (line - series.length / 2) * bar;
         const y = Math.min(mapY(baseline), mapY(value)), height = Math.abs(mapY(value) - mapY(baseline));
+        context.fillStyle = stringValue(item.pointColors[index]) || color;
         context.fillRect(x, y, bar, height);
         if (points && height > 0) report(index, x, y, bar, height);
       });

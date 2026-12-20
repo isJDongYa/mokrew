@@ -530,7 +530,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
     }, (kind, id) => {
         const partPath = kind==='ink'?inkTarget(id):internalDocxTarget(relationships.get(id));
         if (!partPath || !context.pkg.hasPart(partPath)) return;
-        const model = kind === 'ink' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath);
+        const model = kind === 'ink' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath, context.themeFonts?.themePalette?.palette);
         return model ? { partPath, model } : undefined;
     }, context.themeFonts?.themePalette?.palette, context.themeFonts?.themePalette?.formats);
     if (group) return [{
@@ -731,7 +731,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
                 drawingId,relationshipId,recovery:'source-retained'});
             continue;
         }
-        const chartContent = partPath ? parseWordChartContent(context.pkg, partPath) : undefined;
+        const chartContent = partPath ? parseWordChartContent(context.pkg, partPath, context.themeFonts?.themePalette?.palette) : undefined;
         if (chartContent?.userShapes?.issue)
             context.partDiagnostics?.push({code:chartContent.userShapes.issue,part:chartContent.userShapes.partPath??partPath,
                 drawingId,relationshipId:chartContent.userShapes.relationshipId,recovery:'source-retained'});

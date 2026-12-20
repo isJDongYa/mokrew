@@ -11,7 +11,7 @@ import { chartExCanDraw } from './wordChartEx.js';
 import { filteredChartSeries, filteredChartCaptions, chartFilterReferences } from '../wordChartFilters.js';
 import { wordChartOptions } from '../wordChartOptions.js';
 import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
-import { readWordDiagramCache, readWordDrawingPartRoot } from './wordDiagramDrawing.js';
+import { paint, readWordDiagramCache, readWordDrawingPartRoot } from './wordDiagramDrawing.js';
 const CHART_PLOTS = new Map([
     ['areaChart', 'area'],
     ['area3DChart', 'area'],
@@ -46,7 +46,7 @@ const CHARTEX_PLOTS = new Map([
     ['treemap', 'treemap'],
     ['waterfall', 'waterfall'],
 ]);
-export function parseWordChartContent(pkg, partPath) {
+export function parseWordChartContent(pkg, partPath, palette) {
     if (!pkg.hasPart(partPath))
         return undefined;
     const nativePart = pkg.readXmlPart?.(partPath);
@@ -99,7 +99,7 @@ export function parseWordChartContent(pkg, partPath) {
     const plotArea = firstDescendant(chart, 'plotArea');
     const plots = childElements(plotArea)
         .filter((element) => CHART_PLOTS.has(element.name.localName))
-        .map(parseChartPlot);
+        .map(element => parseChartPlot(element, palette));
     const axes = childElements(plotArea)
         .filter((element) => AXIS_TYPES.has(element.name.localName))
         .map(parseChartAxis);
@@ -417,7 +417,7 @@ function chartLabels(host) {
     if (points.length) dataLabels.points = points;
     return { dataLabels };
 }
-function parseChartPlot(element) {
+function parseChartPlot(element, palette) {
     const filtered = filteredChartSeries(element);
     const type = CHART_PLOTS.get(element.name.localName) ?? 'unknown';
     const directionValue = valueOf(firstChild(element, 'barDir'));
@@ -442,11 +442,19 @@ function parseChartPlot(element) {
         ...(varyColors === undefined ? {} : { varyColors }),
         ...chartLabels(element),
         axisIds: childElements(element, 'axId').map((axis) => valueOf(axis)).filter(isString),
-        series: childElements(element, 'ser').filter(ser=>ser.name.namespaceUri===element.name.namespaceUri).map(parseChartSeries),
-        ...(filtered.length ? { filteredSeries:filtered.map(({node})=>parseChartSeries(node)) } : {}),
+        series: childElements(element, 'ser').filter(ser=>ser.name.namespaceUri===element.name.namespaceUri).map(ser => parseChartSeries(ser, palette)),
+        ...(filtered.length ? { filteredSeries:filtered.map(({node})=>parseChartSeries(node, palette)) } : {}),
     };
 }
-function parseChartSeries(element) {
+function parseChartSeries(element, palette) {
+    const pointColors = {};
+    const child = (parent, local) => childElements(parent, local).find(n => n.name.namespaceUri === element.name.namespaceUri);
+    for (const point of childElements(element, 'dPt')) {
+        if (point.name.namespaceUri !== element.name.namespaceUri) continue;
+        const index = integerValue(child(point, 'idx'));
+        const color = paint(child(point, 'spPr'), palette);
+        if (Number.isSafeInteger(index) && index >= 0 && color) pointColors[index] = color;
+    }
     const nameSource = firstChild(element, 'tx');
     const categorySource = firstChild(element, 'cat');
     const valueSource = firstChild(element, 'val');
@@ -487,6 +495,7 @@ function parseChartSeries(element) {
         ...(yData.formula ? { yFormula: yData.formula } : {}),
         ...(bubbleData.formula ? { bubbleSizeFormula: bubbleData.formula } : {}),
         ...chartLabels(element),
+        ...(Object.keys(pointColors).length ? { pointColors } : {}),
         categories: categoryData.values.map(String),
         ...(categoryData.levels ? { categoryLevels:categoryData.levels } : {}),
         ...(categoryData.indexes ? { categoryIndexes:categoryData.indexes, categoryPointCount:categoryData.count } : {}),
