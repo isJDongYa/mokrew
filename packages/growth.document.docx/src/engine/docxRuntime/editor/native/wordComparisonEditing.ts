@@ -8,13 +8,15 @@ import {
     usedWordRevisionIds, validatedRevisionMetadata, wordRevisionElement, wordVisibleTextValue,
 } from './wordDocumentEditor.part05.js';
 import { ensureWordChild, findParent, isWord } from './wordDocumentEditor.part09.js';
+import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange } from './runFormatting.js';
 
 export function writeWordComparisonEdits(context, edits, trackChanges, { revisionAuthor, revisionDate }) {
     const word = name => node => node.kind === 'element' && isWord(node, name);
     const textOnly = run => word('r')(run) && childOoxmlElements(run).every(node => word('rPr')(node) || word('t')(node));
-    const editableParagraph = paragraph => childOoxmlElements(paragraph).every(node =>
-        word('pPr')(node) && !childOoxmlElements(node).some(word('sectPr')) || textOnly(node));
+    const permission = node => word('permStart')(node) || word('permEnd')(node);
+    const editableParagraph = (paragraph,keepPermissions=false) => childOoxmlElements(paragraph).every(node =>
+        word('pPr')(node) && !childOoxmlElements(node).some(word('sectPr')) || textOnly(node) || keepPermissions && permission(node));
     const date = trackChanges ? validatedRevisionMetadata({ author: revisionAuthor, date: revisionDate }) : undefined;
     const ids = trackChanges ? usedWordRevisionIds(context) : undefined;
     const revision = (kind, children = []) => {
@@ -51,10 +53,12 @@ export function writeWordComparisonEdits(context, edits, trackChanges, { revisio
         if (edit.kind === 'delete-paragraph' && (!editableParagraph(paragraph) || findParent(context.body, paragraph) !== context.body)) {
             throw new Error('DOCX comparison cannot remove this paragraph');
         }
-        if (edit.kind === 'text' && !editableParagraph(paragraph)) {
+        const retainsPermissions = edit.kind==='text' && !trackChanges && childOoxmlElements(paragraph)
+            .some(permission);
+        if (edit.kind === 'text' && !editableParagraph(paragraph,retainsPermissions)) {
             throw new Error('DOCX comparison cannot replace protected content in this paragraph');
         }
-        return { edit, paragraph };
+        return { edit, paragraph, retainsPermissions };
     });
 
     const markParagraph = (paragraph, kind) => {
@@ -69,7 +73,15 @@ export function writeWordComparisonEdits(context, edits, trackChanges, { revisio
     // Multiple spans can refer to the same original paragraph. Process them from the end of its source.
     const replacements = targets.filter(({ edit }) => edit.kind === 'text' || edit.kind === 'run-format')
         .sort((a, b) => b.edit.start - a.edit.start);
-    for (const { edit, paragraph } of replacements) {
+    for (const { edit, paragraph, retainsPermissions } of replacements) {
+        if (retainsPermissions) {
+            // The regular text editor preserves boundary affinity, including
+            // adjacent grants belonging to different editors.
+            writeWordTextSelectionEdit(context,{kind:'word.editTextSelection',paragraphId:edit.paragraphId,
+                startOffset:edit.start,endOffset:edit.end,
+                ...(edit.runs.length ? {runs:edit.runs,styleMode:'source'} : {text:''})},paragraph);
+            continue;
+        }
         if (edit.kind === 'run-format') {
             formatWordRunRange(context, paragraph, {
                 startOffset: edit.start, endOffset: edit.end, format: edit.format, revisionAuthor, revisionDate,

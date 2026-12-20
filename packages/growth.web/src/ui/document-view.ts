@@ -6384,18 +6384,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (document?.revision !== revision || !wordEditable()) {
           throw new Error(local(['文档已更改，请重新预览。', 'The document changed. Preview the replacements again.']));
         }
-        const protection = obj(obj(obj(snapshot.word).settings).documentProtection);
-        if (protection.enforcement === true && protection.edit === 'readOnly') {
-          // Let the normal range guard validate every write. Apply right to left within
-          // each paragraph so earlier matches keep their original UTF-16 offsets.
-          const commands = [...ranges].sort((a,b)=>b.endOffset-a.endOffset).map(r=>{
-            if (text(wordNodes.get(r.paragraphId)?.text).slice(r.startOffset,r.endOffset)!==r.expected)
-              throw new Error(local(['原文已变更，请重新预览。','Preview the changed text again.']));
-            return {kind:'word.editTextSelection',paragraphId:r.paragraphId,startOffset:r.startOffset,endOffset:r.endOffset,text:replacement};
-          });
-          await applyCommand({command:{kind:'document.batch',commands}});
-          return;
-        }
         await applyCommand({ command: { kind: 'word.replaceFoundRanges', ranges, replacement } });
       },
     };

@@ -4,6 +4,7 @@ import { captionReferenceParts } from '@mokrew/document/docx/reference-number';
 import { coverArea } from './native/wordCoverDesign.js';
 import { coverDesigns } from '@mokrew/document/docx/cover-pages';
 import { selectedChartRelationship } from '../wordChartDrawing.js';
+import { assertWordFieldPermissions } from '../wordPermissionRanges.js';
 import { bindDerivedPlan, fieldEditPlan } from './derivedPlan.js';
 import { fieldSourceStamp } from '../fieldCache.js';
 import { checkDocxPageInstance } from '../ast/layout.js';
@@ -774,6 +775,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   }
   if (command.kind === 'word.refreshFields') {
     const { writes, unresolved, problems } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, sourceByteLength: fieldContext.sourceByteLength });
+    assertWordFieldPermissions(ast.word,ast.container.documentPart,writes,command.fieldIds);
     const skipped = command.report === true && new Set(unresolved);
     const targets = command.report === true && command.fieldIds && new Set(command.fieldIds);
     const updatedFields = command.report === true && new Set(writes.map(write => write.paragraphId + '/' + write.ordinal));

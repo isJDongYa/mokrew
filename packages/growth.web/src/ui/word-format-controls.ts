@@ -1,3 +1,4 @@
+import { wordPermissionOrder, wordPublicRanges, wordReadOnlyPermission } from '@mokrew/document/docx/permissions';
 import type { WordRevisionRange } from '@mokrew/document/docx/revision-selection';
 import { paragraphStyleCreator, wordStyleSetStorage, type WordStyleSource } from './word-style-controls.js';
 import { wordStyleLabels, wordStylePreview, wordStyleShortcuts } from './word-paragraph-layout.js';
@@ -308,21 +309,6 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
   return action;
 }
 
-function wordPermissionOrder(word: Fields) {
-  const order=new Map<string,number>();
-  const visit=(blocks:Fields[])=>{
-    for(const block of blocks){
-      if(block.type==='paragraph') order.set(stringValue(block.id),order.size);
-      if(block.type==='table') for(const row of records(block.rows)) for(const cell of records(row.cells)) visit(records(cell.blocks));
-    }
-  };
-  visit(records(word.blocks));
-  return order;
-}
-
-const wordPublicRanges = (word: Fields) => records(word.editableRanges)
-  .filter(r => r.group === 'everyone' && !r.editor && r.colFirst === undefined && r.colLast === undefined);
-
 // Paint only public exceptions recognized by the same range predicate as the ribbon.
 // A highlight has no DOM text or hit area and never enters the document or print tree.
 export function markWordEditableRanges(word: Fields, paragraphs: Map<string, HTMLElement[]>, signal: AbortSignal): void {
@@ -364,19 +350,7 @@ export function markWordEditableRanges(word: Fields, paragraphs: Map<string, HTM
 export function wordRangePermission(word:Fields) {
   const protection=object(object(word.settings).documentProtection);
   if (protection.enforcement && protection.edit==='comments') return () => false;
-  if (!protection.enforcement || protection.edit!=='readOnly') return undefined;
-  const order = wordPermissionOrder(word);
-  const allowed=wordPublicRanges(word);
-  return (paragraphId:string,from:number,to:number)=>{
-    const index=order.get(paragraphId);
-    if(index===undefined) return false;
-    return allowed.some(range=>{
-      const first=object(range.start),last=object(range.end);
-      const a=order.get(stringValue(first.paragraphId)),b=order.get(stringValue(last.paragraphId));
-      return a!==undefined && b!==undefined && (a<index || a===index && Number(first.offset)<=from)
-        && (b>index || b===index && to<=Number(last.offset));
-    });
-  };
+  return wordReadOnlyPermission(word)?.allows;
 }
 export function wordRangeAllowed(word:Fields, ranges:WordFormatRange[]) {
   const permits=wordRangePermission(word);

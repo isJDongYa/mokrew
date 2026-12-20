@@ -1,3 +1,4 @@
+import { wordReadOnlyPermission } from '@mokrew/document/docx/permissions';
 type Field = Record<string, unknown>;
 type Block = Field & { type: string; id?: string; text?: string };
 type Side = { id?: string; text: string };
@@ -18,7 +19,7 @@ type FormatDifference = { name: string; before: unknown; after: unknown };
 type Change = { id: string; kind: ChangeType; row: number; left?: Span; right?: Span; before: string; after: string;
   areas?: string[]; mergeable: boolean; properties?: FormatDifference[] };
 type Row = { left?: Side; right?: Side; kind: 'paragraph' | 'table' | 'story' | 'object' };
-type Counterpart = { blocks?: unknown; revisions?: unknown; comments?: unknown; bookmarks?: unknown; sections?: unknown; footnotes?: unknown; endnotes?: unknown };
+type Counterpart = { settings?:unknown; editableRanges?:unknown; blocks?: unknown; revisions?: unknown; comments?: unknown; bookmarks?: unknown; sections?: unknown; footnotes?: unknown; endnotes?: unknown };
 type Token = Span & { text: string };
 type Match = [number, number];
 
@@ -177,9 +178,11 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
   const changes: Change[] = [];
   const edits = new Map<string, WordComparisonEdit>();
   const protectedIds = protectedParagraphIds(rawOriginal);
+  const permissions=wordReadOnlyPermission(rawOriginal);
 
   function add(row: number, kind: ChangeType, before: string, after: string, edit?: WordComparisonEdit, left?: Span, right?: Span,
     properties?: FormatDifference[]): void {
+    if (edit && permissions && !permissions.comparison(edit)) edit = undefined;
     const id = 'word-change-' + (changes.length + 1);
     changes.push({ id, kind, row, left, right, before, after, mergeable: Boolean(edit), ...(properties?.length ? { properties } : {}) });
     if (edit) edits.set(id, edit);

@@ -1,3 +1,4 @@
+import { wordReadOnlyPermission } from '@mokrew/document/docx/permissions';
 import { literalWordSearch, wordSearchRanges } from '@mokrew/document/docx/search';
 import { checkDocxReadScope,type DocxReadAccess } from './access.js';
 import { wordLogicalRevisions, wordRevisionMembers } from '@mokrew/document/docx/revision-selection';
@@ -173,10 +174,10 @@ function *headings(word: DocxReadAst['word']) {
 
 // A positive result must be usable with word.replaceFoundRanges. Controls,
 // restricted stories and structured runs require their own editing routes.
-function textRestriction(node:Paragraph, word:DocxReadAst['word'], reviewMode:unknown) {
+function textRestriction(node:Paragraph, word:DocxReadAst['word'], reviewMode:unknown, permitted=false) {
   if (reviewMode === 'original' || reviewMode === 'final') return 'review-view';
   const protection = word.settings?.documentProtection;
-  if (protection?.enforcement && protection.edit !== 'none') return 'document-protected';
+  if (!permitted && protection?.enforcement && protection.edit !== 'none') return 'document-protected';
   if (node.parentContentControlId || node.runs.some(run => run.contentControl)) return 'content-control';
   if (node.reviewContainers || node.reviewMarkers ||
     node.runs.some(run => run.revision || run.href || run.fieldId || run.image || run.math || run.equation || run.noteReference))
@@ -194,6 +195,7 @@ function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, sig
 }
 
 function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], request: Fields, signal?: AbortSignal) {
+  const permissions=wordReadOnlyPermission(word);
   const exactWidth = request.exactWidth !== false;
   const literal = literalWordSearch(request.query as string, request.matchCase === true, exactWidth);
   for (const entry of nodes) {
@@ -205,7 +207,7 @@ function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], reques
       const { tableId, rowId, cellId, storyId = 'word:story:body' } = entry.location;
       const before = Math.max(0, startOffset - 40), after = Math.min(text.length, endOffset + 40);
       const restriction = storyId !== 'word:story:body' ? 'story'
-        : textRestriction(entry.node,word,request.reviewMode) ?? (word.trackChanges ? 'track-changes' : undefined);
+        : textRestriction(entry.node,word,request.reviewMode,permissions?.allows(id,startOffset,endOffset)) ?? (word.trackChanges ? 'track-changes' : undefined);
       yield { paragraphId: id, storyId, ...entry.location, startOffset, endOffset, text: value,
         offsetUnit:'utf-16', expectedText:value, editableBoundary:true,
         replacementCandidate: !restriction, ...(restriction ? { restriction } : {}),
