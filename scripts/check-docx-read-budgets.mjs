@@ -126,6 +126,7 @@ test('AS-13 all AST scopes yield ordered data under progressively smaller limits
   run('26',['comments','revisions','bookmarks']);
   run('33',['equations']);
   run('39',['fields','controls','drawings']);
+  run('47',['bibliography',{scope:'bibliography',id:'Chen19'}]);
   run('45',['charts',{scope:'charts',id:'11'},{scope:'package',dependencies:true}]);
   run('94',['diagrams']);
   assert.deepEqual(new Set(report.queries.map(q=>q.selector.scope)),new Set(docxReadScopes));

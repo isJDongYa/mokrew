@@ -552,7 +552,7 @@ test('DOCX-K-018 the service and AST enforce the same selector kinds',()=>{
   const selection={start:{paragraphId:p.id,offset:0},end:{paragraphId:p.id,offset:2}};
   rememberDocxLayout(ast,key,{serial:1,environment:'contract',pages:[{label:'1',spans:[{paragraphId:p.id,start:0}]}],selection});
   const results={};
-  assert.equal(new Set(docxReadScopes).size,26);
+  assert.equal(new Set(docxReadScopes).size,27);
   assert.deepEqual(wordReadSelectorSchema.properties.scope.enum,docxReadScopes);
   noArchive(capture(()=>{
     for(const scope of docxReadScopes){

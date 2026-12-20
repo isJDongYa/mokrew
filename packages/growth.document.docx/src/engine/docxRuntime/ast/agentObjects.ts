@@ -1,3 +1,4 @@
+import type { BibliographySource, WordBibliography } from '../wordBibliography.js';
 import { fieldDependencies } from './fieldDependencies.js';
 
 type Fields = Record<string, unknown>;
@@ -43,6 +44,7 @@ export type DocxAgentObjectWord = {
   styleSheet?: { partPath?: string; styles: readonly Style[] };
   comments?: readonly Comment[];
   fields?: readonly WordField[];
+  bibliography?: WordBibliography;
   fieldDiagnostics?: readonly Fields[];
   databaseFields?: readonly WordField[];
   mailMergeSource?: Fields & { columns?: readonly string[]; records?: readonly unknown[] };
@@ -166,6 +168,25 @@ const summarizeField = (field: WordField) => ({
   ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'href', 'linkTip', 'locked', 'dirty', 'preserveReason', 'paragraphId', 'endParagraphId', 'ordinal', 'sourceStartOrder', 'sourceOrder', 'sourcePartPath']),
 });
 
+function readBibliography(model:WordBibliography | undefined, id:string | undefined, offset:number, limit:number) {
+  const sources = model?.sources ?? [];
+  const ambiguous = new Set(model?.ambiguousTags);
+  const summarize = (source:BibliographySource) => ({
+    id:source.tag, ambiguous:ambiguous.has(source.tag), authorCount:source.authors.length,
+    ...compact(source,['partPath','title','type','year','locale','corporateAuthor']),
+    ...compact(source.values,['Guid','Month','Day']),
+  });
+  if (id === undefined) {
+    const list = page(sources,offset,limit);
+    return {style:model?.style,...list,items:list.items.map(summarize)};
+  }
+  const source = requireObject(sources,id,item=>item.tag,'bibliography');
+  const authors = page(source.authors,offset,limit);
+  return {style:model?.style,source:{...summarize(source),
+    ...compact(source.values,['City','Publisher','JournalName','Volume','Issue','Pages','Edition'])},
+    ...authors,items:authors.items.map(person=>compact(person,['first','middle','last']))};
+}
+
 function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: number, limit: number) {
   const fields = word.databaseFields?.length?[...(word.fields??[]),...word.databaseFields]:word.fields??[];
   if (id !== undefined) {
@@ -213,6 +234,7 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
   if (scope === 'diagrams') return readDiagrams(word, id, offset, limit);
   if (scope === 'comments') return readComments(word.comments ?? [], id, offset, limit);
   if (scope === 'fields') return readFields(word, id, offset, limit);
+  if (scope === 'bibliography') return readBibliography(word.bibliography, id, offset, limit);
   if (scope === 'charts') {
     const charts = [...wordDrawings(word.blocks)].filter((item): item is LocatedDrawing & { chart: Chart } => Boolean(item.chart));
     if (id === undefined) {

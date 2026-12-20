@@ -1,4 +1,4 @@
-export const docxObjectScopes = ['charts', 'controls', 'styles', 'diagrams', 'comments', 'fields'] as const;
+export const docxObjectScopes = ['charts', 'controls', 'styles', 'diagrams', 'comments', 'fields', 'bibliography'] as const;
 export const docxReadScopes = ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search', 'package',
   ...docxObjectScopes, 'stories', 'bookmarks', 'drawings', 'equations', 'revisions', 'resources', 'fonts', 'digest', 'page', 'selection', 'readingOrder'] as const;
 export const docxReviewModes = ['markup', 'original', 'final'] as const;
@@ -9,8 +9,8 @@ export const wordReadSelectorSchema = {
   required: ['scope'],
   properties: {
     scope: { type: 'string', enum: [...docxReadScopes],
-      description: 'readingOrder 按逻辑顺序读取标题、正文、表头关联、链接和注释。digest 读取当前 AST 的文本、格式、结构、关系和语义摘要。page 与 selection 读取当前桌面已排版的正文页和选区。overview 列出各节及版式，outline 列出标题，body 列出正文块。section、paragraph、table、cell 按节点 ID 读取。search 在正文和表格内查找文字。package 列出文档标准和包内各部件，可指定部件路径查看保留的未知 XML 节点。charts、controls、styles、diagrams、comments、fields 分别列出正文图表、内容控件、命名样式、SmartArt、批注和字段，各支持传 ID 获取细节。stories 列出文本区域或按区域 ID 取内容。bookmarks、drawings、equations、revisions、resources、fonts 支持列表和单项读取。' },
-    id: { type: 'string', description: '从此前读取结果取得的节点 ID。section、paragraph、table、cell 必填。package 可填写部件路径。图表、控件、样式、SmartArt、批注和字段可填。' },
+      description: 'readingOrder 按逻辑顺序读取标题、正文、表头关联、链接和注释。digest 读取当前 AST 的文本、格式、结构、关系和语义摘要。page 与 selection 读取当前桌面已排版的正文页和选区。overview 列出各节及版式，outline 列出标题，body 列出正文块。section、paragraph、table、cell 按节点 ID 读取。search 在正文和表格内查找文字。package 列出文档标准和包内各部件，可指定部件路径查看保留的未知 XML 节点。charts、controls、styles、diagrams、comments、fields、bibliography 分别列出正文图表、内容控件、命名样式、SmartArt、批注、字段和书目来源，各支持传 ID 获取细节。书目按唯一来源标签读取作者。stories 列出文本区域或按区域 ID 取内容。bookmarks、drawings、equations、revisions、resources、fonts 支持列表和单项读取。' },
+    id: { type: 'string', description: '从此前读取结果取得的节点 ID。section、paragraph、table、cell 必填。package 可填写部件路径。图表、控件、样式、SmartArt、批注、字段和书目来源可填。' },
     viewId: { type:'string', minLength:1, maxLength:512, description:'page、selection、按页查询 fields 和 digest 使用的已排版视图标识。' },
     page: { type: 'integer', minimum: 1, description: 'page 读取物理页。fields 可按物理页查域的原始缓存和本页候选。均从 1 开始。' },
     nodeRef: { type: 'string', pattern: '^[0-9a-f]{64}$', description: '按 ID 读取后返回的节点引用。再次读取时可原样传回，核对是否仍为同一文档、版本、视图和节点。' },

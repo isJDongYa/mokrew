@@ -7,6 +7,8 @@
 - `revisions` 查修订。先对照 markup、original、final，区分已存在的更改和新更改。尊重跟踪状态。接受、拒绝、作者匿名化或比较合并先确认具体范围。引擎不允许跟踪时的操作应报告限制。不可自行关闭跟踪或写入内部比较计划。
 - `bookmarks` 和 `fields` 核对引用目标、域代码和显示缓存。目录、交叉引用、页码、题注要在结构调整后检查。未刷新或外部依赖未解析时说明。`controls` 核对内容控件锁定和绑定，不能直接改显示文本来伪造底层值。
 
+- `bibliography` 列出当前文档的书目样式与来源。按唯一来源标签传入 id，核对题名、机构或逐人读取作者。遇到 ambiguous 标记时不能按这个标签修改来源。用 `fields` 的 dependencies.sources 复核引文与书目依赖，分别检查已锁定和未锁定的缓存。
+
 ## 图文及交付检查
 
 - `drawings` 定位浮动或行内对象，`resources` 获取图像资源 ID。`document_render({"id":"DOC","resource":"IMAGE"})` 仅核对该图。`charts` 支持按返回 ID 和从零开始的 plotIndex、seriesIndex 分析图表。`diagrams` 核对层级与关系，`equations` 查公式结构。保留无法安全编辑的嵌入内容。

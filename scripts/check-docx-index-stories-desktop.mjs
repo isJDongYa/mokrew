@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {referenceResults} from './docx-reference-entry-cases.mjs';
 import {book,session} from './check-docx-shape-drawing-desktop.mjs';
 import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
 
@@ -17,7 +18,7 @@ export async function checkIndexStories(c){
   const read=async()=>{
     const body=(await t.read({scope:'body',limit:80})).items;
     const fields=(await t.read({scope:'fields',limit:100})).items;
-    return {body,entries:fields.filter(f=>/^XE /u.test(f.instruction)),indexes:fields.filter(f=>/^INDEX(?:\s|$)/u.test(f.instruction))};
+    return {body,...(key==='authorityTables'?{fields}:{}),entries:fields.filter(f=>/^XE /u.test(f.instruction)),indexes:fields.filter(f=>/^INDEX(?:\s|$)/u.test(f.instruction))};
   };
   const original=await read();
   let current=original,depth=(await d.status()).cursor;
@@ -55,6 +56,20 @@ export async function checkIndexStories(c){
     const result=await read();
     assert.deepEqual(result,current);note('reopened',result);await c.shot('reopened');
   };
+  if(key==='authorityTables'){
+    await step('duplicate',async()=>{
+      const b=original.body[1],start=b.preview.indexOf('inspection');
+      assert.ok(start>=0);
+      await select(b,start,start+'inspection'.length);
+      await d.command('标记索引条目');
+      await d.change(control('主条目'),'Inspection');await d.click(apply);
+    });
+    assert.equal(current.entries.filter(f=>f.instruction==='XE "Inspection"').length,3);
+    await step('refresh',()=>d.command('更新所有正文域'));
+    const results=current.fields.filter(f=>/^(?:INDEX|TOA|TOC) /u.test(f.instruction));
+    assert.deepEqual(results.map(f=>f.result),Object.values(referenceResults));
+    await reopen();c.passed('FD-11');return;
+  }
   if(empty){
     await d.click(reference);await d.observe('.document-ribbon button[aria-label="更新索引"]:disabled');
     await c.shot('no-index');

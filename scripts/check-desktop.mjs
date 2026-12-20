@@ -1035,6 +1035,8 @@ try {
       nativeInsertRefContents: ['./check-docx-menu-references-desktop.mjs','book','checkReferenceMenu'],
       nativeInsertRefIndex: ['./check-docx-menu-references-desktop.mjs','book','checkReferenceMenu'],
       indexUnavailable: ['./check-docx-index-stories-desktop.mjs','samples','checkIndexStories'],
+      bibliographyAuthors: ['./check-docx-bibliography-desktop.mjs','bibliographyFixtures','checkSourceEdits'],
+      authorityTables: ['./check-docx-index-stories-desktop.mjs','samples','checkIndexStories'],
       indexRefresh: ['./check-docx-index-stories-desktop.mjs','samples','checkIndexStories'],
       nativeInsertIndexMarks: ['./check-docx-index-stories-desktop.mjs','samples','checkIndexStories'],
       ribbonIndex: ['./check-docx-menu-references-desktop.mjs','book','checkReferenceMenu'],

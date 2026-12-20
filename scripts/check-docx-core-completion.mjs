@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { diagnosticDifference } from './docx-output-audit.mjs';
 import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
@@ -86,12 +87,14 @@ test('DOCX-K-071 convert both families independently and classify resources and 
   }
 });
 
-test('DOCX-K-186 update one bibliography source, all of its citations, and then the style without changing authored prose',()=>{
+test('DOCX-K-186 update one bibliography source, all of its citations, and then the style without changing authored prose',async()=>{
   const doc=archive(47,(xml,parts)=>{
     const path='customXml/item1.xml';
     parts[path]=strToU8(strFromU8(parts[path]).replace('</b:Source>','<x:private xmlns:x="urn:k186">unmapped</x:private></b:Source>'));
     return xml.replace('<w:body>','<w:body><w:p><w:r><w:t>手工 (Chen, 2019)</w:t></w:r></w:p>');
   });
+  const source=doc.serialize();
+  write('k186-input.docx',source);
   const change={kind:'word.updateBibliographySource',sourceTag:'Chen19',property:'author',value:'Zhao'};
   for(const bad of [{sourceTag:'Unknown'},{property:'Tag'},{value:''},{authorIndex:3}]){
     const before=doc.ast();
@@ -107,8 +110,19 @@ test('DOCX-K-186 update one bibliography source, all of its citations, and then 
     assert.equal(base(s)[0].text,'手工 (Chen, 2019)');
   };
   commit(doc,change,s=>verify(s,'APA'),'k186-author');
+  const author=doc.serialize();
   commit(doc,{kind:'word.setBibliographyStyle',style:'MLA'},s=>verify(s,'MLA'),'k186-style');
-  assert.match(strFromU8(unzipSync(doc.serialize())['customXml/item1.xml']),/unmapped/u);
+  const style=doc.serialize();
+  const audit=[await diagnosticDifference(source,author),await diagnosticDifference(author,style)];
+  write('k186-diagnostics.json',audit);
+  for(const stage of audit) {
+    assert.deepEqual(stage.added,[]);
+    assert.deepEqual(stage.removed,[]);
+    assert.deepEqual(stage.inherited.filter(d=>d.part==='customXml/item1.xml').map(d=>d.xpath),
+      ['/b:Sources/b:Source[1]/x:private']);
+  }
+  assert.equal(audit[0].saved,audit[1].source);
+  assert.match(strFromU8(unzipSync(style)['customXml/item1.xml']),/unmapped/u);
   doc.close();
 });
 

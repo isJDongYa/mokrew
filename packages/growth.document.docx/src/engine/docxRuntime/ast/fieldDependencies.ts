@@ -106,7 +106,7 @@ export function fieldDependencies(word: Projection): Plan {
     if (op==='CITATION' || op==='BIBLIOGRAPHY') {
       const tags=wordBibliographicSourceTags(field.instruction!);
       if (tags) {
-        for (const tag of tags) source('bibliography',tag);
+        for (const tag of tags.length ? tags : sourceTags) source('bibliography',tag);
         if (tags.some(tag=>ambiguousTags.has(tag)) || !tags.length && ambiguousTags.size)
           node.problem='field-bibliography-source-ambiguous';
         else if (tags.some(tag=>!sourceTags.has(tag)) || !tags.length && !sourceTags.size)
