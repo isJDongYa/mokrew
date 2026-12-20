@@ -3,7 +3,7 @@ import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import {createHash} from 'node:crypto';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { headingContents, headingContentsFixtures, previousContents } from './docx-heading-contents-cases.mjs';
+import { headingContents, headingContentsFixtures, previousContents, linkedContentsPages } from './docx-heading-contents-cases.mjs';
 
 export { headingContentsFixtures };
 
@@ -124,7 +124,7 @@ export async function checkDocxHeadingContents({ openOffice, reopenSavedOffice, 
   await waitForTable(headingContents, 2);
   const rebuilt = wordXml();
   assert.equal([...rebuilt.matchAll(/<w:docPartGallery w:val="Table of Contents"\/>/gu)].length, 2);
-  assert.equal([...rebuilt.matchAll(/<w:fldSimple w:instr="PAGEREF [^"]+ \\h"/gu)].length, 8);
+  assert.equal(linkedContentsPages(rebuilt).length, 8);
   assert.doesNotMatch(rebuilt, /Tide board instructions \(old\)|Permit issuing procedure \(old\)/u);
   assert.match(rebuilt, /Published contents/u);
   await shot('docx-heading-contents-reopened');

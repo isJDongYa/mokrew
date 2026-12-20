@@ -2092,20 +2092,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             placeWordRange?.(after,true);
           }
         }
+        const restoreAfterSettings=(id:string,offset:number)=>{
+          if (!wordNodes.has(id)) return;
+          const after=wordParagraphSelection(id,offset,offset);
+          wordSelection={before:beforeSelection,after};
+          const restore=()=>{
+            if (!disposed && document?.revision===update.revision && wordEditable() && wordNodes.has(id)) placeWordRange?.(after,true);
+          };
+          const dialog=host.querySelector('dialog.word-settings[open]');
+          if (dialog) dialog.addEventListener('close',restore,{once:true});
+          else restore();
+        };
         if (newNote) {
           const entry = list(obj(snapshot.word)[newNote.type+'s']).find(note=>!newNote.previous.has(note.id));
-          const id = entry && wordNoteParagraphId(newNote.type,text(entry.id),0);
-          if (id && wordNodes.has(id)) {
-            const offset=text(wordNodes.get(id)?.text).length;
-            const after=wordParagraphSelection(id,offset,offset);
-            wordSelection={before:beforeSelection,after};
-            const focusNote=()=>{
-              if(disposed || document?.revision!==update.revision || !wordEditable() || !wordNodes.has(id))return;
-              placeWordRange?.(after,true);
-            };
-            const dialog=host.querySelector('dialog.word-settings[open]');
-            if(dialog)dialog.addEventListener('close',focusNote,{once:true});
-            else focusNote();
+          if (entry) {
+            const id=wordNoteParagraphId(newNote.type,text(entry.id),0);
+            restoreAfterSettings(id,text(wordNodes.get(id)?.text).length);
           }
         }
         const operations=mutation.kind==='document.batch'?list(mutation.commands):[mutation];
@@ -2114,16 +2116,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         // Keep history and the post-dialog caret at the insertion point, never at the source.
         if (field?.kind==='word.insertField' && typeof field.offset==='number' && typeof field.result==='string'
           && operations.slice(0,-1).every(item=>item.kind==='word.insertBookmark')) {
-          const id=text(field.paragraphId);
-          const offset=field.offset+field.result.length;
-          const after=wordParagraphSelection(id,offset,offset);
-          const restore=()=>{
-            if (!disposed && document?.revision===update.revision && wordEditable() && wordNodes.has(id)) placeWordRange?.(after,true);
-          };
-          wordSelection={before:beforeSelection,after};
-          const settings=host.querySelector('dialog.word-settings[open]');
-          if (settings) settings.addEventListener('close',restore,{once:true});
-          else restore();
+          restoreAfterSettings(text(field.paragraphId),field.offset+field.result.length);
+        }
+        if (field?.kind==='word.insertHeadingContents' && !field.manual && !field.contentsPage) {
+          if (operations.length===1 && field.before) restoreAfterSettings(text(field.afterParagraphId),0);
+          const prior=operations[0];
+          if (operations.length===2 && prior?.kind==='word.splitAtSelection' && prior.paragraphId===field.afterParagraphId)
+            restoreAfterSettings(text(prior.newParagraphId),0);
         }
       }
       if (movedWordCursor) {
@@ -13771,11 +13770,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         return wordFieldPagination(pages, list(value.sections));
       } finally { surface.remove() }
     };
+    // Preview the exact two edits that will be committed. The same tail id
+    // must survive every pagination pass and the post-dialog caret restore.
+    const {paperOffset,...request}=command;
+    const split = request.kind==='word.insertHeadingContents' && typeof paperOffset==='number' && paperOffset>0
+      ? {kind:'word.splitAtSelection',paragraphId:request.afterParagraphId,startOffset:paperOffset,endOffset:paperOffset,
+          newParagraphId:newWordParagraphId(),followNextStyle:true}
+      : undefined;
+    const place=(contents:Fields)=>split ? {kind:'document.batch',commands:[split,contents]} : contents;
     const initial = measure(word);
     let failure: WordPaginationReport | undefined;
-    const result = await settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
+    const result = await settleWordPagination(request, initial, rebuild ? contentsRows : new Set(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
-        const reply = await get({ view: 'word-field-layout', viewId:paperViewId,command: candidate });
+        const reply = await get({ view: 'word-field-layout', viewId:paperViewId,command:place(candidate) });
         if (disposed || reply.document.revision !== revision || document?.revision !== revision || !wordEditable()) {
           throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
         }
@@ -13798,7 +13805,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         cause + ' after ' + rounds + ' passes. Field changes were not saved.']);
       throw Object.assign(new Error(reason + (ids ? ' ' + ids : '')), { code:'docx-pagination-unstable', pagination:failure });
     }
-    return result;
+    return place(result);
   }
 
   function renderWordPapers(word: Fields, viewport: HTMLElement, markup: boolean, printing = false, deferredImages = false,
@@ -16437,9 +16444,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     openWordLink(tools,frame,word,{paragraph:wordTarget.paragraph??{},start:0,end:0,picture},undefined,view.wordLinkLocation?.());
   }
 
-  function wordSelectionDialogs(selection: WordQuickSelection) {
+  function wordSelectionDialogs(selection: WordQuickSelection, includeCaret=false) {
     const word = obj(snapshot.word);
-    if (obj(obj(word.settings).documentProtection).enforcement === true || !selection.plain || !wordEditable()) return [];
+    if (obj(obj(word.settings).documentProtection).enforcement === true || !selection.plain && !includeCaret || !wordEditable()) return [];
     const {start,end}=selection.range;
     const paragraph=wordNodes.get(start.paragraphId);
     if (!paragraph) return [];
@@ -18588,8 +18595,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (primary && !(mac?event.ctrlKey:event.metaKey) && !event.shiftKey &&
           (event.altKey ? key==='KeyM' : key==='KeyD'||key==='KeyK')) {
-        const selected=wordQuickSelection();
-        const dialog=selected && wordSelectionDialogs(selected).find(item=>item.shortcut?.endsWith(key.slice(-1)));
+        const paragraph=key==='KeyM';
+        const selected=wordQuickSelection(undefined,false,paragraph);
+        const dialog=selected && wordSelectionDialogs(selected,paragraph).find(item=>item.shortcut?.endsWith(key.slice(-1)));
         if (dialog) {
           event.preventDefault();
           event.stopPropagation();

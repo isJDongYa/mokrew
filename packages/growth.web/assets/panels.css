@@ -6895,6 +6895,9 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   }
   [data-word-ribbon] .office-command-launcher::after { content:attr(aria-label); font-size:12px }
 }
+.word-command-heading { display:block; padding:6px 6px 3px; color:var(--muted); font-size:12px }
+.word-command-heading ~ .office-command-result { align-items:center; text-align:start; padding-block:6px }
+.word-command-heading ~ .office-command-result small { margin-inline-start:auto }
 .office-command-result[data-command-active] { background:var(--selected); color:var(--text) }
 .office-command-search:has([role=combobox]) .office-command-result:disabled { opacity:.65 }
 :is([data-word-ribbon],[data-word-popup]) { --office-item:27px; --office-rows-gap:2px }

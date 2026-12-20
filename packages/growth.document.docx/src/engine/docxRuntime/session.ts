@@ -800,7 +800,14 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     },
     previewWordFieldLayout(command, resourceUrlBuilder, signal) {
       requireOpen();
-      if (!command || !['word.refreshFields', 'word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(command.kind)) {
+      // The dialog can place a TOC between the two halves of a paragraph.
+      // Keep arbitrary edit batches out of this read-only pagination view.
+      const steps=command?.kind==='document.batch' && Array.isArray(command.commands) ? command.commands : [];
+      const [split,contents]=steps;
+      const atCaret=steps.length===2 && split?.kind==='word.splitAtSelection' && split.startOffset===split.endOffset
+        && split.startOffset>0 && contents?.kind==='word.insertHeadingContents' && !contents.before
+        && split.paragraphId===contents.afterParagraphId;
+      if (!atCaret && !['word.refreshFields', 'word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(command?.kind)) {
         throw new Error('Select a DOCX pagination field or contents edit');
       }
       if (documentAst.container.signatureInspection.signatures.length) throw new Error('The signed DOCX must remain unchanged');

@@ -610,13 +610,31 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const query = input(officeLabel(app, ['查找命令', 'Find commands']), '', 'search');
     const results = element('div', 'office-command-results');
     panel.append(query, results);
+    const mac = navigator.platform.startsWith('Mac');
+    const suggestions = [
+      { tab: 'home', id: 'Paragraph settings', title: officeLabel(app,['段落…','Paragraph…']),
+        shortcut: mac ? '⌥⌘M' : 'Ctrl+Alt+M', keys: mac ? 'Alt+Meta+M' : 'Control+Alt+M' },
+      { tab: 'layout', id: 'Watermark', title: officeLabel(app,['插入水印…','Insert watermark…']) },
+      { tab: 'reference', id: 'Table of contents settings', title: officeLabel(app,['插入目录','Insert table of contents']) },
+    ];
     let chosen = -1;
     let lastResults: string | undefined;
     const searchControls = () => {
       const phrase = query.value.trim().toLocaleLowerCase();
-      const matches = available.flatMap(tab => tab.groups.flatMap((group, index) => groupCommands(group)
-        .filter(candidate => candidate.dataset.officeCommand?.toLocaleLowerCase().includes(phrase))
-        .map(candidate => ({ tab, candidate, group, index })))).slice(0, 30);
+      // Resolve recommendations on every refresh so the active selection,
+      // protection and section match the corresponding ribbon command.
+      const commands = available.flatMap(tab => tab.groups.flatMap((group, index) => groupCommands(group)
+        .map(candidate => ({ tab, candidate, group, index }))));
+      const featured = suggestions.flatMap(suggestion => {
+        if (phrase && !suggestion.title.toLocaleLowerCase().includes(phrase)) return [];
+        const entry = commands.find(({tab,candidate}) =>
+          tab.id === suggestion.tab && candidate.dataset.officeCommandId === suggestion.id);
+        if (!entry || phrase && entry.candidate.dataset.officeCommand?.toLocaleLowerCase().includes(phrase)) return [];
+        return [{...entry,suggestion}];
+      });
+      const ordinary = phrase || !featured.length
+        ? commands.filter(({candidate}) => candidate.dataset.officeCommand?.toLocaleLowerCase().includes(phrase)) : [];
+      const matches = [...featured,...ordinary.map(entry => ({...entry,suggestion:undefined}))].slice(0,30);
       if (wordRibbon) {
         // A page reflow between pointerdown and pointerup must not replace the
         // pressed result or clear keyboard navigation. The click handler looks
@@ -630,12 +648,17 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       }
       chosen = -1;
       query.removeAttribute('aria-activedescendant');
-      results.replaceChildren(...matches.map(({ tab, candidate, group, index }, itemIndex) => {
+      results.replaceChildren(...matches.map(({ tab, candidate, group, index, suggestion }, itemIndex) => {
         const command = candidate.dataset.officeCommand!;
-        const item = button(command, () => {
+        const item = button(suggestion?.title ?? command, () => {
           executeCommand(tab.id,index,command);
         }, undefined, 'office-command-result');
-        item.append(element('small', '', tab.caption + ' · ' + group.caption));
+        if (suggestion) {
+          const glyph = candidate.querySelector('.icon');
+          if (glyph) item.prepend(glyph.cloneNode(true));
+          if (suggestion.keys) item.setAttribute('aria-keyshortcuts',suggestion.keys);
+        }
+        item.append(element('small', '', suggestion?.shortcut ?? tab.caption + ' · ' + group.caption));
         item.disabled = candidate.matches(':disabled');
         if (wordRibbon) {
           item.id = results.id + '-' + itemIndex;
@@ -647,6 +670,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         }
         return item;
       }));
+      if (!phrase && featured.length) {
+        results.prepend(element('strong','word-command-heading',officeLabel(app,['推荐的操作','Suggested commands'])));
+      }
       if (wordRibbon && phrase) {
         const contexts: [Caption, Caption][] = [
           [['段落设置','Paragraph settings'],['先将光标置于可编辑段落','Place the caret in an editable paragraph first']],

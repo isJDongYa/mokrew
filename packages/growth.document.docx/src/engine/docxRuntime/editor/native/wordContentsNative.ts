@@ -74,9 +74,11 @@ export function writeWordHeadingContents(context, command) {
         if (row.page !== undefined) {
             runs.push(createRun(context, { text: command.alignRight === false ? ' ' : '\t' }));
             const value = contentsRun(context, row.page, prior?.page);
-            runs.push(name ? wordElement(context, 'fldSimple', [
-                wordAttribute(context, 'instr', 'PAGEREF ' + name + (command.hyperlinks ? ' \\h' : '')),
-            ], [value]) : value);
+            if (name) {
+                const instruction = 'PAGEREF ' + name + (command.hyperlinks ? ' \\h' : '');
+                runs.push(fieldControlRun(context, 'begin'), fieldTextRun(context, 'instrText', instruction),
+                    fieldControlRun(context, 'separate'), value, fieldControlRun(context, 'end'));
+            } else runs.push(value);
         }
         const contents = command.hyperlinks && name
             ? [wordElement(context, 'hyperlink', [wordAttribute(context, 'anchor', name), wordAttribute(context, 'history', '1')], runs)]

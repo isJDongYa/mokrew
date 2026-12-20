@@ -966,7 +966,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         checked:contentsLevels.size===1 && contentsLevels.has(level),
       })):[]),
     tools.action(['目录设置','Table of contents settings'],'settings',anchor=>{
-      if (fieldView && paragraphId) wordContentsDialog(tools,anchor,word,paragraphId,selectedContents,fieldView.settle);
+      if (fieldView && paragraphId) wordContentsDialog(tools,anchor,word,paragraphId,selectedContents,fieldView.settle,false,
+        { ...placement, ...(!across && start === end && start > 0 ? { paperOffset:start } : {}) });
     },{disabled:!paragraphId || !!target.table || !!manualContents || !fieldView || protection.enforcement===true || word.trackChanges===true || selectedContents?.locked===true}),
     tools.form(['按标题生成目录', 'Build contents from headings'], 'list-tree', [
       { id: 'depth', label: ['标题级数', 'Heading levels'], options: Array.from({ length: 9 }, (_, index) =>
