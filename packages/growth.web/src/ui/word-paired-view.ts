@@ -145,7 +145,10 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
 
   // Only the active side owns the editor, document commands and native history.
   function swap(caret?: Caret, suspend?:()=>boolean) {
-    if (!dual()) return;
+    if (!dual()) {
+      if(app.wordWindows.length>1)activateWindow('next');
+      return;
+    }
     const before = layout;
     const other = peer();
     app.act(async()=>{
@@ -593,21 +596,41 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       if(detached&&native)await native(action,detached.frame);
     });
   }
+  function activateWindow(action:'vertical'|'horizontal'|'cascade'|'reset'|'next'|'previous'|'focus',id?:number){
+    app.act(async()=>{
+      await handlers.prepare();
+      if(!stopped)await window.mokrew?.wordWorkspace?.(action,id);
+    });
+  }
+  const modes=[['tile','vertical',['垂直平铺','Tile vertically']],['stack','horizontal',['水平平铺','Tile horizontally']],['cascade','cascade',['层叠','Cascade']]] as const;
+  const workspaceLayouts=()=>modes.map(([,action,name])=>({label:local(name),run:()=>activateWindow(action),disabled:app.wordWindows.length<2}));
   function arrange(anchor:HTMLElement){
     const others=peers();
-    const modes=[['tile',['垂直平铺','Tile vertically']],['stack',['水平平铺','Tile horizontally']],['cascade',['层叠','Cascade']]] as const;
-    const items=(other?:Tab)=>modes.map(([action,name])=>({label:local(name),run:()=>tile(action,other)}));
-    app.popups.menu(anchor,[...items(detached?.other),...others.filter(other=>other!==detached?.other).map(other=>({
+    const items=(other?:Tab)=>modes.map(([action,,name])=>({label:local(name),run:()=>tile(action,other)}));
+    app.popups.menu(anchor,[...(app.wordWindows.length>1?workspaceLayouts():items(detached?.other)),...others.filter(other=>other!==detached?.other).map(other=>({
       label:other.name,children:items(other),run:()=>{},
     }))]);
   }
   function reset(){
-    if(hasWindow())tile('reset');
+    if(app.wordWindows.some(w=>w.current&&w.arranged))activateWindow('reset');
+    else if(hasWindow())tile('reset');
     if(dual()){reversed=pair?.right===tab;resize(50)}
   }
   let otherCount=peers().length;
   return {
-    open,split,splitOptions,splitCommands,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow(),
+    open,split,splitOptions,splitCommands,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow()||app.wordWindows.some(w=>w.current&&w.arranged),
+    workspaceCommands(){
+      if(!native||!window.mokrew?.wordWorkspace)return [];
+      return [
+        {label:local(['新建窗口','New window']),run:()=>app.act(()=>openWindow())},
+        {label:local(['关闭窗口','Close window']),run:()=>app.closeWordTab(tab),
+          disabled:app.wordFileCommands(tab)[0]?.disabled},
+        {label:local(['显示上一个窗口','Previous window']),disabled:app.wordWindows.length<2,run:()=>activateWindow('previous')},
+        {label:local(['显示下一个窗口','Next window']),disabled:app.wordWindows.length<2,run:()=>activateWindow('next')},
+        app.wordMoveAction(tab),...workspaceLayouts(),
+        ...app.wordWindows.map((w,i)=>({label:(i+1)+' '+w.title,checked:w.current,separated:i===0,run:()=>activateWindow('focus',w.id)})),
+      ];
+    },
     newWindow:native?()=>app.act(()=>openWindow()):undefined,
     hasWindow,closeWindow:()=>{closeWindow();handlers.changed()},
     splitting:()=>layout==='split',

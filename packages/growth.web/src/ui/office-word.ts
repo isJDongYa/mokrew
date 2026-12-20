@@ -2053,7 +2053,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
           tools.action(['切换窗口','Switch window'],'arrow-left-right',()=>{
             tools.app.popups.closeAll();
             pairedView.swap();
-          },{disabled:!pairedView.comparing() && !pairedView.splitting()}),
+          },{disabled:!pairedView.comparing() && !pairedView.splitting() && tools.app.wordWindows.length<2}),
           ...(pairedView.hasWindow()?[tools.action(['关闭文档窗口','Close document window'],'x',()=>{
             tools.app.popups.closeAll();
             pairedView.closeWindow();

@@ -1,6 +1,11 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('mokrew', {
   connection: () => ipcRenderer.invoke('mokrew/connection'),
+  wordWorkspace: (action,arg)=>ipcRenderer.invoke('mokrew/word-workspace',action,arg),
+  onWordWorkspace: (update,activate)=>{
+    ipcRenderer.on('mokrew/word-links',(_,links)=>update(links));
+    ipcRenderer.on('mokrew/word-activate',(_,resource)=>activate(resource));
+  },
   sheetWindow: (action, arg) => ipcRenderer.invoke('mokrew/sheet-window',action,arg),
   onSheetScroll: (scroll,link) => {
     const position=(_,value)=>scroll(value), state=(_,value)=>link(value);

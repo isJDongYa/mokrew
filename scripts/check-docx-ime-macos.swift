@@ -192,7 +192,9 @@ func run() throws {
         let routes = [
             "工具": ["本地备份…","拼写检查…","设置拼写检查语言…","中文简繁转换…","字数统计…","修订","比较…"],
             "拆分窗口": ["水平拆分","垂直拆分","取消拆分","dismiss"],
-            "窗口": ["并排查看…","同步滚动"],
+            "窗口": ["并排查看…","同步滚动","新建窗口","关闭窗口","显示上一个窗口","显示下一个窗口","在新文稿窗口中打开",
+                "水平平铺","垂直平铺","层叠","最小化","1 docx-01-operations-handbook.docx","2 docx-02-mixed-sections.docx",
+                "3 巡检丙.docx","docx-02-mixed-sections.docx · mokrew"],
             "工作区": ["docx-01-operations-handbook.docx","巡检乙.docx"],
             "文件": ["1 docx-01-operations-handbook.docx","2 docx-01-operations-handbook.docx","1 巡检乙.docx","2 巡检乙.docx","本地备份…","备份管理…","文字偏好设置…","页面设置…","属性…","文件加密…","打印","打印预览","导出 PDF","导出页面图片"],
             "编辑": ["复制","剪切","粘贴","选择性粘贴…","查找…","替换…","定位…","全选"],
@@ -230,6 +232,45 @@ func run() throws {
         output("ready " + previousIdentifier)
         while let command = readLine(), command != "stop" {
             let pair = command.components(separatedBy: "/")
+            if command == "document/dock" {
+                // Only the isolated, uniquely titled test window is eligible.
+                let title="docx-02-mixed-sections.docx · mokrew"
+                func attr(_ element:AXUIElement,_ name:CFString)->CFTypeRef? {
+                    var value:CFTypeRef?
+                    guard AXUIElementCopyAttributeValue(element,name,&value) == .success else { return nil }
+                    return value
+                }
+                guard let dock=NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").first,
+                      let lists=attr(AXUIElementCreateApplication(dock.processIdentifier),kAXChildrenAttribute as CFString) as? [AXUIElement] else { throw InputTestError.unavailable }
+                let owner=AXUIElementCreateApplication(pid)
+                var restored=false
+                for _ in 0..<20 {
+                    guard foreground(app),let wins=attr(owner,kAXWindowsAttribute as CFString) as? [AXUIElement],
+                          wins.filter({attr($0,kAXTitleAttribute as CFString) as? String==title &&
+                                attr($0,kAXMinimizedAttribute as CFString) as? Bool == true}).count==1 else { throw InputTestError.focus }
+                    let candidates=lists.flatMap { attr($0,kAXChildrenAttribute as CFString) as? [AXUIElement] ?? [] }
+                        .filter { attr($0,kAXTitleAttribute as CFString) as? String == title }
+                    if candidates.count==1,let result=candidates.first,
+                       attr(result,kAXSubroleAttribute as CFString) as? String == "AXMinimizedWindowDockItem",
+                       AXUIElementPerformAction(result,kAXPressAction as CFString) == .success {
+                        restored=true
+                        break
+                    }
+                    RunLoop.current.run(until:Date(timeIntervalSinceNow:0.08))
+                }
+                output("done "+command+(restored ? " restored" : " unavailable"))
+                continue
+            }
+            if command == "document/minimize" {
+                try postKey(46,target:app,flags:.maskCommand)
+                output("done "+command)
+                continue
+            }
+            if command == "document/close" {
+                try postKey(13, target: app, flags: .maskCommand)
+                output("done " + command)
+                continue
+            }
             if command == "document/focus" {
                 try focus(app)
                 output("done " + command)

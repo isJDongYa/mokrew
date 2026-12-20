@@ -532,9 +532,7 @@ const pdfTabViews=new WeakMap<Tab,{
   pane:ReturnType<ReturnType<typeof createPdfSearchPane>['state']>;
 }>();
 const wordImagePrefs = new WeakMap<Tab,WordImagePreferences>();
-const wordTabPositions = new WeakMap<Tab,{
-  id:string;revision:number;mode:string;layout:WordLayout;top:number;left:number;
-}>();
+const wordTabPositions = new WeakMap<Tab,import('./panels.js').WordTabPosition>();
 const pausedSheetFind = new WeakMap<Workbench,Map<string,SheetFindSnapshot>>();
 type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
 type WordPaperChange = {
@@ -4890,6 +4888,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     entries.push(...wordDocumentMenus(app,tab.workspaceId,id,openLocalWordDocument));
     const windows=local(['窗口','Window']);
+    entries.push(...wordPair.workspaceCommands().map(action=>({...action,section:windows})));
     const group=local(['拆分窗口','Split window']);
     entries.push(...wordPair.splitCommands().map(action=>({...action,section:windows,group})));
     entries.push({section:windows,label:local(['并排查看…','View side by side…']),
@@ -4907,6 +4906,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordTitle: {original:string;shown:string}|undefined;
   function publishWordCommands(){
     if (app.activeEditorFile()?.resource===id && host.isConnected) {
+      app.publishWordTabs(tab);
       const owner=host.ownerDocument;
       const shown=tab.name+' · mokrew';
       wordTitle={original:wordTitle?.original??owner.title,shown};
@@ -23215,7 +23215,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         paintWordSaveStatus();
       }
       if(document.format==='docx'){
-        const position=wordTabPositions.get(tab);
+        const detached=app.officeWindow;
+        const fromWindow=detached?.position?.id===id?detached.position:undefined;
+        if(detached&&fromWindow)delete detached.position;
+        const position=wordTabPositions.get(tab)??fromWindow;
         if(position){
           wordTabPositions.delete(tab);
           // Restore only after pagination and caret placement have finished.
@@ -23435,6 +23438,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if(equationModes.changed)return 'draft' as const;
         return 'ready' as const;
       };
+    },
+    wordWindowChanged(){
+      if(!disposed&&document?.format==='docx')scheduleRibbon();
+    },
+    wordWindowPosition(target){
+      if(tab!==target)return wordTabPositions.get(target);
+      if(!document||document.format!=='docx')return;
+      if(wordEditable())rememberWordRange(document.revision,currentWordRange());
+      return {id,revision:document.revision,mode:document.mode,layout:wordLayout,
+        top:documentRoot.scrollTop,left:documentRoot.scrollLeft};
     },
     get preserveCloseSelection() {
       if (document?.format !== 'docx' || !wordEditable()) return;

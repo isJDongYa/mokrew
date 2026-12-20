@@ -53,7 +53,7 @@ import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
   interface Window { confirmMokrewWordExit?: () => Promise<boolean>; flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
-    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;sheetWindow?:{slot:number;tab:Tab} }>;
+    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;officeWindow?:OfficeWindow }>;
     sheetWindow?(action:string,arg?:unknown):Promise<SheetWindowInfo[]>;
     onSheetScroll?(move:(p:SheetWindowMessage)=>void,link:(state:SheetWindowInfo[])=>void):()=>void;
     localFilePath?(file: File): string;
@@ -65,6 +65,9 @@ declare global {
     onLocalFiles?(handler: () => void): void;
     nextLocalFile?(): Promise<string | undefined>;
     completeLocalFile?(path: string): Promise<void>;
+    wordWorkspace?(action:'locate',arg:Partial<Tab>):Promise<boolean>;
+    wordWorkspace?(action:'move'|'bind'|'close'|'focus'|'next'|'previous'|'reset'|'vertical'|'horizontal'|'cascade',arg?:unknown):Promise<WordWindow[]>;
+    onWordWorkspace?(changed:(links:WordWindow[])=>void,activate:(resource:string|null)=>void):void;
     wordWindow?(action:'reserve'|'tile'|'stack'|'reset'|'cascade',frame?:string):Promise<string>;
     wordClip?():Promise<string>;
     saveSheetPictures?(items:{name:string;bytes:Uint8Array}[]):Promise<{directory:string;saved:string[];conflicts:string[];error?:string}|undefined>;
@@ -126,6 +129,8 @@ function retained<T>(key: string, fallback: T): T {
   catch { return fallback }
 }
 const wordTab = (tab:Tab) => tab.type==='document' && /\.do[ct][xm]$/iu.test(tab.name);
+type OfficeWindow={kind:'word'|'sheet';slot:number;tab:Tab;position?:import('./panels.js').WordTabPosition};
+type WordWindow={id:number;title:string;current:boolean;minimized:boolean;arranged:boolean};
 type WordFileTab = Tab & {wordPinned?:boolean; wordDraftOrigin?:string};
 const pinnedWordTab = (tab:WordFileTab) => wordTab(tab) && tab.wordPinned === true;
 
@@ -185,7 +190,11 @@ export class Workbench {
   private clientScope?: string;
   private target?: RuntimeConnection['target'];
   private desktopLocal = false;
-  sheetWindow?:{slot:number;tab:Tab};
+  officeWindow?:OfficeWindow;
+  wordWindows:WordWindow[]=[];
+  private wordBinding='';
+  private movingWord=false;
+  get sheetWindow(){return this.officeWindow?.kind==='sheet'?this.officeWindow:undefined}
   private openingFiles = Promise.resolve();
   localRuntime = false;
   private browserHostToken?: string;
@@ -252,7 +261,7 @@ export class Workbench {
 
   tr(label: Label, values?: Record<string, string | number>): string { return say(this.language, label, values) }
   get searchEngine() { return browserSearchEngine(obj(obj(this.state?.settings).runtime).browserSearchEngine) }
-  storage(suffix = ''): string { return 'mokrew:' + this.state?.tree + (this.sheetWindow?':sheet-view:'+this.sheetWindow.slot:'') + suffix }
+  storage(suffix = ''): string { return 'mokrew:' + this.state?.tree + (this.officeWindow&&(this.sheetWindow||suffix.startsWith(':window-'))?':'+this.officeWindow.kind+'-view:'+this.officeWindow.slot:'') + suffix }
   private saveLayout(layout = this.layout): void { localStorage.setItem(this.storage(':window-layout'), JSON.stringify(layout)) }
   defaultLayout(): WindowLayout { return graphicalLayout() }
   layoutPresets(): WindowLayoutPreset[] {
@@ -292,7 +301,8 @@ export class Workbench {
     return docks.length ? changeWindowLayout(layout, { type: 'hide', docks }) : layout;
   }
   private saveContent(): void {
-    if(this.sheetWindow)return;
+    this.publishWordTabs();
+    if(this.officeWindow)return;
     const { editors, ...window } = this.content;
     localStorage.setItem(this.storage(':window-content'), JSON.stringify(window));
     for (const [owner, editor] of Object.entries(editors)) {
@@ -650,7 +660,20 @@ export class Workbench {
     });
     this.act(async () => {
       const desktop = await window.mokrew?.connection().catch(() => undefined);
-      this.sheetWindow=desktop?.sheetWindow;
+      this.officeWindow=desktop?.officeWindow;
+      window.mokrew?.onWordWorkspace?.(links=>{
+        this.wordWindows=links;
+        this.windows.get('editor')?.panel.wordWindowChanged?.();
+      },resource=>{
+        if(!resource){if(this.officeWindow?.kind==='word')window.close();return}
+        const tab=this.openDocumentTabs().find(t=>t.resource===resource);
+        if(tab)this.open(tab);
+      });
+      if(this.officeWindow?.kind==='word')window.close=()=>{
+        const tabs=this.editorTabs()?.files;
+        if(tabs?.length)this.closeTabs([...tabs]);
+        else this.closeWordWindow();
+      };
       if(this.sheetWindow)window.close=()=>this.act(async()=>{
         await this.flushWorkbench();await window.mokrew?.sheetWindow?.('close');
       });
@@ -748,12 +771,12 @@ export class Workbench {
       this.writes.set(id, Promise.resolve(item));
       if (item.kind === 'composer') this.drafts.set(item.slot, { value: item.value as DraftInput });
       if (item.kind === 'editor') this.editors.set(item.slot, restoreEditorState(item.value));
-      if (!this.sheetWindow && item.kind === 'editors') this.storedEditors[item.slot] = item.value as EditorTabs;
+      if (!this.officeWindow && item.kind === 'editors') this.storedEditors[item.slot] = item.value as EditorTabs;
       if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
     }
     this.restoreWorkspace();
-    if(this.sheetWindow){
-      const tab=this.sheetWindow.tab;
+    if(this.officeWindow){
+      const tab=this.officeWindow.tab;
       this.content.session=tab.sessionId;
       if(!tab.sessionId)this.content.home={workspace:tab.homeWorkspaceId??tab.workspaceId};
     }
@@ -764,8 +787,8 @@ export class Workbench {
     connection.replaceChildren();
     slab.hidden = false;
     this.render();
-    if(this.sheetWindow){
-      await this.openEditorTab(this.sheetWindow.tab);
+    if(this.officeWindow){
+      await this.openEditorTab(this.officeWindow.tab);
       const editor=occupiedDocks(this.layout).find(dock=>dock.window==='editor');
       if(editor&&editor.id!==this.layout.maximized)this.mutate({type:'maximize',dock:editor.id});
     }
@@ -1166,6 +1189,8 @@ export class Workbench {
     const files = Object.values(this.content.editors).flatMap(editor => editor.files)
       .filter(tab=>!sessionPdf || toolOwnerKey(tab)===toolOwnerKey(owner));
     const alreadyOpen = files.find(tab => tab.localFile === localFile);
+    if(!alreadyOpen&&file.kind==='document'&&file.format==='docx'&&this.localRuntime&&
+        await window.mokrew?.wordWorkspace?.('locate',scoped))return;
     const aliases = [...new Map(files.filter(tab => !tab.localFile && (tab.path === path || tab.path === localFile
       || tab.type === 'editor' && (tab.resource === path || tab.resource === localFile))).map(tab => [tabKey(tab), tab])).values()];
     const legacy = await Promise.all(aliases.map(async tab => {
@@ -1845,6 +1870,47 @@ export class Workbench {
       if (draft && (discarded || draft.text === draft.original)) void this.saveEditor(key, null);
     }
   }
+  publishWordTabs(ready?:Tab){
+    if(!this.localRuntime||!window.mokrew?.wordWorkspace)return;
+    const tabs=this.openDocumentTabs().filter(wordTab);
+    const tab=ready??this.activeEditorFile();
+    const active=tab&&tabs.includes(tab)&&(ready||this.windows.get('editor')?.panel.key===tabKey(tab))?tab.resource:undefined;
+    const binding=JSON.stringify([active,tabs]);
+    if(this.wordBinding===binding||!this.wordBinding&&!tabs.length)return;
+    this.wordBinding=binding;
+    void window.mokrew.wordWorkspace('bind',{active,tabs}).catch(error=>this.report(error));
+  }
+  private closeWordWindow(){
+    this.act(async()=>{
+      await this.flushWorkbench();
+      await window.mokrew?.wordWorkspace?.('close');
+    });
+  }
+  closeWordTab(tab:Tab){
+    if(this.editorTabs(tab)?.files.includes(tab)&&!pinnedWordTab(tab))this.closeTabs([tab]);
+  }
+  wordMoveAction(tab:Tab):MenuAction {
+    const allowed=()=>this.localRuntime&&!!window.mokrew?.wordWorkspace&&!!tab.localFile&&
+      this.openDocumentTabs().includes(tab)&&this.openDocumentTabs().filter(wordTab).length>1;
+    return {label:this.language==='en'?'Move to new document window':'在新文稿窗口中打开',icon:'external-link',
+      disabled:!allowed(),run:()=>{this.act(()=>this.moveWordTab(tab))}};
+  }
+  async moveWordTab(tab:Tab) {
+    const invoke=window.mokrew?.wordWorkspace;
+    if(!invoke||this.movingWord||this.wordMoveAction(tab).disabled)return;
+    this.movingWord=true;
+    const inert=board.inert;
+    try {
+      const panel=this.windows.get('editor')?.panel;
+      if(panel?.key===tabKey(tab))await panel.flushEdits?.();
+      if(tab.resource)await this.pendingOfficeEdits.get(tab.resource);
+      if(this.wordMoveAction(tab).disabled)return;
+      const position=panel?.wordWindowPosition?.(tab);
+      board.inert=true;
+      await invoke('move',{resource:tab.resource,position});
+      this.removeTabs([tab],false);
+    } finally {board.inert=inert;this.movingWord=false}
+  }
   closePresentationTab(tab:Tab):void { this.closeTabs([tab]) }
   presentationWindows() {
     const editor=this.editorTabs();
@@ -1884,6 +1950,7 @@ export class Workbench {
     }
     const finish = (discarded:boolean) => {
       this.removeTabs(tabs,discarded);
+      if(this.officeWindow?.kind==='word'&&!this.editorTabs()?.files.length)this.closeWordWindow();
       onClosed?.();
     };
     if (!tabs.some(tab => tab.type === 'editor' || tab.type === 'document')) { finish(false); return }
@@ -2238,6 +2305,7 @@ export class Workbench {
         {label:this.language==='en'?'Version history':'历史版本',icon:'history',run:()=>this.act(()=>this.inspectWordTab(tab,'history'))},
         {label:this.language==='en'?'Properties':'属性',icon:'info',run:()=>this.act(()=>this.inspectWordTab(tab,'properties'))},
         {label:this.language==='en'?(pin?'Unpin':'Pin tab'):(pin?'取消固定':'固定标签'),icon:'pin',run:()=>this.toggleWordPin(tab)},
+        this.wordMoveAction(tab),
         {label:this.tr('close'),icon:'x',separated:true,disabled:pin,run:()=>this.closeTabs([tab])},
         {label:this.language==='en'?'Close others':'关闭其他',disabled:!others.length,run:()=>this.closeTabs(others)},
         {label:this.language==='en'?'Close to the right':'关闭右侧',disabled:!right.length,run:()=>this.closeTabs(right)},

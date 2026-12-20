@@ -369,7 +369,7 @@ export async function checkTabContext(context){
   const {until,mouseClick,evaluate,waitForFolder,project}=context;
   await add(0);await add(1);
   const before=await snapshot('two-drafts',[0,1],1,[0,1]);
-  const commands=['保存','另存为','打开文件位置','输出转换','历史版本','属性','固定标签','关闭','关闭其他','关闭右侧','关闭全部'];
+  const commands=['保存','另存为','打开文件位置','输出转换','历史版本','属性','固定标签','在新文稿窗口中打开','关闭','关闭其他','关闭右侧','关闭全部'];
   for(const i of [1,0]){
     const path=join(project,files[i]);
     const options=await right(i,'target-'+i);

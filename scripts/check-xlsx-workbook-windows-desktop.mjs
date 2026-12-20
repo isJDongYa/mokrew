@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {once} from 'node:events';
+import {connectChild} from './office-child-target.mjs';
 import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {sha} from './xlsx-function-roundtrip.mjs';
@@ -16,36 +16,6 @@ const titles=['水平平铺','垂直平铺','层叠'];
 const tab='[data-view=document] .tab[data-active=true]';
 const view='.document-ribbon [data-office-tab="view"]';
 const scroll=grid+' .worksheet-scroll';
-
-async function connectChild({debugHttp,call,until}){
-  const {targetInfo}=await call('Target.getTargetInfo',{});
-  const page=await until(async()=>(await fetch(debugHttp+'/json/list').then(r=>r.json())).find(
-    row=>row.type==='page'&&row.id!==targetInfo.targetId&&row.url===targetInfo.url),'second workbench debugger target');
-  const socket=new WebSocket(page.webSocketDebuggerUrl);
-  await once(socket,'open',{signal:AbortSignal.timeout(8000)});
-  let serial=0;
-  const invoke=(method,params)=>new Promise((resolve,reject)=>{
-    if(socket.readyState!==WebSocket.OPEN){reject(Error('Second window was closed'));return}
-    const id=++serial;
-    const remove=()=>{socket.removeEventListener('message',handle);clearTimeout(timer)};
-    const handle=event=>{
-      const reply=JSON.parse(event.data);
-      if(reply.id!==id)return;
-      remove();
-      if(reply.error)reject(Error(reply.error.message));
-      else resolve(reply.result);
-    };
-    const timer=setTimeout(()=>{remove();reject(Error('Second window timed out on '+method))},8000);
-    socket.addEventListener('message',handle);
-    socket.send(JSON.stringify({id,method,params}));
-  });
-  const evaluate=async expression=>{
-    const report=await invoke('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
-    if(report.exceptionDetails)throw Error(report.exceptionDetails.exception?.description??report.exceptionDetails.text);
-    return report.result.value;
-  };
-  return {call:invoke,evaluate,close:()=>socket.close()};
-}
 
 export async function checkWorkbookWindows(context){
   const {openOffice,activeDocument,host,ui,until,project,savedChecklistSamples,saveDocument,passed}=context;

@@ -1,6 +1,6 @@
 import { bindWordMenu } from './word-menu.js';
 import {checkPictureExport,savePictureFiles} from './sheet-picture-export.js';
-import {installSheetWindows} from './sheet-windows.js';
+import {installOfficeWindows} from './office-windows.js';
 import { spawn } from 'node:child_process';
 import { installPresentationMenu } from './presentation-menu.js';
 import { wordPrintOptions } from './word-print.js';
@@ -22,7 +22,7 @@ import { macConvertChinese, macCheckSpelling, macCheckWordGrammar, macWordDictio
 let runtime: InteractiveRuntime | undefined;
 let window: BrowserWindow | undefined;
 let localFileWindow: BrowserWindow | undefined;
-let sheets:ReturnType<typeof installSheetWindows>|undefined;
+let officeWindows:ReturnType<typeof installOfficeWindows>|undefined;
 let closing = false;
 let finished = false;
 const browser = new DesktopBrowser();
@@ -110,7 +110,7 @@ async function launch(): Promise<void> {
   const trustedFrame = (event: IpcMainInvokeEvent) => event.senderFrame && !event.senderFrame.parent
     && new URL(event.senderFrame.url).origin === origin;
   const authorize = (event: IpcMainInvokeEvent): BrowserWindow => {
-    const owner = [window, localFileWindow,...(sheets?.children.keys()??[])].find(candidate => candidate && !candidate.isDestroyed() && candidate.webContents === event.sender);
+    const owner = [window, localFileWindow,...(officeWindows?.children.keys()??[])].find(candidate => candidate && !candidate.isDestroyed() && candidate.webContents === event.sender);
     if (!owner || !trustedFrame(event)) {
       throw new Error('窗口身份无效');
     }
@@ -357,7 +357,7 @@ async function launch(): Promise<void> {
   ipcMain.handle('mokrew/connection', event => {
     const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
     const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);
-    return { token: connection.token, local: connection.local,sheetWindow:sheets?.children.get(owner),
+    return { token: connection.token, local: connection.local,officeWindow:officeWindows?.children.get(owner),
       browserHostToken: owner === primary ? connection.desktopHostToken : undefined,
       scope: owner === primary && connection.local ? scope : undefined };
   });
@@ -617,14 +617,14 @@ async function launch(): Promise<void> {
       recipient.webContents.send('mokrew/local-files-pending');
     }
   };
-  sheets=installSheetWindows(primary,authorize,createWorkbenchWindow,async child=>{
+  officeWindows=installOfficeWindows(primary,authorize,createWorkbenchWindow,async child=>{
     configureWorkbench(child);await child.loadURL(url);
   },flushWindow,reveal,headless,()=>finished);
   configureWorkbench(primary);
   primary.on('close', event => {
     if (finished) return;
     event.preventDefault();
-    if(sheets?.children.size){void sheets.hidePrimary().catch(fileWindowError);return}
+    if(officeWindows?.children.size){void officeWindows.hidePrimary().catch(fileWindowError);return}
     void shutdown();
   });
   primary.on('session-end', () => { void shutdown(true) });
@@ -659,9 +659,14 @@ async function shutdown(system = false): Promise<void> {
   if (closing || finished) return;
   closing = true;
   const owner=BrowserWindow.getFocusedWindow();
-  if (!system && !headless && owner && (owner===window || owner===localFileWindow) && owner.isVisible()) {
+  const wordChildren=[...(officeWindows?.children??[])].filter(([,frame])=>frame.kind==='word').map(([w])=>w);
+  const targets=new Set([owner,...wordChildren,...(wordChildren.length?[window]:[])]);
+  if (!system && !headless) for(const target of targets) {
+    if(!target||target.isDestroyed()||target!==window&&target!==localFileWindow&&!wordChildren.includes(target))continue;
+    if(!target.isVisible()&&!wordChildren.length)continue;
     try {
-      const proceed=await owner.webContents.executeJavaScript('window.confirmMokrewWordExit?.()');
+      if(!target.isFocused())reveal(target);
+      const proceed=await target.webContents.executeJavaScript('window.confirmMokrewWordExit?.()');
       if(proceed===false){closing=false;return}
     } catch(error) {
       closing=false;
@@ -676,7 +681,7 @@ async function shutdown(system = false): Promise<void> {
     if (answer.response !== 1) { closing = false; return }
   }
   try {
-    const flush = Promise.allSettled([flushWindow(window), flushWindow(localFileWindow), ...[...(sheets?.children.keys()??[])].map(flushWindow)]);
+    const flush = Promise.allSettled([flushWindow(window), flushWindow(localFileWindow), ...[...(officeWindows?.children.keys()??[])].map(flushWindow)]);
     await Promise.race([flush, delay(1500)]);
     await runtime?.close();
   } catch (error) {
