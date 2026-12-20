@@ -45,6 +45,9 @@ const declarations=[
   ['compare','compare-pdf compare-pdf-page','core-output-sources'],
   ['review','annotation-appearances annotation-data annotation-import-preview form-data form-data-import-preview','pdfFormValidation'],
   ['preview','contents-plan page-import-preview page-decoration-draft image-replacement-preview pdf-edit-plan','core-preflight'],
+  ['page decoration targets: copy and modify allowed, selected role on the current AST','page-decorations','pdfDecorations'],
+  ['source page: selected workspace input, format and size limits, independent authored AST','page-source-copy','pdfSourcePages'],
+  ['image compression: copy and modify permitted, unsigned document and same revision before publishing','compressed-copy','pdfCompression'],
   ['page watermarks: unique authored streams for the active revision','page-watermarks','core-watermarks'],
   ['table boundary review: page AST, inferred separators and independent editable cells','table-boundary-review','core-table-boundaries'],
   ['finalization: selected forms and annotations or a byte-identical signed copy','finalization-review finalized-copy','core-finalization'],
@@ -77,6 +80,24 @@ const ensure=(routes,declared)=>{
   const keys=declared.flatMap(([,entries])=>split(entries));
   assert.deepEqual([...new Set(routes)].sort(),keys.sort(),'A new PDF route needs a policy, AST projection and regression declaration');
 };
+
+test('PDF-K-230 the desktop runner must not shadow an existing PDF scenario',()=>{
+  const file=new URL('./check-desktop.mjs',import.meta.url);
+  const unit=ts.createSourceFile(file.pathname,readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  const registries=[];
+  function visit(node) {
+    if(ts.isVariableDeclaration(node)&&node.name.getText()==='modules'&&ts.isObjectLiteralExpression(node.initializer)){
+      const props=node.initializer.properties.filter(ts.isPropertyAssignment);
+      if(props.some(prop=>prop.name.text==='pdfScope'))registries.push(props.map(prop=>prop.name.text));
+    }
+    ts.forEachChild(node,visit);
+  }
+  visit(unit);
+  assert.equal(registries.length,1);
+  const [keys]=registries;
+  assert.deepEqual(keys.filter((key,i)=>keys.indexOf(key)!==i),[]);
+  save('desktop-routes',keys.sort());
+});
 
 test('PDF-K-011/020/031 all built document tools, operations and PDF views must have a source declaration',()=>{
   const file=ts.createSourceFile('documents.js',service,ts.ScriptTarget.Latest,true);
@@ -136,6 +157,7 @@ test('PDF-K-011/020/031 all built document tools, operations and PDF views must 
 // Inventory every dispatched operation, including commands recognized by separate
 // validators. Changes to dispatch or to a writer must update the inventory.
 const writes=[
+  ['decorations','removePageDecoration','selected page, role and current decoration group','pdfDecorations'],
   ['decorations','removePageWatermark','unique authored group and stream on the selected page','core-watermarks'],
   ['text','appendText replaceText replaceTextWithFont reflowTextBlock setTextBlockGeometry setTextStyle clearTextStyle','glyphs, encoding, metrics and clearance','core-text'],
   ['inferred table','replaceTableCellText','confirmed boundaries and post-edit table identity','core-tables'],
@@ -166,6 +188,9 @@ const derivatives=[
   ['text-redacted-copy / content-redacted-copy','marks, polygons and source fingerprint','filtered content and removal set','compilePdfFullCopy','reject unverifiable output','redaction-verifiers'],
   ['redaction-preview / model-preview','appearance id or model asset','applyPdfDocumentAstMutation on private snapshot','render from AST','discard draft','pdfModelPreview'],
   ['conformance-copy','profile and document restrictions','catalog override','compilePdfDocumentAst','block invalid profile','conformance-copy'],
+  ['scan-export / PDF','rasterized selected pages and optional recognized text','private scan AST and OCR layer','compilePdfDocumentAst full','no partial PDF','pdfScanCopy'],
+  ['compressed-copy','unsigned writable document, safe image definitions','replace resolved image streams on a private AST','compilePdfDocumentAst full','no publication on stale source','pdfCompression'],
+  ['page-source-copy','bounded input and format, explicit paper settings','independent source page AST before import','compilePdfDocumentAst full','reject unusable input before insertion','pdfSourcePages'],
   ['fast-web-copy','serialization and linearization check','snapshot only','serializePdfDocumentAst then qpdf','no output','fastWebCopy'],
   ['print','selection and permissions','page labels on output tree','compilePdfDocumentAst / raster','no job','pdfBatchPrint'],
   ['pdfProtect','owner and signature checks','materializePdfDocumentAst + encryption policy','writePdfAes256ProtectedCopy','discard key and output','protected-edit'],
@@ -174,7 +199,7 @@ const derivatives=[
 ];
 const writers={
   applyPdfMutationToDocumentModel:'document/pdfDocumentAst document/pdfDocumentCompiler',
-  applyPdfDocumentAstMutation:'document/pdfZeroOffsetRecovery editing/pdfCleanScope editing/pdfDocumentEditor editing/pdfDocumentTimestamp editing/pdfPageCopy editing/pdfResourceCleanup editing/pdfRedactedCopy editing/pdfSigning model3d/pdfModelOverlay format pdf-conformance-copy print-page-labels',
+  applyPdfDocumentAstMutation:'compressed-copy page-source document/pdfZeroOffsetRecovery editing/pdfCleanScope editing/pdfDocumentEditor editing/pdfDocumentTimestamp editing/pdfPageCopy editing/pdfResourceCleanup editing/pdfRedactedCopy editing/pdfSigning model3d/pdfModelOverlay format pdf-conformance-copy print-page-labels',
   createAuthoredPdfAst:'blank-pdf scan-compose',
   editPdfDocumentAst:'editing/pdfDocumentSession editing/pdfDocumentSessionLifecycle',
   materializePdfDocumentAst:'document/pdfDocumentCompiler document/pdfPasswordProtection editing/pdfResourceCleanup format',
@@ -184,8 +209,8 @@ const writers={
   createPdfIncrementalUpdate:'document/pdfDocumentCompiler',
   rewritePdfDocument:'document/pdfDocumentCompiler',
   compilePdfFullCopy:'document/pdfDocumentCompiler editing/pdfCleanCopy editing/pdfRedactedCopy',
-  serializePdfDocumentAst:'editing/pdfDocumentSessionLifecycle',
-  compilePdfDocumentAst:'blank-pdf scan-compose print-page-labels pdf-conformance-copy format document/pdfDocumentCompiler editing/pdfDocumentTimestamp editing/pdfResourceCleanup editing/pdfSigning',
+  serializePdfDocumentAst:'compressed-copy editing/pdfDocumentSessionLifecycle',
+  compilePdfDocumentAst:'blank-pdf compressed-copy page-source scan-copy scan-compose print-page-labels pdf-conformance-copy format document/pdfDocumentCompiler editing/pdfDocumentTimestamp editing/pdfResourceCleanup editing/pdfSigning',
 };
 
 function auditWrites(extra=[]) {
