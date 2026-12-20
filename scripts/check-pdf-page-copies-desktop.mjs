@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import { exposePdfRibbonCommand } from './check-pdf-local-desktop.mjs';
 
 const file = 'pdf-47-viewport-physical-scale.pdf';
 export const pdfPageCopyFixtures = [file];
@@ -102,8 +103,17 @@ export async function checkPdfCoreFlattenDesktop(ctx) {
   const status=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
   const cursor=await status();
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
-  await hit('open flattened annotations export','.document-ribbon button[aria-label="导出批注扁平化副本"]:enabled');
-  for(const name of ['Line','Square','Link']) await hit('include '+name,'.form-popover label[data-flatten-target="'+name+'"] input');
+  const flatten = await exposePdfRibbonCommand(ctx, '导出批注扁平化副本');
+  await hit('open flattened annotations export', flatten + ':enabled');
+  for (const type of ['Line', 'Square', 'Link']) {
+    const matching = initial.filter(item => item.subtype === type);
+    assert.equal(matching.length, 1, type);
+    const target = matching[0].id;
+    assert.ok(target);
+    const input = '.form-popover .office-flatten-option input[value=' + JSON.stringify(target) + ']';
+    await hit('include ' + type, input);
+    assert.equal(await evaluate(ui(input) + '.checked'), true);
+  }
   await hit('include the separate Link border','.form-popover .office-flatten-option:not([data-flatten-target]) input');
   await shot('pdf-core-flatten-before');
   await hit('download the native copy','.form-popover button[type=submit]:enabled');

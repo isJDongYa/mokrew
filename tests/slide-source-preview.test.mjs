@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readSlideSource } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-source-preview.js';
+import { captureDocumentRevision } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-output.js';
 
 const view = 'presentation-import-source';
 
@@ -71,4 +72,25 @@ test('closing the dialog discards in-flight replies even if the reader ignores c
   assert.deepEqual(calls.filter(item => item.release), [{ view, sourceToken: 'import', release: true }]);
   await assert.rejects(readSlideSource(read, 'another', {}, owner.signal), { name: 'AbortError' });
   assert.equal(calls.length, 4);
+});
+
+test('comparison checks the session and AST revisions separately and rejects superseded snapshots', async () => {
+  const { signal } = new AbortController();
+  const document = { id: 'slides', name: 'current.pptx', revision: 4, astRevision: 1 };
+  const host = { document, signal, lifetime: signal };
+  const version = captureDocumentRevision(host, 'changed');
+  const compare = async (reply, revision = 1) => {
+    const source = await readSlideSource(async () => ({
+      document: reply, content: { sourceToken: 'test', revision },
+    }), 'source', { reviewComparison: true }, signal);
+    try { source.checkComparison(version.check, 'changed') }
+    finally { source.release() }
+  };
+  await compare({ ...document });
+  for (const change of [{ id: 'other' }, { revision: 3 }, { astRevision: 2 }, { astRevision: undefined }]) {
+    await assert.rejects(compare({ ...document, ...change }), /changed/);
+  }
+  await assert.rejects(compare(document, 4), /changed/);
+  host.document = { ...document, astRevision: 2 };
+  await assert.rejects(compare(document), /changed/);
 });

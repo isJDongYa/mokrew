@@ -812,12 +812,21 @@ print(String(decoding:try JSONSerialization.data(withJSONObject:sheets),as:UTF8.
 const photos='pptx-23-picture-editing-and-shared-assets.pptx';
 const extraDeck='pptx-01-operations-briefing.pptx';
 export const pptxOutputFixtures=[name,photos,extraDeck];
-export async function checkPptxOutputDesktop(context) {
+export const checkPptxOutputDesktop = context => checkPublishedFiles(context, true);
+export const checkPptxStandaloneOutputDesktop = context => checkPublishedFiles(context, false);
+
+async function checkPublishedFiles(context, protection) {
   const { tree,project,savedChecklistSamples,openOffice,hit,activeDocument,host,ui,evaluate,resize,shot,until,toggleMax,passed }=context;
   const {createPptxDocumentSession:create}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
   const root=join(tree,'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document');
-  const {parsePdfDocumentModel:parse}=await import(pathToFileURL(join(root,'pdfDocumentModel.js')));
-  const {pdfCryptographyOptions}=await import(pathToFileURL(join(root,'pdfPasswordProtection.js')));
+  assert.equal(existsSync(join(tree,'node_modules/@mokrew/growth.document.pdf')),protection);
+  const parse=protection ? (await import(pathToFileURL(join(root,'pdfDocumentModel.js')))).parsePdfDocumentModel : undefined;
+  const checkPages=file=>{
+    if(parse) assert.equal(parse(readFileSync(file)).getPages().length,2);
+    const info=execFileSync('pdfinfo',[file],{encoding:'utf8'});
+    assert.match(info,/^Pages:\s+2\s*$/mu);
+    assert.match(info,/^Encrypted:\s+no\s*$/mu);
+  };
   const folder=join(project,'presentations-published');mkdirSync(folder);
   const hash=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
   const originals={};
@@ -907,11 +916,15 @@ export async function checkPptxOutputDesktop(context) {
   await set(label(name),'7');
   await until(async()=>await get('开始输出','disabled'),'reject invalid ranges');
   await set(label(name),'2,5');
-  await press('设置 PDF 密码');
-  assert.equal(await get('允许复制','disabled'),true);
-  await set('打开密码','Open-fixture-91');
-  await set('确认打开密码','different');
-  assert.equal(await get('开始输出','disabled'),true);
+  assert.equal(await get('设置 PDF 密码','disabled'),!protection);
+  assert.equal(await get('设置 PDF 密码','parentElement.hidden'),!protection);
+  if(protection){
+    await press('设置 PDF 密码');
+    assert.equal(await get('允许复制','disabled'),true);
+    await set('打开密码','Open-fixture-91');
+    await set('确认打开密码','different');
+    assert.equal(await get('开始输出','disabled'),true);
+  }
   await press('取消');
   assert.ok(!existsSync(join(folder,photos.replace('.pptx','.pdf'))));
   await open('输出为 PDF',true);
@@ -922,7 +935,7 @@ export async function checkPptxOutputDesktop(context) {
   await set('输出目录',folder);
   await press('全选');await set(label(name),'2,5');await set(label(photos),'1-2');
   const [first,second]=await work('plain',2);
-  assert.equal(parse(readFileSync(first)).getPages().length,2);
+  checkPages(first);
   const showFolder=async path=>{
     await press('打开输出目录');
     const picker='.path-picker[open]';
@@ -947,21 +960,24 @@ export async function checkPptxOutputDesktop(context) {
   assert.equal(await get('每页幻灯片'),'6');
   assert.equal(await get('讲义顺序','disabled'),false);
   await set('输出内容','slides');
-  await press('设置 PDF 密码');
-  const user='Open-fixture-91',owner='Edit-fixture-92';
-  for(const field of ['打开密码','确认打开密码'])await set(field,user);
-  for(const field of ['编辑和提取密码','确认编辑和提取密码'])await set(field,owner);
-  await press('允许打印');
-  const [encrypted]=await work('protected',1);
-  const bytes=readFileSync(encrypted);
-  assert.throws(()=>parse(bytes,{...pdfCryptographyOptions,password:'invalid'}));
-  const opened=parse(bytes,{...pdfCryptographyOptions,password:user});
-  assert.equal(opened.getPages().length,2);
-  assert.equal(parse(bytes,{...pdfCryptographyOptions,password:owner}).getPages().length,2);
-  const permission=execFileSync('pdfinfo',['-upw',user,encrypted],{encoding:'utf8'}).split('\n').find(s=>s.startsWith('Encrypted:'));
-  assert.match(permission,/print:yes copy:no change:no addNotes:no/u);
-  log.at(-1).permission=permission;
-  await press('设置 PDF 密码');
+  if(protection){
+    const {pdfCryptographyOptions}=await import(pathToFileURL(join(root,'pdfPasswordProtection.js')));
+    await press('设置 PDF 密码');
+    const user='Open-fixture-91',owner='Edit-fixture-92';
+    for(const field of ['打开密码','确认打开密码'])await set(field,user);
+    for(const field of ['编辑和提取密码','确认编辑和提取密码'])await set(field,owner);
+    await press('允许打印');
+    const [encrypted]=await work('protected',1);
+    const bytes=readFileSync(encrypted);
+    assert.throws(()=>parse(bytes,{...pdfCryptographyOptions,password:'invalid'}));
+    const opened=parse(bytes,{...pdfCryptographyOptions,password:user});
+    assert.equal(opened.getPages().length,2);
+    assert.equal(parse(bytes,{...pdfCryptographyOptions,password:owner}).getPages().length,2);
+    const permission=execFileSync('pdfinfo',['-upw',user,encrypted],{encoding:'utf8'}).split('\n').find(s=>s.startsWith('Encrypted:'));
+    assert.match(permission,/print:yes copy:no change:no addNotes:no/u);
+    log.at(-1).permission=permission;
+    await press('设置 PDF 密码');
+  }
   await set('输出类型','scan');
   for(const q of ['1','2','3']){
     await set('图片质量',q);
@@ -969,7 +985,7 @@ export async function checkPptxOutputDesktop(context) {
     await set('输出内容','slides');
     assert.equal(await get('图片质量'),q);
     const [file]=await work('scan'+q,1);
-    assert.equal(parse(readFileSync(file)).getPages().length,2);
+    checkPages(file);
     const dimensions=[...readFileSync(file).toString('latin1').matchAll(/\/Width (\d+)\s+\/Height (\d+)/gu)].map(m=>[Number(m[1]),Number(m[2])]);
     assert.deepEqual(dimensions,[[1280*q,720*q],[1280*q,720*q]]);
     log.at(-1).pixels=dimensions;
@@ -1053,11 +1069,25 @@ export async function checkPptxOutputDesktop(context) {
   await press('上一页');
   const [repeated]=await work('repeat',1);
   assert.notEqual(first,repeated);
+  checkPages(repeated);
+  assert.match(sourceText[0],/Pressure gauge inspection/u);
+  assert.match(sourceText[1],/Service archive/u);
+  assert.deepEqual(textPages(repeated),sourceText);
   await hit('open the actual result',dialog+' .pptx-assembly-results .text-button');
-  await until(()=>evaluate('Boolean('+ui('.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page')+')'),'open the exported PDF in the real workbench');
+  if(protection){
+    await until(()=>evaluate('Boolean('+ui('.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page')+')'),'open the exported PDF in the real workbench');
+  }else{
+    const selected='.path-picker[open] .path-picker-row[aria-selected="true"][data-path='+JSON.stringify(repeated)+']';
+    await until(()=>evaluate('Boolean('+ui(selected)+')'),'reveal the actual file in the output directory');
+    await until(()=>evaluate('Boolean('+ui('.path-picker[open] .path-picker-accept[aria-label="复制路径"]')+')'),'copy the path without an installed PDF editor');
+    await shot('publish-located-pdf');
+    await hit('return to output','.path-picker[open] .path-picker-action[aria-label="取消"]');
+    await press('取消');
+  }
   await until(async()=>!documents.engines.has(borrowed.id),'output view released temporary presentation');
   for(const owner of Object.values(originals)) assert.ok(documents.engines.has(owner.id),'open tab lost its presentation');
   const lifetime={file:extraDeck,released:!documents.engines.has(borrowed.id),retained:Object.keys(originals)};
-  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'output-report.json'),JSON.stringify({originals,log,lifetime},null,2)+'\n');
-  passed('PPTX multi-presentation PDFs, protected copy, watermarks, scan quality, flat PPTX, batch images');
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'output-report.json'),JSON.stringify({originals,log,lifetime,protection},null,2)+'\n');
+  passed(protection ? 'PPTX multi-presentation PDFs, protected copy, watermarks, scan quality, flat PPTX, batch images'
+    : 'PPTX standalone multi-presentation PDFs, watermarks, scan quality, flat PPTX, batch images without the PDF editor');
 }

@@ -3,6 +3,7 @@ import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image
 import { waitForSlideBackgrounds } from './slide-background.js';
 import { presentationOutputPages } from './slide-print-view.js';
 import { waitForSlideTextPaint } from './slide-text-paint.js';
+import { hasDocumentEditor } from '@mokrew/workbench/ui/document-modules';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
@@ -94,7 +95,9 @@ export function openPresentationOutput(app:Workbench, tab:Tab, id:string, initia
   const watermark=box(t('添加水印','Watermark'));
   const message=text(t('水印文字','Watermark text'));
   const placement=select(t('水印位置','Watermark position'),[['center',t('居中','Center')],['corner',t('右下','Bottom right')]],'center');
+  const pdfInstalled=hasDocumentEditor('pdf');
   const protect=box(t('设置 PDF 密码','Password protection'));
+  protect.parentElement!.hidden=!pdfInstalled;
   const user=text(t('打开密码','Open password'),'password');
   const userAgain=text(t('确认打开密码','Confirm open password'),'password');
   const owner=text(t('编辑和提取密码','Permissions password'),'password');
@@ -253,7 +256,7 @@ const selected=()=>rows.filter(row=>row.checked);
     warning.hidden=format.value!=='pictures';
     folders.disabled=!image();
     placement.disabled=message.disabled=!watermark.checked;
-    protect.disabled=!pdf;
+    protect.disabled=!pdfInstalled||!pdf;
     for(const password of passwords)password.parentElement!.hidden=!pdf||!protect.checked;
     for(const {input} of rights){
       input.parentElement!.hidden=!pdf||!protect.checked;
@@ -284,12 +287,23 @@ const selected=()=>rows.filter(row=>row.checked);
   }
 
   function showResult(item:FileResult) {
-    const entry=textButton(item.name,()=>{close();app.act(()=>app.openPath(item.path,workspace,undefined,tab))},'file');
+    const locateOnly=!pdfInstalled&&/\.pdf$/iu.test(item.name);
+    const showFolder=()=>openPathPicker(app, {
+      kind:'file',workspace,path:item.path,title:t('输出目录','Output directory'),
+      accept:locateOnly?t('复制路径','Copy path'):t('打开','Open'),
+      confirm:async ([path])=>{
+        if(locateOnly)return navigator.clipboard.writeText(path);
+        close();
+        await app.openPath(path,workspace,undefined,tab);
+      },
+    });
+    const entry=textButton(item.name,locateOnly?showFolder:()=>{
+      close();
+      app.act(()=>app.openPath(item.path,workspace,undefined,tab));
+    },'file');
     entry.title=item.path;
-    const reveal=button(t('打开输出目录','Show output folder'),()=>openPathPicker(app, {
-      kind:'file',workspace,initialDirectory:folderOf(item.path),title:t('输出目录','Output directory'),accept:t('打开','Open'),
-      confirm:async ([path])=>{close();await app.openPath(path,workspace,undefined,tab)},
-    }),'folder');
+    if(locateOnly)entry.setAttribute('aria-description',t('在输出目录中显示文件','Show this file in the output folder'));
+    const reveal=button(t('打开输出目录','Show output folder'),showFolder,'folder');
     const record=element('div','pptx-assembly-controls');
     record.append(entry,element('small','muted',item.size+' B'),reveal);
     results.append(record);
@@ -347,7 +361,7 @@ const selected=()=>rows.filter(row=>row.checked);
             } else output.push(page);
           }
           const bytes=await officePdfBytes('slide', name,output,job);
-          const protection=protect.checked?{userPassword:user.value,ownerPassword:owner.value,
+          const protection=pdfInstalled&&protect.checked?{userPassword:user.value,ownerPassword:owner.value,
             permissions:rights.flatMap(({input,values})=>input.checked?values:[])}:undefined;
           await write(name+'.pdf',{base64:await blobBase64(new Blob([new Uint8Array(bytes)])),protection});
         } else {

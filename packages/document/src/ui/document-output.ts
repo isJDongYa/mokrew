@@ -12,16 +12,19 @@ export type OutputHost = {
   readonly pending: Promise<unknown>;
 };
 
-export function captureOutput(host: Pick<OutputHost,'document'|'lifetime'|'signal'>, changed: string) {
+export function captureDocumentRevision(host: Pick<OutputHost,'document'|'lifetime'|'signal'>, changed: string) {
   const { document, signal, lifetime } = host;
   if (!document || !signal) throw new DOMException('Document closed', 'AbortError');
   const { id, revision, astRevision } = document;
   const live = AbortSignal.any([lifetime, signal]);
-  function check(result?: { id: string; revision: number }) {
+  function matches(value: { id: string; revision: number; astRevision?: number }) {
+    return value.id === id && value.revision === revision &&
+      (astRevision === undefined || value.astRevision === undefined || value.astRevision === astRevision);
+  }
+  function check(result?: { id: string; revision: number; astRevision?: number }) {
     live.throwIfAborted();
     const current = host.document;
-    if (!current || current.id !== id || current.revision !== revision ||
-        (result && (result.id !== id || result.revision !== revision))) throw new Error(changed);
+    if (!current || !matches(current) || (result && !matches(result))) throw new Error(changed);
   }
   check();
   return { id, revision, astRevision, signal: live, check };

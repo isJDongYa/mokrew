@@ -23,7 +23,13 @@ export async function chooseLocal(context, path) {
   await evaluate(row + '.click()');
   await until(() => evaluate('!' + ui(picker + ' .path-picker-accept') + '.disabled'), 'enable comparison copy');
   await evaluate(ui(picker + ' .path-picker-accept') + '.click()');
-  await until(() => evaluate('!' + ui(picker)), 'close local picker');
+  const state = await until(() => evaluate(`(() => {
+    const dialog = ${ui(picker)};
+    if (!dialog) return {closed:true};
+    const error = dialog.querySelector('.path-picker-error:not([hidden])')?.textContent;
+    return error ? {error} : null;
+  })()`), 'close local picker');
+  assert.ok(state.closed, state.error);
 }
 
 // The baseline is P047 opened in External, rotating group 8 to 27° on slide 3,

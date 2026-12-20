@@ -1,4 +1,5 @@
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { captureDocumentRevision, type OutputHost } from '@mokrew/document/ui/document-output';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -10,15 +11,15 @@ import { slideTitle } from './slide-navigation.js';
 import type { SlideAssetScope } from './slide-resources.js';
 import { readSlideSource } from './slide-source-preview.js';
 
-interface SlideFileHost {
+interface SlideFileHost extends Pick<OutputHost, 'lifetime' | 'document'> {
   app: Workbench;
   signal: AbortSignal;
   deck: Fields;
   page: Fields;
   position: number;
   revision: number;
-  currentRevision(): number | undefined;
-  target: { valid(): boolean; check(): void; restoreFocus(acceptSelection?: boolean): void };
+
+  target: { check(): void; restoreFocus(acceptSelection?: boolean): void };
   choose(label: Caption, anchor: HTMLElement, extensions: readonly string[], run: (file: OfficeFile) => Promise<void>): void;
   read: Parameters<typeof readSlideSource>[0];
   assets: ReturnType<typeof createPresentationMedia>['resources']['assets'];
@@ -29,36 +30,38 @@ interface SlideFileHost {
 }
 
 export function openSlideSource(anchor: HTMLElement, kind: 'comparison' | 'design' | 'template' | 'slides', host: SlideFileHost) {
-  const { choose, signal, target, revision } = host;
+  const { choose, target } = host;
   const local = (caption: Caption) => officeLabel(host.app, caption);
   const title: Caption = kind === 'comparison' ? ['选择对照演示文稿', 'Choose comparison presentation']
     : kind === 'design' ? ['选择本机演示文稿或模板', 'Choose presentation or template']
       : kind === 'template' ? ['选择本机演示模板', 'Choose local presentation template'] : ['选择源演示文稿', 'Choose source presentation'];
+  const version = captureDocumentRevision(host, local(['文稿已修改，请重新选择', 'Choose a file again after editing']));
   const check = () => {
-    signal.throwIfAborted();
+    version.check();
     target.check();
-    if (host.currentRevision() !== revision) throw new Error(local(['文稿已修改，请重新选择', 'Choose a file again after editing']));
   };
   choose(title, anchor, kind === 'design' ? ['pptx', 'potx'] : [kind === 'template' ? 'potx' : 'pptx'], async file => {
     check();
-    if (kind === 'comparison') return showComparison(host, file, check);
+    if (kind === 'comparison') return showComparison(host, file, check, version);
     if (kind === 'design') return showDesign(host, file, check);
     return showImport(host, file, check);
   });
 }
 
-async function showComparison(host: SlideFileHost, file: OfficeFile, check: () => void) {
-  const { app, signal, read, target, deck, revision } = host;
+async function showComparison(host: SlideFileHost, file: OfficeFile, check: () => void,
+    version: ReturnType<typeof captureDocumentRevision>) {
+  const { app, read, deck } = host;
+  const { signal } = version;
   const changed = officeLabel(app, ['文稿已更新，请重新比对', 'The presentation changed. Compare it again.']);
   const source = await readSlideSource(read, file.base64, { reviewComparison: true }, signal);
   let paged = false;
   try {
     check();
     const { content } = source;
-    if (content.revision !== revision) throw new Error(changed);
+    source.checkComparison(version.check, changed);
     const comparison = obj(content.comparison);
     const dialog = compareSlideText(app, deck, obj(content.presentation), file.name, signal, (page, id) => {
-      if (host.currentRevision() !== revision || !target.valid()) return app.alert(changed);
+      try { check() } catch { return app.alert(changed) }
       host.select(page, id);
     }, comparison, async offset => {
       check();

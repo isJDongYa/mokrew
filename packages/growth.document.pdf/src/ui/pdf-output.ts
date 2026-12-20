@@ -1,6 +1,6 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
-import { captureOutput, type OutputHost } from '@mokrew/document/ui/document-output';
+import { captureDocumentRevision, type OutputHost } from '@mokrew/document/ui/document-output';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { showPdfAnnotationExport, type PdfAnnotationImportPreview } from './pdf-annotation-import.js';
@@ -8,7 +8,7 @@ import { showPdfCleanCopy, type PdfCleanCopyOptions } from './pdf-clean-copy.js'
 import { showPdfImageOutput } from './pdf-image-output.js';
 import type { ScanExport } from './pdf-scan-panel.js';
 
-type PdfOutputHost = OutputHost & {
+export type PdfOutputHost = OutputHost & {
   readonly page: number;
   commit(): Promise<unknown> | undefined;
   read(fields: Fields, signal?: AbortSignal): Promise<{document: {id:string;revision:number;name:string};content:Fields}>;
@@ -17,7 +17,7 @@ type PdfOutputHost = OutputHost & {
 export function createPdfOutput(host: PdfOutputHost) {
   const { app, read } = host;
   const local = (caption: Caption) => officeLabel(app, caption);
-  const capture = () => captureOutput(host, local(['文档已更改，请重新导出','The document changed. Export again.']));
+  const capture = () => captureDocumentRevision(host, local(['文档已更改，请重新导出','The document changed. Export again.']));
 
   function images(pages: number[], template='{name}-{page}') {
     if (!host.signal || !host.document) return;

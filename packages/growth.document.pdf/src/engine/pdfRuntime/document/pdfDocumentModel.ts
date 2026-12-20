@@ -13,7 +13,6 @@ import { createPdfSecurityContext } from './pdfSecurity.js';
 import { pdfSignatureCoverage } from './pdfSignatureCoverage.js';
 import { parsePdfCrossReference, } from './pdfXref.js';
 import { inheritPdfDocumentContentStreams } from './pdfDocumentContentAst.js';
-export { createPdfIncrementalUpdate } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 // Only the explicit recovery-copy planner may set this key. A normal open
 // (including a read-only tool request) always checks every live xref entry.
 const isolateZeroOffsets = Symbol('isolate zero-offset xref entries');

@@ -1,5 +1,5 @@
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
-import { captureOutput, type OutputHost } from '@mokrew/document/ui/document-output';
+import { captureDocumentRevision, type OutputHost } from '@mokrew/document/ui/document-output';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { element } from '@mokrew/workbench/ui/elements';
 import { blobBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -34,7 +34,7 @@ type SlideOutputHost = OutputHost & {
 export function createSlideOutput(host: SlideOutputHost) {
   const { app, tab, scope, documentRoot, pictureUrl, currentSlide, resources, render } = host;
   const local = (caption: Caption) => officeLabel(app, caption);
-  const captureSource = () => captureOutput(host, local(['文稿已修改，请重新预览', 'Presentation changed. Reopen the preview.']));
+  const captureSource = () => captureDocumentRevision(host, local(['文稿已修改，请重新预览', 'Presentation changed. Reopen the preview.']));
 
   async function mountSlideForExport(deck: Fields, page: Fields): Promise<HTMLElement> {
     const { width, height } = slideDimensions(deck, page);

@@ -3,7 +3,7 @@ import { sheetConversationAnchor, revealSheetAnchor } from '../dist/tree/node_mo
 import { slideConversationAnchor, revealSlideAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-conversation.js';
 import { createSlideSelection } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-selection.js';
 import { SelectionHistory } from '../dist/tree/node_modules/@mokrew/document/dist/ui/selection-history.js';
-import { captureOutput } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-output.js';
+import { captureDocumentRevision } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-output.js';
 import { waitForDocumentMatch } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-search.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -122,11 +122,14 @@ test('document output rejects a different source, later revision and closed view
   const view = new AbortController(), request = new AbortController();
   const document = { id: 'source', name: 'one', revision: 2, astRevision: 5 };
   const host = { document, signal: request.signal, lifetime: view.signal };
-  const job = captureOutput(host, 'changed');
+  const job = captureDocumentRevision(host, 'changed');
   assert.equal(job.astRevision, 5);
   job.check(document);
   assert.throws(() => job.check({id: 'unrelated', revision: 2}), /changed/);
   assert.throws(() => job.check({...document, revision: 1}), /changed/);
+  assert.throws(() => job.check({ ...document, astRevision: 6 }), /changed/);
+  host.document = { ...document, astRevision: 6 };
+  assert.throws(job.check, /changed/);
   host.document = { ...document, id: 'other' };
   assert.throws(job.check, /changed/);
   host.document = { ...document, revision: 3 };
@@ -135,10 +138,10 @@ test('document output rejects a different source, later revision and closed view
   assert.equal(job.signal.aborted, true);
   assert.throws(job.check, { name: 'AbortError' });
   host.signal = new AbortController().signal;
-  const next = captureOutput(host, 'changed');
+  const next = captureDocumentRevision(host, 'changed');
   view.abort();
   assert.throws(next.check, { name: 'AbortError' });
-  assert.throws(() => captureOutput(host, 'changed'), { name: 'AbortError' });
+  assert.throws(() => captureDocumentRevision(host, 'changed'), { name: 'AbortError' });
 });
 
 test('selection restoration follows the committed undo edge and drops abandoned redo positions', () => {

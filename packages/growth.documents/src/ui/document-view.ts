@@ -86,9 +86,9 @@ import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 
 import type {
   PdfWorkQueue, PdfWork, createPdfLayers, createPdfSearch, PdfSearchState, PdfImageFit,
-  PdfAnnotationImportPreview, createPdfOutput, createPdfTextClipboard, PdfRedactionMark, PdfFormImportPreview, createPdfContext,
+  createPdfTransfers, createPdfOutput, createPdfTextClipboard, PdfRedactionMark, createPdfContext,
   mountPdfReader, PdfCanvasTool, PdfViewLocation, PdfTextMarkup,
-  PdfReviewDisplay, createPdfOcrPanel, PdfPageImportPreview, PdfOcrBox, PdfOcrResult, createPdfScanPanel,
+  PdfReviewDisplay, createPdfOcrPanel, PdfOcrBox, PdfOcrResult, createPdfScanPanel,
   ScanExport, ScanPrepared, ScanPreview, openPdfComparison, PdfComparison,
 } from '@mokrew/growth.document.pdf/ui';
 
@@ -610,6 +610,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordControlPress: { pointer: number; revision: number; repaint: boolean } | undefined;
   let pdfRibbonMenu: {reader:typeof pdfReader; refresh:boolean}|undefined;
   let slideSearch: ReturnType<typeof createSlideSearch>;
+  let pdfTransfers: ReturnType<typeof createPdfTransfers>;
   let pdfOutput: ReturnType<typeof createPdfOutput>;
   let pdfClipboard: ReturnType<typeof createPdfTextClipboard>;
   let pdfFind: ReturnType<typeof createPdfSearch>;
@@ -5061,13 +5062,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function openSlideSource(anchor: HTMLElement, kind: 'comparison' | 'design' | 'template' | 'slides') {
     const target = captureSlideOverlay(anchor);
-    if (!target || !document) return;
+    if (!target || !document || !request) return;
     const revision = document.revision;
     const expected = slideOperations.pages.roster().signature;
     const slides = editorUI.get('pptx');
     slides.openSlideSource(anchor, kind, {
-      app, target, revision, signal: viewEvents.signal, deck: obj(snapshot.presentation), page: currentSlide(), position: slide + 1,
-      currentRevision: () => document?.revision,
+      app, target, revision, signal: request.signal, lifetime: viewEvents.signal,
+      deck: obj(snapshot.presentation), page: currentSlide(), position: slide + 1,
+      get document() { return document },
       read: get, choose: chooseFile, assets: presentationMedia.resources.assets,
       render: (deck, page, assets) => slideSurface(deck, page, true, undefined, slideCanvas(deck, page, true), undefined, assets),
       select(page, id) {
@@ -6316,69 +6318,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         selectedPages:()=>pdfOrganizing?selectedPdfPages():[],
         pageSample:(page,signal)=>pdfReader?.pageSample(page,signal),
         reversePages:obj(snapshot.pdfAccess).assemble!==false ? reversePdfPages : undefined,
-        previewPageImport:sources=>{
-          const signal=request?.signal, owner=document;
-          if (!signal || !owner) return;
-          const check=(current:View)=>{
-            if (signal.aborted || current.id!==owner.id || document?.id!==owner.id || current.revision!==owner.revision
-              || document.revision!==owner.revision || document.mode!=='edit') {
-              throw new Error(local(['PDF 已修改，请重新预览插页。','The PDF changed. Preview the page insertion again.']));
-            }
-          };
-          editorUI.get('pdf').showPdfPageImportPreview(app,owner.name,signal,async(offset,cancel)=>{
-            const result=await get({view:'page-import-preview',sources,offset},cancel);
-            check(result.document);
-            return result.content as PdfPageImportPreview;
-          },async position=>{
-            await pendingMutation;
-            check(await app.api<View>('document.status',scope,signal));
-            const edits=sources.map(source=>source.edit);
-            await applyCommand({edit:edits.length===1 ? edits[0] : {operation:'batch',edits}},position);
-          },position=>{
-            if(sources[0]?.edit.replacePage)return local(['只替换原页 ','Replace only '])+pdfPageCaption(position);
-            const before=position>1 ? local(['原页 ','Page '])+pdfPageCaption(position-1)+local([' 之后',' after']) : '';
-            const after=position<=number(snapshot.pageCount) ? local(['原页 ','Page '])+pdfPageCaption(position)+local([' 之前',' before']) : '';
-            return (sources.length>1?local(['合并为连续多页','Append separate pages']):local(['插入点','Insertion point']))+' · '+[before,after].filter(Boolean).join(' / ');
-          });
-        },
+        ...pdfTransfers(),
         pageViewRotation:()=>pdfReader?.location().rotation ?? 0,
-        importFormData:obj(snapshot.pdfAccess).form!==false ? async (file,retry)=>{
-          const signal=request?.signal, owner=document;
-          if (!signal || !owner) return;
-          const previous=await get({view:'form-data-import-preview',dataBase64:file.base64},signal);
-          signal.throwIfAborted();
-          if (document?.id!==owner.id || previous.document.id!==owner.id || previous.document.revision!==owner.revision
-            || document.revision!==owner.revision || document.mode!=='edit') {
-            throw new Error(local(['表单已修改，请重新预览导入。','The form changed. Preview the import again.']));
-          }
-          editorUI.get('pdf').showPdfFormImport(app,file.name,previous.content as PdfFormImportPreview,signal,async fieldNames=>{
-            await pendingMutation;
-            if (document?.id!==previous.document.id || document.revision!==previous.document.revision || signal.aborted) {
-              throw new Error(local(['表单已修改，请重新预览导入。','The form changed. Preview the import again.']));
-            }
-            const selected=await get({view:'form-data-import-preview',dataBase64:file.base64,fieldNames},signal);
-            if (document?.id!==selected.document.id || document.revision!==previous.document.revision
-              || selected.document.revision!==previous.document.revision || !selected.content.ready)
-              throw new Error(text(selected.content.error)||local(['请重新核对选定的表单字段。','Review the selected fields again.']));
-            await applyCommand({edit:{operation:'importFormData',dataBase64:file.base64,fieldNames}});
-          },retry);
-        } : undefined,
-        flattenFormCopy:obj(snapshot.metadata).encrypted!==true && obj(snapshot.pdfAccess).form!==false ? async (fieldIds,pageNumber,includeLinkBorder)=>{
-          const signal=request?.signal;
-          const before=document;
-          if (!signal || !before) return;
-          await pdfReader?.commitTextEdit();
-          await pendingMutation;
-          signal.throwIfAborted();
-          const result=await get(pageNumber===undefined ? {view:'form-fields-copy',fieldIds}
-            : {view:'annotation-flatten-copy',pageNumber,annotationIds:fieldIds,includeLinkBorder},signal);
-          if (before.id!==result.document.id || before.revision!==result.document.revision) {
-            throw new Error(local(['表单已修改，请重新选择扁平化范围。','The form changed. Choose the flattening scope again.']));
-          }
-          const data=decodeBase64(text(result.content.base64));
-          const filename=safeFilename(before.name.replace(/\.pdf$/iu,''),'document')+'-flattened.pdf';
-          downloadFile(new Blob([data],{type:'application/pdf'}),filename);
-        } : undefined,
         linkToolActive:pdfLinkEditing,filling:pdfFilling,
         linkTool:pdfReader && obj(snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
           await pdfReader?.commitTextEdit();
@@ -6663,19 +6604,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           showReviewAnnotation(items[(index + 1) % items.length]!);
         },
         hasNext: editorUI.get('pdf').pdfReviewAnnotations(list(snapshot.annotationIndex),pdfReviewAuthor,pdfReviewDisplay).length>0,
-        importAnnotations:obj(snapshot.pdfAccess).annotate!==false ? async file=>{
-          const owner=document;
-          if (!owner || owner.format!=='pdf' || owner.mode!=='edit') return;
-          const stale=()=>new Error(local(['PDF 已修改，请重新检查批注导入。','The PDF changed. Review the annotation import again.']));
-          editorUI.get('pdf').showPdfAnnotationImport(app,file.name,viewEvents.signal,async (pageNumbers,cancel)=>{
-            const response=await get({view:'annotation-import-preview',dataBase64:file.base64,pageNumbers},cancel);
-            if (response.document.revision!==owner.revision || document?.revision!==owner.revision) throw stale();
-            return response.content as PdfAnnotationImportPreview;
-          },async pageNumbers=>{
-            if (document?.id!==owner.id || document.mode!=='edit' || document.revision!==owner.revision) throw stale();
-            await applyCommand({edit:{operation:'importAnnotations',dataBase64:file.base64,pageNumbers}});
-          });
-        } : undefined,
         export: onlySelected => {
           if (onlySelected==='all') return pdfOutput.exportData('annotation-data', { scope:'all',
             pageNumbers:Array.from({length:number(snapshot.pageCount)},(_,index)=>index+1),
@@ -11713,8 +11641,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         commit: () => pdfReader?.commitTextEdit(),
         found(query: string) { lastFoundText = query },
         openPage(page: number) { openPage?.(page) },
-        async apply(edit: Fields) { await applyCommand({ edit }) },
+        apply: (edit: Fields, page?: number) => applyCommand({ edit }, page),
+        status: (signal: AbortSignal) => app.api<View>('document.status', scope, signal),
+        pageCaption: pdfPageCaption,
       };
+      pdfTransfers = pdfUI.createPdfTransfers(pdfHost);
       pdfOutput = pdfUI.createPdfOutput(pdfHost);
       pdfClipboard = pdfUI.createPdfTextClipboard(pdfHost, pdfOutput);
       pdfFind = pdfUI.createPdfSearch(pdfHost);

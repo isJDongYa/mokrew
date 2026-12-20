@@ -2440,6 +2440,7 @@ try {
       print: ['./check-pptx-print-desktop.mjs', 'pptxPrintFixtures', 'checkPptxPrintDesktop'],
       pageProof: ['./check-pptx-print-desktop.mjs', 'pptxPageProofFixtures', 'checkPptxPageProofDesktop'],
       printOptions: ['./check-pptx-print-desktop.mjs', 'pptxPrintOptionFixtures', 'checkPptxPrintOptionsDesktop'],
+      publishStandalone: ['./check-pptx-print-desktop.mjs', 'pptxOutputFixtures', 'checkPptxStandaloneOutputDesktop'],
       publishOutput: ['./check-pptx-print-desktop.mjs', 'pptxOutputFixtures', 'checkPptxOutputDesktop'],
       printMatrix: ['./check-pptx-print-desktop.mjs', 'pptxPrintFixtures', 'checkPptxPrintMatrixDesktop'],
       printPaper: ['./check-pptx-print-desktop.mjs', 'pptxPaperPrintFixtures', 'checkPptxPaperPrintDesktop'],
@@ -3436,7 +3437,7 @@ try {
     }
     const pdfEnginePath = join(tree, 'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime');
     const { createPdf2DocumentSession } = await import(pathToFileURL(join(pdfEnginePath, 'editing/pdfDocumentSession.js')));
-    const { createPdfIncrementalUpdate } = await import(pathToFileURL(join(pdfEnginePath, 'document/pdfDocumentModel.js')));
+    const { createPdfIncrementalUpdate } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/pdf/document/pdfIncrementalUpdate.js')));
     const { pdfName, pdfStream } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/pdf/syntax/pdfObjectValues.js')));
     const originalScan = 'pdf-23-mixed-scan-image-reference.pdf';
     const model = createPdf2DocumentSession(originalScan, readFileSync(join(project, originalScan))).ast().model;
@@ -3655,13 +3656,11 @@ try {
     || isolatedFormat === 'PDF';
   if (pdfWeb) await resize(1280, 900);
   const initialDocks = pdfWeb ? 'document.querySelector(".dock[data-window=sessions]")'
-    : directPdfEditor || pdfLegacyChecklist
-    ? 'document.querySelector(".dock[data-window=sessions]") && document.querySelector(".dock[data-window=editor]")'
     : 'document.querySelectorAll(".dock").length === 2';
   const expectedPreload = pdfWeb ? '!window.mokrew' : 'window.mokrew';
   try {
     if (fixedDocxScale && renderScale===2)await resize(1570,910);
-    const workbenchReady = docxScenarioOnly || focusedPptx || directPdfEditor
+    const workbenchReady = docxScenarioOnly || focusedPptx || directPdfEditor || pdfLegacyChecklist
       ? 'document.querySelector("#activity [data-rail-view=files]")'
       : focusedXlsx ? 'document.querySelectorAll(".dock").length > 0' : initialDocks;
     await until(() => evaluate(`Boolean(${expectedPreload} && (${workbenchReady}) && document.body.innerText.includes("Desktop fixture session"))`),
