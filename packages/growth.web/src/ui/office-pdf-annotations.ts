@@ -44,6 +44,7 @@ export type PdfReviewTools = {
   printQueue?:(impose?:boolean)=>void;
   placeText?: () => void;
   cropPage?: () => void;
+  eraseArea?: () => void;
   deletePage?: (anchor: HTMLElement, page: number) => void;
   duplicatePage?: (page:number)=>Promise<void>;
   hideReview?:boolean;

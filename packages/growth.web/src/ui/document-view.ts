@@ -307,6 +307,7 @@ import { showPdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfOcrBox, PdfOcrResult } from './pdf-ocr-panel.js';
 import { showPdfTextExport,type TextSelection } from './pdf-text-output.js';
+import { showPdfVisualErase } from './pdf-visual-erase.js';
 import { showPdfImageOutput, showPdfPageCapture } from './pdf-image-output.js';
 import { createPdfScanPanel } from './pdf-scan-panel.js';
 import type { ScanExport, ScanPrepared, ScanPreview } from './pdf-scan-panel.js';
@@ -8564,6 +8565,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           pdfReader?.drawAnnotation(mode,finish,selection,undefined,undefined,undefined,undefined,calibration);
         }) : undefined,
         placeText: pdfReader && (() => app.act(() => pdfReader?.beginTextPlacement())),
+        eraseArea: pdfReader && obj(snapshot.pdfAccess).copy!==false && obj(snapshot.pdfAccess).modify!==false
+          && !snapshot.pdfCertifiedAnnotationsOnly && !snapshot.pdfLegacyPageReorderOnly ? () => app.act(erasePdfArea) : undefined,
         cropPage: pdfReader && obj(snapshot.pdfAccess).assemble !== false ? () => app.act(() => pdfReader?.beginPageCrop(selectedPdfPages(),
           edits => applyCommand({ edit:edits.length===1 ? edits[0] : { operation:'batch', edits } }))) : undefined,
         markupText: pdfReader && obj(snapshot.pdfAccess).annotate !== false ? startPdfMarkup : undefined,
@@ -12215,10 +12218,29 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return result.content as ScanExport;
     };
   }
+  async function erasePdfArea():Promise<void> {
+    await pdfReader?.commitTextEdit();
+    await pendingMutation;
+    if (!request || !document || document.format!=='pdf' || document.mode!=='edit')return;
+    const {id,revision}=document;
+    const {signal}=request;
+    const render=pdfPageRenderer('{name}-{page}-area');
+    pdfReader?.selectPageRegion('erase',(page,crop,turn,box)=>{
+      if(signal.aborted)return;
+      showPdfVisualErase(app,page,signal,
+        live=>render({pageNumbers:[page],dpi:96,crop,turn,imageFormat:'png',printComments:false,printForms:false},live),
+        async fillColor=>{
+          if(signal.aborted || document?.id!==id || document.revision!==revision || document.mode!=='edit') {
+            throw new Error(local(['页面已变化，请重新框选。','The page changed. Select the area again.']));
+          }
+          await applyCommand({edit:{operation:'addVectorShape',pageNumber:page,shape:'rectangle',...box,fillColor}});
+        });
+    });
+  }
   function capturePdfPage():void {
     if(!request || !document || obj(snapshot.pdfAccess).copy===false)return;
     const {signal}=request,render=pdfPageRenderer('{name}-{page}-region');
-    pdfReader?.selectPageCapture((page,crop,turn)=>{
+    pdfReader?.selectPageRegion('capture',(page,crop,turn)=>{
       if(!signal.aborted)showPdfPageCapture(app,page,signal,
         live=>render({pageNumbers:[page],dpi:144,crop,turn,imageFormat:'png',printComments:true,printForms:true},live),
         downloadOfficeAsset);

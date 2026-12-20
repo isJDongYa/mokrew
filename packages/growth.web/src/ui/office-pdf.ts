@@ -1188,7 +1188,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         tools.action(['页面对象','Page objects'],'list-tree',()=>review.openObjects?.()),geometryPreferences,...((formTarget||vectorTarget)&&picks.length<=1?[shapeTransform]:[]),...(picks.length>1 ? [arrangeObjects,...(grouped?[moveGroup]:[])]:[]))] : []),
       tools.group(['媒体', 'Media'], mediaFile(['嵌入视频', 'Embed video'], 'video', 'video', ['mp4','webm']),
         mediaFile(['嵌入音频', 'Embed audio'], 'volume-2', 'audio', ['wav','mp3','flac','m4a'])),
-      tools.group(['矢量形状', 'Vector shapes'], shapeCommand,tools.rows([table],[reviewTable]),tools.rows([vectorOutline, vectorOrder], [removeGraphic,vectorEdit])),
+      tools.group(['矢量形状', 'Vector shapes'], shapeCommand,tools.rows([table],[reviewTable,tools.action(['擦除区域','Erase area'],'eraser',
+        ()=>review?.eraseArea?.(),{disabled:!review?.eraseArea})]),tools.rows([vectorOutline, vectorOrder], [removeGraphic,vectorEdit])),
       tools.group(['复用图形', 'Reusable graphics'], tools.primary(addForm), tools.rows([placeForm, detachForm], [formFill])),
       tools.group(['链接', 'Links'], split(tools.action(['链接编辑模式','Link editing mode'],'link-2',()=>review?.linkTool?.(),
         {disabled:!review?.linkTool,pressed:review?.linkToolActive}),['更多链接操作','More link actions'],[

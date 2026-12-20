@@ -4286,7 +4286,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     drawAnnotation,
     showAnnotation,
     showOcrRegion, clearOcrRegion,
-    selectPageCapture:(pick:(page:number,crop:number[],turn:number)=>void)=>{
+    selectPageRegion:(purpose:'capture'|'erase',
+      pick:(page:number,crop:number[],turn:number,box:{x:number;y:number;width:number;height:number})=>void)=>{
       if(!options.capturePage)return;
       if(viewport.dataset.pdfDrawing==='capture-area'){drawAnnotation.cancel();return}
       const pan=viewport.hasAttribute('data-pdf-pan')&&!temporaryHand;
@@ -4303,7 +4304,10 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const a=onPaper(slot,first.x,first.y),b=onPaper(slot,last.x,last.y);
         const crop=[Math.min(a.x,b.x)*slot.width,Math.min(a.y,b.y)*slot.height,
           (1-Math.max(a.x,b.x))*slot.width,(1-Math.max(a.y,b.y))*slot.height];
-        pick(page,crop.map(n=>Math.max(0,n)),viewRotation);
+        pick(page,crop.map(n=>Math.max(0,n)),viewRotation,{
+          x:Math.min(first.x,last.x),y:Math.min(first.y,last.y),
+          width:Math.abs(first.x-last.x),height:Math.abs(first.y-last.y),
+        });
       },undefined,()=>{
         if(signal.aborted)return;
         if(pan)setHand(true);
@@ -4312,7 +4316,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
           selection.removeAllRanges();
           selection.addRange(saved);
         }
-      },undefined,['框选页面截图','Draw a page capture rectangle']);
+      },undefined,purpose==='erase' ? ['框选可见覆盖区域','Draw a visible cover rectangle']
+        : ['框选页面截图','Draw a page capture rectangle']);
     },
     selectOcrRegion:(pick:(page:number,bounds:PdfPickBox)=>void,ended?:()=>void)=>{
       if(viewport.hasAttribute('data-pdf-pan'))setHand(false);

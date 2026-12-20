@@ -3599,6 +3599,12 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
   border: 1px solid var(--pdf-active-stroke); border-radius: 1px; background: var(--pdf-handle-fill); pointer-events: auto; touch-action: none; }
 .pdf-image-crop-actions { display: flex; align-items: center; gap: 5px; position: fixed; translate: -50%; z-index: 7;
   padding: 4px 6px; color: var(--text); background: var(--raised); border: 1px solid var(--line); }
+.pdf-scan-preview.pdf-visual-erase { inline-size: min(430px, 94vw) }
+.pdf-visual-erase > div { overflow: auto; padding: 10px 16px }
+.pdf-visual-erase > div p { margin-block: 0 12px; line-height: 1.55 }
+.pdf-visual-erase img { display: block; max-block-size: 25vh; max-inline-size: 100%; border: 1px solid var(--line) }
+.pdf-visual-erase > div > div, .pdf-visual-erase footer { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-block:6px }
+.pdf-visual-erase footer { justify-content:flex-end }
 .pdf-scan-preview.pdf-embedded-font { inline-size: min(480px, 92vw); }
 .pdf-embedded-font > .field, .pdf-embedded-font > .muted { margin: 10px 12px; }
 .pdf-embedded-font-input { box-sizing: border-box; inline-size: 100%; resize: vertical; }
