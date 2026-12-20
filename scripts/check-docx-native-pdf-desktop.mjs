@@ -740,10 +740,11 @@ async function navigatePicker(c,d,path){
   },picker+' .path-picker-toolbar input',path);
   await c.waitForFolder(path);
 }
-async function folderQueue(c,d){
+async function folderQueue(c,d,prefix=''){
   await d.click(dlg+' '+btn('输出到文件夹…'));
   await d.observe(row(1));await d.observe(folderDlg+' '+btn('开始输出')+':enabled');
   const state=async label=>{
+    label=prefix+label;
     const result=await d.check(sel=>{
       const root=document.querySelector(sel),choice=n=>root.querySelector('input[value="'+n+'"]').checked;
       return {original:choice('original'),custom:choice('custom'),
@@ -878,9 +879,9 @@ export async function npFolders(c){
   assert.ok(!old.includes(leaf));
   await d.open();
   const paper=(await d.check(printed)).slice(1,2);
-  const choose=async(cancel=false)=>{
+  const choose=async(cancel=false,stage='source')=>{
     await folderClick(d,'选择目录…');await navigatePicker(c,d,folder);
-    await d.shot(cancel?'cancel-picker':'choose-picker');
+    await d.shot(cancel?stage+'-cancel-picker':'choose-picker');
     await d.click(cancel?picker+' '+btn('取消'):picker+' .path-picker-accept:enabled');
     await c.until(async()=>!await d.has(picker),'return to folder queue');await d.idle();
   };
@@ -896,12 +897,12 @@ export async function npFolders(c){
   await first.close();
   const stable=directoryProof(source);
   copyFileSync(source,original);const sentinel=directoryProof(original);
-  const next=await folderQueue(c,d);
+  const next=await folderQueue(c,d,'custom-');
   await next.change(1,'输出文件名',leaf);await next.change(1,'页范围','3');
   await choose();
   const custom=await next.state('custom');
   assert.ok(custom.custom&&!custom.original);assert.equal(custom.path,folder);
-  await choose(true);assert.deepEqual(await next.state('custom-cancel'),custom);
+  await choose(true,'custom');assert.deepEqual(await next.state('custom-cancel'),custom);
   const mode=statSync(folder).mode&0o777;
   try{
     chmodSync(folder,0o555);
