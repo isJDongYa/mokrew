@@ -9,6 +9,7 @@ type Review={documentId:string;revision:number;tables:Grid[];width:number;height
 export type TableReviewService={
   signal:AbortSignal;
   read(page:number,signal:AbortSignal):Promise<{version:number;content:Fields}>;
+  exportTable(page:number,tableId:string,version:number,signal:AbortSignal):Promise<void>;
   commit(edit:Fields,revision:number,signal:AbortSignal):Promise<void>;
 };
 
@@ -46,6 +47,17 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
   alert.setAttribute('role','alert');
   const position=element('output','pdf-review-divider');
   const submit=button(t('只修改此格','Apply to this cell'),()=>void commit(),undefined,'primary-button');
+  const output=button(t('导出选中表格为 XLSX','Export selected table to XLSX'),async()=>{
+    if(busy||signal.aborted||output.disabled)return;
+    busy=true;update();
+    try {await service.exportTable(page,tables[tableIndex]!.id,version,signal)}
+    catch(error){
+      busy=false;update();
+      alert.textContent=error instanceof Error?error.message:String(error);
+      return;
+    }
+    busy=false;update();
+  });
   const clear=button(t('恢复推断边界','Reset boundaries'),()=>reset());
   const controls=element('div','pdf-table-actions');
   controls.append(clear,submit);
@@ -57,7 +69,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     side.append(element('p','muted',t('此页没有可复核的表格边界。关闭后可继续选择正文。','No reliable table boundaries on this page. Close to select page text.')));
   }else{
     side.append(prompt,field(t('选择表格','Table'),select),summary,position,chosen,field(t('单元格内容','Cell text'),edit),
-      field(t('已核对边界和此格内容','I checked the cell and its boundaries'),confirmed),alert,controls);
+      field(t('已核对边界和此格内容','I checked the cell and its boundaries'),confirmed),alert,controls,output);
   }
   const drafts=tables.map(table=>[...table.xs]);
   const targets=new Map<Cell,HTMLButtonElement>();
@@ -76,6 +88,9 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     const editable=!!selected?.editable&&!blocked&&!warnings.length;
     edit.disabled=busy||!editable;
     confirmed.disabled=busy||!editable;
+    const draft=table.xs.some((x,i)=>drafts[tableIndex]![i]!==x)||edit.value!==(selected?.text??'');
+    output.disabled=busy||blocked||draft||!!warnings.length;
+    output.title=draft?t('请先确认修改或恢复原边界与文字。','Apply the change or restore the boundaries and text first.'):'';
     clear.disabled=busy;
     select.disabled=busy;
     submit.disabled=busy||!editable||!confirmed.checked||!edit.value.trim()||edit.value===selected?.text;

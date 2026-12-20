@@ -36,11 +36,19 @@ export function showPdfXlsxConversion(app:Workbench,result:Fields,lifetime:Abort
     }
     layout.append(notices);
   }
+  const report=element('p','pdf-xlsx-continuation');
+  report.setAttribute('role','status');
+  layout.append(report);
   const table=element('table','pdf-xlsx-conversion-grid');
   layout.append(table);
   function show() {
     const sheet=sheets[Number(choose.value)];
     if(!sheet) return;
+    const skippedRows=numeric(sheet.omittedHeaders);
+    report.hidden=!skippedRows;
+    report.textContent=skippedRows?local(
+      '已合并第 '+sheet.page+' 至 '+sheet.lastPage+' 页续表，省略 '+skippedRows+' 行重复表头。',
+      'Joined tables on pages '+sheet.page+' to '+sheet.lastPage+'. Omitted '+skippedRows+' repeated header rows.'):'';
     table.setAttribute('aria-label',stringValue(sheet.name));
     const cells=new Map(records(sheet.data).map(cell=>[
       numeric(cell.row)+':'+numeric(cell.column),cell,

@@ -5356,7 +5356,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       {value:'source',label:local(['全部按原文','All as text'])},
       {value:'calculate',label:local(['可计算数值并附原文表','Numeric values with source sheets'])},
     ]}]:[];
-    const layoutOptions=format==='docx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'flow',options:[
+    const layoutOptions=format==='xlsx'?[{id:'pdfLayout',label:local(['工作表组织','Worksheet layout']),value:'tables',options:[
+      {value:'tables',label:local(['每张表单独输出','One sheet per table'])},
+      {value:'pages',label:local(['按页分表，跳过无表页','One sheet per page, skipping pages without tables'])},
+      {value:'continuous',label:local(['合并相邻续表，省略重复表头','Join adjacent continuations and omit repeated headers'])},
+    ]}]:format==='docx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'flow',options:[
       {value:'flow',label:local(['流式排版，可编辑文字和表格','Reflow with editable text and tables'])},
       {value:'fixed',label:local(['固定版面，每页转成一张图片','Fixed layout with one image per page'])},
     ]}]:format==='pptx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'layers',options:[
@@ -5367,7 +5371,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     app.pdfForm(anchor,[{id:'pages',label:local(['转换页码范围','Pages to convert']),value:initial},...numberOptions,...layoutOptions],async ({pages='',pdfCellMode,pdfLayout})=>{
       const selected=pdfPageRange(pages,total,80);
       if(!selected.length) throw new RangeError(local(['请选择 1 至 80 个有效 PDF 页码。','Choose 1 to 80 valid PDF pages.']));
-      const converted=await get({view:'pdf-'+format+'-conversion',pages:selected,...(format==='xlsx'?{pdfCellMode}:{pdfLayout})},signal);
+      const converted=await get({view:'pdf-'+format+'-conversion',pages:selected,pdfLayout,...(format==='xlsx'?{pdfCellMode}:{})},signal);
       signal.throwIfAborted();
       if(converted.document.revision!==state.revision || document?.revision!==state.revision) {
         throw new Error(local(['PDF 已修改，请重新预览转换。','The PDF changed. Preview the conversion again.']));
@@ -8787,6 +8791,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if(version===undefined||result.document.revision!==version||document?.revision!==version)
               throw new Error(local(['PDF 已变更，请重新选择表格。','The PDF changed. Select the table again.']));
             return {version,content:result.content};
+          },
+          async exportTable(page,tableId,version,signal){
+            const result=await get({view:'pdf-xlsx-conversion',pages:[page],pdfLayout:{tableId}},signal);
+            signal.throwIfAborted();
+            if(result.document.revision!==version||document?.revision!==version)
+              throw new Error(local(['PDF 已变更，请重新选择表格。','The PDF changed. Select the table again.']));
+            showPdfXlsxConversion(app,result.content,signal,downloadOfficeAsset);
           },
           async commit(edit,version,signal){
             const live=await app.api<View>('document.status',scope,signal);

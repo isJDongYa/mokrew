@@ -4,7 +4,7 @@ import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engin
 type Fields=Record<string,unknown>;
 type CellValue=string|number|null;
 type CellMode='display'|'calculate'|'source';
-type Table={mode:CellMode;page:number;values:CellValue[][];merges:string[];headers:string[]};
+type Table={mode:CellMode;page:number;lastPage:number;omittedHeaders:number;values:CellValue[][];merges:string[];headers:string[]};
 const obj=(value:unknown):Fields=>value && typeof value==='object' && !Array.isArray(value)?value as Fields:{};
 const list=(value:unknown):Fields[]=>Array.isArray(value)?value.map(obj):[];
 const str=(value:unknown):string=>typeof value==='string'?value:'';
@@ -35,7 +35,7 @@ function address(r:number,c:number) {
   return column+(r+1);
 }
 
-function worksheet(page:number,cells:Fields[],mode:CellMode):Table {
+function worksheet(page:number,lastPage:number,omittedHeaders:number,cells:Fields[],mode:CellMode):Table {
   let height=0,width=0;
   for (const cell of cells) {
     height=Math.max(height,num(cell.rowIndex)+num(cell.rowSpan)-1);
@@ -51,11 +51,14 @@ function worksheet(page:number,cells:Fields[],mode:CellMode):Table {
     if(cell.role==='TH') headers.push(address(r,c));
     if(h>1||w>1) merges.push(address(r,c)+':'+address(r+h-1,c+w-1));
   }
-  return {mode,page,values,headers,merges};
+  return {mode,page,lastPage,omittedHeaders,values,headers,merges};
 }
 
 export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:DocumentEngine,blank:Uint8Array,
-  filename:string,pages:number[],signal:AbortSignal,mode:unknown='display') {
+  filename:string,pages:number[],signal:AbortSignal,mode:unknown='display',layout:unknown='tables') {
+  const selected=str(obj(layout).tableId);
+  if(selected ? pages.length!==1 : layout!=='tables'&&layout!=='pages'&&layout!=='continuous')
+    throw new RangeError('请选择有效的拆表方式或一张指定表格。');
   if(mode!=='display' && mode!=='calculate' && mode!=='source') throw new Error('未知的 PDF 表格数值转换方式。');
   const full=obj(await source.project(id,{view:'pdf-output-origin'},signal));
   if(!pages.length||pages.length>80||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>num(full.pageCount))) {
@@ -63,22 +66,56 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
   }
   const tables:Table[]=[];
   const warnings:Fields[]=[];
-  for(const page of pages) {
+  for(let start=0;start<pages.length;start++) {
     signal.throwIfAborted();
-    const report=obj(await source.project(id,{view:'pdf-output-tables',page},signal));
+    const first=pages[start]!;
+    if(layout==='continuous'){
+      while(start+1<pages.length && pages[start+1]===pages[start]!+1)start++;
+    }
+    const last=pages[start]!;
+    const report=obj(await source.project(id,{view:'pdf-output-tables',page:first,
+      ...(layout==='continuous'?{lastPage:last}:{})},signal));
     if(report.documentId!==full.documentId || report.revision!==full.revision)
       throw new Error('PDF 已更改，请重新选择要导出的页面。');
     warnings.push(...list(report.warnings));
-    const byTable=new Map<string,Fields[]>();
-    for (const cell of list(report.cells)) {
-      const key=str(cell.table);
-      const cells=byTable.get(key)??[];
-      cells.push(cell);
-      byTable.set(key,cells);
+    const groups=new Map<string,{page:number;lastPage:number;headers:Set<number>;cells:Fields[]}>();
+    const seen=new Set<number>();
+    for(const cell of list(report.cells)){
+      const page=num(cell.page);
+      seen.add(page);
+      if(selected&&cell.table!==selected)continue;
+      const key=str(layout==='continuous'?cell.logicalTable:cell.table);
+      if(!key)throw new Error('无法定位表格来源。');
+      let group=groups.get(key);
+      if(!group){
+        group={page,lastPage:page,headers:new Set(),cells:[]};
+        groups.set(key,group);
+      }
+      group.lastPage=page;
+      if(layout==='continuous'&&cell.repeatedHeader===true){group.headers.add(page);continue}
+      group.cells.push(layout==='continuous'?{...cell,rowIndex:cell.logicalRowIndex}:cell);
     }
-    for (const cells of byTable.values()) {
-      tables.push(worksheet(page,cells,mode));
-      if(mode==='calculate') tables.push(worksheet(page,cells,'source'));
+    if(selected&&!groups.size)throw new Error('没有找到所选表格，请重新选择。');
+    for(let page=first;page<=last;page++)if(!seen.has(page)&&!warnings.some(w=>w.page===page))
+      warnings.push({page,code:'no-reliable-grid'});
+    if(layout==='pages'&&groups.size>1){
+      // All cell anchors, including merged areas, move by the same row offset.
+      const cells:Fields[]=[];
+      let row=0;
+      for(const group of groups.values()){
+        const offset=row;
+        for(const cell of group.cells){
+          const rowIndex=offset+num(cell.rowIndex);
+          cells.push({...cell,rowIndex});
+          row=Math.max(row,rowIndex+num(cell.rowSpan));
+        }
+      }
+      groups.clear();
+      groups.set(String(first),{page:first,lastPage:first,headers:new Set(),cells});
+    }
+    for(const {page,lastPage,cells,headers} of groups.values()){
+      tables.push(worksheet(page,lastPage,headers.size,cells,mode));
+      if(mode==='calculate') tables.push(worksheet(page,lastPage,headers.size,cells,'source'));
     }
   }
   if(!tables.length) {
@@ -94,8 +131,10 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
   await target.open(book(edit,filename,blank));
   try {
     const initial=str((await sheets(edit))[0]?.id);
-    const names=tables.map(({page,mode:kind},i)=>(kind==='source'?'Source ':'Table ')+
-      (mode==='calculate'?Math.floor(i/2)+1:i+1)+' · p'+page);
+    const names=tables.map(({page,lastPage,mode:kind},i)=>layout==='pages'
+      ?(kind==='source'?'Source ':'Page ')+page
+      :(kind==='source'?'Source ':'Table ')+(mode==='calculate'?Math.floor(i/2)+1:i+1)
+        +' · p'+page+(lastPage>page?'–'+lastPage:''));
     target.apply(edit,{kind:'workbook.renameSheet',sheetId:initial,name:names[0]});
     names.slice(1).forEach(name=>target.apply(edit,{kind:'workbook.addSheet',name}));
     const targets=await sheets(edit);
@@ -116,6 +155,7 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
         const rows=table.values.length,columns=table.values[0]!.length;
         const grid=obj(await target.project(reopened,{view:'grid',sheet:sheet.id,rowStart:1,columnStart:1,rowCount:rows,columnCount:columns},signal));
         worksheets.push({name:str(sheet.name),mode:table.mode,page:table.page,rows,columns,
+          ...(table.omittedHeaders?{lastPage:table.lastPage,omittedHeaders:table.omittedHeaders}:{}),
           merges:list(sheet.merges),data:list(grid.rows).flatMap(row=>list(row.cells).map(cell=>({
             row:num(cell.row),column:num(cell.column),
             value:cell.textKind==='number'?Number(cell.rawValue??cell.value):cell.rawValue??cell.value,bold:obj(cell.style).fontWeight===700})))});

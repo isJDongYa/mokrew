@@ -1340,7 +1340,7 @@ export class Documents {
     if(format==='xlsx') {
       const blank=this.createXlsx?.()?.createBlankXlsx();
       if(!blank) throw new Error('Excel 文档引擎不可用。');
-      const converted=await convertPdfToXlsx(provider,id,target,blank,filename,pages,context.signal,cellMode);
+      const converted=await convertPdfToXlsx(provider,id,target,blank,filename,pages,context.signal,cellMode,layout);
       verify();
       return {format,...converted} as const;
     }

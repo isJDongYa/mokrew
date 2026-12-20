@@ -291,7 +291,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if(access?.copy===false) throw new Error('当前 PDF 的用户权限不允许导出内容。');
         const frozen=ast ?? await readOnlyTree(source);
         const {readPdfSemanticAst}=await import('./engine/pdfRuntime/document/pdfSemanticAst.js');
-        const report=readPdfSemanticAst(frozen,{scope:'tables',page:request.page},
+        if(request.lastPage!==undefined && (typeof request.lastPage!=='number'||typeof request.page!=='number'
+          ||request.lastPage<request.page||request.lastPage-request.page>=80))throw new RangeError('表格输出支持连续的 1 至 80 页。');
+        const report=readPdfSemanticAst(frozen,{scope:'tables',page:request.page,lastPage:request.lastPage},
           {filePath:source.name,...engineOptions,readOnly:true,tableExport:true,signal});
         if (!('items' in report) || !report.complete) throw new Error('第 '+request.page+' 页表格未读完，请重新选择页面。');
         const warnings=(report.tableWarnings??[]).map(tableNotice);
@@ -305,7 +307,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const {page,pageId,id,table,rowIndex,columnIndex,rowSpan,columnSpan,role,text,dataType,parts}=record(item);
           // Merged cells and inferred rows can span several source text runs.
           // Keep each run's UTF-16 range and AST anchor from this frozen tree.
-          return {page,pageId,id,table,rowIndex,columnIndex,rowSpan,columnSpan,role,text,dataType,parts};
+          const {logicalTable,logicalRowIndex,repeatedHeader,continuedFrom}=record(item);
+          return {page,pageId,id,table,rowIndex,columnIndex,rowSpan,columnSpan,role,text,dataType,parts,
+            ...(request.lastPage!==undefined?{logicalTable,logicalRowIndex,repeatedHeader,continuedFrom}:{})};
         })};
       }
       if (request.view==='pdf-import-source') {
