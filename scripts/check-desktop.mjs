@@ -2917,6 +2917,7 @@ try {
       pdfPhysicalScreens: ['./check-pdf-viewport-desktop.mjs','pdfViewportFixtures','checkPdfScreensDesktop'],
       pdfNativeScrolling: ['./check-pdf-viewport-desktop.mjs', 'pdfViewportFixtures', 'checkPdfNativeScrollingDesktop'],
       pdfCompactDock: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfCompactDockDesktop'],
+      pdfReviewExchange: ['./check-pdf-review-exchange-desktop.mjs','reviewExchangeFixtures','checkReviewExchange'],
       pdfScope: ['./check-pdf-scope-desktop.mjs','pdfScopeFixtures','checkPdfScopeDesktop'],
       pdfPageCapture: ['./check-pdf-page-capture-desktop.mjs','pdfPageCaptureFixtures','checkPdfPageCaptureDesktop'],
       pdfViewContracts: ['./check-pdf-view-contracts-desktop.mjs','viewFixtures','checkViewContracts'],
