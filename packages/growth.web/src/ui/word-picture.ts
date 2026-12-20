@@ -631,7 +631,7 @@ export type WordDrawingControls = {
   signal?: AbortSignal;
   failed: (error: unknown) => void;
   ratio?:()=>boolean | undefined;
-  quick?: {local:(caption:readonly [string,string])=>string; crop:()=>void; rotate:()=>void};
+  quick?: {local:(caption:readonly [string,string])=>string; crop:()=>void; rotate:()=>void; more:(anchor:HTMLElement)=>void};
   layout?: { label: string; open: (anchor: HTMLElement) => void };
   anchor?: { label: string; locked: boolean; at: (x: number, y: number) => HTMLElement | undefined; move: (paragraph: HTMLElement) => Promise<void> };
 };
@@ -662,6 +662,7 @@ export function renderWordPicture(picture: Fields, image: HTMLImageElement, edit
   if(picture.cropShape)pictureMask(surface,picture,width,height);
   if (picture.pictureStyle) paintPictureStyle(surface,object(picture.pictureStyle));
   if (object(picture.pictureStyle).camera) frame.style.transform=pictureCamera(picture);
+  frame.toggleAttribute('data-word-rotated',numeric(picture.rotation)%180!==0);
   frame.append(surface);
   if (edit) {
     frame.contentEditable = 'false';
@@ -701,7 +702,33 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
     layout.title = label;
     frame.append(layout);
     if (edit.quick) {
-      const {local,crop,rotate} = edit.quick;
+      const {local,crop,rotate,more} = edit.quick;
+      const collapse=element('button','word-picture-fold');
+      const extra=element('button','word-picture-more');
+      for(const control of [collapse,extra]){
+        control.type='button';
+        control.onpointerdown=event=>{event.preventDefault();event.stopPropagation()};
+      }
+      const folded=(hide:boolean)=>{
+        frame.toggleAttribute('data-word-tools-hidden',hide);
+        collapse.title=local(hide?['展开图片工具','Show picture tools']:['收起图片工具','Hide picture tools']);
+        collapse.setAttribute('aria-label',collapse.title);
+        collapse.setAttribute('aria-expanded',String(!hide));
+        collapse.replaceChildren(icon(hide?'plus':'minus'));
+      };
+      folded(false);
+      collapse.onclick=event=>{
+        event.stopPropagation();
+        folded(!frame.hasAttribute('data-word-tools-hidden'));
+        frame.focus({preventScroll:true});
+      };
+      extra.title=local(['更多图片工具','More picture tools']);
+      extra.setAttribute('aria-label',extra.title);
+      extra.setAttribute('aria-haspopup','menu');
+      extra.append(icon('ellipsis'));
+      extra.onclick=event=>{event.stopPropagation();more(extra)};
+      frame.prepend(collapse);
+      frame.append(extra);
       const preview = () => {
         const editor=frame.closest('.document-body');
         const drawingId=frame.dataset.wordPicture;

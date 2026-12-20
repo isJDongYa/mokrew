@@ -78,7 +78,7 @@ export function pictureStyleMenus(tools:OfficeTools,picture:Fields,readOnly:bool
     ] as const).map(([zh,en,borderColor])=>option([zh,en],{borderColor,borderWidth:style.borderWidth||1},style.borderColor===borderColor))),
     branch(['粗细','Weight'],[.5,1,1.5,2,3,4.5,6].map(borderWidth=>option([borderWidth+' 磅',borderWidth+' pt'],
       {borderWidth,borderColor:style.borderColor||'40576A'},style.borderWidth===borderWidth))),
-    {label:tools.label(['其他线条…','More lines…']),run:()=>openStyle(tools,picture,line)},
+    {label:tools.label(['其他线条…','More lines…']),run:()=>openWordPictureStyle(tools,picture,line)},
   ]);
   const camera=object(style.camera);
   const effects=tools.menu(['图片效果','Picture effects'],'sparkles',readOnly?[]:[
@@ -103,19 +103,19 @@ export function pictureStyleMenus(tools:OfficeTools,picture:Fields,readOnly:bool
         .flatMap(([zh,en,preset])=>[-30,30,45].map(longitude=>option([zh+' '+longitude+'°',en+' '+longitude+'°'],
           {camera:{preset,longitude}},camera.preset===preset&&camera.longitude===longitude))),
     ]),
-    {label:tools.label(['更多设置…','More settings…']),separated:true,run:()=>openStyle(tools,picture,effects,true)},
+    {label:tools.label(['更多设置…','More settings…']),separated:true,run:()=>openWordPictureStyle(tools,picture,effects,true)},
   ]);
   const launcher=wordLauncher(tools,['图片样式设置','Picture style settings'],
-    anchor=>openStyle(tools,picture,anchor),!readOnly&&!!picture.inParagraph);
+    anchor=>openWordPictureStyle(tools,picture,anchor),!readOnly&&!!picture.inParagraph);
   return {color,line,effects,launcher};
 }
 
 const title=['图片样式','Picture style'] as const;
 export function pictureStyleTool(tools:OfficeTools,picture:Fields,readOnly:boolean) {
-  return tools.action(title,'paintbrush',anchor=>openStyle(tools,picture,anchor),{disabled:readOnly||!picture.inParagraph});
+  return tools.action(title,'paintbrush',anchor=>openWordPictureStyle(tools,picture,anchor),{disabled:readOnly||!picture.inParagraph});
 }
 
-function openStyle(tools:OfficeTools,picture:Fields,anchor:HTMLElement,effects=false) {
+export function openWordPictureStyle(tools:OfficeTools,picture:Fields,anchor:HTMLElement,effects=false) {
   const original=object(picture.pictureStyle);
   const id=stringValue(picture.drawingId);
   const pane=anchor.closest('.document-pane')??document;

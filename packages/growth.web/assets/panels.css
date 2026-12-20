@@ -2785,17 +2785,22 @@
 .word-picture-anchor-handle:disabled { cursor: not-allowed }
 .word-picture[data-selected] > .word-picture-anchor-handle { display: grid; place-items: center }
 .word-picture-anchor-handle > .icon { inline-size: 12px; block-size: 12px }
-.word-picture-layout-handle {
+:is(.word-picture-layout-handle,.word-picture-more,.word-picture-fold) {
   position: absolute; inset-inline-end: calc(-27px / var(--word-page-zoom, 1));
   inset-block-start: calc(-14px / var(--word-page-zoom, 1)); z-index: 2; display: none; padding: 0;
   inline-size: calc(22px / var(--word-page-zoom, 1)); block-size: calc(22px / var(--word-page-zoom, 1));
   min-block-size: 0; background: var(--word-handle-fill); color: var(--word-object-stroke);
   border: 1px solid var(--word-object-stroke); border-radius: 3px; pointer-events: auto;
 }
-.word-picture[data-selected] > .word-picture-layout-handle { display: grid; place-items: center }
-.word-picture-layout-handle .icon { inline-size: calc(14px / var(--word-page-zoom, 1)); block-size: calc(14px / var(--word-page-zoom, 1)) }
-.word-picture-layout-handle:is(:hover,:focus-visible) { background: var(--word-adjust-fill) }
-.word-picture[data-word-cropping] > :is(.word-picture-handles, .word-picture-anchor-handle, .word-picture-layout-handle) { display: none }
+.word-picture[data-selected] > :is(.word-picture-layout-handle,.word-picture-more,.word-picture-fold) { display: grid; place-items: center }
+:is(.word-picture-layout-handle,.word-picture-more,.word-picture-fold) .icon { inline-size: calc(14px / var(--word-page-zoom, 1)); block-size: calc(14px / var(--word-page-zoom, 1)) }
+:is(.word-picture-layout-handle,.word-picture-more,.word-picture-fold):is(:hover,:focus-visible) { background: var(--word-adjust-fill) }
+.word-picture[data-word-cropping] > :is(.word-picture-handles, .word-picture-anchor-handle, .word-picture-layout-handle, .word-picture-more, .word-picture-fold) { display: none }
+.word-picture[data-word-rotated]:not([data-word-cropping]) { pointer-events: none !important }
+.word-picture[data-word-rotated] :is(.word-picture-surface,.word-picture-anchor-handle) { pointer-events: auto }
+.word-picture > .word-picture-fold { inset-block-start: calc(-40px / var(--word-page-zoom, 1)); border-radius: 50% }
+.word-picture > .word-picture-more { inset-block-start: calc(90px / var(--word-page-zoom, 1)) }
+.word-picture[data-selected][data-word-tools-hidden] > :is(.word-picture-layout-handle,.word-picture-more) { display: none }
 .word-picture[data-word-cropping] > .word-picture-surface { visibility: hidden }
 .word-floating-layer[data-word-cropping] { z-index: 3 !important }
 .word-picture-crop-stage {
@@ -6539,8 +6544,8 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .word-find-more[open] .word-find-form-row { margin-block:6px }
 
 
-.word-picture[data-selected][data-tools-outside] > .word-picture-layout-handle { display:none }
-.word-picture[data-selected][style*="--word-tool-x"] > .word-picture-layout-handle {
+.word-picture[data-selected][data-tools-outside] > :is(.word-picture-layout-handle,.word-picture-more,.word-picture-fold) { display:none }
+.word-picture[data-selected][style*="--word-tool-x"] > :is(.word-picture-layout-handle,.word-picture-more,.word-picture-fold) {
   inset-inline-end:auto; inset-inline-start:calc(var(--word-tool-x) / var(--word-page-zoom,1));
   translate:0 calc(var(--word-tool-y,0px) / var(--word-page-zoom,1))
 }

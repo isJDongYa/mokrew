@@ -338,7 +338,7 @@ import { openWordPrintPreview, wordPrintPaper, wordPrintSelection } from './word
 import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
 import { renderWordWatermark } from './word-watermark.js';
-import { pictureStyleTool } from './word-picture-style.js';
+import { pictureStyleTool, openWordPictureStyle } from './word-picture-style.js';
 import { wordPictureLayers, mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
 import type { WordDrawingControls } from './word-picture.js';
 import { openWordPageNumbers, openWordPageStory, pageNumberBoundary, paperPageNumbers, wordPageStoryTarget, wordStoryTab } from './word-page-story.js';
@@ -11809,14 +11809,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     CSS.highlights.set('echo-word-find', wordSearchHighlight = new Highlight(range));
     refreshWordSearch();
   }
-  // Position in viewport pixels so zoom and horizontal scrolling do not hide the four actions.
+  // Position in viewport pixels so zoom and horizontal scrolling do not hide the picture actions.
   function placePictureTools(frame: HTMLElement) {
     const box = frame.getBoundingClientRect(), viewport = documentRoot.getBoundingClientRect();
     const left = viewport.left + 5, right = viewport.left + documentRoot.clientWidth - 5;
     const top = viewport.top + 5, bottom = viewport.top + documentRoot.clientHeight - 5;
     const onLeft = box.right + 31 > right && box.left - 31 >= left;
     const x = onLeft ? box.left - 31 : Math.max(left, Math.min(box.right + 9, right - 22));
-    const y = Math.min(bottom - 100, Math.max(top,box.top - 14));
+    const extra=frame.querySelector('.word-picture-fold')?26:0;
+    const y = Math.min(bottom - 100-extra, Math.max(top+extra,box.top - 14));
     frame.toggleAttribute('data-tools-left', onLeft);
     frame.toggleAttribute('data-tools-outside', box.bottom < top || box.top > bottom || box.right < left || box.left > right);
     frame.style.setProperty('--word-tool-x', (x - box.left) + 'px');
@@ -14219,9 +14220,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             canEditPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
             ...wordDrawingControls(image, pictureId, float),
             ratio: () => image.lockAspect===true,
-            quick: {local, crop:()=>startWordPictureCrop(pictureId), rotate:()=>command({command:{
+            quick: image.pictureUnavailable ? undefined : {local, crop:()=>startWordPictureCrop(pictureId), rotate:()=>command({command:{
               kind:'word.setImageProperties', drawingId:pictureId, rotation:(number(image.rotation)+90)%360,
-            }})},
+            }}),more:anchor=>{
+              if(wordTarget.picture?.drawingId!==pictureId||!wordEditable())return;
+              app.popups.menu(anchor,[
+                {label:local(['替换图片','Replace picture']),icon:'image-up',run:()=>replaceWordPicture(view,anchor,pictureId)},
+                {label:local(['图片样式…','Picture style…']),icon:'paintbrush',run:()=>openWordPictureStyle(view.tools,image,anchor)},
+                {label:local(['旋转','Rotate']),icon:'rotate-cw',children:wordPictureTurns(view,image),run:()=>{}},
+                {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:wordPictureWrapActions(view,image,true),run:()=>{}},
+              ]);
+            }},
             layout: {
               label: local(['布局选项', 'Layout options']),
               open: anchor => {
