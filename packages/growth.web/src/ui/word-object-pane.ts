@@ -68,6 +68,9 @@ export function wordObjectPane(items: WordObjectItem[], selected: string | undef
     list.append(row);
     for(const child of options.children?.(item)??[]){
       const sub=element('li','word-object-child');
+      const depth=child.id.split('/').length;
+      sub.setAttribute('aria-level',String(depth+1));
+      sub.style.paddingInlineStart=24+Math.min(6,depth-1)*14+'px';
       const name=button(child.name,event=>options.selectChild?.(item.id,child.id,event.metaKey||event.ctrlKey||event.shiftKey),'corner-down-right');
       name.append(element('span','',child.name));
       name.dataset.wordObjectChild=child.id;

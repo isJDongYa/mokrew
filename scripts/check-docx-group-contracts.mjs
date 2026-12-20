@@ -64,6 +64,19 @@ select(key,'D116','nested',()=>({read,archive:true,command:nested,
   inspect(bytes,prior){assert.equal(fallback(bytes),fallback(prior));return {fallback:'unchanged'}},
 }));
 
+const move={...nested,operation:'move',deltaX:11,deltaY:-20};
+select(key,'D116','nested-movement',()=>({read,archive:true,command:move,
+  invalid:[{...move,deltaX:'11'},{...move,deltaY:.25},{...move,deltaY:undefined},{...move,deltaX:Number.MAX_SAFE_INTEGER},
+    {...move,parentIds:[]},{...move,parentIds:['104']},{...move,drawingIds:['103','103']}],
+  verify(a,b){
+    const expected=clean(a.value),target=expected[0].group[0].children[1].children[0];
+    target.x+=move.deltaX;target.y+=move.deltaY;
+    assert.deepEqual(b.value,expected);
+    return target;
+  },
+  inspect(bytes,prior){assert.equal(fallback(bytes),fallback(prior));return {fallback:'unchanged'}},
+}));
+
 select(key,'D116','rotate-reflect',()=>({read,archive:true,command:{kind:'word.ungroupShapes',drawingId:'75'},
   invalid:[{kind:'word.ungroupShapes',drawingId:'102'}],
   verify(a,b){

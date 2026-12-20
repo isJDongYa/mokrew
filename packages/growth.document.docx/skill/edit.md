@@ -16,4 +16,8 @@
 3. `{"kind":"word.mergeTableCells","tableId":"T","startCellId":"A","endCellId":"B"}` 只在确认内容处理方式后执行。重读表格的 column、colSpan、跨行关系和主单元格。不能继续写已合并掉的 ID。
 4. 多个独立变更可用 `{"kind":"document.batch","commands":[…]}`。逐项传完整命令。同段多次改字注意偏移变化，优先用一次 replaceFoundRanges。不要猜测前一操作将生成的节点 ID。提交后核对 change、实际 revision 和每个目标。
 
+## 组内对象
+
+从 `drawings` 详情读取外组的 `drawingId`。在 `group.items` 中沿子组读取 `modelId`，仅选择同一父组下的成员。例 `{"kind":"word.transformGroupMembers","drawingId":"75","parentIds":["102"],"drawingIds":["103"],"operation":"move","deltaX":11,"deltaY":-20}`。位移是父组 `padding` 坐标系的整数单位。直接成员用 `parentIds:[]`。重读坐标、父级和同级节点，确认外层锚点及相邻内容未变。
+
 [指南](guide.md) · [原生命令字段](../common/command.md) · [命令索引](commands.md)

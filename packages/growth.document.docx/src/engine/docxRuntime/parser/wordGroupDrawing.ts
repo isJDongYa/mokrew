@@ -8,7 +8,7 @@ import { readWordPictureCrop } from '../wordPictures.js';
 
 type XmlElement = Parameters<typeof transform>[0] & { name: { namespaceUri: string; localName: string } };
 type Rect = ReturnType<typeof rectangle>;
-type Transform = ReturnType<typeof transform>;
+type Transform = ReturnType<typeof transform> & {name?:string};
 type Resource = { resourceId: string; relationshipId: string };
 type Relationship = (relationshipId: string) => Resource | undefined;
 type RelatedDrawing = (kind: 'chart' | 'ink', relationshipId: string) => { partPath: string; model: unknown } | undefined;
@@ -146,7 +146,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
         const kind = ink ? 'ink' : 'chart';
         const content = relationship && resolveDrawing(kind, relationship);
         const named = child(item, 'cNvPr') ?? child(child(item, ink ? 'nvContentPartPr' : 'nvGraphicFramePr'), 'cNvPr');
-        if (content) items.push({ kind, ...transform(child(item, 'xfrm')), modelId:attr(named, 'id'), ...content });
+        if (content) items.push({ kind, ...transform(child(item, 'xfrm')), modelId:attr(named, 'id'), name:attr(named,'name'), ...content });
         else issues.add(localName);
         continue;
       }
@@ -155,9 +155,10 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
         const image = child(child(item, 'blipFill'), 'blip');
         const related = relationId(image, 'embed') ?? relationId(image, 'link');
         const resource = related && resolvePicture(related);
-        const modelId = attr(child(child(item, 'nvPicPr'), 'cNvPr'), 'id');
+        const identity=child(child(item, 'nvPicPr'), 'cNvPr');
+        const modelId=attr(identity,'id');
         const crop = readWordPictureCrop(child(item,'blipFill'));
-        if (resource) items.push({ kind:'picture', ...transform(child(geometry,'xfrm')), ...resource, modelId, ...(crop ? {crop} : {}) });
+        if (resource) items.push({ kind:'picture', ...transform(child(geometry,'xfrm')), ...resource, modelId, name:attr(identity,'name'), ...(crop ? {crop} : {}) });
         else issues.add(localName);
         continue;
       }
@@ -170,7 +171,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
         const box=standalone&&!local.width&&!local.height?{...local,...frame}:local;
         const geometryDetail = readWordShapeGeometry(geometry, box.width, box.height);
         const refs=shapeStyleReferences(item,geometry,theme,formats);
-        items.push({ kind:'shape', ...box, modelId, geometry:geometryName, ...(geometryDetail ? { geometryDetail } : {}),
+        items.push({ kind:'shape', ...box, modelId, name:attr(identity,'name'), geometry:geometryName, ...(geometryDetail ? { geometryDetail } : {}),
           ...refs, fill:paint(geometry, theme) ?? refs.fill ?? paint(properties, theme), stroke:paint(line, theme) ?? refs.stroke,
           strokeWidth:number(attr(line, 'w')) || refs.strokeWidth || 0,
           label:standard&&namespaceUri===uri?shapeLabel(item):parseLabel(child(item, 'txSp') ?? item, theme),
@@ -179,7 +180,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
       }
       issues.add(localName);
     }
-    return { ...box, kind:'group', modelId, padding, items };
+    return { ...box, kind:'group', modelId, name:attr(identity,'name'), padding, items };
   }
   const tree = readGroup(root, 0, frame);
   const viewport = { x:tree.x, y:tree.y, width:tree.width, height:tree.height };

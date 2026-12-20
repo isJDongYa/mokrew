@@ -1,5 +1,5 @@
 import { wordSplitButton } from './word-split-button.js';
-import { wordAlignmentItems } from './word-grouping.js';
+import { wordAlignmentItems,wordGroupActions } from './word-grouping.js';
 import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js';
 import { rasterizeWordSvg } from './word-vector-icon.js';
 import { paintPictureStyle,pictureStyleTool,pictureStyleMenus,pictureCamera } from './word-picture-style.js';
@@ -253,7 +253,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
       tools.primary(tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false))),
       tools.menu(['旋转','Rotate'],'rotate-cw',readOnly?[]:wordPictureTurns(view,picture)),
       tools.menu(['图片对齐','Align pictures'],'align-center',()=>wordAlignmentItems(view)),
-      layer('forward'),layer('backward'),
+      layer('forward'),layer('backward'),...wordGroupActions(view),
       view.wordObjects && tools.action(['选择窗格','Selection pane'],'list-tree',view.wordObjects.toggle,{pressed:view.wordObjects.active()}),
       view.wordObjects && tools.action(['框选对象','Select objects by rectangle'],'box-select',view.wordObjects.toggleBox,
         {pressed:view.wordObjects.boxActive(),disabled:readOnly || picture.placement!=='floating'})),

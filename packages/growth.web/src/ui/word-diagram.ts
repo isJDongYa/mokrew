@@ -1,3 +1,4 @@
+import { groupViewport } from './word-grouping.js';
 import { element,button } from './dom.js';
 import { renderWordChart } from './word-chart.js';
 import { renderWordInk } from './word-ink.js';
@@ -150,18 +151,20 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
     const items=records(group.items);
     const layers=surfaces(items,viewport,viewport.width,picture);
     if (group.kind==='shape-group' && layers.length===1 && items[0]?.kind==='group') {
-      function markMembers(parent:HTMLElement,members:Fields[],path:string[]) {
+      function markMembers(parent:HTMLElement,group:Fields,path:string[]) {
+        groupViewport.set(parent,bounds(object(group.padding)));
+        const members=records(group.items);
         for (const node of parent.querySelectorAll<HTMLElement>(':scope > [data-diagram-model]')) {
           const id=node.dataset.diagramModel!;
           const member=members.find(m=>m.modelId===id);
           if(!member||!/^\d+$/u.test(id))continue;
           const address=[...path,id];
           node.dataset.wordGroupChild=address.join('/');
-          node.dataset.wordGroupLabel=stringValue(member.name || member.geometry || member.kind)+' '+address.join(' › ');
-          if(member.kind==='group')markMembers(node,records(member.items),address);
+          node.dataset.wordGroupLabel=stringValue(member.name) || stringValue(member.geometry || member.kind)+' '+address.join(' › ');
+          if(member.kind==='group')markMembers(node,member,address);
         }
       }
-      markMembers(layers[0]!,records(items[0].items),[]);
+      markMembers(layers[0]!,items[0],[]);
     }
     frame.append(...layers);
   }

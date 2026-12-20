@@ -255,7 +255,7 @@ import { renderWordChart } from './word-chart.js';
 import { placeWordDrawingConnections } from './word-shape-connections.js';
 import { bindDiagramNodes, clearDiagramNode, renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
 import { renderWordShape } from './word-shape-geometry.js';
-import { wordAlignmentItems, wordCanGroup, wordGroupSelection } from './word-grouping.js';
+import { wordAlignmentItems, wordCanGroup, wordGroupItems, wordGroupSelection } from './word-grouping.js';
 import { renderWordTextBox, wordTextBoxFlows, emptyWordBoxFlows } from './word-text-box.js';
 import { exportSheetPrintPdf, exportSheetSelectionImage, officeArchive, printOfficePages } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
@@ -14285,8 +14285,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           });
         }
         if (legacyPicture) rendered.dataset.wordVmlImage = pictureId;
+        const inlineGroup=image.placement==='inline' && image.drawingId && obj(image.group).kind==='shape-group';
         if (!story && !printing && wordEditable() && word.trackChanges !== true
-          && obj(obj(word.settings).documentProtection).enforcement !== true && wordCanGroup(image)) {
+          && obj(obj(word.settings).documentProtection).enforcement !== true && (wordCanGroup(image) || inlineGroup)) {
+          if (inlineGroup) rendered.dataset.wordGroupInline='';
           rendered.dataset.wordGroupMember = text(image.drawingId);
           rendered.toggleAttribute('data-word-locked-aspect',image.lockAspect===true);
           rendered.dataset.wordGroupKind = text(image.drawingKind) || 'image';
@@ -16470,7 +16472,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const selected=member?.hasAttribute('data-word-group-selected') && grouping.homeArrangement();
     const selectionCommand=selected && (selected.ungroup || selected.group);
     if (canChange && word.trackChanges!==true && selectionCommand) {
-      return [tools.item(['组合','Group'],selected.group,'group'),tools.item(['取消组合','Ungroup'],selected.ungroup,'ungroup'),
+      return [...wordGroupItems(view),
         {label:local(['对齐','Align']),children:wordAlignmentItems(view),run:()=>{}}];
     }
     const contentsParagraph=target.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph;
@@ -16679,7 +16681,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           {label:local(['更改图片','Change picture']),icon:'image-up',run:()=>{},children:[{
             label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(view,frame,drawingId),
           }]},
-          tools.item(['组合','Group'],undefined,'group'),
+          ...wordGroupItems(view),
           arrange('forward'),arrange('backward'),
           {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:wordPictureWrapActions(view,current,true),run:()=>{}},
           {label:local(['设置对象格式…','Format object…']),icon:'settings',run:()=>{
@@ -20590,6 +20592,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     closeWordFormatBar?.();
     closeWordPictureCrop(false);
     const groupedObjects = grouping.ids(), groupedMembers = grouping.childIds();
+    const resumeChildFocus=groupedMembers.length && window.document.activeElement?.hasAttribute('data-word-group-selected');
     const resumeGroupTab = groupedObjects.length && officeRibbon.snapshot().current==='word-shapes';
     grouping.clear();
     documentRoot.replaceChildren();
@@ -21509,6 +21512,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (objectFrame && !groupedObjects.length && !wordHistorySelection && window.document.activeElement === window.document.body
             && host.isConnected && !host.closest('[hidden]')) objectFrame.focus({preventScroll:true});
           grouping.restore(groupedObjects,groupedMembers);
+          if (resumeChildFocus && grouping.childIds().length && window.document.activeElement===window.document.body)
+            documentRoot.querySelector<HTMLElement>('[data-word-group-selected]')?.focus({preventScroll:true});
           if (restoreWordSelection && retained && !picture && !graphic && selected) {
             const start = fragmentAt(paragraphId, retained.start);
             const end = fragmentAt(paragraphId, retained.end, true);

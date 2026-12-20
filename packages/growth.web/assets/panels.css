@@ -6755,8 +6755,7 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .word-text-box-placement[data-geometry=diamond] { clip-path: polygon(50% 0,100% 50%,50% 100%,0 50%) }
 .word-text-box-placement[data-geometry=rightArrow] { clip-path: polygon(0 25%,65% 25%,65% 0,100% 50%,65% 100%,65% 75%,0 75%) }
 .word-text-box-placement > img { width: 100%; height: 100%; opacity: .8 }
-.word-shape-group [data-word-child-selected] { outline: 2px solid var(--word-object-stroke); outline-offset: 2px }
-.word-object-child { padding-inline-start: 24px }
+.word-shape-group [data-word-child-selected] { cursor: move; touch-action: none; outline: 2px solid var(--word-object-stroke); outline-offset: 2px }
 .word-object-child button { width: 100%; justify-content: flex-start; gap: 5px; text-align: left }
 .word-object-child button[aria-pressed=true] { color: var(--text); background: var(--selected) }
 .word-table-swatch { display: grid; grid-template-columns: repeat(3,1fr); inline-size: 40px; block-size: 22px; background: white; margin-inline: auto }

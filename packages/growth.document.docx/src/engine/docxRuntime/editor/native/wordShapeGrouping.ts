@@ -12,7 +12,7 @@ type Rect = { x: number; y: number; width: number; height: number };
 type Context = { root: Xml; body: Xml; wordNamespace: string };
 type SectionOrigin = {section:number;left:number;top:number};
 export const groupOrigins=Symbol('DOCX grouping coordinate origins');
-type Command = { kind: string; drawingIds?: string[]; drawingId?: string; operation?: string; parentIds?:string[];
+type Command = { kind: string; drawingIds?: string[]; drawingId?: string; operation?: string; parentIds?:string[]; deltaX?:number; deltaY?:number;
   [groupOrigins]?:ReadonlyMap<string,SectionOrigin> };
 type FloatingShape = {
   drawing: Xml; anchor: Xml; data: Xml; shape: Xml; identity: Xml; position: Rect; z: number; coordinateSpace: string;
@@ -88,11 +88,62 @@ function leafIdentity(node: Xml, fallback?: Xml): Xml | undefined {
   return properties;
 }
 
-function frameSource(frame: FloatingShape, child: Xml, box: Rect, id: string, name: string, z: number, alternate?: Xml): Xml {
+// An anchored picture has two independent sets of nonvisual properties
+// (wp:docPr and pic:cNvPr). A grouped picture only has pic:cNvPr. Present
+// the frame's label there and keep differing source labels in a scoped
+// extension until the picture becomes independent again.
+const pictureLabels='urn:mokrew:word:picture-labels:1';
+const labels=['name','title','descr'] as const;
+function groupPicture(frame:FloatingShape,picture:Xml,identity:Xml) {
+  const ns=frame.data.name.namespaceUri;
+  if (labels.some(key=>attr(frame.identity,key)!==attr(identity,key))) {
+    let list=child(identity,'extLst');
+    if (!list) {
+      list=newNode('a','extLst',ns,{});
+      identity.children.push(list);
+    }
+    const source=newNode('mk','picture',pictureLabels,{});
+    for (const key of labels) {
+      set(source,key,attr(identity,key));
+      set(identity,key,attr(frame.identity,key));
+    }
+    list.children.push(newNode('a','ext',ns,{uri:pictureLabels},[source]));
+  }
+  const lock=child(child(frame.anchor,'cNvGraphicFramePr'),'graphicFrameLocks');
+  if (boolean(attr(lock,'noChangeAspect'))) {
+    const properties=childAt(childAt(picture,'nvPicPr'),'cNvPicPr');
+    let own=child(properties,'picLocks');
+    if (!own) {
+      own=newNode('a','picLocks',ns,{});
+      properties.children.unshift(own);
+    }
+    set(own,'noChangeAspect','1');
+  }
+}
+
+function releasePicture(identity:Xml) {
+  const list=child(identity,'extLst');
+  if (!list) return identity;
+  const entry=children(list).find(e=>e.name.localName==='ext' && attr(e,'uri')===pictureLabels);
+  const source=child(entry,'picture');
+  if (!entry || !source || source.name.namespaceUri!==pictureLabels) return identity;
+  list.children.splice(list.children.indexOf(entry),1);
+  if (!list.children.length) identity.children.splice(identity.children.indexOf(list),1);
+  const frame=cloneOoxmlNode(identity);
+  for (const key of labels) set(identity,key,attr(source,key));
+  return frame;
+}
+
+function frameSource(frame: FloatingShape, drawingPart: Xml, box: Rect, id: string, name: string, z: number, alternate?: Xml): Xml {
   const output = cloneOoxmlNode(frame.drawing);
   const anchor = children(output).find(node=>placement.has(node.name.namespaceUri) && node.name.localName==='anchor')!;
   const identity = childAt(anchor,'docPr');
   set(anchor,'relativeHeight',z);
+  if (!alternate && drawingPart.name.namespaceUri===wpg) {
+    // A frame lock on the first picture must not leak to its siblings.
+    const lock=child(child(anchor,'cNvGraphicFramePr'),'graphicFrameLocks');
+    if (lock) set(lock,'noChangeAspect',undefined);
+  }
   anchor.attributes = anchor.attributes.filter(item=>!drawingIdentity(anchor,item.name));
   const attributes = alternate?.attributes ?? [];
   set(identity,'id',id); set(identity,'name',name);
@@ -107,8 +158,8 @@ function frameSource(frame: FloatingShape, child: Xml, box: Rect, id: string, na
     base.children = [{kind:'text',value:String(Math.round(offset))}];
   }
   const data = childAt(childAt(anchor,'graphic'),'graphicData');
-  set(data,'uri',child.name.namespaceUri);
-  data.children = [child];
+  set(data,'uri',drawingPart.name.namespaceUri);
+  data.children = [drawingPart];
   return output;
 }
 
@@ -260,6 +311,18 @@ function transformChildren(parts:Xml[],command:Command) {
     return {transform,x,y,width,height};
   });
   const operation=command.operation;
+  if (operation==='move') {
+    const {deltaX,deltaY}=command;
+    if (deltaX===undefined || deltaY===undefined || !Number.isSafeInteger(deltaX) || !Number.isSafeInteger(deltaY))
+      throw new Error('请提供组内坐标系中的整数位移');
+    for (const item of members) {
+      item.x+=deltaX;
+      item.y+=deltaY;
+      if (!Number.isSafeInteger(item.x) || !Number.isSafeInteger(item.y)) throw new Error('组内坐标超出范围');
+    }
+    for (const item of members) setBox(item.transform,item);
+    return;
+  }
   if (operation==='clockwise' || operation==='counterclockwise') {
     for (const item of members) {
       const degrees=scalar(attr(item.transform,'rot')??'0')+(operation==='clockwise'?90:-90)*60000;
@@ -330,7 +393,10 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
       const node = cloneOoxmlNode(frame.shape);
       if (node.name.namespaceUri===wpg) node.name=ooxmlName(node.name.prefix,'grpSp',wpg);
       const identity=leafIdentity(node,frame.identity);
-      if (identity) set(identity,'id',attr(frame.identity,'id'));
+      if (identity) {
+        set(identity,'id',attr(frame.identity,'id'));
+        if (identity===pictureIdentity(node)) groupPicture(frame,node,identity);
+      }
       setBox(drawingTransform(node)!,{...frame.position,x:frame.position.x-left,y:frame.position.y-top});
       bindShapeNamespaces(node);
       return node;
@@ -361,6 +427,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   const flipY=boolean(attr(transform,'flipV')) ? -1 : 1;
   const radians=turn*Math.PI/10800000;
   const cosine=Math.cos(radians), sine=Math.sin(radians);
+  const baseLayer=Math.max(0,group.z-parts.length+1);
   const layers=parts.map((part,index)=>{
     const child=cloneOoxmlNode(part);
     const change=drawingTransform(child)!;
@@ -385,8 +452,9 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
       child.children.splice(child.children.indexOf(identity),1);
     }
     const id=allocateId(used,nativeId(attr(identity,'id')));
+    const frame=identity && identity===pictureIdentity(child) ? releasePicture(identity) : identity;
     bindShapeNamespaces(child);
-    return frameSource(group,child,position,id,attr(identity,'name') || 'Shape ' + id,group.z+index,identity);
+    return frameSource(group,child,position,id,attr(frame,'name') || 'Shape ' + id,baseLayer+index,frame);
   });
   const parent=findParent(context.root,group.drawing);
   if (!parent) throw new Error('无法定位组合的原生锚点');
