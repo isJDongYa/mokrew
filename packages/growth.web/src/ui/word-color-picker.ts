@@ -1,4 +1,5 @@
-import { button, element, field, input } from './dom.js';
+import { button, element, field, input, textButton } from './dom.js';
+import type { WordColorSampler } from './word-color-sample.js';
 import { object, solidColor } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
 
@@ -40,8 +41,8 @@ export function wordShadingColor(choice:Fields) {
 }
 
 export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown,
-  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false, surface?:'paragraph'|'cell', selectedTheme?:unknown) {
-  const {option, current, open} = wordColorPalette(tools,word,value,change,preview,holdTarget,surface,selectedTheme);
+  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false, surface?:'paragraph'|'cell', selectedTheme?:unknown, sample?:WordColorSampler) {
+  const {option, current, open} = wordColorPalette(tools,word,value,change,preview,holdTarget,surface,selectedTheme,undefined,sample);
   const trigger = tools.action(surface || split ? option : ['字体颜色', 'Font color'], surface==='cell'?'paint-bucket':split?'chevron-down':'type', open, { compact: true, disabled: !change });
   if(!split)trigger.classList.add('office-color', 'word-color-trigger');
   trigger.style.setProperty('--office-swatch', current || 'var(--word-paper-ink)');
@@ -52,7 +53,7 @@ export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown
 export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknown,
   change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined,
   surface?:'paragraph'|'cell'|'underline'|'table'|'edge'|'page', selectedTheme?:unknown,
-  pageCommands?:(anchor:HTMLElement)=>HTMLElement) {
+  pageCommands?:(anchor:HTMLElement)=>HTMLElement, sample?:WordColorSampler) {
   const paint=surface==='paragraph'||surface==='table'||surface==='edge'||surface==='page';
   const storage = tools.app.storage(':word-'+(surface??'font')+'-color-history');
   const option:Caption=surface==='underline' ? ['下划线颜色','Underline color'] :
@@ -283,11 +284,18 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
       more.classList.add('word-more-colors-trigger');
       actions.append(more);
     }
+    let sampling=false;
+    if(sample)actions.append(textButton(tools.label(['取色器','Eyedropper']),()=>{
+      // Keep the text selection until the sampler either commits or cancels.
+      sampling=true;
+      tools.app.popups.close();
+      sample(color=>pick(color),restore);
+    },'pipette','word-more-colors-trigger'));
     if(surface==='page' && pageCommands){
       panel.classList.add('word-background-palette');
       panel.append(pageCommands(anchor));
     }
-    tools.app.popups.open(anchor.getBoundingClientRect(), panel, true, false, 'bottom', () => { preview?.(); restore?.() });
+    tools.app.popups.open(anchor.getBoundingClientRect(), panel, true, false, 'bottom', () => { preview?.(); if(!sampling)restore?.() });
   }
   return {option,current,open};
 }

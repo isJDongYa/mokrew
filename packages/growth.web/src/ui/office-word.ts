@@ -309,7 +309,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const fontSample=parts.map(p=>stringValue(p.paragraph?.text).slice(p.start,p.end)).join(' ');
   const fontSettings=wordFontSettings(view,formatting,fontSample,word);
   const { family, size, switches, underline, highlight, color } = wordFontControls(tools, formatting, false, word,
-    previewColor, view.holdWordColorTarget, view.previewWordFont, view.wordTypography,true,fontSettings.underline);
+    previewColor, view.holdWordColorTarget, view.previewWordFont, view.wordTypography,true,fontSettings.underline,view.pickWordColor);
   // Details remain in the group's full popup and in command search when the Dock is narrow.
   function detail<T extends HTMLElement>(control: T): T {
     control.dataset.wordDetail = '';
@@ -1457,7 +1457,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       canDecorate?choice=>dispatch({kind:'word.setPageBackground',color:choice.color,image:null,...(choice.gradient?{gradient:choice.gradient}:{}),
         ...(choice.themeColor?{themeColor:choice.themeColor,themeTint:choice.tint,themeShade:choice.shade}:{})}):undefined,
       view.previewWordBackground,undefined,'page',word.pageBackgroundTheme,
-      anchor=>wordBackgroundCommands(view,word,anchor,markTools().open));
+      anchor=>wordBackgroundCommands(view,word,anchor,markTools().open),view.pickWordColor);
     const gallery=tools.action(palette.option,'paint-bucket',palette.open,{disabled:!canDecorate});
     gallery.setAttribute('aria-haspopup','dialog');
     wordBackgroundMenu(view,word,gallery);

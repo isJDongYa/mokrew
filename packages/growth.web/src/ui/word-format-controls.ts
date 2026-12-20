@@ -501,7 +501,8 @@ export function lastWordFormat(tools:OfficeTools):LastFormat {
 
 export function wordFontControls(tools: OfficeTools, formatting: ReturnType<typeof wordRunFormatting>, floating = false,
   word: Fields = {}, previewColor?: (color?: string) => void, holdColorTarget?: () => (() => void) | undefined,
-  previewFont?: (format?: Fields) => void, typography?: WordTypography, split=false, moreUnderlines?:(anchor:HTMLElement)=>void) {
+  previewFont?: (format?: Fields) => void, typography?: WordTypography, split=false, moreUnderlines?:(anchor:HTMLElement)=>void,
+  sample?:import('./word-color-sample.js').WordColorSampler) {
   const { canFormat, format, formats, patch, pressed, toggle, uniform } = formatting;
   const mixed = tools.label(['混合', 'Mixed']);
   const valueFor = (key: string) => key === 'fontFamily'
@@ -601,7 +602,7 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
     canFormat ? values => {
       last.color=values;
       tools.app.act(() => tools.dispatch(patch(values)!));
-    } : undefined, previewColor, holdColorTarget,split,undefined,format.themeColor);
+    } : undefined, previewColor, holdColorTarget,split,undefined,format.themeColor,sample);
   if (mixedColor) {
     color.dataset.wordMixedColor = '';
     color.setAttribute('aria-description', tools.label(['混合', 'Mixed']));
