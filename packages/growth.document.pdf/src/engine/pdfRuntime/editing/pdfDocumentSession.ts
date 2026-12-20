@@ -233,6 +233,8 @@ function deletionGroup(model, page, annotation) {
     return members;
 }
 
+const textStyleCommands = new Set(['pdf.setTextStyle', 'pdf.replaceTextWithFont', 'pdf.reflowTextBlock', 'pdf.clearTextStyle']);
+
 function validatePdfCommand(model, command) {
     if (!command || typeof command.kind !== 'string') {
         throw new TypeError('PDF edit command requires a kind');
@@ -289,10 +291,9 @@ function validatePdfCommand(model, command) {
         planPdfPageImport(model,command);
         return;
     }
-    if (['pdf.setTextStyle','pdf.replaceTextWithFont','pdf.reflowTextBlock','pdf.clearTextStyle'].includes(command.kind)) {
-        planPdfTextStyle(model,command);
-        return;
-    }
+    // The typography planner validates and constructs the mutation in one pass.
+    // A second pass here would measure text without the session's font resources.
+    if (textStyleCommands.has(command.kind)) return;
     if (command.kind === 'pdf.setTextBlockGeometry') {
         validatePdfTextBlockGeometry(command);
         return;
@@ -734,7 +735,7 @@ function buildPdfMutation(model, commands, environmentBonds) {
 }
 
 function planPdfMutation(model, commands, environmentBonds) {
-    const separately = { 'pdf.transformPageContent': planPdfContentTransform, 'pdf.importAnnotations': buildPdfAnnotationImport, 'pdf.importPages': planPdfPageImport, 'pdf.setTextStyle': planPdfTextStyle,
+    const separately = { 'pdf.transformPageContent': planPdfContentTransform, 'pdf.importAnnotations': buildPdfAnnotationImport, 'pdf.importPages': planPdfPageImport,
         'pdf.setRequirementPenalty': planPdfRequirementPenalty,
         'pdf.setAttachmentCollectionValues': planPdfAttachmentCollectionValues,
         'pdf.setAttachmentThumbnail': planPdfAttachmentThumbnail,
@@ -745,13 +746,13 @@ function planPdfMutation(model, commands, environmentBonds) {
         'pdf.setRichMediaInitialView': planPdfRichMediaInitialView,
         'pdf.setClassic3dPlacement': planPdfClassic3dPlacement,
         'pdf.setClassic3dNodeVisibility': planPdfClassic3dNodeVisibility,
-        'pdf.replaceTextWithFont': planPdfTextStyle, 'pdf.reflowTextBlock': planPdfTextStyle, 'pdf.clearTextStyle': planPdfTextStyle,
         'pdf.writeOcrTextLayer': buildPdfOcrLayers,
         'pdf.writeOcrEditableBlocks': buildPdfOcrLayers, 'pdf.editOcrBlock': buildPdfOcrLayers,
         'pdf.setStructureElement': planPdfStructureMutation, 'pdf.setStructureOrder': planPdfStructureMutation,
         'pdf.setStructureTableHeaders': planPdfStructureMutation, 'pdf.tagContent': planPdfContentTag,
         'pdf.writeContentsPage': buildPdfContentsPage, ...graphicObjectPlanners };
     const [operation] = commands;
+    if (textStyleCommands.has(operation.kind)) return planPdfTextStyle(model, operation, environmentBonds);
     if (operation.kind === 'pdf.setTextBlockGeometry') return planPdfTextBlockGeometry(model, operation, environmentBonds);
     if (operation.kind==='pdf.replaceImageOccurrence' && operation.target?.nested) return planPdfNestedImageReplacement(model,operation);
     if (operation.kind==='pdf.replaceText' && operation.target?.formText)

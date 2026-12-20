@@ -331,6 +331,24 @@ export async function checkXlsxReview({ openOffice, reopenSavedOffice, readable,
   passed('XLSX-R022','XLSX-R054','XLSX-E279','XLSX-E280','XLSX-E281','XLSX-E282','XLSX-E283','XLSX-E284');
 }
 
+async function checkReviewMarker(evaluate, ui, selector) {
+  const box = await evaluate(`(() => {
+    const marker = ${ui(selector)}, style = getComputedStyle(marker, '::before');
+    const hit = marker.getBoundingClientRect(), cell = marker.closest('td').getBoundingClientRect();
+    return { zoom: marker.currentCSSZoom, width: parseFloat(style.width), height: parseFloat(style.height),
+      color: style.backgroundColor, shape: style.clipPath, hitWidth: hit.width, hitHeight: hit.height,
+      top: hit.top - cell.top, end: cell.right - hit.right };
+  })()`);
+  assert.equal(box.color, 'rgb(215, 38, 36)');
+  assert.ok(box.shape.startsWith('polygon') && Math.abs(box.top) <= 2 && Math.abs(box.end) <= 2, JSON.stringify(box));
+  // The pseudo-element reports CSS pixels. The hit rectangle includes worksheet zoom.
+  // Chromium lays out both on a 1/64-pixel grid.
+  for (const [actual, expected] of [[box.width * box.zoom, 6], [box.height * box.zoom, 6],
+    [box.hitWidth, 11], [box.hitHeight, 11]]) {
+    assert.ok(Math.abs(actual - expected * box.zoom) <= 1 / 64 + 1e-5, JSON.stringify(box));
+  }
+}
+
 export async function checkXlsxReviewRibbon({activeDocument,call,evaluate,hit,host,mouseClick,mousePoint,openOffice,pressEnter,readable,resize,shot,ui,until,passed}){
   const grid='.worksheet-grid:not([hidden])',editor='.sheet-review[data-note-editor]',nav='.sheet-review-navigation';
   const cell=ref=>grid+' td[data-cell="'+ref+'"]', marker=ref=>cell(ref)+' .worksheet-review-marker';
@@ -420,8 +438,7 @@ export async function checkXlsxReviewRibbon({activeDocument,call,evaluate,hit,ho
     await gone('.sheet-review');
   }
   for(const ref of ['B4','B8']){
-    const style=await evaluate('(()=>{const e='+ui(marker(ref))+',s=getComputedStyle(e,"::before");return [s.width,s.height,s.backgroundColor,e.getBoundingClientRect().width]})()');
-    assert.deepEqual(style,['6px','6px','rgb(215, 38, 36)',11]);
+    await checkReviewMarker(evaluate,ui,marker(ref));
   }
   await select('B4');
   await action(ribbon('显示'));
@@ -508,10 +525,8 @@ export async function checkXlsxReviewMarker({activeDocument,call,evaluate,host,m
   await openOffice(xlsxReviewMarkerFixtures[0],grid);
   const initial=await status();
   await until(()=>evaluate('Boolean('+ui(marker)+')'),'F4 threaded comment marker');
-  const box=await evaluate('(()=>{const td='+ui(cell)+',mark='+ui(marker)+',s=getComputedStyle(mark,"::before"),m=mark.getBoundingClientRect(),r=td.getBoundingClientRect();return {color:s.backgroundColor,width:s.width,height:s.height,hit:m.width,top:m.y-r.y,end:r.right-m.right,shape:s.clipPath,text:td.innerText}})()');
-  assert.match(box.text,/Synthetic sample/);
-  assert.deepEqual([box.color,box.width,box.height,box.hit],['rgb(215, 38, 36)','6px','6px',11]);
-  assert.ok(Math.abs(box.top)<=2&&Math.abs(box.end)<=2&&box.shape.startsWith('polygon'),JSON.stringify(box));
+  await checkReviewMarker(evaluate,ui,marker);
+  assert.match(await evaluate(ui(cell)+'.innerText'),/Synthetic sample/);
   await shot('review-f4-marker');
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(marker)});
   await until(()=>evaluate(ui(bubble)+'?.innerText.includes("Check station name against the source list.")'),'F4 source thread hover');

@@ -1,3 +1,5 @@
+import type { SlidePanelState } from './slide-editor-host.js';
+
 type SlideFocusHost = {
   panel: HTMLElement;
   navigation: HTMLElement;
@@ -9,7 +11,7 @@ type SlideFocusHost = {
   ribbon: HTMLElement;
   reading: HTMLElement;
   signal: AbortSignal;
-  readonly master: boolean;
+  panes: SlidePanelState;
   currentSlideSurface(): HTMLElement | null;
   focusCurrentSlide(surface: HTMLElement): void;
   scheduleRibbon(): void;
@@ -37,7 +39,7 @@ export function mountSlideFocus(host: SlideFocusHost) {
       || event.ctrlKey || event.metaKey || event.altKey || !(event.target instanceof HTMLElement)) return;
     const visible = (node: HTMLElement | undefined | null) => Boolean(node?.isConnected
       && !node.matches(':disabled') && !node.closest('[hidden], [inert]') && node.getClientRects().length);
-    const activePage = host.master ? documentRoot.querySelector<HTMLElement>('.office-master-paper') : currentSlideSurface();
+    const activePage = host.panes.master ? documentRoot.querySelector<HTMLElement>('.office-master-paper') : currentSlideSurface();
     const usable = (area: HTMLElement, selector: string) => [...area.querySelectorAll<HTMLElement>(selector)].find(visible);
     const regions = [
       { area: navigation, control: usable(navigation, '[data-slide-number][aria-current="page"], [data-master-part][aria-current="page"], .office-nav-item[tabindex="0"]') },

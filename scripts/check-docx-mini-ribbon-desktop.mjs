@@ -144,15 +144,15 @@ async function clipboard(ctx,which){
     }
   }else await edit(()=>run('粘贴'));
   assert.equal(await visible(bar),false);
-  assert.equal(await selected(),'');
-  await finish([cut?108:102],before,({state})=>{
+  await ctx.until(async()=>await selected()==='', 'collapse the replaced paper range after the edit is painted');
+  await finish([cut?108:102],before,async ({state})=>{
+    assert.equal(await selected(),'');
     assert.equal(sameOutside(state,before,cut?0:2).map(c=>c.text).join(''),cut?'':'水位');
   });
 }
 export const checkCopy=ctx=>clipboard(ctx,'copy');
 export const checkPaste=ctx=>clipboard(ctx,'paste');
 export const checkCut=ctx=>clipboard(ctx,'cut');
-
 
 export async function checkOptions(ctx){
   const {d,run,list,log,shotAt,esc,selected,clip}=await start(ctx,'mini-options',{data:rich});
@@ -251,7 +251,6 @@ export const checkColorOptions=ctx=>format(ctx,'color-options',116,'字体颜色
 export const checkFamily=ctx=>format(ctx,'family',104,'字体','eastAsiaFont','宋体',{option:'.word-font-combo-option[aria-label="宋体"]',popup:'.word-font-combo-menu'});
 export const checkSize=ctx=>format(ctx,'size',105,'字号','fontSize',24,{option:'.word-font-combo-option[aria-label^="小一"]',popup:'.word-font-combo-menu'});
 
-
 async function steps(ctx,grow){
   const {run,edit,d,finish,inspect,before,selected,shotAt,log,value}=await start(ctx,grow?'mini-grow':'mini-shrink');
   const change=async(label,pt,stage)=>{
@@ -311,7 +310,6 @@ async function painter(ctx,context){
 }
 export const checkBrush=ctx=>painter(ctx,false);
 export const checkContextBrush=ctx=>painter(ctx,true);
-
 
 export async function checkPlain(ctx){
   const {choose,list,log,edit,before,finish}=await start(ctx,'mini-plain',{data:rich,context:true});

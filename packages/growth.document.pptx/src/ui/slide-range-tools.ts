@@ -1,27 +1,21 @@
 import { previewFrame } from '@mokrew/workbench/ui/pointer-gesture';
 import type { createSlideCanvasMenus } from './slide-canvas-menus.js';
-import type { createSlideClipboardSelection } from './slide-clipboard-selection.js';
+import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
 import { slideInlineSelection } from './slide-inline-text.js';
 import type { SlideTextRange } from './slide-text-drafts.js';
 
 export type SlideRangeHost = {
-  documentRoot: HTMLElement;
-  lifetime: AbortSignal;
+  commands: Pick<SlideEditorHost['commands'], 'scheduleRibbon' | 'syncRibbon' | 'ribbonPending'>;
   menus: Pick<ReturnType<typeof createSlideCanvasMenus>, 'closeTools' | 'showTools'>;
-  range: SlideTextRange | undefined;
   readonly formatting: boolean;
-  readonly ribbonPending: boolean;
   formattingInputActive(): boolean;
-  syncRibbon(): void;
-  scheduleRibbon(): void;
 };
 
-type Canvas = Pick<Parameters<typeof createSlideClipboardSelection>[0],
-  'app' | 'editable' | 'currentSlideSurface' | 'inlineEditors'>;
+type Canvas = Pick<SlideEditorCursor, 'app' | 'documentRoot' | 'lifetime' | 'editable' | 'currentSlideSurface' | 'inlineEditors' | 'range'>;
 
 export function mountSlideRangeTools(canvas: Canvas, host: SlideRangeHost) {
-  const { documentRoot, lifetime, menus, scheduleRibbon, syncRibbon } = host;
-  const { app, currentSlideSurface, inlineEditors } = canvas;
+  const { menus, commands } = host;
+  const { app, documentRoot, lifetime, currentSlideSurface, inlineEditors } = canvas;
   const paper = documentRoot.ownerDocument;
   const view = paper.defaultView;
   if (!view) throw new Error('Slide text tools require a mounted document');
@@ -33,7 +27,7 @@ export function mountSlideRangeTools(canvas: Canvas, host: SlideRangeHost) {
     if (!pointer?.refreshRibbon) return;
     rangeFrame.cancel();
     pointer.refreshRibbon = false;
-    if (canvas.editable) syncRibbon();
+    if (canvas.editable) commands.syncRibbon();
   }
   function finishPointer(openTools = false): void {
     // A fast release may precede the last queued selectionchange. Update the
@@ -72,7 +66,7 @@ export function mountSlideRangeTools(canvas: Canvas, host: SlideRangeHost) {
   }
 
   function select(surface: HTMLElement, range: SlideTextRange, findEditor: () => HTMLElement | null, showToolbar = true): void {
-    host.range = range;
+    canvas.range = range;
     CSS.highlights?.delete('office-slide-selection');
     // The editor's native selection and our offsets stay live during a drag.
     // Refresh after one frame without movement, or immediately on release.
@@ -90,14 +84,14 @@ export function mountSlideRangeTools(canvas: Canvas, host: SlideRangeHost) {
         rangeFrame.cancel();
         pointer.refreshRibbon = false;
       }
-      scheduleRibbon();
+      commands.scheduleRibbon();
     }
     if (!showToolbar || range.end <= range.start) {
       dismiss();
       return;
     }
     const show = () => {
-      if (host.range !== range || surface !== currentSlideSurface() || host.formattingInputActive()) return;
+      if (canvas.range !== range || surface !== currentSlideSurface() || host.formattingInputActive()) return;
       const editor = findEditor();
       const focused = paper.activeElement;
       if (editor && focused && focused !== editor && app.popups.returnsFocusTo(focused, editor)) return;
@@ -108,7 +102,7 @@ export function mountSlideRangeTools(canvas: Canvas, host: SlideRangeHost) {
     const schedule = () => toolbarFrame.schedule(show);
     // On release the range and formatting controls have already been flushed.
     // Keep the deferred path when a separate ribbon refresh is still pending.
-    if (pointer) pointer.show = () => host.ribbonPending ? schedule() : show();
+    if (pointer) pointer.show = () => commands.ribbonPending ? schedule() : show();
     else schedule();
   }
 

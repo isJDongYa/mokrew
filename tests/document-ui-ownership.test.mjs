@@ -191,10 +191,10 @@ test('slide selections stay scoped to each viewport, ignoring hidden or locked d
     {id:'visible'}, {id:'group',hidden:true,children:[{id:'child'}]},
     {id:'locked',locks:{noSelect:true},children:[{id:'inherited'}]},
   ]};
-  const selection = {ids:['missing','child','inherited','visible']};
-  const first = createSlideSelection({selection}), second = createSlideSelection({selection});
+  const cursor = {shapes:['missing','child','inherited','visible']};
+  const first = createSlideSelection(cursor, {}), second = createSlideSelection(cursor, {});
   first.remember(page.id);
-  selection.ids.length = 0;
+  cursor.shapes.length = 0;
   assert.equal(second.recall(page), undefined);
   assert.deepEqual(first.recall(page).ids, ['visible']);
   assert.deepEqual(first.available(page, {ids:['child','inherited']}, true).ids, ['child']);
@@ -203,7 +203,7 @@ test('slide selections stay scoped to each viewport, ignoring hidden or locked d
 });
 
 test('restoring a slide checks table merges and chart visibility against the current AST view', () => {
-  const focus = createSlideSelection({});
+  const focus = createSlideSelection({}, {});
   const page = {elements:[
     {id:'t',type:'table',columns:[{},{},{}],rows:[{cells:[
       {id:'a',row:0,column:0}, {id:'b',row:0,column:1}, {id:'c',row:0,column:2,horizontalMerge:true},
@@ -223,15 +223,16 @@ test('restoring a slide checks table merges and chart visibility against the cur
 
 test('slide navigation tracks copied active page, last-page deletion and retained thumbnail focus', () => {
   const thumbnails = {ids:new Set()}, changes = [];
-  const host = {
-    slides:['a','b','c','d'].map(id=>({id})), index:0, thumbnails,
+  const cursor = {
+    presentation:{slides:['a','b','c','d'].map(id=>({id}))}, slide:0, thumbnails,
     documentRoot:{querySelector:()=>null}, openPage:number=>changes.push(number),
-    syncThumbnails:focused=>changes.push([focused,thumbnails.pivot,...thumbnails.ids]),
   };
-  const focus = createSlideSelection(host);
+  const focus = createSlideSelection(cursor, {
+    syncThumbnails:focused=>changes.push([focused,thumbnails.pivot,...thumbnails.ids]),
+  });
   focus.finishNavigation({kind:'copy',active:'b',slideIds:['a','b']},undefined,new Set(['a','b']));
   assert.deepEqual(changes,[4,['d','d','c','d']]);
-  host.slides.pop();
+  cursor.presentation.slides.pop();
   focus.finishNavigation({kind:'delete',active:'d',position:3});
   assert.deepEqual(changes.slice(-2),[3,['c','c','c']]);
   focus.finishNavigation({kind:'retain',active:'b'},{ids:['a','d','b']});

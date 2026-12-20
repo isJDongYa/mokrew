@@ -5,9 +5,8 @@ import { previewSlideAnimations } from './slide-animation-playback.js';
 import { slidePaintCss } from './slide-background.js';
 import { slideTargets } from './slide-canvas-controls.js';
 import { slidePaletteCss, type SlideColor } from './slide-color-picker.js';
-import type { SlideMasterSelection } from './slide-master-view.js';
+import type { SlideEditorCursor, SlidePanelState } from './slide-editor-host.js';
 import type { createPresentationMedia } from './slide-media-frame.js';
-import type { SlideCommandContext } from './slide-operations.js';
 import { slideDimensions } from './slide-player.js';
 import type { SlideAssetScope } from './slide-resources.js';
 import { slideBackgroundPattern } from './slide-shape-geometry.js';
@@ -15,28 +14,19 @@ import { openSlideShapeMerge, type SlideMergeOperation, type SlideMergePreview }
 import { playSlideTransition, previewUsesPreviousSlide } from './slide-transition-player.js';
 
 type SlidePreviewHost = {
-  ribbon: HTMLElement;
+  panes: SlidePanelState;
   inspector: HTMLElement;
-  documentRoot: HTMLElement;
   media: ReturnType<typeof createPresentationMedia>;
-  lifetime: AbortSignal;
-  readonly signal?: AbortSignal;
-  readonly master?: SlideMasterSelection;
-  readonly presentation: Fields;
-  readonly revision?: number;
-  readonly pageChoice: number;
-  readonly selectionChoice: number;
   readonly animation?: string;
   selectAnimation(id: string, target: string, control: string): void;
   prepare(surface: HTMLElement): void;
   renderPrevious(base: Fields, previous: Fields): HTMLElement;
   renderSample(base: Fields, item: Fields, work: SlideAssetScope): HTMLElement;
-  read(fields: Fields, signal?: AbortSignal): Promise<{ content: Fields }>;
 };
 
-export function createSlideEditorPreview(context: SlideCommandContext, host: SlidePreviewHost) {
-  const { app, currentSlide, currentSlideSurface } = context;
-  const { ribbon, inspector, documentRoot, media, read } = host;
+export function createSlideEditorPreview(context: SlideEditorCursor, host: SlidePreviewHost) {
+  const { app, ribbon, documentRoot, currentSlide, currentSlideSurface, read } = context;
+  const { inspector, media, panes } = host;
   const local = (caption: Caption) => officeLabel(app, caption);
   let editorSlidePreview: {
     kind: 'animation' | 'transition' | 'background' | 'merge'; surface: HTMLElement; controller: AbortController; animationId?: string;
@@ -74,8 +64,8 @@ export function createSlideEditorPreview(context: SlideCommandContext, host: Sli
     syncSlidePreviewControls();
     const { signal } = controller;
     const finish = () => { if (editorSlidePreview?.controller === controller) stopSlidePreview() };
-    host.lifetime.addEventListener('abort', finish, { once: true, signal });
-    host.signal?.addEventListener('abort', finish, { once: true, signal });
+    context.lifetime.addEventListener('abort', finish, { once: true, signal });
+    context.signal?.addEventListener('abort', finish, { once: true, signal });
     window.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || window.document.querySelector('.overlay-layer :is(.form-popover, .menu)')) return;
       event.preventDefault();
@@ -105,7 +95,7 @@ export function createSlideEditorPreview(context: SlideCommandContext, host: Sli
   function previewSlideBackground(fill: string | Fields): (() => void) | undefined {
     const surface = currentSlideSurface();
     if (!surface) return;
-    const { width, height } = slideDimensions(host.presentation, currentSlide());
+    const { width, height } = slideDimensions(context.presentation, currentSlide());
     const background = typeof fill === 'string' ? fill : fill.kind === 'pattern'
       ? slideBackgroundPattern(fill, width, height) : slidePaintCss(fill);
     if (!background) return;
@@ -146,12 +136,12 @@ export function createSlideEditorPreview(context: SlideCommandContext, host: Sli
     const parent = slideTargets(list(item.elements)).find(({ shape }) => shape.id === first)?.parent;
     const node = surface.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(first) + '"]');
     if (!node?.parentElement) return;
-    const size = obj(host.presentation.slideSize), children = obj(parent?.childBounds), rect = obj(parent?.bounds);
+    const size = obj(context.presentation.slideSize), children = obj(parent?.childBounds), rect = obj(parent?.bounds);
     const frame = { x: number(children.x), y: number(children.y),
       width: number(children.width) || number(rect.width) || number(size.width),
       height: number(children.height) || number(rect.height) || number(size.height) };
     if (!(frame.width > 0 && frame.height > 0)) return;
-    const pageChoice = host.pageChoice, selectionChoice = host.selectionChoice;
+    const pageChoice = context.pageChoice, selectionChoice = context.selectionChoice;
     const signal = beginSlidePreview('merge', surface);
     const spec = { slideId: item.id, shapeIds: ids, operation };
     openSlideShapeMerge(app, anchor, label, node.parentElement, frame, signal, async () => {
@@ -161,10 +151,10 @@ export function createSlideEditorPreview(context: SlideCommandContext, host: Sli
       return content as SlideMergePreview;
     }, async revision => {
       await context.pendingMutation;
-      if (!context.editable || pageChoice !== host.pageChoice || selectionChoice !== host.selectionChoice
+      if (!context.editable || pageChoice !== context.pageChoice || selectionChoice !== context.selectionChoice
         || currentSlide().id !== spec.slideId) return;
       const { content } = await read({ view: 'presentation-revision' });
-      if (!context.editable || currentSlide().id !== spec.slideId || content.revision !== revision || pageChoice !== host.pageChoice || selectionChoice !== host.selectionChoice) {
+      if (!context.editable || currentSlide().id !== spec.slideId || content.revision !== revision || pageChoice !== context.pageChoice || selectionChoice !== context.selectionChoice) {
         throw new Error(local(['所选形状已更新。请重新预览合并。', 'The selected shapes changed. Preview the merge again.']));
       }
       await context.edit({ kind: 'presentation.mergeShapes', ...spec });
@@ -172,7 +162,7 @@ export function createSlideEditorPreview(context: SlideCommandContext, host: Sli
   }
 
   function previewSlideTransition(): void {
-    const base = host.presentation;
+    const base = context.presentation;
     const pages = list(base.slides);
     const current = pages[context.slide];
     const surface = currentSlideSurface();
@@ -220,20 +210,20 @@ export function createSlideEditorPreview(context: SlideCommandContext, host: Sli
   function previewSlideTheme(command?: Fields): void {
     themePreview?.abort();
     themePreview = undefined;
-    const version = host.revision;
+    const version = context.document?.revision;
     if (!command || !context.editable || version === undefined) return;
-    const selection = host.master;
+    const selection = panes.master;
     const surface = selection ? documentRoot.querySelector<HTMLElement>('.office-master-paper') : currentSlideSurface();
     if (!surface) return;
     const pageId = currentSlide().id;
-    const base = host.presentation;
+    const base = context.presentation;
     const controller = themePreview = new AbortController();
-    const signal = AbortSignal.any([controller.signal, host.lifetime, ...(host.signal ? [host.signal] : [])]);
+    const signal = AbortSignal.any([controller.signal, context.lifetime, ...(context.signal ? [context.signal] : [])]);
     const close = () => controller.abort();
     const timer = window.setTimeout(() => {
       void (async () => {
         const { content } = await read({ view: 'presentation-theme-preview', ...command, pageId, designPartPath: selection?.partPath }, signal);
-        if (signal.aborted || version !== host.revision || !surface.isConnected || host.master !== selection) return;
+        if (signal.aborted || version !== context.document?.revision || !surface.isConnected || panes.master !== selection) return;
         const page = obj(content.page);
         const parent = obj(content.master);
         const auxiliary = surface.dataset.masterCanvas && surface.dataset.masterCanvas !== 'slide';
@@ -253,7 +243,7 @@ export function createSlideEditorPreview(context: SlideCommandContext, host: Sli
         rendered.dataset.themeSample = text(command.themePartPath);
         rendered.inert = true;
         await work.ready();
-        if (signal.aborted || !surface.isConnected || host.revision !== version || host.master !== selection || currentSlide().id !== pageId) return;
+        if (signal.aborted || !surface.isConnected || context.document?.revision !== version || panes.master !== selection || currentSlide().id !== pageId) return;
         surface.append(rendered);
         signal.addEventListener('abort', () => rendered.remove(), { once: true });
       })().catch(() => close());

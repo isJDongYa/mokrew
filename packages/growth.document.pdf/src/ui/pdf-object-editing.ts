@@ -16,7 +16,6 @@ type ObjectHost = PdfOutputHost & MenuHost & {
   readonly document?: { mode: 'read' | 'edit' };
   readonly reader?: Reader;
   readonly selection: PdfSelection;
-  readonly filling: boolean;
   runCommand(tab:string, command:string): void;
   choose: OfficeView['file'];
   select(pick: PdfSelection): void;
@@ -25,13 +24,13 @@ type ObjectHost = PdfOutputHost & MenuHost & {
   refresh(): void;
 };
 
-export function createPdfObjectEditing(host: ObjectHost) {
+export function createPdfObjectEditing(host: ObjectHost, mode: { readonly filling: boolean }) {
   const { app, documentRoot } = host;
   const local = (caption: Caption) => officeLabel(app, caption);
   const editable = () => host.document?.mode === 'edit' && !host.lifetime.aborted;
   const canModify = () => editable() && object(host.snapshot.pdfAccess).modify !== false
     && host.snapshot.pdfCertifiedAnnotationsOnly !== true && host.snapshot.pdfLegacyPageReorderOnly !== true;
-  const canDesign = () => canModify() && !host.filling && object(host.snapshot.pdfAccess).form !== false;
+  const canDesign = () => canModify() && !mode.filling && object(host.snapshot.pdfAccess).form !== false;
   const changed = () => new Error(local(['PDF 已修改，请重新选择要设置的对象','The PDF changed. Select the object again.']));
   let focus: { owner: string; revision: number; field: Element; label: string } | undefined;
 
@@ -122,7 +121,7 @@ export function createPdfObjectEditing(host: ObjectHost) {
 
   function fieldProperties() {
     const { document, selection, signal } = host;
-    if (!document || !editable() || !signal || !selection.field || host.filling) return;
+    if (!document || !editable() || !signal || !selection.field || mode.filling) return;
     const { revision } = document;
     showPdfFieldEditor(app, selection, records(host.snapshot.formFields), canDesign(), signal,
       edit => applyProperty(edit, revision, selection));

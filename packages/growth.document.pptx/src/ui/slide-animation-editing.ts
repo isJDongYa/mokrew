@@ -1,24 +1,21 @@
 import { records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { drawSlideMotion, mountSlideMotionPath, type MotionDrawing } from './slide-motion-path.js';
 import type { createSlideEditorPreview } from './slide-editor-preview.js';
-import type { SlideCommandContext } from './slide-operations.js';
+import type { SlideEditorCursor } from './slide-editor-host.js';
 
 type AnimationHost = {
-  documentRoot: HTMLElement;
   inspector: HTMLElement;
   propertiesTitle: HTMLElement;
   preview: ReturnType<typeof createSlideEditorPreview>;
-  lifetime: AbortSignal;
-  readonly signal?: AbortSignal;
   readonly open: boolean;
   reveal(): void;
   selectShape(targetId: string): void;
   syncRibbon(): void;
 };
 
-export function createSlideAnimationEditing(context: SlideCommandContext, host: AnimationHost) {
-  const { app, currentSlide, currentSlideSurface } = context;
-  const { documentRoot, inspector, propertiesTitle, preview } = host;
+export function createSlideAnimationEditing(context: SlideEditorCursor, host: AnimationHost) {
+  const { app, documentRoot, currentSlide, currentSlideSurface } = context;
+  const { inspector, propertiesTitle, preview } = host;
   let activeSlideAnimation: string | undefined;
   let slideMotionPath: { surface: HTMLElement; target: HTMLElement; animationId: string; source: string;
     overlay: HTMLElement; controller: AbortController } | undefined;
@@ -63,10 +60,10 @@ export function createSlideAnimationEditing(context: SlideCommandContext, host: 
         && slideMotionPath.animationId === animationId && slideMotionPath.source === source && slideMotionPath.overlay.isConnected) return;
     slideMotionPath?.controller.abort();
     slideMotionPath = undefined;
-    if (!surface || !target || !source || !host.signal || host.signal.aborted) return;
+    if (!surface || !target || !source || !context.signal || context.signal.aborted) return;
     const slideId = currentSlide().id;
     const controller = new AbortController();
-    const signal = AbortSignal.any([host.lifetime, host.signal, controller.signal]);
+    const signal = AbortSignal.any([context.lifetime, context.signal, controller.signal]);
     const overlay = mountSlideMotionPath(app, surface, target, source, { motionOrigin: effect?.motionOrigin, motionAngle: effect?.motionAngle }, signal, (motionPath, handle) => app.act(async () => {
       await editSlideAnimation({ kind: 'presentation.updateAnimation', slideId, animationId, motionPath });
       const updated = slideMotionPath;
@@ -84,7 +81,7 @@ export function createSlideAnimationEditing(context: SlideCommandContext, host: 
     if (!node || !surface || !slideId || !context.editable) return;
     const known = new Set(list(currentSlide().animations).map(effect => effect.id));
     preview.stop('animation');
-    drawSlideMotion(app, surface, node, type, host.signal ?? host.lifetime, motionPath => app.act(async () => {
+    drawSlideMotion(app, surface, node, type, context.signal ?? context.lifetime, motionPath => app.act(async () => {
       if (!context.editable || !surface.isConnected || currentSlide().id !== slideId) return;
       await context.edit({ kind: 'presentation.addAnimation', slideId, shapeId, motionPath,
         preset: 'motion-path', durationMs: 2000, trigger: 'onClick' });

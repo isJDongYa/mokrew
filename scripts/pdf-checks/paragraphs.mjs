@@ -1,3 +1,4 @@
+import { environmentBonds } from './support/raster.mjs';
 import { engine, out, parse, read, sample, save, setup, sha, verifier } from './support/runtime.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -96,7 +97,7 @@ test('PDF-K-100 1000-page AST reflows only the affected line, compare a fresh mo
   const content=Array.from({length:19},(_,i)=>'Parcel '+String(1000+i)+' ').join('');
   const layout={text:content,width:295,height:224,indent:0,lineHeight:22,align:'left'};
   const cmd=layout=>({...edit(row,page,layout),kind:'pdf.reflowTextBlock'});
-  const measure=(model,options)=>plan(model,cmd(options),'layout').layout;
+  const measure=(model,options)=>plan(model,cmd(options),environmentBonds,'layout').layout;
   const original=measure(session.model,layout);
   assert.equal(original.work.processed,10);
   const changed={...layout,text:content.slice(0,80)+'7'+content.slice(81)};

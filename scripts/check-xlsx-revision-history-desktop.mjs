@@ -76,6 +76,9 @@ export async function checkXlsxRevisionHistory({ openOffice, reopenSavedOffice, 
   await pressEnter(formula, '183');
   await gridValue('Revenue', 'B4', '183');
   await gridValue('Revenue', 'B5', '549');
+  // Enter commits and advances the focus. Inspect the changed cell, not its formula dependent.
+  await until(() => evaluate('Boolean(' + ui(td('B5') + '.worksheet-active-cell') + ')'), 'advance to B5 after entering the new value');
+  await select('B4');
   await hit('open the Review ribbon', '.document-ribbon [role=tab][aria-label="审阅"]');
   await show(ribbon);
   await filterRevenue();

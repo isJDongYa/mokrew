@@ -103,11 +103,17 @@ export async function checkXlsxSortControls({project,tree,activeDocument,host,ui
   await wait(tool('排序选项')+':disabled');
   await wait(tool('排序')+':disabled');
   await shot('sort-table-column');
+  async function checkRange(ref) {
+    const first = ref.split(':')[0];
+    await wait(cell(first)+'.worksheet-active-cell');
+    assert.equal(await read(name), first);
+    assert.equal(await evaluate(ui(name)+'.getAttribute("aria-description")'), ref);
+  }
   for(const ref of ['A1:F1048576','C2:C9','C5:G8']){
     await pressEnter(name,ref);
     await frames();
     await wait(tool('排序选项')+':disabled');
-    assert.equal(await read(name),ref);
+    await checkRange(ref);
     await shot('sort-table-'+ref.split(':')[0]);
   }
   await pressEnter(name,'C5:C12');
@@ -119,7 +125,7 @@ export async function checkXlsxSortControls({project,tree,activeDocument,host,ui
   await shot('sort-table-inside');
   await close();
   await wait(cell('A3')+':not([aria-selected])');
-  assert.equal(await read(name),'C5:C12');
+  await checkRange('C5:C12');
   assert.equal((await status()).revision,before);
   await choose('C5');
   await custom();

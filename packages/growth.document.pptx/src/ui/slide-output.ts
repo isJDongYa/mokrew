@@ -1,9 +1,9 @@
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
-import { captureDocumentRevision, type OutputHost } from '@mokrew/document/ui/document-output';
+import { captureDocumentRevision } from '@mokrew/document/ui/document-output';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { element } from '@mokrew/workbench/ui/elements';
 import { blobBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import type { Tab } from '@mokrew/workbench/workbench';
+import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
 import type { createPresentationMedia } from './slide-media-frame.js';
 import type { SlideAssetScope } from './slide-resources.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
@@ -18,21 +18,15 @@ import { slideNotesDocument } from './slide-notes-document.js';
 import { waitForSlideTextPaint } from './slide-text-paint.js';
 import { planVideo } from './slide-video-scene.js';
 
-type SlideOutputHost = OutputHost & {
-  tab: Tab;
-  scope: {id: string; workspace: Tab['workspaceId']};
-  documentRoot: HTMLElement;
+type SlideRenderer = {
   resources: ReturnType<typeof createPresentationMedia>['resources'];
-  pictureUrl: Parameters<typeof exportSlideBackgroundImage>[2];
-  readonly position: number;
-  currentSlide(): Fields;
-  flush(): Promise<void>;
-  image(run: () => Promise<void>): Promise<void>;
   render(deck: Fields, page: Fields, work: SlideAssetScope): HTMLElement;
 };
 
-export function createSlideOutput(host: SlideOutputHost) {
-  const { app, tab, scope, documentRoot, pictureUrl, currentSlide, resources, render } = host;
+export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCursor, renderer: SlideRenderer) {
+  const { app, tab, scope, pictureUrl } = host;
+  const { currentSlide, documentRoot } = cursor;
+  const { resources, render } = renderer;
   const local = (caption: Caption) => officeLabel(app, caption);
   const captureSource = () => captureDocumentRevision(host, local(['文稿已修改，请重新预览', 'Presentation changed. Reopen the preview.']));
 
@@ -85,11 +79,11 @@ export function createSlideOutput(host: SlideOutputHost) {
     if (!host.signal || !host.document) return;
     const { name } = host.document;
     const { signal, check } = captureSource();
-    const deck = obj(host.snapshot.presentation);
+    const deck = cursor.presentation;
     const pages = list(deck.slides);
     if (!pages.length || signal.aborted) return;
     openPageImages(app, {
-      name: safeFilename(name.replace(/\.[^.]+$/u, ''), 'slides'), count: pages.length, current: host.position + 1, signal,
+      name: safeFilename(name.replace(/\.[^.]+$/u, ''), 'slides'), count: pages.length, current: cursor.slide + 1, signal,
       render: async (page, density, transparent) => {
         check();
         const blob = await rasterSlide(deck, pages[page-1]!, density, transparent);
@@ -109,7 +103,7 @@ export function createSlideOutput(host: SlideOutputHost) {
       await host.flush();
       await host.pending;
       const source = captureSource();
-      const deck = obj(host.snapshot.presentation);
+      const deck = cursor.presentation;
       const page = currentSlide();
       const result = await rasterSlide(deck, page);
       source.check();
@@ -120,7 +114,7 @@ export function createSlideOutput(host: SlideOutputHost) {
   function planSlideVideo(anchor: HTMLElement): void {
     const current = host.document;
     if (!current) return;
-    const looping = obj(obj(host.snapshot.presentation).showProperties).loop === true;
+    const looping = obj(cursor.presentation.showProperties).loop === true;
     app.form(anchor, [
       { id: 'fallback', label: local(['无计时页的停留毫秒数', 'Untimed slide duration (ms)']), type: 'number', value: '5000' },
       { id: 'fps', label: local(['每秒帧数', 'Frames per second']), value: '30',
@@ -143,8 +137,8 @@ export function createSlideOutput(host: SlideOutputHost) {
       await host.pending;
       if (host.document?.id !== current.id) return;
       const { signal, revision, check } = captureSource();
-      const deck = obj(host.snapshot.presentation);
-      const pages = slideShowPages(deck, 'beginning', host.position);
+      const deck = cursor.presentation;
+      const pages = slideShowPages(deck, 'beginning', cursor.slide);
       const size = slideDimensions(deck, pages[0] ?? {});
       const plan = planVideo(pages, { settings: obj(deck.showProperties), fallback: fallbackMs, rounds: looping ? Number(rounds) : 1,
         posters: style === 'posters', events, media: async id => {
@@ -166,7 +160,7 @@ export function createSlideOutput(host: SlideOutputHost) {
   }
 
   function exportSlideNotesDocument(): void {
-    const deck = obj(host.snapshot.presentation);
+    const deck = cursor.presentation;
     const slides = list(deck.slides).map((item, index) => ({
       title: slideTitle(item), number: index + (number(obj(deck.properties).firstSlideNumber) || 1),
       outline: list(item.elements), notes: slideNotes(item),
@@ -177,7 +171,7 @@ export function createSlideOutput(host: SlideOutputHost) {
   }
 
   async function exportSlideBackground(id?: string, design?: Fields): Promise<void> {
-    const presentation = obj(host.snapshot.presentation);
+    const presentation = cursor.presentation;
     const slide = design ?? (id ? list(presentation.slides).find(item => item.id === id) : currentSlide());
     if (!slide) return;
     const fill = obj(obj(slide.background).fill);
@@ -188,7 +182,7 @@ export function createSlideOutput(host: SlideOutputHost) {
   }
 
   async function exportSlideObject(shape: Fields): Promise<void> {
-    const page = (list(obj(host.snapshot.presentation).slides).findIndex(item => item.id === currentSlide().id) + 1);
+    const page = (list(cursor.presentation.slides).findIndex(item => item.id === currentSlide().id) + 1);
     const selector = `.slide-surface[data-document-page="${page}"] [data-slide-shape="${CSS.escape(text(shape.id))}"]`;
     const node = documentRoot.querySelector<HTMLElement>(selector);
     const surface = node?.closest<HTMLElement>('.slide-surface');

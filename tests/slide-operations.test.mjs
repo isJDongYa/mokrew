@@ -19,29 +19,27 @@ test('image fragments encode as a single stream, respecting subarray boundaries'
 function harness() {
   const edits = [], reads = [];
   const slides = [{id:'A'}, {id:'B'}];
-  const deck = {
-    id:'current', revision:4, cursor:2, pageChoice:0, master:false, presentation:{slides,sections:[]},
-    async read(request) { reads.push(request); return {content:deck.plan,document:{revision:deck.revision}}; },
-    commitInput() {},
-  };
+  const deck = { id:'current', panes:{}, commitInput() {} };
   const context = {
     app:{language:'en'}, slide:0, shapes:[], editable:true, pendingMutation:Promise.resolve(),
+    document:{revision:4, cursor:2}, pageChoice:0, presentation:{slides,sections:[]},
     currentSlide:()=>slides[context.slide],
-    async edit(command,intent) { edits.push({command,intent}); deck.cursor++; },
+    async read(request) { reads.push(request); return {content:deck.plan,document:{revision:context.document.revision}}; },
+    async edit(command,intent) { edits.push({command,intent}); context.document.cursor++; },
   };
   const {pages,objects} = createSlideOperations(context,deck);
   return {deck,context,pages,objects,edits,reads,signature:pages.roster().signature};
 }
 
 test('finishing an input that changes the slide order invalidates the previous insertion point', async () => {
-  const {deck,pages,edits,signature} = harness();
-  deck.commitInput = async () => { deck.presentation.slides.reverse(); };
+  const {deck,context,pages,edits,signature} = harness();
+  deck.commitInput = async () => { context.presentation.slides.reverse(); };
   await assert.rejects(pages.edit([{kind:'presentation.addSlide'}],signature), /order changed/);
   assert.deepEqual(edits,[]);
 });
 
 test('native slide paste respects its prepared revision and batches pages in order', async () => {
-  const {deck,pages,reads,edits,signature} = harness();
+  const {deck,context,pages,reads,edits,signature} = harness();
   const native = {kind:'slides',origin:deck.id,token:'test',slideIds:['A','B'],active:'B'};
   deck.plan = {duplicateIds:native.slideIds};
   await pages.paste(2,signature,{plain:'',native});
@@ -54,7 +52,7 @@ test('native slide paste respects its prepared revision and batches pages in ord
     intent:{kind:'copy',active:'B',slideIds:native.slideIds},
   }]);
   let commits = 0;
-  deck.commitInput = async () => { if (++commits===2) deck.revision++; };
+  deck.commitInput = async () => { if (++commits===2) context.document.revision++; };
   await assert.rejects(pages.paste(2,signature,{plain:'',native}), /order changed/);
   assert.equal(edits.length,1);
 });
@@ -64,4 +62,18 @@ test('an object paste cannot follow the user to another slide while waiting for 
   context.pendingMutation = Promise.resolve().then(() => {context.slide=1;});
   await objects.paste({plain:'',native:{kind:'objects',token:'test'}});
   assert.deepEqual(edits,[]);
+});
+
+test('a return to the same slide or a switch to the master supersedes a pending paste', async () => {
+  const {deck,context,objects,edits} = harness();
+  const source = {plain:'',native:{kind:'objects',token:'saved'}};
+  context.pendingMutation = Promise.resolve().then(() => { context.pageChoice += 2 });
+  await objects.paste(source);
+  assert.deepEqual(edits,[]);
+  context.pendingMutation = Promise.resolve().then(() => { deck.panes.master = {partPath:'master'} });
+  await objects.paste(source);
+  assert.deepEqual(edits,[]);
+  delete deck.panes.master;
+  await objects.paste(source);
+  assert.deepEqual(edits.map(edit=>edit.command),[{kind:'presentation.pasteShapes',slideId:'A',clipboardToken:'saved'}]);
 });

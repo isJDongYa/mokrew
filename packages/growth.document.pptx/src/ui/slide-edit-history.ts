@@ -1,0 +1,235 @@
+import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
+import type { OutputHost } from '@mokrew/document/ui/document-output';
+import type { createSlideSelection, SlideNativeSelection } from './slide-selection.js';
+import type { SlideTextSource } from './slide-text-recovery.js';
+import type { FailedSlideText, SlideTextBoxBounds, SlideTextRange } from './slide-text-drafts.js';
+import { slideTargets } from './slide-canvas-controls.js';
+import type { SlideTextEntry } from './slide-inline-text.js';
+import type { SlideMasterSelection } from './slide-master-view.js';
+import type { SlideNavigationEdit } from './slide-navigation.js';
+
+export type SlideEditOptions = {
+  slideNavigation?: SlideNavigationEdit;
+  slideTextSource?: SlideTextSource;
+  slidePlacementBefore?: SlideNativeSelection;
+};
+
+type SlideTextPlacement = {
+  shape: Fields & { id: string };
+  slideId: string;
+  bounds: SlideTextBoxBounds;
+  before: SlideNativeSelection;
+  pageChoice: number;
+  selectionChoice: number;
+  recovery?: FailedSlideText;
+};
+
+// Live selection shared by the command, clipboard and search controllers.
+// Shape IDs preserve their selection order, independently of drawing order.
+export type SlideCursor = {
+  slide: number;
+  pageChoice: number;
+  selectionChoice: number;
+  shapes: string[];
+  cell?: string;
+  cellEnd?: string;
+  chart?: ChartElement;
+  range?: SlideTextRange;
+  placement?: SlideTextPlacement;
+  diagram?: { slideId: unknown; shapeId: unknown; nodeId: string };
+  currentSlide(): Fields;
+  currentSlideSurface(): HTMLElement | null;
+  openPage(index: number): void;
+};
+
+type HistoryTargets = {
+  documentRoot: HTMLElement;
+  slideFocus: ReturnType<typeof createSlideSelection>;
+  panes: { master?: SlideMasterSelection };
+  slideCellEditors: WeakMap<HTMLElement, (range?: SlideTextEntry) => void>;
+  setSlideSelection(ids: string[], surface: Element | null, cell?: string, cellEnd?: string): void;
+  switchSlideMaster(path: string): void;
+  stopPreview(): void;
+};
+
+export function createSlideEditHistory(session: Pick<OutputHost, 'lifetime' | 'snapshot'>,
+  cursor: SlideCursor, targets: HistoryTargets) {
+  const { lifetime } = session;
+  const { currentSlide, currentSlideSurface } = cursor;
+  const { documentRoot, slideFocus, panes, setSlideSelection, slideCellEditors, switchSlideMaster, stopPreview } = targets;
+  const masterChanges = new Map<number, { before: string; after: string }>();
+
+  function mountedPage() {
+    return documentRoot.querySelector('.slide-surface[data-document-page="' + (cursor.slide + 1) + '"]');
+  }
+
+  function restoreMaster(design: Fields, master: SlideMasterSelection, mutation: Fields,
+    direction: unknown, previousCursor: number, nextCursor: number) {
+    const model = obj(session.snapshot.presentation);
+    const before = master.partPath;
+    const changed = direction === 'undo' ? masterChanges.get(previousCursor)?.before
+      : direction === 'redo' ? masterChanges.get(nextCursor)?.after : undefined;
+    const masters = list(model.masters), layouts = list(model.layouts);
+    let after = changed;
+    if (!direction) {
+      for (const key of masterChanges.keys()) if (key >= nextCursor) masterChanges.delete(key);
+      const kind = text(mutation.kind);
+      const added = (name: string, items: Fields[]) => items.find(item =>
+        !list(design[name]).some(older => older.partPath === item.partPath));
+      if (kind === 'presentation.addSlideMaster' || kind === 'presentation.duplicateSlideMaster') {
+        after = text(added('masters', masters)?.partPath);
+      } else if (kind === 'presentation.addSlideLayout') after = text(added('layouts', layouts)?.partPath);
+      else if (kind === 'presentation.deleteSlideLayout') {
+        after = text(obj(list(design.layouts).find(l => l.partPath === before)?.master).partPath);
+      } else if (kind === 'presentation.deleteSlideMaster') after = text(masters[0]?.partPath);
+      if (after) masterChanges.set(nextCursor, { before, after });
+    }
+    if (after && after !== before && [...masters, ...layouts].some(item => item.partPath === after)) {
+      switchSlideMaster(after);
+      documentRoot.closest('.office-workspace')?.querySelector<HTMLElement>('.office-master-nav [aria-current=page]')
+        ?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function focusSlideTableCell(table: Fields, surface: Element | null, row: number, column: number, edit = false): void {
+    const rows = list(table.rows);
+    const atRow = Math.min(row, rows.length - 1);
+    const atColumn = Math.min(column, list(table.columns).length - 1);
+    const cell = rows.flatMap(item => list(item.cells)).find(item => !item.horizontalMerge && !item.verticalMerge
+      && number(item.row) <= atRow && atRow < number(item.row) + Math.max(1, number(item.rowSpan))
+      && number(item.column) <= atColumn && atColumn < number(item.column) + Math.max(1, number(item.columnSpan)));
+    const id = text(cell?.id);
+    setSlideSelection([text(table.id)], surface, id || undefined);
+    const target = id ? surface?.querySelector<HTMLElement>('[data-slide-cell="' + CSS.escape(id) + '"]') : undefined;
+    target?.focus({ preventScroll: true });
+    if (edit && target) slideCellEditors.get(target)?.();
+  }
+
+  function restoreTable(mutation: Fields, shapes: ReturnType<typeof slideTargets>, previousTableCell: string | undefined, moved: boolean) {
+    const table = shapes.find(({ shape }) => shape.id === mutation.shapeId)?.shape;
+    if (!table) return;
+    if (/^presentation\.(?:insert|delete)Table(?:Row|Column)$/u.test(text(mutation.kind))) {
+      const [priorRow, priorColumn] = (previousTableCell ?? '').split(':').slice(-2).map(Number);
+      const rowChange = text(mutation.kind).endsWith('Row');
+      const reference = rowChange ? mutation.referenceRowId ?? mutation.rowId : mutation.referenceColumnId ?? mutation.columnId;
+      const position = Number(text(reference).split(':').at(-1)) + Number(mutation.position === 'after');
+      if (Number.isFinite(position)) {
+        focusSlideTableCell(table, mountedPage(), rowChange ? position : priorRow || 0, rowChange ? priorColumn || 0 : position);
+      }
+    } else if (moved && mutation.kind === 'presentation.splitTableCell'
+      && mutation.rows && mutation.columns && cursor.cell === mutation.cellId) {
+      const [row, col] = text(mutation.cellId).split(':').slice(-2).map(Number);
+      const lastRow = list(table.rows)[row! + number(mutation.rows) - 1];
+      const end = text(list(lastRow?.cells)[col! + number(mutation.columns) - 1]?.id);
+      if (end && end !== cursor.cell) setSlideSelection(cursor.shapes, currentSlideSurface(), cursor.cell, end);
+    } else if (mutation.kind === 'presentation.mergeTableCells') {
+      const coordinates = (value: unknown) => text(value).split(':').slice(-2).map(Number);
+      const [startRow, startCol] = coordinates(mutation.startCellId);
+      const [endRow, endCol] = coordinates(mutation.endCellId);
+      focusSlideTableCell(table, mountedPage(), Math.min(startRow!, endRow!), Math.min(startCol!, endCol!));
+    }
+  }
+
+  // Capture selection before queueing. Compare drawing identities against
+  // the current projection when this write reaches the head of the queue.
+  function beginEdit(data: Fields & SlideEditOptions) {
+    stopPreview();
+    const { slideNavigation, slidePlacementBefore } = data;
+    const pageChoice = cursor.pageChoice;
+    const selectionChoice = cursor.selectionChoice;
+    const beforeSlide = !data.direction ? slidePlacementBefore ?? slideFocus.capture(Boolean(slideNavigation)) : undefined;
+    const design = panes.master && obj(session.snapshot.presentation);
+    return (mutation: Fields) => {
+      const beforeGroup = mutation.kind === 'presentation.ungroupShape'
+        ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)
+        : undefined;
+      const copyingDrawings = mutation.kind === 'presentation.duplicateShapes';
+      const pictureBatch = mutation.kind === 'document.batch' &&
+        !!list(mutation.commands).length && list(mutation.commands).every(command =>
+          command.kind === 'presentation.addImage' && command.slideId === currentSlide().id);
+      const addsDrawing = copyingDrawings || ['presentation.pasteShapes', 'presentation.addTextShape', 'presentation.addShape', 'presentation.addConnector',
+        'presentation.addImage', 'presentation.addTable', 'presentation.addAttachment',
+        'presentation.addVideo', 'presentation.addAudio'].includes(text(mutation.kind))
+        || mutation.kind === 'presentation.processPictures' && mutation.mode === 'stitch';
+      let beforePaste: Set<unknown> | undefined;
+      if (pictureBatch || addsDrawing && mutation.slideId === currentSlide().id) {
+        const drawings = list(currentSlide().elements);
+        beforePaste = new Set(copyingDrawings ? slideTargets(drawings).map(({ shape }) => shape.id) : drawings.map(shape => shape.id));
+      }
+      const beforeSlideInsert = (mutation.kind === 'presentation.addSlide' || slideNavigation?.kind === 'copy' || slideNavigation?.kind === 'insert')
+        ? new Set(list(obj(session.snapshot.presentation).slides).map(page => page.id)) : undefined;
+      const previousTableCell = cursor.cell;
+      return (previousCursor: number, update: { cursor: number }) => {
+        const movedSlideCursor = update.cursor !== previousCursor;
+        const currentSlideIntent = !lifetime.aborted && pageChoice === cursor.pageChoice && selectionChoice === cursor.selectionChoice;
+        if (movedSlideCursor && design && panes.master && !lifetime.aborted) {
+          restoreMaster(design, panes.master, mutation, data.direction, previousCursor, update.cursor);
+        }
+        if (movedSlideCursor && data.direction && currentSlideIntent && !panes.master) {
+          const anchor = slideFocus.history.restore(data.direction, previousCursor, update.cursor);
+          if (anchor) slideFocus.restore(anchor, true);
+        }
+        if (movedSlideCursor && currentSlideIntent) {
+          if (slideNavigation) slideFocus.finishNavigation(slideNavigation, beforeSlide?.thumbnails, beforeSlideInsert);
+          else if (beforeSlideInsert && currentSlide().id === beforeSlide?.slideId) {
+            const pages = list(obj(session.snapshot.presentation).slides);
+            const index = pages.findIndex(page => !beforeSlideInsert.has(page.id));
+            if (index >= 0) cursor.openPage(index + 1);
+          }
+        }
+        if (currentSlideIntent && (pictureBatch || mutation.slideId === currentSlide().id)) {
+          const shapes = slideTargets(list(currentSlide().elements));
+          const ids = Array.isArray(mutation.shapeIds) ? new Set(mutation.shapeIds) : undefined;
+          const grouped = mutation.kind === 'presentation.groupShapes' && ids
+            ? shapes.find(({ shape }) => shape.type === 'group' && list(shape.children).length === ids.size
+              && list(shape.children).every(child => ids.has(child.id)))?.shape
+            : undefined;
+          const merged = movedSlideCursor && mutation.kind === 'presentation.mergeShapes' ? [...ids ?? []].map(text)[0] : undefined;
+          const replacedPlaceholder = movedSlideCursor && text(mutation.placeholderId);
+          if (grouped || beforeGroup || beforePaste && (!copyingDrawings || movedSlideCursor) || replacedPlaceholder || merged) {
+            const surface = mountedPage();
+            let after: string[];
+            if (merged) after = [merged];
+            else if (replacedPlaceholder) after = [replacedPlaceholder];
+            else if (grouped) after = [text(grouped.id)];
+            else if (beforeGroup) {
+              after = list(beforeGroup.shape.children).map(child => {
+                const parent = shapes.find(({ shape }) => shape.id === child.id)?.parent;
+                return text(parent?.groupCompensation && parent.id !== beforeGroup.parent?.id ? parent.id : child.id);
+              });
+            } else if (copyingDrawings) {
+              after = shapes.filter(({ shape, parent }) => !beforePaste?.has(shape.id) && (!parent || beforePaste?.has(parent.id)))
+                .map(({ shape }) => text(shape.id));
+            } else {
+              after = list(currentSlide().elements).filter(shape => !beforePaste?.has(shape.id)).map(shape => text(shape.id));
+            }
+            const newTable = mutation.kind === 'presentation.addTable' && after.length === 1
+              ? shapes.find(({ shape }) => shape.id === after[0] && shape.type === 'table')?.shape : undefined;
+            if (newTable) {
+              focusSlideTableCell(newTable, surface, 0, 0, data.editInsertedTable === true);
+            } else setSlideSelection(after, surface);
+            if ((grouped || beforeGroup || copyingDrawings || replacedPlaceholder && !newTable || slidePlacementBefore || merged) && after[0]) {
+              surface?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(after[0]) + '"]')?.focus({ preventScroll: true });
+            }
+          }
+          if (cursor.shapes.includes(text(mutation.shapeId))) restoreTable(mutation, shapes, previousTableCell, movedSlideCursor);
+        }
+        if (movedSlideCursor && !data.direction) {
+          slideFocus.history.record(update.cursor, beforeSlide, currentSlideIntent ? slideFocus.capture() : beforeSlide);
+        }
+      };
+    };
+  }
+
+  function updateTextRange(mutation: Fields) {
+    const range = cursor.range;
+    if (!range || range.shapeId !== mutation.shapeId || range.slideId !== mutation.slideId) return;
+    if (mutation.kind !== 'presentation.insertTextToken' && mutation.kind !== 'presentation.replaceTextRange') return;
+    const inserted = mutation.kind === 'presentation.replaceTextRange' ? mutation.text : obj(mutation.token).text;
+    const start = number(obj(mutation.range).start) + text(inserted).length;
+    cursor.range = { ...range, start, end: start };
+  }
+
+  return { beginEdit, updateTextRange };
+}

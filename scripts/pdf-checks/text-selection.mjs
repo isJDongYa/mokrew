@@ -92,9 +92,20 @@ test('Style only the selected run, undo byte-for-byte, then lower a second run o
     spacing: .23, color: [198 / 255, 41 / 255, 59 / 255], opacity: .65,
   } };
   assert.throws(() => doc.apply({ ...pick, start: 20 }), /字符范围/u);
-  assert.throws(() => doc.apply(pick), { code: 'PDF_TEXT_COLLISION' });
+  const oversized = { ...pick, style: { ...pick.style, size: 24 } };
+  assert.throws(() => doc.apply(oversized), { code: 'PDF_TEXT_COLLISION' });
   assert.deepEqual(Buffer.from(doc.serialize()), bytes);
-  assert.equal(doc.apply({ ...pick, style: { ...pick.style, fitOriginal: true } }).changed, true);
+  assert.equal(doc.apply({ ...oversized, style: { ...oversized.style, fitOriginal: true } }).changed, true);
+  const fitted = await session.page();
+  const middle = find(fitted, 'RED TIDE');
+  assert.equal(middle.fontSize, 24);
+  // Advance includes trailing character spacing. Fit the last glyph's ink against the old boundary.
+  const [, advance, glyphWidth] = middle.advances.at(-1);
+  const end = middle.x + middle.width - advance + glyphWidth;
+  assert.ok(glyphWidth > 0 && Math.abs(end - find(fitted, ' LOWER').x) <= 0.01);
+  assert.equal(doc.undo(), true);
+  assert.deepEqual(Buffer.from(doc.serialize()), bytes);
+  assert.equal(doc.apply(pick).changed, true);
   const first = Buffer.from(doc.serialize());
   assert.deepEqual(first.subarray(0, bytes.length), bytes);
   assert.ok(first.toString('latin1').includes('/Times-BoldItalic'));
@@ -111,6 +122,7 @@ test('Style only the selected run, undo byte-for-byte, then lower a second run o
   assert.equal(selected.fontSize, 12);
   assert.ok(selected.y > line.y + 4);
   assert.equal(suffix.y, line.y);
+  assert.ok(selected.width > 0 && selected.x + selected.width < suffix.x);
   assert.deepEqual(attributes(stillHead), attributes(head));
   checkedEdit(reopened.doc, { ...select(stillHead, 'setTextStyle', 3, 11), style: { rise: 'sub' } });
   const second = publish(reopened), printed = await open(t, file, second);

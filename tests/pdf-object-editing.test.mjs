@@ -16,7 +16,7 @@ function setup() {
     reader:{beginImageCrop(_page, _image, commit) { this.finish = commit; return true }},
     async apply(edit) { changes.push(edit) },
   };
-  return {host, changes, image, request, lifetime, editor:createPdfObjectEditing(host)};
+  return {host, changes, image, request, lifetime, editor:createPdfObjectEditing(host, {filling:false})};
 }
 
 test('a PDF crop with a move is one AST command for the selected image occurrence', async () => {

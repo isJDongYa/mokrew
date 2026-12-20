@@ -6,31 +6,17 @@ import { readSlideClipboardText, slidePasteModes, writeSlideClipboardText, type 
 import { openSlidePasteOptions, readSlideClipboard } from './slide-clipboard.js';
 import type { SlideTextRange } from './slide-text-drafts.js';
 import { slideTargets } from './slide-canvas-controls.js';
-import { slideCharacterEdits, copySlideTextRange, replaceSlideText, slideAuthoredParagraphs, slideEditableParagraphs, slideTextNeedsNativeEdit, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
+import { slideCharacterEdits, copySlideTextRange, replaceSlideText, slideAuthoredParagraphs, slideEditableParagraphs, slideTextNeedsNativeEdit, type SlideInlineEditor } from './slide-inline-text.js';
 import { selectedSlideTable, slideTableRange, slideTableRangeCopy } from './slide-table-selection.js';
-import type { createSlideOperations, SlideCommandContext } from './slide-operations.js';
+import type { createSlideOperations } from './slide-operations.js';
+import type { SlideEditorCursor } from './slide-editor-host.js';
 
-type ClipboardHost = SlideCommandContext & {
-  ribbon: HTMLElement;
-  shortcutPrefix: string;
-  readonly cell?: string;
-  readonly cellEnd?: string;
-  currentSlideInlineEditor(): SlideInlineEditor | undefined;
-  activeSlideCell(): HTMLElement | undefined;
-  cellEditors: WeakMap<HTMLElement, (range?: SlideTextEntry) => void>;
-  inlineEditors: WeakMap<HTMLElement, SlideInlineEditor>;
-  inheritedFormat(node: HTMLElement): Fields | undefined;
-  capture(anchor?: HTMLElement): {valid(): boolean; check(): void} | undefined;
-  thumbnail(): string | undefined;
-  readonly selectedPages: ReadonlySet<string>;
-};
-
-export function createSlideClipboardSelection(host: ClipboardHost, operations: ReturnType<typeof createSlideOperations>) {
+export function createSlideClipboardSelection(host: SlideEditorCursor, operations: ReturnType<typeof createSlideOperations>) {
   const {app, ribbon, currentSlide, currentSlideSurface, currentSlideInlineEditor, activeSlideCell} = host;
   const local = (label: Caption) => officeLabel(app, label);
 
   function clipboardSlideIds(thumbnail: string, pages: Fields[]): string[] {
-    const selected = host.selectedPages;
+    const selected = host.thumbnails.ids;
     return selected.has(thumbnail) ? pages.map(page => text(page.id)).filter(id => selected.has(id)) : [thumbnail];
   }
   function selectedRange() {

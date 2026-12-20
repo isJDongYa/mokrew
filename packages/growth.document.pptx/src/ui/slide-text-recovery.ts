@@ -1,6 +1,6 @@
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import type { Workbench } from '@mokrew/growth.web/ui/web';
+import type { SlideEditorCursor } from './slide-editor-host.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { slideTargets } from './slide-canvas-controls.js';
 import { slideAuthoredParagraphs, slideEditableParagraphs, type SlideTextEntry, type SlideInlineDraft } from './slide-inline-text.js';
@@ -9,21 +9,16 @@ import { slideDraftsFor, type FailedSlideText, type SlideTextAddress, type Slide
 export type SlideTextSource = { address: SlideTextAddress; key: string };
 
 type RecoveryHost = {
-  app: Workbench;
   id: string;
-  readonly editable: boolean;
-  readonly presentation: Fields;
   changed(): void;
   jumpToNativeSlide(id: string): HTMLElement | undefined;
-  currentSlideSurface(): HTMLElement | null;
-  selectSlideShape(shape: HTMLElement, cell?: string): void;
   textEditors: WeakMap<HTMLElement, (range?: SlideTextEntry) => void>;
-  cellEditors: WeakMap<HTMLElement, (range?: SlideTextEntry) => void>;
   textBoxPlacers: WeakMap<HTMLElement, (bounds: SlideTextBoxBounds, recovery?: FailedSlideText) => void>;
 };
 
-export function createSlideTextRecovery(host: RecoveryHost) {
-  const {app, id, jumpToNativeSlide, currentSlideSurface, selectSlideShape} = host;
+export function createSlideTextRecovery(cursor: SlideEditorCursor, host: RecoveryHost) {
+  const { app, currentSlideSurface, selectShape } = cursor;
+  const { id, jumpToNativeSlide } = host;
   const local = (label: Caption) => officeLabel(app, label);
   const drafts = slideDraftsFor(app);
   const writes = new Set<Promise<void>>();
@@ -85,19 +80,19 @@ export function createSlideTextRecovery(host: RecoveryHost) {
   }
 
   function showSlideTextDrafts(anchor: HTMLElement): void {
-    const { presentation } = host;
+    const { presentation } = cursor;
     const pages = list(presentation.slides);
     app.popups.menu(anchor, drafts.list(id).map(entry => {
       const { slideId, shapeId, cellId } = entry.address;
       const index = pages.findIndex(page => page.id === slideId);
       const shape = slideTargets(list(pages[index]?.elements)).find(({ shape }) => shape.id === shapeId)?.shape;
-      const restore = host.editable && (entry.placementBounds ? index >= 0 : matches(presentation, entry));
+      const restore = cursor.editable && (entry.placementBounds ? index >= 0 : matches(presentation, entry));
       const name = entry.placementBounds ? local(['新文本框', 'New text box']) : text(shape?.name) || shapeId;
       const target = [index >= 0 ? String(index + 1) : undefined, name, cellId?.split(':').slice(-2)
         .map(position => Number(position) + 1).join(' × ')].filter(Boolean).join(' · ');
       return { label: target, icon: 'text-cursor-input', run: () => {}, children: [
         { label: local(['继续编辑', 'Continue editing']), icon: 'pencil', disabled: !restore, run: () => {
-          if (!host.editable || drafts.get(entry.key) !== entry) return;
+          if (!cursor.editable || drafts.get(entry.key) !== entry) return;
           requested = entry;
           restoreSlideTextDraft(jumpToNativeSlide(slideId));
         } },
@@ -111,7 +106,7 @@ export function createSlideTextRecovery(host: RecoveryHost) {
   function restoreSlideTextDraft(surface: HTMLElement | undefined): void {
     const entry = requested;
     if (!entry || !surface || surface !== currentSlideSurface() || surface.dataset.slideId !== entry.address.slideId) return;
-    if (!host.editable || drafts.get(entry.key) !== entry || (!entry.placementBounds && !matches(host.presentation, entry))) {
+    if (!cursor.editable || drafts.get(entry.key) !== entry || (!entry.placementBounds && !matches(cursor.presentation, entry))) {
       requested = undefined;
       return;
     }
@@ -126,10 +121,10 @@ export function createSlideTextRecovery(host: RecoveryHost) {
     const shape = surface.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(shapeId) + '"]');
     if (!shape) return;
     const cell = cellId ? shape.querySelector<HTMLElement>('[data-slide-cell="' + CSS.escape(cellId) + '"]') : undefined;
-    const edit = cellId ? cell && host.cellEditors.get(cell) : host.textEditors.get(shape);
+    const edit = cellId ? cell && cursor.cellEditors.get(cell) : host.textEditors.get(shape);
     requested = undefined;
     if (!edit) return;
-    selectSlideShape(shape, cellId);
+    selectShape(shape, cellId);
     edit(entry.draft.selection);
   }
 

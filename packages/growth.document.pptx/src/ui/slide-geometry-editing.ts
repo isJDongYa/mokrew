@@ -1,5 +1,5 @@
 import { object, type Fields } from '@mokrew/contracts/field-values';
-import type { Workbench } from '@mokrew/growth.web/ui/web';
+import type { SlideEditorCursor } from './slide-editor-host.js';
 import type { SceneBindings } from './slide-scene.js';
 import { mountSlideAdjustmentHandles, mountSlideResizeHandles } from './slide-canvas-controls.js';
 import { mountSlideMove, mountSlideRotate } from './slide-canvas-geometry.js';
@@ -19,26 +19,19 @@ type Canvas = {
 };
 
 type Host = {
-  app: Workbench;
-  slideId(): unknown;
-  surface(): HTMLElement | null;
-  selection(): readonly string[];
   select(ids: string[], surface: HTMLElement): void;
-  pageChoice(): number;
   movementBlocked(): boolean;
   geometryChanged(): void;
   syncRibbon(): void;
-  pending(): Promise<void>;
   submit(command: Fields): void;
-  apply(command: Fields): Promise<void>;
   dispatch(command: Fields): Promise<void>;
   measure(command: Fields, signal: AbortSignal): Promise<unknown>;
 };
 
 // Shape nodes are replaced when a slide is repainted. Path focus belongs to
 // the slide and shape, while individual handles live only as long as the node.
-export function createSlideGeometryEditing(host: Host) {
-  const { app } = host;
+export function createSlideGeometryEditing(cursor: SlideEditorCursor, host: Host) {
+  const { app, currentSlide, currentSlideSurface } = cursor;
   const editors = new WeakMap<HTMLElement, () => void>();
   let path: PathTarget | undefined;
   let controls: AbortController | undefined;
@@ -57,20 +50,20 @@ export function createSlideGeometryEditing(host: Host) {
   }
 
   function toggle(shapeId: string): void {
-    const active = matches(host.slideId(), shapeId);
+    const active = matches(currentSlide().id, shapeId);
     clear();
-    const ids = host.selection();
+    const ids = cursor.shapes;
     if (active || !shapeId || ids.length !== 1 || ids[0] !== shapeId) return;
-    const node = find(host.surface(), shapeId);
+    const node = find(currentSlideSurface(), shapeId);
     const reveal = node && editors.get(node);
     if (!reveal) return;
-    path = { slideId: host.slideId(), shapeId };
+    path = { slideId: currentSlide().id, shapeId };
     reveal();
   }
 
   function leave(): boolean {
     if (!path) return false;
-    const surface = host.surface();
+    const surface = currentSlideSurface();
     const node = find(surface, path.shapeId);
     clear();
     (node ?? surface)?.focus({ preventScroll: true });
@@ -95,9 +88,9 @@ export function createSlideGeometryEditing(host: Host) {
         selection: target?.selection,
         remember: selection => { if (target) target.selection = selection },
         commit: async change => {
-          await host.pending();
+          await cursor.pendingMutation;
           signal.throwIfAborted();
-          await host.apply({ kind: 'presentation.editShapePath', slideId, shapeId: shape.id, ...change });
+          await cursor.edit({ kind: 'presentation.editShapePath', slideId, shapeId: shape.id, ...change });
         },
       });
     };
@@ -114,14 +107,14 @@ export function createSlideGeometryEditing(host: Host) {
       bindPath(node, vector, shape, slide.id, signal);
     if (!master) {
       mountSlideMove(node, surface, slide, shape, size, settings, signal,
-        () => slide.id === host.slideId() ? host.selection() : [],
-        ids => { if (slide.id === host.slideId()) host.select(ids, surface) },
+        () => slide.id === currentSlide().id ? cursor.shapes : [],
+        ids => { if (slide.id === currentSlide().id) host.select(ids, surface) },
         () => Boolean(host.movementBlocked() || node.querySelector('textarea, [data-slide-inline-editor]')
           || node.matches('[data-slide-cropping], [data-slide-point-edit]')),
-        host.pageChoice, host.geometryChanged, host.submit);
+        () => cursor.pageChoice, host.geometryChanged, host.submit);
       if (!shape.groupCompensation && !lineShape) {
         mountSlideRotate(app, node, surface, shape, signal, axisRatio, paintRotation,
-          rotation => host.apply({ ...transform, bounds: rect, rotation }));
+          rotation => cursor.edit({ ...transform, bounds: rect, rotation }));
       }
     }
     if (vector && lineShape) void mountSlideConnectorHandles(app, node, surface, vector, shape, slide, size, signal,
@@ -139,7 +132,7 @@ export function createSlideGeometryEditing(host: Host) {
   }
 
   function selectionChanged(ids: readonly string[]): void {
-    if (path && (ids.length !== 1 || ids[0] !== path.shapeId || host.slideId() !== path.slideId)) clear();
+    if (path && (ids.length !== 1 || ids[0] !== path.shapeId || currentSlide().id !== path.slideId)) clear();
   }
 
   return { mount, matches, toggle, clear, leave, selectionChanged };

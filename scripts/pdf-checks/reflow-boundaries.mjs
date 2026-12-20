@@ -1,3 +1,4 @@
+import { environmentBonds } from './support/raster.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ for(const [key,obstacle]of Object.entries({AA:'相邻文字',BB:'矢量图形',C
     pageNumber:1,start:0,end:anchor.text.length,layout:{text,width:120,height:65,lineHeight:26,indent:0,align:'left',...overrides}});
   const result={key,obstacle,rejections:[]};
   const crossing=command('WWWWW'),tooNarrow=command('WWWWW',{width:25});
-  const width=plan(doc.model,tooNarrow,'layout').layout;
+  const width=plan(doc.model,tooNarrow,environmentBonds,'layout').layout;
   assert.ok(width.overflow);
   assert.equal(width.unfitted[0].reason,'width');
   assert.deepEqual([width.unfitted[0].start,width.unfitted[0].end],[0,5]);

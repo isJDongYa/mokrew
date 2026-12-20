@@ -1,4 +1,4 @@
-import { canvas } from './support/raster.mjs';
+import { environmentBonds, canvas } from './support/raster.mjs';
 import { out, verifier, sample, parse, compile, read, sha, engine } from './support/runtime.mjs';
 import { installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
@@ -96,7 +96,7 @@ test('PDF-K-085/092/093/094 CJK, clusters, punctuation, numeric groups and expli
   const ast=parse(pdf);
   const run=read(ast,{scope:'text'}).items[0];
   assert.equal(run.text,text);
-  const measure=(value,width)=>planPdfTextStyle(ast.model,layout(run.editTarget,value,width),'layout').layout;
+  const measure=(value,width)=>planPdfTextStyle(ast.model,layout(run.editTarget,value,width),environmentBonds,'layout').layout;
   const rows=[];
   for(let width=16;width<=176;width+=8) {
     const plan=measure(text,width);
@@ -183,7 +183,7 @@ test('PDF-K-091/094 contract reflow preserves spaces across soft wraps and full-
     const [first]=rows(session.ast());
     const command={kind:'pdf.reflowTextBlock',pageNumber:3,target:first.editTarget,start:0,end:first.text.length,
       layout:{text:content,width,height:300,indent:0,align:'left',lineHeight:22}};
-    const plan=planPdfTextStyle(session.model,command,'layout').layout;
+    const plan=planPdfTextStyle(session.model,command,environmentBonds,'layout').layout;
     assert.equal(plan.overflow,false);
     const parts=plan.lines.map(l=>l.text);
     assert.equal(parts.join(''),content);

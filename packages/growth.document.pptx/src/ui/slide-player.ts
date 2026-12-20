@@ -1,7 +1,7 @@
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
-import type { Workbench } from '@mokrew/growth.web/ui/web';
+import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { pptxShowOrder } from '@mokrew/pptx-shared/pptx-show';
 import { slideShowHistory, resumeSlideMedia } from './slide-show-history.js';
@@ -38,23 +38,13 @@ interface PlaybackFrame {
   audio: ReturnType<typeof slideShowAudio>;
 }
 
-interface PresentationSession {
-  app: Workbench;
-  host: HTMLElement;
-  ribbon: HTMLElement;
-  scope: Fields;
-  signal: AbortSignal;
-  readonly snapshot: Fields;
-  readonly document?: { id: string; revision: number; mode: string };
-  readonly pageIndex: number;
-  readonly keepInk: boolean;
+interface PlaybackTools {
   local(label: Caption): string;
   prepare(): void;
   render(base: Fields, page: Fields, source: SlideShowSource, revision: number, playback?: PlaybackFrame):
     { surface: HTMLElement; ready(): Promise<number> };
   media(resource: string, source: SlideShowSource): Promise<string>;
   commit(commands: Fields[]): Promise<void>;
-  navigate(page: number): void;
   focusTarget(anchor?: HTMLElement, command?: string): HTMLElement | undefined;
   download(asset: Blob, filename: string): void;
 }
@@ -69,23 +59,25 @@ export function slideDimensions(base: Fields, item: Fields) {
     height: number(item.height ?? base.height ?? size.height) || 540 };
 }
 
-export function createSlidePlayer(session: PresentationSession) {
-  const { app, host, ribbon, local, scope } = session;
+export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCursor, tools: PlaybackTools) {
+  const { app, scope, lifetime } = deck;
+  const { host, ribbon } = deck.panes;
+  const { local } = tools;
   let slideshow: { dialog: HTMLDialogElement; close(): void; syncSource(): void } | undefined;
 
   function present(show: SlideRoute, options: SlideShowOptions = {}): void {
-    const sourceDocument = session.document;
-    if (session.signal.aborted || !sourceDocument) return;
-    session.prepare();
-    const base = obj(session.snapshot.presentation);
+    const sourceDocument = deck.document;
+    if (lifetime.aborted || !sourceDocument) return;
+    tools.prepare();
+    const base = cursor.presentation;
     const all = list(base.slides);
     const settings = obj(base.showProperties);
-    const slides = slideShowPages(base, show, session.pageIndex);
+    const slides = slideShowPages(base, show, cursor.slide);
     if (!slides.length) return;
     const kiosk = settings.mode === 'kiosk' && !options.rehearsal && !options.recording && !options.audience;
     let loop = !options.rehearsal && (kiosk || settings.loop === true);
     const useTimings = settings.useTimings !== false && !options.rehearsal;
-    let current = show === 'current' ? Math.max(0, slides.indexOf(all[session.pageIndex]!)) : 0;
+    let current = show === 'current' ? Math.max(0, slides.indexOf(all[cursor.slide]!)) : 0;
     const advanceClock = pptxAdvanceClock({now:()=>performance.now(),
       set:(callback,ms)=>window.setTimeout(callback,ms), clear:id=>window.clearTimeout(id)});
     let blank: '' | 'black' | 'white' = '';
@@ -101,16 +93,16 @@ export function createSlidePlayer(session: PresentationSession) {
     const dialog = element('dialog', 'office-slideshow');
     dialog.dataset.showMode = options.rehearsal ? 'rehearsal' : options.recording ? 'recording'
       : options.audience ? 'presenter' : text(settings.mode) || 'present';
-    const version = text(session.snapshot.snapshot);
+    const version = text(deck.snapshot.snapshot);
     const showSource = slideShowSource(app, scope, version);
     const stage = element('div', 'office-slideshow-stage');
     const showRevision = sourceDocument.revision;
     stage.dataset.snapshot = version;
     stage.dataset.documentRevision = String(showRevision);
-    stage.dataset.astRevision = String(session.snapshot.revision);
+    stage.dataset.astRevision = String(deck.snapshot.revision);
     let preparing: AbortController | undefined;
     const thumbnail = (page: Fields) => {
-      const { surface: node, ready } = session.render(base, page, showSource, showRevision);
+      const { surface: node, ready } = tools.render(base, page, showSource, showRevision);
       void ready().catch(() => {});
       return node;
     };
@@ -152,7 +144,7 @@ export function createSlidePlayer(session: PresentationSession) {
       focusTarget().focus({preventScroll:true});
     };
     const canKeepInk = !options.recording && !options.rehearsal && sourceDocument.mode === 'edit';
-    let keepInk = canKeepInk && session.keepInk;
+    let keepInk = canKeepInk && player.keepInk;
     const pens=showPens(stage,local,()=>text(slides[current]?.id),text(settings.penColor),refreshInk,text(settings.laserColor));
     let hideInk = false;
     let inkCanvas: ReturnType<typeof mountSlideInk> | undefined;
@@ -174,7 +166,7 @@ export function createSlidePlayer(session: PresentationSession) {
         kind: 'presentation.setSlideTransition', slideId, patch: true, transition: { advanceAfterMs },
       }));
       app.act(async () => {
-        await session.commit(commands);
+        await tools.commit(commands);
         if (dialog.open) closeShow();
       });
     }, 'timer') : undefined;
@@ -197,7 +189,7 @@ export function createSlidePlayer(session: PresentationSession) {
       const version=actionRequest;
       app.act(async()=>{
         try {
-          const source=await session.media(resource,showSource);
+          const source=await tools.media(resource,showSource);
           if(version!==actionRequest||!dialog.open)return;
           actionAudio.src=source;
           await actionAudio.play();
@@ -340,7 +332,7 @@ export function createSlidePlayer(session: PresentationSession) {
       loopingCue = sound.loop === true;
       app.act(async () => {
         try {
-          const url = await session.media(resource,showSource);
+          const url = await tools.media(resource,showSource);
           if (cueRequest !== index || !dialog.open) return;
           cueAudio.loop = loopingCue;
           cueAudio.src = url;
@@ -358,7 +350,7 @@ export function createSlidePlayer(session: PresentationSession) {
       const signal = AbortSignal.any([pending.signal, showSource.signal]);
       let reveal!: () => void;
       const visible = new Promise<void>(resolve => { reveal = resolve });
-      const { surface, ready } = session.render(base, page, showSource, showRevision,
+      const { surface, ready } = tools.render(base, page, showSource, showRevision,
         { signal, visible, action: act, audio: showAudio });
       advanceClock.cancel();
       stage.setAttribute('aria-busy', 'true');
@@ -611,7 +603,7 @@ export function createSlidePlayer(session: PresentationSession) {
       }
       stage.focus({preventScroll:true});
     }
-    const timer = showTimer(app,session.signal,dialog);
+    const timer = showTimer(app,lifetime,dialog);
     const navigation = slideShowNavigation({
       timer:timer.entries,focusTarget,
       viewTools:()=>[
@@ -626,7 +618,7 @@ export function createSlidePlayer(session: PresentationSession) {
       paused:()=>paused, pause, end:closeShow, thumbnail,
       nested:()=>!!parentShow, route:switchShow,
       routes:options.rehearsal||options.recording ? [] : list(base.customShows).map(route=>({
-        name:text(route.name),pages:Array.isArray(route.slideIds) ? slideShowPages(base, route.slideIds, session.pageIndex) : [],
+        name:text(route.name),pages:Array.isArray(route.slideIds) ? slideShowPages(base, route.slideIds, cursor.slide) : [],
       })),
     });
     const saveFrame = button(local(['导出放映帧', 'Export slideshow frame']), () => app.act(async () => {
@@ -634,7 +626,7 @@ export function createSlidePlayer(session: PresentationSession) {
       if (blank || !surface?.isConnected || preparing || !viewport.contains(surface)) return;
       const name = 'slide-' + (current + 1) + '-frame.png';
       const captured = await exportOfficeObjectImage(surface, surface, 1, true);
-      session.download(captured, name);
+      tools.download(captured, name);
     }), 'image-down');
     controls.append(previous, currentLabel, hiddenLabel, forward, pagePicker, black, white, pen, focus, hide, undoInk, redoInk, saveFrame,
       button(app.tr('close'), closeShow, 'x'));
@@ -686,28 +678,28 @@ export function createSlidePlayer(session: PresentationSession) {
       slideInkEvents?.abort();
       pens.dispose();
       presenter?.dispose();
-      if (keepInk && pens.hasMarks() && !session.signal.aborted) {
+      if (keepInk && pens.hasMarks() && !lifetime.aborted) {
         const commands = all.flatMap(page => pens.page(text(page.id)).strokes
           .map(stroke => slideInkCommand(text(page.id), slideDimensions(base, page), stroke)));
-        if (commands.length) app.act(() => session.commit(commands));
+        if (commands.length) app.act(() => tools.commit(commands));
       }
       if (audience && !audience.window.closed) audience.window.close();
-      if (!session.signal.aborted && !options.rehearsal && !options.recording && navigation.selected() !== undefined) {
+      if (!lifetime.aborted && !options.rehearsal && !options.recording && navigation.selected() !== undefined) {
         const page = all.indexOf(slides[current]!);
-        if (page !== -1 && page !== session.pageIndex) session.navigate(page+1);
+        if (page !== -1 && page !== cursor.slide) cursor.openPage(page+1);
       }
       dialog.remove();
       if (slideshow?.dialog === dialog) {
         slideshow = undefined;
         if (options.restoreFocus) options.restoreFocus();
-        else if (!session.signal.aborted && session.document?.id === sourceId && host.isConnected && !host.closest('[hidden]')) {
-          const target = trigger ? session.focusTarget(trigger, triggerId) : returnFocus;
+        else if (!lifetime.aborted && deck.document?.id === sourceId && host.isConnected && !host.closest('[hidden]')) {
+          const target = trigger ? tools.focusTarget(trigger, triggerId) : returnFocus;
           if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true });
         }
       }
     }
     function closeShow(): void {
-      if (canKeepInk && !keepInk && pens.hasMarks() && !session.signal.aborted && dialog.open) {
+      if (canKeepInk && !keepInk && pens.hasMarks() && !lifetime.aborted && dialog.open) {
         navigation.confirmInk(value=>{keepInk=value;exitShow()});
       } else exitShow();
     }
@@ -756,12 +748,12 @@ export function createSlidePlayer(session: PresentationSession) {
     dialog.append(controls, cueAudio, actionAudio);
     dialog.addEventListener('close',stopActionSound,{once:true});
     const restart = button(local(['从最新版本重新放映', 'Restart with latest revision']), () => {
-      if (session.signal.aborted || session.document?.id !== sourceId || pens.hasMarks() || !dialog.open) return;
+      if (lifetime.aborted || deck.document?.id !== sourceId || pens.hasMarks() || !dialog.open) return;
       exitShow();
       present(show, options);
     }, 'refresh-cw');
     const syncSource = () => {
-      restart.hidden = !allowsPresenter || !!audience || text(session.snapshot.snapshot) === version;
+      restart.hidden = !allowsPresenter || !!audience || text(deck.snapshot.snapshot) === version;
       restart.disabled = restart.hidden || pens.hasMarks();
     };
     syncSource();
@@ -782,5 +774,6 @@ export function createSlidePlayer(session: PresentationSession) {
     if (!audience) stage.focus({ preventScroll: true });
   }
 
-  return { present, get active() { return slideshow; } };
+  const player = { present, keepInk: false, get active() { return slideshow } };
+  return player;
 }

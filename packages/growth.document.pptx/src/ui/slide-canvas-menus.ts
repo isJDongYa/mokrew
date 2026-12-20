@@ -2,47 +2,36 @@ import { object as obj, records as list, stringValue as text } from '@mokrew/con
 import { cursor, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import type { SlideContextControls } from './office-slides.js';
+import type { SlideEditorCursor, SlidePanelState } from './slide-editor-host.js';
 import { slideCanvasTextSelection, sameSlideTextRange } from './slide-canvas-text.js';
 import { slideGroupTarget, slideTargets } from './slide-canvas-controls.js';
 import type { createSlideClipboardSelection } from './slide-clipboard-selection.js';
-import type { SlideTextRange } from './slide-text-drafts.js';
-
-type Selection = Pick<Parameters<typeof createSlideClipboardSelection>[0],
-  'app' | 'currentSlide' | 'currentSlideSurface' | 'cell' | 'cellEnd' | 'shapes' | 'inlineEditors' | 'edit'>;
 
 type CanvasMenuHost = {
   host: HTMLElement;
-  documentRoot: HTMLElement;
-  readonly signal?: AbortSignal;
-  readonly context?: SlideContextControls;
-  readonly master: boolean;
+  panes: SlidePanelState;
+  syncRibbon(): void;
   readonly hideTools: boolean;
-  readonly placement?: string;
-  readonly revision?: number;
-  readonly chartArea?: string;
-  range: SlideTextRange | undefined;
   textActions: ReturnType<typeof createSlideClipboardSelection>['textActions'];
   referenceAction(target: Element, separated: boolean): MenuAction | undefined;
-  openPage(page: number): void;
   selectionKey(): string | undefined;
   select(ids: string[], surface: HTMLElement, cell?: string): void;
   exportMedia(resource: string): Promise<{ blob: Blob }>;
   track(popup: { dismiss(): void; valid(): boolean }): void;
 };
 
-export function createSlideCanvasMenus(selection: Selection, state: CanvasMenuHost) {
-  const { app, currentSlide, currentSlideSurface } = selection;
-  const { host, documentRoot } = state;
+export function createSlideCanvasMenus(selection: SlideEditorCursor, state: CanvasMenuHost) {
+  const { app, documentRoot, currentSlide, currentSlideSurface } = selection;
+  const { host, panes } = state;
   const local = (caption: Caption) => officeLabel(app, caption);
   let closeSlideTools: (() => void) | undefined;
 
   function showTools(surface: Element, editor?: HTMLElement): void {
     closeSlideTools?.();
-    const signal = state.signal;
-    if (surface !== currentSlideSurface() || !signal || signal.aborted || state.hideTools || state.master
+    const signal = selection.signal;
+    if (surface !== currentSlideSurface() || !signal || signal.aborted || state.hideTools || panes.master
       || surface.querySelector('[data-slide-cropping]')) return;
-    const toolbar = state.context?.toolbar();
+    const toolbar = panes.context?.toolbar();
     const nodes = [...surface.querySelectorAll<HTMLElement>('.office-active-object[data-slide-shape]')];
     if (!toolbar || !nodes.length) return;
     const lifetime = new AbortController();
@@ -50,7 +39,8 @@ export function createSlideCanvasMenus(selection: Selection, state: CanvasMenuHo
     const picked = nodes.map(node => node.dataset.slideShape);
     const placingText = Boolean(editor?.closest('[data-slide-text-placement]'));
     const anchor = () => {
-      const selected = placingText && state.placement ? [state.placement] : selection.shapes;
+      const placement = selection.placement?.shape.id;
+      const selected = placingText && placement ? [placement] : selection.shapes;
       if (surface !== currentSlideSurface() || picked.length !== selected.length
         || selected.some(id => !picked.includes(id)) || editor && !editor.isConnected || nodes.some(node => !node.isConnected)) return;
       const selectionRange = editor && window.getSelection();
@@ -104,8 +94,8 @@ export function createSlideCanvasMenus(selection: Selection, state: CanvasMenuHo
 
   function open(event: MouseEvent, target: Element): boolean {
     const surface = target.closest<HTMLElement>('.slide-surface[data-document-page]');
-    if (state.master || !surface) return false;
-    if (surface !== currentSlideSurface()) state.openPage(Number(surface.dataset.documentPage));
+    if (panes.master || !surface) return false;
+    if (surface !== currentSlideSurface()) selection.openPage(Number(surface.dataset.documentPage));
     if (surface !== currentSlideSurface()) return false;
     const hit = target.closest<HTMLElement>('[data-slide-shape]');
     if (target.closest('.office-slide-crop-stage')) return false;
@@ -128,9 +118,12 @@ export function createSlideCanvasMenus(selection: Selection, state: CanvasMenuHo
       && (!selection.shapes.includes(shapeId) || cell && cell !== selection.cell && !cellInRange || !cell && selection.cell || range && selection.shapes.length !== 1)) {
       state.select([shapeId], surface, cell);
     }
-    if (range || state.range && !editor) state.range = range;
+    if (range || selection.range && !editor) {
+      selection.range = range;
+      state.syncRibbon();
+    }
     const anchor = event.clientX || event.clientY ? cursor(event) : target.getBoundingClientRect();
-    const menu = state.context?.menu(anchor, Boolean(range)) ?? [];
+    const menu = panes.context?.menu(anchor, Boolean(range)) ?? [];
     if (shapeId && selection.shapes.length===1 && selection.shapes[0]===shapeId) {
       const media=slideTargets(list(item.elements)).find(target=>target.shape.id===shapeId)?.shape;
       if (media && (media.type==='audio' || media.type==='video')) {
@@ -142,9 +135,9 @@ export function createSlideCanvasMenus(selection: Selection, state: CanvasMenuHo
         menu.unshift({label:local(video?['另存为视频','Save video as']:['另存为音频','Save audio as']),
           icon:'download',disabled:!resource,run:()=>app.act(async()=>{
             if(!resource)return;
-            const revision=state.revision;
+            const revision=selection.document?.revision;
             const { blob } = await state.exportMedia(resource);
-            if (state.revision !== revision) return;
+            if (selection.document?.revision !== revision) return;
             const name=safeFilename(text(media.name),video?'video':'audio');
             downloadFile(blob,name.toLowerCase().endsWith('.'+suffix)?name:name+'.'+suffix);
           })});
@@ -152,14 +145,14 @@ export function createSlideCanvasMenus(selection: Selection, state: CanvasMenuHo
     }
     if (shapeId && target.closest('canvas.office-chart') && node && selection.shapes.length===1 && selection.shapes[0]===shapeId) {
       const chart = list(item.elements).find(owner=>owner.id===shapeId && owner.type==='chart');
-      const area = state.chartArea;
+      const area = selection.chart?.kind;
       const appearance = obj(chart?.chartAppearance);
       if (chart && appearance.plot && (area==='area' || area==='plot')) {
         const plot = area==='plot';
         const fill = text(appearance[area+'Color']);
-        const revision = state.revision;
+        const revision = selection.document?.revision;
         const change = async (color:string|null) => {
-          if (state.revision!==revision || currentSlide().id!==slideId || selection.shapes[0]!==shapeId) return;
+          if (selection.document?.revision!==revision || currentSlide().id!==slideId || selection.shapes[0]!==shapeId) return;
           await selection.edit({kind:'presentation.setChartElementFill',slideId,shapeId,area,color});
         };
         menu.unshift(
@@ -175,8 +168,8 @@ export function createSlideCanvasMenus(selection: Selection, state: CanvasMenuHo
     if (!menu.length) return false;
     event.preventDefault();
     const key = state.selectionKey();
-    const recordedRange = state.range;
-    const valid = () => Boolean(key && key === state.selectionKey() && sameSlideTextRange(recordedRange, state.range)
+    const recordedRange = selection.range;
+    const valid = () => Boolean(key && key === state.selectionKey() && sameSlideTextRange(recordedRange, selection.range)
       && surface === currentSlideSurface() && surface.isConnected && !host.closest('[hidden]'));
     const bind = (entries: MenuAction[]): MenuAction[] => entries.map(action => ({
       ...action,
@@ -188,7 +181,7 @@ export function createSlideCanvasMenus(selection: Selection, state: CanvasMenuHo
         action.run?.();
       },
     }));
-    const dismiss = app.popups.menu(anchor, bind(menu), { toolbar: range ? state.context?.toolbar() : undefined });
+    const dismiss = app.popups.menu(anchor, bind(menu), { toolbar: range ? panes.context?.toolbar() : undefined });
     state.track({ dismiss, valid });
     return true;
   }

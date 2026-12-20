@@ -1303,7 +1303,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           }
           const { resolvePdfEditorSelection }=await import('./engine/pdfRuntime/editing/pdfDocumentEditor.js');
           const resolved=resolvePdfEditorSelection(ast,{...command,operation:'replaceTextWithFont'});
-          const measured=planPdfTextStyle(model,resolved,'replacement').replacement;
+          const measured=planPdfTextStyle(model,resolved,engineOptions.environmentBonds,'replacement').replacement;
           if (measured?.fits && command.replacement?.missingOnly) {
             const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
             previewPdfDocumentAstCommand(ast,{...command,operation:'replaceTextWithFont'});
@@ -1311,8 +1311,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           return measured;
         }
         return request.view === 'text-block-layout'
-          ? planPdfTextStyle(model,{...command,kind:'pdf.reflowTextBlock'},'layout').layout
-          : planPdfTextStyle(model,{...command,kind:'pdf.setTextStyle'},'style').captured;
+          ? planPdfTextStyle(model,{...command,kind:'pdf.reflowTextBlock'},engineOptions.environmentBonds,'layout').layout
+          : planPdfTextStyle(model,{...command,kind:'pdf.setTextStyle'},engineOptions.environmentBonds,'style').captured;
       }
       if (request.view === 'text') return { pages: document.readTextPages(undefined, request.pageNumbers) };
       if (request.view === 'form-data') return { xfdf: document.readFormData() };

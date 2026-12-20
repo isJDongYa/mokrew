@@ -1,12 +1,16 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, officeLinkTarget, type Caption } from '@mokrew/workbench/ui/values';
-import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { object as obj, numeric as number, solidColor as color, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
 import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
 import { createSlidePainter } from './slide-painter.js';
 import { slideDiagramNodes } from './slide-diagram-pane.js';
 import { slideContentInsertions } from './slide-insert-pickers.js';
 import { slideVmlClipRegion } from './slide-vml-clip.js';
+import { paintSlideBackground } from './slide-background.js';
+import { slideDimensions } from './slide-player.js';
+import { previewSlideAssets } from './slide-resources.js';
+import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Painter = ReturnType<typeof createSlidePainter>;
 type Drawing = ReturnType<Painter['draw']>;
@@ -30,12 +34,49 @@ export interface SceneBindings {
   text(target:TextTarget, text:Text):(() => void) | undefined;
 }
 
+export function createSlideCanvas(app: Workbench, base: Fields, item: Fields) {
+  const surface = element('div', 'slide-surface');
+  surface.dataset.pointerSurface = '';
+  if (typeof item.id === 'string') surface.dataset.slideId = item.id;
+  if (item.hidden) { surface.dataset.hiddenSlide = ''; surface.setAttribute('aria-label', app.tr('slideHidden')) }
+  const { width, height } = slideDimensions(base, item);
+  surface.style.aspectRatio = String(width / height);
+  return surface;
+}
+
+// A converted presentation can be viewed before an editor exists. Resolve
+// each slide's resources within its preview lifetime, never via a live deck.
+export function previewConvertedSlides(app: Workbench, conversion: Fields, navigate: (page: number) => void) {
+  const slides = list(conversion.slides).map(row => obj(row.model));
+  const base = { slideSize: conversion.dimensions, slides };
+  return async (row: Fields, container: HTMLElement, signal: AbortSignal) => {
+    const item = obj(row.model);
+    const media = new Map(list(row.media).map(entry => [text(entry.key), text(entry.resource)]));
+    const work = previewSlideAssets(signal, async key => {
+      const id = media.get(key);
+      if (!id) throw new Error(officeLabel(app, ['缺少幻灯片资源', 'Missing slide resource']));
+      return app.resourceBlob(id);
+    });
+    const surface = createSlideCanvas(app, base, item);
+    container.replaceChildren(surface);
+    mountSlideScene(surface, slideDimensions(base, item), {
+      app, item, base, slides, work, pictureUrl: work.url, lifetime: signal, navigate,
+      staticPreview: true, documentSurface: false, printing: false, master: false,
+      get disposed() { return signal.aborted },
+    });
+    await work.ready();
+  };
+}
+
 // The same scene is used for the editor, slide show, print and previews.
 // Only the panel that owns the active document can mutate a selection.
 export function mountSlideScene(surface:HTMLElement, size:{width:number;height:number},
-  page:Parameters<typeof createSlidePainter>[0], bind:SceneBindings) {
+  page:Parameters<typeof createSlidePainter>[0], bind?:SceneBindings) {
   const {width,height} = size;
   const {base,item,staticPreview,documentSurface,editingSignal,actionInShow,master,navigate} = page;
+  const fill = obj(obj(item.background).fill);
+  if (fill.kind) paintSlideBackground(surface, fill, size, page.pictureUrl, page.work?.signal);
+  else surface.style.background = color(item.background);
   const presenting = !!actionInShow;
   const local = (caption:Caption) => officeLabel(page.app,caption);
   const { groupLabel, unavailableSlideLink, markUnavailableSlideLink, paintText, paintTable, draw } = createSlidePainter(page);
@@ -44,7 +85,7 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
     inheritedFill: Fields = {}, axisRatio = 1, ancestorOrientation?: DOMMatrixReadOnly) => {
     const rect = obj(shape.bounds ?? shape.transform ?? shape);
     const node = element('div', 'slide-shape');
-    const placement = bind.placing(shape);
+    const placement = Boolean(bind?.placing(shape));
     const pointSize = (value: number) => value * 12700 / parentWidth * 100 + 'cqw';
     if (shape.hidden === true) return;
     editable = editable && obj(shape.locks).noSelect !== true;
@@ -55,7 +96,7 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
       node.setAttribute('role', 'img');
       node.setAttribute('aria-label', group);
     }
-    if ((documentSurface || bind.transition) && !placement && typeof shape.id === 'string') node.dataset.slideTextObject = source + ':' + shape.id;
+    if ((documentSurface || bind?.transition) && !placement && typeof shape.id === 'string') node.dataset.slideTextObject = source + ':' + shape.id;
     if (shape.legacyVml === true) node.dataset.legacyVml = '';
     if (number(rect.width) > 0 || number(rect.height) > 0) {
       node.style.position = 'absolute';
@@ -72,13 +113,13 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
     const target = { shape, node };
     if (shape.type === 'table') {
       const result = paintTable({ shape, node, pointSize, editable, accessible, inheritedFill },
-        cell => bind.cell(target, cell, editable));
-      if (editable) bind.table(target, result);
+        cell => bind?.cell(target, cell, editable));
+      if (editable) bind?.table(target, result);
     }
     if (shape.type === 'chart') {
       const theme = obj(obj(item.theme).colors);
       node.classList.add('office-slide-chart-shape');
-      if (editable && editingSignal && documentSurface && !master) bind.chart(target, theme, editingSignal);
+      if (editable && editingSignal && documentSurface && !master) bind?.chart(target, theme, editingSignal);
       else node.append(renderOfficeChart(shape, theme));
     }
     if (shape.type === 'diagram') {
@@ -116,7 +157,7 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
           const { left, top, width, height, transform } = rendered.style;
           Object.assign(control.style, { left, top, width, height, transform });
           control.addEventListener('pointerdown', event => event.stopPropagation());
-          bind.diagram(target, nodeId, control);
+          bind?.diagram(target, nodeId, control);
           control.addEventListener('keydown', event => {
             event.stopPropagation();
             if (event.key === 'Escape') {
@@ -160,7 +201,7 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
           const { caption, icon: glyph } = slideContentInsertions[kind];
           const insert = button(local(['在占位符中插入' + caption[0], 'Insert ' + caption[1].toLowerCase() + ' into placeholder']), event => {
             const anchor = event.currentTarget as HTMLButtonElement;
-            bind.insert(target, anchor, kind);
+            bind?.insert(target, anchor, kind);
           }, glyph);
           insert.dataset.slidePlaceholderInsert = kind;
           actions.append(insert);
@@ -212,7 +253,7 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
     }
     if (presenting && typeof shape.id === 'string') node.dataset.presentationShape = shape.id;
     if (page.printing && typeof shape.id === 'string') node.dataset.videoShape = shape.id;
-    syncResizeHandles = bind.text({ ...target, rect, source, axisRatio, geometry, vector, lineShape, paintRotation, wordArt }, layout);
+    syncResizeHandles = bind?.text({ ...target, rect, source, axisRatio, geometry, vector, lineShape, paintRotation, wordArt }, layout);
     parent.append(node);
     attachLayout();
     return node;
@@ -229,7 +270,7 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
     if (layer !== surface) layer.classList.add('office-slide-inherited-layer');
     for (const shape of inherited) addShape(shape, layer, width, height, 0, 0, false, 'inherited');
   }
-  for (const shape of list(item.elements ?? item.shapes)) addShape(shape, surface, width, height, 0, 0, bind.editing, 'slide');
+  for (const shape of list(item.elements ?? item.shapes)) addShape(shape, surface, width, height, 0, 0, Boolean(bind?.editing), 'slide');
   const legacy = list(obj(item.legacy).preview);
   if (legacy.length) {
     const layer = paperLayer();

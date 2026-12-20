@@ -9,12 +9,12 @@ import { openSlideCapture, showSlideOcr } from './slide-capture.js';
 import { slideTitle } from './slide-navigation.js';
 import { slidePictureResources } from './slide-picture-sources.js';
 
-export function createSlideImageInput(session: PictureSession) {
+export function createSlideImageInput(session: PictureSession, raster: (deck: Fields, page: Fields) => Promise<Blob>) {
   const { context, host, local, sourceFor } = session;
   const { app, currentSlide, currentSlideSurface } = context;
 
   function insertText(slideId: string, value: string, fromPicture?: Fields) {
-    const { width, height } = slideDimensions(host.presentation, currentSlide());
+    const { width, height } = slideDimensions(context.presentation, currentSlide());
     return context.edit({ kind: 'presentation.addTextShape', slideId, ...(fromPicture && { fromPicture }),
       bounds: { x: Math.round(width * .1), y: Math.round(height * .1), width: Math.round(width * .8), height: Math.round(height * .8) },
       paragraphs: value.split('\n').map(line => ({ runs: [{ text: line }] })) });
@@ -34,7 +34,7 @@ export function createSlideImageInput(session: PictureSession) {
       const { encodeSlideQr } = await import('./slide-qr-engine.js');
       const png = await encodeSlideQr(value);
       await source.verify();
-      const { width, height } = slideDimensions(host.presentation, page);
+      const { width, height } = slideDimensions(context.presentation, page);
       const size = Math.round(Math.min(width, height) * 0.27);
       await context.edit({ kind: 'presentation.addImage', slideId: page.id, name: 'QR code.png',
         mimeType: 'image/png', dataBase64: png.slice(png.indexOf(',') + 1),
@@ -51,7 +51,7 @@ export function createSlideImageInput(session: PictureSession) {
   async function openSlideScreenshot(screenSource?: 'screen' | 'hidden'): Promise<void> {
     await context.pendingMutation;
     const current = host.document;
-    const deck = host.presentation;
+    const deck = context.presentation;
     const page = currentSlide();
     if (!current || !page.id || current.mode !== 'edit') return;
     const slideId = text(page.id);
@@ -70,7 +70,7 @@ export function createSlideImageInput(session: PictureSession) {
       catch (error) { restore(); throw error }
       if (!bytes || signal.aborted) { restore(); return }
       source = new Blob([bytes], { type: 'image/png' });
-    } else source = await host.raster(deck, page);
+    } else source = await raster(deck, page);
     await guard();
     const { width, height } = slideDimensions(deck, page);
     const name = safeFilename(slideTitle(page), 'slide') + '-capture.png';

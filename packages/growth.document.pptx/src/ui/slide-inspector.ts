@@ -1,8 +1,8 @@
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { SlideContextControls } from './office-slides.js';
+import type { createSlideAnimationEditing } from './slide-animation-editing.js';
+import type { SlideEditorCursor, SlidePanelState } from './slide-editor-host.js';
 import { mountSlideDiagramPane, slideDiagramNodes } from './slide-diagram-pane.js';
 import { mountSlideAnimationPane } from './slide-animation-pane.js';
 import { mountSlideGeometry, mountSlideReadingOrder, slideTargets, type SlideInspector } from './slide-canvas-controls.js';
@@ -10,42 +10,19 @@ import { composeSlideComment, type SlideCommentSelection, mountSlideComments, ty
 import { mountSlideObjectList } from './slide-object-list.js';
 
 type InspectorHost = {
-  app: Workbench;
-  documentRoot: HTMLElement;
+  panes: SlidePanelState;
   properties: HTMLElement;
   propertiesTitle: HTMLElement;
   inspector: HTMLElement;
-  lifetime: AbortSignal;
-  readonly signal?: AbortSignal;
-  readonly pending: Promise<void>;
-  readonly editable: boolean;
-  readonly pane: SlideInspector;
-  readonly master?: { partPath: string };
-  readonly context?: SlideContextControls;
-  readonly presentation: Fields;
-  readonly fileName: string;
-  readonly index: number;
-  readonly selection: readonly string[];
-  readonly diagram?: { slideId: unknown; shapeId: unknown; nodeId: string };
   comments: SlideCommentSelection;
-  currentSlide: () => Fields;
   select: (id: string, additive: boolean) => void;
   selectDiagram: (page: Fields, shape: Fields, node: string) => void;
   locateComment: (key: string, page: number, target: SlideCommentTarget) => void;
-  write: (mutation: Fields) => Promise<void>;
   showObjects: () => void;
   refresh: () => void;
   refreshRibbon: () => void;
   syncMarkers: () => void;
-  animation: {
-    readonly active?: string;
-    preview: (effect?: Fields) => void;
-    select: (id: string, target: string) => void;
-    write: (mutation: Fields) => Promise<void>;
-    stop: () => void;
-    path: () => void;
-    update: () => void;
-  };
+  animation: ReturnType<typeof createSlideAnimationEditing>;
 };
 
 type Property = (caption: Caption, value: string, parent?: HTMLElement) => void;
@@ -56,8 +33,9 @@ const headings: Partial<Record<SlideInspector, Caption>> = {
 
 // Keep transient focus, expansion and scroll state in the mounted view.
 // Commands always target the current document selection at dispatch time.
-export function createSlideInspector(host: InspectorHost) {
-  const { app, properties, propertiesTitle, inspector, documentRoot, currentSlide,
+export function createSlideInspector(cursor: SlideEditorCursor, host: InspectorHost) {
+  const { app, documentRoot, currentSlide } = cursor;
+  const { panes, properties, propertiesTitle, inspector,
     selectDiagram: selectSlideDiagramNode, comments: slideCommentSelection } = host;
   const local = (caption: Caption) => officeLabel(app, caption);
   const slidePropertyContext = element('span', 'slide-property-context');
@@ -82,14 +60,14 @@ export function createSlideInspector(host: InspectorHost) {
     endBackgroundPreview = undefined;
     end?.();
   }
-  host.lifetime.addEventListener('abort', () => {
+  cursor.lifetime.addEventListener('abort', () => {
     deactivate();
     stopBackgroundPreview();
   }, { once: true });
 
   function render(property: Property): void {
-    const animationOpen = host.editable && !host.master
-      && !properties.hidden && host.pane === 'animation';
+    const animationOpen = cursor.editable && !panes.master
+      && !properties.hidden && panes.inspector === 'animation';
     documentRoot.toggleAttribute('data-slide-animation-open', animationOpen);
     host.animation.path();
     host.syncMarkers();
@@ -106,13 +84,13 @@ export function createSlideInspector(host: InspectorHost) {
     }
     const active = document.activeElement;
     const focusInInspector = active instanceof HTMLElement && inspector.contains(active);
-    const slideInspector = host.pane;
+    const slideInspector = panes.inspector;
     if (focusInInspector && slideInspector !== 'diagram' && active.matches('input,select,textarea')) return;
-    const slideMasterSelection = host.master;
-    const shapeIds = host.selection;
-    const slideDiagramSelection = host.diagram;
-    const slideContext = host.context;
-    const diagramPage = host.editable && !slideMasterSelection
+    const slideMasterSelection = panes.master;
+    const shapeIds = cursor.shapes;
+    const slideDiagramSelection = cursor.diagram;
+    const slideContext = panes.context;
+    const diagramPage = cursor.editable && !slideMasterSelection
       && slideInspector === 'diagram' ? currentSlide() : undefined;
     const diagramShape = diagramPage && shapeIds.length === 1
       ? slideTargets(list(diagramPage.elements)).find(({ shape }) => shape.id === shapeIds[0] && shape.type === 'diagram')?.shape : undefined;
@@ -121,7 +99,7 @@ export function createSlideInspector(host: InspectorHost) {
       slideDiagramPane.sync(slideDiagramSelection?.nodeId ?? '');
       return;
     }
-    const objectSlide = host.editable && !slideMasterSelection
+    const objectSlide = cursor.editable && !slideMasterSelection
       && slideInspector === 'objects' ? currentSlide() : undefined;
     const objectSelection = objectSlide ? JSON.stringify([objectSlide.id, shapeIds.at(-1)]) : '';
     const revealObject = slideObjectReveal || objectSelection !== slideObjectSelection;
@@ -150,9 +128,9 @@ export function createSlideInspector(host: InspectorHost) {
     slideObjectList = undefined;
     slideDiagramPane = undefined;
     slideObjectSelection = '';
-    if (slideMasterSelection || slideInspector === 'objects') property(['文件', 'File'], host.fileName);
+    if (slideMasterSelection || slideInspector === 'objects') property(['文件', 'File'], cursor.document?.name ?? '');
     if (slideMasterSelection) {
-      const base = host.presentation;
+      const base = cursor.presentation;
       const part = [...list(base.masters), ...list(base.layouts), ...list(base.notesMasters), ...list(base.handoutMasters)]
         .find(item => item.partPath === slideMasterSelection?.partPath)
         ?? list(base.masters)[0];
@@ -160,7 +138,7 @@ export function createSlideInspector(host: InspectorHost) {
       return;
     }
     const item = currentSlide();
-    if (slideInspector === 'background' && host.editable && slideContext) {
+    if (slideInspector === 'background' && cursor.editable && slideContext) {
       if (heading) heading.textContent = local(['设置背景格式', 'Format background']);
       endBackgroundPreview = slideContext.background(inspector);
       return;
@@ -175,12 +153,12 @@ export function createSlideInspector(host: InspectorHost) {
         ? slideDiagramSelection.nodeId : undefined;
       const selected = nodes.find(node => node.id === prior) ?? nodes[0];
       const command = async (kind: string, values: Fields) => {
-        await host.pending;
-        if (!host.editable || currentSlide().id !== item.id || host.selection.length !== 1 || host.selection[0] !== diagramShape.id)
+        await cursor.pendingMutation;
+        if (!cursor.editable || currentSlide().id !== item.id || cursor.shapes.length !== 1 || cursor.shapes[0] !== diagramShape.id)
           throw new Error(local(['所选图示已更改，请重新选择节点。', 'The selected SmartArt changed. Select its node again.']));
-        await host.write({ kind: 'presentation.' + kind, slideId: item.id, shapeId: diagramShape.id, ...values });
+        await cursor.edit({ kind: 'presentation.' + kind, slideId: item.id, shapeId: diagramShape.id, ...values });
         if (kind === 'insertDiagramNode' && slideDiagramPane && currentSlide().id === item.id &&
-          slideDiagramPane.shape.id === diagramShape.id && host.pane === 'diagram') {
+          slideDiagramPane.shape.id === diagramShape.id && panes.inspector === 'diagram') {
           const inserted = slideDiagramNodes(slideDiagramPane.shape).find(node => !nodes.some(old => old.id === node.id));
           if (inserted) {
             selectSlideDiagramNode(currentSlide(), slideDiagramPane.shape, text(inserted.id));
@@ -204,7 +182,7 @@ export function createSlideInspector(host: InspectorHost) {
       deactivate();
       slideAnimationPaneEvents = new AbortController();
       mountSlideAnimationPane(app, inspector, item, host.animation.preview, host.animation.write, {
-        signal: AbortSignal.any([host.signal ?? host.lifetime, slideAnimationPaneEvents.signal]), active: host.animation.active,
+        signal: AbortSignal.any([cursor.signal ?? cursor.lifetime, slideAnimationPaneEvents.signal]), active: host.animation.active,
         select: effect => host.animation.select(text(effect.id), text(effect.targetShapeId)),
         stopPreview: host.animation.stop,
         objects: host.showObjects,
@@ -221,16 +199,16 @@ export function createSlideInspector(host: InspectorHost) {
       return;
     }
     if (slideInspector === 'comments') {
-      const editing = host.editable;
+      const editing = cursor.editable;
       if (editing) {
         const actions = element('div', 'slide-comment-controls slide-comment-actions');
         const selected = shapeIds.length === 1 ? slideTargets(list(item.elements)).find(({ shape }) => shape.id === shapeIds[0])?.shape : undefined;
         const add = (caption: Caption, useSelection = false) => button(local(caption), event => {
           const current = currentSlide();
           const slideId = text(current.id);
-          const shapeId = useSelection && host.selection.length === 1 ? host.selection[0] : undefined;
+          const shapeId = useSelection && cursor.shapes.length === 1 ? cursor.shapes[0] : undefined;
           if (!slideId || useSelection && (!shapeId || !slideTargets(list(current.elements)).some(({ shape }) => shape.id === shapeId))) return;
-          composeSlideComment(app, event.currentTarget as HTMLElement, slideId, { shapeId }, host.write);
+          composeSlideComment(app, event.currentTarget as HTMLElement, slideId, { shapeId }, cursor.edit);
         }, 'message-square-plus');
         const page = add(['新建页批注', 'New slide comment']);
         const object = add(['为所选对象添加批注', 'Comment on selected object'], true);
@@ -239,20 +217,20 @@ export function createSlideInspector(host: InspectorHost) {
         actions.append(page, object);
         inspector.append(actions);
       }
-      mountSlideComments(app, inspector, list(host.presentation.slides), slideCommentSelection, editing, {
+      mountSlideComments(app, inspector, list(cursor.presentation.slides), slideCommentSelection, editing, {
         filter: author => { slideCommentSelection.author = author; if (editing) host.refreshRibbon(); else host.refresh() },
         showResolved: visible => { slideCommentSelection.showResolved = visible; if (editing) host.refreshRibbon(); else host.refresh() },
-        locate: host.locateComment, write: host.write,
+        locate: host.locateComment, write: cursor.edit,
       });
       return;
     }
     if (slideInspector !== 'properties') {
-      if (slideInspector === 'reading-order') mountSlideReadingOrder(app, inspector, item, shapeIds, id => host.select(id, false), host.write);
+      if (slideInspector === 'reading-order') mountSlideReadingOrder(app, inspector, item, shapeIds, id => host.select(id, false), cursor.edit);
       else {
         const slideId = text(item.id);
         const collapsed = collapsedSlideObjectGroups.get(slideId) ?? new Set<string>();
         collapsedSlideObjectGroups.set(slideId, collapsed);
-        slideObjectList = mountSlideObjectList(app, inspector, item, { collapsed, select: host.select, command: host.write, refresh: host.refresh });
+        slideObjectList = mountSlideObjectList(app, inspector, item, { collapsed, select: host.select, command: cursor.edit, refresh: host.refresh });
         if (objectScroll !== undefined) properties.scrollTop = objectScroll;
         slideObjectList.update(shapeIds, revealObject);
         slideObjectSelection = objectSelection;
@@ -274,7 +252,7 @@ export function createSlideInspector(host: InspectorHost) {
         : local([`已选 ${selected.length} 个对象`, `${selected.length} objects selected`]);
       slidePropertyContext.textContent = slidePropertyContext.title = caption;
       slidePropertyContext.hidden = false;
-      if (host.signal) mountSlideGeometry(app, inspector, item, selected, change => app.act(() => host.write(change)), host.signal);
+      if (cursor.signal) mountSlideGeometry(app, inspector, item, selected, change => app.act(() => cursor.edit(change)), cursor.signal);
     }
     for (const shape of selected) {
       if (selected.length > 1) property(['对象', 'Object'], text(shape.name ?? shape.id));
@@ -305,8 +283,8 @@ export function createSlideInspector(host: InspectorHost) {
     const summary = element('summary', '', local(['幻灯片信息', 'Slide information']));
     summary.addEventListener('click', () => { slideInfoExpanded = !details.open });
     details.append(summary, info);
-    property(['文件', 'File'], host.fileName, info);
-    property(['幻灯片', 'Slide'], text(item.name) || String(host.index + 1), info);
+    property(['文件', 'File'], cursor.document?.name ?? '', info);
+    property(['幻灯片', 'Slide'], text(item.name) || String(cursor.slide + 1), info);
     property(['版式', 'Layout'], text(obj(item.layout).name), info);
     property(['对象数量', 'Objects'], String(shapes.length), info);
     for (const comment of list(item.comments)) property(['批注', 'Comment'], text(comment.text), info);
@@ -318,7 +296,7 @@ export function createSlideInspector(host: InspectorHost) {
     revealObjects: () => { slideObjectReveal = true },
     diagramMenu: (event: MouseEvent) => slideDiagramPane?.menu(event),
     syncDiagram(shape: Fields, nodeId: string) {
-      if (host.pane === 'diagram' && !properties.hidden && slideDiagramPane && slideDiagramPane.shape.id === shape.id)
+      if (panes.inspector === 'diagram' && !properties.hidden && slideDiagramPane && slideDiagramPane.shape.id === shape.id)
         slideDiagramPane.sync(nodeId);
     },
   };

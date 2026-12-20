@@ -1,3 +1,5 @@
+import type { Tab } from '@mokrew/workbench/workbench';
+import type { documentImages } from '@mokrew/document/ui/office-images';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { mountSheetView, SheetInputChange, SheetInputResult, SheetViewAnchor } from './sheet-view.js';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -19,10 +21,24 @@ export type SelectionHost = {
   readonly pending: Promise<unknown>;
   sheets(): Fields[];
   read(fields: Fields, signal?: AbortSignal): Promise<{ document: { revision: number }; content: Fields }>;
-  write(command: Fields, selection?: SheetViewAnchor, input?: SheetWrite): Promise<void>;
+  write(command: Fields, selection?: SheetViewAnchor, input?: SheetWrite, sortOrigin?: SheetViewAnchor): Promise<void>;
   dispatch(command: Fields): Promise<void>;
   commitInput(wait?: boolean): Promise<void> | undefined;
   scheduleRibbon(): void;
+};
+
+export type WorkbookContext = SelectionHost & {
+  readonly document?: NonNullable<SelectionHost['document']> & {
+    name: string; path?: string; shared?: boolean; clipboardVersion?: string;
+  };
+  readonly grid?: ReturnType<typeof mountSheetView>;
+  readonly remoteRevision: number;
+  lifetime: AbortSignal;
+  tab: Tab;
+  scope: { id: string; workspace: Tab['workspaceId'] };
+  documentRoot: HTMLElement;
+  storage: string;
+  pictureUrl: ReturnType<typeof documentImages>['url'];
 };
 
 export type SheetWorkbench = OfficeView & {

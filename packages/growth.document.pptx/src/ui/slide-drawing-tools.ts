@@ -3,26 +3,21 @@ import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountSlideDrawingTool, type SlideDrawingTool } from './slide-canvas-controls.js';
 import { mountSlideFreeform } from './slide-freeform.js';
 import { mountSlideInk, openSlideInkBrush, slideInkCommand, slideInkHit, type SlideInkBrush } from './slide-ink.js';
-import type { SlideCommandContext } from './slide-operations.js';
+import type { SlideEditorCursor } from './slide-editor-host.js';
 import { mountSlideTableTool, type SlideTableTool } from './slide-table-tools.js';
 import type { SlideTextBoxBounds } from './slide-text-drafts.js';
 
-type Canvas = SlideCommandContext & { readonly cell?: string };
 type DrawingHost = {
   host: HTMLElement;
-  documentRoot: HTMLElement;
-  readonly pageChoice: number;
-  readonly selectionChoice: number;
   syncRibbon(): void;
   dismiss(surface: HTMLElement | null): void;
   commitInput(): Promise<void> | undefined;
-  read(query: Fields): Promise<{ content: Fields }>;
   dispatch(request: Fields): void;
 };
 
-export function createSlideDrawingTools(canvas: Canvas, bridge: DrawingHost) {
-  const { app, currentSlide, currentSlideSurface } = canvas;
-  const { host, documentRoot, syncRibbon } = bridge;
+export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: DrawingHost) {
+  const { app, documentRoot, currentSlide, currentSlideSurface } = canvas;
+  const { host, syncRibbon } = bridge;
   const local = (caption: Caption) => officeLabel(app, caption);
   const slideFreeform = new WeakMap<HTMLElement, ReturnType<typeof mountSlideFreeform>>();
   let slideTableTool: { slideId: unknown; shapeId: string; tool: SlideTableTool } | undefined;
@@ -71,11 +66,11 @@ export function createSlideDrawingTools(canvas: Canvas, bridge: DrawingHost) {
     }
     const shapeId = canvas.shapes.length === 1 ? canvas.shapes[0] : undefined;
     if (!shapeId) return;
-    const page = bridge.pageChoice, selection = bridge.selectionChoice;
+    const page = canvas.pageChoice, selection = canvas.selectionChoice;
     app.act(async () => {
       await bridge.commitInput();
       await canvas.pendingMutation;
-      if (!canvas.editable || page !== bridge.pageChoice || selection !== bridge.selectionChoice) return;
+      if (!canvas.editable || page !== canvas.pageChoice || selection !== canvas.selectionChoice) return;
       const node = currentSlideSurface()?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(shapeId) + '"]');
       const mount = node && slideTableToolMounts.get(node);
       if (!node || !mount) return;
@@ -108,7 +103,7 @@ export function createSlideDrawingTools(canvas: Canvas, bridge: DrawingHost) {
     if (!slideId || canvas.shapes.length !== 1 || !shapeId) return;
     const ready = canvas.pendingMutation.then(async () => {
       if (textOnly) return '';
-      const clip = (await bridge.read({ view: 'shape-clipboard', slideId, shapeIds: [shapeId], native: true, purpose: kind })).content;
+      const clip = (await canvas.read({ view: 'shape-clipboard', slideId, shapeIds: [shapeId], native: true, purpose: kind })).content;
       const token = text(clip.token);
       if (!token || kind === 'animation' && clip.hasTiming !== true) {
         throw new Error(local(['该对象没有可应用的动画', 'This object has no transferable animation']));

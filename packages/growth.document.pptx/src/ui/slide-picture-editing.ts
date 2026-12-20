@@ -4,8 +4,8 @@ import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import type { SlideCommandContext } from './slide-operations.js';
-import { pictureSession, type PictureHost } from './slide-picture-session.js';
+import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
+import { pictureSession } from './slide-picture-session.js';
 import { createSlideImageInput } from './slide-image-input.js';
 import { slideDimensions } from './slide-player.js';
 import { pictureExportNames } from '@mokrew/pptx-shared/pptx-picture-export';
@@ -19,7 +19,8 @@ import { openPictureCarousel } from './pptx-picture-carousel.js';
 import { picturePositions } from './pptx-picture-scope.js';
 import { slidePictureResources, slideSvgFile } from './slide-picture-sources.js';
 
-export function createSlidePictureEditing(context: SlideCommandContext, host: PictureHost) {
+export function createSlidePictureEditing(context: SlideEditorCursor, host: SlideEditorHost,
+  raster: Parameters<typeof createSlideImageInput>[1]) {
   const session = pictureSession(context, host);
   const { local, sourceFor } = session;
   const { app, currentSlide, currentSlideSurface } = context;
@@ -61,7 +62,7 @@ export function createSlidePictureEditing(context: SlideCommandContext, host: Pi
     const images: ImageBitmap[] = [];
     const dimensions: { width: number; height: number }[] = [];
     try {
-      const size = slideDimensions(host.presentation, currentSlide());
+      const size = slideDimensions(context.presentation, currentSlide());
       if (carousel) {
         const surface=currentSlideSurface();
         if (!surface) return;
@@ -104,7 +105,7 @@ export function createSlidePictureEditing(context: SlideCommandContext, host: Pi
       check(result.document);
       return result.content;
     };
-    openPictureAdjustment(app, mode, list(host.presentation.slides), slideId, shapes, signal, {
+    openPictureAdjustment(app, mode, list(context.presentation.slides), slideId, shapes, signal, {
       preview: async (picture, adjustment) => {
         const result = await render([picture], adjustment);
         const correction = obj((result.members as Fields[])[0]).correction;
@@ -179,7 +180,7 @@ export function createSlidePictureEditing(context: SlideCommandContext, host: Pi
   }
 
   return {
-    ...createSlideImageInput(session),
+    ...createSlideImageInput(session, raster),
     exportSource: exportSlidePictureSource,
     prepareSvgPaint: prepareSlideSvgPaint,
     layoutPictures: layoutSlidePictures,

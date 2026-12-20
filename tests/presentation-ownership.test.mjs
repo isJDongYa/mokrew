@@ -109,8 +109,9 @@ test('a presentation retry verifies the source paragraphs, cell, edit locks and 
   const cell = {id: 'cell', textBody: {paragraphs: paragraphs('one')}};
   const table = {id: 'shape', rows: [{cells: [cell]}]};
   const presentation = {slides: [{id: 'page', elements: [{children: [table]}]}]};
-  const host = {app: {}, id: 'a', presentation, editable: true, changed() {}};
-  const recovery = createSlideTextRecovery(host);
+  const cursor = {app: {}, presentation, editable: true};
+  const host = {id: 'a', changed() {}};
+  const recovery = createSlideTextRecovery(cursor, host);
   const address = {slideId: 'page', shapeId: 'shape', cellId: 'cell'};
   const initial = cell.textBody.paragraphs;
   const draft = {paragraphs: paragraphs('two'), selection: {start: 0, end: 3}};
@@ -131,7 +132,7 @@ test('a presentation retry verifies the source paragraphs, cell, edit locks and 
   cell.textBody.paragraphs = paragraphs('external change');
   assert.equal(recovery.matches(presentation, target), false);
   assert.equal(recovery.options(address, cell.textBody.paragraphs).recovery, undefined);
-  assert.equal(createSlideTextRecovery({...host, id: 'b'}).hasDraft, false);
+  assert.equal(createSlideTextRecovery(cursor, {...host, id: 'b'}).hasDraft, false);
   cell.textBody.paragraphs = initial;
   const gate = Promise.withResolvers();
   const retry = recovery.options(address, initial, () => gate.promise);
@@ -144,7 +145,7 @@ test('a presentation retry verifies the source paragraphs, cell, edit locks and 
   await assert.rejects(old, /stale write/);
   await flush;
   retry.onDiscard();
-  const next = createSlideTextRecovery(host).options(address, initial, async () => {});
+  const next = createSlideTextRecovery(cursor, host).options(address, initial, async () => {});
   assert.equal(next.recovery, latest);
   await next.commit(latest);
   assert.equal(recovery.hasDraft, false);

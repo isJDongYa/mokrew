@@ -3,6 +3,7 @@ import test from 'node:test';
 import { installed } from '../scripts/document-check.mjs';
 
 const { mountSlideRangeTools } = await installed('growth.document.pptx/dist/ui/slide-range-tools.js');
+const { editSlideInline } = await installed('growth.document.pptx/dist/ui/slide-inline-text.js');
 
 function rangeEditor(t) {
   const tasks = new Map();
@@ -28,18 +29,17 @@ function rangeEditor(t) {
   t.after(() => controller.abort());
   let current = surface;
   const canvas = {
-    app:{}, editable:true, currentSlideSurface:() => current,
+    app:{}, documentRoot:field, lifetime:controller.signal, editable:true, currentSlideSurface:() => current,
     inlineEditors:new WeakMap([[field, { syncSelection:() => events.push('sample') }]]),
   };
   const host = {
-    documentRoot:field, lifetime:controller.signal,
     menus:{showTools:() => events.push('toolbar'), closeTools:() => events.push('close')},
-    scheduleRibbon:() => events.push('schedule'), syncRibbon:() => events.push('paint'),
+    commands:{ scheduleRibbon:() => events.push('schedule'), syncRibbon:() => events.push('paint') },
     formattingInputActive:() => false,
   };
   const tools = mountSlideRangeTools(canvas, host);
   return {
-    tools, events, controller, leave() { current = null },
+    tools, events, controller, canvas, field, surface, leave() { current = null },
     select() { tools.select(surface, { start:1, end:3 }, () => field) },
     send(name, pointerId = 1) {
       const event = Object.assign(new Event(name), { pointerId, isPrimary:true, button:0 });
@@ -88,4 +88,29 @@ test('changing surface or aborting the view discards an obsolete range', t => {
   send('pointerup');
   paint();
   assert.deepEqual(events, ['schedule', 'close']);
+});
+
+test('restoring an inline range leaves the first Escape with the editor', t => {
+  const { tools, events, field, surface, paint, canvas } = rangeEditor(t);
+  const selection = { setBaseAndExtent() {} };
+  const owner = { focus() { field.ownerDocument.activeElement = owner } };
+  Object.assign(field, {
+    ownerDocument: Object.assign(new EventTarget(), field.ownerDocument, { getSelection: () => selection }),
+    childNodes: [], dataset: {}, querySelectorAll: () => [], focus() {}, hasAttribute: () => false,
+    getAttribute: () => null, setAttribute() {}, removeAttribute() {},
+  });
+  const initial = { start: 1, end: 3 };
+  const editor = editSlideInline({
+    root: field, owner, label: 'Title', paragraphs: [{ runs: [{ text: 'Title' }] }], initial,
+    select: (range, show) => tools.select(surface, range, () => field, show),
+    render() {}, commit: () => assert.fail('Escape must not write a draft'),
+    close: cancelled => events.push(cancelled ? 'cancel' : 'commit'),
+  });
+  assert.deepEqual(editor.selection(), initial);
+  assert.deepEqual(canvas.range, initial);
+  paint();
+  assert.deepEqual(events, ['schedule', 'close']);
+  field.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+  assert.deepEqual(events, ['schedule', 'close', 'cancel']);
+  assert.equal(field.ownerDocument.activeElement, owner);
 });

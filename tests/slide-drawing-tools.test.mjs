@@ -10,13 +10,12 @@ function editor() {
     app:{language:'en'}, editable:true, shapes:['source'], pendingMutation:Promise.resolve(),
     currentSlide:() => ({id:'A'}), currentSlideSurface:() => null,
     async edit(command) { edits.push(command) },
-  };
-  const host = {
-    documentRoot:{dataset}, syncRibbon() {}, dismiss() {},
+    documentRoot:{dataset}, pageChoice:0, selectionChoice:0,
     async read(query) { reads.push(query); return {content:{token:'captured', hasTiming:true}} },
   };
+  const host = { syncRibbon() {}, dismiss() {} };
   const tools = createSlideDrawingTools(canvas, host);
-  return {tools, canvas, host, reads, edits, dataset};
+  return {tools, canvas, reads, edits, dataset};
 }
 
 test('tools are per editor and switching a preset does not toggle a different one off', () => {
@@ -41,9 +40,9 @@ test('tools are per editor and switching a preset does not toggle a different on
 });
 
 test('a late brush reply cannot replace another tool or write after leaving edit mode', async () => {
-  const {tools, canvas, host, edits, dataset} = editor();
+  const {tools, canvas, edits, dataset} = editor();
   const wait = Promise.withResolvers();
-  host.read = () => wait.promise;
+  canvas.read = () => wait.promise;
   const opening = tools.startBrush('animation');
   const applied = tools.useBrush({id:'A'}, {id:'other'});
   tools.draw({kind:'inkEraser'});
@@ -57,9 +56,9 @@ test('a late brush reply cannot replace another tool or write after leaving edit
 });
 
 test('a failed capture leaves the next drawing tool intact', async () => {
-  const {tools, host, edits} = editor();
+  const {tools, canvas, edits} = editor();
   const wait = Promise.withResolvers();
-  host.read = () => wait.promise;
+  canvas.read = () => wait.promise;
   const opening = tools.startBrush('animation');
   tools.textBox(false);
   wait.resolve({content:{token:'no-animation'}});

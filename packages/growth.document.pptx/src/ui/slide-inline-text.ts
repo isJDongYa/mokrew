@@ -696,7 +696,9 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
   const end = range?.end ?? start;
   setSlideInlineSelection(root, { start, end });
   if (initial?.insert !== undefined) replace(initial.insert, { start, end });
-  else remember({ start, end });
+  // Reopening a saved range restores the ribbon without popping up the
+  // formatting toolbar: the next Escape belongs to the inline editor.
+  else remember({ start, end }, false);
   return { root, value: () => bodyText(draft), paragraphs: () => draft,
     selection, syncSelection, composing: () => composition !== undefined,
     hasDraft: () => composition !== undefined || draft !== paragraphs,

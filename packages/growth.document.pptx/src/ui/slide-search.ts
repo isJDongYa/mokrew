@@ -1,33 +1,13 @@
 import { numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { locateDocumentMatch, selectMatch } from '@mokrew/document/ui/document-search';
-import type { Workbench } from '@mokrew/growth.web/ui/web';
+import type { SlideEditorCursor } from './slide-editor-host.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { SlideTextAddress } from './slide-text-drafts.js';
 
 type SlideFindAddress = SlideTextAddress & { query: string; revision: number; paragraph?: number; offset: number; length: number };
 type SearchResult = { document: { id: string; revision: number }; content: Fields };
-type SearchContext = {
-  app: Workbench;
-  documentRoot: HTMLElement;
-  lifetime: AbortSignal;
-  readonly document?: { id: string; revision: number; mode: string };
-  readonly snapshotRevision: unknown;
-  readonly signal?: AbortSignal;
-  readonly page: number;
-  readonly pageChoice: number;
-  readonly slideId: string;
-  readonly shapes: readonly string[];
-  readonly cell?: string;
-  openPage(page: number): void;
-  selectShape(shape: HTMLElement, cell?: string): void;
-  found(query: string): void;
-  read(fields: Fields, signal?: AbortSignal): Promise<SearchResult>;
-  reload(): Promise<void>;
-  flush(): Promise<void>;
-  edit(command: Fields): Promise<void>;
-};
 
-export function createSlideSearch(context: SearchContext) {
+export function createSlideSearch(context: SlideEditorCursor) {
   const { app, documentRoot, lifetime } = context;
   const local = (caption: Caption) => officeLabel(app, caption);
   const editable = () => !lifetime.aborted && context.document?.mode === 'edit';
