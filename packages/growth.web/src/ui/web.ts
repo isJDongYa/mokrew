@@ -228,6 +228,7 @@ export class Workbench {
   editors = new Map<string, EditorState>();
   private readonly editorLocations = new Map<string, EditorLocation>();
   private readonly dirtyDocuments = new Set<string>();
+  readonly pendingOfficeEdits=new Map<string,Promise<void>>();
   readonly worksheetBeforeSave=new Map<string,()=>Promise<void>>();
   private readonly pinnedPresentations = new Set<string>();
   private readonly drafts = new Map<string, ComposerDraft>();
@@ -1853,7 +1854,7 @@ export class Workbench {
     this.nextNavigation();
     this.act(async()=>{
       const key=tabKey(file);
-      if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
+      if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.('tab');
       if (this.editorTabs() !== editor || !editor.files.includes(file)) return;
       editor.activeFile = key;
       rememberWorkbook(this,file);
@@ -1889,6 +1890,7 @@ export class Workbench {
       const restore = closing?.preserveCloseSelection?.();
       if (closing) await closing.flushEdits?.('close');
       const items = await Promise.all(tabs.map(async tab => {
+        if (wordTab(tab) && tab.resource) await this.pendingOfficeEdits.get(tab.resource);
         const scope = this.documentScope(tab);
         const document = tab.type === 'document' ? await this.api<OpenDocument & { revision: number; docxRecovery?:{source?:string} }>('document.status', scope) : undefined;
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
@@ -2036,6 +2038,7 @@ export class Workbench {
     });
   }
   private async inspectWordTab(tab:Tab,page:'properties'|'history'):Promise<void> {
+    if(tab.resource)await this.pendingOfficeEdits.get(tab.resource);
     const panel=this.windows.get('editor')?.panel;
     if (!panel) return;
     if (panel.key===tabKey(tab) && panel.inspectWordTab) return panel.inspectWordTab(page);
@@ -2059,6 +2062,7 @@ export class Workbench {
     },{once:true});
   }
   private async saveWordTab(tab:Tab,asCopy:boolean):Promise<void> {
+    if(tab.resource)await this.pendingOfficeEdits.get(tab.resource);
     const key=tabKey(tab);
     const panel=this.windows.get('editor')?.panel;
     if (panel?.key===key && panel.saveWordTab) return panel.saveWordTab(asCopy);
@@ -2091,7 +2095,10 @@ export class Workbench {
       const pending=active?await editor.panel.pendingWordExit?.():undefined;
       if(pending==='composing')return false;
       const status=(tab:Tab)=>this.api<OpenDocument & {revision:number}>('document.status',this.documentScope(tab));
-      const states=await Promise.all(tabs.map(async tab=>({tab,doc:await status(tab)})));
+      const states=await Promise.all(tabs.map(async tab=>{
+        if(tab.resource)await this.pendingOfficeEdits.get(tab.resource);
+        return {tab,doc:await status(tab)};
+      }));
       const dirty=states.filter(({doc,tab})=>doc.format==='docx'&&
         (doc.dirty||pending==='draft'&&tabKey(tab)===editor.panel.key));
       if(!dirty.length)return true;

@@ -527,7 +527,6 @@ const pdfTabViews=new WeakMap<Tab,{
   pane:ReturnType<ReturnType<typeof createPdfSearchPane>['state']>;
 }>();
 const wordImagePrefs = new WeakMap<Tab,WordImagePreferences>();
-const officePendingPanels = new WeakMap<Workbench, Map<string, Promise<void>>>();
 const pausedSheetFind = new WeakMap<Workbench,Map<string,SheetFindSnapshot>>();
 type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
 type WordPaperChange = {
@@ -1072,7 +1071,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const wordPair = createWordPairedView(app,center,documentRoot,savedWord+':second-view',tab,{
     render: (viewport,other) => renderWordPapers(other ?? obj(snapshot.word),viewport,other ? true : wordReview.mode === 'markup',true,true),
     async readOther(other,signal) {
-      await officePendingPanels.get(app)?.get(other.resource!);
+      await app.pendingOfficeEdits.get(other.resource!);
       const value = await app.api<{ content: Fields }>('document.preview',{
         id:other.resource,workspace:other.workspaceId,...toolOwnerArgs(other),view:'workbench',
       },signal);
@@ -1469,6 +1468,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfPageSelection = new Set<number>();
   const pdfLayerVisibility: Record<string, boolean> = {};
   let pendingMutation: Promise<void> = Promise.resolve();
+  let pendingInlineParagraph: Promise<void> | undefined;
   let pendingWordSize: { paragraph: string; base: number; committed?: number } | undefined;
   let lastAcceptedSlideRevision = -1;
   let verifySlideSaveRetry = false;
@@ -12495,7 +12495,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await pendingMutation;
     }
     const returnToDraft=other?wordFileReturn():undefined;
-    if(other?.resource)await officePendingPanels.get(app)?.get(other.resource);
+    if(other?.resource)await app.pendingOfficeEdits.get(other.resource);
     if(disposed || !document || other&&!other.resource)return;
     const target=other?{id:other.resource!,workspace:other.workspaceId,...toolOwnerArgs(other)}:scope;
     const preview=(reviewMode:string,signal:AbortSignal)=>app.api<{document:View;content:Fields}>('document.preview',{
@@ -16096,7 +16096,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     inlineText(paragraph, app.tr('paragraph'), original, value => {
       const change = tracked ? { kind: 'word.setParagraph', paragraphId: id, runs: replaceRunText(list(block.runs), value) }
         : wordTextMutation(id, original, value);
-      if (change) app.act(() => applyCommand({ command: change }, undefined, { before, after }));
+      if (change) app.act(() => {
+        const task=applyCommand({ command: change }, undefined, { before, after });
+        pendingInlineParagraph=pendingMutation;
+        return task;
+      });
     }, { ...range, insert }, { beforeInput(start,end) {
       if (typingStarted) return;
       typingStarted = true;
@@ -22720,7 +22724,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     loadController = controller;
     busy = true;
     try {
-      if (!document) await officePendingPanels.get(app)?.get(id);
+      if (!document) await app.pendingOfficeEdits.get(id);
       if (disposed || controller.signal.aborted) return;
       const merge = document?.format === 'docx' ? wordMailMerge?.request() : undefined;
       const markup = !merge && wordReview.mode === 'markup';
@@ -23178,11 +23182,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return (asCopy:boolean) => asCopy || !document?.path ? saveCurrentAs() : app.act(save);
     },
     get flushEdits() {
-      if (document?.format === 'pptx') return async (reason?: 'close' | 'workspace') => {
-        if (reason) await flushSlideEdits(reason === 'close');
+      if (document?.format === 'pptx') return async (reason?: 'close' | 'workspace' | 'tab') => {
+        if (reason && reason!=='tab') await flushSlideEdits(reason === 'close');
       };
-      if (document?.format === 'docx') return async () => {
+      if (document?.format === 'docx') return async (reason?: 'close' | 'workspace' | 'tab') => {
         await commitInput(true);
+        // A submitted paragraph command no longer needs the paper DOM. The
+        // departing panel hands it to the document's queue for the next reader.
+        if (reason==='tab' && pendingInlineParagraph===pendingMutation && !equationModes.changed && !paperInput.composing) return;
         await equationModes.commitAll(commands => applyCommand({ command: { kind:'document.batch', commands } }));
         await pendingMutation;
       };
@@ -23209,8 +23216,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (editingPresentation) await slideTasks.get('save');
           await pendingMutation;
         });
-        const documents = officePendingPanels.get(app) ?? new Map<string,Promise<void>>();
-        officePendingPanels.set(app,documents);
+        const documents = app.pendingOfficeEdits;
         documents.set(id,pending);
         void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
       }

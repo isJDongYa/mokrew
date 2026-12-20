@@ -28,7 +28,7 @@ export interface Panel {
   restoreViewport?: () => void;
   restoreLayoutFocus?: () => void;
   preserveViewport?: () => (() => void) | undefined;
-  flushEdits?: (reason?: 'close' | 'workspace') => Promise<void>;
+  flushEdits?: (reason?: 'close' | 'workspace' | 'tab') => Promise<void>;
   dispose?: () => void;
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;

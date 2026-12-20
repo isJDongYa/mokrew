@@ -148,10 +148,10 @@ export async function checkDocxPaired({ activeDocument, saveDocument, evaluate, 
   await wait(ribbon,'South has the native edit ribbon');
   await draft('South','South revised',false);
   await evaluate('(() => {const original=fetch.bind(window);const target='+JSON.stringify(southId)+';' +
-    'window.__southDraft={writes:0,previews:0,restore(){window.fetch=original}};' +
+    'window.__southDraft={writes:0,previews:[],restore(){window.fetch=original}};' +
     'window.fetch=(url,init)=>{const request=typeof init?.body==="string"&&init.body.startsWith("{")?JSON.parse(init.body):undefined;' +
     'if(request?.args?.id!==target)return original(url,init);' +
-    'if(request.action==="document.preview")window.__southDraft.previews++;' +
+    'if(request.action==="document.preview")window.__southDraft.previews.push([request.args.view,request.args.close,request.args.pages?.length]);' +
     'if(request.action!=="document.command")return original(url,init);' +
     'window.__southDraft.writes++;return new Promise(resolve=>{window.__southDraft.release=async()=>{' +
     'const response=await original(url,init);resolve(response)}}) };})()');
@@ -159,7 +159,8 @@ export async function checkDocxPaired({ activeDocument, saveDocument, evaluate, 
   await until(()=>evaluate('window.__southDraft.writes === 1'),'switching tabs hands off the pending South native edit');
   await click(tabTitle(southKey));
   await afterFrames();
-  assert.equal(await evaluate('window.__southDraft.previews'),0,'returning immediately waits for the in-progress native edit');
+  assert.deepEqual(await evaluate('window.__southDraft.previews'),[['word-paper-positions',true,0]],
+    'only the old view can retire its fragment addresses before the native edit completes');
   await evaluate('window.__southDraft.release()');
   await until(() => evaluate(q(testParagraph)+'?.textContent === "South revised gate draft witness"'),'the asynchronously handed-off native draft renders on rapid return');
   await evaluate('window.__southDraft.restore();delete window.__southDraft');
