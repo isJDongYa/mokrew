@@ -1,24 +1,7 @@
-export { pdfConversationAnchor, revealPdfAnchor } from './pdf-conversation.js';
 export const uiVersion = 1;
 export { default as stylesheet } from './controls.css.js';
 export { requestPdfCertificate } from './pdf-protection.js';
 
-export { pdfRedactedCopyProof } from './office-pdf-redaction.js';
-export { openPdfComparison, type PdfComparison } from './pdf-compare-dialog.js';
-export { createPdfContext } from './pdf-context.js';
-export { showPdfEmbeddedFont } from './pdf-embedded-font.js';
-export { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
-export { mountPdfObjectPanel } from './pdf-object-panel.js';
-export { type PdfObjectPick } from './pdf-object-picks.js';
-export { createPdfOcrPanel, type PdfOcrBox, type PdfOcrResult } from './pdf-ocr-panel.js';
-export { type PdfNavigationSection, type PdfPageDestination } from './pdf-page-organization.js';
-export { openPdfPrintLayout } from './pdf-print-layout.js';
-export { mountPdfReader, type PdfViewLocation } from './pdf-reader.js';
-export { mountPdfReview, type PdfReviewDisplay } from './pdf-review-panel.js';
-export { createPdfScanPanel, type ScanExport, type ScanPrepared, type ScanPreview } from './pdf-scan-panel.js';
-export { type PdfSearchState } from './pdf-search.js';
-export { PdfWorkQueue, pdfWorkFor, type PdfWork } from './pdf-work-queue.js';
+export { type PdfPageDestination } from './pdf-page-organization.js';
 export { openPdfScanComposer } from './pdf-scan-composer.js';
-export { openPdfConversion } from './pdf-page-output.js';
-export { type PdfSelection, pdfSelectionCaption, restorePdfSelection } from './pdf-selection.js';
 export { createPdfWorkspace } from './pdf-workspace.js';

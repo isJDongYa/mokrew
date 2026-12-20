@@ -191,7 +191,7 @@ export function focusWordMath(context: WordEditingContext, mutation: Fields) {
     const source = insertedSlot || requestedSlot || paragraph;
     (insertedSlot ?? requestedSlot)?.focus({preventScroll:true});
     const page = Number(source?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
-    if (page > 0 && page !== context.page) context.openPage(page);
+    if (page > 0 && page !== context.pagination.page) context.openPage(page);
     source?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }

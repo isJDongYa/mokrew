@@ -59,7 +59,7 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
       const target = documentRoot.querySelector<HTMLElement>('p[data-paragraph="' + CSS.escape(paragraphId) + '"][data-inline-editable]');
       if (!target || !wordEditable()) return;
       const page = Number(target.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
-      if (page > 0 && page !== context.page) context.openPage(page);
+      if (page > 0 && page !== context.pagination.page) context.openPage(page);
       target.scrollIntoView({ block: 'nearest' });
       editWordParagraph(target, undefined, { start: offset, end: offset });
     });

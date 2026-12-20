@@ -1,6 +1,6 @@
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { element } from '@mokrew/workbench/ui/elements';
+import { wordPrintSurface } from './word-pagination.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { readWordFieldProfile } from '@mokrew/document/ui/word-field-profile';
 import { wordFieldPagination, settleWordPagination, type WordPaginationReport } from './word/render/word-field-pagination.js';
@@ -9,19 +9,15 @@ import type { WordEditingContext } from './word-editing.js';
 import type { WordPaperFocus } from './word-selection-target.js';
 
 type FieldLayout = {
-  scope: Fields & { id: string; workspace?: string };
   wordFocus: WordPaperFocus;
-  readonly pages: HTMLElement[];
-  readonly viewId: string;
-  renderWordPapers(word: Fields, viewport: HTMLElement, markup: boolean, printing: boolean, deferredImages: boolean): HTMLElement[];
   content(): void;
   syncRibbon(): void;
   focusMissingReference(field: HTMLElement): void;
 };
 
 export function createWordFieldController(context: WordEditingContext, layout: FieldLayout) {
-  const { app, tab, host, documentRoot, wordEditable } = context;
-  const { scope, wordFocus, renderWordPapers, content, syncRibbon } = layout;
+  const { app, tab, host, scope, pagination, documentRoot, wordEditable } = context;
+  const { wordFocus, content, syncRibbon } = layout;
   const local = (caption: Caption) => officeLabel(app, caption);
   let codes = false;
   let indexMarks = false;
@@ -41,12 +37,9 @@ export function createWordFieldController(context: WordEditingContext, layout: F
   }
 
   function measure(value: Fields, markup: boolean) {
-    const surface = element('div', 'document-body office-print-measure');
-    surface.style.width = '1640px';
-    surface.setAttribute('aria-hidden', 'true');
-    host.append(surface);
+    const surface = wordPrintSurface(host);
     try {
-      const pages = renderWordPapers(value, surface, markup, true, true);
+      const pages = pagination.renderWordPapers(value, surface, markup, true, true);
       return wordFieldPagination(pages, list(value.sections));
     } finally { surface.remove() }
   }
@@ -69,7 +62,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     let failure: WordPaginationReport | undefined;
     const result = await settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
-        const reply = await context.read({ view: 'word-field-layout', viewId:layout.viewId,command: candidate });
+        const reply = await context.read({ view: 'word-field-layout', viewId:pagination.reports.viewId,command: candidate });
         if (context.lifetime.aborted || reply.document.revision !== revision || context.document?.revision !== revision || !wordEditable()) {
           throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
         }
@@ -153,7 +146,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         userProfile: readWordFieldProfile(),
         ...(ids ? { fieldIds: ids } : {}),
-        ...(layout.pages.length ? { pagination: wordFieldPagination(layout.pages, list(context.model.sections)) } : {}),
+        ...(pagination.pages.length ? { pagination: wordFieldPagination(pagination.pages, list(context.model.sections)) } : {}),
       };
     },
   };

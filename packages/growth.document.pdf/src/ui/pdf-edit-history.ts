@@ -42,12 +42,15 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
 
   function begin(data: Fields, destination?: PdfPageDestination) {
     const { direction } = data;
+    const expected = session.document?.revision;
     const edit = obj(data.edit);
     const before = direction ? undefined : capture();
     const owner = direction ? document.activeElement : null;
     return {
-      currentRevision: edit.operation === 'setFormFieldValue',
+      route: 'document.pdfEdit',
+      revision(current:number) { return direction || edit.operation === 'setFormFieldValue' ? current : expected },
       accepted(previous: number, update: Update) {
+        if (!direction && update.revision === session.document?.revision) return false;
         const moved = update.cursor !== previous;
         const restored = moved && history.restore(direction, previous, update.cursor);
         focus = restored && restored.caret !== undefined ? {

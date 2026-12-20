@@ -1,3 +1,8 @@
+import type { WordPrintSource } from './word-print-snapshot.js';
+import type { createWordPagination } from './word-pagination.js';
+import type { mountWordPageTargets } from './word-page-targets.js';
+import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
+import type { documentImages } from '@mokrew/document/ui/office-images';
 import { createWordTransactions } from './word-transactions.js';
 import { createWordParagraphEditing } from './word-paragraph-editing.js';
 import { createWordTyping, type WordTypingHost } from './word-typing.js';
@@ -19,7 +24,12 @@ import { createWordProofing } from './word-editor-proofing.js';
 export type WordEditingContext = WordTypingHost & {
   tab: Tab;
   ribbon: HTMLElement;
-  readonly page: number;
+  scope: { id: string; session?: string; workspace: Tab['workspaceId'] };
+  readonly pagination: ReturnType<typeof createWordPagination>;
+  readonly targets?: ReturnType<typeof mountWordPageTargets>;
+  readonly typography?: OfficeTypography;
+  readonly images: ReturnType<typeof documentImages>;
+  readonly package: Fields;
   openPage(page: number): void;
   commitInline(): Promise<void>;
   refreshStatus(): void;
@@ -33,7 +43,7 @@ export type WordEditingContext = WordTypingHost & {
   wordSurface: ReturnType<typeof createWordSelectionSurface>;
   wordTarget: WordSelection;
   readonly model: Fields;
-  readonly document?: { id: string; revision: number; mode: string; format: string; canUndo: boolean; canRedo: boolean };
+  readonly document?: WordPrintSource & { name: string; mode: string; format: string; canUndo: boolean; canRedo: boolean };
   readonly selection: ReturnType<typeof mountWordPaperSelection>;
   graphics: ReadonlyMap<string, Fields>;
   pictures: ReadonlyMap<string, Fields>;
@@ -48,7 +58,7 @@ export type WordEditingContext = WordTypingHost & {
   wordEditable(): boolean;
   currentWordRange(): WordHistorySelection | undefined;
   refreshMenu(): void;
-  read(request: Fields): Promise<{ document: { id: string; revision: number }; content: Fields }>;
+  read(request: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number }; content: Fields }>;
   write(edit: { command: Fields; replaceWordPaste?: boolean },
     selection?: { before?: WordHistorySelection; after?: WordHistorySelection }): Promise<void>;
 };

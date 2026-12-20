@@ -1,13 +1,21 @@
+import type { mountPdfFormFields } from './pdf-form-controls.js';
+import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { createPdfActivity, type ActivityControls } from './pdf-activity.js';
+import { createPdfWindow, type WindowControls } from './pdf-window.js';
+import { PdfWorkQueue, pdfWorkFor, type PdfWork } from './pdf-work-queue.js';
+import { createPdfProjection, type ProjectionPane } from './pdf-projection.js';
+import type { mountPdfReader } from './pdf-reader.js';
 import { createPdfEditHistory } from './pdf-edit-history.js';
 import type { PdfSelection } from './pdf-selection.js';
 import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import type { OutputHost } from '@mokrew/document/ui/document-output';
+import type { OfficeView, OfficeFile } from '@mokrew/document/ui/office-workbench';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
-import type { PdfReviewDisplay } from './pdf-review-panel.js';
-import type { OrganizationHost } from './pdf-page-organization.js';
-import { createPdfFileCommands } from './pdf-file-commands.js';
+import { createPdfInspector, type InspectorPane } from './pdf-inspector.js';
+import type { PdfPageDestination } from './pdf-page-organization.js';
+import { createPdfFileCommands, type FileServices } from './pdf-file-commands.js';
 import { createPdfContentEditing } from './pdf-content-editing.js';
 import { createPdfTools } from './pdf-tools.js';
 import { createPdfTransfers } from './pdf-transfers.js';
@@ -24,45 +32,149 @@ import { showPdfTextBlockLayout } from './pdf-text-block-layout.js';
 import { openPdfScanComposer } from './pdf-scan-composer.js';
 import { createPdfNavigation } from './pdf-navigation.js';
 
-export type PdfSession = OrganizationHost & Parameters<typeof createPdfTransfers>[0]
-  & Parameters<typeof createPdfOutput>[0] & Parameters<typeof createPdfTextClipboard>[0]
-  & Parameters<typeof createPdfObjectEditing>[0] & Parameters<typeof createPdfSearch>[0] & {
-    tab: Tab;
-    view: OfficeView;
-    ribbon: HTMLElement;
-    selectionStatus: HTMLElement;
-    scope: Fields & { session?: string; workspace?: string };
-    activate: ReturnType<typeof createOfficeRibbon>['activate'];
-    syncRibbon(): void;
-    scheduleRibbon(): void;
-    restorePosition(target: PdfSelection): void;
-    showReviewAnnotation(item: Fields): void;
-    showInspector(review: boolean | 'ocr' | 'scan'): void;
-    showObjects(): void;
-    print(impose?: boolean): Promise<void>;
-    compare(): void;
-    previewOffice(format: 'docx' | 'pptx' | 'xlsx', anchor: HTMLElement): void;
-    toggleReview(): Promise<void>;
-    readonly reviewVisible: boolean;
-    readonly reviewAuthor: string;
-    readonly hideReview: boolean;
-    reviewDisplay: PdfReviewDisplay;
-    selectedAnnotations: Set<string>;
-  };
+type PdfDocument = {
+  id:string; version:string; cursor:number; revision:number; astRevision?:number;
+  name:string; mode:'read' | 'edit'; format:string; path?:string; dirty:boolean;
+  pdfSourceChange?: 'modified' | 'replaced' | 'companion-missing' | 'companion-changed';
+};
+type Preview<T> = (fields:Fields, signal?:AbortSignal) => Promise<{document:T; content:Fields}>;
+type WorkspaceHost = Omit<OutputHost, 'document'> & {
+  readonly document?: PdfDocument;
+  tab: Tab;
+  view: OfficeView;
+  host: HTMLElement;
+  documentRoot: HTMLElement;
+  ribbon: HTMLElement;
+  find: HTMLInputElement;
+  scope: Fields & {session?:string; workspace?:string};
+  referenceAction(target:Element, separated?:boolean): MenuAction | undefined;
+  apply(edit:Fields, destination?:PdfPageDestination): Promise<void>;
+  officePages(file:OfficeFile, signal:AbortSignal): Promise<{input:Fields; details:string}>;
+  found(query:string): void;
+  syncRibbon(): void;
+  scheduleRibbon(): void;
+  refresh(): void;
+};
 
-export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof createPdfNavigation>[1]) {
-  const { app, host, documentRoot, ribbon, view, tab, syncRibbon, showReviewAnnotation } = session;
+export type PdfSession = WorkspaceHost & Pick<ReturnType<typeof createOfficeRibbon>, 'activate'|'commandControl'|'runCommand'> & {
+  draftDirty: boolean;
+  page: number;
+  selection: PdfSelection;
+  reader: ReturnType<typeof mountPdfReader>;
+  selectionStatus: HTMLElement;
+  localFile: boolean;
+  choose: OfficeView['file'];
+  focusPage(page:number): void;
+  openPage(page:number): void;
+  selectedPages(): number[];
+  pageCaption(page:number): string;
+  restorePosition(target:PdfSelection): void;
+  select(target:PdfSelection): void;
+  reveal(): void;
+  showReviewAnnotation(item:Fields): void;
+  fillField: Parameters<typeof mountPdfFormFields>[3];
+  commit(): Promise<void> | undefined;
+  status(signal:AbortSignal): Promise<PdfDocument>;
+  read(fields: Fields, signal?: AbortSignal, work?: PdfWork): ReturnType<Preview<PdfDocument>>;
+};
+type Panes<T> = Omit<Parameters<typeof createPdfNavigation>[1], 'resource'> & InspectorPane & ProjectionPane & WindowControls & ActivityControls & FileServices & {preview: Preview<T>};
+export type PdfEditing = {
+  navigation: ReturnType<typeof createPdfNavigation>;
+  edits: ReturnType<typeof createPdfEditHistory>;
+  inspector: ReturnType<typeof createPdfInspector>;
+  find: ReturnType<typeof createPdfSearch>;
+  clipboard: ReturnType<typeof createPdfTextClipboard>;
+  files: ReturnType<typeof createPdfFileCommands>;
+  tools: ReturnType<typeof createPdfTools>;
+  content: ReturnType<typeof createPdfContentEditing>;
+  objects: ReturnType<typeof createPdfObjectEditing>;
+  output: ReturnType<typeof createPdfOutput>;
+};
+
+export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost, pane: Panes<T>) {
+  const {app, host, documentRoot, ribbon, view, tab, syncRibbon, scope} = context;
+  const savedPage = app.storage(':document-page:' + tab.resource);
+  const page = Math.max(1, Math.floor(Number(localStorage.getItem(savedPage))) || 1);
+  const queue = new PdfWorkQueue();
+  const read = (fields: Fields = {page:session.page, view:'workbench'}, signal?:AbortSignal, work?:PdfWork) =>
+    queue.run(work ?? pdfWorkFor(fields), typeof fields.page==='number' ? fields.page : undefined, signal,
+      cancellation => pane.preview({
+        ...(inspector.hidden && !fields.print && (!fields.view || fields.view === 'workbench') ? {hideReview:true} : {}),
+        ...(session.document ? pdfNavigation.preview(session.document.mode === 'read') : {}),
+        ...fields,
+      }, cancellation));
+  function focusPage(value:number) {
+    if (value !== session.page) localStorage.setItem(savedPage, String(value));
+    session.page = value;
+    queue.focus(value);
+  }
+  const expanded = new Set<string>();
+  function showReviewAnnotation(annotation: Fields) {
+    const page = number(annotation.pageNumber);
+    if (!page) return;
+    const byRef = new Map(list(session.snapshot.annotationIndex).map(item => [text(item.ref), item]));
+    const visited = new Set<string>();
+    let replyTo = text(annotation.inReplyToRef);
+    while (replyTo && !visited.has(replyTo)) {
+      visited.add(replyTo);
+      const parent = byRef.get(replyTo);
+      if (!parent) break;
+      expanded.add(text(parent.id));
+      replyTo = text(parent.inReplyToRef);
+    }
+    session.selection = {page, annotation};
+    if (inspector.hidden && !['Redact','Widget','Link'].includes(text(annotation.subtype))) session.reader?.jump(page);
+    else session.reader?.showAnnotation(annotation);
+    syncRibbon();
+  }
+  const {activate, commandControl, runCommand} = pane.officeRibbon;
+  const fillField: PdfSession['fillField'] = (fieldName, value, selectedIndexes) =>
+    context.apply({operation:'setFormFieldValue', fieldName, value, ...(selectedIndexes ? {selectedIndexes} : {})});
+  const session: PdfSession = Object.assign(context, {
+    activate, commandControl, runCommand, choose: view.file,
+    reveal() { if (!view.show('properties')) view.toggle('properties'); else context.refresh() },
+    fillField,
+    read, page, focusPage, showReviewAnnotation, localFile: Boolean(tab.localFile),
+    selection: {page}, reader: undefined, draftDirty: false,
+    selectionStatus: element('span', 'pdf-selection-status'),
+    selectedPages: () => pdfNavigation.pages.selected(),
+    pageCaption: (page:number) => pdfNavigation.pages.caption(page),
+    status: (signal:AbortSignal) => app.api<T>('document.status', scope, signal),
+    openPage: (page:number) => session.reader?.jump(page),
+    restorePosition(target:PdfSelection) {
+      focusPage(target.page);
+      session.selection = target;
+    },
+    select(target:PdfSelection) { session.selection = target; syncRibbon() },
+    commit: () => session.reader?.commitTextEdit(),
+  });
   const local = (caption: Caption) => officeLabel(app, caption);
-  const pdfNavigation = createPdfNavigation(session, pane);
+  const pdfNavigation = createPdfNavigation(session, {
+    ...pane, resource: (resource,revision,signal) => app.api('document.resource', {...scope,resource,revision}, signal),
+  });
   const pdfTransfers = createPdfTransfers(session);
   const pdfOutput = createPdfOutput(session);
   const pdfClipboard = createPdfTextClipboard(session, pdfOutput);
   const pdfFind = createPdfSearch(session);
-  const files = createPdfFileCommands(session);
+  const files = createPdfFileCommands(session, pane, pdfOutput, pdfNavigation.pages);
   const content = createPdfContentEditing(session);
   const tools = createPdfTools(session);
   const { mode } = tools;
   const pdfObjects = createPdfObjectEditing(session, mode);
+
+  const edits = createPdfEditHistory(session, pdfNavigation.pages);
+  const inspector = createPdfInspector(session, pane, {
+    tools, edits, content, expanded, objects: pdfObjects, output: pdfOutput,
+  });
+
+  pane.workspace.append(pdfFind.root);
+  const editing: PdfEditing = {
+    navigation: pdfNavigation, edits, inspector, find: pdfFind, files, tools, content, objects: pdfObjects, output: pdfOutput,
+    clipboard: pdfClipboard,
+  };
+  const activity = createPdfActivity(session, pane, editing);
+  const mount = createPdfProjection(session, pane, editing, activity);
+  const window = createPdfWindow(session, pane, editing, tabs, mount);
 
   function tabs() {
     return pdfRibbon(view, session.snapshot, session.selection, pdfOutput.exportData, session.reader?.annotations(session.page), session.reader?.openView, {
@@ -225,7 +337,7 @@ export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof 
         style: (selection,style)=>content.editBlocks(selection,style),
         remove:content.confirmDelete,
       } : undefined,
-      openObjects:session.reader && session.showObjects,
+      openObjects:session.reader && (() => inspector.open('objects')),
       translateSelection: session.selection.selectedText ? content.translate : undefined,
       ...pdfClipboard.commands(),
       findReplace:pdfFind.replace,
@@ -255,12 +367,12 @@ export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof 
       tableReview: pdfOutput.tableReview(),
       ...pdfOutput.production.tools(),
       ...pdfOutput.copies,
-      previewOffice: obj(session.snapshot.pdfAccess).copy === false ? undefined : session.previewOffice,
-      open: () => session.showInspector(true),
-      hideReview:session.hideReview,toggleReview:session.toggleReview,
+      previewOffice: obj(session.snapshot.pdfAccess).copy === false ? undefined : files.convert,
+      open: () => inspector.open('review'),
+      hideReview:inspector.hidden,toggleReview:inspector.toggleReview,
       selectAnnotations:session.reader && session.snapshot.pdfCertifiedAnnotationsOnly!==true && obj(session.snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
         await session.reader?.commitTextEdit();await session.pending;
-        session.showInspector(true);session.reader?.beginAnnotationBatch();
+        inspector.open('review');session.reader?.beginAnnotationBatch();
       }) : undefined,
       openForm: () => app.act(async () => {
         await session.reader?.commitTextEdit();
@@ -269,7 +381,7 @@ export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof 
         mode.filling = true;
         mode.returnToFill=false;
         session.select({page: session.page});
-        session.showInspector(false);
+        inspector.open('properties');
         if (focus) session.reader?.focusFormWidget(focus,session.page);
       }),
       fieldProperties:pdfObjects.fieldProperties,
@@ -288,18 +400,18 @@ export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof 
           });
         });
       }),
-      printQueue:impose=>app.act(()=>session.print(impose)),
+      printQueue:impose=>app.act(()=>files.print(impose)),
       designForm: () => app.act(async()=>{
         await session.reader?.commitTextEdit();
         await session.pending;
         if(mode.filling)mode.returnToFill=true;
         mode.filling = false;
         session.select({page: session.page});
-        session.showInspector(false);
+        inspector.open('properties');
       }),
       signatures: files.signatures,
       protection: files.protection,
-      openOcr: () => session.showInspector('ocr'),
+      openOcr: () => inspector.open('ocr'),
       capturePage:obj(session.snapshot.pdfAccess).copy===false?undefined:pdfOutput.capturePage,
       regionText:obj(session.snapshot.pdfAccess).copy===false?undefined:anchor=>{
         const reader=session.reader,signal=session.signal,revision=session.document?.revision;
@@ -323,8 +435,8 @@ export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof 
         },restore);
       },
       editOcr: (page, blockRef, value) => content.prepareOcr({ page, blockRef, text: value }, session.document?.revision ?? -1),
-      openScan: () => session.showInspector('scan'),
-      compare: session.compare,
+      openScan: () => inspector.open('scan'),
+      compare: files.compare,
       composeScan: () => openPdfScanComposer(app, session.scope.workspace, tab),
       scanCopy:obj(session.snapshot.pdfAccess).copy===false ? undefined : () => app.act(pdfOutput.scanCopy),
       extractText:obj(session.snapshot.pdfAccess).copy===false ? undefined : () => pdfOutput.extractText(pdfNavigation.pages.selected()),
@@ -333,26 +445,26 @@ export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof 
         return pdfOutput.exportData('text', { pageNumbers: pages.length ? pages : [session.page] });
       },
       next: () => {
-        const items=pdfReviewAnnotations(list(session.snapshot.annotationIndex),session.reviewAuthor,session.reviewDisplay);
+        const items=pdfReviewAnnotations(list(session.snapshot.annotationIndex),inspector.author,inspector.display);
         if (!items.length) return;
         const index = items.findIndex(item => item.id === session.selection.annotation?.id);
         showReviewAnnotation(items[(index + 1) % items.length]!);
       },
-      hasNext: pdfReviewAnnotations(list(session.snapshot.annotationIndex),session.reviewAuthor,session.reviewDisplay).length>0,
-      filteredAuthor:session.reviewVisible?session.reviewAuthor:undefined,
+      hasNext: pdfReviewAnnotations(list(session.snapshot.annotationIndex),inspector.author,inspector.display).length>0,
+      filteredAuthor:inspector.reviewing?inspector.author:undefined,
       export: onlySelected => {
         if(onlySelected==='filtered'){
-          const items=session.reviewVisible&&session.reviewAuthor
-            ?pdfReviewAnnotations(list(session.snapshot.annotationIndex),session.reviewAuthor,session.reviewDisplay):[];
+          const items=inspector.reviewing&&inspector.author
+            ?pdfReviewAnnotations(list(session.snapshot.annotationIndex),inspector.author,inspector.display):[];
           if(!items.length)throw new Error(local(['请在批注列表中筛选有结果的作者。','Choose an author with matching annotations.']));
-          return pdfOutput.exportData('annotation-data',{scope:'filtered',author:session.reviewAuthor,query:session.reviewDisplay.query,
+          return pdfOutput.exportData('annotation-data',{scope:'filtered',author:inspector.author,query:inspector.display.query,
             pageNumbers:[...new Set(items.map(item=>number(item.pageNumber)))],annotationIds:items.map(item=>item.id),includeThreads:true});
         }
         if (onlySelected==='all') return pdfOutput.exportData('annotation-data', { scope:'all',
           pageNumbers:Array.from({length:number(session.snapshot.pageCount)},(_,index)=>index+1),
         });
-        if (onlySelected && session.selectedAnnotations.size>1) {
-          const annotations=list(session.snapshot.annotationIndex).filter(item=>session.selectedAnnotations.has(text(item.id)));
+        if (onlySelected && inspector.selected.size>1) {
+          const annotations=list(session.snapshot.annotationIndex).filter(item=>inspector.selected.has(text(item.id)));
           if (annotations.length) return pdfOutput.exportData('annotation-data',{
             pageNumbers:[...new Set(annotations.map(item=>number(item.pageNumber)))],annotationIds:annotations.map(item=>item.id),
           });
@@ -365,8 +477,16 @@ export function createPdfWorkspace(session: PdfSession, pane: Parameters<typeof 
     });
   }
   return {
-    edits: createPdfEditHistory(session, pdfNavigation.pages),
-    navigation: pdfNavigation, output: pdfOutput, clipboard: pdfClipboard, find: pdfFind, objects: pdfObjects,
-    content, files, tools, tabs,
+    edits, window, read, activity, commit: session.commit,
+    print: files.print, download: files.download, fileActions: files.fileActions,
+    renderInspector: inspector.render,
+    async flush() { await session.commit(); await session.pending },
+    reset(signal:AbortSignal) {
+      pdfFind.refresh(signal);
+      pdfNavigation.clear();
+      session.reader = undefined;
+    },
+    find: pdfFind,
+    holdRefresh: tools.holdRefresh, refreshTool: tools.refreshTool,
   };
 }

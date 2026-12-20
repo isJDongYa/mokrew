@@ -1,3 +1,10 @@
+import { blurOfficeInput } from '@mokrew/document/ui/office-workbench';
+import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
+import { openPdfComparison, type PdfComparison } from './pdf-compare-dialog.js';
+import { openPdfPrintLayout } from './pdf-print-layout.js';
+import { openPdfConversion } from './pdf-page-output.js';
+import type { createPdfNavigation } from './pdf-navigation.js';
+import type { createPdfOutput } from './pdf-output.js';
 import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPdfProtection } from './pdf-protection.js';
@@ -7,8 +14,14 @@ import { openPdfSigning } from './pdf-signing.js';
 
 import type { PdfSession } from './pdf-workspace.js';
 
-export function createPdfFileCommands(session: PdfSession) {
-  const { app, tab } = session;
+export type FileServices = {
+  printPreviews: Parameters<typeof openPdfPrintLayout>[1];
+  previewClients(signal:AbortSignal): Parameters<typeof openPdfConversion>[3];
+};
+
+export function createPdfFileCommands(session: PdfSession, services:FileServices,
+    output:ReturnType<typeof createPdfOutput>, pages:ReturnType<typeof createPdfNavigation>['pages']) {
+  const { app, tab, scope, lifetime } = session;
   const local = (caption: Caption) => officeLabel(app, caption);
   function openPdfSpecialAnnotations(activatedAnnotation?: string) {
     const lifetime = session.signal;
@@ -96,5 +109,89 @@ export function createPdfFileCommands(session: PdfSession) {
     } finally { inspectingPdfSignatures = false }
   }
 
-  return { media: openPdfSpecialAnnotations, contents: generatePdfContents, protection: protectPdf, signatures: inspectPdfSignatures };
+  function convert(format: 'docx' | 'pptx' | 'xlsx', anchor: HTMLElement) {
+    const source = pages.outputSource();
+    if (source) openPdfConversion(source, format, anchor, services.previewClients(source.signal));
+  }
+
+  let comparison: ReturnType<typeof openPdfComparison> | undefined;
+  lifetime.addEventListener('abort', () => comparison?.dispose(), {once:true});
+  function compare() {
+    let reference: {id:string; format:string} | undefined;
+    openPathPicker(app, {
+      kind: 'file', title: local(['选择对照 PDF', 'Choose PDF to compare']), workspace: scope.workspace, accept: app.tr('confirm'),
+      confirm: async ([path]) => {
+        const invalid = local(['请选择 PDF 文档', 'Choose a PDF document']);
+        if (!/\.pdf$/iu.test(path)) throw new Error(invalid);
+        const file = await app.api<{id:string; format:string}>('document.open', { ...scope, path, editor: session.localFile }, lifetime);
+        if (file.format !== 'pdf') throw new Error(invalid);
+        reference = file;
+      },
+      accepted: () => {
+        if (!reference || lifetime.aborted) return;
+        const referenceId = reference.id;
+        comparison?.dispose();
+        comparison = openPdfComparison(app, session.page, async (leftPage, rightPage, signal, align, pairIndex) => {
+          const result = await session.read({view:'compare-pdf', referenceId, leftPage, rightPage, align, pairIndex}, signal);
+          return result.content as PdfComparison;
+        });
+      },
+    });
+  }
+
+  async function print(impose=false) {
+    const {printPreviews} = services;
+    const source = session.document;
+    if (!source || !session.reader || printPreviews.visible) return;
+    const allowed = () => obj(session.snapshot.pdfAccess).print !== false;
+    const restricted = () => app.alert(local(['当前 PDF 权限不允许打印。', 'The current PDF permissions restrict printing.']));
+    if (!allowed()) { restricted(); return }
+    if (source.mode === 'edit') await output.commit();
+    const {document, reader, snapshot} = session;
+    if (lifetime.aborted || document?.id !== source.id || !reader || printPreviews.visible) return;
+    if (!allowed()) { restricted(); return }
+    const selected = session.selectedPages();
+    await openPdfPrintLayout(app, printPreviews, document.name, snapshot,
+      (page, comments, signal, forms, area) => reader.image(page, true, signal, comments, forms, area),
+      { key: document.id, tab, impose, selectedPages: selected.length ? selected : [reader.location().page] });
+  }
+
+  async function newCopy() {
+    blurOfficeInput(session.host);
+    await output.commit();
+    const {document:source, signal} = session;
+    if (!source || !signal || signal.aborted) return;
+    const label=local(['新建副本','Create a copy']);
+    const suffix=source.dirty?local(['（含未保存修改）',' including unsaved edits']):'';
+    let created='';
+    openPathPicker(app,{
+      kind:'save',title:label,accept:app.tr('save'),workspace:scope.workspace,
+      name:source.name.replace(/\.pdf$/iu,'')+'-copy.pdf',path:source.path,
+      notice:local(['从 '+source.name+' 的当前修订 '+source.revision+suffix+' 新建副本。原标签及其修改保留。',
+        'Copy '+source.name+' revision '+source.revision+suffix+'. The original tab keeps its edits.']),
+      confirm:async([path])=>{
+        const result=await app.api<{path:string}>('document.save',{...scope,path,copy:'pdf-revision',revision:source.revision},signal);
+        created=result.path;
+      },
+      accepted:()=>app.openPath(created,tab.workspaceId,undefined,tab),
+    });
+  }
+
+  function fileActions() {
+    return [
+      { label:local(['新建副本','Create a copy']), icon:'copy', run:()=>app.act(newCopy) },
+      { label:local(['导出全文纯文本','Export full text']), icon:'file-text', run:()=>app.act(()=>output.exportData('text')) },
+      { label:local(['文档定稿','Finalize document']), icon:'file-check', run:()=>app.act(output.production.finalize) },
+    ];
+  }
+
+  function download() {
+    const source = session.document;
+    if (source) return {name:source.name, request:{...scope,revision:source.revision}};
+  }
+
+  return {
+    media: openPdfSpecialAnnotations, contents: generatePdfContents, protection: protectPdf, signatures: inspectPdfSignatures,
+    compare, convert, fileActions, print, download,
+  };
 }

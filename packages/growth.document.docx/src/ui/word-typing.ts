@@ -20,7 +20,7 @@ export type WordPaperChange = {
 
 export type WordTypingHost = {
   readonly inStory: boolean;
-  readonly review: Pick<ReturnType<typeof createWordReview>, 'mode' | 'activeId' | 'visible'>;
+  readonly review: Pick<ReturnType<typeof createWordReview>, 'mode' | 'activeId' | 'visible' | 'projection'>;
   readonly pending: Promise<void>;
   formsProtected(): boolean;
   overtype(): boolean;

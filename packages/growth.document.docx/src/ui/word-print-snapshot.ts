@@ -1,7 +1,7 @@
 // An ordinary save advances the session revision without editing the
 // document. A pending export may finish packaging the same immutable PDF
 // only when the saved history node belongs to the same open document.
-type WordPrintSource = {
+export type WordPrintSource = {
   id: string; path?: string; revision: number; dirty: boolean;
   binding?: string; historyNode?: string; savedNode?: string;
 };
