@@ -213,7 +213,15 @@ test('DOCX-K-069/251 opening a multi-image copy pins the ZIP, inflates a request
     const resources=q(s,'resources').items;
     assert.ok(resources.length>=3);
     assert.equal(count,0);
+    const image=base(s).find(block=>block.type==='image');
+    assert.ok(Object.isFrozen(image));
     const {id}=resources[0];
+    const source=image.pictureSources;
+    assert.equal(source.preview.partPath,id);
+    assert.ok(source.preview.width>0 && source.preview.height>0);
+    assert.ok(Object.isFrozen(source)&&Object.isFrozen(source.preview));
+    assert.throws(()=>{source.preview.width=0},TypeError);
+    assert.equal(count,1);
     const resource=s.readPreviewResource(id);
     assert.equal(count,1);
     const binary=resource.bytes??resource;

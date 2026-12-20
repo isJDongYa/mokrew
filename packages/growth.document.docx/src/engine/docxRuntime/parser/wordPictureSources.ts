@@ -82,7 +82,7 @@ function pngInfo(bytes:Uint8Array):Source {
   return result;
 }
 
-function source(pkg:Package,relationships:ReadonlyMap<string,Relation>,relationshipId:string|undefined,vector=false):Source {
+function sourceReference(pkg:Package,relationships:ReadonlyMap<string,Relation>,relationshipId:string|undefined,vector=false):Source {
   const relation=relationshipId&&relationships.get(relationshipId);
   if(!relation)return {relationshipId,issue:'missing-relationship'};
   if(!relation.type.endsWith('/image'))return {relationshipId,issue:'wrong-relationship'};
@@ -92,11 +92,22 @@ function source(pkg:Package,relationships:ReadonlyMap<string,Relation>,relations
   const mimeType=pkg.partTypes?.get(partPath)?.split(';')[0]?.trim().toLowerCase();
   const info={relationshipId,partPath,mimeType};
   if(mimeType&&(!mimeType.startsWith('image/')||(vector&&mimeType!==wordSvgMime)))return {...info,issue:'wrong-content-type'};
+  return info;
+}
+
+function inspectSource(info:Source,pkg:Package,vector=false):Source {
+  const {partPath,mimeType}=info;
+  if(!partPath||info.issue)return info;
   const bytes=pkg.pictureBytes?.(partPath);
   if(vector||mimeType===wordSvgMime){
     const valid=bytes?isWordSvgResource(bytes):isWordSvgImage(pkg.readText(partPath)??'');
     return valid?info:{...info,issue:'invalid-svg'};
   }
+  return rasterInfo(info,bytes);
+}
+
+function rasterInfo(info:Source,bytes?:Uint8Array):Source {
+  const {mimeType}=info;
   if(bytes&&mimeType==='image/png')return {...info,...pngInfo(bytes)};
   if(bytes&&(!bytes.length||(mimeType==='image/jpeg'&&(bytes.length<4||bytes[0]!==255||bytes[1]!==216))||
       (mimeType==='image/gif'&&(bytes.length<13||bytes[0]!==71||bytes[1]!==73||bytes[2]!==70))))
@@ -104,15 +115,32 @@ function source(pkg:Package,relationships:ReadonlyMap<string,Relation>,relations
   return info;
 }
 
+// A standalone raster requires no choice between representations. Register
+// its relationship during parsing, then inspect bytes only on the first
+// request for that image. Each AST snapshot owns its original archive view.
+function rasterPicture(preview:Source,resource:string,read:Package['pictureBytes']) {
+  let inspected:Readonly<{preview:Readonly<Source>}>|undefined;
+  const details=()=>inspected??=Object.freeze({preview:Object.freeze(rasterInfo(preview,read?.(preview.partPath!)))});
+  return {
+    relationshipId:preview.relationshipId,
+    get resourceId(){return details().preview.issue?'':resource},
+    get pictureUnavailable(){return details().preview.issue},
+    get pictureSources(){return details()},
+  };
+}
+
 export function pictureSources(blip:Node,pkg:Package,relationships:ReadonlyMap<string,Relation>,addResource:(path:string)=>string) {
   const embed=reference(blip,'embed'),link=reference(blip,'link');
-  const preview=embed||!link?source(pkg,relationships,embed):undefined;
-  const linked=link?source(pkg,relationships,link):undefined;
-  const extension=vectorProperties(blip);
-  const vector=extension?source(pkg,relationships,reference(extension,'embed'),true):undefined;
-  const photo=photoProperties(blip);
+  const extension=vectorProperties(blip),photo=photoProperties(blip);
+  const primary=embed||!link?sourceReference(pkg,relationships,embed):undefined;
+  if(primary?.partPath&&!primary.issue&&primary.mimeType!==wordSvgMime&&!link&&!extension&&!photo)
+    return rasterPicture(primary,addResource(primary.partPath),pkg.pictureBytes);
+  const source=(id:string|undefined,vector=false)=>inspectSource(sourceReference(pkg,relationships,id,vector),pkg,vector);
+  const preview=primary?inspectSource(primary,pkg):undefined;
+  const linked=link?source(link):undefined;
+  const vector=extension?source(reference(extension,'embed'),true):undefined;
   const layer=officeChild(photo,OOXML_NAMESPACE.drawing2010,'imgLayer');
-  const original=photo?source(pkg,relationships,reference(layer,'embed')):undefined;
+  const original=photo?source(reference(layer,'embed')):undefined;
   const effects=layer?childOoxmlElements(layer,OOXML_NAMESPACE.drawing2010,'imgEffect').flatMap((effect:Node)=>
     childOoxmlElements(effect,OOXML_NAMESPACE.drawing2010,undefined).map((entry:Node)=>entry.name.localName)):undefined;
   const usable=(item?:Source)=>item?.partPath&&!item.issue?item:undefined;

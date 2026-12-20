@@ -206,9 +206,8 @@ function parseRun(run, state, context, sourcePartPath) {
         }
         else if (isWord(child, 'drawing') || isWord(child, 'pict') || isWord(child, 'object')) {
             pushText();
-            for (const parsed of parseRunImages(child, state.relationships, context, sourcePartPath)) {
-                const image = parsed.inParagraph && parsed.placement === 'inline'
-                    ? { ...parsed, baseline: format.position ?? 0 } : parsed;
+            for (const image of parseRunImages(child, state.relationships, context, sourcePartPath)) {
+                if (image.inParagraph && image.placement === 'inline') image.baseline = format.position ?? 0;
                 images.push(image);
                 if (image.inParagraph) runs.push({
                     text: '', image,
@@ -596,7 +595,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
     for (const blip of activeDrawingBlips(run)) {
         const primary = picture?.blip === blip ? picture : undefined;
         const sources = pictureSources(blip, context.pkg, relationships, context.addResource);
-        if (!sources.resourceId && !primary) continue;
+        if (!primary && !sources.resourceId) continue;
         const primaryTransform = primary && descendantsByLocalName(primary.picture,'xfrm')[0];
         const crop = primary && readWordPictureCrop(primary.fill);
         const pictureProperties = primary && descendantsByLocalName(primary.picture, 'cNvPr')[0];
@@ -606,9 +605,9 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
           ? {href:active.target,...optional('tip',getOoxmlAttribute(click,'','tooltip')),
              ...optional('history',getOoxmlAttribute(click,'','history')===undefined?undefined:
                ['true','1'].includes(getOoxmlAttribute(click,'','history')))} : undefined;
-        output.push({
+        // Preserve the deferred raster properties on this fresh image.
+        output.push(Object.assign(sources, {
             type: 'image',
-            ...sources,
             ...optional('pictureLink',pictureLink),
             ...optional('drawingExtensions',primary&&extensions),
             ...pictureResolution(blip, primary?.fill, context.defaultDpi),
@@ -632,7 +631,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...(primary && wordPictureMask(primary)),
             ...(primary && readWordAspectLock(primary) ? {lockAspect:true} : {}),
             ...optional('pictureStyle',primary && readWordPictureStyle(primary)),
-        });
+        }));
     }
     const vmlShapes = allElements(run).filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml && isVmlDrawable(element));
     const vmlShapeById = new Map();
