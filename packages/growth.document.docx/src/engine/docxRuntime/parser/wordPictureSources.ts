@@ -24,6 +24,31 @@ type Source={
 const photoExtension='BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B';
 export const vectorProperties=(blip:Node)=>drawingExtension(blip,wordSvgExtension,OOXML_NAMESPACE.drawingSvg,'svgBlip');
 export const photoProperties=(blip:Node)=>drawingExtension(blip,photoExtension,OOXML_NAMESPACE.drawing2010,'imgProps');
+export function iconTheme(name:unknown,color:unknown) {
+  if(typeof name==='string'&&/^(?:accent[1-6]|(?:dk|lt)[12]|hlink|folHlink)$/u.test(name)
+    &&typeof color==='string'&&/^#[0-9a-f]{6}$/iu.test(color))return {name,color:color.toUpperCase()};
+}
+
+// Only an unmodified RGB → theme-slot substitution belongs to the icon tool.
+// Retain arbitrary imported effects and colour transforms on replacement.
+export function iconColorChange(blip:Node) {
+  const ns=blip.name.namespaceUri;
+  const effects=childOoxmlElements(blip,ns,'clrChange');
+  if(effects.length!==1||effects[0]!.attributes.length)return;
+  const change=effects[0]!;
+  const ends=childOoxmlElements(change,undefined,undefined);
+  if(ends.length!==2)return;
+  function value(endpoint:Node,tag:string,kind:string) {
+    if(endpoint.name.namespaceUri!==ns||endpoint.name.localName!==tag||endpoint.attributes.length)return;
+    const children=childOoxmlElements(endpoint,undefined,undefined),child=children[0];
+    if(children.length!==1||!child||child.name.namespaceUri!==ns||child.name.localName!==kind||
+        childOoxmlElements(child,undefined,undefined).length||child.attributes.length!==1)return;
+    const attr=child.attributes[0]!;
+    if(!attr.name.namespaceUri&&attr.name.localName==='val')return attr.value;
+  }
+  const theme=iconTheme(value(ends[1]!,'clrTo','schemeClr'),'#'+value(ends[0]!,'clrFrom','srgbClr'));
+  if(theme)return {change,theme};
+}
 const reference=(node:Node,kind:string)=>node?.attributes.find(({name})=>name.localName===kind&&
   (name.namespaceUri===OOXML_NAMESPACE.relationshipAttributes||name.namespaceUri===OOXML_NAMESPACE.strictRelationshipAttributes))?.value;
 
@@ -94,7 +119,7 @@ export function pictureSources(blip:Node,pkg:Package,relationships:ReadonlyMap<s
   const raster=usable(preview)??usable(linked),best=usable(vector)??raster;
   if(original?.partPath&&!original.issue)addResource(original.partPath);
   const main=best??preview??linked;
-  const details={preview,linked,vector,original,effects};
+  const details={preview,linked,vector,original,effects,vectorTheme:vector?iconColorChange(blip)?.theme:undefined};
   return {
     resourceId:best?.partPath?addResource(best.partPath):'',
     relationshipId:main?.relationshipId,

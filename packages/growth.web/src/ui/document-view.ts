@@ -6563,6 +6563,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const stylesPane=wordStylePane(tools,workspace,wordPreferenceKey+':style-pane');
   const drawingGrid=wordDrawingGrid(host,tools,()=>syncRibbon());
   const view: OfficeView = { wordStyles:stylesPane, tools, pageTools, show, toggle, file: chooseFile, files: chooseFiles, navigate: page => openPage?.(page),
+    async readWordVector(drawingId,resource) {
+      const revision=document?.revision;
+      const valid=()=>!disposed&&document?.revision===revision&&wordEditable()&&wordTarget.picture?.drawingId===drawingId
+        &&wordTarget.picture?.vectorResourceId===resource;
+      const asset=await app.api<{mime:string;base64:string}>('document.resource',{...scope,resource,revision},request?.signal);
+      if(!valid()||asset.mime!=='image/svg+xml')throw new Error(local(['请重新选择矢量图标','Select the vector icon again']));
+      return {base64:asset.base64,valid};
+    },
     openWordBookmark:name=>openWordBookmark?.(name),
     wordLinkLocation:()=>({path:document?.path,workspace:scope.workspace}),
     search: replace => searchForm(ribbon, replace), wordGoTo:()=>advancedWordSearch(false,true,true), wordStepNote:stepWordNote,

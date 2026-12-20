@@ -22,7 +22,7 @@ import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribu
 import { resolveOoxmlInternalRelationshipTarget } from '@mokrew/document/opc/ooxml/packageModel';
 import { createOoxmlPartLookup, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
-import { photoProperties, vectorProperties } from '../../parser/wordPictureSources.js';
+import { photoProperties, vectorProperties, iconTheme, iconColorChange } from '../../parser/wordPictureSources.js';
 import { wordPicturePart, writeWordPictureCrop, writeWordPictureGeometry, writeWordPictureStyle } from '../../wordPictures.js';
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
@@ -1216,9 +1216,13 @@ function installVectorSource(entries, documentPartPath, context, command, blip, 
         throw new TypeError('A DOCX vector icon requires a PNG compatibility picture');
     }
     const directory = path.posix.dirname(documentPartPath);
-    const svgPart = uniquePartPath(entries, path.posix.join(directory, 'media'), sanitizeImageName(command.fileName, 'svg'));
-    entries.set(svgPart, svg);
-    ensureContentTypeOverride(entries, '/' + svgPart, wordSvgMime, context.partChanges);
+    const mediaDirectory = path.posix.join(directory, 'media');
+    let svgPart = reusableWordPicture(entries, mediaDirectory, wordSvgMime, svg, context.partChanges);
+    if (!svgPart) {
+        svgPart = uniquePartPath(entries, mediaDirectory, sanitizeImageName(command.fileName, 'svg'));
+        entries.set(svgPart, svg);
+        ensureContentTypeOverride(entries, '/' + svgPart, wordSvgMime, context.partChanges);
+    }
     const id = addImageRelationship(entries, documentPartPath, path.posix.relative(directory, svgPart), context.wordNamespace, context.partChanges);
     const svgBlip = ooxmlElement(ooxmlName('asvg', 'svgBlip', OOXML_NAMESPACE.drawingSvg), [
         { name: ooxmlName('xmlns', 'asvg', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawingSvg },
@@ -1228,6 +1232,18 @@ function installVectorSource(entries, documentPartPath, context, command, blip, 
     if(!list) {
         list=ooxmlElement(ooxmlName(blip.name.prefix,'extLst',drawingNamespace),[],[]);
         blip.children.push(list);
+    }
+    if(command.vectorTheme!==undefined) {
+        const theme=iconTheme(command.vectorTheme?.name,command.vectorTheme?.color);
+        if(!theme||childOoxmlElements(blip,drawingNamespace,'clrChange').length)
+            throw new TypeError('Cannot apply a DOCX icon theme color');
+        const name=tag=>ooxmlName(blip.name.prefix,tag,drawingNamespace);
+        const endpoint=(tag,kind,value)=>ooxmlElement(name(tag),[],[
+            ooxmlElement(name(kind),[{name:ooxmlName('','val',''),value}],[]),
+        ]);
+        blip.children.splice(blip.children.indexOf(list),0,ooxmlElement(name('clrChange'),[],[
+            endpoint('clrFrom','srgbClr',theme.color.slice(1)),endpoint('clrTo','schemeClr',theme.name),
+        ]));
     }
     list.children.push(ooxmlElement(ooxmlName(blip.name.prefix,'ext',drawingNamespace),[
         {name:ooxmlName('','uri',''),value:wordSvgExtension},
@@ -1352,6 +1368,8 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'embed', namespace), relationshipId);
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'link', namespace), undefined);
     const drawing=target.blip.name.namespaceUri;
+    const mapping=vector&&iconColorChange(target.blip);
+    if(mapping)removeNode(target.blip,mapping.change);
     for (const list of childOoxmlElements(target.blip,drawing,'extLst')) {
         for (const extension of childOoxmlElements(list,drawing,'ext')) {
             for (const source of [photo,vector]) if (source&&extension.children.includes(source)) {

@@ -16,6 +16,7 @@ export type OfficeView = {
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
   search: (replace?: boolean) => void;
+  readWordVector?: (drawingId:string,resource:string)=>Promise<{base64:string;valid:()=>boolean}>;
   wordObjects?: {
     active: () => boolean; toggle: () => void; boxActive: () => boolean;
     toggleBox: () => void; toggleCells: () => void;

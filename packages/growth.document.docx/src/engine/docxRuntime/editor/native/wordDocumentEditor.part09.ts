@@ -463,7 +463,7 @@ function removeContentTypeOverride(entries, partName, partChanges?) {
 export function reusableWordPicture(entries, directory, mimeType, bytes, partChanges?) {
     let types;
     for (const file of entries.keys()) {
-        if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g)$/iu.test(path.posix.basename(file))) continue;
+        if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g|svg)$/iu.test(path.posix.basename(file))) continue;
         const data = entries.get(file);
         if (data?.byteLength !== bytes.byteLength || Buffer.compare(data, bytes) !== 0) continue;
         if (!types) {

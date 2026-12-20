@@ -53,6 +53,7 @@ export async function checkDocxVectorIcons({ openOffice, reopenSavedOffice, save
   await hit('Choose the built-in Gauge icon', '[role=menuitem][aria-label="仪表"]');
   await visibleSvg('仪表', 24, 24, 42);
 
+  await hit('Return from the contextual picture tab', '[role=tab][aria-label="插入"]');
   await hit('Open the vector icon gallery again', svgButton);
   await hit('Choose a local original vector file', '[role=menuitem][aria-label="从 SVG 文件插入"]');
   await select(suppliedIcon);

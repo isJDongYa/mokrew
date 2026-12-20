@@ -2,7 +2,7 @@ import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@m
 import { wordSplitButton } from './word-split-button.js';
 import { wordAlignmentItems,wordGroupActions } from './word-grouping.js';
 import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js';
-import { rasterizeWordSvg } from './word-vector-icon.js';
+import { rasterizeWordSvg, wordVectorColor } from './word-vector-icon.js';
 import { paintPictureStyle,pictureStyleTool,pictureStyleMenus,pictureCamera } from './word-picture-style.js';
 import { cm, pts, flag, unit, wordCentimeters, wordLauncher, openWordSettings, type Values } from './word-settings.js';
 import { element, icon } from './dom.js';
@@ -99,7 +99,7 @@ export function wordPictureLayers(view:OfficeView,picture:Fields|undefined,peers
 }
 
 export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: boolean, peers: readonly string[] = [],
-  cropActions?: WordPictureCropActions): OfficeTab {
+  cropActions?: WordPictureCropActions,palette:Fields={}): OfficeTab {
   const tools = view.tools;
   const drawingId = stringValue(picture.drawingId);
   const crop = object(picture.crop);
@@ -234,7 +234,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   const menus=pictureStyleMenus(tools,picture,readOnly);
   return { ...tools.tab('picture', ['图片格式', 'Picture format'],
     tools.group(['图片', 'Picture'],
-      replace,
+      wordVectorColor(view,picture,palette,readOnly),replace,
       cropActions && tools.primary(tools.action(['裁剪图片', 'Crop picture'], 'crop', () => cropActions.start(drawingId), { disabled: readOnly })),
       cropActions && tools.action(['裁剪选项','Crop options'],'chevron-down',
         anchor=>pictureCropPresets(tools,anchor,picture,ratio=>cropActions.start(drawingId,ratio)),{compact:true,disabled:readOnly}),

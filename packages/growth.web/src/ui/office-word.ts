@@ -2184,7 +2184,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     tabs.push(tableRibbon,wordTableStyleTab(tools,target,word,locked,tableRibbon,tableBorders?.pen));
   }
   if (target.picture) tabs.push(wordPictureRibbon(view, target.picture, word.trackChanges === true || protection.enforcement === true,
-    target.floatingPeers, pictureCrop));
+    target.floatingPeers, pictureCrop,object(object(word.themePalette).palette)));
   if (target.chart) tabs.push(wordChartRibbon(view, target.chart, word.trackChanges === true));
   if (target.diagram) tabs.push(wordDiagramRibbon(view, target.diagram, word.trackChanges === true));
   if (target.textBox) tabs.push(wordTextBoxRibbon(view, target.textBox, target.textBoxes ?? [], word.trackChanges === true));
