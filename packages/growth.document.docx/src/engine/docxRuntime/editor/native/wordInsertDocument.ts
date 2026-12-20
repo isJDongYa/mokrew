@@ -15,7 +15,7 @@ import {findRelatedWordPart} from './wordDocumentEditor.part03.js';
 import {requireParagraph} from './wordDocumentEditor.part04.js';
 import {nextNumericId} from './wordDocumentEditor.part05.js';
 import {descendantElementsByLocalName, directWordChild, ensureContentTypeOverride, ensurePartRelationship, isWord,
-  randomWordId, uniquePartPath, wordName, wordRelationshipNamespace, wordValElement} from './wordDocumentEditor.part09.js';
+  randomWordId, uniquePartPath, wordAttribute, wordElement, wordName, wordRelationshipNamespace, wordValElement} from './wordDocumentEditor.part09.js';
 
 const styleRefs=new Set(['pStyle','rStyle','tblStyle','basedOn','next','link','styleLink','numStyleLink']);
 const unsupported=new Set(['altChunk','object','subDoc','footnoteReference','endnoteReference','commentReference',
@@ -68,6 +68,7 @@ export function insertWordDocument(entries,dest,context,command) {
   if (typeof command.base64!=='string'||command.base64.length>Math.ceil(20*1024*1024/3)*4) throw new Error('DOCX file exceeds 20 MiB');
   const {archive,ast,key}=readDonor(command.base64,context.partChanges.importCache);
   checkWordReferenceCycle(ast,command.destination,command.sourceName);
+  const append=command.kind==='word.appendPages';
   const styleKey=key.slice(0,20);
   const stagedStyles=[];
   const pkg=ast.container;
@@ -162,13 +163,45 @@ export function insertWordDocument(entries,dest,context,command) {
     all.splice(next<0?all.length:next,0,copy);
     return id;
   }
+  const noteIds=new Map();
+  function note(kind,old) {
+    const key=kind+'#'+old;
+    if(noteIds.has(key))return noteIds.get(key);
+    const notes=part(kind+'s');
+    const def=children(notes?.original,kind).find(n=>read(n,'id')===old);
+    if(!def)throw new Error('原稿中的注释引用已失效。');
+    if(!children(notes.destination,kind).length){
+      for(const n of children(notes.original,kind))if(['separator','continuationSeparator','continuationNotice'].includes(read(n,'type')))
+        notes.destination.children.push(clone(n,notes.original));
+    }
+    const ids=new Set(children(notes.destination,kind).map(n=>read(n,'id')));
+    const id=nextNumericId(ids,1);
+    noteIds.set(key,id);
+    const copy=clone(def,notes.original);
+    write(copy,'id',id);
+    walk(copy,notes.source,notes.target);
+    notes.destination.children.push(copy);
+    return id;
+  }
+  function story(kind,source) {
+    const file=uniquePartPath(entries,posix.dirname(dest),kind+'1.xml');
+    const tree=source&&donorParts.get(source);
+    if(source&&!tree)throw new Error('原稿中的页眉或页脚无法读取。');
+    const copy=tree?cloneOoxmlNode(tree):newWordPart(ns,kind==='header'?'hdr':'ftr','w',true);
+    if(source)walk(rootOf(copy),source,file);
+    draft.write(file,copy);
+    ensureContentTypeOverride(entries,'/'+file,'application/vnd.openxmlformats-officedocument.wordprocessingml.'+kind+'+xml',draft);
+    return posix.relative(posix.dirname(dest),file);
+  }
   function relationship(owner,target,old,node,attribute) {
     const ink=node.name.namespaceUri===OOXML_NAMESPACE.word2010 && node.name.localName==='contentPart' && attribute==='id';
     const key=owner+'#'+old+(ink?'#ink':'');
     if (relationIds.has(key)) return relationIds.get(key);
     const relation=relationships.get(owner)?.find(item=>item.id===old);
     let address;
-    if (ink) {
+    if(append && relation?.targetMode==='Internal' && (relation.type===rel+'/header'||relation.type===rel+'/footer')){
+      address=story(relation.type.slice(rel.length+1),relation.resolvedTarget);
+    } else if (ink) {
       const media=relation?.type===rel+'/customXml' && relation.targetMode!=='External' && relation.resolvedTarget;
       const mime=media && pkg.parts.find(p=>p.path===media)?.contentType;
       const data=media && donorParts.get(media);
@@ -202,7 +235,9 @@ export function insertWordDocument(entries,dest,context,command) {
   function walk(node,owner,target) {
     const kind=node.name.localName;
     if (node.name.namespaceUri===ns) {
-      if (unsupported.has(kind)) throw new Error('原稿含有修订、注释或嵌入部件，请先处理这些内容或插入附件');
+      if(append && ['footnoteReference','endnoteReference'].includes(kind)){
+        write(node,'id',note(kind.slice(0,-'Reference'.length),read(node,'id')));
+      } else if (unsupported.has(kind)) throw new Error('原稿含有修订、注释或嵌入部件，请先处理这些内容或插入附件');
       if (styleRefs.has(kind)&&read(node,'val')) write(node,'val',style(read(node,'val')));
       if (kind==='lvlPicBulletId') write(node,'val',pictureBullet(read(node,'val')));
       if (kind==='numId'||kind==='abstractNumId') write(node,'val',list(read(node,'val'),kind==='abstractNumId'));
@@ -210,12 +245,11 @@ export function insertWordDocument(entries,dest,context,command) {
         const id=directWordChild(node,'id');
         const previous=read(id,'val');
         if (previous && !controlIds.has(previous)) controlIds.add(previous);
-        else {
+        else if (id) {
           const key=nextNumericId(controlIds,controlNumber);
           controlIds.add(key);
           controlNumber=Number(key)+1;
-          if (id) write(id,'val',key);
-          else node.children.push(wordValElement(context,'id',key));
+          write(id,'val',key);
         }
       }
       if (kind==='bookmarkStart'||kind==='bookmarkEnd') {
@@ -228,7 +262,7 @@ export function insertWordDocument(entries,dest,context,command) {
         if (kind==='bookmarkStart') write(node,'name',names.get(read(node,'name')));
       }
       if (kind==='hyperlink'&&names.has(read(node,'anchor'))) write(node,'anchor',names.get(read(node,'anchor')));
-      if (kind==='pPr') node.children=node.children.filter(child=>child.kind!=='element'||!isWord(child,'sectPr'));
+      if (!append && kind==='pPr') node.children=node.children.filter(child=>child.kind!=='element'||!isWord(child,'sectPr'));
     }
     for (const attr of node.attributes) {
       if (attr.name.namespaceUri===rel) attr.value=relationship(owner,target,attr.value,node,attr.name.localName);
@@ -259,6 +293,12 @@ export function insertWordDocument(entries,dest,context,command) {
     walk(copy,src,dest);
     return copy;
   });
+  if(append) {
+    const last=directWordChild(body,'sectPr');
+    const section=last?clone(last,root):wordElement(context,'sectPr');
+    walk(section,src,dest);
+    imported.push(section);
+  }
   remapCopiedDrawingExtensions(imported);
   if (stagedStyles.length) {
     const {destination}=parts.get('styles');
@@ -292,6 +332,40 @@ export function insertWordDocument(entries,dest,context,command) {
     else parts.delete('styles');
   }
   for (const {target,tree} of parts.values()) draft.write(target,tree);
+  if(append){
+    const end=directWordChild(context.body,'sectPr')??wordElement(context,'sectPr');
+    const prior=childOoxmlElements(context.body).filter(n=>!isWord(n,'sectPr')).at(-1);
+    const destination=context.body.children.filter(n=>n!==end);
+    if(prior && isWord(prior,'p')&&!children(directWordChild(prior,'pPr'),'sectPr').length){
+      let props=directWordChild(prior,'pPr');
+      if(!props){props=wordElement(context,'pPr');prior.children.unshift(props)}
+      props.children.push(end);
+    }else destination.push(wordElement(context,'p',[],[wordElement(context,'pPr',[],[end])]));
+    const sections=imported.flatMap(n=>isWord(n,'sectPr')?[n]:descendantElementsByLocalName(n,'sectPr'));
+    const first=sections[0];
+    const type=directWordChild(first,'type');
+    if(type)write(type,'val','nextPage');
+    else {
+      const at=first.children.findIndex(n=>n.kind==='element'&&!['headerReference','footerReference','footnotePr','endnotePr'].includes(n.name.localName));
+      first.children.splice(at<0?first.children.length:at,0,wordValElement(context,'type','nextPage'));
+    }
+    // Do not carry the preceding document's page stories into a document
+    // which never declared them. Later sections may still inherit these.
+    for(const kind of ['header','footer']){
+      const role=kind+'Reference';
+      const earlier=new Set(descendantElementsByLocalName({children:destination},role).map(n=>read(n,'type')));
+      for(const ref of children(first,role))earlier.delete(read(ref,'type'));
+      if(!earlier.size)continue;
+      const id=ensurePartRelationship(entries,dest,rel+'/'+kind,story(kind),undefined,draft);
+      for(const value of earlier){
+        const reference=wordElement(context,role,[wordAttribute(context,'type',value)]);
+        setOoxmlAttribute(reference,ooxmlName('r','id',rel),id);
+        first.children.unshift(reference);
+      }
+    }
+    context.body.children=[...destination,...imported];
+    return;
+  }
   const anchor=command.afterParagraphId?requireParagraph(context,command.afterParagraphId):directWordChild(context.body,'sectPr');
   const index=anchor?context.body.children.indexOf(anchor):context.body.children.length;
   if (index<0) throw new Error('请选择正文段落');

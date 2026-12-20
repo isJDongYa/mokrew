@@ -25,6 +25,8 @@ import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
 import { wordBackgroundChoice } from './word-background.js';
+import { wordDocumentOutput } from './word-document-output.js';
+import { wordOutputPages } from './word-output-pages.js';
 import { openWordDocument, rememberWordDocument, wordRecentDocuments } from './word-open-document.js';
 import { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
 import { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
@@ -6728,6 +6730,46 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordNavigationPane:mode=>{
       if (!show('navigation')) toggle('navigation');
       navigation.querySelector<HTMLButtonElement>('[data-word-nav-tab="'+mode+'"]')?.click();
+    },
+    wordDocumentOutput: (anchor,mode) => {
+      const pages=wordOutputPages();
+      const parent=(path?:string)=>path?.replace(/[\\/][^\\/]+$/u,'');
+      wordDocumentOutput(tools,anchor,mode,{
+        source:async path=>{
+          await commitInput(true);
+          await pendingMutation;
+          if(disposed||document?.format!=='docx')throw new Error(local(['文稿已关闭','Document closed']));
+          const saved=path!==undefined && path!==document.path;
+          const result=await get(saved?{view:'word-output-source',source:path}:{view:'workbench'});
+          const identity=saved?result.content:result.document;
+          const word=obj(result.content.word);
+          if(!identity.path||!identity.version||!word.blocks)throw new Error(local(['请先保存为 DOCX 文档。','Save as DOCX first.']));
+          const surface=element('div','document-body office-print-measure');
+          surface.style.width='1640px';
+          surface.setAttribute('aria-hidden','true');
+          host.append(surface);
+          try{
+            return pages.measure({path:text(identity.path),name:text(identity.name),version:text(identity.version),
+              revision:saved?undefined:result.document.revision},word,renderWordPapers(word,surface,wordReview.mode==='markup',true,true));
+          }finally{surface.remove()}
+        },
+        files:accept=>openPathPicker(app,{kind:'file',extensions:['docx'],multiple:true,workspace:scope.workspace,
+          title:local(['添加文件','Add files']),accept:app.tr('confirm'),initialDirectory:parent(document?.path),
+          confirm:async paths=>accept(paths)}),
+        folder:accept=>openPathPicker(app,{kind:'directory',workspace:scope.workspace,
+          title:local(['选择目录','Choose directory']),accept:app.tr('confirm'),initialDirectory:parent(document?.path),
+          confirm:async ([path])=>accept(path)}),
+        write:async(inputs,folder,name,deadline)=>{
+          const result=await app.api<{path:string}>('document.save',{...scope,copy:'word-pages',name,inputs:inputs.map(pages.input),folder,deadline});
+          app.refreshFiles([result.path]);
+          return result;
+        },
+        open:async(path,directory)=>{
+          if(!directory)return openLocalWordDocument(path);
+          openPathPicker(app,{kind:'file',workspace:scope.workspace,initialDirectory:parent(path),extensions:['docx'],
+            title:local(['输出目录','Output directory']),accept:local(['打开','Open']),confirm:async ([target])=>openLocalWordDocument(target)});
+        },
+      });
     },
     wordExportPdf:window.mokrew?.wordPrintPdf?()=>app.act(()=>printWordDocument(undefined,'pdf')):undefined,
     wordSectionNavigation:()=>{

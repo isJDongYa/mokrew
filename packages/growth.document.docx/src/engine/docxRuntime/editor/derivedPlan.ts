@@ -14,7 +14,7 @@ const references = [
 ] as const;
 const referencePlans: ReadonlySet<string> = new Set(references);
 
-type DerivedKind = typeof references[number] | 'word.applyFieldEdits' | 'word.applyListEdits' | 'word.writeMailMergeRecipientRules' | 'word.flattenMailMergeFields';
+type DerivedKind = typeof references[number] | 'word.applyFieldEdits' | 'word.applyListEdits' | 'word.writeMailMergeRecipientRules' | 'word.flattenMailMergeFields' | 'word.extractPages' | 'word.appendPages';
 
 export function bindDerivedPlan<T extends { kind: DerivedKind }>(ast: object, command: T) {
   let current = plans.get(ast);
@@ -43,8 +43,9 @@ export function checkDerivedPlan(ast: object, command: { kind: string }) {
     return;
   }
   if (command.kind !== 'word.applyFieldEdits' && command.kind !== 'word.applyListEdits' && command.kind !== 'word.writeMailMergeRecipientRules'
-      && command.kind !== 'word.flattenMailMergeFields') return;
+      && command.kind !== 'word.flattenMailMergeFields' && command.kind !== 'word.extractPages' && command.kind !== 'word.appendPages') return;
   if (plans.get(ast)?.has(command)) return;
+  if (command.kind === 'word.extractPages' || command.kind === 'word.appendPages') throw new Error('DOCX page selection is stale. Reopen the output dialog.');
   if (command.kind === 'word.applyListEdits') throw new Error('DOCX list edit plan is stale or invalid. Select the current list again.');
   if (command.kind === 'word.applyFieldEdits') throw new Error('DOCX field edit plan is stale or invalid. Refresh fields again.');
   throw new Error('DOCX mail merge plan is stale or invalid. Select recipients from the current data source.');

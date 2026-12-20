@@ -22,6 +22,7 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   inspectSourceAttributes(request: Record<string, unknown>, signal?: AbortSignal): WordSourceAttributes;
   convertConformance(target: WordConformance, publish: ((bytes: Uint8Array) => void) | undefined,
     password?: string, signal?: AbortSignal): Promise<WordConversion>;
+  composePages(request: Record<string, unknown>, signal?: AbortSignal): void;
   previewMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl): unknown;
   exportMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl, signal?: AbortSignal): unknown;
   previewReferencedWord(request: Record<string, unknown>): unknown;
@@ -103,6 +104,10 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
       if (request.view === 'word-source-attributes') {
         if (!native) throw new Error('Word 文档没有可检查的原生封装');
         return (native as WordSession).inspectSourceAttributes(request, signal);
+      }
+      if (request.view === 'word-compose-pages') {
+        if (!native || typeof request.publish!=='function') throw new Error('请选择可编辑的本地 DOCX 文件。');
+        return (native as WordSession).composePages(request,signal);
       }
       if (request.view === 'word-mail-merge-export') {
         if (!native) throw new Error('Word 文档没有可合并的原生封装');

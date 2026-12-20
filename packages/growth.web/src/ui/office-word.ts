@@ -1566,6 +1566,11 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     {label:tools.label(['段落设置','Paragraph settings']),disabled:paragraphDialog.disabled,run:()=>paragraphDialog.click()},
     {label:tools.label(['页面设置','Page setup']),disabled:pageControls.launch.disabled,run:()=>pageControls.openSetup(layoutMenu)},
   ]);
+  const documentOutput:HTMLButtonElement|undefined=view.wordDocumentOutput && tools.menu(
+    ['文档拆分合并','Split or merge documents'],'files',[
+      {label:tools.label(['文档拆分','Split document']),icon:'split',run:()=>view.wordDocumentOutput?.(documentOutput!,'split')},
+      {label:tools.label(['文档合并','Merge documents']),icon:'files',run:()=>view.wordDocumentOutput?.(documentOutput!,'merge')},
+    ]);
   const buildingBlock = tools.form(['构建基块控件', 'Building block control'], 'blocks', [
         { id: 'name', label: ['文档部件', 'Document part'], options: records(word.glossary).map(entry => {
           const name = stringValue(entry.name);
@@ -2103,6 +2108,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       textTools().group,
       tools.group(['本地文档','Local document'],
         pictureBatchMenu(view,word.trackChanges===true||protection.enforcement===true),
+        documentOutput,
         view.wordExportPdf && tools.primary(tools.action(['输出为 PDF','Export PDF'],'file-down',view.wordExportPdf)),
         view.wordExportPdf && tools.menu(['输出工具','Export tools'],'folder-output',[
           {label:tools.label(['输出为 PDF','Export PDF']),icon:'file-down',run:view.wordExportPdf},

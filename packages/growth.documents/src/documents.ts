@@ -1069,6 +1069,20 @@ export class Documents {
     if (request.view === 'word-paper-positions' && request.revision !== entry.revision)
       throw new Error('Word 纸面布局的版本已过期');
     // Recipient ordinals only identify rows in the revision that supplied the selection.
+    if(request.view==='word-output-source'){
+      if(entry.format!=='docx')throw new Error('请从文字文档选择本地文稿。');
+      const abort=signal??new AbortController().signal;
+      const context=this.context(request,abort);
+      const path=this.documentReadPath(context,request.source);
+      if(extname(path).toLowerCase()!=='.docx')throw new Error('请选择 DOCX 文档。');
+      return this.withSavedDocument(path,abort,async(source,engine)=>{
+        if(source.format!=='docx')throw new Error('请选择 DOCX 文档。');
+        const projection=record(await engine.project(source.id,{view:'workbench'},abort));
+        if(this.documentReadPath(context,path)!==source.path || versionOf(this.files.readFileSync(path))!==source.version)
+          throw new Error('来源文件已变化，请重新选择。');
+        return {document:this.view(entry),content:{path:source.path,name:source.name,version:source.version,word:projection.word}};
+      });
+    }
     if (request.view==='word-merge-workbook') {
       if(entry.format!=='docx'||entry.revision!==request.revision)throw new Error('文档已变更，请重新选择数据源。');
       const abort=signal??new AbortController().signal;
@@ -2406,6 +2420,55 @@ export class Documents {
     return {...result,existingVersion:undefined};
   }
 
+  async exportWordPages(id:string,context:ToolContext,args:Fields,signal:AbortSignal){
+    const caller=this.get(id);
+    if(caller.format!=='docx'||!Array.isArray(args.inputs)||!args.inputs.length)throw new Error('请选择文档。');
+    const inputs=args.inputs.map(input=>{
+      const {path,revision,version,range}=record(input);
+      const file=this.documentReadPath(context,path);
+      if(extname(file).toLowerCase()!=='.docx')throw new Error('请选择 DOCX 文档。');
+      return {file,revision,version:string(version,'文稿版本'),range:record(range)};
+    });
+    const verify=()=>{
+      signal.throwIfAborted();
+      if(typeof args.deadline==='number'&&Date.now()>=args.deadline)throw new Error('文档输出超时。');
+      const live=this.get(id);
+      for(const {file,version,revision} of inputs){
+        const changed=revision===undefined
+          ? this.documentReadPath(context,file)!==file || versionOf(this.files.readFileSync(file))!==version
+          : live.path!==file || live.version!==version || live.revision!==revision;
+        if(changed)throw new Error(basename(file)+' 已更改，请重新选择文稿。');
+      }
+    };
+    const authorize=(path:string)=>this.tools.path(context,path,{mode:'write',followTargetSymlink:false});
+    const folder=authorize(args.folder===undefined?dirname(inputs[0]!.file):string(args.folder,'输出文件夹'));
+    const name=string(args.name,'新文稿名称');
+    if(extname(name).toLowerCase()!=='.docx')throw new Error('请使用 DOCX 后缀。');
+    verify();
+    const additional:{name:string;bytes:Buffer}[]=[];
+    const compile=async(source:typeof inputs[number],rest:typeof additional)=>{
+      const compose=async(entry:{id:string;name:string;format:Format;version?:string},engine:DocumentEngine)=>{
+        if(entry.format!=='docx'||entry.version!==source.version)throw new Error('文稿已更改，请重新选择。');
+        let bytes:Buffer|undefined;
+        await engine.project(entry.id,{view:'word-compose-pages',range:source.range,additional:rest,
+          publish:(output:Uint8Array)=>{bytes=Buffer.from(output)}},signal);
+        if(!bytes?.length)throw new Error('文档未生成。');
+        return {name:entry.name,bytes};
+      };
+      if(source.revision===undefined)return this.withSavedDocument(source.file,signal,compose);
+      const engine=await this.engine(caller);
+      verify();
+      return compose(this.get(id),engine);
+    };
+    for(const input of inputs.slice(1)){
+      signal.throwIfAborted();
+      additional.push(await compile(input,[]));
+    }
+    const {bytes}=await compile(inputs[0]!,additional);
+    const {paths}=saveNewWordFiles(this.files,folder,[{name,bytes}],authorize,verify);
+    return {path:paths[0]};
+  }
+
   async exportWordRecipients(id:string,context:ToolContext,args:Fields,signal:AbortSignal) {
     const source=this.get(id);
     const verify=()=>{
@@ -3665,6 +3728,7 @@ export const documentOperations = {
       const target=owner.tools.path(owner.context(args,signal),string(args.path,'保存路径'),{mode:'write'});
       return owner.worksheetOutput(id,args,signal,target);
     }
+    if (args.copy === 'word-pages') return owner.exportWordPages(id,owner.context(args,signal),args,signal);
     if (args.copy === 'word-recipients') return owner.exportWordRecipients(id,owner.context(args,signal),args,signal);
     if (args.copy === 'word-pictures' || args.copy === 'word-page-images') return owner.exportWordPictures(id,owner.context(args,signal),args,signal);
     if (args.copy === 'pptx-pictures') {

@@ -31,6 +31,7 @@ import { docxArchiveView } from './opc/archiveView.js';
 import { saveTimeProperty } from './opc/coreProperties.js';
 import { readDocxXmlPart } from './parser/xmlPart.js';
 import { createDocxXmlPartDraft } from './ast/xmlPart.js';
+import { bindDerivedPlan } from './editor/derivedPlan.js';
 import { exportWordMailMerge } from './wordMailMergeOutput.js';
 import { projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
 import { readWordFontPart } from './parser/wordFontPart.js';
@@ -749,6 +750,29 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       if (!chosen) throw new Error('请选择当前 Word 文档中的 XML 部件');
       const xml = documentAst.xmlParts.find(part => part.path === chosen.path) ?? readDocxXmlPart(chosen.path, sourceEntries);
       return sourceAttributes(xml, sessionId + '/' + revision, chosen, working, request, signal);
+    },
+    composePages({range,additional,publish}, signal) {
+      requireOpen();
+      if (encryptedSource || documentAst.container.identity!=='document' ||
+          documentAst.container.signatureInspection.signatures.length ||
+          documentAst.word.settings?.documentProtection?.enforcement ||
+          documentAst.word.revisions?.length || documentAst.word.trackChanges ||
+          documentAst.word.mailMergeSource || documentAst.container.parts.some(p=>/vbaProject|activeX\//iu.test(p.path)))
+        throw new Error('请使用无保护、无待处理修订、宏、旧式控件和收件人源的 DOCX 副本。');
+      // Selection, import, and compilation all run against private AST drafts.
+      // No edit, undo cursor, or layout information is published to the input.
+      let ast=documentAst,entries=sourceEntries;
+      const apply=plan=>{
+        signal?.throwIfAborted();
+        const next=editDocxParts(ast,entries,bindDerivedPlan(ast,plan),options.clock);
+        ast=parseDocxDocumentAst(next.entries,filePath,next.xmlParts,ast.sourceMissingTargets,next.embeddedWorkbooks,ast.sourceReferenceProblems);
+        entries=next.entries;
+      };
+      if(range?.first || range?.stopBefore)apply({kind:'word.extractPages',range});
+      for(const {bytes,name} of additional)apply({kind:'word.appendPages',base64:bytes.toString('base64'),
+        sourceName:name,destination:filePath});
+      signal?.throwIfAborted();
+      publish(compileDocxArchive(ast,entries));
     },
     exportMailMerge(request, resourceUrlBuilder, signal) {
       requireOpen();

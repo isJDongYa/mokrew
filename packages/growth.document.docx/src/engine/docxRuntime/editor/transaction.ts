@@ -123,6 +123,8 @@ const nativeCommands = new Set([
   'word.insertFileAttachment',
   'word.replaceFileAttachment',
   'word.insertDocumentContent',
+  'word.extractPages',
+  'word.appendPages',
   'word.setEmbeddedObjectPreview',
   'word.updateDrawing',
   'word.deleteDrawing',

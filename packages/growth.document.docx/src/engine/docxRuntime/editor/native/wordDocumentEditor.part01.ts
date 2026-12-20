@@ -2,6 +2,7 @@
 import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
 import { bindingChecksumNamespace } from '../../wordBindingChecksum.js';
 import { controlFormattingPermission, wordRepeatedSection } from '../../parser/wordOfficeFeatures.js';
+import { sliceWordPages } from './wordPageSlice.js';
 import { removeControlLinks } from '../../wordControlLinks.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { wordControlBinding } from '../../wordControlBinding.js';
@@ -94,6 +95,8 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings' || command.kind === 'word.writeMailMergeRecipientRules') {
         return writeWordMailMergeSettings(entries, partPath, context, command);
     }
+    if (command.kind === 'word.extractPages') return sliceWordPages(context, command.range);
+    if (command.kind === 'word.appendPages') return insertWordDocument(entries,partPath,context,command);
     if (command.kind === 'word.flattenMailMergeFields') {
         ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
         flattenWordMailMergeFields(context, command.edits);
