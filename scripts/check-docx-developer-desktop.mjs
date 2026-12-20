@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {controlDriver} from './check-docx-oc-controls-desktop.mjs';
-import {book,action,ribbon,values} from './check-docx-story-paper-desktop.mjs';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {book,action,ribbon,values,sha} from './check-docx-story-paper-desktop.mjs';
 export {book};
 const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
 const query=s=>'document.querySelector('+JSON.stringify(s)+')';
@@ -74,7 +76,54 @@ export async function developer(c){
 
 export {files} from './check-docx-control-links-desktop.mjs';
 import {form} from './docx-control-links-fixture.mjs';
-import {strFromU8} from 'fflate';
+import {strFromU8,unzipSync} from 'fflate';
+
+// This probes the preparation boundary only. A disabled palette does not
+// establish behavior of any embedded object. Keep each missing exercise open.
+export async function legacyPreconditions(c){
+  const file=book[0],key='legacy-preconditions';
+  const t=await controlDriver(c,file,key),{d}=t;
+  const parts=unzipSync(readFileSync(join(c.project,file)));
+  assert.ok(t.report.source.startsWith('07aca519153f'));
+  assert.deepEqual(Object.keys(parts).filter(p=>/\/(?:activeX\/|vbaProject\.)/iu.test(p)),[]);
+  assert.doesNotMatch(strFromU8(parts['word/document.xml']),/<w:(?:control|sdt)\b/u);
+  assert.doesNotMatch(strFromU8(parts['word/_rels/document.xml.rels']),/\/(?:control|vbaProject)"/u);
+  const pending=[
+    '设计选取、移动、标题、对象尺寸和禁用外观',
+    '标注、初值、保护时勾选权限、保存值与类型',
+    '条目行数和滚动范围、键盘选项、保护与保存',
+    '下拉条目、文本可编辑性、取消回显与对象保留',
+    '同组互斥、另一组选值、禁用反馈与组名保留',
+    '中文光标、长度限制、只读、正文与对象位置',
+    '标题字体、换行和外框、静态保护与标签类型',
+    '按下状态、保存值、禁用和退出设计后防误拖',
+    '初值范围、朝向、独立拖动、保护和边界保留',
+    '上下步进、到界反馈、停按、禁用和重开值域',
+  ];
+  const origin=await d.status(),target=await t.focus();
+  await t.press('开发工具','tools');await t.press('控件设计模式');
+  await d.observe(action('控件设计模式')+'[aria-pressed=true]');
+  const set=ribbon+' [data-word-control-set=legacy]';
+  const buttons=await c.evaluate('Array.from('+query(set)+'.querySelectorAll("button"),b=>b.ariaLabel)');
+  assert.deepEqual(buttons,palettes.legacy);assert.equal(buttons.length,pending.length);
+  for(const [index,label] of buttons.entries()){
+    const s=set+' button[aria-label="'+label+'"]';
+    await hover(c,t,'legacy',label);
+    const reason=await t.read(s,'getAttribute("aria-description")');
+    assert.match(reason,/不新建旧式控件或运行其事件/u);
+    t.log('precondition',{id:'UI-D'+String(23+index).padStart(3,'0'),label,reason,designMode:true,
+      paragraph:target.id,hasObject:false,pending:pending[index]});
+  }
+  await t.shot('design');
+  await t.press('控件设计模式');await d.observe(action('控件设计模式')+'[aria-pressed=false]');
+  const now=await d.status();
+  assert.deepEqual([now.cursor,now.revision,now.dirty],[origin.cursor,origin.revision,false]);
+  assert.deepEqual((await d.word()).blocks,t.word.blocks);
+  assert.equal(sha(readFileSync(join(c.project,file))),t.report.source);
+  assert.equal(sha(readFileSync(join(c.mediaFixture,'__echoink_document_fixtures__','docx',file))),t.report.source);
+  t.log('exit',{cursor:now.cursor,dirty:now.dirty,pending:pending.length});
+  c.passed('DOCX legacy palette prerequisites only');
+}
 
 export async function designer(c){
   const prepare=xml=>xml.replace(/<w:sdt><w:sdtPr>(.*?)<\/w:sdtPr><w:sdtContent>(.*?)<\/w:sdtContent><\/w:sdt>/gs,(node,props,contents)=>

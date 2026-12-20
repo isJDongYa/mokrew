@@ -872,6 +872,7 @@ try {
       qsRepeat: ['./check-docx-review-controls-desktop.mjs','repeatFiles','qsRepeat'],
       mergeWorkbook: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeWorkbook'],
       artTransform: ['./check-docx-art-gallery-desktop.mjs','book','artTransform'],
+      legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],
       macroLimits: ['./check-docx-package-limits-desktop.mjs','macroFiles','macroLimits'],
       signedLimits: ['./check-docx-package-limits-desktop.mjs','signedFiles','signedLimits'],
       mergeEnvelope: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeEnvelope'],

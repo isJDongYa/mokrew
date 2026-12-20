@@ -320,7 +320,7 @@ export async function glyphs(c){
 
 export const stateFiles=[...book,'docx-25-relief-valve-review.docx'];
 
-async function accessible(c,t,selector,name){
+export async function accessible(c,t,selector,name){
   await t.d.observe(selector);
   const {result}=await c.call('Runtime.evaluate',{expression:'document.querySelector('+q(selector)+')'});
   const {nodes}=await c.call('Accessibility.getPartialAXTree',{objectId:result.objectId,fetchRelatives:false});

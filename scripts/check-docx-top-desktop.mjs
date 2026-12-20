@@ -3433,7 +3433,17 @@ export async function checkDocxTopSplitKeyboard(context) {
   const {evaluate,shot,until,passed,saveDocument,reopenSavedOffice}=context;
   const {p,word,status,select,observe,read,record,roundtrip,name,press,idle}=await setup(context);
   const initial=await word(),cursor=(await status()).cursor;
+  const {accessible}=await import('./check-docx-gallery-states-desktop.mjs');
+  const controls=[];
+  const scene={d:{observe},log:(stage,data)=>{controls.push(data);record('top-split-keyboard',null,{controls})}};
+  const inspect=(selector,caption)=>accessible(context,scene,selector,caption);
+  await observe(action('复制')+':disabled');
+  const copy=await inspect(action('复制'),'复制');
+  assert.equal(copy.role,'button');assert.ok(copy.properties.disabled&&copy.surface.opacity<.6);
   const selection=await select(p,p,0,4,true);
+  await observe(action('复制')+':enabled');
+  const available=await inspect(action('复制'),'复制');
+  assert.ok(!available.properties.disabled&&available.surface.opacity>copy.surface.opacity);
   const main=action('下划线'),arrow=action('下划线样式');
   const focus=async selector=>{
     await observe(selector+':enabled');
@@ -3448,28 +3458,44 @@ export async function checkDocxTopSplitKeyboard(context) {
     } else await press(...args);
     await idle();
   };
-  await focus(tab('home'));
+  await key('F6','F6',117);await active(tab('home'));
+  const home=await inspect(tab('home'),'开始');
+  assert.equal(home.role,'tab');assert.ok(home.properties.focused&&home.properties.selected);
   await key('ArrowRight','ArrowRight',39);await active(tab('insert'));
+  const insert=await inspect(tab('insert'),'插入');
+  assert.equal(insert.role,'tab');assert.ok(insert.properties.focused&&insert.properties.selected);
   await key('ArrowLeft','ArrowLeft',37);await active(tab('home'));
   await focus(main);
   await key('ArrowRight','ArrowRight',39);await active(arrow);
   await key('ArrowLeft','ArrowLeft',37);await active(main);
   await key('Tab','Tab',9);await active(arrow);
+  const collapsed=await inspect(arrow,'下划线样式');
+  assert.equal(collapsed.role,'button');assert.ok(collapsed.properties.focused);
+  assert.equal(collapsed.properties.expanded,false);
   await key('Tab','Tab',9,8);await active(main);
+  const primary=await inspect(main,'下划线');
+  assert.equal(primary.role,'button');assert.ok(primary.properties.focused);
+  assert.deepEqual(primary.surface.outline.slice(0,2),['solid','2px']);
   await key('ArrowDown','ArrowDown',40);
   const option='[role=menuitemradio][aria-label="双线"]';
   await observe(option);
   assert.equal(await read(arrow,'ariaExpanded'),'true');
+  const expanded=await inspect(arrow,'下划线样式');
+  assert.equal(expanded.properties.expanded,true);
   await shot('top-419-keyboard');
   await key('Escape','Escape',27);
   await active(arrow);
   assert.equal(await read(arrow,'ariaExpanded'),'false');
+  const restored=await inspect(arrow,'下划线样式');
+  assert.equal(restored.properties.expanded,false);assert.ok(restored.properties.focused);
   assert.equal((await status()).cursor,cursor);
   await key('Enter','Enter',13);
   await observe(option);
   for(let i=0;i<12&&!await evaluate('document.activeElement.matches('+JSON.stringify(option)+')');i++)
     await key('ArrowDown','ArrowDown',40);
   await active(option);
+  const choice=await inspect(option,'双线');
+  assert.equal(choice.role,'menuitemradio');assert.ok(choice.properties.focused);
   await key('Enter','Enter',13);
   const applied=w=>w.blocks[4].runs[0].underlineStyle==='double' && w.blocks[4].runs[0].text===selection;
   await until(async()=>applied(await word())&&(await status()).cursor===cursor+1,'double underline on selected text only');
@@ -3484,8 +3510,8 @@ export async function checkDocxTopSplitKeyboard(context) {
   assert.ok(off(saved));
   assert.equal(saved.blocks[4].text,initial.blocks[4].text);
   await shot('top-419-reopen');
-  record('top-split-keyboard',name,{selection,steps:['arrows','Tab','Shift+Tab','down','Escape','Enter','Space'],edits:2});
-  passed('DOCX-T040-keyboard','DOCX-T419-keyboard');
+  record('top-split-keyboard',name,{selection,controls,steps:['F6','arrows','Tab','Shift+Tab','down','Escape','Enter','Space'],edits:2});
+  passed('DOCX-T040-keyboard','DOCX-T419-keyboard','UI-T419');
 }
 
 export async function checkDocxTopOriginalMarkup(context) {

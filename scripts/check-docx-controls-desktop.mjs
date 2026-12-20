@@ -631,8 +631,17 @@ export async function topUnits(context){
   const text=w=>w.blocks[3].text;
   await select(p,p,0,0);await typing(source);
   await until(async()=>text(await word())===source+base,'Chinese unit sample typed on paper');
-  const start=(await status()).cursor;
+  const before=await status(),start=before.cursor,prior=(await word()).blocks;
+  await context.resize(2640,980);
+  await until(()=>context.evaluate('innerWidth===2640'),'show conversion group in place');
   await click(tab('review'));
+  const launcher=action('简繁转换设置')+'.word-settings-launcher:enabled';
+  const dialog=()=>context.evaluate('('+function(s){
+    const form=document.querySelector(s);
+    return {name:form.ariaLabel,dialogs:document.querySelectorAll('dialog[open]').length,
+      fields:[...form.querySelectorAll('select')].map(n=>({name:n.ariaLabel,value:n.value,
+        visible:!!n.getClientRects().length,options:[...n.options].map(o=>[o.value,o.text])}))};
+  }+')('+JSON.stringify(modal)+')');
   const verifyInitial=async()=>{
     await observe(modal);
     assert.equal(await read(modal+' [name=action]','value'),'traditional');
@@ -640,13 +649,29 @@ export async function topUnits(context){
     assert.equal(await read(modal+' [name=scope]','value'),'selection');
   };
   await select(p,p,0,source.length,true);
+  await observe(launcher);
+  const point=await until(()=>context.mousePoint(launcher),'visible group launcher');
+  assert.equal(await read(launcher,'getAttribute("aria-haspopup")'),'dialog');
+  await context.call('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  await until(async()=>await read('[role=tooltip]','textContent')==='简繁转换设置','conversion launcher tooltip');
+  const hint=await read('[role=tooltip]','textContent');
+  await shot('t262-tooltip');
   await clickWordRibbon(context,button('简繁转换设置')+':enabled');
   await verifyInitial();
+  const first=await dialog();
+  assert.equal(first.name,'中文简繁转换');assert.equal(first.dialogs,1);
+  assert.deepEqual(first.fields.map(f=>[f.name,f.visible]),[['转换方向',true],['转换单位',true],['范围',true]]);
+  assert.deepEqual(first.fields[0].options,[['traditional','简体转繁体'],['simplified','繁体转简体']]);
+  assert.deepEqual(first.fields[1].options,[['character','按字转换'],['word','按词转换']]);
   await fill('action','simplified');
   await fill('unit','character');
+  const draft=await dialog();
+  assert.deepEqual(draft.fields.map(f=>f.value),['simplified','character','selection']);
   await shot('t262-cancel');
   await exit(modal);
-  assert.equal((await status()).cursor,start);
+  const cancelled=await status();
+  assert.deepEqual([cancelled.cursor,cancelled.revision,cancelled.dirty],[start,before.revision,before.dirty]);
+  assert.deepEqual((await word()).blocks,prior);
   assert.equal(text(await word()),source+base);
   for(const [unit,result] of [['character',plain],['word',localized]]){
     assert.equal(await select(p,p,0,source.length,true),source);
@@ -662,8 +687,8 @@ export async function topUnits(context){
   await saveDocument();await reopenSavedOffice(name,p);
   assert.equal(text(await word()),localized+base);
   await shot('t262-word-reopen');
-  record('conversion-unit',name,{source,plain,localized});
-  passed('DOCX-T-262 compare character and phrase conversion');
+  record('conversion-unit',name,{hint,first,draft,start,cancelled:cancelled.cursor,source,plain,localized});
+  passed('DOCX-T-262 compare character and phrase conversion','UI-T262');
 }
 
 
