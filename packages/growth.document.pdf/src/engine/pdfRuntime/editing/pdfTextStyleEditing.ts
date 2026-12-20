@@ -174,21 +174,65 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     };
     return {objects:[],captured};
   }
+  const parts=[{codes:[] as number[],advance:0},{codes:[] as number[],advance:0},{codes:[] as number[],advance:0}];
+  let offset=0;
+  for (const glyph of decoded.glyphs) {
+    const next=offset+glyph.text.length;
+    if (offset<command.start && next>command.start || offset<command.end && next>command.end) throw new Error('不能拆分一个原生字形。');
+    const part=parts[offset<command.start ? 0 : offset<command.end ? 1 : 2]!;
+    part.codes.push(...glyph.codeBytes);
+    part.advance+=glyph.advance;
+    offset=next;
+  }
+  const bytes=(index:number)=>Buffer.from(parts[index]!.codes).toString('latin1');
+  if (!parts[1]!.codes.length) throw new Error('所选文字没有可修改的原生字形。');
+  const set=(fontName:string,fontSize:number,charSpacing:number,textRise:number)=>[
+    node('Tf',[pdfName(fontName),fontSize]),node('Tc',[charSpacing]),node('Tw',[textState.wordSpacing]),
+    node('Tz',[textState.horizontalScale]),node('Ts',[textRise]),node('Tr',[0]),node('TL',[textState.leading]),
+  ];
+  const oldSet=set(textState.fontName,textState.fontSize,textState.charSpacing,textState.textRise);
+  const block=(offset:number,codes:string,properties=oldSet)=>[
+    node('BT'),...properties,node('Tm',multiplyPdfMatrix(textMatrix,[1,0,0,1,offset,0])),node('Tj',[codes]),node('ET'),
+  ];
+  const before=parts[0]!.advance;
+  const after=before+parts[1]!.advance;
+  function decoration(x:number,width:number,size:number,rise:number,underline:boolean,strike:boolean) {
+    if (!underline && !strike) return [];
+    const line=(y:number)=>[node('m',[x,y]),node('l',[x+width,y]),node('S')];
+    return [node('cm',textMatrix),node('w',[Math.max(.35,size*.055)]),
+      ...(underline ? line(rise-size*.12) : []),...(strike ? line(rise+size*.28) : [])];
+  }
   if (restoring) {
-    if (!authored || command.start!==0 || command.end!==decoded.text.length) {
-      throw new Error('请选择完整的、已单独应用格式的原生文字块。');
-    }
+    if (!authored) throw new Error('请选择已单独应用格式的原生文字。');
     const [originalFont,size,charSpacing,wordSpacing,horizontalScale,rise,leading]=baseline;
     const fonts=pdfDictFromValue(model.resolve(page.resources.entries.Font));
     const dictionary=pdfDictFromValue(model.resolve(fonts?.entries[originalFont.value]));
     if (!dictionary) throw new Error('找不到文字块应用直接式样前的字体。');
     const font=createPdfFontDefinition(model.objects,originalFont.value,dictionary,null,undefined);
-    const originalText=encodePdfTextForFont(decoded.text,font);
+    const originalText=encodePdfTextForFont(decoded.text.slice(command.start,command.end),font);
     const restored=[node('BT'),node('Tf',[originalFont,size]),node('Tc',[charSpacing]),node('Tw',[wordSpacing]),
-      node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),node('Tm',textMatrix),
+      node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),
+      node('Tm',multiplyPdfMatrix(textMatrix,[1,0,0,1,before,0])),
       {...ast.nodes[operation]!,operator:'Tj',operands:[originalText]},node('ET')];
+    // Each surviving run owns its marker and decorations. Keep the original
+    // glyph advances as anchors even when the restored font has other metrics.
+    const underline=tags?.Underline===true,strike=tags?.Strike===true;
+    const keep=(part:0|2,x:number)=>{
+      const {codes,advance}=parts[part]!;
+      if (!codes.length) return [];
+      const lines=Number(underline)+Number(strike);
+      const suffix=ast.nodes.slice(end+1,markerEnd).map(n=>n.operator).join(' ');
+      if (pathOpen && lines || suffix!==(lines ? 'cm w'+' m l S'.repeat(lines) : '') ||
+        ast.nodes.slice(start,end+1).map(n=>n.operator).join(' ')!=='BT Tf Tc Tw Tz Ts Tr TL Tm Tj ET' ||
+        Object.keys(tags!).some(k=>!['EchoInkTypography','Underline','Strike'].includes(k))) {
+        throw new Error('当前文字包含其他绘制内容，不能拆分清除格式。');
+      }
+      const prefix=ast.nodes.slice(markerIndex-1,start).map(n=>node(n.operator,[...n.operands]));
+      return [...prefix,...block(x,bytes(part)),
+        ...decoration(x,advance,textState.fontSize,textState.textRise,underline,strike),node('Q'),node('EMC')];
+    };
     const nodes:OperationDraft[]=[...ast.nodes];
-    nodes.splice(markerIndex-1,markerEnd+3-markerIndex,...restored);
+    nodes.splice(markerIndex-1,markerEnd+3-markerIndex,...keep(0,0),...restored,...keep(2,after));
     return {objects:[],contentStreams:[{ref:source.ref,ast:replacePdfContentStreamAstNodes(ast,nodes)}]};
   }
   let reflow:ReturnType<typeof measurePdfTextBlock> | undefined;
@@ -205,18 +249,6 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
       throw new Error('新文字超出了选定文字块。首个未容纳行范围 ['+first.start+', '+first.end+')。请扩大范围或缩短文字。');
     }
   }
-  const parts=[{codes:[] as number[],advance:0},{codes:[] as number[],advance:0},{codes:[] as number[],advance:0}];
-  let offset=0;
-  for (const glyph of decoded.glyphs) {
-    const next=offset+glyph.text.length;
-    if (offset<command.start && next>command.start || offset<command.end && next>command.end) throw new Error('不能拆分一个原生字形。');
-    const part=parts[offset<command.start ? 0 : offset<command.end ? 1 : 2]!;
-    part.codes.push(...glyph.codeBytes);
-    part.advance+=glyph.advance;
-    offset=next;
-  }
-  const bytes=(index:number)=>Buffer.from(parts[index]!.codes).toString('latin1');
-  if (!parts[1]!.codes.length) throw new Error('所选文字没有可修改的原生字形。');
   const resources={...page.resources.entries};
   const objects:{ref:Ref;value:unknown}[]=[];
   let nextObject=maxPdfObjectNumber(model)+1;
@@ -303,16 +335,6 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     resources.ExtGState=pdfDict({...states,[state]:pdfDict({Type:pdfName('ExtGState'),ca:opacity,CA:opacity})});
     graphics.push(node('gs',[pdfName(state)]));
   }
-  const set=(fontName:string,fontSize:number,charSpacing:number,textRise:number)=>[
-    node('Tf',[pdfName(fontName),fontSize]),node('Tc',[charSpacing]),node('Tw',[textState.wordSpacing]),
-    node('Tz',[textState.horizontalScale]),node('Ts',[textRise]),node('Tr',[0]),node('TL',[textState.leading]),
-  ];
-  const oldSet=set(textState.fontName,textState.fontSize,textState.charSpacing,textState.textRise);
-  const block=(offset:number,codes:string,properties=oldSet)=>[
-    node('BT'),...properties,node('Tm',multiplyPdfMatrix(textMatrix,[1,0,0,1,offset,0])),node('Tj',[codes]),node('ET'),
-  ];
-  const before=parts[0]!.advance;
-  const after=before+parts[1]!.advance;
   const geometry=()=>{
     if(!reflow||!command.layout)return [];
     const gaps:string[]=[];
@@ -356,10 +378,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,...selectedBlock];
   if (underline || strike) {
     const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,textRise:rise}).advance;
-    replacement.push(node('cm',textMatrix),node('w',[Math.max(.35,size*.055)]));
-    const line=(y:number)=>[node('m',[before,y]),node('l',[before+width,y]),node('S')];
-    if(underline) replacement.push(...line(rise-size*.12));
-    if(strike) replacement.push(...line(rise+size*.28));
+    replacement.push(...decoration(before,width,size,rise,underline,strike));
   }
   replacement.push(node('Q'),...(recordStyle ? [node('EMC')] : []));
   if (!reuseWrapper) replacement.push(...(parts[2]!.codes.length ? block(after,bytes(2)) : [node('BT'),...oldSet,node('ET')]));

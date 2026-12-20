@@ -44,8 +44,24 @@ test('capture paint and type style from one object, brush it on another and clea
   const attributes=({text,x,y,fontSize})=>[text,x,y,fontSize];
   assert.deepEqual(attributes(find(final,foot)),attributes(find(defaultPage,foot)));
   assert.deepEqual(attributes(find(final,top)),attributes(find(after,top)));
+  const split=createPdf2DocumentSession(file,applied);
+  split.apply({...select(find(after,top),'pdf.clearTextStyle'),start:5,end:8});
+  const partial=Buffer.from(split.save());
+  const fragments=await inspect(partial);
+  const retained=createPdf2DocumentSession(file,partial);
+  for(const word of ['LEFT ',' TIDE RIGHT']) {
+    const target=select(find(fragments,word),'pdf.setTextStyle');
+    assert.deepEqual(planPdfTextStyle(retained.model,target,'style').captured,brush);
+  }
+  const middle=find(fragments,'RED');
+  assert.equal(middle.fontSize,find(defaultPage,top).fontSize);
+  assert.deepEqual(middle.color,find(defaultPage,top).color);
+  assert.deepEqual(attributes(find(fragments,foot)),attributes(find(after,foot)));
+  assert.equal(fragments.renderOps.filter(op=>op.type==='stroke').length,
+    after.renderOps.filter(op=>op.type==='stroke').length+2);
+  assert.throws(()=>retained.apply(select(middle,'pdf.clearTextStyle')),/已单独应用格式/);
   mkdirSync(output,{recursive:true});
-  for(const [name,bytes] of [['brushed',applied],['cleared',cleared]]) {
+  for(const [name,bytes] of [['brushed',applied],['cleared',cleared],['partial',partial]]) {
     const saved=join(output,'pdf-87-format-'+name+'-reopened.pdf');
     writeFileSync(saved,bytes);
     execFileSync('pdftoppm',['-r','96','-singlefile','-png',saved,join(output,name)]);
