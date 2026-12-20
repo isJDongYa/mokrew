@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/documentAst.mjs
+import { captionReferenceParts } from '@mokrew/document/docx/reference-number';
 import { coverArea } from './native/wordCoverDesign.js';
 import { coverDesigns } from '@mokrew/document/docx/cover-pages';
 import { selectedChartRelationship } from '../wordChartDrawing.js';
@@ -941,16 +942,20 @@ function editWordCaption(ast, command) {
     const source = field && findParagraph(ast.word.blocks, field.paragraphId)?.paragraph;
     if (source?.styleId !== 'Caption' || source.id === found.id) throw new Error('Select a native caption in another paragraph');
     const part = command.referencePart ?? 'full';
-    if (!['full','number'].includes(part) || command.hyperlink !== undefined && typeof command.hyperlink !== 'boolean')
+    if (!['full','number','labelNumber','description'].includes(part) || command.hyperlink !== undefined && typeof command.hyperlink !== 'boolean')
       throw new Error('Invalid DOCX caption reference options');
-    const result = part === 'number' ? field.result : source.text;
+    const parts = captionReferenceParts(source.runs,field.id);
+    const result = part === 'number' ? field.result : part === 'full' ? source.text : parts?.[part];
+    if (part === 'description' && (!result || !source.text.endsWith(result))) throw new Error('The selected DOCX caption has no description');
     if (!result || field.hiddenByParent || field.preserveReason) throw new Error('The selected DOCX caption number is unavailable');
     const bookmark = part === 'full' && ast.word.bookmarks.find(item => item.startParagraphId === source.id && item.endParagraphId === source.id
       && item.startOffset === 0 && item.endOffset === source.text.length && /^[a-z_][a-z0-9_]{0,39}$/iu.test(item.name));
     return Object.freeze({ ...reparseWordChange(ast, command, found.meta.nodeId, 'insert'),
       writeCommand: bindDerivedPlan(ast, { kind: 'word.writeCaptionReference', sourceParagraphId: source.id, paragraphId: found.id,
         offset: command.offset, bookmark: bookmark?.name, result, hyperlink: command.hyperlink !== false,
-        ...(part === 'number' ? { sequenceOrdinal: field.ordinal, sequenceInstruction: field.instruction } : {}) }),
+        ...(part === 'description' ? {descriptionStart:source.text.length-result.length} : {}),
+        ...(part === 'number' || part === 'labelNumber' ? { sequenceOrdinal:field.ordinal, sequenceInstruction:field.instruction,
+          includeLabel:part === 'labelNumber' } : {}) }),
     });
   }
   if (!['table', 'picture', 'chart', 'equation', 'paragraph'].includes(command.objectKind)

@@ -1,4 +1,4 @@
-import { referenceNumber } from '@mokrew/document/docx/reference-number';
+import { captionReferenceParts, referenceNumber } from '@mokrew/document/docx/reference-number';
 import { button, element } from './dom.js';
 import { wordMissingReferences } from './word-formatting-marks.js';
 import { numeric, object, records, stringValue, type Fields, type Caption, type OfficeOption, type OfficeTools } from './office-ribbon.js';
@@ -294,7 +294,7 @@ export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,loc
   return controls;
 }
 
-type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; captionFieldId?:string; sequence?:string; bookmark?:string; bookmarkText?:()=>string; note?:string; from?:number; to?:number };
+type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; captionFieldId?:string; sequence?:string; labelNumber?:string; description?:string; bookmark?:string; bookmarkText?:()=>string; note?:string; from?:number; to?:number };
 export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,offset:number) {
   const blocks = records(word.blocks);
   const pane=anchor.closest('.document-pane');
@@ -351,7 +351,8 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     const label=captionLabel(b);
     if (label) {
       const field = b.styleId==='Caption' && records(b.runs).map(run=>sequences.get(run.fieldId)).find(Boolean);
-      const caption = field ? {...base,captionFieldId:stringValue(field.id),sequence:stringValue(field.result)} : base;
+      const caption = field ? {...base,captionFieldId:stringValue(field.id),sequence:stringValue(field.result),
+        ...captionReferenceParts(records(b.runs),stringValue(field.id))} : base;
       add({...caption,kind:/^(?:table|表)/iu.test(label)?'table':/^(?:equation|公式)/iu.test(label)?'equation':'picture'});
       add({...caption,kind:'caption'});
     }
@@ -393,7 +394,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   }
   const selected=(v:Values)=>entries.find(e=>v.target===e.key&&e.kind===v.kind);
   const numberSwitch=(mode:string)=>mode==='number'?'n':mode==='fullNumber'?'w':mode==='relativeNumber'?'r':undefined;
-  const result=(e:Candidate,mode:string)=>mode==='captionNumber'?e.sequence:mode==='page'?pageLabel(pane,e.id) : mode==='relative'
+  const result=(e:Candidate,mode:string)=>mode==='labelNumber' || mode==='description' ? e[mode] : mode==='captionNumber'?e.sequence:mode==='page'?pageLabel(pane,e.id) : mode==='relative'
     ? position(e.id)<position(paragraphId)?tools.label(['上方','above']):tools.label(['下方','below'])
     :numberSwitch(mode)?referenceNumber(sources.get(e.id),sources.get(paragraphId),numberSwitch(mode)!):mode==='note'?e.note:e.bookmarkText?.()??e.text;
   openWordSettings(tools,anchor,['交叉引用','Cross-reference'],[{name:['引用目标','Reference target'],submitName:['插入','Insert'],fields:[
@@ -406,6 +407,8 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
       ...(['footnote','endnote'].includes(v.kind!)?opt(['note',v.kind==='footnote'?'脚注编号':'尾注编号','Note number']):
         opt(['text',v.kind==='heading'?'标题文字':v.kind==='bookmark'?'书签文字':selected(v)?.captionFieldId || v.kind==='caption'?'整项题注':'段落文字','Text'])),
       ...(selected(v)?.sequence?opt(['captionNumber','仅题注编号','Caption number only']):[]),
+      ...(selected(v)?.labelNumber?opt(['labelNumber','仅标签和编号','Only label and number']):[]),
+      ...(selected(v)?.description?opt(['description','仅题注文字','Only caption text']):[]),
       ...opt(['page','页码','Page number'],['relative','上方或下方','Above/below']),
       ...(selected(v)?.number?opt(['relativeNumber','段落编号（相对上下文）','Paragraph number (relative context)'],
         ['number','段落编号（无上下文）','Paragraph number (no context)'],['fullNumber','段落编号（完整上下文）','Paragraph number (full context)']):[])]},
@@ -413,9 +416,9 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   ]}],v=>{
     const entry=selected(v);
     if (!entry) return;
-    if (entry.captionFieldId && (v.mode==='captionNumber' || v.mode==='text')) {
+    if (entry.captionFieldId && ['captionNumber','text','labelNumber','description'].includes(v.mode!)) {
       return {kind:'word.insertCaptionReference',paragraphId,offset,captionFieldId:entry.captionFieldId,
-        referencePart:v.mode==='captionNumber'?'number':'full',hyperlink:v.link==='true'};
+        referencePart:v.mode==='captionNumber'?'number':v.mode==='text'?'full':v.mode,hyperlink:v.link==='true'};
     }
     const name=entry.bookmark??'_Ref'+crypto.randomUUID().replaceAll('-','');
     const source=sources.get(entry.id)!;

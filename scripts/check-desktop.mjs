@@ -491,6 +491,7 @@ try {
       ribbonFootnotes: ['./check-docx-reference-ribbon-desktop.mjs','footFixtures','checkRibbonFootnotes'],
       ribbonEndnotes: ['./check-docx-reference-ribbon-desktop.mjs','endFixtures','checkRibbonEndnotes'],
       ribbonNoteOptions: ['./check-docx-reference-ribbon-desktop.mjs','noteFixtures','checkRibbonNoteOptions'],
+      captionOrder: ['./check-docx-reference-ribbon-desktop.mjs','chapterFixtures','checkCaptionOrder'],
       chapterCaption: ['./check-docx-reference-ribbon-desktop.mjs','chapterFixtures','checkChapterCaption'],
       ribbonCaption: ['./check-docx-reference-ribbon-desktop.mjs','captionFixtures','checkRibbonCaption'],
       ribbonXref: ['./check-docx-reference-ribbon-desktop.mjs','xrefFixtures','checkRibbonXref'],

@@ -123,11 +123,12 @@ test('WC-119 WC-120 chapter sequence, number and full caption bookmarks survive 
     captionFieldId:fields(s,'SEQ')[pos].id,referencePart:part,hyperlink:part==='number'});
   refuse(s,'invalid part',()=>s.apply(ref(7,1,'bogus')),/reference/iu);
   edit(s,ref(7,1,'number'));edit(s,ref(8,1,'full'));edit(s,ref(6,3,'number'));
+  edit(s,ref('A',1,'labelNumber'));edit(s,ref('B',1,'description'));edit(s,ref('C',3,'labelNumber'));
   const state=s=>[fields(s,'SEQ').map(f=>f.result),fields(s,'REF').map(f=>[f.result,!!f.href])];
-  assert.deepEqual(state(s)[1],[['1',true],['2',true],['图 2 — 次图',false]]);
+  assert.deepEqual(state(s)[1],[['1',true],['2',true],['图 2 — 次图',false],['图 2',false],['次图',false],['图 1',false]]);
   s=await cold(s,'WC120-before',state);
   edit(s,add(2,'新增图'));edit(s,{kind:'word.refreshFields'});
-  assert.deepEqual(state(s),[['1','2','3','1','2'],[['2',true],['3',true],['图 3 — 次图',false]]]);
+  assert.deepEqual(state(s),[['1','2','3','1','2'],[['2',true],['3',true],['图 3 — 次图',false],['图 3',false],['次图',false],['图 2',false]]]);
   s=await cold(s,'WC119-120-restart',state);
   s.close();
 });

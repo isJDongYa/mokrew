@@ -16,3 +16,19 @@ export function referenceNumber(source: Paragraph | undefined, destination: Para
   }
   return marker.referenceNumbers[first] ?? displayed;
 }
+
+/** Locate the visible SEQ by its AST identity. Chapter prefixes or labels
+ * can contain the same digits as the sequence, even within a single run. */
+export function captionReferenceParts(runs: readonly {fieldId?: unknown; text?: unknown}[], fieldId:string) {
+  let text = '', end = -1;
+  for (const run of runs) {
+    if (typeof run.text === 'string') text += run.text;
+    if (run.fieldId === fieldId) end = text.length;
+  }
+  if (end < 0) return;
+  const remainder = text.slice(end);
+  // Native captions delimit the description with a spaced em dash. Preserve
+  // punctuation within the title, including a leading minus sign.
+  const description = remainder.replace(/^\s*(?:[—–:：]\s*|-\s+)?/u, '');
+  return {labelNumber:text.slice(0,end), description};
+}

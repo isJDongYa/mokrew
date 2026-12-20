@@ -16,7 +16,8 @@ export function captionChapters(bytes,complex=false) {
     '<w:r><w:instrText> SEQ 图 \\s 1 \\* ARABIC </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'+
     '<w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t> — 旧图</w:t></w:r></w:p>';
   const body=[p(1,'第一章',true),p(2,'新增图位置'),p(3,'首图位置'),p(4,'次图位置'),
-    p(5,'第二章',true),p(6,'第三图位置'),complex?sequence:'',p(7,'图号引用位置'),p(8,'完整引用位置')].join('');
+    p(5,'第二章',true),p(6,'第三图位置'),complex?sequence:'',p(7,'图号引用位置'),p(8,'完整引用位置'),
+    p('A','标签和编号位置'),p('B','说明位置'),p('C','页码位置')].join('');
   parts[main]=strToU8(strFromU8(parts[main]).replace(/<w:body>[\s\S]*?(?=<w:sectPr)/u,'<w:body>'+body));
   return zipSync(parts);
 }

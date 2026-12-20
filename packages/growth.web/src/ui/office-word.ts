@@ -1003,7 +1003,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       }),
     }, {
       id:'part',label:['引用内容','Insert reference to'],options:[
-        ['full',['整项题注','Entire caption']],['number',['仅题注编号','Caption number only']]],
+        ['full',['整项题注','Entire caption']],['number',['仅题注编号','Caption number only']],
+        ['labelNumber',['仅标签和编号','Only label and number']],['description',['仅题注文字','Only caption text']]],
     }], paragraphId && captions.length && word.trackChanges !== true ? values => ({
       kind: 'word.insertCaptionReference', ...at, captionFieldId: values.field, referencePart: values.part,
     }) : undefined),

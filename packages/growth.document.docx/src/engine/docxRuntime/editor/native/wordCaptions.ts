@@ -4,6 +4,7 @@ import { wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';
 import { activeWordElements, requireParagraph, requireTable } from './wordDocumentEditor.part04.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
 import { createRun } from './wordDocumentEditor.part06.js';
+import { insertWordBookmark } from './wordDocumentEditor.part02.js';
 import { fieldTargets, insertWordField } from './wordDocumentEditor.part03.js';
 import {
   directWordChild, findAncestor, findParent, isWord, randomWordId, requireWordDrawing, wordAttribute, wordElement,
@@ -48,8 +49,9 @@ export function writeWordCaptionReference(context, command) {
         const start = caption.children.indexOf(simple ? sequence.field : controlRun(sequence.begin));
         const end = caption.children.indexOf(simple ? sequence.field : controlRun(sequence.end));
         if (start < 0 || end < start) throw new Error('Cannot isolate a nested caption sequence');
-        bounds = { start, end };
+        bounds = { start:command.includeLabel ? undefined : start, end };
     }
+    if (command.descriptionStart !== undefined) bounds = { from:command.descriptionStart, to:command.descriptionStart+command.result.length };
     const name = command.bookmark ?? bookmarkCaption(context, caption, bounds);
     insertWordField(context, { ...command, representation: 'simple', instruction: 'REF ' + name + (command.hyperlink ? ' \\h' : ''), result: command.result });
 }
@@ -62,10 +64,14 @@ function bookmarkCaption(context, paragraph, bounds) {
     let name;
     do { name = '_RefCaption' + randomWordId(); } while (allNames.has(name.toLowerCase()));
     const id = nextNumericId(ids, 0);
+    if (bounds?.from !== undefined) {
+        insertWordBookmark(context, {name,bookmarkId:id,startOffset:bounds.from,endOffset:bounds.to},paragraph);
+        return name;
+    }
     const start = wordElement(context, 'bookmarkStart', [wordAttribute(context, 'id', id), wordAttribute(context, 'name', name)]);
     const end = wordElement(context, 'bookmarkEnd', [wordAttribute(context, 'id', id)]);
     const properties = directWordChild(paragraph, 'pPr');
     paragraph.children.splice(bounds ? bounds.end + 1 : paragraph.children.length, 0, end);
-    paragraph.children.splice(bounds ? bounds.start : properties ? paragraph.children.indexOf(properties) + 1 : 0, 0, start);
+    paragraph.children.splice(bounds?.start ?? (properties ? paragraph.children.indexOf(properties) + 1 : 0), 0, start);
     return name;
 }
