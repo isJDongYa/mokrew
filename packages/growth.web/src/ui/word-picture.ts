@@ -233,7 +233,8 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
     const now=numeric(style[key]),value=Math.min(100,Math.max(-100,now+step));
     return !readOnly && value!==now ? update({pictureStyle:{brightness:numeric(style.brightness),contrast:numeric(style.contrast),[key]:value}}) : undefined;
   };
-  const menus=pictureStyleMenus(tools,picture,readOnly);
+  const raster=!!picture.vectorResourceId||!!object(picture.pictureSources).linked;
+  const menus=pictureStyleMenus(tools,picture,readOnly,raster?undefined:()=>view.transparentWordPicture?.(picture));
   return { ...tools.tab('picture', ['图片格式', 'Picture format'],
     tools.group(['图片', 'Picture'],
       wordVectorColor(view,picture,palette,readOnly),replace,
@@ -252,8 +253,10 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
         { id: 'alt', label: ['图片说明', 'Image description'], type: 'textarea', value: stringValue(picture.alt) },
       ], readOnly ? undefined : values => update({ alt: values.alt ?? '' }))),
     tools.group(['大小','Size'],size,lock,resetSize,resetRotation,sizeWindow),
-    tools.group(['批量处理','Batch'],
-      tools.action(['图片压缩','Compress pictures'],'minimize-2',()=>view.processWordPictures?.('compress',drawingId),{disabled:readOnly||!!picture.vectorResourceId}),
+    tools.group(['图片处理','Picture tools'],
+      tools.action(['移除背景','Remove background'],'eraser',()=>view.processWordPictures?.('remove',drawingId),{disabled:readOnly||raster}),
+      tools.action(['锐化','Sharpen'],'scan-line',()=>view.processWordPictures?.('sharpen',drawingId),{disabled:readOnly||raster}),
+      tools.action(['图片压缩','Compress pictures'],'minimize-2',()=>view.processWordPictures?.('compress',drawingId),{disabled:readOnly||raster}),
       pictureBatchMenu(view,readOnly,drawingId)),
     tools.group(['排列', 'Arrange'],
       tools.primary(tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false))),

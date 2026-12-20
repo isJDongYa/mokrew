@@ -27,6 +27,7 @@ export type OfficeView = {
   previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
   readonly wordTypography?: WordTypography;
   previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
+  transparentWordPicture?: (picture:Fields)=>void;
   processWordPictures?: (task:import('./word-picture-batch.js').WordPictureTask,id:string)=>void;
   wordPictureImage?: (drawingId:string)=>HTMLImageElement|null;
   previewWordWrap?: (drawingId: string, wrap?: string) => void;

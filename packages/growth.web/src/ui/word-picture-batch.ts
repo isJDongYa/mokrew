@@ -1,10 +1,11 @@
+import {corrections,comparePictures,retouchPicture,type Correction} from './word-picture-retouch.js';
 import {imageOutputs,imageOutputOptions,type ImageOutput} from './word-picture-output.js';
 import {button,element} from './dom.js';
 import type {OfficeView} from './office-workbench.js';
 import {numeric,object,records,stringValue,type Caption,type Fields,type OfficeTools} from './office-ribbon.js';
 
 const pictureTasks={
-  ...imageOutputs,
+  ...imageOutputs,...corrections,
   compress:['图片压缩','Compress pictures'],size:['修改尺寸','Resize pictures'],
   crop:['批量裁剪','Crop pictures'],rotate:['旋转所有图片','Rotate pictures'],
 } satisfies Record<string,Caption>;
@@ -21,6 +22,8 @@ export function pictureBatchMenu(view:OfficeView,locked:boolean,current=''){
     item('compress',['压缩体积','Compress pictures'],['图片批量压缩','Compress pictures']),
     item('size',['修改尺寸','Resize pictures'],['图片批量改尺寸','Resize pictures']),
     item('crop',['裁剪','Crop'],['图片批量裁剪','Crop pictures']),
+    item('straighten',corrections.straighten,corrections.straighten),
+    item('removeMany',corrections.removeMany,corrections.removeMany),
     item('rotate',['旋转','Rotate'],pictureTasks.rotate),
     item('text',imageOutputs.text,imageOutputs.text),item('watermark',imageOutputs.watermark,['图片批量加水印','Watermark pictures']),
   ]);
@@ -73,6 +76,7 @@ function resize(item:Fields,width:number,height:number,locked:boolean) {
 
 export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureTask,current:string,host:Host){
   const label=(value:Caption)=>tools.label(value);
+  const correction=Object.hasOwn(corrections,task)?task as Correction:undefined;
   const exportTask=Object.hasOwn(imageOutputs,task)?task as keyof typeof imageOutputs:undefined;
   const single=['png','jpeg','raw'].includes(task);
   const pictures=bodyPictures(records(word.blocks)).filter(item=>!single||item.drawingId===current);
@@ -104,12 +108,18 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     select.value=initial;return select;
   };
   const toggle=(on:boolean)=>{const field=element('input');field.type='checkbox';field.checked=on;return field};
-  const range=add(['范围','Range'],option((task==='compress'||single)&&current?'current':'all',[
+  const range=add(['范围','Range'],option((task==='compress'||task==='remove'||task==='sharpen'||single)&&current?'current':'all',[
     ['current',['当前图片','Current picture']],['all',['正文全部图片','All body pictures']],['custom',['勾选图片','Selected pictures']],
   ]));
   range.options[0]!.disabled=!current;
   range.disabled=single;
   const output=exportTask&&imageOutputOptions(exportTask,{label,add,option,number,toggle});
+  const auto=toggle(true);
+  const amount=task==='straighten'?number(0,-45,45,.1):task==='sharpen'?number(65,1,200):number(20,0,100);
+  if(task==='straighten'){
+    add(['自动检测倾斜','Detect skew'],auto);
+    add(['矫正角度（°）','Correction (°)'],amount);
+  }else if(correction)add(task==='sharpen'?['锐化强度（%）','Sharpening (%)']:['背景容差','Tolerance'],amount);
   const fixed=object(object(word.settings).officeSettings).discardImageEditingData===true;
   const factor=number(50,1,100),quality=number(82,1,100),discard=toggle(fixed);
   const width=number(6,.01,352,.01),height=number(4,.01,352,.01),lock=toggle(true);
@@ -153,12 +163,22 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     const blocked=!resource||item.pictureUnavailable||item.vectorResourceId||sources.linked||
       (mime&&mime!=='image/png'&&mime!=='image/jpeg');
     if(blocked){check.checked=false;check.disabled=x.disabled=y.disabled=true;description.textContent=label(['此图保留原样','Kept unchanged'])}
-    row.append(thumbnail,details);display.append(row);
+    const compare=button(label(['比较原图','Compare'])+' '+name,()=>{
+      const original=cache.get(resource);
+      if(!original||!thumbnail.src)return;
+      tools.app.act(async()=>{
+        const asset=await original;
+        if(dialog.open&&host.valid())comparePictures(tools,dialog,asset.image.src,thumbnail.src);
+      });
+    },undefined,'word-batch-compare');
+    compare.replaceChildren(thumbnail);compare.disabled=!!blocked;compare.title=label(['比较原图','Compare']);
+    row.append(compare,details);display.append(row);
     return {item,id,resource,row,check,thumbnail,description,x,y};
   });
   const preview=(entry:typeof rows[number],asset:Asset):Preview=>{
     const {id:drawingId,item,x,y}=entry;
     const {image,mime}=asset;
+    if(correction)return retouchPicture(tools,correction,image,drawingId,amount.valueAsNumber,auto.checked);
     const old=cropOf(item),sourceWidth=image.naturalWidth,sourceHeight=image.naturalHeight;
     const style=(values:Fields)=>({kind:'word.setImageProperties',drawingId,...values});
     const size=(w:number,h:number)=>cm(w)+' × '+cm(h)+' cm';
@@ -190,9 +210,10 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
   let version=0,commands:Fields[]=[],exports:ImageOutput[]=[],busy=false;
   const update=async()=>{
     const round=++version;apply.disabled=true;commands=[];error.textContent='';
-    height.disabled=lock.checked;output?.controls();exports=[];
+    height.disabled=lock.checked;amount.disabled=task==='straighten'&&auto.checked;output?.controls();exports=[];
     notice.textContent=output
       ?label(['导出为本地文件。重名时自动加序号，原图和文档保持不变。','Exports local copies with unique names. Original pictures and the document stay unchanged.'])
+      :correction?label(['点击缩略图对照原图和预览。只替换勾选图片的像素，取消不更改文稿。','Click a thumbnail to compare. Only checked pictures will be replaced.'])
       :task==='compress'&&discard.checked
       ?label(['应用后只保留裁剪框内的图像。保存前可撤销。','Applying keeps the visible crop only. You can undo the change.'])
       :label(['仅处理正文中的内嵌 PNG 和 JPEG。未勾选的图片保持原样。','Only embedded PNG and JPEG body pictures are processed. Unchecked pictures are unchanged.']);
@@ -245,7 +266,8 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
         next.push(...result.commands);
       }catch(reason){
         if(round!==version)return;
-        row.description.textContent=String(reason);failed||=on;
+        row.thumbnail.removeAttribute('src');
+        row.description.textContent=reason instanceof Error?reason.message:String(reason);failed||=on;
       }
     }
     if(round!==version)return;

@@ -58,7 +58,7 @@ export function pictureCamera(picture:Fields) {
     'rotateX('+numeric(lens.latitude)+'deg) rotateY('+numeric(lens.longitude)+'deg) rotateZ('+numeric(lens.revolution)+'deg)';
 }
 
-export function pictureStyleMenus(tools:OfficeTools,picture:Fields,readOnly:boolean) {
+export function pictureStyleMenus(tools:OfficeTools,picture:Fields,readOnly:boolean,transparent?:()=>void) {
   const style=object(picture.pictureStyle);
   const option=(caption:Caption,changes:Fields,checked?:boolean):MenuAction=>({
     ...tools.item(caption,readOnly?undefined:{kind:'word.setImageProperties',drawingId:picture.drawingId,pictureStyle:changes}),checked,
@@ -70,6 +70,7 @@ export function pictureStyleMenus(tools:OfficeTools,picture:Fields,readOnly:bool
     option(['灰度','Grayscale'],{grayscale:true,...tone},!wash&&!!style.grayscale),
     option(['黑白','Black and white'],{threshold:50,...tone},!wash&&style.threshold!=null),
     option(['冲蚀','Washout'],{brightness:70,contrast:-70,grayscale:false},wash),
+    {label:tools.label(['设置透明色','Set transparent color']),disabled:!transparent,run:()=>transparent?.(),separated:true},
   ]);
   const line=tools.menu(['图片边框','Picture border'],'square',readOnly?[]:[
     option(['无边框','No border'],{borderWidth:0},!style.borderWidth),

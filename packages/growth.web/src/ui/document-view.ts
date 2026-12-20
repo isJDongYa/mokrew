@@ -341,6 +341,7 @@ import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
 import { renderWordWatermark } from './word-watermark.js';
 import { pictureStyleTool, openWordPictureStyle } from './word-picture-style.js';
+import {pickTransparentColor} from './word-picture-retouch.js';
 import { wordPictureBatch } from './word-picture-batch.js';
 import { wordPictureLayers, mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
 import type { WordDrawingControls } from './word-picture.js';
@@ -6689,6 +6690,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     holdWordColorTarget,
     previewWordFont,
     get wordTypography() { return wordTypography },
+    transparentWordPicture(picture){
+      const id=text(picture.drawingId),signal=request?.signal,revision=document?.revision;
+      if(!signal||!id||picture.vectorResourceId||obj(picture.pictureSources).linked)return;
+      const valid=()=>!disposed&&wordEditable()&&document?.revision===revision&&wordTarget.picture?.drawingId===id;
+      pickTransparentColor(tools,picture,view.wordPictureImage?.(id)??null,signal,valid);
+    },
     processWordPictures(task,id) {
       const word=obj(snapshot.word),revision=document?.revision,signal=request?.signal;
       const valid=()=>!disposed&&document?.revision===revision&&wordEditable()&&!wordStoryEdit
