@@ -10117,7 +10117,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       for (const item of list(wordPackage.invalidExternalUris).slice(0, 5)) {
         property(['外部关系的 URI 无效', 'Invalid external relationship URI'], [item.part, item.id, item.target].map(text).filter(Boolean).join(' · '));
       }
-      wordAuxiliaryProperties(wordPackage, property, local);
+      wordAuxiliaryProperties(wordPackage, obj(snapshot.word), property, local);
       const editableRanges = list(obj(snapshot.word).editableRanges);
       for (const range of editableRanges) {
         const start = obj(range.start), end = obj(range.end);
@@ -10149,9 +10149,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       for (const revision of list(obj(snapshot.word).legacyNumberingRevisions).slice(0, 10)) {
         property(['旧式编号修订', 'Legacy numbering revision'], [revision.original, revision.author].map(text).filter(Boolean).join(' · '));
       }
-      property(['邮件合并数据源', 'Mail merge data source'], text(obj(settings.mailMerge).dataSourcePartPath));
-      property(['邮件合并表头源', 'Mail merge header source'], text(obj(settings.mailMerge).headerSourcePartPath));
-      property(['Web 设置部件', 'Web settings part'], text(obj(obj(snapshot.word).webSettings).partPath));
       for (const item of list(settings.documentVariables).slice(0, 10)) {
         const name = text(item.name);
         if (name) property([name, name], text(item.value));

@@ -17,6 +17,7 @@ import { registerWordPermissionRanges } from './wordPermissionRanges.js';
 import { collectWordContentsGroups, contentsOwners, wordHeadingContentsOptions } from '../wordContentsGroups.js';
 import { wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordMailMergeSource } from '../wordMailMergeSource.js';
+import { webSettingsNamespace } from './wordAuxiliary.js';
 import { parseWordBibliography } from '../wordBibliography.js';
 import { wordMathRoots } from '../wordMathStructure.js';
 import { wordHardBreaks } from '../wordHardBreaks.js';
@@ -102,7 +103,7 @@ function wordMainBody(document, part, pkg, diagnostics) {
     return { root, body, documentFamily };
 }
 
-function wordDefinitionReader(pkg, owner, links, families, diagnostics) {
+function wordDefinitionReader(pkg, owner, links, families, diagnostics, ownerNamespace) {
     const diagnose = (role, code, link, detail = {}) => diagnostics.push({
         part: owner, role, code, id: link?.id, target: link?.target, ...detail,
     });
@@ -129,6 +130,10 @@ function wordDefinitionReader(pkg, owner, links, families, diagnostics) {
         const elements = childOoxmlElements(document);
         if (elements.length !== 1 || !isWord(elements[0], rootName)) {
             diagnose(role, 'definition-root', link, { expected: rootName });
+            return {};
+        }
+        if (role === 'webSettings' && webSettingsNamespace(ownerNamespace, link.type) !== elements[0].name.namespaceUri) {
+            diagnose(role, 'definition-family', link, { expected: ownerNamespace, namespace: elements[0].name.namespaceUri });
             return {};
         }
         return { path, document, root:elements[0], link };
@@ -254,7 +259,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const diagnostics = [];
     const { root, body, documentFamily } = wordMainBody(document, documentPart, pkg, diagnostics);
     const relationships = parseRelationships(pkg, documentPart);
-    const readDefinition = wordDefinitionReader(pkg, documentPart, [...relationships.values()], schemaFamilies, diagnostics);
+    const readDefinition = wordDefinitionReader(pkg, documentPart, [...relationships.values()], schemaFamilies, diagnostics, root.name.namespaceUri);
     const { path: settingsPart, root: settingsRoot } = readDefinition('settings');
     if (!settingsPart) checkUnboundSettings(pkg, relationships);
     const themePart = relatedPart(relationships, '/theme', pkg, 'word/theme/theme1.xml');
@@ -266,7 +271,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const mathNamespace = root.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml ? OOXML_NAMESPACE.strictMath : OOXML_NAMESPACE.math;
     const mathProperties = settingsRoot && firstOoxmlElement(settingsRoot, mathNamespace, 'mathPr');
     const documentSettings = settingsPart && settingsRoot
-        ? parseWordDocumentSettings(settingsPart, settingsRoot, parseRelationships(pkg, settingsPart), pkg, addResource)
+        ? parseWordDocumentSettings(settingsPart, settingsRoot, parseRelationships(pkg, settingsPart), pkg)
         : undefined;
     const mailMergeSource = parseWordMailMergeSource(pkg, settingsRoot, settingsPart, documentSettings?.mailMerge);
     const { path: webSettingsPart, root: webSettingsRoot } = readDefinition('webSettings');
@@ -503,7 +508,7 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
         code:'multiple-glossary-parts',targets:libraries.map(([path])=>path)});
     if (!partPath) return { entries: [] };
     const relationships = parseRelationships(pkg, partPath);
-    const owned = wordDefinitionReader(pkg,partPath,[...relationships.values()],context.schemaFamilies,diagnostics);
+    const owned = wordDefinitionReader(pkg,partPath,[...relationships.values()],context.schemaFamilies,diagnostics,root.name.namespaceUri);
     const settings = owned('settings');
     const web = owned('webSettings');
     const { styleModel, numbering, companions, fontData } = wordDefinitions(pkg, partPath, relationships, context.schemaFamilies,
@@ -512,7 +517,7 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
         partPath,
         ...fontData,
         ...(settings.path ? { settings: parseWordDocumentSettings(settings.path, settings.root,
-            parseRelationships(pkg,settings.path),pkg,context.addResource) } : {}),
+            parseRelationships(pkg,settings.path),pkg) } : {}),
         ...(web.path ? { webSettings: parseWordWebSettings(web.path,web.root) } : {}),
         ...(styleModel.styleSheet ? { styleSheet: styleModel.styleSheet } : {}),
         ...(numbering.summary ? { numbering: numbering.summary } : {}),

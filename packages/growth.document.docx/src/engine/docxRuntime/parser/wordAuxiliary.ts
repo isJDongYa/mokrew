@@ -52,6 +52,11 @@ function switchValue(node: Element, name: string): boolean | undefined {
   return property && !['false', '0', 'off'].includes(attr(property, 'val') ?? '');
 }
 
+export function webSettingsNamespace(owner: string, relationship: string) {
+  if (owner === wordprocessingml && relationship === relationshipAttributes + '/webSettings') return owner;
+  if (owner === strictWordprocessingml && relationship === strictRelationshipAttributes + '/webSettings') return owner;
+}
+
 export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: string,
   model: ReturnType<typeof parseOoxmlPackageModel>, mainPart?: DocxXmlPart, readXmlPart?: (path: string) => DocxXmlPart) {
   const relationshipSets: readonly RelationshipSet[] = model.relationshipSets;
@@ -124,16 +129,24 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
       }),
     };
   }
-  const web = main.find(rel => typeSuffix(rel, 'webSettings') && rel.targetMode === 'Internal');
+  const links = main.filter(rel => typeSuffix(rel, 'webSettings'));
+  const web = links.length === 1 ? links[0] : undefined;
   let frameset: (FrameSet & { part: string }) | undefined;
-  if (web && entries.has(web.resolvedTarget)) {
+  if (web?.targetMode === 'Internal' && entries.has(web.resolvedTarget)
+    && ooxmlContentTypeForPart(contentTypes, web.resolvedTarget)
+      === 'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml') {
     const current = entries.peekXmlTree?.(web.resolvedTarget);
     const xml = current ? undefined : readArchiveText(entries, web.resolvedTarget);
     if (current || xml && /\bframeset[\s/>]/u.test(xml)) {
       const settings = compatible(xml, web.resolvedTarget, readXmlPart?.(web.resolvedTarget)).children.find((node): node is Element =>
         node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'webSettings');
       const node = settings && child(settings, 'frameset');
-      if (node) frameset = { part: web.resolvedTarget, ...frames(node, web.resolvedTarget) };
+      if (node && settings) {
+        const mainTree = mainPart?.tree ?? parseOoxmlXml(documentXml!, documentPart);
+        const owner = childOoxmlElements(mainTree, undefined, undefined)[0]?.name.namespaceUri;
+        if (owner && webSettingsNamespace(owner, web.type) === settings.name.namespaceUri)
+          frameset = { part: web.resolvedTarget, ...frames(node, web.resolvedTarget) };
+      }
     }
   }
 

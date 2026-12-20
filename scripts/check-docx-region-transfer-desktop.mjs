@@ -51,14 +51,14 @@ export async function setup(context,name,tag,prepareCopy) {
     await context.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
     await step(direction);
   };
-  const save=async(allowed)=>{
+  const save=async(allowed,surface=paper)=>{
     await saveDocument();
     const bytes=archive(context,name);
     const changes=Object.keys({...bytes,...before}).filter(path=>!bytes[path]||!before[path]||!Buffer.from(bytes[path]).equals(before[path]));
     assert.ok(changes.length);
     assert.ok(changes.every(path=>allowed.test(path)),JSON.stringify(changes));
     input.check();
-    await reopenSavedOffice(name,paper);
+    await reopenSavedOffice(name,surface);
     await step('reopen',{changes});
     await shot(tag+'-reopened');
     d.record(tag,name,log);
