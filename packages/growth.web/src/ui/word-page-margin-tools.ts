@@ -20,13 +20,13 @@ export function wordPageBorderTools(tools: OfficeTools, sectionId: string, layou
   const edges = object(borders.edges);
   const first = object(edges.top ?? Object.values(edges)[0]);
   const stroke = stringValue(first.style);
-  const color = stringValue(first.color);
+  const color = stringValue(first.resolvedColor ?? first.color);
   return [
     tools.form(['页边框', 'Page borders'], 'square', [
       { id: 'edge', label: ['应用边', 'Apply to edge'], value: 'all', options: sectionEdges },
       { id: 'style', label: ['页边框线型', 'Border line style'], value: strokes.some(([id]) => id === stroke) ? stroke : 'single', options: strokes },
       { id: 'color', label: ['页边框颜色', 'Border color'], value: /^[\dA-F]{6}$/iu.test(color) ? '#' + color : '#394f60', type: 'color' },
-      { id: 'width', label: ['页边框宽度（pt）', 'Border width (pt)'], value: stringValue(first.size ?? 1), type: 'number' },
+      { id: 'width', label: ['页边框宽度（pt）', 'Border width (pt)'], value: stringValue(strokes.some(([id]) => id === stroke) ? first.size ?? 1 : 1), type: 'number' },
       { id: 'space', label: ['页边框间距（pt）', 'Border gap (pt)'], value: stringValue(first.space ?? 12), type: 'number' },
       { id: 'offset', label: ['页边框测量基准', 'Measure from'], value: stringValue(borders.offsetFrom ?? 'page'),
         options: [['page', ['页面边缘','Page edge']], ['text', ['正文边缘','Text edge']]] },

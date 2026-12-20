@@ -39,6 +39,10 @@
       "types": "./src/sheet-layout.ts",
       "default": "./dist/sheet-layout.js"
     },
+    "./drawing/word-art-borders": {
+      "types": "./src/drawing/word-art-borders.ts",
+      "default": "./dist/drawing/word-art-borders.js"
+    },
     "./drawing/pptx-diagram-layouts": {
       "types": "./src/drawing/pptx-diagram-layouts.ts",
       "default": "./dist/drawing/pptx-diagram-layouts.js"

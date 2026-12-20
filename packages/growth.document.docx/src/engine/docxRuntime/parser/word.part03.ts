@@ -76,6 +76,7 @@ function parseTableBorders(element) {
         output[propertyName] = {
             style,
             ...optional('color', color),
+            ...wordSurfaceTheme(border, ['themeColor', 'themeTint', 'themeShade']),
             ...(size !== undefined ? { size: size / 8 } : {}),
             ...(space !== undefined ? { space } : {}),
         };
@@ -95,6 +96,7 @@ function parseShading(element) {
         ...optional('pattern', pattern),
         ...optional('color', color),
         ...optional('fill', fill),
+        ...wordSurfaceTheme(element, ['themeColor', 'themeTint', 'themeShade']),
         ...optional('themeFill', wordAttribute(element,'themeFill')),
         ...optional('themeFillTint', wordAttribute(element,'themeFillTint')),
         ...optional('themeFillShade', wordAttribute(element,'themeFillShade')),
@@ -1118,8 +1120,7 @@ function parseParagraphProperties(node) {
         ...optional('numberingLevel', numberAttribute(directWordChild(numbering, 'ilvl'), 'val')),
         ...(alignment ? { alignment } : {}),
         ...(borders ? { borders } : {}),
-        ...(shading ? { shading: { ...shading, ...wordSurfaceTheme(shadeElement, ['themeColor', 'themeTint', 'themeShade',
-            'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
+        ...optional('shading', shading),
         ...optional('lineSpacing', lineSpacing),
         ...(lineRule ? { lineRule } : {}),
         ...optionalOnOffAttribute(spacing, 'beforeAutospacing', 'spaceBeforeAuto'),

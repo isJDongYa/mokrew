@@ -1530,6 +1530,8 @@ try {
       pictureAlpha: ['./check-docx-picture-effects-desktop.mjs','fixtures','pictureAlpha'],
       wordCharacteristics: ['./check-docx-linked-settings-desktop.mjs','registerFiles','wordCharacteristics'],
       retainedMedia: ['./check-docx-linked-settings-desktop.mjs','mediaFiles','retainedMedia'],
+      surfaceColors: ['./check-docx-border-surfaces-desktop.mjs','files','surfaces'],
+      drawingEditions: ['./check-docx-drawing-editions-desktop.mjs','files','editions'],
       linkedFrames: ['./check-docx-linked-settings-desktop.mjs','framesFiles','linkedFrames'],
       linkedTransform: ['./check-docx-linked-settings-desktop.mjs','transformFiles','linkedTransform'],
       linkedHeader: ['./check-docx-linked-settings-desktop.mjs','headerFiles','linkedHeader'],

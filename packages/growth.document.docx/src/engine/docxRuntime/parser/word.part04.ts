@@ -9,6 +9,7 @@ import { cacheNamespace } from '../fieldCache.js';
 import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnchor.js';
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part04.mjs
+import { isWordArtBorder } from '@mokrew/document/drawing/word-art-borders';
 import { resolveWordThemeColor } from './wordTheme.js';
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
@@ -113,7 +114,7 @@ function parseRunProperties(node, themeFonts) {
         ...optional('themeShade', themeShade),
         ...optional('highlight', highlight),
         ...optional('highlightName', highlightName),
-        ...(shading ? { shading: { ...shading, ...wordFormattingAttributes(shadingElement, ['themeColor', 'themeTint', 'themeShade', 'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
+        ...optional('shading', shading),
         ...(border ? { border } : {}),
         ...optional('glyphFill', glyphFill),
         ...wordOpenType(node),
@@ -328,12 +329,17 @@ function parsePageLayout(section, relationships, context) {
                     const edge = directWordChild(pageBorders, side);
                     const style = wordAttribute(edge, 'val');
                     const width = numberAttribute(edge, 'sz');
+                    const art = isWordArtBorder(style);
+                    const theme = wordFormattingAttributes(edge, ['themeColor', 'themeTint', 'themeShade']);
+                    const resolved = art ? undefined : resolveWordThemeColor(context?.themeFonts?.themePalette,
+                        theme?.themeColor, theme?.themeTint, theme?.themeShade);
                     return style ? [[side, {
                         style,
                         ...optional('color', wordAttribute(edge, 'color')),
-                        ...optional('themeColor', wordAttribute(edge, 'themeColor')),
+                        ...theme,
+                        ...optional('resolvedColor', resolved),
                         ...optional('space', numberAttribute(edge, 'space')),
-                        ...optional('size', width === undefined ? undefined : width / 8),
+                        ...optional('size', width === undefined ? undefined : art ? width : width / 8),
                         ...optional('sizeValue', width),
                         ...optionalOnOffAttribute(edge, 'shadow', 'shadow'),
                         ...optionalOnOffAttribute(edge, 'frame', 'frame'),

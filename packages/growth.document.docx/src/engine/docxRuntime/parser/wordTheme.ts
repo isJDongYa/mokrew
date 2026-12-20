@@ -135,3 +135,34 @@ export function resolveWordThemeColor(theme: WordThemePalette | undefined, token
     .toString(16).padStart(2,'0').toUpperCase();
   return [r,g,b].map(channel).join('');
 }
+
+type SurfaceInk = {
+  color?: string; themeColor?: string; themeTint?: string; themeShade?: string;
+  themeFill?: string; themeFillTint?: string; themeFillShade?: string;
+};
+type Surface = { borders?: Record<string,SurfaceInk>; shading?: SurfaceInk };
+
+// Apply the palette after style inheritance. The original direct and style
+// records still carry their authored fallback colors for editing and saving.
+export function themedWordSurface<T extends Surface>(theme: WordThemePalette | undefined, source: T): T {
+  if (!theme?.authored) return source;
+  const ink = (v: SurfaceInk) => resolveWordThemeColor(theme,v.themeColor,v.themeTint,v.themeShade);
+  let result = source;
+  if (source.borders) {
+    let edges = source.borders;
+    for (const [side,edge] of Object.entries(edges)) {
+      const color = ink(edge);
+      if (!color) continue;
+      if (edges === source.borders) edges = {...edges};
+      edges[side] = {...edge,color:'#'+color};
+    }
+    if (edges !== source.borders) result = {...result,borders:edges};
+  }
+  const shade = source.shading;
+  if (shade) {
+    const color = ink(shade);
+    const fill = resolveWordThemeColor(theme,shade.themeFill,shade.themeFillTint,shade.themeFillShade);
+    if (color || fill) result = {...result,shading:{...shade,...(color?{color:'#'+color}:{}),...(fill?{fill:'#'+fill}:{})}};
+  }
+  return result;
+}

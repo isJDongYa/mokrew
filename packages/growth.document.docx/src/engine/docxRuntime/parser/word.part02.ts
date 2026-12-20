@@ -10,6 +10,7 @@ import { wordVmlImage, vmlImageReference } from './wordVmlImage.js';
 import { diagramReference } from '../wordDiagramOptions.js';
 import { chartExRoot } from './wordChartEx.js';
 import { chartExNamespace, wordChartReferenceIssue } from '../wordChartDrawing.js';
+import { themedWordSurface } from './wordTheme.js';
 import { shapeStyleReferences } from './wordThemeFormats.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { pictureSources } from './wordPictureSources.js';
@@ -945,7 +946,8 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
     const resolvedStyle = mergeTableStyle(style, wholeTable);
     const directTableProperties = parseTableSurface(properties);
     const inheritedTableProperties = { layout: 'autofit', ...resolvedStyle.table };
-    const tableSurface = mergeTableSurface(inheritedTableProperties, directTableProperties);
+    const theme = context.themeFonts?.themePalette;
+    const tableSurface = themedWordSurface(theme, mergeTableSurface(inheritedTableProperties, directTableProperties));
     const wrappers = new Map();
     const registered = new Map();
     function locate(node, level, scope) {
@@ -1006,7 +1008,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
             const rowProperties = directWordChild(row, 'trPr');
             const exceptions = directWordChild(row, 'tblPrEx');
             const reviewMarkers = [...wordRevisionMarkers(rowProperties), ...wordRevisionMarkers(exceptions)];
-            const rowExceptionProperties = parseTableSurface(exceptions);
+            const rowExceptionProperties = themedWordSurface(theme, parseTableSurface(exceptions));
             const rowLook = rowExceptionProperties.look ?? look;
             const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, undefined, undefined, tableSurface);
             const rowSurface = rowConditions.reduce((current, condition) => ({ ...current, ...condition.row }), { ...resolvedStyle.row });
@@ -1058,7 +1060,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                         run: resolvedStyle.run,
                     });
                     const directCellProperties = parseTableCellSurface(cellProperties);
-                    const resolvedCell = mergeTableCellSurface(styledCell, directCellProperties);
+                    const resolvedCell = themedWordSurface(theme, mergeTableCellSurface(styledCell, directCellProperties));
                     const cellId = stableWordNodeId('cell', getOoxmlAttribute(cell, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
                         ?? syntheticWordStructuralId(sourcePartPath, 'cell', cellAnchor?.index ?? stableCellIndex));
                     const cellLocation = locate(cell, 'cell', { ...rowLocation, cellId });
@@ -1068,7 +1070,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                         ...optional('sourceSpan', cellAnchor?.span),
                         ...(reviewMarkers.length ? { reviewMarkers } : {}),
                         ...resolvedCell,
-                        ...optional('tableStyleBorders', styledCell?.borders),
+                        ...optional('tableStyleBorders', styledCell?.borders && themedWordSurface(theme, styledCell).borders),
                         ...optional('borderDeclarations', directWordChild(cellProperties, 'tcBorders') && wordInfrastructureAst(directWordChild(cellProperties, 'tcBorders'))),
                         directCellProperties,
                         inheritedCellProperties: styledCell,

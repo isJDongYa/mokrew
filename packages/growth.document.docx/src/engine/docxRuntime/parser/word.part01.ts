@@ -11,7 +11,7 @@ import { readFieldStamp } from '../fieldCache.js';
 import { bindWordFormatSources } from '../ast/formatSources.js';
 import { numberingIdentityIndex } from '../wordDurableId.js';
 import { wordBoolean } from './wordSchemaValues.js';
-import { parseWordThemePalette, resolveWordThemeColor, themeNamespace } from './wordTheme.js';
+import { parseWordThemePalette, resolveWordThemeColor, themeNamespace, themedWordSurface } from './wordTheme.js';
 import { registerWordPermissionRanges } from './wordPermissionRanges.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part01.mjs
 import { collectWordContentsGroups, contentsOwners, wordHeadingContentsOptions } from '../wordContentsGroups.js';
@@ -1453,16 +1453,8 @@ export function projectEditedInlineParagraph(source, input, propertiesChanged = 
         paragraphFormat: themedParagraph(themeFonts, ...input.formatSources, directParagraphFormat) };
 }
 
-// Keep the authored fallback in directParagraphFormat and the XML. Only the
-// effective shading follows the document palette, including inherited fills.
 function themedParagraph(themeFonts, ...sources) {
-    const properties=mergeParagraphFormats(...sources);
-    const shade=properties.shading;
-    if (shade?.themeFill) {
-        const color=resolveWordThemeColor(themeFonts?.themePalette,shade.themeFill,shade.themeFillTint,shade.themeFillShade);
-        if (color) properties.shading={...shade,fill:'#'+color};
-    }
-    return properties;
+    return themedWordSurface(themeFonts?.themePalette, mergeParagraphFormats(...sources));
 }
 
 function parseParagraph(paragraph, relationships, context, tableTextStyle, sourcePartPath = context.documentPart, location = {}) {

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { isWordArtBorder } from '@mokrew/document/drawing/word-art-borders';
 import { OOXML_NAMESPACE, ooxmlElement, ooxmlName, childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { wordLinkedPicture } from '../../wordLinkedFields.js';
@@ -7,8 +8,6 @@ import { attribute, wordRelationshipNamespace, ensureNamespace, unqualifiedAttri
 
 const colors = ['color', 'themeColor', 'themeTint', 'themeShade'];
 const sides = ['top', 'left', 'bottom', 'right'];
-const artStyles=new Set(['stars','apples','hearts','snowflakes','mapleLeaf','chainLink','classicalWave',
-    'flowersDaisies','checkered','basicBlackDots','doubleDiamonds','trees']);
 const strokeStyles = new Set(['single', 'thick', 'double', 'dotted', 'dashed']);
 
 // A color-only command keeps any background picture. A drawing change must
@@ -189,11 +188,10 @@ export function patchWordSectionPageBorders(context, command) {
         const existing = directWordChild(borders, side);
         const value = edges[side];
         if (value === null) { if (existing) removeNode(borders, existing); continue }
-        const original=existing && getOoxmlAttribute(existing,context.wordNamespace,'val');
-        const art=value && (artStyles.has(value.style) || value.art===true && original && original===value.style && !strokeStyles.has(original));
+        const art=value && isWordArtBorder(value.style);
         if (!value || !art && !strokeStyles.has(value.style)) throw new TypeError('Invalid DOCX page border stroke');
         // w:sz is measured in points for art borders and eighths for strokes.
-        const width = art ? bounded(value.size,1,96,'art border width',true)
+        const width = art ? bounded(value.size,1,31,'art border width',true)
             : Math.round(bounded(value.size, .25, 12, 'page border width') * 8);
         const gap = bounded(value.space, 0, 31, 'page border offset', true);
         const color = normalizeColor(value.color);
