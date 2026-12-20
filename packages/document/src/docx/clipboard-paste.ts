@@ -236,9 +236,9 @@ export function planWordFragment(fragment:Fragment,mode:'source'|'destination',s
     const styleId=importStyle('paragraph',style.name,allowedFormat(style.runFormat??{}),paragraphProperties(style.paragraphFormat));
     commands.push({kind:'word.setParagraphFormat',paragraphId:ids[i],paragraphFormat:{styleId}});
   }
-  // Split paragraphs inherit the destination list. Only source formatting
-  // should allocate a new instance and map the copied levels into it.
-  if(mode==='source')pasteLists(commands,ids,lists,prefix>0,hasSuffix);
+  // Destination formatting continues an existing list when possible. An
+  // unnumbered target still needs the list structure of copied paragraphs.
+  if(mode==='source'||!numberedTarget)pasteLists(commands,ids,lists,prefix>0,hasSuffix);
   for(const {after,rows} of tables){
     if(!position(after,0)) throw new TypeError('Invalid DOCX clipboard table');
     commands.push({kind:'word.pasteTable',afterParagraphId:ids[after],

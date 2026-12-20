@@ -41,3 +41,23 @@ for(const mode of ['source','destination'])test('Keep copied list boundaries and
     assert.deepEqual(labels(range(src.ast().word)),['6.','7.','8.']);
   }finally{src.close();dst.close()}
 });
+
+test('Destination formatting preserves copied list boundaries in an unnumbered paragraph',()=>{
+  const src=open(from,zipSync(pkg)),dst=open(to,read(to));
+  try{
+    const [,a,b]=range(src.ast().word);
+    const fragment=docxClipboardFragment(src.ast(),{start:{paragraphId:a.id,offset:0},end:{paragraphId:b.id,offset:b.text.length}});
+    const first=paras(dst.ast().word).findIndex(p=>p.text&&!p.numberingId);
+    assert.ok(first>=0);
+    const p=paras(dst.ast().word)[first];
+    const check=s=>{
+      const rows=paras(s.ast().word).slice(first,first+2);
+      assert.deepEqual(rows.map(row=>row.text),[a.text,b.text]);
+      assert.deepEqual(labels(rows),['7.','8.']);
+      assert.equal(rows[0].numberingId,rows[1].numberingId);
+    };
+    dst.apply({kind:'word.pasteParagraphs',paragraphId:p.id,startOffset:0,endOffset:p.text.length,fragment,styleMode:'destination'});
+    check(dst);dst.undo();assert.deepEqual(paras(dst.ast().word)[first],p);dst.redo();check(dst);
+    const reopened=open(to,dst.serialize());try{check(reopened)}finally{reopened.close()}
+  }finally{src.close();dst.close()}
+});
