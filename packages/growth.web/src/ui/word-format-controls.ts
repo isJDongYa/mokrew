@@ -1,7 +1,7 @@
 import { wordPermissionOrder, wordPublicRanges, wordReadOnlyPermission } from '@mokrew/document/docx/permissions';
 import type { WordRevisionRange } from '@mokrew/document/docx/revision-selection';
 import { paragraphStyleCreator, wordStyleSetStorage, type WordStyleSource } from './word-style-controls.js';
-import { wordStyleLabels, wordStylePreview, wordStyleShortcuts } from './word-paragraph-layout.js';
+import { wordStyleLabels, wordStylePreview, wordStyleShortcuts, wordStylePriorityOrder } from './word-paragraph-layout.js';
 import { button, element, input, textButton } from './dom.js';
 import { object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
@@ -130,6 +130,7 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
     const sheet = records(object(word.styleSheet).styles);
     const definitions = new Map(sheet.map(style=>[stringValue(style.id),style]));
     const {card}=wordStyleLabels(tools,definitions);
+    const prioritized=wordStylePriorityOrder(word);
     const styles = wordStyleShortcuts(word).map(sample => {
       const style=definitions.get(sample.id);
       const {name,order}=card(sample);
@@ -137,15 +138,16 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
       const priority=sample.id==='Caption' && !style?.customStyle ? 9.5 :
         order>4 && order<10 && style?.semiHidden ? 16 : order;
       return {id:sample.id, name, style, format, level, priority, original:sample.name};
-    }).sort((a,b)=>a.priority-b.priority);
+    });
+    if(!prioritized)styles.sort((a,b)=>a.priority-b.priority);
     const firstPage = 25;
     // Reserve the final slot for resetting explicit paragraph formatting.
     const active=styles.findIndex(item=>item.id===current);
-    if(active>=firstPage-1)styles.splice(1,0,...styles.splice(active,1));
+    if(!prioritized && active>=firstPage-1)styles.splice(1,0,...styles.splice(active,1));
     const reset = tools.label(['默认段落样式','Default paragraph style']);
     styles.splice(firstPage-1,0,{id:'',name:reset,original:reset,style:undefined,format:{},level:undefined,priority:0});
     // Let the initial list scroll. More exposes semi-hidden headings as well.
-    const initial=styles.filter(s=>s.priority!==16 || s.id===current).length;
+    const initial=prioritized?styles.length:styles.filter(s=>s.priority!==16 || s.id===current).length;
     const panel = element('div', 'menu word-style-gallery word-paragraph-gallery');
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', tools.label(caption));

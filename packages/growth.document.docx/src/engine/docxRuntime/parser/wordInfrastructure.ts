@@ -101,7 +101,8 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
         const valueName = DOCUMENT_SETTING_VALUES.get(child.name.localName);
         const value = valueAttribute(child);
         if (valueName && value !== undefined)
-            values[valueName] = numericOrText(value);
+            // ST_StyleSort includes four-digit tokens in Transitional documents.
+            values[valueName] = valueName === 'stylePaneSortMethod' ? value : numericOrText(value);
     }
     const viewMode = valueAttribute(directChild(root, 'view'));
     const zoom = directChild(root, 'zoom');

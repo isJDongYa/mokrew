@@ -119,6 +119,7 @@ function summarizeControl(control: Control) {
 
 function summarizeStyle(style: Style) {
   return { id: style.id, ...compact(style, ['name', 'type', 'basedOn', 'nextStyle', 'link', 'default', 'inheritanceCycle',
+    'priority', 'quickFormat', 'hidden', 'semiHidden', 'unhideWhenUsed', 'locked',
     'duplicateId', 'missingParent', 'invalidParentType', 'invalidNext', 'invalidLink']) };
 }
 

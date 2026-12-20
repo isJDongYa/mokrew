@@ -7269,6 +7269,13 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 :is([role=menuitem],[role=menuitemcheckbox]):is([aria-label="单删除线"],[aria-label="Single strikethrough"]) {text-decoration:line-through}
 :is([role=menuitem],[role=menuitemcheckbox]):is([aria-label="双删除线"],[aria-label="Double strikethrough"]) {text-decoration:line-through double}
 
+@media (min-width: 520px) {
+  .form-popover:has(> .word-modify-style) { inline-size: min(510px, calc(100vw - 12px)) }
+  .menu form.word-modify-style { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .word-modify-style > .field { min-inline-size: 0 }
+  .word-modify-style .field :is(input,select) { min-inline-size: 0; max-inline-size: 100% }
+  .word-modify-style > button[type=submit] { grid-column: 1/-1 }
+}
 .form-popover:has(.word-sort-keys,.word-stop-editor) { width:min(580px,92vw); max-height:78vh; overflow:auto }
 .form-popover form.word-sort-keys {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .word-sort-keys > :is(details,button) {grid-column:1/-1}

@@ -2,6 +2,7 @@ import {button,element} from './dom.js';
 import { object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTools } from './office-ribbon.js';
 import { alignments } from './office-workbench.js';
+import { wordStylePriorityOrder, wordStylePriority } from './word-paragraph-layout.js';
 
 const styleTypes: readonly OfficeOption[] = [
   ['paragraph', ['段落', 'Paragraph']], ['character', ['字符', 'Character']],
@@ -31,6 +32,9 @@ function deletionReason(word:Fields,styles:Fields[],item:Fields):Caption|undefin
     block.styleId===id || records(block.runs).some(run=>run.styleId===id) ||
     records(block.rows).some(row=>records(row.cells).some(cell=>used(cell.blocks))));
   if (used(word.blocks)) return ['正文或表格正在使用此样式','Used in the body or a table'];
+  if (records(object(word.numbering).abstracts).some(rule=>rule.styleLink===id || rule.numberingStyleLink===id)) {
+    return ['编号定义正在使用此样式','Used by a numbering definition'];
+  }
   const stories=records(word.sections).flatMap(s=>[...records(s.headers),...records(s.footers)]);
   if ([...stories,...records(word.footnotes),...records(word.endnotes),...records(word.comments)].some(s=>used(s.blocks))) {
     return ['页眉、页脚、注释或批注正在使用此样式','Used in a header, footer, note or comment'];
@@ -96,8 +100,10 @@ export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:
 
 export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyleId: string, source?:()=>WordStyleSource|undefined): HTMLElement[] {
   const definitions = records(object(word.styleSheet).styles);
-  const sorted = [...definitions].sort((a, b) => Number(Boolean(b.customStyle)) - Number(Boolean(a.customStyle))
-    || stringValue(a.name).localeCompare(stringValue(b.name)));
+  const byPriority = wordStylePriorityOrder(word);
+  const sorted = [...definitions].sort((a, b) => byPriority
+    ? wordStylePriority(a) - wordStylePriority(b)
+    : Number(Boolean(b.customStyle)) - Number(Boolean(a.customStyle)) || stringValue(a.name).localeCompare(stringValue(b.name)));
   const named = sorted.map(styleOption);
   const displayName = (style: Fields) => {
     const type = styleTypes.find(([id]) => id === style.type)?.[1];
@@ -112,9 +118,12 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
     tools.app.popups.menu(anchor, sorted.map(style => ({ label: displayName(style), run: () => {
       const fields = editFields(style, definitions);
       tools.app.form(anchor, fields.map(field => ({ ...field, label: tools.label(field.label),
-        step: field.type === 'number' ? 'any' : undefined,
+        step: field.id === 'priority' ? '1' : field.type === 'number' ? 'any' : undefined,
         options: field.options?.map(([value, label]) => ({ value, label: tools.label(label) })),
-      })), values => tools.dispatch(styleUpdate(style, fields, values)));
+      })), values => tools.dispatch(styleUpdate(style, fields, values)), undefined, form => {
+        form.classList.add('word-modify-style');
+        return undefined;
+      });
     } })));
   }, { disabled: !sorted.length });
 
@@ -174,7 +183,8 @@ export function updateWordStyleFromSelection(tools: OfficeTools, word: Fields, c
     .filter(key => paragraph[key] != null).map(key => [key, paragraph[key]]));
   const title = stringValue(style.name || style.id);
   const next = styles.find(item => item.id === style.nextStyle);
-  return (anchor: HTMLElement) => tools.app.popups.menu(anchor, [
+  // Reflow can replace the style tile while the context menu is open.
+  return (anchor: HTMLElement) => tools.app.popups.menu(anchor.getBoundingClientRect(), [
     { label: tools.label(['引用及继承此样式的段落','Paragraphs using this style']) + ' · ' + count, disabled: true, run: () => {} },
     { label: tools.label(['派生样式','Based on this style']) + ' · ' + (names.size - 1), disabled: true, run: () => {} },
     { label: tools.label(['后续样式','Following style']) + ' · ' + stringValue(next?.name ?? next?.id ?? title), disabled: true, run: () => {} },
@@ -211,6 +221,7 @@ function editFields(style: Fields, definitions: Fields[]): OfficeField[] {
     { id: 'bold', label: ['样式粗体', 'Style bold'], value: toggleValue(r.bold), options: toggleOptions },
     { id: 'italic', label: ['样式斜体', 'Style italic'], value: toggleValue(r.italic), options: toggleOptions },
     { id: 'quickFormat', label: ['快速样式', 'Quick style'], value: toggleValue(style.quickFormat), options: toggleOptions },
+    { id: 'priority', label: ['显示优先级', 'Display priority'], type: 'number', value: stringValue(style.priority) },
   ];
 }
 

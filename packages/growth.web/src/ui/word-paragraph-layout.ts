@@ -44,6 +44,15 @@ function measureParagraph(block:Fields,paragraph?:HTMLElement) {
   return {rtl, first, start:left, value, format};
 }
 
+export function wordStylePriorityOrder(word: Fields) {
+  const method = object(object(word.settings).values).stylePaneSortMethod;
+  return method === 'priority' || method === '0001';
+}
+
+export function wordStylePriority(style?: Fields) {
+  return typeof style?.priority === 'number' ? style.priority : Infinity;
+}
+
 export function wordStyleShortcuts(word: Fields): { id: string; name: string; level?: number; format: Fields }[] {
   const definitions = records(object(word.styleSheet).styles);
   const styles = records(word.styles).filter(item => item.type === 'paragraph' && item.id).flatMap(item => {
@@ -54,6 +63,10 @@ export function wordStyleShortcuts(word: Fields): { id: string; name: string; le
     const level = match ? Number(match[1]) - 1 : typeof item.outlineLevel === 'number' ? item.outlineLevel : undefined;
     return [{ id, name, level, format: object(definition?.runFormat) }];
   });
+  if (wordStylePriorityOrder(word)) {
+    const priorities=new Map(definitions.map(item=>[item.id,wordStylePriority(item)]));
+    return styles.sort((a,b)=>(priorities.get(a.id)??Infinity)-(priorities.get(b.id)??Infinity));
+  }
   const rank = (item: typeof styles[number]) => /^(?:normal|正文)$/iu.test(item.name) || item.id === 'Normal' ? -1 : item.level ?? 10;
   return styles.sort((a,b) => rank(a) - rank(b));
 }
@@ -133,7 +146,10 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
     choices.push({id,name:stringValue(style.name) || id,format:object(style.runFormat)});
   }
   if (!choices.length) return { control:gallery };
-  const cards = choices.map(card).sort((a,b)=>a.order-b.order);
+  const byPriority = wordStylePriorityOrder(word);
+  const cards = choices.map(card).sort((a,b) => byPriority
+    ? wordStylePriority(definitions.get(a.id)) - wordStylePriority(definitions.get(b.id))
+    : a.order - b.order);
   const seen = new Set<string>();
   for (const card of cards) {
     if (seen.has(card.name)) card.name+=' ('+card.id+')';
