@@ -7,6 +7,21 @@ const drawingNamespaces = new Set([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.st
 const attr = (node, name) => getOoxmlAttribute(node, undefined, name);
 const editableSteps = new Set(['moveTo', 'lnTo', 'quadBezTo', 'cubicBezTo']);
 
+export function setWordShapeFill(shape,color){
+  const properties=shape&&childOoxmlElements(shape,undefined,'spPr')[0];
+  const geometry=properties&&childOoxmlElements(properties).find(el=>drawingNamespaces.has(el.name.namespaceUri)
+    && ['prstGeom','custGeom'].includes(el.name.localName));
+  if(!geometry||typeof color!=='string'||!/^#[0-9a-f]{6}$/iu.test(color))
+    throw new TypeError('请选择具有原生几何的单个图形和有效的填充颜色');
+  const {namespaceUri:ns,prefix}=geometry.name;
+  const solid=ooxmlElement(ooxmlName(prefix,'solidFill',ns),[],[
+    ooxmlElement(ooxmlName(prefix,'srgbClr',ns),[{name:ooxmlName('','val',''),value:color.slice(1).toUpperCase()}]),
+  ]);
+  properties.children=properties.children.filter(c=>c.kind!=='element'||c.name.namespaceUri!==ns||
+    !['solidFill','noFill','gradFill','pattFill','grpFill','blipFill'].includes(c.name.localName));
+  properties.children.splice(properties.children.indexOf(geometry)+1,0,solid);
+}
+
 export function setWordShapeOutline(shape, line) {
   const properties=shape && childOoxmlElements(shape,undefined,'spPr')[0];
   const geom=properties && childOoxmlElements(properties).find(item=>drawingNamespaces.has(item.name.namespaceUri));

@@ -254,7 +254,7 @@ import { renderOfficeChart } from './office-chart.js';
 import { renderWordChart } from './word-chart.js';
 import { placeWordDrawingConnections } from './word-shape-connections.js';
 import { bindDiagramNodes, clearDiagramNode, renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
-import { renderWordShape } from './word-shape-geometry.js';
+import { renderWordShape, wordShapePreview } from './word-shape-geometry.js';
 import { wordAlignmentItems, wordCanGroup, wordGroupItems, wordGroupSelection } from './word-grouping.js';
 import { renderWordTextBox, wordTextBoxFlows, emptyWordBoxFlows } from './word-text-box.js';
 import { exportSheetPrintPdf, exportSheetSelectionImage, officeArchive, printOfficePages } from './office-print.js';
@@ -9157,6 +9157,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const patch=(shapeOutline:Fields)=>({kind:'word.setImageProperties',drawingId:shape.drawingId,shapeOutline});
         const destination=groups??tabs.find(tab=>tab.id==='home');
         destination?.groups.push(tools.group(['形状轮廓','Shape outline'],
+          ...(list(obj(shape.geometryDetail).paths).some(path=>path.fill!=='none')?[
+            tools.color(['形状填充','Shape fill'],text(shape.fill)||'#4472C4',shapeFill=>tools.dispatch({
+              kind:'word.setImageProperties',drawingId:shape.drawingId,shapeFill
+            })),
+          ]:[]),
           tools.color(['轮廓颜色','Outline color'],text(shape.stroke)||'#000000',color=>tools.dispatch(patch({color}))),
           tools.menu(['轮廓宽度','Outline width'],'minus',[.5,1,1.5,2,3,4.5,6].map(width=>
             tools.item([width+' 磅',width+' pt'],patch({width}))))));
@@ -14970,7 +14975,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const ghost = element('div', 'word-text-box-placement');
     documentRoot.dataset.wordPlaceTextBox = mode;
     ghost.textContent=drawing ? text(drawing.text ?? drawing.name) : vertical?local(['竖排','Vertical']):local(['横排','Horizontal']);
-    if (drawing?.geometry) ghost.dataset.geometry=text(drawing.geometry);
+    const preview=drawing?.kind==='word.insertShape'?wordShapePreview(ghost,text(drawing.geometry),signal):undefined;
+    if(preview)ghost.dataset.geometry=text(drawing?.geometry);
     if (drawing?.kind==='word.insertImage') {
       const img=element('img');
       img.src='data:'+text(drawing.mimeType)+';base64,'+text(drawing.base64);
@@ -15006,9 +15012,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const factor = .75 * page.offsetWidth / bounds.width;
       let placed = false;
       let captureLost = 0;
-      const box = (x: number, y: number) => {
-        const endX = Math.max(bounds.left, Math.min(bounds.right, x));
-        const endY = Math.max(bounds.top, Math.min(bounds.bottom, y));
+      const box = (x: number, y: number, shift:boolean) => {
+        let endX = Math.max(bounds.left, Math.min(bounds.right, x));
+        let endY = Math.max(bounds.top, Math.min(bounds.bottom, y));
+        if(shift&&preview){
+          const dx=endX-start.clientX,dy=endY-start.clientY;
+          const side=Math.min(Math.max(Math.abs(dx),Math.abs(dy)),
+            dx<0?start.clientX-bounds.left:bounds.right-start.clientX,
+            dy<0?start.clientY-bounds.top:bounds.bottom-start.clientY);
+          endX=start.clientX+(dx<0?-side:side);
+          endY=start.clientY+(dy<0?-side:side);
+        }
         const left = Math.min(start.clientX, endX);
         const top = Math.min(start.clientY, endY);
         return { left, top, width: Math.max(24 / factor, Math.abs(endX - start.clientX)),
@@ -15024,7 +15038,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         event.preventDefault();
         event.stopPropagation();
-        const target = box(event.clientX, event.clientY);
+        const target = box(event.clientX, event.clientY,event.shiftKey);
+        preview?.(target.width*factor,target.height*factor);
         Object.assign(ghost.style, { left: target.left + 'px', top: target.top + 'px',
           width: target.width + 'px', height: target.height + 'px' });
       }, { signal, capture: true });
@@ -15032,7 +15047,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (event.pointerId !== start.pointerId) return;
         event.preventDefault();
         event.stopPropagation();
-        const target = placed ? box(event.clientX, event.clientY) : {
+        const target = placed ? box(event.clientX, event.clientY,event.shiftKey) : {
           left: start.clientX, top: start.clientY, width: (number(drawing?.width) || (vertical?64:180)) / factor,
           height: (number(drawing?.height) || (vertical?180:64)) / factor,
         };

@@ -6799,11 +6799,8 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 }
 .document-ribbon .word-layout-number { display: inline-flex; gap: 3px; justify-content: space-between; align-items: center; font-size: 11px; width: 119px; white-space: nowrap }
 .document-ribbon .word-layout-distance[type=number] { width: 56px; min-width: 0; font-variant-numeric: tabular-nums }
-.word-text-box-placement[data-geometry=roundRect] { border-radius: 12% }
-.word-text-box-placement[data-geometry=ellipse] { border-radius: 50% }
-.word-text-box-placement[data-geometry=triangle] { clip-path: polygon(50% 0,100% 100%,0 100%) }
-.word-text-box-placement[data-geometry=diamond] { clip-path: polygon(50% 0,100% 50%,50% 100%,0 50%) }
-.word-text-box-placement[data-geometry=rightArrow] { clip-path: polygon(0 25%,65% 25%,65% 0,100% 50%,65% 100%,65% 75%,0 75%) }
+.word-text-box-placement[data-geometry] { padding: 0; outline: 0; overflow: visible; background: transparent }
+.word-text-box-placement .word-native-shape-outline > path { pointer-events: none }
 .word-text-box-placement > img { width: 100%; height: 100%; opacity: .8 }
 .word-shape-group [data-word-child-selected] { cursor: move; touch-action: none; outline: 2px solid var(--word-object-stroke); outline-offset: 2px }
 .word-object-child button { width: 100%; justify-content: flex-start; gap: 5px; text-align: left }

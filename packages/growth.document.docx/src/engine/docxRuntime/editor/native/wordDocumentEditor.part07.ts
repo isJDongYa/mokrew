@@ -26,7 +26,7 @@ import { photoProperties, vectorProperties } from '../../parser/wordPictureSourc
 import { wordPicturePart, writeWordPictureCrop, writeWordPictureGeometry, writeWordPictureStyle } from '../../wordPictures.js';
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
-import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline } from './wordShapeAdjustment.js';
+import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline, setWordShapeFill } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange } from './runFormatting.js';
@@ -1411,7 +1411,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         if (legacy.length === 1 && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
             && command.pictureStyle === undefined && command.crop === undefined && command.hidden === undefined
             && command.layerTarget === undefined && command.shapeAdjustment === undefined && command.shapePathPoint === undefined
-            && command.shapeVisibility === undefined) {
+            && command.shapeVisibility === undefined && command.shapeFill===undefined && command.shapeOutline===undefined) {
             updateWordLegacyDrawing(entries, documentPartPath, context, {
                 kind: 'word.updateDrawing',
                 drawingId: command.drawingId,
@@ -1453,6 +1453,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         return;
     }
     if(command.shapeOutline!==undefined)setWordShapeOutline(standalone,command.shapeOutline);
+    if(command.shapeFill!==undefined)setWordShapeFill(standalone,command.shapeFill);
     const locks = standalone ? descendantElementsByLocalName(standalone, 'spLocks') : [];
     const locked = name => locks.some(node => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name)));
     if ((command.width !== undefined || command.height !== undefined) && locked('noResize')) throw new Error('This Word shape cannot be resized');
