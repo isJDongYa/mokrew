@@ -33,7 +33,10 @@ const mutation = 'Custody confirmed at downstream desk A41.';
 export const packageFixtures = [base, signed, interleaved, aliases, strict, unknown, standard, agile, incorrectExtension,
   legacy, invalidCrc, ...templates];
 
-export async function checkDocxPackage(context) {
+export const macroNameFixtures = [templates[0]];
+export const checkMacroName = context => checkDocxPackage(context, true);
+
+export async function checkDocxPackage(context, macroName = false) {
   const { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
     hit, click, valueOf, toggleMax, project, savedChecklistSamples, host, ui, mediaFixture, waitForForm, readable } = context;
 
@@ -116,6 +119,86 @@ export async function checkDocxPackage(context) {
     await until(() => evaluate('!' + ui(title)), 'close ' + name);
     await host.runtime.dispatch('document.discard', { id });
   };
+
+  async function correctExtension(sourceName, extension) {
+    await openOffice(sourceName, paper);
+    await visibleText('Package Custody Register');
+    await edit();
+    const macro = extension === '.docm';
+    const type = macro ? 'application/vnd.ms-word.document.macroEnabled.main+xml' : 'wordprocessingml.document.main+xml';
+    const vba = 'word/vbaProject.bin';
+    const checkIdentity = async mismatch => {
+      const id = await activeDocument();
+      const {wordPackage:pkg} = (await host.runtime.dispatch('document.preview',{id})).content;
+      assert.deepEqual([pkg.identity, pkg.expectedExtension, pkg.extensionMismatch, pkg.contentType, pkg.macros],
+        ['macroDocument', extension, mismatch, type, [vba]]);
+    };
+    if (macro) await checkIdentity(true);
+    await packageDetails('实际类型应使用的扩展名', extension, ...(macro ? ['启用宏的 Word 文档', vba] : []));
+    const correctName = sourceName.replace(/\.doc[xm]$/u, extension);
+    const wrongPath = join(project, sourceName), correctPath = join(project, correctName);
+    const beforeSave = readFileSync(wrongPath);
+    await bold('Registry witness', correctName, 0, 7, 'Registr', async () => {
+      const id = await activeDocument();
+      const status = () => host.runtime.dispatch('document.status', {id});
+      const draft = await status();
+      assert.ok(draft.dirty);
+      const picker = '.path-picker[open]';
+      for (const cancel of [true, false]) {
+        await click('.office-quick-actions button[aria-label="保存"]');
+        const accept = picker + ' .path-picker-accept:not(:disabled)';
+        await until(() => evaluate('Boolean(' + ui(accept) + ')'), 'show correct Word destination');
+        assert.equal(await evaluate(ui(picker + ' .path-picker-details input') + '.value'), correctName);
+        assert.equal(existsSync(correctPath), false);
+        if (cancel) await shot(macro ? 'macro-name-cancel' : 'docx-41-correct-extension');
+        await click(cancel ? picker + ' [aria-label="取消"]' : accept);
+        await until(() => evaluate('!' + ui(picker)), 'close corrected Word destination');
+        assert.deepEqual(readFileSync(wrongPath), beforeSave);
+        if (cancel) {
+          const current = await status();
+          assert.ok(current.dirty);
+          assert.equal(current.revision, draft.revision);
+          assert.equal(current.path, wrongPath);
+          assert.equal(existsSync(correctPath), false);
+        }
+      }
+      await until(async () => (await status()).path === correctPath && !(await status()).dirty, 'save corrected copy');
+      const files = unzipSync(readFileSync(correctPath));
+      assert.ok(Buffer.from(files['[Content_Types].xml']).toString().includes(type));
+      assert.deepEqual(files['word/media/image1.png'], unzipSync(beforeSave)['word/media/image1.png']);
+    });
+    savingCopy(correctName);
+    if (macro) {
+      await checkIdentity(false);
+      assert.deepEqual(readFileSync(wrongPath), beforeSave);
+      const saved = readFileSync(correctPath), files = unzipSync(saved), original = unzipSync(beforeSave);
+      const hash = value => createHash('sha256').update(value).digest('hex');
+      const links = 'word/_rels/document.xml.rels';
+      assert.deepEqual(Object.keys(files).sort(), Object.keys(original).sort());
+      assert.deepEqual(Object.keys(files).filter(k => hash(files[k]) !== hash(original[k])), ['word/document.xml']);
+      assert.match(Buffer.from(files[links]).toString(), /<Relationship [^>]*\/vbaProject"[^>]*Target="vbaProject\.bin"/u);
+      const test = probe(context, correctName);
+      const line = await test.read({scope:'paragraph', id:'word:para:E0000005'});
+      assert.equal(line.text, 'Registry witness: measured depth 42 metres.');
+      assert.ok(line.runs.some(r => r.text.includes('Registr') && r.bold));
+      test.report('macro-name', { sourceName, correctName, input:hash(beforeSave), output:hash(saved),
+        macro:hash(files[vba]), relationships:hash(files[links]), contentTypes:hash(files['[Content_Types].xml']), text:line.text });
+    }
+    await shot(macro ? 'macro-name-reopened' : 'docx-41-corrected-reopened');
+  }
+
+  if (macroName) {
+    const name = 'docx-41-macro-alias.docx';
+    const original = join(project, macroNameFixtures[0]);
+    const input = readFileSync(original);
+    assert.ok(createHash('sha256').update(input).digest('hex').startsWith('beb8f1737d1a'));
+    copyFileSync(original, join(project, name));
+    await evaluate('document.querySelector("[aria-label=文件工作区]").dispatchEvent(new Event("change",{bubbles:true}))');
+    await correctExtension(name, '.docm');
+    assert.deepEqual(readFileSync(original), input);
+    passed('DOCX macro document under a DOCX suffix');
+    return;
+  }
 
   if (process.env.MOKREW_DOCX_UNLOCK_CASE==='pair') {
     const summarize=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -354,43 +437,7 @@ export async function checkDocxPackage(context) {
   passed('DOCX-V005');
   await toggleMax(false);
 
-  await openOffice(incorrectExtension, paper);
-  await visibleText('Package Custody Register');
-  await edit();
-  await packageDetails('实际类型应使用的扩展名', '.docx');
-  const correctName = incorrectExtension.replace(/\.docm$/, '.docx');
-  const wrongPath = join(project, incorrectExtension), correctPath = join(project, correctName);
-  const beforeSave = readFileSync(wrongPath);
-  await bold('Registry witness', correctName, 0, 7, 'Registr', async () => {
-    const id = await activeDocument();
-    const status = () => host.runtime.dispatch('document.status', {id});
-    const draft = await status();
-    assert.ok(draft.dirty);
-    const picker = '.path-picker[open]';
-    for (const cancel of [true, false]) {
-      await click('.office-quick-actions button[aria-label="保存"]');
-      const accept = picker + ' .path-picker-accept:not(:disabled)';
-      await until(() => evaluate('Boolean(' + ui(accept) + ')'), 'show correct Word destination');
-      assert.equal(await evaluate(ui(picker + ' .path-picker-details input') + '.value'), correctName);
-      assert.equal(existsSync(correctPath), false);
-      if (cancel) await shot('docx-41-correct-extension');
-      await click(cancel ? picker + ' [aria-label="取消"]' : accept);
-      await until(() => evaluate('!' + ui(picker)), 'close corrected Word destination');
-      assert.deepEqual(readFileSync(wrongPath), beforeSave);
-      if (cancel) {
-        const current = await status();
-        assert.ok(current.dirty);
-        assert.equal(current.revision, draft.revision);
-        assert.equal(current.path, wrongPath);
-      }
-    }
-    await until(async () => (await status()).path === correctPath && !(await status()).dirty, 'save corrected copy');
-    const files = unzipSync(readFileSync(correctPath));
-    assert.ok(Buffer.from(files['[Content_Types].xml']).toString().includes('wordprocessingml.document.main+xml'));
-    assert.deepEqual(files['word/media/image1.png'], unzipSync(beforeSave)['word/media/image1.png']);
-  });
-  savingCopy(correctName);
-  await shot('docx-41-corrected-reopened');
+  await correctExtension(incorrectExtension, '.docx');
   await toggleMax(false);
   const originalDir = join(mediaFixture, '__echoink_document_fixtures__', 'docx');
   for (const [name, message] of [[legacy, '旧版二进制 Word'], [invalidCrc, 'ZIP checksum']]) {

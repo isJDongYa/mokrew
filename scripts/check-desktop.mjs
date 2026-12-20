@@ -115,6 +115,7 @@ try {
       floatingPictures: ['./check-docx-drawing-roundtrip-desktop.mjs', 'floatingPictureFixtures', 'checkDocxFloatingPictures'],
       pictures: ['./check-docx-drawing-roundtrip-desktop.mjs', 'nativePictureFixtures', 'checkDocxNativePictures'],
       package: ['./check-docx-package-desktop.mjs', 'packageFixtures', 'checkDocxPackage'],
+      packageMacroName: ['./check-docx-package-desktop.mjs', 'macroNameFixtures', 'checkMacroName'],
       reader: ['./check-docx-reader-desktop.mjs', 'readerFixtures', 'checkDocxReader'],
       imposition: ['./check-docx-paper-assets-desktop.mjs', 'impositionFixtures', 'checkDocxImposition'],
       pageAssets: ['./check-docx-paper-assets-desktop.mjs', 'pageAssetFixtures', 'checkDocxPageAssets'],

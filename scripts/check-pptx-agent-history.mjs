@@ -19,10 +19,14 @@ import { registerPptxAgentCommandCases } from './pptx-agent-command-cases.mjs';
 import { unzipSync, zipSync } from 'fflate';
 import { checkPptxRouteEquivalence } from './pptx-agent-route-equivalence.mjs';
 
+import { nestedCenter } from './pptx-checks/support/nested-center.mjs';
+import { changeChartPoint, slideSamples } from './pptx-checks/support/slide-samples.mjs';
+import { registerPptxAgentQueryCases } from './pptx-agent-query-cases.mjs';
+
 const { fixtures, output } = documentCheck('pptx', 'agent-history');
 const { readOfficeFileAttachment } = await installed('document/dist/opc/ooxml/embeddedFile.js');
 const { createPptxDocumentSession: openNative } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
-const file = n => n === 'shared223' ? 'regressions/xsd-shared-properties/pptx-transitional-shared-property-owners.pptx'
+const file = n => slideSamples[n] ? slideSamples[n] : n === 'shared223' ? 'regressions/xsd-shared-properties/pptx-transitional-shared-property-owners.pptx'
   : n === 'e518' ? 'regressions/timing-deletion/e518-delete-target-and-keep-independent-cues.pptx'
   : n === 'missing154' ? 'regressions/parser-source/pptx-46-unsupported-font.pptx'
   : n === 'shared-part' ? 'regressions/chart-ownership/pptx-07-shared-chart-part.pptx'
@@ -39,8 +43,8 @@ const target = { slideId:'256', shapeId:'2' };
 const image = { slideId:'256', shapeId:'5' };
 const rename = name => cmd('setShapeName',{ ...target,name });
 const scenarios = [];
-function scenario(ids,n,command,inspect,changeSource = bytes => bytes) {
-  scenarios.push({ids,n,command,inspect,changeSource});
+function scenario(ids,n,command,inspect,changeSource = bytes => bytes, options) {
+  scenarios.push({ids,n,command,inspect,changeSource,...options});
 }
 
 scenario('RQ-01 RQ-14','07',cmd('deleteSlide',{ slideId:'258' }),async ({read,changed}) => {
@@ -120,14 +124,16 @@ scenario('RQ-28','07',cmd('setShapeText',{...target,paragraphs:text('Revision 07
   return result.sha256;
 });
 
-scenario('RQ-18 RQ-29','23',() => {
-  const bytes = unzipSync(readFileSync(join(fixtures,file('23'))))['ppt/media/image5.png'];
+scenario('RQ-18 RQ-29','23',original => {
+  const bytes = unzipSync(original)['ppt/media/image5.png'];
   return cmd('replaceImage',{...image,mimeType:'image/png',dataBase64:Buffer.from(bytes).toString('base64')});
-},async ({read,changed,render,original}) => {
+},async ({read,changed,render,original,first,tool}) => {
   const shape = async shapeId => (await read({scope:'shape',slideId:'256',shapeId})).shape;
   const [one,other] = await Promise.all([shape('5'),shape('6')]);
   assert.equal(one.resourceId !== other.resourceId,changed);
   assert.equal(other.resourceId,'ppt/media/image.png');
+  assert.equal((await shape('8')).resourceId,other.resourceId);
+  if (changed) await assert.rejects(() => tool('document_render',{resource:other.resourceId,snapshot:first.snapshot}),/快照|版本/u);
   const resources = (await read({scope:'resources'})).resources.items;
   const parts = unzipSync(original);
   for (const [resource,source] of [[one.resourceId,changed ? 'ppt/media/image5.png' : other.resourceId],
@@ -139,7 +145,7 @@ scenario('RQ-18 RQ-29','23',() => {
   await assert.rejects(() => render({resource:'ppt/presentation.xml'}));
   await assert.rejects(() => render({resource:'ppt/media/ghost.png'}));
   return [one.nodeId,other.nodeId,digest(await render({resource:one.resourceId}))];
-});
+},undefined,{repeat:true,scoped:true});
 
 scenario('RQ-19','02',batch(
   cmd('setShapeText',{slideId:'258',shapeId:'2',paragraphs:text('search-19 title')}),
@@ -201,23 +207,14 @@ scenario('RQ-17','85',cmd('setShapeTransform',{slideId:'258',shapeId:'79',
   bounds:{x:2600000,y:1800000,width:3900000,height:2200000},rotation:32,flipHorizontal:true}),
 async ({read,changed,d,snapshot}) => {
   const slide = d.ast().presentation.slides[2];
-  const root = slide.elements.find(e => e.id === '79'), child = root.children[0], leaf = child.children[0];
+  const root = slide.elements.find(e => e.id === '79');
   if (changed) assert.equal(root.rotation,32);
-  const project = (point,group) => {
-    const childBounds = group.childBounds, {x,y,width,height} = group.bounds;
-    const tx = ((point.x-childBounds.x)/childBounds.width-.5)*width*(group.flipHorizontal ? -1 : 1);
-    const ty = ((point.y-childBounds.y)/childBounds.height-.5)*height*(group.flipVertical ? -1 : 1);
-    const radians = (group.rotation ?? 0)*Math.PI/180;
-    return {x:x+width/2 + tx*Math.cos(radians) - ty*Math.sin(radians),
-      y:y+height/2 + tx*Math.sin(radians) + ty*Math.cos(radians)};
-  };
-  const b = leaf.bounds;
-  const center = project(project({x:b.x+b.width/2,y:b.y+b.height/2},child),root);
+  const center = nestedCenter(slide);
   const query = (width,height) => read({scope:'region',snapshot,slideId:'258',
     region:{x:center.x-1,y:center.y-1,width,height}});
   await assert.rejects(() => query(-2,2));
   const hits = (await query(2,2)).hits.items;
-  const hit = hits.find(item => item.shapeId === leaf.id);
+  const hit = hits.find(item => item.shapeId === '71');
   assert.deepEqual(hit.groupPath,['79','78']);
   assert.equal(hit.intersection.length,4);
   for (const point of hit.intersection) {
@@ -287,7 +284,7 @@ scenario('RQ-02 PC-039','42',cmd('setAuxiliaryMasterPlaceholder',{ masterPartPat
   assert.equal(handout.sourceAnchor.locator,masterPartPath + '#shape=2');
   assert.notEqual(notes.nodeId,handout.nodeId);
   return [handout.bounds,notes.bounds,notes.nodeId];
-});
+},undefined,{repeat:true});
 
 const address = '0.0.1.0.2.0.2.0.2';
 const equation = {slideId:'256',shapeId:'4',paragraph:0,equation:0};
@@ -467,14 +464,13 @@ function fromOriginal(n, inspect) {
 }
 
 const nativeChart = {slideId:'257',shapeId:'6'};
-scenario('RQ-04','31',fromOriginal('31',deck => {
-  const chart = deck.slides[1].elements.find(item => item.id === '6');
-  const series = chart.series.map(({index,values}) => ({index,values:index ? values : [42,71,52]}));
-  return batch(cmd('setChartData',{...nativeChart,series}),cmd('setChartSeriesFilter',{...nativeChart,hiddenSeries:[0]}));
+for (const filter of [true,false]) scenario(filter ? 'RQ-04' : 'Q-04','31',fromOriginal('31',deck => {
+  const command = changeChartPoint(deck,nativeChart);
+  return filter ? batch(command,cmd('setChartSeriesFilter',{...nativeChart,hiddenSeries:[0]})) : command;
 }),async ({read,changed}) => {
   const selector = {scope:'chart',...nativeChart,seriesIndex:0};
   const {chart} = await read({...selector,pointIndex:1});
-  assert.equal(chart.series.hidden,changed);
+  assert.equal(chart.series.hidden,filter && changed);
   assert.equal(chart.series.valueFormula,"'Review Data'!$B$2:$B$4");
   assert.equal(chart.source.kind,'embedded');
   assert.equal(chart.series.selectedPoint.index,1);
@@ -484,8 +480,10 @@ scenario('RQ-04','31',fromOriginal('31',deck => {
   const all = (await read(selector)).chart.series;
   assert.deepEqual(all.points.items.map(point => point.index),[0,1,2]);
   assert.deepEqual(all.points.items.map(point => point.value),[42,changed ? 71 : 39,52]);
+  const embedded = await read({scope:'chart',...nativeChart,detail:true});
+  assert.equal(embedded.chart.source.kind,'embedded');
   return [all.valueFormula,all.hidden,all.points.items];
-});
+}, undefined, {repeat:!filter});
 
 const thread = {slideId:'256',commentId:'{67D18DC0-BD0A-4EF5-9E89-41A2410AA182}'};
 const author = {authorName:'Erin Lock',authorInitials:'EL',authorProviderId:'fictional-local',
@@ -562,6 +560,7 @@ scenario('RQ-27','55',fromOriginal('55',deck => cmd('updateAnimation',{slideId:'
   return [effect.id,effect.trigger,effect.delayMs,timing.transition];
 },prepare('55',initialAnimation));
 
+registerPptxAgentQueryCases({scenario,cmd,text,thread,author,fromOriginal});
 registerPptxAgentCommandCases({scenario,cmd,batch,prepare,fromOriginal,text,thread,author});
 registerPptxAgentMasterCases({scenario,cmd,batch,prepare,fromOriginal});
 registerPptxAgentDiagramCases({scenario,cmd,batch,prepare,fromOriginal,text});
@@ -581,11 +580,12 @@ async function run(engine,workspace,area,entry,route,name,original) {
   const baseline = join(area,key + '-baseline.pptx');
   writeFileSync(baseline,original);
   let command;
-  let id, d;
-  const call = (action, fields = {}) => engine.dispatch('document.' + action,{id,...fields});
-  const tool = (name, args = {}) => invokeDocumentTool(engine, workspace, name, { id, ...args });
+  const owner = entry.scoped ? {session:(await engine.dispatch('session.new',{workspace,name:key})).id} : {};
+  let id, d, first, reference;
+  const call = (action, fields = {}) => engine.dispatch('document.' + action,{id,...owner,...fields});
+  const tool = (name, args = {}) => invokeDocumentTool(engine, workspace, name, { id, ...args }, owner.session);
   const open = async () => {
-    ({id} = await engine.dispatch('document.open',{workspace,path}));
+    ({id} = await engine.dispatch('document.open',{workspace,path,...owner}));
     // Independent test oracle only. The Agent reads through the public document tool below.
     d = engine.tree.startById('mokrew.document.pptx').get(id).native;
     await call('mode',{edit:true});
@@ -605,7 +605,18 @@ async function run(engine,workspace,area,entry,route,name,original) {
     };
     const render = async fields => {
       const result = await tool('document_render',{...fields,snapshot});
-      const bytes = engine.resources.bytes(result.resources[0]);
+      const token = result.resources[0];
+      const bytes = engine.resources.bytes(token);
+      if (owner.session) {
+        const registration = engine.resources.get(token,{sessionId:owner.session,workspaceId:workspace});
+        const stream = engine.resources.stream(token,new AbortController().signal);
+        const chunks = [];
+        for await (const chunk of stream.body) chunks.push(chunk);
+        assert.ok(stream.size > 0 && stream.size === bytes.length);
+        assert.equal(registration.file,digest(bytes));
+        assert.equal(stream.asset.file,registration.file);
+        assert.deepEqual(Buffer.concat(chunks),bytes);
+      }
       if (fields.resource) return bytes;
       const data = JSON.parse(result.text);
       assert.equal(data.snapshot,snapshot);
@@ -622,8 +633,22 @@ async function run(engine,workspace,area,entry,route,name,original) {
       assert.deepEqual(d.state(),state);
     };
     const saved = phase === 'reopen' ? readFileSync(path) : undefined;
-    const projected = await entry.inspect({phase,changed,d,original,read,render,snapshot,tool,call,baseline,id,
-      command,reject,saved});
+    const resource = async (resource,mime) => {
+      assert.ok(owner.session);
+      const asset = await call('resource',{workspace,resource,revision});
+      assert.equal(asset.mime,mime);
+      const bytes = Buffer.from(asset.base64,'base64');
+      assert.ok(bytes.length);
+      assert.deepEqual(bytes,Buffer.from(d.readPreviewResource(resource).bytes));
+      await assert.rejects(() => call('resource',{workspace,resource,revision:revision+1}),/版本/u);
+      return [bytes.length,digest(bytes)];
+    };
+    const context = {phase,changed,d,original,read,render,snapshot,tool,call,baseline,id,
+      command,reject,saved,first,reference,resource,revision};
+    const projected = await entry.inspect(context);
+    if (entry.repeat && ['before','changed','reopen'].includes(phase)) {
+      assert.deepEqual(await entry.inspect(context),projected);
+    }
     assert.equal(d.ast(),before);
     assert.deepEqual(d.state(),state);
     if (phase !== 'reopen') assert.deepEqual(readFileSync(path),original);
@@ -632,16 +657,28 @@ async function run(engine,workspace,area,entry,route,name,original) {
   await open();
   try {
     command = typeof entry.command === 'function' ? await entry.command(original,call) : entry.command;
+    if (entry.compare) reference = (await call('open',{workspace,path:baseline})).id;
+    const inverse = entry.inverse?.(d.ast().presentation);
     const before = await inspect('before',false);
-    const perform = revision => route === 'command' ? call('command',{command,revision})
-      : tool('document_edit',{command,revision});
+    first = before;
+    const perform = (revision,edit = command) => route === 'command' ? call('command',{command:edit,revision})
+      : tool('document_edit',{command:edit,revision});
     await perform(before.revision);
-    const changed = await inspect('changed',true);
+    let changed = await inspect('changed',true);
     assert.notDeepEqual(changed.projected,before.projected);
     assert.equal(changed.revision,before.revision + 1);
     assert.notEqual(changed.snapshot,before.snapshot);
     await assert.rejects(() => perform(before.revision));
     await assert.rejects(() => tool('document_read',{pptx:{scope:'slides',limit:1,offset:1,snapshot:before.snapshot}}),/快照/u);
+    if (inverse) {
+      await perform(changed.revision,inverse);
+      const restored = await inspect('restored',false);
+      assert.deepEqual(restored.projected,before.projected);
+      await call('command',{direction:'undo',revision:restored.revision});
+      const recovered = await inspect('recovered',true);
+      assert.deepEqual(recovered.projected,changed.projected);
+      changed = recovered;
+    }
     await call('command',{direction:'undo',revision:changed.revision});
     const undo = await inspect('undo',false);
     assert.deepEqual(undo.projected,before.projected);
@@ -667,7 +704,10 @@ async function run(engine,workspace,area,entry,route,name,original) {
       revisions:[before,changed,undo,redo,reopened].map(v => v.revision), before:before.projected,
       changed:changed.projected, changedParts, input:digest(original), output:digest(saved)},null,2) + '\n');
     return saved;
-  } finally { await call('discard'); }
+  } finally {
+    await call('discard');
+    if (reference) await call('discard',{id:reference});
+  }
 }
 
 test('PPTX live Agent reads after document.command and document_edit', async t => {
@@ -675,11 +715,11 @@ test('PPTX live Agent reads after document.command and document_edit', async t =
     const { id:workspace } = await engine.dispatch('workspace.add',{path:area});
     for (const entry of scenarios) {
       // Fixture mutations may generate IDs and ZIP timestamps. Compare both routes on identical bytes.
-      const name = file(entry.n);
-      const original = entry.changeSource(readFileSync(join(fixtures,name)));
-      let reference;
+      let name, original, reference;
       for (const route of ['command','tool']) {
         await t.test(entry.ids + ' ' + route,async () => {
+          name ??= file(entry.n);
+          original ??= entry.changeSource(readFileSync(join(fixtures,name)));
           const saved = await run(engine,workspace,area,entry,route,name,Buffer.from(original));
           if (route === 'command') reference = saved;
           else if (reference && digest(reference) !== digest(saved)) {

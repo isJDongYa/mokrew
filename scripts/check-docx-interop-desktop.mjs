@@ -16,7 +16,8 @@ const textBase='docx-04-multilingual-formatting.docx';
 const files={stale:textBase,attribute:textBase,cluster:textBase,inheritance:textBase,stripe:tableBase,above:tableBase,scope:handbook,views:sectionFieldFixtures[0],unchanged:'docx-41-interleaved-ledger.docx',longRegister:'docx-32-river-gate-asset-register.docx',sharedHeader:sectionFieldFixtures[0],pageCache:sectionFieldFixtures[0],pageHeader:sectionFieldFixtures[0],handbook,mask:handbook,switches:handbook,conflict:handbook,
   mode:'docx-80-legacy-layout-register.docx', damaged:'docx-48-damaged-import.docx',
   branches:'docx-98-alternate-content-text-box.docx', repeated:'docx-03-repeated-table-headers.docx'};
-const name=files[scenario];
+const closing=scenario==='damagedClose';
+const name=files[closing||scenario==='damagedBatch'?'damaged':scenario];
 export const interopFixtures=[name];
 const surface='.document-body .office-page[data-document-page="1"]';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -128,7 +129,8 @@ export async function checkInteropReview(ctx) {
   const bytes=readFileSync(path),before=unzipSync(bytes);
   const evidence={scenario,name,initialInput,source:sha(bytes),events:[]};
   const record=data=>{evidence.events.push(data);test.report('review',evidence)};
-  if (scenario==='damaged') return checkRetainedImport(ctx,test,record,before,bytes);
+  if(scenario==='damagedBatch')return checkRecoveryBatch(ctx,record,bytes);
+  if (name===files.damaged) return checkRetainedImport(ctx,test,record,before,bytes);
   const table=name===handbook,marker='Q';
   let id;
   const initial=table?'北岸':{damaged:'Fuel Lock Import Recovery',mode:'Installed legacy layout register',
@@ -260,15 +262,56 @@ async function checkRetainedImport(ctx,test,record,before,bytes) {
   await history(2,'重做');
   await inspect('redo-agent',initial+'QR');
   await assert.rejects(host.runtime.dispatch('document.save',{id}),{code:'docx-recovery-copy-required',action:'save-as'});
-  await hit('save recovered copy','.office-quick-actions button[aria-label="保存"]');
   const picker='.path-picker[open]',accept=picker+' .path-picker-accept:not(:disabled)';
-  await until(()=>evaluate('Boolean('+ui(accept)+')'),'recovery destination');
   const copy=name.replace(/\.docx$/u,'-recovered.docx');
-  assert.equal(await evaluate(ui(picker+' .path-picker-details input')+'?.value'),copy);
+  const filename=picker+' .path-picker-details input';
+  const openDestination=async()=>{
+    if(closing) {
+      const dialog='.editor-close-dialog[open][data-word-close]';
+      await hit('close the recovery draft','.tab button.title[aria-label="'+name+'"] ~ .tab-close');
+      await until(()=>evaluate('Boolean('+ui(dialog)+')'),'one document close prompt');
+      assert.deepEqual(await evaluate('Array.from('+ui(dialog)+'.querySelectorAll("li"),n=>n.innerText)'),[name]);
+      await hit('save on close',dialog+' .actions button[aria-label="保存"]');
+    } else await hit('save recovered copy','.office-quick-actions button[aria-label="保存"]');
+    await until(()=>evaluate('Boolean('+ui(accept)+')'),'recovery destination');
+    assert.equal(await evaluate(ui(filename)+'?.value'),copy);
+  };
+  if(closing) {
+    await ctx.toggleMax(false);
+    const current=await status();
+    assert.equal(current.docxRecovery.source,current.path);
+    await openDestination();
+    await evaluate(ui(filename)+'.select()');
+    await ctx.call('Input.insertText',{text:name});
+    assert.equal(await evaluate(ui(filename)+'.value'),name);
+    await hit('try the original recovery name',accept);
+    const alert=picker+' .path-picker-error[role=alert]:not([hidden])';
+    const message=await until(()=>evaluate(ui(alert)+'?.innerText'),'source protection');
+    assert.match(message,/请另存副本，原件不会被覆盖/u);
+    record({label:'overwrite refused',message,source:sha(readFileSync(path))});
+    await shot('source-protected');
+    await hit('cancel save as',picker+' .path-picker-action[aria-label="取消"]');
+    await until(()=>evaluate('!'+ui(picker)),'cancel close');
+    assert.equal(await ctx.activeDocument(),id);
+    const kept=await status();
+    assert.deepEqual([kept.path,kept.dirty,kept.cursor,kept.revision],[current.path,true,2,current.revision]);
+    assert.ok(!existsSync(join(project,copy)));
+    await inspect('cancel-close',initial+'QR');
+  }
+  await openDestination();
   await shot('destination');
   await ctx.click(accept);
   await until(async()=>(await status()).name===copy,'separate file');
-  await ctx.reopenSavedOffice(copy,surface);
+  if(closing){
+    await until(()=>evaluate('!'+ui('.tab[data-document-id="'+id+'"]')),'recovered draft tab closed');
+    assert.equal((await status()).dirty,false);
+    await host.runtime.dispatch('document.discard',{id});
+    await ctx.openOffice(copy,surface);
+    const reader='button.document-mode[aria-label="只读"]';
+    if(await evaluate('Boolean('+ui(reader)+')'))await hit('read the recovered copy',reader);
+    await until(()=>evaluate('Boolean('+ui('.document-reading-controls:not([hidden])')+')'),'reopened in reading mode');
+    assert.notEqual(await ctx.activeDocument(),id);
+  } else await ctx.reopenSavedOffice(copy,surface);
   await inspect('cold',initial+'QR');
   await shot('retained');
   const after=readFileSync(join(project,copy)),parts=unzipSync(after);
@@ -278,7 +321,7 @@ async function checkRetainedImport(ctx,test,record,before,bytes) {
   await test.edit({...cmd,startOffset:0,endOffset:0,text:'R'});
   await inspect('continued','R'+initial+'QR');
   record({copy,sha:sha(after),retainedPart:sha(parts[part]),relationships:sha(parts['word/_rels/document.xml.rels'])});
-  ctx.passed('DOCX recovery copy');
+  ctx.passed(closing?'DOCX recovery copy on close':'DOCX recovery copy');
 }
 
 async function resumeEditing(ctx) {
@@ -780,4 +823,93 @@ async function authorizedBody(ctx,test,raw) {
   record();
   await shot('restricted-views');
   ctx.passed('DOCX-07-CM-04');
+}
+
+async function checkRecoveryBatch(ctx,record,bytes) {
+  const {project,ui,evaluate,host,until,hit,shot,call,toggleMax}=ctx;
+  // The payload is DOCX, never a legacy binary file. Its registered .doc alias
+  // must still recover to the extension declared by the OOXML package.
+  const files=['Recovery-A.doc','Recovery-B.doc'];
+  const copies=files.map(file=>file.replace(/\.doc$/u,'-recovered.docx'));
+  const paths=files.map(file=>join(project,file)),outputs=copies.map(file=>join(project,file));
+  const ids=[],expected=[],revisions=[],original=unzipSync(bytes);
+  for(const path of paths)writeFileSync(path,bytes,{flag:'wx'});
+  await evaluate('document.querySelector("[aria-label=文件工作区]").dispatchEvent(new Event("change",{bubbles:true}))');
+  const status=i=>host.runtime.dispatch('document.status',{id:ids[i]});
+  const text=async t=>(await t.read({scope:'paragraph',id:(await t.read({scope:'overview'})).firstEditablePosition.paragraphId})).text;
+  for(const [i,file] of files.entries()){
+    if(i)await toggleMax(false);
+    const t=probe(ctx,file);
+    await t.open();
+    ids.push(await ctx.activeDocument());
+    const id=(await t.read({scope:'overview'})).firstEditablePosition.paragraphId;
+    const first=await text(t),suffix=i?'B':'A';
+    assert.equal(first,'Fuel Lock Import Recovery');
+    expected.push(first+suffix);
+    await insert(ctx,id,first.length,suffix);
+    await until(async()=>(await status(i)).dirty,'paper input '+file);
+    assert.equal(await text(t),expected[i]);
+    const s=await status(i);
+    assert.equal(s.path,paths[i]);assert.equal(s.docxRecovery?.source,s.path);assert.equal(s.format,'docx');
+    revisions.push(s.revision);
+    record({file,id:ids[i],text:expected[i],revision:s.revision,recovery:s.docxRecovery});
+  }
+  assert.notEqual(ids[0],ids[1]);
+  await toggleMax(false);
+  const prompt='.editor-close-dialog[open]',picker='.path-picker[open]',accept=picker+' .path-picker-accept:enabled';
+  const tabs=()=>evaluate('Array.from(document.querySelectorAll(".tab[data-document-id]"),t=>t.dataset.documentId)');
+  const verify=async (label,count)=>{
+    await until(async()=>JSON.stringify(await tabs())===JSON.stringify(ids.slice(count)),'open drafts '+label);
+    const hashes=[];
+    for(const i of [0,1]){
+      assert.deepEqual(readFileSync(paths[i]),bytes);
+      assert.equal(existsSync(outputs[i]),i<count);
+      const s=await status(i);
+      assert.equal(s.dirty,i>=count);assert.equal(s.path,i<count?outputs[i]:paths[i]);
+      if(i>=count)assert.equal(s.revision,revisions[i]);
+      else hashes.push(sha(readFileSync(outputs[i])));
+    }
+    record({label,tabs:await tabs(),source:sha(bytes),hashes});
+  };
+  const closeAll=async()=>{
+    const point=await ctx.mousePoint('.tab button.title[aria-label="'+files[1]+'"]');
+    for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',
+      {type,...point,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1});
+    await hit('close both recovery drafts','.menu[role=menu] button:is([aria-label="关闭所有文件"],[aria-label="关闭全部"])');
+  };
+  const answer=async(i,save,label)=>{
+    await until(()=>evaluate('Boolean('+ui(prompt)+')'),'recovery close '+label);
+    const listed=await evaluate('Array.from('+ui(prompt)+'.querySelectorAll("li"),n=>n.innerText)');
+    record({label,listed});await shot(label);
+    assert.deepEqual(listed,[files[i]]);
+    await hit(label,prompt+'[data-word-close] .actions button[aria-label="'+(save?'保存':'取消')+'"]');
+    await until(()=>evaluate('!'+ui(prompt)),'close prompt dismissed');
+    if(!save)return;
+    await until(()=>evaluate('Boolean('+ui(accept)+')'),'save as '+copies[i]);
+    assert.equal(await evaluate(ui(picker+' .path-picker-details input')+'?.value'),copies[i]);
+  };
+  await verify('both dirty',0);
+  await closeAll();await answer(0,true,'first-draft');
+  await hit('cancel first destination',picker+' .path-picker-action[aria-label="取消"]');
+  await until(()=>evaluate('!'+ui(picker)),'destination cancelled');
+  await verify('first cancelled',0);
+  await closeAll();await answer(0,true,'retry-first');await hit('save first copy',accept);
+  await answer(1,false,'cancel-second');await verify('second cancelled',1);
+  const saved=readFileSync(outputs[0]);
+  await closeAll();await answer(1,true,'retry-second');await hit('save second copy',accept);
+  await verify('both saved',2);
+  assert.deepEqual(readFileSync(outputs[0]),saved);
+  for(const i of [0,1]){
+    const file=readFileSync(outputs[i]),parts=unzipSync(file);
+    for(const k of Object.keys(original))if(k!==main&&!k.endsWith('/'))assert.deepEqual(parts[k],original[k],k);
+    writeFileSync(join(ctx.savedChecklistSamples,copies[i]),file);
+    await host.runtime.dispatch('document.discard',{id:ids[i]});
+    if(i)await toggleMax(false);
+    await ctx.openOffice(copies[i],surface);
+    assert.ok(!ids.includes(await ctx.activeDocument()));
+    const cold=await text(probe(ctx,copies[i]));
+    assert.equal(cold,expected[i]);assert.deepEqual(readFileSync(paths[i]),bytes);
+    record({label:'cold',name:copies[i],text:cold,sha:sha(file)});
+  }
+  ctx.passed('DOCX recovery copies on close all');
 }

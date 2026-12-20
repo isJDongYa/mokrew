@@ -72,6 +72,48 @@ const documentSession = () => open('edits.docx', documentBytes());
 const reload = session => open('saved.docx',session.serialize()).ast().word;
 const textOf = word => word.blocks.map(p=>p.text);
 
+test('Word saving protects a recovery source and respects a relabelled package on every tab', async () => {
+  const { wordSaveDestination } = await installed('growth.document.docx/dist/ui/word-save.js');
+  const file = { name: 'plan.docx', path: '/project/plan.docx' };
+  const recovered = { ...file, docxRecovery: { source: file.path } };
+  assert.equal(wordSaveDestination(file), undefined);
+  assert.equal(wordSaveDestination(file, false, '.DOCX'), undefined);
+  assert.equal(wordSaveDestination(file, false, 'untrusted.docm'), undefined);
+  assert.equal(wordSaveDestination({ ...recovered, path: '/project/other.docx' }), undefined);
+  assert.deepEqual(wordSaveDestination(recovered), { ...file, name: 'plan-recovered.docx', extension: '.docx' });
+  assert.deepEqual(wordSaveDestination(recovered, true), { ...file, extension: '.docx' });
+  assert.deepEqual(wordSaveDestination({ name: 'draft.dotx' }), { name: 'draft.dotx', path: undefined, extension: '.dotx' });
+  for (const ext of ['.dotx', '.docm', '.dotm']) {
+    assert.deepEqual(wordSaveDestination(file, false, ext), { ...file, name: 'plan' + ext, extension: ext });
+    assert.deepEqual(wordSaveDestination(recovered, false, ext), { ...file, name: 'plan-recovered' + ext, extension: ext });
+  }
+});
+
+test('background saving uses the package type from the matching Word AST revision', async () => {
+  const { wordTabDestination } = await installed('growth.document.docx/dist/ui/word-save.js');
+  const scope = { id: 'doc-a', workspace: 'office' };
+  const file = { id: scope.id, revision: 8, name: 'plan.v1.DOC', path: '/a/plan.v1.DOC' };
+  let document = { id: file.id, revision: file.revision };
+  let content = '.docx';
+  const app = { language: 'en', api: async (method, args) => {
+    assert.equal(method, 'document.preview');
+    assert.deepEqual(args, { ...scope, view: 'word-save-extension' });
+    return { document, content };
+  }};
+  const recovered = { ...file, docxRecovery: { source: file.path } };
+  assert.deepEqual(await wordTabDestination(app, scope, recovered),
+    { path: file.path, name: 'plan.v1-recovered.docx', extension: '.docx' });
+  content = '.docm';
+  assert.deepEqual(await wordTabDestination(app, scope, file),
+    { path: file.path, name: 'plan.v1.docm', extension: '.docm' });
+  assert.deepEqual(await wordTabDestination(app, scope, recovered, true),
+    { path: file.path, name: 'plan.v1.docm', extension: '.docm' });
+  document.revision++;
+  await assert.rejects(wordTabDestination(app, scope, recovered), /changed/);
+  document = { id: 'doc-b', revision: file.revision };
+  await assert.rejects(wordTabDestination(app, scope, file), /changed/);
+});
+
 test('generated Word addresses survive native serialization, while existing private IDs remain addressable', async () => {
   const { newWordParagraphId } = await installed('growth.document.docx/dist/ui/word-paragraphs.js');
   const { nativeWordIdValue } = await installed('docx-shared/dist/positions.js');

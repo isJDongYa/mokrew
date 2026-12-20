@@ -1,7 +1,7 @@
 import { openOfficeCustomProperties } from '@mokrew/document/ui/office-property-dialog';
 import { openOfficeSchemaValidation } from '@mokrew/document/ui/word-schema-dialog';
 import { saveOfficeVersionCopy } from '@mokrew/document/ui/office-file-versions';
-import { object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { object as obj, records as list } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
 import { openWordDocumentInspection } from './word-document-inspection.js';
@@ -126,10 +126,9 @@ export function wordFileCommands(shell: Host, files: ReturnType<typeof createWor
   function menu(anchor: HTMLElement, actions: WordFileAction[]): void {
     const item = shell.document;
     if (!item) return;
-    const extension=text(obj(shell.snapshot.wordPackage).expectedExtension);
     openWordFileMenu(app, anchor, actions, () => wordRecentDocuments(app, tab.workspaceId),
       path => app.act(() => files.openLocalWordDocument(path)), ops.workspace.wordFileReturn(), () => app.act(() => ops.print(undefined, 'manual')),
-      /^\.do[ct][xm]$/iu.test(extension)?extension:/\.do[ct][xm]$/iu.exec(item.name)?.[0]??'.docx');
+      files.extension(item.name));
   }
 
   return { sections, menu };

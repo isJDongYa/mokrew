@@ -15,17 +15,21 @@ function items(menu,ancestors=[]){
   return menu?.items.flatMap(item=>item.submenu?
     items(item.submenu,[...ancestors,item.label]):[{item,route:[...ancestors,item.label]}])??[];
 }
-let last='';
+let last='', installed;
 app.on('browser-window-created',(_event,owner)=>{
   owner.once('show',()=>{app.focus({steal:true});owner.focus()});
   const poll=setInterval(()=>{
     if(owner.isDestroyed()||BrowserWindow.getFocusedWindow()!==owner)return;
-    const list=items(Menu.getApplicationMenu());
+    const menu=Menu.getApplicationMenu();
+    const list=items(menu);
     const payload=JSON.stringify(list.filter(({item})=>item.label||item.type==='separator').map(({item,route})=>({
       route,type:item.type,accelerator:item.accelerator,checked:item.checked,enabled:item.enabled,visible:item.visible,role:item.role,
     })));
-    if(payload!==last){
-      writeFileSync(path('swap'),payload);renameSync(path('swap'),path('items'));last=payload;
+    // A replacement can carry the same captions but a different command
+    // generation. Invalidate any in-progress menu traversal in that case.
+    if(menu!==installed||payload!==last){
+      writeFileSync(path('swap'),payload);renameSync(path('swap'),path('items'));
+      last=payload;installed=menu;
     }
   },80);
   owner.once('closed',()=>clearInterval(poll));

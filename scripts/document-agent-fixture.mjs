@@ -48,8 +48,8 @@ export async function withDocumentWorkspace(output, name, check) {
   });
 }
 
-export async function invokeDocumentTool(runtime, workspace, name, input) {
-  const reply = await runtime.dispatch('tool.invoke', { workspace, name, input });
+export async function invokeDocumentTool(runtime, workspace, name, input, session) {
+  const reply = await runtime.dispatch('tool.invoke', { workspace, name, input, ...(session === undefined ? {} : {session}) });
   return expandToolReply(runtime, reply);
 }
 

@@ -1,3 +1,4 @@
+import { object as obj, numeric as number } from '@mokrew/contracts/field-values';
 import type { WordTabPosition } from '@mokrew/growth.web/ui/web';
 import type { WordEditorHost } from './word-editor.js';
 import type { WordHistorySelection } from './word-paper-input.js';
@@ -13,6 +14,24 @@ interface Selection {
   readonly pendingWindow?: Promise<void>;
   composing(): boolean;
   equationChanged(): boolean;
+}
+
+export function wordViewRanges(wordViewSelectionKey: string) {
+  function rememberWordRange(revision: number, selection: WordHistorySelection | undefined): void {
+    if (selection) localStorage.setItem(wordViewSelectionKey,JSON.stringify({ revision, selection }));
+    else localStorage.removeItem(wordViewSelectionKey);
+  }
+  function recoverWordRange(revision: number): WordHistorySelection | undefined {
+    try {
+      const record = obj(JSON.parse(localStorage.getItem(wordViewSelectionKey) ?? 'null'));
+      const selection = obj(record.selection);
+      const start = obj(selection.start), end = obj(selection.end);
+      if (record.revision === revision && typeof start.paragraphId === 'string' && typeof end.paragraphId === 'string'
+        && Number.isSafeInteger(start.offset) && Number.isSafeInteger(end.offset)
+        && number(start.offset) >= 0 && number(end.offset) >= 0) return selection as WordHistorySelection;
+    } catch { /* Invalid persisted presentation metadata is ignored. */ }
+  }
+  return { rememberWordRange, recoverWordRange };
 }
 
 export function wordWindowState(session: Session, selection: Selection) {
@@ -72,6 +91,12 @@ export function wordWindowState(session: Session, selection: Selection) {
   }
   return {
     position, restore, preserveDockLayout,
+    leave() {
+      const source = session.document;
+      if (!source || !selection.editable()) return false;
+      selection.remember(source.revision);
+      return true;
+    },
     get preserveCloseSelection() { return selection.editable() ? preserveCloseSelection : undefined },
     get pendingExit() { return session.document ? pendingExit : undefined },
   };

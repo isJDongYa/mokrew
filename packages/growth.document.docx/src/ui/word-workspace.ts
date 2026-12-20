@@ -56,11 +56,24 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
   const drawingGrid = wordDrawingGrid(host, tools, syncRibbon);
   const stylesPane = wordStylePane(tools,workspace,wordPreferenceKey+':style-pane');
 
-  function wordFileReturn() {
+  // A successful picker transfers focus to the next tab. At that point the
+  // browser selection belongs to the picker and the target offsets alone
+  // cannot recover the anchor, focus or direction of the original range.
+  let pickerRange: (() => ReturnType<typeof currentWordRange>) | undefined;
+  function rangeOnLeave() {
+    return pickerRange?.() ?? currentWordRange();
+  }
+  function wordFileReturn(switching = false) {
     const range = currentWordRange(), revision = context.document?.revision;
     const cells = wordTarget.cellRange, owner = context.document?.id, interaction = wordEditing.typing.interaction;
     const tableId = text(wordTarget.table?.id), cellId = text(wordTarget.cell?.id);
+    const held = () => {
+      if (context.document?.id === owner && context.document?.revision === revision &&
+          wordEditing.typing.interaction === interaction) return range;
+    };
+    if (switching) pickerRange = range && !cells ? held : undefined;
     return () => {
+      if (pickerRange === held) pickerRange = undefined;
       if (context.lifetime.aborted || !wordEditable() || context.document?.id !== owner || context.document?.revision !== revision) return;
       if (cells && tableId && cellId) {
         // A form may move DOM focus to the ribbon. Its cancelled operation
@@ -304,5 +317,5 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
 
   };
 
-  return { wordView, drawingGrid, stylesPane, locateWordTarget, showWordFootnote, openWordCount, wordFileReturn, wrapPreview };
+  return { wordView, drawingGrid, stylesPane, locateWordTarget, showWordFootnote, openWordCount, wordFileReturn, rangeOnLeave, wrapPreview };
 }

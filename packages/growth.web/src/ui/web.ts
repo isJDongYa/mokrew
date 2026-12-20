@@ -127,7 +127,7 @@ function retained<T>(key: string, fallback: T): T {
 }
 const presentationTab = (tab: Tab) => installedTab(tab, 'pptx') && /\.pptx$/iu.test(tab.name);
 const workbookTab = (tab: Tab) => installedTab(tab, 'xlsx');
-const wordTab = (tab: Tab) => installedTab(tab, 'docx') && /\.do[ct][xm]$/iu.test(tab.name);
+const wordTab = (tab: Tab) => installedTab(tab, 'docx');
 
 type OfficeWindow={kind:'word'|'sheet';slot:number;tab:Tab;position?:import('./panels.js').WordTabPosition};
 type WordWindow={id:number;title:string;current:boolean;minimized:boolean;arranged:boolean};
@@ -1505,46 +1505,20 @@ export class Workbench {
     }
   }
 
-  private confirmWordReplacement(path: string): Promise<boolean> {
-    const english = this.language === 'en';
-    const dialog = element('dialog','word-settings word-replace-file');
-    const title = english ? 'Replace existing document?' : '替换同名文档？';
-    dialog.setAttribute('aria-label',title);
-    const target = element('p','',path);
-    target.style.overflowWrap = 'anywhere';
-    const cancel = button(this.tr('cancel'), () => dialog.close(), undefined, 'flat-button');
-    const replace = button(english ? 'Replace' : '替换', () => dialog.close('replace'), undefined, 'primary-button');
-    const footer = element('div','word-settings-footer');
-    footer.append(cancel, replace);
-    dialog.append(element('h2','',title),target,element('p','',english
-      ? 'This file already exists. Replacing it will overwrite its contents.'
-      : '文件已存在。替换后，目标文件的内容将被当前文档覆盖。'),footer);
-    return new Promise(resolve => {
-      dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'replace') };
-      document.body.append(dialog);
-      dialog.showModal();
-      cancel.focus();
-    });
-  }
-
   saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string; format?: string; revision?: number },
-    accepted: () => void | Promise<void>, expectedExtension?: string, notice?:string): void {
-    const extension = document.format === 'docx'
-      ? (expectedExtension && /^\.do[ct][xm]$/iu.test(expectedExtension) ? expectedExtension : /\.do[ct][xm]$/iu.exec(document.name)?.[0] ?? '.docx')
-      : undefined;
-    const name = extension ? document.name.replace(/\.do[ct][xm]$/iu, extension) : document.name;
+    accepted: () => void | Promise<void>, options?: {
+      notice?: string;
+      write?(path: string): Promise<{ name: string; path: string } | undefined>;
+    }): void {
+    const { name } = document;
+    const notice = options?.notice;
     openPathPicker(this, { kind: 'save', notice, nativePresentation: document.format === 'pptx' && this.localRuntime, title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
       name, path: document.path, confirm: async ([path]) => {
         const prepare=scope.id&&this.worksheetBeforeSave.get(scope.id);
         if(prepare)await prepare();
-        if (extension && !/\.do[ct][xm]$/iu.test(path)) path += extension;
-        const replaceWordTarget = document.format === 'docx'
-          ? await this.api<{path:string;version:string;revision:number}|null>('document.save', {...scope, path, checkWordTarget:true})
-          : undefined;
-        if (replaceWordTarget && !await this.confirmWordReplacement(replaceWordTarget.path)) return keepPathPickerOpen;
-        const saved = await this.api<{ name: string; path: string }>('document.save', {
-          ...scope, path, ...(document.format === 'pptx' ? {revision:document.revision} : {}), ...(replaceWordTarget ? {replaceWordTarget} : {}),
-        });
+        const saved = options?.write ? await options.write(path) : await this.api<{ name: string; path: string }>(
+          'document.save', { ...scope, path, ...(document.format === 'pptx' ? { revision: document.revision } : {}) });
+        if (!saved) return keepPathPickerOpen;
         let moved = false;
         for (const editor of Object.values(this.content.editors)) {
           for (const tab of editor.files) {
@@ -2037,13 +2011,18 @@ export class Workbench {
           const save = async (path?: string) => {
             const prepare=item.scope.id&&this.worksheetBeforeSave.get(item.scope.id);
             if(prepare)await prepare();
-            await this.api('document.save', { ...item.scope, path, ...(format==='pptx'?{revision}:{}), ...(word?{revision:item.document?.revision}:{}) });
+            await this.api('document.save', { ...item.scope, path, ...(format === 'pptx' || format === 'docx' ? { revision } : {}) });
             await saveNext(index + 1);
           };
-          if (word && (!item.document.path || item.document.docxRecovery?.source===item.document.path)) {
-            const name=item.document.path ? item.tab.name.replace(/(\.[^.]+)$/u,'-recovered$1') : item.tab.name;
-            this.saveDocumentAs(item.scope,{name,path:item.document.path,format:'docx'},()=>saveNext(index+1));
-          } else if (item.document.path) await save();
+          if (format === 'docx') {
+            const { wordTabDestination, saveWordAs } = await loadDocumentClient('docx');
+            const destination = await wordTabDestination(this, item.scope, { ...item.document, name: item.tab.name });
+            if (destination) {
+              saveWordAs(this, item.scope, destination, () => saveNext(index + 1));
+              return;
+            }
+          }
+          if (item.document.path) await save();
           else this.saveDocumentAs(item.scope, { name: item.tab.name, format, revision }, () => saveNext(index + 1));
           return;
         }
@@ -2153,9 +2132,11 @@ export class Workbench {
     const scope=this.documentScope(tab);
     const doc=await this.api<OpenDocument & {revision:number;docxRecovery?:{source?:string}}>('document.status',scope);
     if (doc.format!=='docx' || !this.editorTabs(tab)?.files.includes(tab)) return false;
-    if (asCopy || !doc.path || doc.docxRecovery?.source===doc.path) {
-      const name=!asCopy && doc.path ? doc.name.replace(/(\.[^.]+)$/u,'-recovered$1') : doc.name;
-      this.saveDocumentAs(scope,{...doc,name},()=>this.markTabDirty(tab,false));
+    const { wordTabDestination, saveWordAs } = await loadDocumentClient('docx');
+    const destination = await wordTabDestination(this, scope, doc, asCopy);
+    if (!this.editorTabs(tab)?.files.includes(tab)) return false;
+    if (destination) {
+      saveWordAs(this, scope, destination, () => this.markTabDirty(tab, false));
       return false;
     }
     if (!doc.dirty) return true;

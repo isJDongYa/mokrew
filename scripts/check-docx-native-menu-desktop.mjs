@@ -1,3 +1,4 @@
+import { nativeWordCommands } from './docx-native-command.mjs';
 import assert from 'node:assert/strict';
 import {chmodSync,copyFileSync,existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -334,11 +335,12 @@ export async function checkCreate(c){
   await d.select(title,title,2,5,true);
   const selection=await range(),primary=await d.status();
   assert.ok(selection.page&&primary.dirty);
+  const ownsMenu=()=>JSON.parse(readFileSync(menu,'utf8')).some(m=>
+    m.route[0]==='窗口'&&m.checked&&m.enabled&&m.route.at(-1).endsWith(' '+name));
+  const actions=await nativeWordCommands(c);
   const origin=async stage=>{
     await d.observe(title);await d.expect(title,value);await ready();
-    await c.until(()=>JSON.parse(readFileSync(menu,'utf8')).some(m=>
-      m.route[0]==='窗口'&&m.checked&&m.enabled&&m.route.at(-1).endsWith(' '+name)
-    ),'the native menu belongs to the original document');
+    await c.until(ownsMenu,'the native menu belongs to the original document');
     const active=await d.status(),current=await range();
     log(stage,{id:active.id,revision:active.revision,dirty:active.dirty,selection:current,tabs:await tabs()});
     assert.equal(active.id,owner);assert.equal(active.revision,primary.revision);
@@ -416,7 +418,10 @@ export async function checkCreate(c){
     for(const route of ['menu','file']){
       const choose=async()=>{
         await ready();
-        if(route==='menu')await send('menuTemplate');
+        if(route==='menu'){
+          await actions.ready(newLabel,()=>hasTemplateCommand()&&ownsMenu());
+          log('template command',{receipts:await actions.press(send,'menuTemplate')});
+        }
         else{
           await click(ribbon+' .office-file-menu');
           await click('.word-file-commands'+choice('新建…')+' + .word-file-expand');

@@ -6,13 +6,13 @@ import { downloadFile } from '@mokrew/workbench/ui/download';
 import type { documentImages } from '@mokrew/document/ui/office-images';
 
 import { encodeBase64, decodeBase64 } from '@mokrew/workbench/ui/values';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { object as obj, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 
-import type { WordFileAction, patchWordProjection, WordHistorySelection, WordPositionChange, WordPaperChange, createWordEditor } from '@mokrew/growth.document.docx/ui';
+import type { WordFileAction, WordTextUpdate, WordHistorySelection, WordPositionChange, WordPaperChange, createWordEditor } from '@mokrew/growth.document.docx/ui';
 import type { createWorkbookSurface, WorkbookEdit } from '@mokrew/growth.document.xlsx/ui';
 
 import type { ConversationReference } from '@mokrew/contracts/references';
-import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wordSaveConflictCode, xlsxSaveConflictCode } from '@mokrew/contracts/document-version';
+import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, xlsxSaveConflictCode } from '@mokrew/contracts/document-version';
 import type { DocumentEntry } from '@mokrew/growth.documents/documents';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -38,8 +38,6 @@ import { createPrintPreviews } from '@mokrew/document/ui/office-print';
 
 import type { Workbench, Panel, WordTabPosition } from '@mokrew/growth.web/ui/web';
 
-import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
-
 type View = Omit<DocumentEntry, 'history' | 'password' | 'modifyPasswordCredential' | 'pending' | 'peerDiskVersion'> & { dirty: boolean; canUndo: boolean; canRedo: boolean;
   sourceState?: 'missing' | 'changed';
   astRevision?: number;
@@ -64,7 +62,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
   app.observeFiles(host, observedPath ? [{ kind: 'file', path: observedPath }] : []);
   const actions = element('div', 'editor-tools');
   const format = element('span', 'document-format');
-  let wordSaveCount = 0;
   let deckEditor: ReturnType<typeof createPresentationEditor>;
   const ribbon = element('div', 'document-ribbon');
   const reading = element('div', 'panel-toolbar pdf-reading-toolbar document-reading-controls');
@@ -90,8 +87,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
   const scope = { id, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
   let document: View | undefined;
   let snapshot: Fields = {};
-  let wordMarkupRevision: number | undefined;
-  let wordTypography: OfficeTypography | undefined;
   let disposed = false;
   let loadController: AbortController | undefined;
   let busy = false;
@@ -134,7 +129,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     if (pdfSurface) return pdfSurface.read(fields, signal);
     const query = fields ?? {page:1, view:'workbench'};
     return preview({
-      ...(mountedFormat !== 'docx' || wordEditor.review.mode === 'markup' ? {} : { reviewMode: wordEditor.review.projection }),
+      ...wordEditor?.revisions.query(),
       ...(document?.format === 'pptx' ? deckEditor.text.request(query.view) : undefined),
       ...query,
     }, signal);
@@ -201,10 +196,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     if (wait && wordEditor) return wordEditor.pair.flushWindow();
     if (wait && pdfSurface) return pdfSurface.commit();
   }
-  let wordSaveError: Error | undefined;
   function save(): Promise<void> {
     if (pdfSurface) return pdfSurface.activity.save(persistDocument);
-    return document?.format === 'pptx' ? deckEditor.activity.save() : saveOtherDocument();
+    if (deckEditor) return deckEditor.activity.save();
+    return wordEditor ? wordEditor.files.saving(persistDocument) : persistDocument();
   }
   const persistDocument = async () => {
     wordEditor?.editing.clipboard.closeResult();
@@ -229,50 +224,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     if(document?.format==='xlsx')await workbookSurface.flushZoom();
     const paperRange = document?.format === 'docx' ? wordEditor.paperRange() : undefined;
     const source = document;
-    if (source?.format === 'docx' && source.dirty && source.path) {
-      const recovered = source.docxRecovery?.source === source.path;
-      const extension = text(obj(snapshot.wordPackage).expectedExtension);
-      // A relabelled package cannot be written back under a different Word identity.
-      if (recovered || (/^\.do[ct][xm]$/iu.test(extension) && !source.path.toLowerCase().endsWith(extension.toLowerCase()))) {
-        const name = recovered ? source.name.replace(/(\.[^.]+)$/u, '-recovered$1') : source.name;
-        app.saveDocumentAs(scope, {name, path:source.path, format:'docx'}, load, extension);
-        return;
-      }
-    }
-    // A concurrent failure may replace this error while the retry is in flight.
-    const retryError = source?.format === 'docx' ? wordSaveError : undefined;
-    let saved: View;
-    const slideSource = document?.format === 'pptx' ? document : undefined;
     const write = (revision?: number) => app.api<View>('document.save', revision === undefined ? scope : { ...scope, revision });
-    try {
-      saved = slideSource ? await deckEditor.saveRevision(slideSource, write) : await write();
-    } catch (error) {
-      if (error instanceof Error && 'code' in error) {
-        if (document?.format === 'docx' && error.code === wordSaveConflictCode) {
-          wordEditor.files.showWordDiskComparison();
+    const slideSource = source?.format === 'pptx' ? source : undefined;
+    let saved: View | undefined;
+    if (source?.format === 'docx') {
+      saved = await wordEditor.files.saveRevision(source, write);
+      if (!saved) return;
+    } else {
+      try {
+        saved = slideSource ? await deckEditor.saveRevision(slideSource, write) : await write();
+      } catch (error) {
+        const codes = { xlsx: xlsxSaveConflictCode, pptx: pptxSaveConflictCode, pdf: pdfSaveConflictCode };
+        if (source && error instanceof Error && 'code' in error && error.code === codes[source.format]) {
+          showOfficeDraftSaveAs(source, source.format);
           return;
         }
-        if (document?.format === 'xlsx' && error.code === xlsxSaveConflictCode) {
-          showOfficeDraftSaveAs(document, 'xlsx');
-          return;
-        }
-        if (document?.format === 'pptx' && error.code === pptxSaveConflictCode) {
-          showOfficeDraftSaveAs(document, 'pptx');
-          return;
-        }
-        if (document?.format === 'pdf' && error.code === pdfSaveConflictCode) {
-          showOfficeDraftSaveAs(document, 'pdf');
-          return;
-        }
+        throw error;
       }
-      if (source?.format === 'docx' && error instanceof Error) wordSaveError = error;
-      throw error;
     }
-    if (retryError && retryError === wordSaveError) {
-      app.dismissError(retryError);
-      wordSaveError = undefined;
-    }
-    if (source?.format === 'docx') wordEditor.saved(source,saved);
     if (source?.format === 'docx' && document === source && saved.cursor === source.cursor && saved.path === source.path) {
       document = saved;
       controls();
@@ -282,13 +251,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     if (slideSource && await acknowledgeSlideSave(slideSource, saved)) return;
     await load(Boolean(slideSource));
   }
-  const saveOtherDocument = async () => {
-    if (document?.format !== 'docx') return persistDocument();
-    wordSaveCount++;
-    paintWordSaveStatus();
-    try { await persistDocument() }
-    finally { wordSaveCount--; paintWordSaveStatus() }
-  };
   function showOfficeDraftSaveAs(source: View, format: 'xlsx' | 'pptx' | 'pdf'): void {
     const className = format + '-save-conflict';
     if (host.querySelector('.' + className + '[open]')) return;
@@ -406,8 +368,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     }
     await pendingMutation;
     if (!document || disposed) return;
-    if(chooseFormat&&document.format==='docx'&&request){
-      wordEditor.files.formatCopy();
+    if (wordEditor) {
+      if (chooseFormat && request) wordEditor.files.formatCopy();
+      else wordEditor.files.saveAs(document);
       return;
     }
     const protection = document.format === 'pptx' ? snapshot.modificationProtection : undefined;
@@ -416,7 +379,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         'The copy will keep its editing restrictions. This password method cannot be verified here. The copy will remain view-only.'])
       : protection === 'hash' ? local(['副本将保留修改密码。重新打开后，编辑前需再次验证。',
         'The copy will keep its modify password. Verify it again to edit after reopening.']) : undefined;
-    app.saveDocumentAs(scope, document, load, document.format === 'docx' ? text(obj(snapshot.wordPackage).expectedExtension) : undefined, notice);
+    app.saveDocumentAs(scope, document, load, { notice });
   }
   const quickSave = button(app.tr('save'), () => {
     if (document?.path) app.act(save);
@@ -734,9 +697,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     await pdfSurface?.print();
   }
 
-  function paintWordSaveStatus(): void {
-    wordEditor?.files.paintSaveStatus(wordSaveCount > 0);
-  }
   function controls(): void {
     if (!document) return;
     if (observedPath !== document.path) {
@@ -759,7 +719,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     if (document.format === 'pptx') deckEditor.activity.sync();
     else if (!pdfSurface) app.markTabDirty(tab, document.dirty);
     wordEditor?.status.refresh();
-    paintWordSaveStatus();
+    wordEditor?.files.paintSaveStatus();
     workbookSurface?.syncStatus(document);
     wordEditor?.editing.proofing.sync();
     reading.hidden = editable;
@@ -889,8 +849,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         get snapshot() { return snapshot },
         get pending() { return pendingMutation },
         get paintSignal() { return request?.signal },
-        get typography() { return wordTypography },
-        get markupRevision() { return wordMarkupRevision },
         get disposed() { return disposed },
         get switchingMode() { return switchingMode },
         get ribbonPaints() { return ribbonPaints },
@@ -998,7 +956,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     mountedFormat = format;
   }
 
-  async function load(preserveInput = false, textUpdate?: { revision: number; paragraph?: string; update: View & {change?: Parameters<typeof patchWordProjection>[5]} },
+  async function load(preserveInput = false, textUpdate?: WordTextUpdate<View>,
     movement?: {from:number; to:number; changes:readonly WordPositionChange[]}): Promise<void> {
     if (disposed) return;
     const generation = ++sequence;
@@ -1023,23 +981,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         if (disposed || controller.signal.aborted || generation !== sequence) return;
         mountControls(state.format);
       }
-      const merge = document?.format === 'docx' ? wordEditor?.mailMerge?.request() : undefined;
-      const markup = mountedFormat === 'docx' && !merge && wordEditor.review.mode === 'markup';
-      const patch = markup && document?.format === 'docx' && wordMarkupRevision === document.revision && textUpdate?.paragraph
-        ? editorUI.get('docx').patchWordProjection(snapshot, id, document.revision, textUpdate.revision, textUpdate.paragraph, textUpdate.update.change)
-        : undefined;
-      const fetched = patch && textUpdate
-        ? { document: textUpdate.update, content: patch }
-        : !merge ? await get(undefined, controller.signal)
-        : await get({ view: 'word-mail-merge-preview', ...merge }, controller.signal).catch(async error => {
-          if (disposed || controller.signal.aborted || generation !== sequence) throw error;
-          // A simultaneous edit can change the source behind the visible row numbers.
-          // Restore the template without trying the old ordinals on a different revision.
-          const template = await get(undefined, controller.signal);
-          if (template.document.revision === merge.revision || controller.signal.aborted || generation !== sequence) throw error;
-          wordEditor?.mailMerge?.leavePreview();
-          return template;
-        });
+      const wordRead = wordEditor && await wordEditor.revisions.read(get, controller.signal, textUpdate);
+      const fetched = wordRead ? wordRead.fetched : await get(undefined, controller.signal);
       const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
       if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
       if (value.document.format !== mountedFormat) throw new Error('文档类型已改变，请重新打开');
@@ -1071,66 +1014,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         restorePresentation = update.restore;
       }
       const textOnly = value.document.format === 'docx' && value.document.revision === textUpdate?.revision;
-      if (value.document.format === 'docx' && ((changed && !textOnly) || !wordTypography)) {
-        const typography = await editorUI.get('docx').readWordTypography(list(obj(value.content.word).fonts), resource =>
-          app.api<{ base64: string }>('document.resource', { ...scope, resource },controller.signal),wordTypography);
+      if (wordEditor) {
+        await wordEditor.revisions.prepareFonts(value.content, changed && !textOnly, controller.signal);
         if (disposed || controller.signal.aborted || generation !== sequence) return;
-        if(typography!==wordTypography){
-          for (const face of wordTypography?.faces ?? []) window.document.fonts.delete(face);
-          for (const face of typography.faces) window.document.fonts.add(face);
-          wordTypography = typography;
-        }
       }
       if (changed && !textOnly) pictures?.clear();
-      if (!document && value.document.format === 'docx') {
-        wordEditor.editing.edits.selection = wordEditor.recover(value.document.revision);
-        if (!wordEditor.editing.edits.selection && !value.document.path && value.document.mode==='edit') {
-          const blocks=list(obj(value.content.word).blocks);
-          const first=blocks[0];
-          if (blocks.length===1 && first?.id && first.type==='paragraph' && !text(first.text))
-            wordEditor.editing.edits.selection=editorUI.get('docx').wordParagraphSelection(text(first.id),0,0);
-        }
-        wordEditor.controls.restoreLayout(value.content);
-      }
-      if (movement && document?.format === 'docx' && document.revision === movement.from
-        && value.document.revision === movement.to && wordEditor.editable() && !wordEditor.editing.typing.events.composing
-        && documentRoot.contains(window.document.activeElement)) {
-        // Use the most recent paper selection. The reader may have moved it
-        // since the status request. A skipped revision is never guessed.
-        const range = wordEditor.paperRange();
-        if (range) {
-          const start = editorUI.get('docx').mapWordPoint(range.start, movement.changes);
-          const end = editorUI.get('docx').mapWordPoint(range.end, movement.changes);
-          wordEditor.editing.edits.selection = { ...range, start, end };
-          // An Agent command knows its edit site, not the user's live caret.
-          // Keep the viewer's own endpoints for one identified history step.
-          // A page break or section change may move the whole selection
-          // without changing any text offsets. Its history step still needs
-          // the viewer's range when undo rebuilds the paper.
-          if (movement.to === movement.from + 1 &&
-              value.document.cursor === document.cursor + 1) {
-            wordEditor.editing.edits.history.record(value.document.cursor, range, wordEditor.editing.edits.selection);
-          }
-        }
-      }
-      const sameWordView = patch && document?.mode === 'edit' && value.document.mode === 'edit'
-        && document.path === value.document.path && document.format === 'docx' && value.document.format === 'docx'
-        && wordEditor.target.paragraph?.id === textUpdate?.paragraph && wordEditor.target.start === wordEditor.target.end;
-      if (value.document.format === 'docx' && value.document.path && document?.path !== value.document.path && tab.localFile)
-        editorUI.get('docx').rememberWordDocument(app, tab.workspaceId, value.document.path);
-      if (wordEditor?.editing.proofing.suggestionsOpen && (value.document.revision!==document?.revision
-          || value.document.mode!=='edit' || value.document.id!==document?.id)) app.popups.close();
+      const sameWordView = wordRead && wordEditor.revisions.beforePublish(value, wordRead.patched, textUpdate?.paragraph, movement);
       document = value.document;
       snapshot = value.content;
-      wordMarkupRevision = document.format === 'docx' && markup ? document.revision : undefined;
-      if (patch) documentRoot.dataset.wordParagraphRevision = String(document.revision);
-      else delete documentRoot.dataset.wordParagraphRevision;
+      if (wordRead) wordEditor.revisions.published(wordRead.markup, wordRead.patched);
       deckEditor?.projection.published(document);
-      if (document.format === 'docx' && wordEditor.review.displayMode !== 'markup') {
-        if (list(obj(snapshot.word).revisions).length || list(obj(snapshot.word).comments).length) {
-          wordEditor.review.resetEmptyDisplay();
-        } else if (wordEditor.review.mode !== 'markup') wordEditor.review.setMode('markup');
-      }
       const restoreSearch = pdfSurface?.window.publish();
       // A verified single-paragraph patch cannot change the view mode,
       // protection or pane settings. Keep command targets synchronous but
@@ -1141,7 +1034,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         content();
       } else if (sameWordView) {
         app.markTabDirty(tab, document.dirty);
-        paintWordSaveStatus();
+        wordEditor?.files.paintSaveStatus();
       }
       if (wordEditor) {
         wordEditor.windowState.restore(wordTabPositions.get(tab));
@@ -1305,15 +1198,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     },
     get flushEdits() {
       if (document?.format === 'pptx') return deckEditor.flushEdits;
-      if (document?.format === 'docx') return async (reason?: 'close' | 'workspace' | 'tab') => {
-        if (reason) wordEditor.stopReading();
-        // A submitted paragraph is retained by the document queue when the tab leaves.
-        if (reason === 'tab' && !wordEditor.pair.pending && !wordEditor.pair.composing && wordEditor.editing.paragraph.submitted === pendingMutation &&
-            !wordEditor.equations.changed && !wordEditor.editing.typing.events.composing) return;
-        await commitInput(true);
-        await wordEditor.equations.commit();
-        await pendingMutation;
-      };
+      if (wordEditor) return wordEditor.flushEdits;
       return pdfSurface?.flush ?? workbookSurface?.flush;
     },
     dispose: () => {
@@ -1321,11 +1206,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       if (position) wordTabPositions.set(tab, position);
       deckEditor?.leave();
       pdfSurface?.window.leave();
-      const editingWord = document?.format === 'docx' && wordEditor.editable();
+      const editingWord = wordEditor?.windowState.leave();
       const editingSheet = workbookSurface?.input.leave();
       const editingPresentation = document?.format === 'pptx' && document.mode === 'edit';
       if (editingWord || editingSheet || editingPresentation) {
-        if (editingWord && document) wordEditor.remember(document.revision,wordEditor.currentRange());
         commitInput();
         const pending = Promise.resolve().then(async () => {
           if (editingPresentation) await deckEditor.activity.saving;
@@ -1348,7 +1232,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       officeRibbon.dispose();
       printPreviews.dispose();
       editorUI.detach();
-      for (const face of wordTypography?.faces ?? []) window.document.fonts.delete(face);
       pictures?.clear();
     },
   };

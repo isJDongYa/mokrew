@@ -1,3 +1,4 @@
+import { nativeWordCommands } from './docx-native-command.mjs';
 import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,readFileSync,renameSync,statSync} from 'node:fs';
@@ -155,12 +156,9 @@ export async function checkNativeIdentity(context){
     const ids=[],points=[];
     // Check receipt independently of the visible result. Choosing an
     // already active recent document deliberately keeps its current view.
-    await evaluate('window.fileIdentityMenu=[];window.mokrew.onWordMenu((_token,version,index)=>window.fileIdentityMenu.push([version,index]));true');
+    const actions=await nativeWordCommands(context);
     const press=async(...args)=>{
-      const n=await evaluate('window.fileIdentityMenu.length');
-      await send(...args);
-      await until(()=>evaluate('window.fileIdentityMenu.length==='+ (n+1)),'native command received '+args[1]);
-      note('native command',{group:args[0],title:args[1],events:await evaluate('window.fileIdentityMenu')});
+      note('native command',{group:args[0],title:args[1],events:await actions.press(send,...args)});
     };
     const position=async(i,offset)=>{
       const p=(await d.word()).blocks[1];
@@ -185,7 +183,7 @@ export async function checkNativeIdentity(context){
           await evaluate('document.title')===title;
       },stage+' menu, title, recent order and document identity').catch(async error=>{
         note(stage+' timeout',{recent:recent(),workspace:open(),tabs:await ui(),id:await activeDocument(),
-          title:await evaluate('document.title'),commands:await evaluate('window.fileIdentityMenu||[]'),
+          title:await evaluate('document.title'),commands:await actions.receipts(),
           focus:await evaluate('({active:document.hasFocus(),dialog:!!document.querySelector("dialog[open]"),element:document.activeElement?.className})')});
         throw error;
       });
@@ -203,17 +201,8 @@ export async function checkNativeIdentity(context){
       assert.deepEqual(point,points[i]);
       const p=(await d.word()).blocks[1];assert.ok(p.text.endsWith(tag(i)));
       await shot('native-identity-'+stage);
-      // An edit, a page focus and a tab switch can each replace the native
-      // menu. Do not start an AX traversal across two menu generations.
-      const path=join(context.savedChecklistSamples,'menu-items.json');
-      let generation,stableSince;
-      await until(async()=>{
-        const stamp=statSync(path).mtimeMs;
-        if(stamp!==generation) {generation=stamp;stableSince=performance.now();return false}
-        return performance.now()-stableSince>=200&&await evaluate('document.hasFocus()')&&
-          JSON.stringify(open())===JSON.stringify(workspace)&&JSON.stringify(recent())===JSON.stringify(order);
-      },stage+' stable foreground menu');
-
+      await actions.ready(stage,()=>JSON.stringify(open())===JSON.stringify(workspace)&&
+        JSON.stringify(recent())===JSON.stringify(order));
     };
     await add(0);await position(0,4);await check(0,'first',1);
     await add(1);await position(1,11);await check(1,'second');
@@ -290,7 +279,6 @@ export async function checkAll(context){
   await verify(0,true);await verify(1,false);await verify(2,true);
   finish('UI-Z036');
 }
-
 
 async function withPins(context,key,size=4){
   const controls=await batch(context,key,size),{ui,d,run,right}=controls;

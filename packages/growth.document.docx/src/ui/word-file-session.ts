@@ -1,5 +1,8 @@
+import { wordSaveConflictCode } from '@mokrew/contracts/document-version';
+import { wordFieldProfile } from './word-field-profile.js';
+import { saveWordAs, wordFileExtension, wordSaveDestination } from './word-save.js';
 import { wordFormatCopy } from './word-file-menu.js';
-import { object } from '@mokrew/contracts/field-values';
+import { object, stringValue } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { button } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -13,9 +16,9 @@ import type { WordEditorHost } from './word-editor.js';
 
 type Source = NonNullable<WordEditorHost['document']>;
 type FileHost = Pick<WordEditorHost, 'app' | 'scope' | 'tab' | 'document' | 'ribbon' | 'paintSignal' | 'snapshot' |
-  'applyCommand' | 'commitInput' | 'pending' | 'lifetime' | 'disposed' | 'status'>;
+  'applyCommand' | 'commitInput' | 'pending' | 'lifetime' | 'disposed' | 'status' | 'reload'>;
 
-export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElement, editable: () => boolean, fileReturn: () => () => void) {
+export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElement, editable: () => boolean, fileReturn: (switching?: boolean) => () => void) {
   const { app, scope, tab, ribbon, applyCommand, commitInput, status } = shell;
   const { id } = scope;
   const local = (caption: Caption) => officeLabel(app, caption);
@@ -33,7 +36,7 @@ export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElem
     if (!shell.disposed && app.activeEditorFile()?.localFile === path) rememberWordDocument(app, tab.workspaceId, path);
   }
   function chooseLocalWordDocument() {
-    openWordDocument(app, tab.workspaceId, openLocalWordDocument, fileReturn());
+    openWordDocument(app, tab.workspaceId, openLocalWordDocument, fileReturn(true));
   }
   function wordSourceAction(run: (source: Source, signal: AbortSignal) => HTMLDialogElement | undefined) {
     return () => app.act(async () => {
@@ -130,7 +133,53 @@ export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElem
     });
   }
 
-  function paintSaveStatus(saving: boolean): void {
+  let savingCount = 0;
+  let saveError: Error | undefined;
+  const expectedExtension = () => stringValue(object(shell.snapshot.wordPackage).expectedExtension);
+  const extension = (name: string) => wordFileExtension(name, expectedExtension());
+
+  function saveAs(source: Source) {
+    saveWordAs(app, scope, wordSaveDestination(source, true, expectedExtension())!, () => shell.reload());
+  }
+
+  async function saving(commit: () => Promise<void>) {
+    savingCount++;
+    paintSaveStatus();
+    try { await commit() }
+    finally { savingCount--; paintSaveStatus() }
+  }
+
+  async function saveRevision<T extends Source>(source: T, write: () => Promise<T>): Promise<T | undefined> {
+    if (source.dirty) {
+      const destination = wordSaveDestination(source, false, expectedExtension());
+      if (destination) {
+        saveWordAs(app, scope, destination, () => shell.reload());
+        return;
+      }
+    }
+    // A later failure may replace this error before a pending retry succeeds.
+    const retry = saveError;
+    let saved: T;
+    try {
+      saved = await write();
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === wordSaveConflictCode) {
+        showWordDiskComparison();
+        return;
+      }
+      if (error instanceof Error) saveError = error;
+      throw error;
+    }
+    if (retry && retry === saveError) {
+      app.dismissError(retry);
+      saveError = undefined;
+    }
+    wordFieldProfile(app, source).saved(saved);
+    return saved;
+  }
+
+  function paintSaveStatus(): void {
+    const saving = savingCount > 0;
     wordBackupStatus.hidden=shell.document?.format!=='docx'||!shell.document.path;
     wordBackupStatus.disabled=saving;
     wordDirtyStatus.hidden = shell.document?.format !== 'docx' || !shell.document.dirty && !saving;
@@ -146,7 +195,7 @@ export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElem
   }
   shell.lifetime.addEventListener('abort', () => wordComparison?.dispose(), { once: true });
   return {
-    encryptCopy, wordDetails, wordVersions, newWordDraft, chooseWordComparison, showWordDiskComparison,
+    encryptCopy, wordDetails, wordVersions, newWordDraft, chooseWordComparison, extension, saving, saveAs, saveRevision,
     chooseLocalWordDocument, openLocalWordDocument, openWordVersionCopy, paintSaveStatus, formatCopy,
   };
 }

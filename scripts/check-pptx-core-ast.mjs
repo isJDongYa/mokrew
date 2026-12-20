@@ -1,4 +1,5 @@
-import { tree } from './document-check.mjs';
+import { documentCheck, tree } from './document-check.mjs';
+import { largeInputs } from './pptx-checks/support/large-inputs.mjs';
 import { checkEmbeddedCells, hasWorkbookEditor } from './pptx-checks/support/chart-sources.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,8 +12,10 @@ import { unzipSync, zipSync } from 'fflate';
 
 // Test the emitted runtime used by the desktop and the Agent. A missing
 // instrumented export is a test failure, even when a counter stays at zero.
-const fixtures = join(resolve(process.argv[2] ?? '../../test_echo_code/test1'), '__echoink_document_fixtures__', 'pptx');
-const probes = new Set(['materializePptxPresentationAst', 'compilePptxArchive',
+if (process.argv[2]) process.env.MOKREW_TEST1_DIR = resolve(process.argv[2]);
+const { fixtures } = documentCheck('pptx', 'core-ast');
+const rendering = new Set(['paintText', 'renderPage', 'readPptxResourceBytes', 'decodePptxStaticPicture']);
+const probes = new Set([...rendering, 'materializePptxPresentationAst', 'compilePptxArchive',
   'parsePptxPresentationAst', 'readPptxAgentView']);
 const seen = new Set();
 const calls = [];
@@ -35,6 +38,7 @@ registerHooks({
     const source = Buffer.from(result.source).toString().replace(/export function (\w+)\([^\n]*\) \{/gu, (match, name) => {
       if (!probes.has(name)) return /^(read|write)OoxmlArchive/u.test(name) ? match + 'globalThis.__pptxZipProbe?.("' + name + '");' : match;
       seen.add(name);
+      if (rendering.has(name)) return match + 'globalThis.__pptxRenderProbe?.("' + name + '");';
       return match + 'globalThis.__pptxCoreProbe("' + name + '");';
     });
     return { ...result, source: url.endsWith('/pptxRuntime/compiler/package.js')
@@ -2258,7 +2262,6 @@ test('K018/252/273 | stale group paths fail, expected page pixels do not excuse 
   });
 });
 
-
 test('K061/062/064/205/209/210/212 | bit-identical no-op, dual compiler and conformance matrix including signed and opaque packages', () => {
   const opaque = readFileSync(join(fixtures, 'comparison-36-opaque-mce-lexicals.pptx'));
   for (const key of ['31', '36', '37', '38', '39', '71', 'X36']) {
@@ -2959,7 +2962,6 @@ test('K141 | replay keeps keys allocated by insert and subdivision, corrupt jour
   });
 });
 
-
 test('K022 | page, thread and reply selectors see one new reply value without updating another page or its text', () => {
   const d = doc('52');
   const page = { scope: 'comments', page: 2, detail: true };
@@ -3071,7 +3073,6 @@ test('K142 | fixture 28 preserves 2D merges, total widths, rounding and final ro
     assert.equal(last.ast(), snapshot);
   }
 });
-
 
 async function withCoreService(run) {
   const { RunningTree } = await from('tree', 'startup.js');
@@ -3226,7 +3227,6 @@ test('K211 | actual writer output truncated or validly repacked with a broken ta
     assert.equal(d.ast(), committed);
   }));
 
-
 // Subprocess exits inside the filesystem adapter. No finally blocks get a chance
 // to settle the pending save. A second runtime must decide from the disk hash.
 async function exitDuringSave(startup, area, point) {
@@ -3299,7 +3299,6 @@ test('K217 | a real process exit either side of the rename recovers the right cu
     }
   }
 });
-
 
 test('K215/216 | disk full after partial staging, failed rename, lost publication acknowledgement, backup and saved cursor', () =>
   withCoreService(async ({ files, area, openCopy }) => {
@@ -3379,7 +3378,6 @@ test('K215/216 | disk full after partial staging, failed rename, lost publicatio
     assert.equal((await status()).dirty, true);
     assert.equal(text(d), 'Unsaved again');
   }));
-
 
 test('K012 | new, recovered and imported titles use one Editor and a single undo cursor', async () => {
   const { createInitialPptxAst } = await runtime('ast/initial.js');
@@ -6116,7 +6114,6 @@ test('K197 07 one-cell change invalidates one page only and matches forced redra
   }
 });
 
-
 test('K147 30 cell override and banded style stay distinct through palette changes, scoped reset and cold recompile',()=>{
   const d=doc('30'), table={slideId:'256',shapeId:'6'}, a='6:cell:3:1', b='6:cell:3:2';
   const cell=(session,cellId=a)=>read(session,{scope:'table',...table,cellId,detail:true}).pptx;
@@ -6173,7 +6170,6 @@ test('K148 44 two conflicting declarations produce one segment and one intersect
     assert.deepEqual(renderPage(current,{page:1,width:1600,noCache:true}).bytes,updated.bytes);
   }
 });
-
 
 test('K083 04 and 40 centered fit and cover transform page, layout and master frames once, not notes or group coordinates',()=>{
   const resize={kind:'presentation.setSlideSize',type:'screen16x9',width:12192000,height:6858000};
@@ -6254,7 +6250,6 @@ test('K125 rotated visual bounds align to page or selection and distribute gaps;
   assert.equal(d.ast(),root);
 });
 
-
 test('K122 43 and 160-page 70 retain native cubics, quadratic, closed contour and arc when moving one control',()=>{
   const part='ppt/slides/composite160.xml';
   const custom=Buffer.from(unzipSync(bytes('43'))['ppt/slides/slide1.xml']).toString().match(/<a:custGeom[\s\S]*?<\/a:custGeom>/u)[0];
@@ -6311,7 +6306,6 @@ test('K127 43 one gradient stop only, native caps and transparency, distinct no-
   assert.deepEqual(get(reopen(d)).fill,transparent);
   assert.equal(image(d),none);
 });
-
 
 test('K153 K196 07 zoomed chart hits resolve native point IDs after series sorting, filtering and reload',()=>{
   const source=doc('07'), path=shape(source,'5',1).partPath;
@@ -6401,7 +6395,6 @@ test('K136 25 and 26 preserve vector source, recolor one shared instance and ide
   }
 });
 
-
 test('K265 31 formulas and protected child sheets reject partial cache-only edits before the next render',()=>{
   const chart=shape(doc('31'),'6',1),path=chart.sourceWorkbook.partPath;
   for(const condition of ['formula','protected']){
@@ -6427,7 +6420,6 @@ test('K265 31 formulas and protected child sheets reject partial cache-only edit
     assert.equal(image(),raster);
   }
 });
-
 
 function verifyCharacterLocations(d,target,expected) {
   const snapshot=read(d,{}).snapshot;
@@ -6515,7 +6507,6 @@ test('K259 same theme name, two color maps and different role bindings retain th
     d.close();
   }
 });
-
 
 test('K088 40 live theme mapping reaches text, shapes, cells and chart tints but identical fixed RGB stays fixed',()=>{
   const parts=unzipSync(bytes('07')),path=shape(doc('07'),'5',1).partPath;
@@ -7274,4 +7265,95 @@ if (process.env.MOKREW_PPTX_EXTERNAL_EDIT) test('AB-06 | External S1 wins before
     }
   });
   writeFileSync(join(output, 'AB06.json'), JSON.stringify(record,null,2)+'\n');
+});
+
+function expandedDeck(count) {
+  const seed = doc('07');
+  try {
+    const {slides} = seed.ast().presentation;
+    const commands = Array.from({length:count-slides.length},(_,i) => ({
+      kind:'presentation.duplicateSlide', slideId:slides[0].id, position:slides.length+i,
+    }));
+    assert.ok(seed.apply({kind:'document.batch',commands}).changed);
+    return seed.serialize({archiveMode:'incremental'});
+  } finally { seed.close() }
+}
+
+const sizes = process.env.MOKREW_PPTX_EXPANDED_DECKS === '1' ? [30,100,300] : [30];
+const staged = sizes.map(count => ({label:'07 | '+count+' slides',count,load:() => expandedDeck(count)}));
+for (const {label,load,count} of [...staged,...largeInputs()]) test(label+' | staged reads, edit and history', () => {
+  const d = open('expanded.pptx',load());
+  const pictures = [], archives = [];
+  globalThis.__pptxRenderProbe = name => pictures.push(name);
+  globalThis.__pptxZipProbe = name => archives.push(name);
+  try {
+    const initial = d.ast(), {slides} = initial.presentation;
+    if (count) assert.equal(slides.length,count);
+    else assert.ok(slides.length >= 100);
+    const last = slides.at(-1), tail = last.elements.find(shape => shape.textBody?.paragraphs.length);
+    if (count) assert.ok(tail);
+    const selector = tail ? {scope:'text',slideId:last.id,shapeId:tail.id} : {scope:'slide',slideId:last.id};
+    astOnly(() => {
+      const roster = read(d,{scope:'slides',limit:10});
+      assert.equal(roster.pptx.slides.total,slides.length);
+      assert.throws(() => d.preview({view:'pptx-agent-ast',selector,signal:AbortSignal.abort()}),{name:'AbortError'});
+      const current = read(d,selector);
+      assert.equal(current.snapshot,roster.snapshot);
+      if (tail) assert.equal(current.pptx.paragraphs.total,tail.textBody.paragraphs.length);
+      else assert.equal(current.pptx.slide.slideId,last.id);
+      assert.deepEqual(pictures,[]);
+      assert.equal(d.ast(),initial);
+    });
+    const first = slides[0], target = first.elements.find(shape => shape.type==='shape' && shape.text && !shape.locks?.noTextEdit);
+    if (count) assert.ok(target);
+    let operation = {kind:'presentation.setSlideHidden',slideId:first.id,hidden:!first.hidden};
+    if (target) {
+      const segmenter = new Intl.Segmenter('en',{granularity:'grapheme'});
+      const end = segmenter.segment(target.text).containing(target.text.length-1);
+      const replacement = target.text.slice(0,end.index)+(end.segment==='!' ? '?' : '!');
+      operation = {kind:'presentation.replaceText',slideId:first.id,search:target.text,replacement};
+    }
+    const edited = astOnly(() => d.apply(operation));
+    assert.ok(edited.changed);
+    assert.deepEqual(pictures,[]);
+    assert.deepEqual(archives,[]);
+    const changed = d.ast();
+    assert.notEqual(initial,changed);
+    assert.notEqual(changed.presentation.slides[0],first);
+    for (let n=1; n<slides.length; n++) assert.equal(slides[n],changed.presentation.slides[n]);
+    astOnly(() => {
+      const {layoutHash} = read(d,{scope:'layout',page:1}).pptx;
+      for (const width of [240,1280]) {
+        const {bytes,metadata} = d.preview({view:'pptx-agent-page',selector:{page:1,width}});
+        assert.ok(bytes.length && metadata.width===width);
+        assert.equal(metadata.layoutHash,layoutHash);
+      }
+    });
+    assert.ok(pictures.includes('renderPage'));
+    if (target) assert.ok(pictures.includes('paintText'));
+    assert.deepEqual(archives,[]);
+    assert.equal(d.lastCompilation(),undefined);
+    const saved = d.serialize({archiveMode:'incremental'});
+    assert.equal(calls.filter(name => name==='compilePptxArchive').length,1);
+    assert.deepEqual(d.lastCompilation().changedParts,[first.partPath]);
+    const checkpoint = [calls.length,pictures.length,archives.length];
+    for (let i=0; i<10; i++) {
+      assert.ok(d.undo());
+      assert.equal(d.ast(),initial);
+      assert.ok(d.redo());
+      assert.equal(d.ast(),changed);
+    }
+    assert.deepEqual([calls.length,pictures.length,archives.length],checkpoint);
+    const cold = open('reopened.pptx',saved);
+    try {
+      assert.equal(cold.ast().presentation.slides.length,slides.length);
+      if (target) assert.equal(shape(cold,target.id).text,operation.replacement);
+      else assert.equal(cold.ast().presentation.slides[0].hidden,operation.hidden);
+      assert.equal(cold.ast().presentation.slides.at(-1).id,last.id);
+    } finally { cold.close() }
+  } finally {
+    delete globalThis.__pptxRenderProbe;
+    delete globalThis.__pptxZipProbe;
+    d.close();
+  }
 });
