@@ -389,6 +389,42 @@ test('DOCX-K-158 from floating to inline and back after an insertion restores au
   });
 });
 
+test('DOCX-K-158 dormant wrapping belongs to the live picture, separate from its file projection',()=>{
+  const name='docx-24-gantry-clearance-anchors.docx',s=load(name);
+  const outline=drawing(s).anchor.polygon;
+  assert.ok(outline.points.length>3);
+  const pictures=word=>[
+    ...word.blocks.filter(b=>b.type==='image' && b.drawingId==='1'),
+    ...Array.from(paragraphs(word.blocks)).flatMap(p=>p.runs.map(r=>r.image).filter(i=>i?.drawingId==='1')),
+  ];
+  const check=(doc,available)=>{
+    const content=pictures(doc.ast().word);
+    assert.equal(content.length,2);
+    for(const image of content) assert.ok(!Object.hasOwn(image,'savedWrapOutline'));
+    const controls=pictures(doc.preview().word);
+    assert.equal(controls.length,2);
+    for(const image of controls) assert.ok(!Object.hasOwn(image,'savedWrapOutline'));
+    assert.deepEqual(doc.preview().wordEditHints,available ? {restorableBodyOutlines:['1']} : undefined);
+  };
+  for(const change of [{placement:'inline'},{wrap:'square'},{wrap:'top-bottom'}]){
+    checkpoint(s,modifyPicture(change));
+    check(s,true);
+    const file=s.saveAs('k158-dormant.docx');
+    const cold=open(name,file);
+    assert.deepEqual(pictures(cold.ast().word),pictures(s.ast().word));
+    assert.deepEqual(drawing(cold),drawing(s));
+    const word=doc=>JSON.parse(JSON.stringify(doc.preview().word,(k,v)=>k==='sourceSpan'?undefined:v));
+    assert.deepEqual(word(cold),word(s));
+    check(cold,false);
+    check(s,true);
+    cold.close();
+    checkpoint(s,modifyPicture(change.placement ? {placement:'floating'} : {wrap:'tight'}));
+    assert.deepEqual(drawing(s).anchor.polygon,outline);
+    check(s,false);
+  }
+  s.close();
+});
+
 const register='docx-40-field-register.docx';
 test('DOCX-K-177 nested instruction results do not displace either visible field boundary',()=>{
   const input=unzipSync(fixture(register)),key='word/document.xml';

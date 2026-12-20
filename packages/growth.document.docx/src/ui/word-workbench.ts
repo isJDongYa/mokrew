@@ -23,6 +23,7 @@ export type WordWorkbench = OfficeView & {
   previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
   transparentWordPicture?: (picture:Fields)=>void;
   processWordPictures?: (task:import('./word-picture-batch.js').WordPictureTask,id:string)=>void;
+  canRestoreWordOutline?: (drawingId: string) => boolean;
   wordPictureImage?: (drawingId:string)=>HTMLImageElement|null;
   previewWordWrap?: (drawingId: string, wrap?: string) => void;
   wordStyles?: ReturnType<typeof wordStylePane>;

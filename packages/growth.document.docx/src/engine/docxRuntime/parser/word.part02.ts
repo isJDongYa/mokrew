@@ -618,6 +618,10 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
           ? {href:active.target,...optional('tip',getOoxmlAttribute(click,'','tooltip')),
              ...optional('history',getOoxmlAttribute(click,'','history')===undefined?undefined:
                ['true','1'].includes(getOoxmlAttribute(click,'','history')))} : undefined;
+        if (primary && drawingId && savedOutline && !anchor?.polygon &&
+            sourcePartPath === context.documentPart && (!context.storyOwner || context.storyOwner === context.documentPart)) {
+            context.pkg.restorableBodyOutlines?.add(drawingId);
+        }
         // Preserve the deferred raster properties on this fresh image.
         output.push(Object.assign(sources, {
             type: 'image',
@@ -640,7 +644,6 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...(['1','true'].includes(getOoxmlAttribute(primaryTransform,undefined,'flipV')) ? { flipV:true } : {}),
             ...optional('anchor', anchor),
             ...optional('crop', crop),
-            ...(primary && savedOutline && !anchor?.polygon ? {savedWrapOutline:true} : {}),
             ...(primary && wordPictureMask(primary)),
             ...(primary && readWordAspectLock(primary) ? {lockAspect:true} : {}),
             ...optional('pictureStyle',primary && readWordPictureStyle(primary)),

@@ -354,8 +354,9 @@ function tightPictureOutline(image:HTMLImageElement|undefined|null,picture:Field
 export function wordPictureWrapActions(view: WordWorkbench, picture: Fields, radio: boolean) {
   const tools = view.tools;
   const anchor = object(picture.anchor);
-  const authored=picture.savedWrapOutline===true || Array.isArray(object(anchor.polygon).points);
-  const sample=()=>authored?undefined:tightPictureOutline(view.wordPictureImage?.(stringValue(picture.drawingId)),picture);
+  const drawingId = stringValue(picture.drawingId);
+  const authored = Array.isArray(object(anchor.polygon).points) || !!view.canRestoreWordOutline?.(drawingId);
+  const sample=()=>authored?undefined:tightPictureOutline(view.wordPictureImage?.(drawingId),picture);
   const outline = authored || !!sample();
   const modes = [
     ['inline', ['嵌入型', 'In line with text'], { placement: 'inline' }],
@@ -370,7 +371,6 @@ export function wordPictureWrapActions(view: WordWorkbench, picture: Fields, rad
     : anchor.wrap === 'none' ? anchor.behindText === true ? 'behind' : 'front' : anchor.wrap;
   const icons = { inline: 'align-left', square: 'square', tight: 'text-wrap', through: 'layers',
     'top-bottom': 'arrow-up-down', behind: 'image', front: 'bring-to-front' };
-  const drawingId = stringValue(picture.drawingId);
   return modes.map(([id, label, value]) => ({
     label: tools.label(label), icon: !radio && active === id ? 'check' : icons[id], ...(radio ? { checked: active === id } : {}),
     ...(radio && view.previewWordWrap ? { preview: (show: boolean) =>

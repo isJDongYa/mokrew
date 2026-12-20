@@ -358,6 +358,10 @@ export function createWordEditor(shell: WordEditorHost) {
   const { encryptCopy, wordDetails, chooseWordComparison } = files;
   wordWorkspace = createWordWorkspace(wordSession, wordEditing, {
     view, navigation, properties, workspace, wordPreferenceKey, officeRibbon, syncDisplay, syncRibbon,
+    canRestoreWordOutline(id) {
+      const ids = obj(shell.snapshot.wordEditHints).restorableBodyOutlines;
+      return !wordSession.inStory && Array.isArray(ids) && ids.includes(id);
+    },
     get nav() { return wordNav },
     grouping: drawing.grouping,
     get objectsSelected() { return wordObjectInspector },

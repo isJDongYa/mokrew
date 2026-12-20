@@ -33,6 +33,7 @@ type WordWorkspaceHost = {
   readonly nav: ReturnType<typeof createWordNavigation>;
   readonly grouping: ReturnType<typeof wordGroupSelection>;
   readonly objectsSelected: boolean;
+  canRestoreWordOutline(id: string): boolean;
   selectObjects(): void;
   toggleBox(mode: 'objects' | 'cells'): void;
   goto(): void;
@@ -154,6 +155,7 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
   const wordView: WordWorkbench = {
     ...view,
     wordStyles: stylesPane,
+    canRestoreWordOutline: ops.canRestoreWordOutline,
     selectFieldSource: ops.fieldSource,
     openWordBookmark:name=>ops.nav.openBookmark(name),
     wordLinkLocation:()=>({path:context.document?.path,workspace:context.tab.workspaceId}),

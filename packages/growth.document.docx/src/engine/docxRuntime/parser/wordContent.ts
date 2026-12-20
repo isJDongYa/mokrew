@@ -25,7 +25,11 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
   const office = officePackageFromArchive(entries);
   const pictureBytes = path => entries.get(office.resolvePartPath(path));
   const partTypes = new Map(parts.map(({path,contentType}) => [path,contentType]));
-  const parsed = parseWordContent({ ...office, pictureBytes, readXmlPart, relationshipsBySource, partTypes }, addResource, documentPart);
+  // Native edit history may hold an inactive contour outside the serialized
+  // drawing. Scope the command hint to this body snapshot and exclude it
+  // from the document content used by layout, comparison and cold replay.
+  const restorableBodyOutlines = new Set<string>();
+  const parsed = parseWordContent({ ...office, restorableBodyOutlines, pictureBytes, readXmlPart, relationshipsBySource, partTypes }, addResource, documentPart);
   const word = bindWordIntrinsicFields(bindWordPropertyFields(parsed,properties),documentPart);
   for(const font of [...word.fonts,...(word.glossaryDefinitions?.fonts??[])])for(const variant of font.embeddings??[]){
     const bytes=entries.get(variant.partPath);
@@ -39,6 +43,7 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
   return {
     word,
     standard,
+    ...(restorableBodyOutlines.size ? { wordEditHints: { restorableBodyOutlines: [...restorableBodyOutlines] } } : {}),
     resources,
     wordPackage: {
       documentPart, identity, contentType, partCount: parts.length, expectedExtension,
