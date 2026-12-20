@@ -397,9 +397,12 @@ function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normal
 function describeObject(object: Fields, location: Location, equation: boolean) {
   const kind = equation ? 'equation' : String(object.drawingKind ?? (object.type === 'image' ? 'image' : 'retained'));
   const box=object.box as Fields | undefined;
+  const diagram=object.diagram as Fields | undefined;
   const commands: Record<string, string[]> = {
     image: ['word.setImageProperties','word.replaceImage'],
-    chart: ['word.updateChart'], diagram: ['word.updateDiagram','word.refreshDiagramDrawing'],
+    chart: ['word.updateChart'], diagram: ['word.updateDiagram',...(diagram?.cachedDrawing?['word.refreshDiagramDrawing']:[]),
+      ...(diagram?.canAppendNode||diagram?.hierarchy?['word.insertDiagramNode']:[]),
+      ...(diagram?.hierarchy?['word.changeDiagramLevel','word.deleteDiagramNode']:[])],
     ink: ['word.updateInk'],
     'text-box': ['word.updateDrawing', ...(box?.simple ? ['word.setTextBoxText'] : []),
       ...(box?.editable ? ['word.editTextBoxParagraph'] : []),

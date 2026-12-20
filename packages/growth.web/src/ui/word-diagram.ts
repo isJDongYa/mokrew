@@ -223,6 +223,22 @@ export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: b
       promote ? 'arrow-up' : 'arrow-down', [{ id: 'nodeId', label: ['节点', 'Node'], options }],
       editable && options.length ? values => ({ kind: 'word.changeDiagramLevel', drawingId, nodeId: values.nodeId, direction }) : undefined);
   };
+  const current=hierarchy.find(node=>node.id===active?.id);
+  const siblings=current?hierarchy.filter(node=>node.parentId===current.parentId):[];
+  const at=current?siblings.indexOf(current):-1;
+  const canMove=editable&&current?.canDelete===true;
+  const blocked=new Set(current?[current.id]:[]);
+  let deepest=numeric(current?.depth);
+  for (const item of hierarchy) if (blocked.has(item.parentId)) {
+    blocked.add(item.id);
+    deepest=Math.max(deepest,numeric(item.depth));
+  }
+  const parents=hierarchy.filter(item=>!blocked.has(item.id)&&item.id!==current?.parentId&&
+    numeric(item.depth)+1+deepest-numeric(current?.depth)<=8).map(node=>{
+    const title='  '.repeat(Math.max(0,numeric(node.depth)-1))+(stringValue(node.title)||tools.label(['空节点','Empty node']));
+    return [stringValue(node.id),[title,title]] as const;
+  });
+  const move=(direction:'later'|'earlier'|'move')=>({kind:'word.changeDiagramLevel',direction,nodeId:current?.id,drawingId});
   return { ...tools.tab('word-diagram', ['SmartArt 设计', 'SmartArt Design'],
     tools.group(['图形', 'Diagram'],
       ...(['process','flow','mind'] as const).filter(layout=>drawing.name==='Mokrew '+layout&&
@@ -234,7 +250,17 @@ export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: b
         editable && diagram.canAppendNode === true ? values => ({ kind: 'word.insertDiagramNode', drawingId, text: values.text }) : undefined),
       tools.command(['刷新图形', 'Refresh drawing'], 'rotate-cw', editable && cache
         ? { kind: 'word.refreshDiagramDrawing', drawingId } : undefined)),
-    ...(hierarchy.length ? [tools.group(['层级', 'Hierarchy'], level('promote'), level('demote'))] : [])),
+    ...(hierarchy.length ? [
+      tools.group(['层级', 'Hierarchy'], level('promote'), level('demote'),
+        tools.form(['添加子节点','Add child'],'plus',[{id:'text',label:['节点文字','Node text']}],
+          editable&&current?.canInsertChild?values=>({kind:'word.insertDiagramNode',drawingId,nodeId:current.id,position:'child',text:values.text}):undefined),
+        tools.command(['删除节点','Remove node'],'trash-2',canMove?{kind:'word.deleteDiagramNode',drawingId,nodeId:current?.id}:undefined)),
+      tools.group(['顺序','Order'],
+        tools.command(['节点前移','Move earlier'],'arrow-up',canMove&&at>0?move('earlier'):undefined),
+        tools.command(['节点后移','Move later'],'arrow-down',canMove&&at<siblings.length-1?move('later'):undefined),
+        tools.form(['移动分支','Move branch'],'move',[{id:'parentId',label:['新父节点','New parent'],options:parents}],
+          canMove&&parents.length?values=>({...move('move'),parentId:values.parentId}):undefined)),
+    ] : [])),
   contextual: true };
 }
 

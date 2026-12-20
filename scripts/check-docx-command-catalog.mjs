@@ -14,9 +14,9 @@ const families={
   '表格布局': 'setTableProperties setTableRowProperties setTableCellProperties setTableBorderEdge setTableOuterBorders patchTableCellBorders autoFitTable resizeTable resizeTableColumn distributeTableRows distributeTableColumns positionTable',
   '图像和图形': 'insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers',
   '文本框': 'insertTextBox editTextBoxParagraph setTextBoxText setTextBoxDirection linkTextBoxes',
-  '图表和图解': 'insertChart updateChart updateDiagram changeDiagramLevel insertDiagramNode refreshDiagramDrawing insertDiagram editLocalDiagram',
+  '图表和图解': 'insertChart updateChart updateDiagram changeDiagramLevel insertDiagramNode deleteDiagramNode refreshDiagramDrawing insertDiagram editLocalDiagram',
   '公式、墨迹和附件': 'insertMath updateMath deleteMath editMathSlot writeMathLinear moveMath setMathFont toggleMathNumber insertInk updateInk insertFileAttachment replaceFileAttachment setEmbeddedObjectPreview',
-  '常规域和书签': 'insertBookmark renameBookmark deleteBookmark insertField updateField deleteField refreshFields applyFieldEdits selectAutoTextFieldEntry answerFieldPrompt setCustomProperty setCoreProperty',
+  '常规域和书签': 'insertBookmark renameBookmark deleteBookmark insertField updateField deleteField refreshFields applyFieldEdits selectAutoTextFieldEntry answerFieldPrompt fillLegacyFormField setCustomProperty setCoreProperty',
   '目录及引文': 'insertHeadingContents updateHeadingContents writeHeadingContents refreshReferencedContents insertCaption insertCaptionReference writeCaption writeCaptionReference insertIndex markIndexEntry insertBibliography insertCitation updateBibliographySource applyBibliographyStyle setBibliographyStyle',
   '页眉页脚和水印': 'setHeaderFooter deleteHeaderFooter editPageStory setSectionWatermark',
   '脚注与尾注': 'insertNote editNoteRange updateNote deleteNote updateNoteSpecialStory convertEndnoteToFootnote convertFootnoteToEndnote',
@@ -24,7 +24,7 @@ const families={
   '批注和任务记录': 'anonymizeReviewers addComment updateComment deleteComment replyComment setCommentResolved createCommentTask updateCommentTask undoCommentTaskEvent',
   '控件和保护': 'insertContentControl removeContentControl updateContentControl updateContentControlOptions setContentControlBinding insertRepeatingSectionItem deleteRepeatingSectionItem setDocumentProtection setEditableRange',
   '插入和数据引用': 'insertDocumentContent materializeAltChunk deleteAltChunk refreshDatabaseField writeDatabaseCache refreshLinkedField writeLinkedFieldCache',
-  '本地合并': 'setMailMergeSource setMailMergeMappings setMailMergeRecipientIncluded writeMailMergeRecipientRules flattenMailMergeFields',
+  '本地合并': 'setMailMergeSource setMailMergeMappings setMailMergeRecipientIncluded setGreetingFallback writeMailMergeRecipientRules flattenMailMergeFields',
 };
 const plans=new Set('applyListEdits applyFieldEdits writeCaption writeCaptionReference writeHeadingContents applyBibliographyStyle writeDatabaseCache writeLinkedFieldCache writeMailMergeRecipientRules flattenMailMergeFields'.split(' ').map(n=>'word.'+n));
 const names=Object.entries(families).flatMap(([family,list])=>list.split(' ').map(n=>['word.'+n,family]));
@@ -41,7 +41,7 @@ const prepared = new Set([
   'insertHeadingContents', 'updateHeadingContents', 'refreshReferencedContents',
   'insertCaption', 'insertCaptionReference', 'insertIndex', 'markIndexEntry',
   'insertBibliography', 'insertCitation', 'updateBibliographySource', 'setBibliographyStyle',
-  'refreshDatabaseField', 'refreshLinkedField', 'setMailMergeRecipientIncluded',
+  'refreshDatabaseField', 'refreshLinkedField', 'setMailMergeRecipientIncluded', 'fillLegacyFormField', 'setGreetingFallback',
 ].map(kind=>'word.'+kind));
 const requirements = {
   'word.insertDiagram': 'Editable body insertion point, 2–18 valid nodes, supported layout, tracking and protection off',

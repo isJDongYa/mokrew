@@ -980,6 +980,7 @@ try {
       ooLegend: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkLegend'],
       ooPoint: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkPoint'],
       ooDiagram: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkDiagram'],
+      treeActions: ['./check-docx-object-routing-desktop.mjs','routingFiles','treeActions'],
       ooTree: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkTree'],
       ooLocal: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkLocal'],
       ooArrow: ['./check-docx-object-routing-desktop.mjs','routingFiles','checkArrow'],

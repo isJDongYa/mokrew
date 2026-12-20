@@ -6,7 +6,7 @@ import { wordNodes } from './wordNodes.js';
 import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { appendWordProcessNode } from './wordProcessDiagram.js';
 import { diagramSources, diagramReference, editDiagramDefinition } from '../../wordDiagramOptions.js';
-import { changeWordDiagramHierarchy } from './wordDiagramHierarchy.js';
+import { changeWordDiagramHierarchy, insertDiagramHierarchyNode, deleteDiagramHierarchyNode } from './wordDiagramHierarchy.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
@@ -204,6 +204,12 @@ function updateWordDiagram(entries, documentPartPath, context, command) {
         throw new TypeError('DOCX diagram edit must contain between 1 and 10,000 nodes');
     }
     const { document, root, dataPartPath } = openWordDiagram(entries, documentPartPath, context, command.drawingId);
+    editWordDiagramLabels(root, command.nodes);
+    context.partChanges.write(dataPartPath, document);
+    writeWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root);
+}
+
+function editWordDiagramLabels(root, edits) {
     const points = new Map();
     const list = directDrawingChild(root, 'ptLst');
     for (const point of childOoxmlElements(list, root.name.namespaceUri, 'pt')) {
@@ -213,7 +219,7 @@ function updateWordDiagram(entries, documentPartPath, context, command) {
         points.set(id, point);
     }
     const editedIds = new Set();
-    for (const edit of command.nodes) {
+    for (const edit of edits) {
         if (!edit.id || edit.id.length > 512 || editedIds.has(edit.id)) {
             throw new TypeError(`DOCX diagram node id is invalid or duplicated: ${edit.id}`);
         }
@@ -247,8 +253,6 @@ function updateWordDiagram(entries, documentPartPath, context, command) {
                 ]),
             ])];
     }
-    context.partChanges.write(dataPartPath, document);
-    writeWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root);
 }
 
 export function refreshWordDiagramDrawing(entries, documentPartPath, context, command) {
@@ -258,20 +262,26 @@ export function refreshWordDiagramDrawing(entries, documentPartPath, context, co
     }
 }
 
-export function insertWordDiagramNode(entries, documentPartPath, context, command) {
-    const { document, root, dataPartPath } = openWordDiagram(entries, documentPartPath, context, command.drawingId);
-    const cache = openWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root);
-    if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
-    appendWordProcessNode(root, cache.drawing, command.text, undefined, nextDocumentGuid);
-    context.partChanges.write(dataPartPath, document);
-    context.partChanges.write(cache.drawingPart, cache.document);
-}
-
-export function changeWordDiagramLevel(entries, documentPartPath, context, command) {
+export function editWordDiagramTree(entries, documentPartPath, context, command) {
     const { document, root, dataPartPath, size } = openWordDiagram(entries, documentPartPath, context, command.drawingId);
     const cache = openWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root);
     if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
-    changeWordDiagramHierarchy(root, cache.drawing, size, command);
+    if (command.kind === 'word.insertDiagramNode') {
+        if (command.nodeId === undefined && command.position === undefined) {
+            appendWordProcessNode(root, cache.drawing, command.text, undefined, nextDocumentGuid);
+        } else {
+            if (!['child','before','after'].includes(command.position) || typeof command.nodeId !== 'string'
+                || typeof command.text !== 'string' || !command.text.trim()) throw new TypeError('Invalid SmartArt node insertion');
+            const id = insertDiagramHierarchyNode(root, cache.drawing, size, command, nextDocumentGuid);
+            // Use the same native run and cache writer as a subsequent edit.
+            editWordDiagramLabels(root, [{id, text:command.text}]);
+            if (!refreshWordDiagramLabels(root, cache.drawing)) throw new Error('Cannot label this SmartArt node');
+        }
+    } else if (command.kind === 'word.deleteDiagramNode') {
+        deleteDiagramHierarchyNode(root, cache.drawing, size, command.nodeId);
+    } else {
+        changeWordDiagramHierarchy(root, cache.drawing, size, command);
+    }
     context.partChanges.write(dataPartPath, document);
     context.partChanges.write(cache.drawingPart, cache.document);
 }
@@ -292,7 +302,12 @@ function openWordDiagramCache(entries, partChanges, documentPartPath, dataPartPa
 function writeWordDiagramCache(entries, partChanges, documentPartPath, dataPartPath, root) {
     const cache = openWordDiagramCache(entries, partChanges, documentPartPath, dataPartPath, root);
     if (!cache) return false;
-    const { drawing, document, drawingPart } = cache;
+    if (!refreshWordDiagramLabels(root, cache.drawing)) return false;
+    partChanges.write(cache.drawingPart, cache.document);
+    return true;
+}
+
+function refreshWordDiagramLabels(root, drawing) {
     const visible = new Map(childOoxmlElements(directDrawingChild(root, 'ptLst')).flatMap(point => {
         const type = getOoxmlAttribute(point, undefined, 'type');
         if (type && !['node', 'norm', 'asst'].includes(type)) return [];
@@ -322,7 +337,6 @@ function writeWordDiagramCache(entries, partChanges, documentPartPath, dataPartP
         if (!body || !refreshDiagramLabel(body, lines)) continue;
         refreshed = true;
     }
-    if (refreshed) partChanges.write(drawingPart, document);
     return refreshed;
 }
 

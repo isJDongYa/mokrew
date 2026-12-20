@@ -58,7 +58,8 @@ export function readDiagramHierarchy(model: unknown, cache: unknown, size: Size 
 }
 
 export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size: Size,
-    command: { nodeId: string; position: 'before' | 'after' | 'child' | 'parent' }): string {
+    command: { nodeId: string; position: 'before' | 'after' | 'child' | 'parent' },
+    freshId: () => string = () => '{' + randomUUID().toUpperCase() + '}'): string {
     const data = model as Element;
     const drawing = cache as Element;
     const hierarchy = inspectHierarchy(data, drawing, size);
@@ -80,7 +81,6 @@ export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size:
     const newPoints = children(points).filter(node => known.has(id(node)));
     const newLinks = children(links).filter(node => known.has(attr(node, 'destId')));
     const cached = [...(connector ? [connector.shape] : []), layers.backgroundShape, layers.textShape];
-    const freshId = () => '{' + randomUUID().toUpperCase() + '}';
     const names = new Map([...newPoints, ...newLinks].map(node => [id(node), freshId()]));
     const copies = new Map([...newPoints, ...newLinks, ...cached].map(node => {
         const copy = structuredClone(node);
@@ -151,16 +151,38 @@ export function deleteDiagramHierarchyNode(model: unknown, cache: unknown, size:
 }
 
 export function changeDiagramHierarchy(model: unknown, cache: unknown, size: Size,
-    command: { nodeId: string; direction: Direction | 'earlier' | 'later' }): void {
+    command: { nodeId: string; direction: Direction | 'earlier' | 'later' } |
+        { nodeId: string; direction: 'move'; parentId:string; index?:number }): void {
     const hierarchy = inspectHierarchy(model as Element, cache as Element, size);
     if (!hierarchy) throw new Error('This SmartArt layout has no compatible editable hierarchy');
     const node = hierarchy.ordered.find(item => item.id === command.nodeId);
     const direction = command.direction;
+    if (direction === 'move') {
+        const destination=hierarchy.ordered.find(item=>item.id===command.parentId);
+        if (!node?.parent || !destination) throw new Error('Select a movable branch and a destination node');
+        for (let parent:HierarchyNode|undefined=destination;parent;parent=parent.parent) {
+            if (parent===node) throw new Error('A diagram branch cannot be its own ancestor');
+        }
+        const fits=(member:HierarchyNode,depth:number):boolean=>depth<=maxDepth&&member.children.every(n=>fits(n,depth+1));
+        if (!fits(node,destination.depth+1)) throw new Error('Diagram branch exceeds the maximum depth');
+        // An index is relative to the destination after removal, including
+        // same-parent reordering. Validate it before touching either graph.
+        const count=destination.children.length-Number(destination===node.parent);
+        const index=command.index===undefined?count:command.index;
+        if (!Number.isSafeInteger(index)||index<0||index>count) throw new Error('Invalid diagram branch index');
+        node.parent.children.splice(node.parent.children.indexOf(node),1);
+        destination.children.splice(index,0,node);
+        node.parent=destination;
+        const ordered=hierarchy.roots.flatMap(orderTree);
+        writeLinks(ordered);
+        paintCache(hierarchy,ordered);
+        return;
+    }
     if (direction === 'earlier' || direction === 'later') {
         const siblings = node?.parent?.children ?? hierarchy.roots;
         const current = node ? siblings.indexOf(node) : -1;
         const next = current + (direction === 'earlier' ? -1 : 1);
-        if (!size.pptxBranchLayout || !node || current < 0 || next < 0 || next >= siblings.length)
+        if (!node || (!node.parent && !size.pptxBranchLayout) || current < 0 || next < 0 || next >= siblings.length)
             throw new Error('The selected hierarchy node cannot move in that direction');
         siblings.splice(current,1);
         siblings.splice(next,0,node);

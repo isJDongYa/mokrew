@@ -114,8 +114,8 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return Object.freeze({...change, writeCommand: {...command, [selectedChartRelationship]:active[0]}});
 
   }
-  if (['word.updateDiagram', 'word.refreshDiagramDrawing', 'word.insertDiagramNode', 'word.changeDiagramLevel'].includes(command.kind)) {
-    if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX SmartArt');
+  if (['word.updateDiagram', 'word.refreshDiagramDrawing', 'word.insertDiagramNode', 'word.deleteDiagramNode', 'word.changeDiagramLevel'].includes(command.kind)) {
+    if (ast.word.trackChanges||ast.word.settings?.documentProtection?.enforcement) throw new Error('当前文档禁止图示编辑');
     return reparseWordChange(ast, command, `docx:drawing:${command.drawingId}`, 'replace');
   }
   if (command.kind==='word.insertDiagram'||command.kind==='word.editLocalDiagram') {
