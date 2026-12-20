@@ -22,7 +22,7 @@ export function validWordPdfName(name:string) {
 
 export function wordPdfControls(title:Localize,source:string,scope:HTMLSelectElement,range:HTMLInputElement,
   panel:HTMLElement,submit:HTMLButtonElement,comments:HTMLInputElement,revisions:HTMLInputElement,
-  refresh:()=>void,cancelJob:()=>void,document?:WordPdfSource,folder?:()=>void){
+  refresh:()=>void,cancelJob:()=>void,document?:WordPdfSource,folder?:()=>void,protection?:HTMLElement){
   const root=element('div','word-pdf-options');
   const filename=input(title('输出文件名','Output file name'),source.replace(/\.[^.]+$/u,''));
   filename.dataset.wordPdfName='';
@@ -116,6 +116,7 @@ export function wordPdfControls(title:Localize,source:string,scope:HTMLSelectEle
   previousScope?.remove();
   const extras=element('details','word-pdf-advanced');
   extras.append(element('summary','',title('页面选项','Page options')),...Array.from(panel.childNodes));
+  if(protection)root.append(protection);
   if(folder)root.append(textButton(title('输出到文件夹…','Export to folder…'),folder,'folder-open'));
   root.append(extras);
   panel.append(empty,root,actions,config);

@@ -1385,6 +1385,27 @@ export class Documents {
     },30_000).unref();
   }
 
+  private async protectPrintedPdf(bytes:Buffer, name:string, value:unknown, signal:AbortSignal) {
+    signal.throwIfAborted();
+    const settings=record(value),protector=this.protector?.();
+    const userPassword=documentPassword(settings.userPassword);
+    const ownerPassword=documentPassword(settings.ownerPassword);
+    const permissions=settings.permissions;
+    if (!protector || !(userPassword || ownerPassword) || !Array.isArray(permissions)
+        || !permissions.every(value=>pdfAccessPermissions.includes(value))) throw new Error('请检查密码和 PDF 输出权限。');
+    const pdf=this.formatEngine('pdf');
+    if (!pdf) throw new Error('PDF 保护引擎不可用');
+    const pdfId=randomUUID();
+    try {
+      await pdf.open({id:pdfId,name:basename(name),bytes,history:[],cursor:0,cleanCursor:0},signal);
+      signal.throwIfAborted();
+      const protectedBytes=await protector.protectPdf(pdfId,{userPassword,ownerPassword:ownerPassword || randomUUID(),
+        permissions:ownerPassword ? permissions as PdfAccessPermission[] : [...pdfAccessPermissions],encryptMetadata:true});
+      signal.throwIfAborted();
+      return Buffer.from(protectedBytes);
+    } finally { pdf.close(pdfId) }
+  }
+
   private async finalizeOfficePrint(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
     const sheetImage = request.view === 'sheet-print-images';
     if (entry.format !== (sheetImage ? 'xlsx' : 'docx') || entry.revision !== request.revision) throw new Error('请重新打开当前文档的打印预览');
@@ -1429,10 +1450,14 @@ export class Documents {
       }
       return page;
     });
-    const bytes = printer.labelPrintedPdf(pdf, plan);
+    let bytes = printer.labelPrintedPdf(pdf, plan);
     if (request.view === 'word-print-images' || sheetImage) {
       const images = await printer.rasterPrintedPdf(bytes, plan, signal ?? new AbortController().signal);
       return { document: this.view(entry), content: { images } };
+    }
+    if(request.protection!==undefined) {
+      bytes=await this.protectPrintedPdf(Buffer.from(bytes),entry.name+'.pdf',request.protection,signal??new AbortController().signal);
+      if(this.get(entry.id).revision!==request.revision)throw new Error('请重新打开当前文档的打印预览');
     }
     if(request.view==='word-print-pdf'&&request.forFolder===true){
       signal?.throwIfAborted();
@@ -2374,23 +2399,7 @@ export class Documents {
     } else {
       bytes=Buffer.from(string(request.base64,'页面输出'),'base64');
       if (extension === '.pdf' && bytes.subarray(0,5).toString()==='%PDF-' && bytes.subarray(-64).includes('%%EOF')) {
-        if (request.protection) {
-          const settings=record(request.protection);
-          const protector=this.protector?.();
-          const userPassword=documentPassword(settings.userPassword);
-          const ownerPassword=documentPassword(settings.ownerPassword);
-          const permissions=settings.permissions;
-          if (!protector || !(userPassword || ownerPassword) || !Array.isArray(permissions)
-              || !permissions.every(value=>pdfAccessPermissions.includes(value))) throw new Error('请检查密码和 PDF 输出权限。');
-          const pdf = this.formatEngine('pdf');
-          if (!pdf) throw new Error('PDF 保护引擎不可用');
-          const pdfId = randomUUID();
-          try {
-            await pdf.open({id:pdfId,name:basename(target),bytes,history:[],cursor:0,cleanCursor:0},signal);
-            bytes=Buffer.from(await protector.protectPdf(pdfId,{userPassword,ownerPassword:ownerPassword || randomUUID(),
-              permissions:ownerPassword ? permissions as PdfAccessPermission[] : [...pdfAccessPermissions],encryptMetadata:true}));
-          } finally { pdf.close(pdfId) }
-        }
+        if (request.protection)bytes=await this.protectPrintedPdf(bytes,target,request.protection,signal);
       } else if (!(extension === '.webm' && bytes.subarray(0,4).toString('hex')==='1a45dfa3'
           && bytes.subarray(0,128).includes('webm') || extension === '.png' && bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
           || extension === '.jpg' && bytes.subarray(0,3).toString('hex')==='ffd8ff')) {

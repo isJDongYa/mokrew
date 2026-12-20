@@ -13,6 +13,7 @@ import { copyWordShapeGeometry, projectWordDrawingConnections } from './word-sha
 import type { Workbench } from './web.js';
 
 import { wordImageControls, type WordImageTarget } from './word-print-images.js';
+import {wordPdfProtection,type WordPdfProtection} from './word-pdf-protection.js';
 import {wordPdfFolders} from './word-pdf-folders.js';
 import {wordPdfControls,type WordPdfSource} from './word-pdf-export.js';
 
@@ -85,7 +86,7 @@ type WordPrintSource = {
 export type WordPrintOptions = {
   folder?:{
     workspace?:string;path:string;
-    save:(path:string,name:string,base64:string,plan:PrintedPage[],signal:AbortSignal)=>Promise<string>;
+    save:(path:string,name:string,base64:string,plan:PrintedPage[],signal:AbortSignal,protection?:WordPdfProtection)=>Promise<string>;
   };
   files?:{name:string;path:string;load:()=>Promise<WordPrintOptions>}[];
   directPrint?:boolean;
@@ -108,7 +109,7 @@ export type WordPrintOptions = {
   fieldsAvailable?:boolean;
   sectionIds?:string[];
   read: (markup: boolean, signal: AbortSignal, projection:Projection) => Promise<WordPrintSource>;
-  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>;
+  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal, protection?:WordPdfProtection) => Promise<string>;
   images: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>;
 };
 type PrintThread = { id: string; messages: Fields[]; paragraph: HTMLElement };
@@ -434,6 +435,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     dialog.dataset.wordImageExport='';
     print.remove();exportPdf?.remove();
   }
+  const protection=options.exportPdf&&app.localRuntime?wordPdfProtection(title):undefined;
   const pdf=options.exportPdf&&exportPdf?wordPdfControls(title,options.name,rangeMode,range,settings,exportPdf,notes,revisions,
     render,()=>task?.abort(),options.pdfSource,
     options.folder?()=>wordPdfFolders(app,dialog,options,async(file,signal)=>{
@@ -453,11 +455,11 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
           try{
             await projectWordDrawingConnections(stage,signal);
             const {base64,plan}=await prepareWordPrintPdf(name,logical,signal,undefined,quality,[]);
-            return await file.folder!.save(path,name,base64,plan,signal);
+            return await file.folder!.save(path,name,base64,plan,signal,protection?.read());
           }finally{stage.remove()}
         },
       };
-    }):undefined):undefined;
+    }):undefined,protection?.panel):undefined;
   if(pdf){
     dialog.dataset.wordPdfExport='';
     print.remove();exportImages?.remove();
@@ -552,7 +554,8 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
       }
       else if (kind === 'pdf') {
         const name=pdf?.name()??options.name;
-        await exportWordPrintPdf(name, papers, signal, options.finalize,pdf?.scanned()?options.images:undefined,pdf?.quality(),pdf?.metadata(papers));
+        await exportWordPrintPdf(name, papers, signal, (bytes,plan,abort)=>options.finalize(bytes,plan,abort,protection?.read()),
+          pdf?.scanned()?options.images:undefined,pdf?.quality(),pdf?.metadata(papers));
         signal.throwIfAborted();
         pdf?.created(name);
         pdf?.report('complete',title('已生成 ','Created ')+name);
@@ -597,6 +600,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
   dialog.addEventListener('close', () => {
     controller.abort();
     size.disconnect();
+    protection?.dispose();
     thumbnails.dispose();
     dialog.remove();
   }, { once: true });

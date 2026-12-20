@@ -861,7 +861,7 @@ export async function checkPptxOutputDesktop(context) {
       return text&&!text.startsWith('正在输出')&&!(await get('开始输出','disabled'))&&text;
     },tag+' publication',60000);
     assert.equal(result,'已输出 '+count,tag+' '+result);
-    const paths=await evaluate('Array.from(document.querySelectorAll(".pptx-publish .pptx-assembly-results .text-button"),n=>n.title)');
+    const paths=await evaluate('Array.from(document.querySelectorAll(".pptx-publish[open] .pptx-assembly-results .text-button"),n=>n.title)');
     assert.equal(paths.length,count);
     for(const source of [name,photos]){
       assert.equal(hash(join(project,source)),originals[source].sha256);

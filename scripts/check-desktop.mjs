@@ -919,6 +919,8 @@ try {
       nativeFileIdentity: ['./check-docx-tab-close-desktop.mjs','fixtures','checkNativeIdentity'],
       memberExtensions: ['./check-docx-member-extensions-desktop.mjs','book','remove'],
       chartTable: ['./check-docx-chart-table-desktop.mjs','book','table'],
+      npPasswords: ['./check-docx-pdf-permissions-desktop.mjs','book','npPasswords'],
+      npRights: ['./check-docx-pdf-permissions-desktop.mjs','book','npRights'],
       npMultiple: ['./check-docx-native-pdf-desktop.mjs','folderFixtures','npMultiple'],
       npFolders: ['./check-docx-native-pdf-desktop.mjs','folderFixtures','npFolders'],
       inkRecognition: ['./check-docx-ink-recognition-desktop.mjs','book','remove'],

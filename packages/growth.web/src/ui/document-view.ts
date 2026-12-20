@@ -12819,9 +12819,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const caretPage = focus?.checkVisibility() && focus.getBoundingClientRect().bottom > documentRoot.getBoundingClientRect().top
       && focus.getBoundingClientRect().top < documentRoot.getBoundingClientRect().bottom
       ? Number(focus.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) : undefined;
-    const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal, forFolder=false) =>
+    const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal, forFolder=false,
+        protection?:import('./word-pdf-protection.js').WordPdfProtection) =>
       finishWordPrint(item, signal, () => app.api<View>('document.status', target, signal),
-        revision => app.api<{content:T}>('document.preview', {...target, view, revision, base64, plan, ...(forFolder?{forFolder}:{})}, signal));
+        revision => app.api<{content:T}>('document.preview', {...target, view, revision, base64, plan, protection, ...(forFolder?{forFolder}:{})}, signal,false,Boolean(protection)));
     const printViewId=paperViewId+'/print';
     const clearPrintLayout=()=>{
       if (disposed || other || merged || document?.revision!==item.revision) return;
@@ -12844,8 +12845,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }:undefined,
       folder:mode==='pdf'&&app.localRuntime&&!merged&&item.path?{
         path:item.path,workspace:target.workspace,
-        save:async(path,name,base64,plan,signal)=>{
-          const {content}=await output<{ticket:string;revision:number}>('word-print-pdf',base64,plan,signal,true);
+        save:async(path,name,base64,plan,signal,protection)=>{
+          const {content}=await output<{ticket:string;revision:number}>('word-print-pdf',base64,plan,signal,true,protection);
           const result=await app.api<{paths:string[]}>('document.save',{
             ...target,copy:'word-print-pdf',revision:content.revision,ticket:content.ticket,path,name,
           },signal);
@@ -12860,8 +12861,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       layout: reverseFold || flags.bookFoldPrinting === true ? 'booklet' : flags.printTwoOnOne === true ? 'two' : 'single',
       binding: reverseFold ? 'right' : 'left',
       pagesPerBooklet: number(obj(settings.values).bookFoldPrintingSheets),
-      finalize: async (base64, plan, signal) => {
-        const result = await output<{base64:string}>('word-print-pdf', base64, plan, signal);
+      finalize: async (base64, plan, signal, protection) => {
+        const result = await output<{base64:string}>('word-print-pdf', base64, plan, signal,false,protection);
         return result.content.base64;
       },
       images: async (base64, plan, signal) => {
