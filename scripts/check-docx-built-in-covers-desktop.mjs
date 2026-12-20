@@ -79,7 +79,7 @@ async function test(c,id,name=book[0]){
       x:parseFloat(mark.style.left)*5.2,y:parseFloat(mark.style.top)*7.2,w:parseFloat(mark.style.width)*5.2,h:parseFloat(mark.style.height)*7.2
     }))`);
     for(const key of Object.keys(titles))artByTemplate.set(key,await thumbnail(key));
-    if(id==='lattice'&&!enabled){
+    if(id==='lattice'&&!enabled&&events.filter(e=>e.label==='library').length===1){
       const scroll=()=>d.node(library,`({
         top:n.scrollTop,limit:n.scrollHeight-n.clientHeight,body:document.querySelector('.document-body').scrollTop,
         groups:Array.from(n.querySelectorAll('.word-style-gallery-mixed'),g=>[g.textContent,...Array.from(g.nextElementSibling.children,b=>b.title)]),
