@@ -3084,10 +3084,38 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
 .word-symbol-cells button:is(:hover,:focus-visible) { background: var(--accent-fill); outline: 1px solid var(--focus) }
 .word-symbol-panel > button { text-align: start; display: flex; align-items: center; gap: 6px; padding: 5px }
 .word-table-picker {
-  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 158px repeat(3, auto); gap: 4px; padding: 6px;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 158px; gap: 4px; padding: 6px;
   inline-size: min(516px, calc(100vw - 24px)); max-inline-size: calc(100vw - 24px);
   color: var(--text); background: var(--raised);
 }
+.word-insert-table-gallery { display: grid; min-width: 0; gap: 5px; padding-block: 6px; border-block: 1px solid var(--line) }
+.word-insert-table-header, .word-insert-table-custom:not([hidden]), .word-insert-template-tabs {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px; font-size: 12px;
+}
+.word-insert-table-header span { margin-inline-end: auto }
+.word-insert-table-header button {
+  inline-size: 20px; min-inline-size: 20px; block-size: 20px; min-block-size: 20px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line); text-align: center;
+}
+.word-insert-table-gallery button:is([aria-pressed=true],:focus-visible,:hover) { outline: 2px solid var(--focus); outline-offset: 1px }
+.word-insert-table-custom input { width: 90px; margin-right: auto }
+.word-insert-table-custom input[type=color] { width: 42px; margin: 0; padding: 0 }
+.word-insert-template-tabs { gap: 4px }
+.word-insert-template-tabs button { padding: 2px 4px }
+.word-insert-table-styles, .word-insert-table-templates {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px;
+  overflow: auto; overscroll-behavior: contain; height: 178px; padding: 4px;
+}
+.word-insert-table-templates { grid-template-columns: repeat(3,minmax(0,1fr)); height: 184px }
+.word-insert-table-styles button, .word-insert-table-templates button {
+  display: grid; padding: 0; min-width: 0; gap: 2px; font-size: 12px; text-align: center;
+}
+.word-insert-table-preview {
+  display: grid; grid-auto-rows: minmax(0,1fr); border: 1px solid; height: 60px; overflow: hidden;
+  font-size: 6px; line-height: 1.1; user-select: none;
+}
+.word-insert-table-preview > span { display: grid; place-items: center; overflow: hidden }
+.word-insert-table-preview > span > span { white-space: nowrap; overflow: hidden }
 .word-table-picker[data-custom-dimensions] { display: block }
 .word-table-picker-grid, .word-table-picker-row { display: grid; gap: 2px }
 .word-table-picker-grid { min-block-size: 158px; min-inline-size:0; overflow: auto }

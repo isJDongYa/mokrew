@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { resolveTableDesign, tablePaint } from '@mokrew/document/docx/table-designs';
 import { extendedSymbolChoice } from '../../wordExtendedSymbol.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
 import { docxStage } from '../../diagnostics.js';
@@ -471,7 +472,9 @@ function validateWordBreakEdit(edit) {
     }
 }
 
-function createTable(context, rows, columns, firstParagraphId, {tableSizing, columnWidth} = {}) {
+function createTable(context, rows, columns, firstParagraphId, {tableSizing, columnWidth, design, contentTemplate} = {}) {
+    const preset=resolveTableDesign(rows,columns,design,contentTemplate);
+    const paint=preset&&tablePaint(preset);
     if (tableSizing !== undefined && !['fixed','contents','window'].includes(tableSizing))
         throw new TypeError('Invalid DOCX table sizing');
     if (tableSizing === 'fixed' && (!Number.isFinite(columnWidth) || columnWidth < .25 || columnWidth > 1584))
@@ -489,6 +492,15 @@ function createTable(context, rows, columns, firstParagraphId, {tableSizing, col
         ]));
     }
     properties.children.push(borders);
+    if (paint) {
+        const outer={style:'single',color:preset.accent,size:.75};
+        const divider={style:'single',color:paint.edge,size:.5};
+        patchWordBorders(context,properties,'tblBorders',{
+            top:outer,bottom:outer,left:outer,right:outer,
+            insideHorizontal:paint.rows?divider:{style:'nil'},
+            insideVertical:paint.columns?divider:{style:'nil'},
+        });
+    }
     if (tableSizing) patchWordTableProperties(context, properties, {
         layout: fixed ? 'fixed' : 'autofit',
         width: fixed ? {type:'points',value:gridWidth*columns/20} : window ? {type:'percent',value:100} : {type:'auto'},
@@ -512,7 +524,10 @@ function createTable(context, rows, columns, firstParagraphId, {tableSizing, col
         const rowElement = wordElement(context, 'tr');
         assignNewStructuralIdentity(rowElement);
         for (let column = 0; column < columns; column += 1) {
-            const cell=createTableCell(context,String(gridWidth),row === 0 && column === 0 ? firstParagraphId : undefined);
+            const tone=paint?.cell(row,column);
+            const run=tone?{text:preset.cells?.[row][column]??'',bold:tone.bold,color:tone.color}:undefined;
+            const cell=createTableCell(context,String(gridWidth),row===0&&column===0?firstParagraphId:undefined,run);
+            if(tone) patchWordShading(context,directWordChild(cell,'tcPr'),{pattern:'clear',fill:tone.fill});
             if (tableSizing && !fixed) patchWordTableWidth(context,directWordChild(cell,'tcPr'),'tcW',
                 window ? {type:'percent',value:100/columns} : {type:'auto'});
             rowElement.children.push(cell);

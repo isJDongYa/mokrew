@@ -282,7 +282,7 @@ function offsetWordGridWidth(context, element, delta) {
     ));
 }
 
-function createTableCell(context, width, paragraphId) {
+function createTableCell(context, width, paragraphId, run = {text:''}) {
     const cell = wordElement(context, 'tc', [], [
         wordElement(context, 'tcPr', [], [
             wordElement(context, 'tcW', [
@@ -290,7 +290,7 @@ function createTableCell(context, width, paragraphId) {
                 wordAttribute(context, 'type', 'dxa'),
             ]),
         ]),
-        createParagraph(context, [{ text: '' }], undefined, paragraphId),
+        createParagraph(context, [run], undefined, paragraphId),
     ]);
     setOoxmlAttribute(
         cell,

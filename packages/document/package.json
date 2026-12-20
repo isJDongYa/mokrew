@@ -155,6 +155,10 @@
       "types": "./src/docx/cover-pages.ts",
       "default": "./dist/docx/cover-pages.js"
     },
+    "./docx/table-designs": {
+      "types": "./src/docx/table-designs.ts",
+      "default": "./dist/docx/table-designs.js"
+    },
     "./docx/word-statistics": {
       "types": "./src/docx/word-statistics.ts",
       "default": "./dist/docx/word-statistics.js"

@@ -12,6 +12,8 @@
 ## 表格和批处理
 
 1. `{"kind":"word.insertTable","rows":2,"columns":3,"afterParagraphId":"P"}`。复读 body 取 tableId。`{"scope":"table","id":"T","column":2,"limit":20}` 可查与指定逻辑列相交的行，column 从 1 开始。用 `cell` 加单元格 id 读段落和嵌套结构。
+   - 用 `design` 创建带颜色的新表，例如 `{"kind":"word.insertTable","rows":5,"columns":4,"design":{"pattern":"bands","accent":"#852A65"},"afterParagraphId":"P"}`。颜色取六位 RGB。图案可用 `outline`、`rules`、`column`、`columns`、`header`、`bands`、`stripes`、`matrix`、`light`、`lightBands`、`lightColumn` 或 `ledger`。
+   - 加 `contentTemplate` 可插入本地示例内容，行列数随模板指定。活动流程 `schedule` 与渠道计划 `campaign` 均为 4×4，会议纪要 `minutes` 为 4×3，费用明细 `expenses` 为 5×4，里程碑 `startup`、物资登记 `stock` 均为 4×4。模板自带样式，不能同时给 `design`。用 `table` 的 `explainFormat:true` 和对应的 `cell` 复读底纹、段落及内容。
 2. 调 `word.setTableCellProperties` 传 tableId、cellId、`properties:{"verticalAlign":"center"}`。改单元格内文字用所属段落和真实选区，先核对行、单元格及合并范围。
 3. `{"kind":"word.mergeTableCells","tableId":"T","startCellId":"A","endCellId":"B"}` 只在确认内容处理方式后执行。重读表格的 column、colSpan、跨行关系和主单元格。不能继续写已合并掉的 ID。
 4. 多个独立变更可用 `{"kind":"document.batch","commands":[…]}`。逐项传完整命令。同段多次改字注意偏移变化，优先用一次 replaceFoundRanges。不要猜测前一操作将生成的节点 ID。提交后核对 change、实际 revision 和每个目标。

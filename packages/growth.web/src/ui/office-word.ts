@@ -1701,7 +1701,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         wordPageNumberGallery(tools,word,surfaceSection,canChangePaper&&!protection.enforcement)),
       tools.group(['表格', 'Table'], wordInsertTablePicker(tools, !target.table && !target.textBox && word.trackChanges !== true
         && protection.enforcement !== true ? (rows, columns) => insert('insertTable', { rows, columns, paperOffset: paragraphId ? end : undefined }) : undefined,
-        () => textToTable('position'), !target.textBox && word.trackChanges!==true && protection.enforcement!==true ? target.table:undefined)),
+        () => textToTable('position'), object(object(word.themePalette).palette), !target.textBox && word.trackChanges!==true && protection.enforcement!==true ? target.table:undefined)),
       tools.group(['插图', 'Illustrations'],split(localPicture,insertPictureOptions),
         tools.menu(['截屏','Screenshot'],'scan',[
           {label:tools.label(['截取当前文档区域','Clip current document']),disabled:!view.wordClip||locked||!paragraphId,

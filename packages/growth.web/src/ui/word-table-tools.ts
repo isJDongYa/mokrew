@@ -1,3 +1,4 @@
+import { insertTableGallery } from './word-table-insert-gallery.js';
 import { wordTableSubmenu } from './word-table-menu.js';
 import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { changes, flag, openWordSettings, opt } from './word-settings.js';
@@ -96,7 +97,7 @@ function convertTableButton(tools:OfficeTools,table:Fields|undefined,anchor:'pos
 }
 
 export function wordInsertTablePicker(tools: OfficeTools, plan: ((rows: number, columns: number) => Fields) | undefined,
-  textToTable: () => HTMLButtonElement,table?:Fields) {
+  textToTable: () => HTMLButtonElement,palette:Fields,table?:Fields) {
   const trigger = tools.action(['表格', 'Table'], 'table-2', anchor => {
     if (!plan&&!table) return;
     const panel = element('div', 'menu word-table-picker');
@@ -220,7 +221,9 @@ export function wordInsertTablePicker(tools: OfficeTools, plan: ((rows: number, 
     more.disabled=!plan;
     const convert = textToTable(),toText=convertTableButton(tools,table,'position');
     for(const item of [convert,toText])item.classList.add('word-table-picker-more');
-    panel.append(caption, grid, more, convert,toText);
+    panel.append(caption, grid, more);
+    if(plan)panel.append(insertTableGallery(tools,palette,insert));
+    panel.append(convert,toText);
     tools.app.popups.open(anchor.getBoundingClientRect(), panel);
     clearPreview();
     (plan?cells[0]?.[0]:toText)?.focus();
