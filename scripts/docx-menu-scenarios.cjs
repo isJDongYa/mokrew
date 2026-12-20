@@ -7,7 +7,7 @@ const tableMenus=['Status','Left','Right','Above','Below','Drop','DropRow','Drop
   'Distribute','Draw','Rectangle','Headers','Diagonal','Properties','Guides'].map(key=>'nativeGrid'+key);
 const textMenus=['Popup','Clean','Breaks','Hang','Indent','Separate','Convert','Expand','Insert','Delete','Trim','Spaces','Lines']
   .map(key=>'nativeFlow'+key);
-const insertMenus=['Font','Paragraph','Script','Stops','Initial','Style','Case','Columns','Borders','Asian','Lists','Direction','PaperInk','Bookmark','Link','CellLink','History','Date','Dynamic','Symbol','Number','Comment','Field','References'].map(key=>'nativeInsert'+key);
+const insertMenus=['Font','Paragraph','Script','Stops','Initial','Style','Case','Columns','Borders','Asian','Lists','HeadingList','Direction','PaperInk','Bookmark','Link','CellLink','History','Date','Dynamic','Symbol','Number','Comment','Field','References'].map(key=>'nativeInsert'+key);
 const utilityMenus=['Words','Track','Convert','Spell','Language','Chinese','Compare'].map(key=>'nativeTool'+key);
 const fileMenus=['Setup','Preview','Print','Pdf','Images','Title','Password'].map(key=>'nativeFile'+key);
 const editMenus=['ClearFormat','ClearText','Copy','Cut','Paste','Special','Clear','All','Find','Replace','Go','Marks'].map(key=>'nativeEdit'+key);
