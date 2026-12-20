@@ -2,6 +2,14 @@
 // properties. Both the local swatches and the writer use these properties.
 export const wordArtPresets = ['textArchUp','textArchDown','textWave1'] as const;
 
+// Point distances, clockwise degrees and unit opacity are shared by the
+// renderer, the text settings dialog and the native w14 writer.
+export const glyphDefaults = {
+  glyphShadow:{color:'#000000',direction:45,distance:2,blur:3,alpha:.45},
+  glyphGlow:{color:'#5385D4',radius:5,alpha:.65},
+  glyphReflection:{distance:1,alpha:.5,extent:.9},
+} as const;
+
 export function wordArtEffects(effect:string|undefined,color:string){
   switch(effect){
     case undefined:case 'plain':return {};

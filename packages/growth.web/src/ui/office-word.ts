@@ -29,7 +29,7 @@ import { phoneticGuideTool } from './word-phonetic.js';
 import { wordTextTools } from './word-text-tools.js';
 import { wordSizeLimit } from './word-font-combo.js';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
-import { wordFontSettings, wordParagraphSettings } from './word-format-settings.js';
+import { paintGlyphEffects, wordFontSettings, wordParagraphSettings } from './word-format-settings.js';
 import { sourceTools,wordContentsDialog,wordCrossReference,wordCaptionDialog } from './word-reference-tools.js';
 import { equationLibrary, wordEquationRecipes } from './word-equation-library.js';
 import { wordLatexForm, wordMathGallery, wordMathSymbols } from './word-equation-tools.js';
@@ -56,7 +56,7 @@ import type { WordPictureCropActions } from './word-picture.js';
 import { wordVectorIconTool } from './word-vector-icon.js';
 import { insertWordChartTool, wordChartRibbon } from './word-chart.js';
 import { wordDiagramEditor,wordDiagramRibbon } from './word-diagram.js';
-import { wordInsertArtTool,wordPlaceArtTool } from './word-art.js';
+import { wordInsertArtTool,wordPlaceArtTool,wordTextEffects } from './word-art.js';
 import { wordInsertTextBox, wordTextBoxRibbon } from './word-text-box.js';
 import { wordEmbeddedObjectTools } from './word-embedded-object.js';
 import { isWordFillControl, openWordProtectedControl, renderWordControlDesigner, renderWordControlIcons, renderWordControlProperties, type WordControlSelection, wordControlValue } from './word-control-design.js';
@@ -371,6 +371,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
           swatch.style.webkitTextFillColor='transparent';
           swatch.style.webkitTextStroke='.7px currentColor';
         }
+        paintGlyphEffects(swatch,value);
         return swatch;
       },
       preview:(show:boolean)=>{
@@ -381,19 +382,19 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     };
   }
   const textEffects = tools.menu(['文字效果', 'Text effects'], 'a-large-small', [
-    {label:tools.label(['设置文本效果格式…','Format text effects…']),disabled:!canFormat,run:()=>fontSettings.effects(textEffects)},
+    ...wordTextEffects(paintChoice,tools,!canFormat),
+    tools.item(['三维旋转','3D rotation'],undefined),
+    tools.item(['转换','Transform'],undefined),
     paintChoice(['空心字','Outline only'],hollow),
     paintChoice(['清除填充与轮廓','Clear fill and outline'],clearPaint),
     {label:tools.label(['文本填充…','Text fill…']),disabled:!canFormat,run:()=>glyphFill.click()},
     {label:tools.label(['文本轮廓…','Text outline…']),disabled:!canFormat,run:()=>glyphOutline.click()},
-    ...([['glyphShadow',['阴影','Shadow']],['glyphReflection',['倒影','Reflection']],
-      ['glyphGlow',['发光','Glow']],['glyphDepth',['三维格式','3D format']]] as const).map(([key,caption])=>({
-        ...tools.item(caption,patch({[key]:!format[key]})),checked:formatting.uniform(key)&&format[key]===true,
-      })),
+    {...tools.item(['三维格式','3D format'],patch({glyphDepth:!format.glyphDepth})),checked:formatting.uniform('glyphDepth')&&format.glyphDepth===true},
     tools.item(['上标', 'Superscript'], patch({ verticalAlign: 'superscript' })),
     tools.item(['下标', 'Subscript'], patch({ verticalAlign: 'subscript' })),
     tools.item(['正常基线', 'Baseline'], patch({ verticalAlign: 'baseline' })),
     tools.item(['清除文字格式', 'Clear text formatting'], patch({ clear: true })),
+    {label:tools.label(['更多设置…','More settings…']),separated:true,disabled:!canFormat,run:()=>fontSettings.effects(textEffects)},
   ], true);
   function scriptButton(value: 'superscript' | 'subscript', caption: Caption) {
     const mixed = !formatting.uniform('verticalAlign');
@@ -452,7 +453,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     if(command)tools.app.act(()=>tools.dispatch(command));
   },{disabled:!canFormat,compact:true});
   applyColor.classList.add('office-color','word-color-trigger');
-  applyColor.style.setProperty('--office-swatch',solidColor(last.color.color)||'var(--word-paper-ink)');
+  applyColor.style.setProperty('--office-swatch',solidColor(last.color.color??object(last.color.glyphFill).color)||'var(--word-paper-ink)');
   if (color.hasAttribute('data-word-mixed-color')) {
     applyColor.dataset.wordMixedColor = '';
     applyColor.setAttribute('aria-description', tools.label(['混合', 'Mixed']));

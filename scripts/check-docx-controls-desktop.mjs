@@ -441,7 +441,7 @@ export async function topGlyph(context){
       assert.equal(await read(effectDialog+' [name="'+key+'"]','value'),value);
     await exit(effectDialog);
   };
-  await menu('设置文本效果格式…');await verifyInk();
+  await menu('更多设置…');await verifyInk();
   await select(p,p,0,5,true);await click(action('字体设置'));
   await click(settings+' '+button('文本效果…'));await verifyInk();await exit(settings);
   await menu('清除填充与轮廓');await until(async()=>clean(await word()),'remove customized text effects');
@@ -449,7 +449,9 @@ export async function topGlyph(context){
   for(const [label,key] of [['阴影','glyphShadow'],['倒影','glyphReflection'],['发光','glyphGlow'],['三维格式','glyphDepth']]){
     for(const next of [true,false]){
       const state=w=>!!first(w)[key]===next;
-      await menu(label);await until(async()=>state(await word()),label+' '+next);
+      await menu(label);
+      if(label!=='三维格式')await click(item(next?{阴影:'右下阴影',倒影:'紧密倒影',发光:'深蓝 3 磅'}[label]:'无'+label));
+      await until(async()=>state(await word()),label+' '+next);
       await roundtrip(w=>!state(w),state);
     }
   }

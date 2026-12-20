@@ -447,7 +447,8 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
     ? { kind: 'word.setTypingFormat', paragraphId: first.paragraphId, offset: first.start, format: changes }
     : canFormat ? batch(selections.map(({ paragraphId, start, end }) =>
       ({ kind: 'word.setRunFormat', paragraphId, startOffset: start, endOffset: end, format: changes }))) : undefined;
-  const uniform = (key: string) => formats.every(item => item[key] === format[key]);
+  const uniform = (key: string) => formats.every(item => item[key] === format[key]
+    || key.startsWith('glyph') && JSON.stringify(item[key])===JSON.stringify(format[key]));
   const pressed = (key: string) => formats.length > 0 && formats.every(item => item[key] === true);
   // Toggle a mixed bold selection using the first selected character
   // in document order. Keep the toolbar's mixed indicator independent of it.
@@ -597,8 +598,8 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
         return chip;
       }};
     }) : [], true, anchor);
-  const mixedColor = !uniform('color') || !uniform('themeColor');
-  const color = wordColorPicker(tools, word, mixedColor ? undefined : format.color,
+  const mixedColor = !uniform('color') || !uniform('themeColor') || !uniform('glyphFill');
+  const color = wordColorPicker(tools, word, mixedColor ? undefined : format.glyphFill??format.color,
     canFormat ? values => {
       last.color=values;
       tools.app.act(() => tools.dispatch(patch(values)!));

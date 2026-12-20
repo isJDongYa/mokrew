@@ -116,9 +116,9 @@ function parseRunProperties(node, themeFonts) {
         ...(border ? { border } : {}),
         ...optional('glyphFill', glyphFill),
         ...wordOpenType(node),
-        ...(word2010Child(node,'shadow')?{glyphShadow:true}:{}),
-        ...(word2010Child(node,'glow')?{glyphGlow:true}:{}),
-        ...(word2010Child(node,'reflection')?{glyphReflection:true}:{}),
+        ...optional('glyphShadow',glyphEffect(word2010Child(node,'shadow'))),
+        ...optional('glyphGlow',glyphEffect(word2010Child(node,'glow'))),
+        ...optional('glyphReflection',glyphEffect(word2010Child(node,'reflection'))),
         ...(word2010Child(node,'props3d')?{glyphDepth:true}:{}),
         ...optional('glyphOutline', outlineColor && outlineColor !== 'none' ? { ...(typeof outlineColor==='object'?outlineColor:{color:outlineColor}), width } : outlineColor),
         ...(['superscript', 'subscript', 'baseline'].includes(verticalAlign) ? { verticalAlign } : {}),
@@ -137,16 +137,37 @@ function word2010Child(parent, name) {
     return parent && childOoxmlElements(parent).find(child => child.name.namespaceUri === OOXML_NAMESPACE.word2010 && child.name.localName === name);
 }
 
+function glyphNumber(node, name, scale, fallback=0) {
+    const raw=Number(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,name));
+    return Number.isFinite(raw) ? raw/scale : fallback;
+}
+
+function glyphEffect(node) {
+    if (!node) return;
+    const distance=glyphNumber(node,'dist',12700);
+    if (node.name.localName==='reflection') return {
+        distance,alpha:glyphNumber(node,'stA',100000,1),extent:glyphNumber(node,'endPos',100000,1),
+    };
+    const paint=word2010Child(node,'srgbClr');
+    const color=hexColor(getOoxmlAttribute(paint,OOXML_NAMESPACE.word2010,'val'));
+    if (!color) return true;
+    const alpha=glyphNumber(word2010Child(paint,'alpha'),'val',100000,1);
+    return node.name.localName==='glow' ? {color,radius:glyphNumber(node,'rad',12700),alpha}
+        : {color,direction:glyphNumber(node,'dir',60000),distance,blur:glyphNumber(node,'blurRad',12700),alpha};
+}
+
 function glyphEffectColor(effect) {
     if (word2010Child(effect, 'noFill')) return 'none';
-    const list = word2010Child(word2010Child(effect,'gradFill'),'gsLst');
+    const gradient = word2010Child(effect,'gradFill');
+    const angle=glyphNumber(word2010Child(gradient,'lin'),'ang',60000,90);
+    const list = word2010Child(gradient,'gsLst');
     const stops = list ? childOoxmlElements(list) : [];
     const first = word2010Child(stops[0]??word2010Child(effect,'solidFill'),'srgbClr');
     const read = node=>node&&hexColor(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'val'));
     const color=read(first),endColor=read(word2010Child(stops.at(-1),'srgbClr'));
     const alpha=Number(getOoxmlAttribute(word2010Child(first,'alpha'),OOXML_NAMESPACE.word2010,'val'));
     const transparency=Number.isFinite(alpha)?Math.min(100,Math.max(0,100-alpha/1000)):0;
-    return color && (endColor||transparency) ? {color,...(endColor?{endColor}:{}),transparency} : color;
+    return color && (endColor||transparency) ? {color,...(endColor?{endColor,...(angle!==90?{angle}:{})}:{}),transparency} : color;
 }
 
 function runCapitalization(node) {

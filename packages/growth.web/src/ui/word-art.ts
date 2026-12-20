@@ -1,5 +1,5 @@
 import { drawingTextWarpPaths } from '@mokrew/document/drawing/shape-geometry-core';
-import { wordArtEffects,wordArtPresets } from '@mokrew/document/docx/word-art';
+import { glyphDefaults,wordArtEffects,wordArtPresets } from '@mokrew/document/docx/word-art';
 import { element,input } from './dom.js';
 import { object, numeric, records, stringValue } from './office-ribbon.js';
 import type { Caption,Fields, OfficeField,OfficeOption, OfficeTab,OfficeTools } from './office-ribbon.js';
@@ -14,6 +14,38 @@ const swatches:readonly OfficeOption[]=[
   ['#155982',['深蓝','Ocean blue']],['#b43342',['红色','Red']],['#187168',['青绿','Teal']],
   ['#74479d',['紫色','Purple']],['#ad6313',['金色','Gold']],
 ];
+export function wordTextEffects(paint:(label:Caption,format:Fields)=>ReturnType<OfficeTools['item']>,tools:OfficeTools,disabled:boolean) {
+  const branch=(title:Caption,children:ReturnType<typeof paint>[])=>({
+    label:tools.label(title),children,disabled,hoverOpen:true,run:()=>{},
+  });
+  const {glyphGlow,glyphReflection,glyphShadow}=glyphDefaults;
+  return [
+    branch(['艺术字','WordArt'],swatches.map(([color,label],i)=>{
+      const effect=['outlineShadow','reflection','shadow','outline','glow'][i]!;
+      return paint(label,{glyphShadow:false,glyphGlow:false,glyphReflection:false,glyphDepth:false,
+        glyphOutline:null,glyphFill:color,...wordArtEffects(effect,color)});
+    })),
+    branch(['阴影','Shadow'],[
+      paint(['无阴影','No shadow'],{glyphShadow:false}),
+      paint(['右下阴影','Bottom right'],{glyphShadow}),
+      paint(['左下阴影','Bottom left'],{glyphShadow:{...glyphShadow,direction:135}}),
+      paint(['向右偏移','Offset right'],{glyphShadow:{...glyphShadow,direction:0,distance:4,blur:1}}),
+      paint(['向上偏移','Offset top'],{glyphShadow:{...glyphShadow,direction:270,distance:3,blur:1}}),
+    ]),
+    branch(['倒影','Reflection'],[
+      paint(['无倒影','No reflection'],{glyphReflection:false}),
+      paint(['紧密倒影','Tight reflection'],{glyphReflection}),
+      paint(['半倒影','Half reflection'],{glyphReflection:{...glyphReflection,distance:2,extent:.5}}),
+      paint(['完整倒影','Full reflection'],{glyphReflection:{...glyphReflection,distance:4,extent:1}}),
+    ]),
+    branch(['发光','Glow'],[
+      paint(['无发光','No glow'],{glyphGlow:false}),
+      ...swatches.slice(0,4).flatMap(([color,label])=>[3,7].map(radius=>paint(
+        [label[0]+' '+radius+' 磅',label[1]+' '+radius+' pt'],{glyphGlow:{...glyphGlow,color,radius}}))),
+    ]),
+  ];
+}
+
 const effects:readonly OfficeOption[]=[
   ['plain',['实色','Solid']],['outline',['空心描边','Outline only']],['reflection',['倒影','Reflection']],
   ['outlineShadow',['轮廓与阴影','Outline and shadow']],['shadow',['阴影','Shadow']],['glow',['发光','Glow']],
@@ -172,7 +204,7 @@ export function renderWordArt(box: Fields, width: number, height: number): SVGSV
   words.setAttribute('font-style', run.italic ? 'italic' : 'normal');
   words.setAttribute('text-anchor', 'middle');
   const outline = object(run.glyphOutline);
-  const shadow=object(run.shadowProperties ?? (run.glyphShadow ? {color:'#000000',direction:45,distance:2,blur:3,alpha:.45}:{}));
+  const shadow=object(run.shadowProperties ?? (run.glyphShadow ? glyphDefaults.glyphShadow:{}));
   if (outline.color && numeric(outline.width) > 0) {
     words.setAttribute('stroke', stringValue(outline.color));
     words.setAttribute('stroke-width', String(numeric(outline.width)));
@@ -186,7 +218,11 @@ export function renderWordArt(box: Fields, width: number, height: number): SVGSV
     words.style.filter = 'drop-shadow(' + distance * Math.cos(radians) + 'px ' + distance * Math.sin(radians) +
       'px ' + numeric(shadow.blur) / 2 + 'px ' + color + ')';
   }
-  if(run.glyphGlow)words.style.filter='drop-shadow(0 0 2.5px #5385d4a6)';
+  if(run.glyphGlow) {
+    const glow=object(run.glyphGlow===true?glyphDefaults.glyphGlow:run.glyphGlow);
+    const color=stringValue(glow.color)+Math.round(255*numeric(glow.alpha)).toString(16).padStart(2,'0');
+    words.style.filter+=' drop-shadow(0 0 '+numeric(glow.radius)/2+'px '+color+')';
+  }
   const measure = document.createElement('canvas').getContext('2d');
   if (measure) {
     measure.font = (run.italic ? 'italic ' : '') + (run.bold ? 'bold ' : '') + size + 'px ' + JSON.stringify(family);

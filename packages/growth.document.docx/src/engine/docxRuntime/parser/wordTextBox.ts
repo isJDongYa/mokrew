@@ -20,20 +20,13 @@ const text = node => node?.children?.filter(child => child.kind === 'text').map(
 
 function wordArtEffects(properties) {
     const { glyphOutline, glyphShadow, glyphFill, glyphReflection, glyphGlow } = parseRunProperties(properties);
-    const child = (node, name) => node && childOoxmlElements(node, OOXML_NAMESPACE.word2010, name)[0];
-    const attr = (node, name) => getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, name);
-    const shadow = child(properties, 'shadow');
-    const paint = child(shadow,'srgbClr'), color = attr(paint, 'val');
     return {
         ...(glyphFill ? { glyphFill } : {}),
         ...(glyphReflection ? { glyphReflection } : {}),
         ...(glyphGlow ? { glyphGlow } : {}),
         ...(glyphOutline ? { glyphOutline } : {}),
-        ...(glyphShadow ? { glyphShadow } : {}),
-        ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { shadowProperties:{
-            color:'#' + color, direction:Number(attr(shadow,'dir')) / 60_000 || 0,
-            distance:point(attr(shadow,'dist'),0), blur:point(attr(shadow,'blurRad'),0),
-            alpha:Number(attr(child(paint,'alpha'),'val') ?? 100_000) / 100_000 } } : {}),
+        ...(glyphShadow ? { glyphShadow:true } : {}),
+        ...(typeof glyphShadow==='object' ? {shadowProperties:glyphShadow} : {}),
     };
 }
 
