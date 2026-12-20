@@ -7,7 +7,7 @@ import { isPdfPushbuttonField, validatePdfButtonFieldValue } from './pdfButtonFi
 import { pdfChoiceFieldSelection, validatePdfChoiceFieldValue } from './pdfChoiceFieldEditing.js';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
 import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
-import { pdfNumberAppearance } from '../document/pdfStandardFormRules.js';
+import { pdfCalculationScript, pdfNumberAppearance } from '../document/pdfStandardFormRules.js';
 import { createFormTextAppearanceStream, encodeFormValue, formTextAppearancePlan } from './pdfTextAppearanceEditing.js';
 
 export function pdfPartialFieldName(value) {
@@ -130,8 +130,7 @@ function definitionChanges(model, command, nextRef) {
         }
         const names=rule.names.map(name=>name===previous||name.startsWith(previous+'.')?next+name.slice(previous.length):name);
         if(names.every((name,i)=>name===rule.names[i]))continue;
-        const script='AFSimple_Calculate("'+rule.operation+'",'+JSON.stringify(names)+');';
-        if(names.some(name=>name.length>256)||script.length>4096)throw new Error('字段名称超出计算声明支持的长度。');
+        const script=pdfCalculationScript({operation:rule.operation,names});
         const item=target.ref===field.ref?current:fieldObject(model,target.ref);
         const actions=model.resolve(item.entries.AA),action=model.resolve(actions?.entries?.C);
         if(!isPdfDict(action)||!isPdfDict(actions))throw new Error('无法定位计算动作。');

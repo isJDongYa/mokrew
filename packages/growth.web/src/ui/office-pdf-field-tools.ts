@@ -203,8 +203,9 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
       ...(x === rect[0] ? {} : { x }), ...(y === rect[1] ? {} : { y }) };
   });
   const pushbuttons = widgets.filter(({ field }) => field.type === 'Btn' && Boolean(numeric(field.flags) & (1 << 16)));
+  const calculated=targets.filter(field=>field.terminal && field.type==='Tx' && !field.dateFormat);
   const configure = tools.action(['配置表单动作', 'Configure form action'], 'mouse-pointer-2', anchor => tools.app.popups.menu(anchor,
-    pushbuttons.map(({ label, field, widget }) => ({ label, run: () => {
+    [...pushbuttons.map(({ label, field, widget }) => ({ label, run: () => {
       const current = object(widget!.action);
       const references = Array.isArray(current.fieldRefs) ? current.fieldRefs : [];
       const fieldNames = [...(Array.isArray(current.fieldNames) ? current.fieldNames : []),
@@ -222,6 +223,19 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
         return dispatch('setFormAction', { fieldId: field.id, widgetId: widget!.id,
           action: values.action === 'none' ? 'none' : 'reset', ...(selected ? { fieldNames: names, exclude: values.action === 'exclude' } : {}) });
       });
-    } }))), { disabled: !pushbuttons.length });
+    } })),...calculated.map(field=>({
+      label:tools.label(['计算 · ','Calculate · '])+stringValue(field.name),
+      run:()=>{
+        const rule=object(object(field.calculation).rule);
+        tools.app.form(anchor,controls([
+          {id:'operation',label:['计算方式','Calculation'],value:stringValue(rule.operation)||'SUM',
+            options:[['SUM',['求和','Sum']],['PRD',['乘积','Product']],['AVG',['平均值','Average']],
+              ['MIN',['最小值','Minimum']],['MAX',['最大值','Maximum']]]},
+          {id:'fields',label:['来源字段名（每行一个）','Source field names (one per line)'],type:'textarea',
+            value:Array.isArray(rule.names)?rule.names.join('\n'):''},
+        ]),values=>dispatch('setFormAction',{fieldId:field.id,action:'calculate',
+          rule:{operation:values.operation,names:(values.fields??'').split(/\r?\n/u).map(n=>n.trim()).filter(Boolean)}}));
+      },
+    }))]), { disabled: !pushbuttons.length && !calculated.length });
   return { addField, placeField, remove, rename, description, defaultValue, resize, configure };
 }

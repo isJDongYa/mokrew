@@ -1021,8 +1021,7 @@ function planPdfMutation(model, commands, environmentBonds) {
             for (const fill of planPdfFormImport(model, command)) applyPdfFormCommandValues(model, fill, formValues, formIndexes);
         }
         else if (command.kind === 'pdf.setFormAction') {
-            const { ref, value } = planPdfFormAction(model, command);
-            addObject(ref, value);
+            for(const {ref,value} of planPdfFormAction(model,command))addObject(ref,value);
         }
         else if (isPdfFlattenCommand(command.kind)) {
             writePdfFlatten(model, command, addObject, addContentStream, () => ref(nextObjectNumber++));

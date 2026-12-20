@@ -2929,6 +2929,7 @@ try {
       pdfFieldPlacement: ['./check-pdf-field-placement-desktop.mjs', 'pdfFieldPlacementFixtures', 'checkPdfFieldPlacementDesktop'],
       pdfNumericProperties: ['./check-pdf-field-placement-desktop.mjs', 'pdfFieldPlacementFixtures', 'checkPdfNumericPropertiesDesktop'],
       pdfFormInteraction: ['./check-pdf-form-interaction-desktop.mjs', 'pdfFormInteractionFixtures', 'checkPdfFormInteractionDesktop'],
+      pdfFormRule: ['./check-pdf-form-interaction-desktop.mjs','pdfFormRuleFixtures','checkPdfFormRuleDesktop'],
       pdfFormActionSignature: ['./check-pdf-form-interaction-desktop.mjs', 'pdfFormActionSignatureFixtures', 'checkPdfFormActionSignatureDesktop'],
       pdfSignaturePlacement: ['./check-pdf-form-interaction-desktop.mjs', 'pdfSignaturePlacementFixtures', 'checkPdfSignaturePlacementDesktop'],
       pdfLinkEdit: ['./check-pdf-link-edit-desktop.mjs', 'pdfLinkEditFixtures', 'checkPdfLinkEditDesktop'],

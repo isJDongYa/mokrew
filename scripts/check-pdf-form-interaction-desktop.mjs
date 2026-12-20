@@ -317,3 +317,48 @@ export async function checkPdfSignaturePlacementDesktop({activeDocument,call,eva
   if(savedChecklistSamples) copyFileSync(join(project,unsigned),join(savedChecklistSamples,'pdf-30-signature-appearance-with-rotation-reopened.pdf'));
   await shot('pdf-signature-placement-reopened');
 }
+
+const calculatedFile='pdf-73-saved-calculated-fields.pdf';
+export const pdfFormRuleFixtures=[calculatedFile];
+export async function checkPdfFormRuleDesktop(ctx) {
+  const {openOffice,reopenSavedOffice,resize,project,hit,valueOf,shot,waitForForm,until,
+    activeDocument,host,evaluate,ui,saveDocument,savedChecklistSamples}=ctx;
+  const path=join(project,calculatedFile),original=readFileSync(path);
+  const current=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const fields=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.formFields;
+  const target=async()=>(await fields()).find(f=>f.name==='cachedTotal');
+  const field=label=>'.form-popover [aria-label="'+label+'"]';
+  const product={operation:'PRD',names:['quantity','rate']};
+  await resize(1460,980);
+  await openOffice(calculatedFile,canvas(1));
+  await hit('edit the test copy','button.document-mode[aria-label="编辑"]');
+  await hit('select the form tools',tab);
+  await hit('configure a calculation rule',ribbon('配置表单动作')+':enabled');
+  await hit('choose the stored total','[role=menuitem][aria-label="计算 · cachedTotal"]');
+  await until(()=>evaluate('!!'+ui(field('计算方式'))),'show the calculation form');
+  await valueOf(field('计算方式'),'PRD');
+  await valueOf(field('来源字段名（每行一个）'),'quantity\nrate');
+  await shot('pdf-calculate-quantity-times-rate');
+  await hit('apply the declared rule','.form-popover button[type=submit]');
+  await waitForForm();
+  const verify=async()=>{
+    const f=await target();
+    assert.equal(f.calculation.status,'local');
+    assert.deepEqual(f.calculation.rule,product);
+  };
+  await until(async()=> (await current()).cursor===1,'save the rule in a single AST change');
+  await verify();
+  await hit('undo the rule change','.office-quick-actions '+button('撤销')+':enabled');
+  await until(async()=> (await current()).cursor===0,'restore the original action');
+  assert.equal((await target()).calculation.status,'unsupported');
+  await hit('redo the rule change','.office-quick-actions '+button('重做')+':enabled');
+  await until(async()=> (await current()).cursor===1,'put the declaration back');
+  await verify();
+  assert.deepEqual(readFileSync(path),original);
+  await saveDocument();
+  await reopenSavedOffice(calculatedFile,canvas(1));
+  await verify();
+  assert.equal((await current()).dirty,false);
+  await shot('pdf-calculate-declaration-reopened');
+  copyFileSync(path,join(savedChecklistSamples,'calculated-total.pdf'));
+}
