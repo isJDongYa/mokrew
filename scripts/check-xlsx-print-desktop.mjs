@@ -1,4 +1,4 @@
-import { finishedOutput } from './print-download.mjs';
+import { finishedOutput, printedPages } from './print-download.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +15,15 @@ const menu = label => `[role^=menuitem][aria-label=${JSON.stringify(label)}]:not
 const editor = 'dialog.sheet-page-setup[open]';
 
 export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocument, saveDocument, evaluate, until, shot, passed,
-  hit, click, valueOf, resize, project, savedChecklistSamples, host, ui, waitForForm, pressEnter, call, tree }) {
+  hit, click, valueOf, resize, project, savedChecklistSamples, host, ui, waitForForm, pressEnter, call, tree, installedFormats }) {
+  const inspectPrint = async path => {
+    const independent = await printedPages(readFileSync(path));
+    if (!installedFormats.has('pdf')) return independent;
+    const document = await host.runtime.dispatch('document.open',{path});
+    const result = await host.runtime.dispatch('document.preview',{id:document.id,view:'text'});
+    assert.equal(result.content.pages.length,independent.length);
+    return result.content.pages;
+  };
   const nativeEngine = join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
   const { createXlsxDocumentSession } = await import(pathToFileURL(nativeEngine).href);
   const file = join(project, name);
@@ -87,8 +95,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
     await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
     await hit('export the printed area at '+label,preview+' button[aria-label="导出 PDF"]');
     await until(()=>finishedOutput(file),'worksheet PDF at '+label,30000);
-    const output=await host.runtime.dispatch('document.open',{path:file});
-    const pages=(await host.runtime.dispatch('document.preview',{id:output.id,view:'text'})).content.pages;
+    const pages = await inspectPrint(file);
     assert.equal(pages.length,5);
     if(savedChecklistSamples)copyFileSync(file,join(savedChecklistSamples,'worksheet-'+label+'.pdf'));
     return pages.map(page=>page.text);
@@ -134,8 +141,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   const allPdf = join(allDownloads,name.replace(/\.xlsx$/u,'.pdf'));
   await hit('export the actual six-page workbook PDF',preview+' button[aria-label="导出 PDF"]');
   await until(()=>finishedOutput(allPdf),'whole workbook PDF downloads',30_000);
-  const wholeOutput = await host.runtime.dispatch('document.open',{path:allPdf});
-  const printed = (await host.runtime.dispatch('document.preview',{id:wholeOutput.id,view:'text'})).content.pages;
+  const printed = await inspectPrint(allPdf);
   assert.equal(printed.length,6);
   assert.match(printed[0].text,/Survey cover/u);
   assert.match(printed[5].text,/25/u);
@@ -149,8 +155,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await hit('export the same preview to PDF', preview + ' button[aria-label="导出 PDF"]');
   await until(() => finishedOutput(pdf), 'spreadsheet PDF has downloaded', 30000);
   if (savedChecklistSamples) copyFileSync(pdf, join(savedChecklistSamples, 'xlsx-49-rendered-selection.pdf'));
-  const exported = await host.runtime.dispatch('document.open', { path: pdf });
-  const exportedPages = (await host.runtime.dispatch('document.preview', { id: exported.id, view: 'text' })).content.pages;
+  const exportedPages = await inspectPrint(pdf);
   assert.equal(exportedPages.length, 1);
   const pdfText = exportedPages[0].text;
   assert.match(pdfText, /Survey cover/u);

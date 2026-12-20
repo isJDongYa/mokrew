@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
@@ -16,4 +17,22 @@ export function finishedOutput(file) {
     : data.length > 12 && data.subarray(-8, -4).toString('ascii') === 'IEND';
   console.log('Print download', basename(file), data.length, complete ? 'complete' : 'pending');
   return complete;
+}
+
+// Inspect the downloaded file independently, even in an installation without the PDF editor.
+export async function printedPages(bytes) {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = getDocument({ data: new Uint8Array(bytes), isEvalSupported: false });
+  try {
+    const pdf = await task.promise;
+    assert.ok(pdf.numPages > 0);
+    const pages = [];
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const page = await pdf.getPage(n);
+      assert.ok((await page.getOperatorList()).fnArray.length > 0, 'printed page has content');
+      const { items } = await page.getTextContent();
+      pages.push({ text: items.map(item => item.str ?? '').join('') });
+    }
+    return pages;
+  } finally { await task.destroy() }
 }

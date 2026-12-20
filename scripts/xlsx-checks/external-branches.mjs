@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {xlsxPart,createXlsxDocumentSession as open,createEmptyXlsxDocumentSession as blank} from '../xlsx-session.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { xlsxPart } from '../xlsx-session.mjs';
+import { blank, open, read, set, formula, sha, sheet } from '../xlsx-function-roundtrip.mjs';
 
 const examples={
   E071:'F.DIST(1E-20,2,2,TRUE)',E107:'FLOOR.PRECISE(0.3,0.1)',
@@ -13,10 +16,7 @@ const examples={
   E308:'TBILLYIELD(45000,45400,98)',E328:'YIELDDISC(45100,45000,98,100,3)',
   E329:'YIELDDISC(45000,45100,0,100,3)',E332:'YIELDMAT(45000,45100,45050,0.06,99,3)',
 };
-const sheet='workbook:sheet:1',options={preview:false};
-const set=(cell,value)=>({kind:'sheet.setCell',sheet,cell,value});
-const formula=(cell,text)=>({...set(cell,null),formula:{kind:'normal',text}});
-const read=(s,cell)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:sheet,cell}}).xlsx.cell;
+const options={preview:false};
 function reject(s,cell){
   const before=s.state(),previous=read(s,cell);
   for(const mode of ['incremental','full']){
@@ -130,14 +130,7 @@ test('do not infer lost syntax, cross-sheet ranges or shadowed names',async()=>{
   for(const name of ['IF','INDEX','ROW','COLUMN','SINGLE'])assert.equal(analyze('@B3:B6',undefined,new Set([name])).proposal,undefined);
 });
 
-// C03/C04 use this same positive control in the VM. Save the four External
-// returns named csi-external, cbi-external, cai-external and caf-external (xlsx) and pass their
-// directory as the first argument to replay the corresponding handoffs.
-test('QUARTILE.INC: the plain and conditional control edit through both compile modes',async()=>{
-  const {readFileSync}=await import('node:fs');
-  const {join}=await import('node:path');
-  const {createHash}=await import('node:crypto');
-  const sha=data=>createHash('sha256').update(data).digest('hex');
+test('QUARTILE.INC: guarded and plain formulas survive three edits and a final trial',()=>{
   const rows=['A1','B1','C1','D1'];
   const values=[[0,2,2,-987654321],[1,4,3,3],[0,1,1,-987654321],[1,2,2,2]];
   const plain='QUARTILE(B1:B5,2)',guard='IF(A1=1,'+plain+',-987654321)';
@@ -184,6 +177,11 @@ test('QUARTILE.INC: the plain and conditional control edit through both compile 
     for(const mode of modes)assert.equal(sha(copy),sha(s.compile({mode}).bytes));
     const first=edit(copy,0);
     assert.equal(sha(first[0]),sha(first[1]));
+    // Once the two first saves coincide, follow both compiler branches at each later step.
+    for(const second of edit(first[0],1)){
+      for(const third of edit(second,2))edit(third,3);
+    }
+    // C03/C04 archived exchanges must independently match the original paired files.
     const dir=process.env.MOKREW_XLSX_FORMULA_CONTROLS;
     if(dir){
       const saved=key=>readFileSync(join(dir,key+'.xlsx'));

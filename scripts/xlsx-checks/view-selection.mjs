@@ -15,10 +15,10 @@ const change=patch=>({kind:'sheet.setViewState',sheetId,workbookViewId:0,...patc
 const raw=blank('view.xlsx',options);
 const input=unzipSync(raw.serialize());
 raw.close();
-const source=Buffer.from(input[part]).toString();
-function file(selection,merge=''){
+function file(selection,merge='',parts=input){
+  const source=Buffer.from(parts[part]).toString();
   const data=source.replace(/<selection[^>]*\/>/u,selection).replace('</worksheet>',merge+'</worksheet>');
-  return zipSync({...input,[part]:Buffer.from(data)});
+  return Buffer.from(zipSync({...parts,[part]:Buffer.from(data)}));
 }
 const multiple='<selection activeCell="$B$7" activeCellId="1" sqref="$A3:$XFD5 B$1:B$1048576 $XFD$1048576"/>';
 const valid=file(multiple,'<mergeCells count="1"><mergeCell ref="D3:E4"/></mergeCells>');
@@ -93,19 +93,43 @@ test('S-30 I08 index recovery and rejection of malformed selections and merge co
   }
 });
 
-if(sample)for(const fileName of ['UI-run-RST.xlsx','stgo.xlsx'])test('I08 External '+fileName+' stays editable with a full-row selection',()=>{
-  const original=readFileSync(join(sample,'RST',fileName));
+function verifyRowSelection(fileName,original){
   const book=open(fileName,original,options);
-  assert.deepEqual(book.serialize(),original);
-  const issue=read(book,{scope:'diagnostics'}).items.find(x=>x.code==='XLSX_SELECTION_ABSOLUTE');
-  assert.deepEqual([issue.partPath,issue.raw,issue.range,issue.activeCell],[part,'$A17:$XFD17','A17:XFD17','A17']);
-  assert.ok(read(book,{scope:'cell',sheetId,cell:'A1'}).cell.present);
-  book.apply({kind:'sheet.setCell',sheet:sheetId,cell:'Z81',value:123});
-  for(const mode of ['incremental','full']){
-    const again=open(fileName,book.compile({mode}).bytes,options);
-    assert.equal(read(again,{scope:'cell',sheetId,cell:'Z81'}).cell.value,123);
-    assert.deepEqual(select(again).selections,select(book).selections);
-    again.close();
-  }
-  book.close();
+  const value=(doc,cell)=>read(doc,{scope:'cell',sheetId,cell}).cell;
+  const diagnostic=doc=>read(doc,{scope:'diagnostics',sheetId}).items.find(x=>x.code==='XLSX_SELECTION_ABSOLUTE');
+  try{
+    assert.deepEqual(book.serialize(),original);
+    const issue=diagnostic(book);
+    assert.deepEqual([issue.partPath,issue.raw,issue.range,issue.activeCell],[part,'$A17:$XFD17','A17:XFD17','A17']);
+    const anchor=value(book,'A1');
+    assert.ok(anchor.present);
+    const originalSelections=select(book).selections;
+    book.apply({kind:'sheet.setCell',sheet:sheetId,cell:'Z81',value:123});
+    assert.ok(book.undo());
+    assert.deepEqual(book.serialize(),original);
+    assert.ok(book.redo());
+    for(const mode of ['incremental','full']){
+      const saved=book.compile({mode}).bytes;
+      const again=open(fileName,saved,options);
+      try{
+        assert.equal(value(again,'Z81').value,123);
+        assert.equal(value(again,'A1').value,anchor.value);
+        assert.deepEqual(select(again).selections,originalSelections);
+        assert.equal(diagnostic(again).raw,issue.raw);
+      }finally{again.close()}
+    }
+  }finally{book.close()}
+}
+
+test('I08 absolute full-row selection survives an unrelated edit, undo and reopen',()=>{
+  const seed=blank('full-row.xlsx',options);
+  try{
+    seed.apply({kind:'sheet.setCell',sheet:sheetId,cell:'A1',value:'Unchanged'});
+    const parts=unzipSync(seed.serialize());
+    verifyRowSelection('full-row.xlsx',file('<selection activeCell="A17" sqref="$A17:$XFD17"/>','',parts));
+  }finally{seed.close()}
+});
+
+if(sample)for(const name of ['UI-run-RST.xlsx','stgo.xlsx'])test('I08 External '+name+' stays editable with a full-row selection',()=>{
+  verifyRowSelection(name,readFileSync(join(sample,'RST',name)));
 });

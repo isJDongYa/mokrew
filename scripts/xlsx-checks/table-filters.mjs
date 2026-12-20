@@ -574,6 +574,35 @@ test('S-35 C-081 · table connection, absence, formula cross-references and snap
   } finally {local.close()}
 });
 
+function verifyFilterResize(bytes,path,flag,range,marker) {
+  const original=unzipSync(bytes)[path];
+  assert.ok(strFromU8(original).includes(flag));
+  const book=open(bytes);
+  try {
+    const {id,object,filter}=host(book,path);
+    const before=filter.reference;
+    const checkMarker=copy=>{
+      const value=cell(copy,'Z42',id).content.value;
+      assert.equal(typeof marker==='string'?value.text:value,marker);
+    };
+    book.apply({kind:'sheet.setCell',sheet:id,cell:'Z42',value:marker});
+    round(book,(copy,out)=>{
+      assert.deepEqual(out[path],original);
+      checkMarker(copy);
+    });
+    book.apply({kind:'sheet.manageStructuredTable',sheetId:id,tableId:object.id,action:'resize',range});
+    assert.ok(book.undo());
+    assert.equal(host(book,path).filter.reference,before);
+    checkMarker(book);
+    assert.ok(book.redo());
+    round(book,(copy,out)=>{
+      assert.equal(host(copy,path).filter.reference,range);
+      assert.ok(strFromU8(out[path]).includes(flag));
+      checkMarker(copy);
+    });
+  } finally {book.close()}
+}
+
 test('S-P21 · External autoFilter flags survive both compilers without relaxing standard table validation',()=>{
   const seed=blank('external-table.xlsx');
   fill(seed,'A1',[['Item','Num'],['first',5],['last',10]]);
@@ -585,19 +614,7 @@ test('S-P21 · External autoFilter flags survive both compilers without relaxing
   const flag='filterBottomFollowUsedRange';
   const inject=(key,attrs='')=>mutate(parts,path,'<autoFilter ',`<autoFilter xmlns:custom="${uri}" custom:${key}="0" ${attrs} `);
   for (const [key,attrs] of [[flag,''],['other','xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="custom"']]) {
-    const files=inject(key,attrs);
-    const book=open(files);
-    set(book,'Z42','unrelated');
-    round(book,(copy,out)=>{
-      assert.equal(cell(copy,'Z42').content.value.text,'unrelated');
-      assert.deepEqual(out[path],files[path]);
-    });
-    edit(book,'resize',{range:'A1:B4'});
-    round(book,(copy,out)=>{
-      assert.equal(table(copy).filter.reference,'A1:B4');
-      assert.ok(strFromU8(out[path]).includes('custom:'+key+'="0"'));
-    });
-    book.close();
+    verifyFilterResize(zipSync(inject(key,attrs)),path,'custom:'+key+'="0"','A1:B4','unrelated');
   }
   for (const [files,reason] of [
     [inject('other'),/other/u],
@@ -612,29 +629,24 @@ test('S-P21 · External autoFilter flags survive both compilers without relaxing
   }
 });
 
-// The original external pair is separate from the checked-in fixture index.
+const retainedFlag='etc:filterBottomFollowUsedRange="0"';
+test('S-P21 offset table keeps its filter attribute and original anchor across resize history',()=>{
+  const seed=blank('offset.xlsx');
+  try {
+    fill(seed,'B4',[['Name','East','West','Sum'],['a',3,1,4],['b',2,6,8],['c',1,4,5],['d',2,3,5]]);
+    edit(seed,'create',{range:'B4:E8',name:'Readings'});
+    const path=table(seed).partPath;
+    const original=unzipSync(seed.serialize());
+    const parts=mutate(original,path,'<table ','<table xmlns:etc="'+cellImageNamespace+'" ');
+    const input=mutate(parts,path,'<autoFilter ','<autoFilter '+retainedFlag+' ');
+    verifyFilterResize(zipSync(input),path,retainedFlag,'B4:E9',42);
+  } finally {seed.close()}
+});
+
 const exchange = process.env.MOKREW_XLSX_FILTER_SAMPLES;
 if (exchange) for (const filename of ['Test-RMMresults.xlsx', 'Test-RMOresults.xlsx']) test('S-P21 External table filter byte preservation '+filename,()=>{
-  const bytes=readFileSync(join(exchange,filename)), original=unzipSync(bytes);
-  const book=open(bytes);
-  const part='xl/tables/table1.xml';
-  const flag='etc:filterBottomFollowUsedRange="0"';
-  assert.ok(strFromU8(original[part]).includes(flag));
-  const current=[...book.ast().worksheets.values()].find(s=>s.tables.some(t=>t.partPath===part));
-  assert.ok(current);
-  book.apply({kind:'sheet.setCell',sheet:current.id,cell:'Z42',value:42});
-  round(book,(copy,out)=>{
-    assert.deepEqual(out[part],original[part]);
-    assert.equal(cell(copy,'Z42',current.id).content.value,42);
-  });
-  const object=current.tables.find(t=>t.partPath===part);
-  book.apply({kind:'sheet.manageStructuredTable',sheetId:current.id,tableId:object.id,action:'resize',range:'B4:E9'});
-  round(book,(copy,out)=>{
-    const host=sheet(copy,current.id).tables.find(t=>t.partPath===part);
-    assert.equal(host.filter.reference,'B4:E9');
-    assert.ok(strFromU8(out[part]).includes(flag));
-  });
-  book.close();
+  const original=readFileSync(join(exchange,filename));
+  verifyFilterResize(original,'xl/tables/table1.xml',retainedFlag,'B4:E9',42);
 });
 
 test('versioned table edits survive JSON, history and both compilers without implicit fields',()=>{

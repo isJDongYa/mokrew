@@ -4109,9 +4109,17 @@ export async function checkDocxPaperTableBorderPanel(context) {
   const shown = async key => (await host.runtime.dispatch('document.preview', { id: await activeDocument() }))
     .content.word.blocks.find(item => item.id === id).borders?.[key];
   const openQuick = async () => {
-    const point = await clickGlyph(glyph, 1);
-    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
-    await observe(handle);
+    await clickGlyph(glyph, 1);
+    // Border edits remount the table. Expose its leading corner and move
+    // across the live first cell, even if the last click ended over it.
+    await evaluate(ui(table)+'.scrollIntoView({block:"center",inline:"center"})');
+    await until(async () => {
+      const point = await mousePoint(table+' td').catch(() => undefined);
+      if (!point) return false;
+      for (const dx of [-2, 2]) await call('Input.dispatchMouseEvent',
+        { type:'mouseMoved', x:point.x+dx, y:point.y, buttons:0 });
+      return mousePoint(handle).catch(() => undefined);
+    },'the move handle is reachable above the current table');
     await mouseClick(handle);
     await observe(selection + ' button[aria-label="表格样式"]');
     await observe(selection + ' button[aria-label="合并单元格"]');

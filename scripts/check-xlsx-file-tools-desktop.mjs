@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync, readFileSync, copyFileSync} from 'node:fs';
 import {loadImage} from '@napi-rs/canvas';
-import {finishedOutput} from './print-download.mjs';
+import { finishedOutput, printedPages } from './print-download.mjs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {unzipSync} from 'fflate';
@@ -58,16 +58,7 @@ export async function checkFileTools({resize, openOffice, activeDocument, evalua
       const bytes = readFileSync(path);
       assert.equal(bytes.subarray(0,4).toString('hex'),magic);
       if (ext === 'pdf') {
-        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
-        const task = getDocument({ data: new Uint8Array(bytes), isEvalSupported: false });
-        try {
-          const pdf = await task.promise;
-          assert.ok(pdf.numPages > 0);
-          for (let i = 1; i <= pdf.numPages; i++) {
-            const page = await pdf.getPage(i);
-            assert.ok((await page.getOperatorList()).fnArray.length > 0, 'exported worksheet page has content');
-          }
-        } finally { await task.destroy() }
+        await printedPages(bytes);
       } else {
         const image = await loadImage(bytes);
         assert.ok(image.width > 0 && image.height > 0);
