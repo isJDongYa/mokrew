@@ -1,3 +1,4 @@
+import { resizeEditorDock } from './desktop-dock.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -554,6 +555,7 @@ export async function checkPptxThumbnailSectionsDesktop(context) {
   await checkSelection(copies, copies[1]);
 
   await toggleMax(false);
+  await resizeEditorDock(context, () => 416);
   const narrow = await until(async () => {
     const width = await evaluate(ui(editor) + '.getBoundingClientRect().width');
     return width > 380 && width < 450 && width;

@@ -3,7 +3,7 @@ import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { zipSync } from 'fflate';
 import { button, element } from '@mokrew/workbench/ui/elements';
 
-import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { blobBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type PreviewEvents = { close?(current: boolean): void; detach?(): boolean };
@@ -195,12 +195,7 @@ export async function withPrintPages<T>(name: string, pages: readonly PrintableP
 export type PrintedImage = { base64: string; label: string };
 
 export function printPdfBase64(bytes: Uint8Array) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener('load', () => resolve(String(reader.result).split(',', 2)[1]!), { once: true });
-    reader.addEventListener('error', () => reject(reader.error), { once: true });
-    reader.readAsDataURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
-  });
+  return blobBase64(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
 }
 
 export function downloadPrintedFile(name: string, mimeType: string, bytes: Uint8Array) {

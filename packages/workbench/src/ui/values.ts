@@ -12,6 +12,26 @@ export function officeLinkTarget(value: string): string | undefined {
   } catch { /* Only absolute links can be opened. */ }
 }
 
+// Encode all fragments together so a partial three-byte group continues into the next fragment.
+export function encodeBase64(...parts: Uint8Array[]): string {
+  let binary = '';
+  for (const bytes of parts) {
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    }
+  }
+  return btoa(binary);
+}
+
+export function blobBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',', 2)[1]!);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function decodeBase64(base64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);

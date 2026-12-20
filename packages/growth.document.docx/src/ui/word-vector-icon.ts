@@ -1,5 +1,5 @@
 import type { WordWorkbench } from './word-workbench.js';
-import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { encodeBase64, decodeBase64 } from '@mokrew/workbench/ui/values';
 import { maxSvgBytes, staticSvgSource, staticSvgElement, staticSvgAttribute } from '@mokrew/docx-shared/static-svg';
 import { rasterizeOfficeSvg } from '@mokrew/document/ui/office-svg-file';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -49,7 +49,7 @@ export function wordVectorIconTool(view: WordWorkbench, target: Fields, editable
           const answer = await fetch('/vendor/icons/' + name + '.svg');
           if (!answer.ok) throw new Error(tools.label(['图标不可用', 'The icon is unavailable']));
           const bytes = new Uint8Array(await answer.arrayBuffer());
-          const svgBase64 = btoa(String.fromCharCode(...bytes));
+          const svgBase64 = encodeBase64(bytes);
           await insert(name + '.svg', tools.label(caption), svgBase64, 42);
         }),
       })),

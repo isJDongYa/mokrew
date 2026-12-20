@@ -48,11 +48,15 @@ export async function checkDocxVectorIcons({ openOffice, reopenSavedOffice, save
   await openOffice(documentName, paper);
   await until(() => evaluate(ui(paper) + '?.innerText.includes("Water Shift Icon Legend")'), 'The authored relay icon legend paints');
   await hit('Enter editable Word document', 'button.document-mode[aria-label="编辑"]');
-  await hit('Open the Word Insert tools', '[role=tab][aria-label="插入"]');
+  const insert = ribbon + ' [role=tab][aria-label="插入"]';
+  await hit('Open the Word Insert tools', insert);
   await hit('Open the native vector icon gallery', svgButton);
   await hit('Choose the built-in Gauge icon', '[role=menuitem][aria-label="仪表"]');
   await visibleSvg('仪表', 24, 24, 42);
 
+  if (!await evaluate('Boolean(' + ui(insert + '[aria-selected=true]') + ')')) {
+    await hit('Return from the selected picture to the Insert tools', insert);
+  }
   await hit('Open the vector icon gallery again', svgButton);
   await hit('Choose a local original vector file', '[role=menuitem][aria-label="从 SVG 文件插入"]');
   await select(suppliedIcon);
@@ -64,6 +68,13 @@ export async function checkDocxVectorIcons({ openOffice, reopenSavedOffice, save
   const gauge = receipt.find(item => item.alt === '仪表');
   assert.deepEqual([gauge.width, gauge.height], [42, 42]);
   assert.deepEqual([imported.width, imported.height], [96, 60]);
+  await hit('Undo the inserted local icon', '.office-quick-actions button[aria-label="撤销"]:enabled');
+  await until(async () => (await instances()).length === 1 && await evaluate('!' + ui(picture(suppliedIcon))),
+    'only the built-in icon remains after undo');
+  await visibleSvg('仪表', 24, 24, 42);
+  await hit('Redo the inserted local icon', '.office-quick-actions button[aria-label="重做"]:enabled');
+  await paint();
+  assert.deepEqual(await instances(), receipt);
   await saveDocument();
 
   const bytes = readFileSync(join(project, documentName));

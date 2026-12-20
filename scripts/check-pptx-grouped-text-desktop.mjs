@@ -1,3 +1,4 @@
+import { resizeEditorDock } from './desktop-dock.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -117,20 +118,8 @@ export async function checkPptxSlideCoordinatesDesktop(context) {
 
     await sample('fitted-dpr1', 1);
     await toggleMax(false);
-    const divider = await until(() => evaluate(`(() => {
-      const left = ${ui(dock)}.getBoundingClientRect().left;
-      for (const edge of document.querySelectorAll('.dock > .handle.right[role=separator]')) {
-        const box = edge.getBoundingClientRect();
-        const x = (box.left + box.right) / 2;
-        if (box.width && Math.abs(x - left) < 12) return { x, y: (box.top + box.bottom) / 2 };
-      }
-    })()`), 'find the actual divider beside the presentation Dock');
-    const dockBefore = await evaluate(`${ui(dock)}.getBoundingClientRect().width`);
-    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...divider, button: 'left', buttons: 1, clickCount: 1 });
-    const drop = { x: divider.x + 85, y: divider.y };
-    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...drop, buttons: 1 });
-    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...drop, button: 'left', buttons: 0, clickCount: 1 });
-    await until(async () => (await evaluate(`${ui(dock)}.getBoundingClientRect().width`)) + 50 < dockBefore, 'drag the Dock narrower');
+    const resizedDock = await resizeEditorDock(context, width => width-85);
+    assert.ok(resizedDock.before-resizedDock.after > 50);
     await setDpr(1740, 1050, 1.25);
     const beforeZoom = await until(projected, 'measure the fit scale in the resized Dock');
     const increments = Math.round((200 - parseFloat(beforeZoom.zoom)) / 10);

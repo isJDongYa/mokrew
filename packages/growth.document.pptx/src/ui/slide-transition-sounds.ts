@@ -1,6 +1,6 @@
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import type { Caption } from '@mokrew/workbench/ui/values';
+import { encodeBase64, type Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 const cues = [
@@ -110,9 +110,7 @@ export function openTransitionSounds(tools:OfficeTools, anchor:HTMLElement, curr
   loop.addEventListener('change',()=>{play.loop=loop.checked});
   const apply = button(label(['确定','OK']),()=>{
     const bytes = makeCue(cues[selected]![0]);
-    let source = '';
-    for (let offset=0;offset<bytes.length;offset+=4096) source += String.fromCharCode(...bytes.subarray(offset,offset+4096));
-    const action = { kind:'start', name:names[selected], mimeType:'audio/wav', dataBase64:btoa(source), loop:loop.checked };
+    const action = { kind:'start', name:names[selected], mimeType:'audio/wav', dataBase64:encodeBase64(bytes), loop:loop.checked };
     close();
     tools.app.act(()=>save(action));
   },undefined,'primary-button');

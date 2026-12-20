@@ -1,3 +1,4 @@
+import { resizeEditorDock } from './desktop-dock.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -294,37 +295,39 @@ export async function checkPptxSlideViewingDesktop(context) {
   await activate('.document-mode[aria-label="只读"]', 'open the saved deck as a reader');
   await wait(pageField(reader), 'show reader page controls after reopening');
   await jump(reader, 5);
+  // Device emulation keeps the same viewport while the native window is changing size.
+  const visibleWindow = process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1';
+  const painted = () => evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  if (visibleWindow) await call('Emulation.clearDeviceMetricsOverride');
+  await painted();
+  const bounds = () => evaluate('({width:innerWidth,height:innerHeight,screen:screen.width,focus:document.hasFocus()})');
+  const before = await bounds();
   await activate(button(reader, '全屏阅读'), 'enter full-screen for the actual reopened presentation');
   await until(() => evaluate('document.fullscreenElement?.matches(".document-pane")'),
     'display the reader as a true browser fullscreen element');
+  const full = visibleWindow && await until(async () => {
+    const size = await bounds();
+    return size.focus && size.width >= size.screen - 1 && size;
+  }, 'wait for the native reader to occupy the display');
+  await painted();
   await activate(button(reader, '下一页'), 'navigate from the fifth slide inside fullscreen');
   await rendered(reader, 6);
   await shot('checklist-pptx-viewing-reopened-fullscreen');
   await activate(button(reader, '退出全屏阅读'), 'exit the fullscreen presentation');
   await until(() => evaluate('!document.fullscreenElement'), 'leave browser fullscreen');
+  const restored = visibleWindow && await until(async () => {
+    const size = await bounds();
+    return size.focus && size.width === before.width && size.height === before.height && size;
+  }, 'restore the original native viewport before dragging a divider');
+  console.log('Fullscreen viewports', JSON.stringify({before,full,restored}));
+  await painted();
+  if (visibleWindow) await resize(1530,930);
+  await painted();
   await rendered(reader, 6);
 
   await toggleMax(false);
-  const editor = '.dock[data-window="editor"]';
-  const dockWidth = () => evaluate(ui(editor) + '.getBoundingClientRect().width');
-  const divider = await until(() => evaluate(`(() => {
-    const left = ${ui(editor)}.getBoundingClientRect().left;
-    const edges = [...document.querySelectorAll('.dock > .handle.right[role=separator]')];
-    for (const edge of edges) {
-      const box = edge.getBoundingClientRect();
-      if (box.width && Math.abs((box.left + box.right) / 2 - left) < 12) {
-        return { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
-      }
-    }
-  })()`), 'find the actual vertical Dock divider directly left of the editor');
-  const dockWidthBefore = await dockWidth();
-  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...divider, button: 'left', buttons: 1, clickCount: 1 });
-  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: divider.x + 86, y: divider.y, buttons: 1 });
-  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: divider.x + 86, y: divider.y, button: 'left', clickCount: 1 });
-  const dockWidthAfter = await until(async () => {
-    const width = await dockWidth();
-    return dockWidthBefore - width > 50 ? width : undefined;
-  }, 'measure the narrower editor after resizing its Dock');
+  const {before:dockWidthBefore,after:dockWidthAfter} = await resizeEditorDock(context, width => width-86);
+  assert.ok(dockWidthBefore - dockWidthAfter > 50);
   await rendered(reader, 6);
   assert.equal((await status()).dirty, false);
   assert.deepEqual(readFileSync(file), saved);

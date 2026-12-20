@@ -30,13 +30,17 @@ export async function checkXlsxCamera({openOffice,reopenSavedOffice,saveDocument
       const box=live.getBoundingClientRect(), cell=anchor.getBoundingClientRect();
       const graphic=live.querySelector('[data-drawing-name="Inspection seal"] [data-preset="ellipse"]');
       const holder=live.parentElement.getBoundingClientRect();
-      return {width:box.width,height:box.height,holderWidth:holder.width,holderHeight:holder.height,x:box.left-cell.left,y:box.top-cell.top,
+      const zoom = Number(getComputedStyle(live.closest('.worksheet-panes')).zoom);
+      return {zoom,width:box.width,height:box.height,holderWidth:holder.width,holderHeight:holder.height,x:box.left-cell.left,y:box.top-cell.top,
         projected:getComputedStyle(${ui(ref('C4'))}).backgroundColor,
         header:getComputedStyle(${ui(ref('B2'))}).backgroundColor,
         seal:graphic?.querySelector('svg path') ? getComputedStyle(graphic.querySelector('svg path')).fill
           : graphic&&getComputedStyle(graphic).backgroundColor,checked:graphic?.textContent};
     })()`);
-    assert.ok(observed.width>300 && observed.height>=120 && Math.abs(observed.width-observed.holderWidth)<2 && Math.abs(observed.height-observed.holderHeight)<2 && Math.abs(observed.x)<2 && Math.abs(observed.y)<2,JSON.stringify(observed));
+    // The four B2:D5 source rows are 24 points each. The drawing scales with the host sheet.
+    assert.ok(observed.zoom > 0 && observed.width / observed.zoom >= 335 && Math.abs(observed.height - 128 * observed.zoom)<1,
+      JSON.stringify(observed));
+    assert.ok(Math.abs(observed.width-observed.holderWidth)<2 && Math.abs(observed.height-observed.holderHeight)<2 && Math.abs(observed.x)<2 && Math.abs(observed.y)<2,JSON.stringify(observed));
     assert.deepEqual([observed.header,observed.projected,observed.seal,observed.checked],['rgb(190, 217, 230)','rgb(242, 207, 127)','rgb(100, 164, 150)','QA']);
   }
   await resize(1700,1020);

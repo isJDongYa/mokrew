@@ -1,3 +1,4 @@
+import { encodeBase64 } from '@mokrew/workbench/ui/values';
 import { zlibSync } from 'fflate';
 import { pictureSurface } from '@mokrew/workbench/ui/picture';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -50,10 +51,7 @@ function compactPng(ctx:CanvasRenderingContext2D){
   }
   const parts=[new Uint8Array([137,80,78,71,13,10,26,10]),pngChunk('IHDR',header),
     pngChunk('IDAT',zlibSync(pixels,{level:9})),pngChunk('IEND',new Uint8Array())];
-  let binary='';
-  for(const part of parts)for(let i=0;i<part.length;i+=16384)
-    binary+=String.fromCharCode(...part.subarray(i,i+16384));
-  return {mime:'image/png',base64:btoa(binary)};
+  return {mime:'image/png',base64:encodeBase64(...parts)};
 }
 function encode(ctx:CanvasRenderingContext2D,mime='image/png',quality=1):Encoded{
   const url=ctx.canvas.toDataURL(mime,quality);

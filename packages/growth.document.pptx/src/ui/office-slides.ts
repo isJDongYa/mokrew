@@ -35,7 +35,7 @@ import { slideShapeOutline } from './slide-shape-outline.js';
 import { type SlideColor } from './slide-color-picker.js';
 import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
 import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
-import type { Caption } from '@mokrew/workbench/ui/values';
+import { encodeBase64, type Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { alignments, fontSizes, officeViewTools, typefaces } from '@mokrew/document/ui/office-workbench';
@@ -1585,9 +1585,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       if(!name||/[\\/]/u.test(name))throw new Error(tools.label(['请填写有效文件名','Enter a valid file name']));
       const fileName=/\.txt$/iu.test(name)?name:name+'.txt';
       const content=new TextEncoder().encode(values.body??'');
-      let binary='';
-      for(let index=0;index<content.length;index+=8192)binary+=String.fromCharCode(...content.subarray(index,index+8192));
-      return tools.dispatch(slideCommand('addAttachment',{bounds:availableObjectBounds(),fileName,base64:btoa(binary),
+      return tools.dispatch(slideCommand('addAttachment',{bounds:availableObjectBounds(),fileName,base64:encodeBase64(content),
         previewBase64:attachmentThumbnail(fileName,values.icon==='note'?'note':'document')}));
     },undefined,undefined,{label:title});
   };

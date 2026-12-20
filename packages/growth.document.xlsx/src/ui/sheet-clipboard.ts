@@ -1,3 +1,4 @@
+import { encodeBase64 } from '@mokrew/workbench/ui/values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
@@ -292,11 +293,9 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       const {width,height}=bitmap;
       bitmap.close();
       const data=new Uint8Array(await blob.arrayBuffer());
-      let raw='';
-      for(let i=0;i<data.length;i+=8192)raw+=String.fromCharCode(...data.subarray(i,i+8192));
       if(!matchesSelection())throw new Error(model.message('目标选区已改变','The destination changed'));
       await model.dispatch({kind:'sheet.addImage',sheetId:selection.sheet,name:model.message('粘贴图片','Pasted picture'),
-        mimeType:'image/png',dataBase64:btoa(raw),anchor:{kind:'oneCell',from:{...address,rowOffset:0,columnOffset:0},width,height}},
+        mimeType:'image/png',dataBase64:encodeBase64(data),anchor:{kind:'oneCell',from:{...address,rowOffset:0,columnOffset:0},width,height}},
         {sheet:selection.sheet,active:address,start:selected.start,end:selected.end});
       return;
     }

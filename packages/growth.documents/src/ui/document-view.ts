@@ -3,7 +3,7 @@ import { openSelectionReview } from '@mokrew/document/ui/office-selection-review
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import type { documentImages } from '@mokrew/document/ui/office-images';
 
-import { decodeBase64, officeLinkTarget } from '@mokrew/workbench/ui/values';
+import { blobBase64, encodeBase64, decodeBase64, officeLinkTarget } from '@mokrew/workbench/ui/values';
 import { object as obj, records as list, numeric as number, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 
 import type {
@@ -67,7 +67,7 @@ import type {
   SlideMergePreview, mountSlideInk, SlideInkBrush, mountSlideSelectionFrame,
   createSlideInspector, mountSlideFreeform, SlideDrawingTool, SlideInspector,
   mountSlideKeyboardNudge, SlideTableTool, TablePen, mountSlideChartControls, SlideChartTool,
-  createSlideTextEditing, SlideTextPlacement, SlideInlineEditor, SlideTextEntry, SlidePasteMode, SlideClipboardData,
+  createSlideTextEditing, SlideTextPlacement, SlideInlineEditor, SlideTextEntry,
   AdjustmentMode, PictureExportSettings, SlideSvgPaint, mountSlideNavigationWidth, SlideNavigation,
   SlideNavigationEdit, SlidePageSelection, SlideMasterSelection, presentationSystemMenu, SlideTypography,
   mountSlideNotesPane,
@@ -79,7 +79,7 @@ import { slidePreviewFrame } from '@mokrew/workbench/ui/pointer-gesture';
 
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 
-import type { createSlideSelection, SlideNativeSelection, createSlideSearch, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
+import type { createSlideSelection, SlideNativeSelection, createSlideSearch, createSlideOperations, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
 
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 
@@ -705,6 +705,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   // Page painters remain attached while a save only advances the file version.
   // Do not rebind a painter with an outstanding resource request.
   let mountedSlidePages: { revision:number; astRevision?:number; pending:number; pages:HTMLElement[] } | undefined;
+  let slideOperations: ReturnType<typeof createSlideOperations>;
   let slideClipboard: ReturnType<typeof createSlideClipboardSelection>;
   let slideMenus: ReturnType<typeof createSlideCanvasMenus> | undefined;
   let slideRecovery: ReturnType<typeof createSlideTextRecovery>;
@@ -3633,9 +3634,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return;
     }
     if (document?.format === 'pptx' && native.kind === 'presentation.addSlide') {
-      const base = obj(snapshot.presentation);
-      const roster = editorUI.get('pptx').slideRosterSignature(list(base.slides).map(page => text(page.id)), list(base.sections));
-      await editSlideRoster([native], roster, { kind: 'insert' });
+      const roster = slideOperations.pages.roster().signature;
+      await slideOperations.pages.edit([native], roster, { kind: 'insert' });
       return;
     }
     const cellId = ['presentation.formatTextRange', 'presentation.clearTextFormatting', 'presentation.setParagraphProperties'].includes(text(native.kind))
@@ -4675,9 +4675,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const blob=await item.getType(mime);
       if (blob.size>20*1024*1024) throw new Error(local(['插入的文件不能超过 20 MiB','Inserted files must be at most 20 MiB']));
       const bytes=new Uint8Array(await blob.arrayBuffer());
-      let binary='';
-      for (let index=0;index<bytes.length;index+=8192) binary+=String.fromCharCode(...bytes.subarray(index,index+8192));
-      if (!signal.aborted) await placePdfImage({mime,base64:btoa(binary)});
+      if (!signal.aborted) await placePdfImage({mime,base64:encodeBase64(bytes)});
       return;
     }
     throw new Error(local(['剪贴板中没有 PNG 或 JPEG 图片。','The clipboard has no PNG or JPEG image.']));
@@ -4741,9 +4739,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       throw new Error(local(['源文件版本已变化，请重新选择文件', 'Source changed. Choose the file again.']));
     const blob = await app.resourceBlob(asset.id);
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-    return { path,name,...(purpose ? { sourceSha256: asset.file } : {}),mime:mimeByExtension[extension] ?? blob.type ?? 'application/octet-stream',base64:btoa(binary) };
+    return { path,name,...(purpose ? { sourceSha256: asset.file } : {}),mime:mimeByExtension[extension] ?? blob.type ?? 'application/octet-stream',base64:encodeBase64(bytes) };
   }
 
   function slideRibbonControl(anchor?: HTMLElement, command?: string) {
@@ -5200,29 +5196,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       pages: list(base.slides).map(item => ({ id: text(item.id), label: editorUI.get('pptx').slideTitle(item), hidden: item.hidden === true })),
       sections: list(base.sections) };
   }
-  async function editSlideRoster(commands: Fields[], expected: string, intent?: SlideNavigationEdit, baseRevision?: number): Promise<boolean> {
-    await commitInput(true);
-    await pendingMutation;
-    if (disposed || document?.format !== 'pptx' || document.mode !== 'edit') return false;
-    const base = obj(snapshot.presentation);
-    if (baseRevision !== undefined && baseRevision !== document.revision || expected !== editorUI.get('pptx').slideRosterSignature(list(base.slides).map(page => text(page.id)), list(base.sections))) {
-      throw new Error(local(['幻灯片顺序已改变，请重新选择落点', 'The slide order changed. Choose the destination again.']));
-    }
-    const cursor = document.cursor;
-    await applyCommand({ command: commands.length === 1 ? commands[0] : { kind: 'document.batch', commands },
-      slideNavigation: intent });
-    return document.cursor !== cursor;
-  }
-  function slideClipboardRoster() {
-    const base = obj(snapshot.presentation);
-    const pages = list(base.slides);
-    return { pages, signature: editorUI.get('pptx').slideRosterSignature(pages.map(page => text(page.id)), list(base.sections)) };
-  }
   function openSlideSource(anchor: HTMLElement, kind: 'comparison' | 'design' | 'template' | 'slides') {
     const target = captureSlideOverlay(anchor);
     if (!target || !document) return;
     const revision = document.revision;
-    const expected = slideClipboardRoster().signature;
+    const expected = slideOperations.pages.roster().signature;
     const slides = editorUI.get('pptx');
     slides.openSlideSource(anchor, kind, {
       app, target, revision, signal: viewEvents.signal, deck: obj(snapshot.presentation), page: currentSlide(), position: slide + 1,
@@ -5241,76 +5219,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         });
       },
       apply: command => applyCommand({ command }),
-      insert: command => editSlideRoster([command], expected, { kind: 'insert' }, revision),
+      insert: command => slideOperations.pages.edit([command], expected, { kind: 'insert' }, revision),
     });
   }
   function importSlidesFromFile(anchor: HTMLElement, template = false): void {
     openSlideSource(anchor, template ? 'template' : 'slides');
   }
 
-  async function copySlidePages(ids: readonly string[], active: string): Promise<boolean> {
-    const slideIds = [...ids];
-    const selection = new Set(slideIds);
-    const value = slideClipboardRoster().pages.flatMap((page, index) => selection.has(text(page.id))
-      ? [editorUI.get('pptx').slideTitle(page) || local(['幻灯片 ' + (index + 1), 'Slide ' + (index + 1)])] : []).join('\n');
-    const sourceDeck = obj(snapshot.presentation);
-    const singlePage = slideIds.length === 1 && list(sourceDeck.slides).find(page => page.id === slideIds[0]);
-    const native = await editorUI.get('pptx').writeSlideNativeClipboard(app, value, async () => {
-      await commitInput(true);
-      await pendingMutation;
-      const { content } = await get({ view: 'slide-clipboard', slideIds });
-      const token = text(content.token);
-      if (token && content.count === slideIds.length) {
-        return { kind: 'slides', origin: id, token, slideIds, active: slideIds.includes(active) ? active : slideIds[0]! };
-      }
-    }, singlePage ? () => slideOutput.raster(sourceDeck, singlePage, 1) : undefined);
-    if (!native) app.alert(local(['已复制标题文字，可在画布粘贴', 'Slide titles copied. Paste them onto the canvas.']));
-    return native;
-  }
-  async function cutSlidePages(ids: readonly string[], active: string, expected: string): Promise<void> {
-    const { pages } = slideClipboardRoster();
-    if (ids.length >= pages.length) return;
-    const retained = text(currentSlide().id);
-    const position = pages.slice(0, slide).filter(page => !ids.includes(text(page.id))).length;
-    if (!await copySlidePages(ids, active)) return;
-    await editSlideRoster(ids.map(slideId => ({ kind: 'presentation.deleteSlide', slideId })), expected,
-      { kind: 'delete', active: retained, position });
-  }
-  async function pasteSlidePages(position: number, expected: string, snapshot?: SlideClipboardData,
-    theme?: 'source' | 'destination'): Promise<void> {
-    const source = snapshot ?? await editorUI.get('pptx').readSlideClipboard(app);
-    if (disposed || document?.mode !== 'edit') return;
-    if (source.native?.kind !== 'slides') {
-      if (source.native || source.image || source.plain || source.html) {
-        app.alert(local(['请到画布上粘贴剪贴板里的对象、图片或文字', 'Paste the clipboard objects, images, or text onto the canvas']));
-      } else app.alert(local(['请先复制需要粘贴的幻灯片', 'Copy the slides you want to paste first']));
-      return;
-    }
-    const { active, origin, token, slideIds } = source.native;
-    const sameDocument = origin === id;
-    await commitInput(true);
-    await pendingMutation;
-    const plan = await get({ view: 'slide-clipboard', token, sameDocument, native: true });
-    const { dataBase64, slideNumbers, duplicateIds, clipboardToken } = plan.content;
-    if (sameDocument && Array.isArray(duplicateIds)) {
-      const commands = duplicateIds.map((slideId, index) => ({
-        kind: 'presentation.duplicateSlide', slideId, position: position + index,
-      }));
-      await editSlideRoster(commands, expected, { kind: 'copy', active, slideIds }, plan.document.revision);
-      return;
-    }
-    if (sameDocument && typeof clipboardToken === 'string') {
-      await editSlideRoster([{ kind: 'presentation.importSlides', position, clipboardToken,
-        theme: 'destination', preferExistingLayout: true }], expected, { kind: 'copy', active, slideIds }, plan.document.revision);
-      return;
-    }
-    if (typeof dataBase64 !== 'string' || !Array.isArray(slideNumbers)) {
-      throw new Error(local(['复制的页面已失效，请重新复制', 'The copied slides have expired. Copy them again.']));
-    }
-    await editSlideRoster([{ kind: 'presentation.importSlides', position, dataBase64, slideNumbers,
-      theme: sameDocument ? 'destination' : theme ?? 'source', preferExistingLayout: sameDocument || theme === 'destination' }], expected,
-    { kind: 'copy', active, slideIds });
-  }
   function showSlideCompanion(): void {
     if (slideCompanion?.dialog.open) {
       slideCompanion.dialog.focus();
@@ -5343,7 +5258,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       isCollapsed: id => slideNavigationView?.isCollapsed(id) ?? false,
       setCollapsed: (id, hide) => slideNavigationView?.setCollapsed(id, hide),
       apply: async (commands, roster, intent) => {
-        if (await editSlideRoster(commands, roster, intent) && intent) {
+        if (await slideOperations.pages.edit(commands, roster, intent) && intent) {
           return { ids: [...slidePageSelection.ids], active: text(currentSlide().id) };
         }
       },
@@ -5467,38 +5382,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (slideBrush === brush && !brush.continuous) configureSlideTool();
   }
 
-  async function copySlideObjects(): Promise<boolean> {
-    const page = currentSlide();
-    const slideId = page.id;
-    const copiedIds = [...shapeIds];
-    if (!slideId || !copiedIds.length) return false;
-    const value = editorUI.get('pptx').slideTargets(list(page.elements)).filter(({ shape }) => copiedIds.includes(text(shape.id)))
-      .map(({ shape }) => text(shape.text) || text(shape.name)).filter(Boolean).join('\n');
-    const surface = currentSlideSurface();
-    const selected = copiedIds.length === 1 && surface?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(copiedIds[0]!) + '"]');
-    return editorUI.get('pptx').writeSlideNativeClipboard(app, value, async () => {
-      await pendingMutation;
-      const result = await get({ view: 'shape-clipboard', slideId, shapeIds: copiedIds, native: true });
-      const token = text(result.content.token);
-      if (!token) throw new Error(local(['未能复制所选对象', 'Unable to copy the selected objects']));
-      const loss = obj(result.content.loss);
-      const detachedEndpoints = number(loss.detachedEndpoints);
-      const omittedTriggers = number(loss.omittedTriggers);
-      return { kind: 'objects', token,
-        ...(detachedEndpoints || omittedTriggers ? { loss: { detachedEndpoints, omittedTriggers } } : {}) };
-    }, selected && surface ? () => editorUI.get('pptx').exportOfficeObjectImage(selected, surface, 1) : undefined);
-  }
-
-  async function cutSlideObjects(): Promise<void> {
-    const item = currentSlide();
-    const ids = editorUI.get('pptx').slideSelectionRoots(list(item.elements), shapeIds);
-    const revision = document?.revision;
-    if (!ids.length) return;
-    if (!await copySlideObjects()) return;
-    if (document?.revision !== revision || currentSlide().id !== item.id) return;
-    await deleteSlideObjects(item.id, ids);
-  }
-
   // A ribbon click can keep the caret in an about-to-be-deleted shape.
   // Finish the edit before taking the deletion revision. Otherwise the
   // draft guard keeps the previous surface mounted after the AST changes.
@@ -5507,81 +5390,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (editor?.composing()) throw new Error(local(['请先完成文字输入', 'Finish composing text before deleting an object']));
     if (editor || slideRecovery.pending) await flushSlideEdits();
     else await pendingMutation;
-  }
-
-  async function deleteSlideObjects(slideId: unknown, ids: readonly string[]): Promise<void> {
-    if (!ids.length) return;
-    await settleSlideDeletion();
-    if (document?.format !== 'pptx' || document.mode !== 'edit') return;
-    const page = list(obj(snapshot.presentation).slides).find(page => page.id === slideId);
-    const removed = new Set(ids);
-    const collect = (shapes: Fields[], parentRemoved = false) => {
-      for (const shape of shapes) {
-        const deleting = parentRemoved || removed.has(text(shape.id));
-        if (deleting) removed.add(text(shape.id));
-        collect(list(shape.children), deleting);
-      }
-    };
-    collect(list(page?.elements));
-    const dependencies = list(page?.animations).filter(effect =>
-      removed.has(text(effect.triggerShapeId)) && !removed.has(text(effect.targetShapeId)));
-    const commands = ids.map(shapeId => ({ kind: 'presentation.deleteShape', slideId, shapeId }));
-    await applyCommand({ command: commands.length === 1 ? commands[0] : { kind: 'document.batch', commands } });
-    if (dependencies.length && !disposed && currentSlide().id === slideId) {
-      const remaining = new Set(list(currentSlide().animations).map(effect => effect.id));
-      const changed = dependencies.filter(effect => !remaining.has(effect.id)).length;
-      if (changed) app.alert(local(['已移除以所删对象为触发条件的 ' + changed + ' 个动画',
-        'Removed ' + changed + (changed === 1 ? ' animation' : ' animations') + ' triggered by the deleted objects']));
-    }
-  }
-
-  async function pasteSlideObjects(snapshotData?: SlideClipboardData, mode: SlidePasteMode = 'source'): Promise<void> {
-    const page = currentSlide();
-    const slideId = page.id;
-    const pageChoice = slidePageChoice;
-    const current = () => !disposed && document?.mode === 'edit' && !slideMasterSelection
-      && pageChoice === slidePageChoice && currentSlide().id === slideId;
-    if (!slideId) return;
-    const source = snapshotData ?? await editorUI.get('pptx').readSlideClipboard(app);
-    await pendingMutation;
-    if (!current()) return;
-    if (source.native?.kind === 'objects') {
-      const { token, loss } = source.native;
-      const cursor = document?.cursor;
-      await applyCommand({ command: { kind: 'presentation.pasteShapes', slideId, clipboardToken: token } });
-      if (loss && current() && cursor !== document?.cursor) {
-        const parts: string[] = [];
-        if (loss.detachedEndpoints) parts.push(local([
-          loss.detachedEndpoints + ' 个连接线端点因缺少所连接的对象而改为自由端点。',
-          loss.detachedEndpoints === 1 ? 'One connector endpoint became free because its drawing was omitted.'
-            : loss.detachedEndpoints + ' connector endpoints became free because their drawings were omitted.',
-        ]));
-        if (loss.omittedTriggers) parts.push(local([
-          loss.omittedTriggers + ' 个动画因缺少触发对象而未带入。',
-          loss.omittedTriggers === 1 ? 'One animation was omitted because its trigger drawing was missing.'
-            : loss.omittedTriggers + ' animations were omitted because their trigger drawings were missing.',
-        ]));
-        if (parts.length) app.alert(parts.join(' '));
-      }
-      return;
-    }
-    const { width, height } = editorUI.get('pptx').slideDimensions(obj(snapshot.presentation), page);
-    const centered = (w: number, h: number) => ({ x: Math.round((width - w) / 2), y: Math.round((height - h) / 2),
-      width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)) });
-    if (source.image) {
-      const bitmap = await createImageBitmap(source.image);
-      const scale = Math.min(width * .6 / bitmap.width, height * .6 / bitmap.height);
-      const bounds = centered(bitmap.width * scale, bitmap.height * scale);
-      bitmap.close();
-      const dataBase64 = await slideCaptureBase64(source.image);
-      if (current()) await applyCommand({ command: { kind: 'presentation.addImage', slideId, bounds, dataBase64,
-        mimeType: source.image.type, name: local(['粘贴的图片', 'Pasted image']) } });
-      return;
-    }
-    const { value, paragraphs } = editorUI.get('pptx').slideClipboardInsertion(source, mode);
-    if (!value) { app.alert(local(['剪贴板里没有可粘贴的对象、图片或文字', 'The clipboard has no usable objects, images, or text'])); return }
-    await applyCommand({ command: { kind: 'presentation.addTextShape', slideId, bounds: centered(width * .55, height * .25),
-      paragraphs: (paragraphs ?? value.split('\n').map(text => [{ text }])).map(runs => ({ runs: runs.length ? runs : [{ text: '' }] })) } });
   }
 
   function selectSlideAnimation(animationId: string, targetId: string, control = 'select'): void {
@@ -7747,16 +7555,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
-  async function slideCaptureBase64(png: Blob): Promise<string> {
-    const bytes = new Uint8Array(await png.arrayBuffer());
-    let binary = '';
-    for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-    return btoa(binary);
-  }
-
   async function recognizeSlideImage(png: Blob, signal: AbortSignal): Promise<string> {
     const language = app.language.startsWith('zh') ? ['zh-Hans', 'en-US'] : ['en-US'];
-    const result = await get({ view: 'screenshot-ocr', pngBase64: await slideCaptureBase64(png), languages: language }, signal);
+    const result = await get({ view: 'screenshot-ocr', pngBase64: await blobBase64(png), languages: language }, signal);
     return list(result.content.lines).map(line => text(line.text)).filter(Boolean).join('\n');
   }
 
@@ -7801,7 +7602,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           paragraphs: value.split('\n').map(line => ({ runs: [{ text: line }] })) } });
       },
       insert: async (image, region) => {
-        const dataBase64 = await slideCaptureBase64(image);
+        const dataBase64 = await blobBase64(image);
         let bounds = { x: Math.round(region.x * width), y: Math.round(region.y * height),
           width: Math.max(1, Math.round(region.width * width)), height: Math.max(1, Math.round(region.height * height)) };
         if (screenSource) {
@@ -8373,10 +8174,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const bytes=await editorUI.get('xlsx').captureSheetCamera(page,pictureUrl,signal);
     signal.throwIfAborted();
     if(disposed || document.revision!==revision) return;
-    let binary='';
-    for(let index=0;index<bytes.length;index+=8192) binary+=String.fromCharCode(...bytes.subarray(index,index+8192));
     await applyCommand({command:{kind:'sheet.addCamera',sheetId:selection.sheet,name,source:page.source,
-      dataBase64:btoa(binary),anchor:{kind:'oneCell',from:{row:selection.row,column:selection.column},
+      dataBase64:encodeBase64(bytes),anchor:{kind:'oneCell',from:{row:selection.row,column:selection.column},
         width:page.width,height:page.height}}});
   }
 
@@ -10712,7 +10511,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           },
           () => leaveSlideSelection(surface),
           (event, ids, dx, dy) => slideKeyboardNudge.move(event, surface, item, { width, height }, ids, dx, dy),
-          ids => app.act(() => deleteSlideObjects(item.id, ids)),
+          ids => app.act(() => slideOperations.objects.remove(item.id, ids)),
           shapeIds => command({ command: { kind: 'presentation.duplicateShapes', slideId: item.id, shapeIds,
             dx: 127_000, dy: 127_000 } }));
         if (active()) slideKeyboardNudge.project(surface, item, { width, height });
@@ -11612,24 +11411,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           scheduleRibbon();
         }
-        const roster = editorUI.get('pptx').slideRosterSignature(list(base.slides).map(page => text(page.id)), list(base.sections));
+        const roster = slideOperations.pages.roster().signature;
         slideNavigationView = editorUI.get('pptx').mountSlideNavigation(app, navigation, navContent, base, {
           key: savedSlide, current: () => slide, signal: controller.signal,
           jump: index => { selectSlideSection(undefined); jumpToSlide(index) },
           ...(editable ? { activeSection: () => slideSection, selectSection: selectSlideSection,
             edit: {
               selection: slidePageSelection, present: () => presentSlides('current'), importFromFile: importSlidesFromFile,
-              apply: async (commands, intent) => { await editSlideRoster(commands, roster, intent) },
-              copy: async (ids, active) => { await copySlidePages(ids, active) },
-              cut: (ids, active) => cutSlidePages(ids, active, roster),
-              paste: position => pasteSlidePages(position, roster),
+              apply: async (commands, intent) => { await slideOperations.pages.edit(commands, roster, intent) },
+              copy: async (ids, active) => { await slideOperations.pages.copy(ids, active) },
+              cut: (ids, active) => slideOperations.pages.cut(ids, active, roster),
+              paste: position => slideOperations.pages.paste(position, roster),
               formatBackground: anchor => slideContext?.formatBackground(anchor),
               saveBackground: slideOutput.background,
               replaceBackground: (anchor, ids, active) => {
                 const before = document?.revision;
                 chooseFile(['更换背景图片', 'Change background picture'], anchor, ['png', 'jpg', 'jpeg', 'gif'], async data => {
                   const background = { mode: 'stretch', mimeType: data.mime, dataBase64: data.base64 };
-                  await editSlideRoster(ids.map(slideId => ({ kind: 'presentation.setSlideBackgroundImage', slideId, background })),
+                  await slideOperations.pages.edit(ids.map(slideId => ({ kind: 'presentation.setSlideBackgroundImage', slideId, background })),
                     roster, { kind: 'retain', active }, before);
                 });
               },
@@ -12602,13 +12401,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         get cellEnd() { return slideCellEnd },
         cellEditors: slideCellEditors, inlineEditors: slideInlineEditors,
         inheritedFormat: node => slideTextPreviews.get(node)?.inheritedFormat,
-        capture: captureSlideOverlay, edit: command => applyCommand({command}),
-        pages: {
-          thumbnail: clipboardSlideThumbnail, roster: slideClipboardRoster,
-          get selection() { return slidePageSelection.ids },
-          copy: copySlidePages, cut: cutSlidePages, paste: pasteSlidePages,
-        },
-        objects: {copy: copySlideObjects, cut: cutSlideObjects, paste: pasteSlideObjects},
+        capture: captureSlideOverlay, edit: (command, slideNavigation) => applyCommand({command, slideNavigation}),
+        thumbnail: clipboardSlideThumbnail,
+        get selectedPages() { return slidePageSelection.ids },
       } satisfies Parameters<typeof createSlideClipboardSelection>[0];
       const presentation = editorUI.get('pptx');
       slideGeometry = presentation.createSlideGeometryEditing({
@@ -12639,7 +12434,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         openPage: page => openPage?.(page),
         syncThumbnails: focus => slideNavigationView?.sync(focus),
       });
-      slideClipboard = presentation.createSlideClipboardSelection(selection);
+      slideOperations = presentation.createSlideOperations(selection, {
+        id, read: get, raster: slideOutput.raster, settleDeletion: settleSlideDeletion,
+        commitInput: () => commitInput(true),
+        get presentation() { return obj(snapshot.presentation) },
+        get revision() { return document?.revision },
+        get cursor() { return document?.cursor },
+        get pageChoice() { return slidePageChoice },
+        get master() { return Boolean(slideMasterSelection) },
+      });
+      slideClipboard = presentation.createSlideClipboardSelection(selection, slideOperations);
       slideMenus = presentation.createSlideCanvasMenus(selection, {
         documentRoot, host, textActions: slideClipboard.textActions, referenceAction,
         get signal() { return request?.signal },

@@ -2,13 +2,13 @@ import { numeric as number, object as obj, records as list, stringValue as text,
 import { captureOutput, type OutputHost } from '@mokrew/document/ui/document-output';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { element } from '@mokrew/workbench/ui/elements';
-import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { blobBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { createPresentationMedia } from './slide-media-frame.js';
 import type { SlideAssetScope } from './slide-resources.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { slideShowPages, slideDimensions } from './slide-player.js';
-import { openPresentationOutput, presentationOutputBase64 } from './pptx-publish.js';
+import { openPresentationOutput } from './pptx-publish.js';
 import { exportSlideVideo } from './slide-video.js';
 import { slideNotes } from './office-slides.js';
 import { openPageImages } from './pptx-page-images.js';
@@ -157,7 +157,7 @@ export function createSlideOutput(host: SlideOutputHost) {
       const video = await exportSlideVideo(plan.pages, size.width / size.height, signal, Number(fps), plan.audio);
       check();
       if(output.trim()){
-        const base64=await presentationOutputBase64(video);
+        const base64=await blobBase64(video);
         check();
         const result=await app.api<{path:string}>('document.save',{...scope,revision,path:output.trim(),copy:'pptx-output',base64},signal);
         app.alert(local(['已输出视频 ','Exported video '])+result.path);

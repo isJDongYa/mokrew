@@ -1,55 +1,36 @@
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeGroupTrigger } from '@mokrew/document/ui/office-ribbon';
-import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { readSlideClipboardText, slidePasteModes, writeSlideClipboardText, type SlidePasteMode } from './slide-clipboard-text.js';
-import { openSlidePasteOptions, readSlideClipboard, type SlideClipboardData } from './slide-clipboard.js';
+import { openSlidePasteOptions, readSlideClipboard } from './slide-clipboard.js';
 import type { SlideTextRange } from './slide-text-drafts.js';
 import { slideTargets } from './slide-canvas-controls.js';
 import { slideCharacterEdits, copySlideTextRange, replaceSlideText, slideAuthoredParagraphs, slideEditableParagraphs, slideTextNeedsNativeEdit, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
 import { selectedSlideTable, slideTableRange, slideTableRangeCopy } from './slide-table-selection.js';
+import type { createSlideOperations, SlideCommandContext } from './slide-operations.js';
 
-type ClipboardHost = {
-  app: Workbench;
+type ClipboardHost = SlideCommandContext & {
   ribbon: HTMLElement;
-  readonly editable: boolean;
-  readonly pendingMutation: Promise<void>;
   shortcutPrefix: string;
-  readonly slide: number;
-  readonly shapes: readonly string[];
   readonly cell?: string;
   readonly cellEnd?: string;
-  currentSlide(): Fields;
-  currentSlideSurface(): HTMLElement | null;
   currentSlideInlineEditor(): SlideInlineEditor | undefined;
   activeSlideCell(): HTMLElement | undefined;
   cellEditors: WeakMap<HTMLElement, (range?: SlideTextEntry) => void>;
   inlineEditors: WeakMap<HTMLElement, SlideInlineEditor>;
   inheritedFormat(node: HTMLElement): Fields | undefined;
   capture(anchor?: HTMLElement): {valid(): boolean; check(): void} | undefined;
-  edit(command: Fields): Promise<void>;
-  pages: {
-    thumbnail(): string | undefined;
-    readonly selection: ReadonlySet<string>;
-    roster(): {pages: Fields[]; signature: string};
-    copy(ids: readonly string[], active: string): Promise<boolean>;
-    cut(ids: readonly string[], active: string, signature: string): Promise<void>;
-    paste(position: number, signature: string, data?: SlideClipboardData, mode?: 'source' | 'destination'): Promise<void>;
-  };
-  objects: {
-    copy(): Promise<boolean>;
-    cut(): Promise<void>;
-    paste(source?: SlideClipboardData, mode?: SlidePasteMode): Promise<void>;
-  };
+  thumbnail(): string | undefined;
+  readonly selectedPages: ReadonlySet<string>;
 };
 
-export function createSlideClipboardSelection(host: ClipboardHost) {
+export function createSlideClipboardSelection(host: ClipboardHost, operations: ReturnType<typeof createSlideOperations>) {
   const {app, ribbon, currentSlide, currentSlideSurface, currentSlideInlineEditor, activeSlideCell} = host;
   const local = (label: Caption) => officeLabel(app, label);
 
   function clipboardSlideIds(thumbnail: string, pages: Fields[]): string[] {
-    const selected = host.pages.selection;
+    const selected = host.selectedPages;
     return selected.has(thumbnail) ? pages.map(page => text(page.id)).filter(id => selected.has(id)) : [thumbnail];
   }
   function selectedRange() {
@@ -93,9 +74,9 @@ export function createSlideClipboardSelection(host: ClipboardHost) {
   }
 
   async function copySlideSelection(): Promise<void> {
-    const thumbnail = host.pages.thumbnail();
+    const thumbnail = host.thumbnail();
     if (thumbnail) {
-      await host.pages.copy(clipboardSlideIds(thumbnail, host.pages.roster().pages), thumbnail);
+      await operations.pages.copy(clipboardSlideIds(thumbnail, operations.pages.roster().pages), thumbnail);
       return;
     }
     const editor = currentSlideInlineEditor();
@@ -111,14 +92,14 @@ export function createSlideClipboardSelection(host: ClipboardHost) {
       const node = activeSlideCell();
       const inherited = node ? host.inheritedFormat(node) : undefined;
       await writeSlideClipboardText(copySlideTextRange(paragraphs, { start: 0, end: value.length }, window.document, inherited));
-    } else await host.objects.copy();
+    } else await operations.objects.copy();
   }
 
   async function cutSlideSelection(): Promise<void> {
-    const thumbnail = host.pages.thumbnail();
+    const thumbnail = host.thumbnail();
     if (thumbnail) {
-      const { pages, signature } = host.pages.roster();
-      await host.pages.cut(clipboardSlideIds(thumbnail, pages), thumbnail, signature);
+      const { pages, signature } = operations.pages.roster();
+      await operations.pages.cut(clipboardSlideIds(thumbnail, pages), thumbnail, signature);
       return;
     }
     const inline = currentSlideInlineEditor();
@@ -131,7 +112,7 @@ export function createSlideClipboardSelection(host: ClipboardHost) {
     }
     const editor = inline ?? openClipboardCell();
     if (!editor) {
-      if (!host.cell) await host.objects.cut();
+      if (!host.cell) await operations.objects.cut();
       return;
     }
     const range = editor.selection();
@@ -151,20 +132,20 @@ export function createSlideClipboardSelection(host: ClipboardHost) {
   async function slidePasteOptions(anchor: HTMLElement): Promise<void> {
     const target = host.capture(anchor);
     if (!target) return;
-    const page = host.pages.thumbnail();
+    const page = host.thumbnail();
     const editor = currentSlideInlineEditor();
     const range = editor?.selection(), draft = editor?.paragraphs();
-    const { pages, signature } = host.pages.roster();
+    const { pages, signature } = operations.pages.roster();
     const position = page ? pages.findIndex(item => item.id === page) + 1 : host.slide + 1;
     const source = await readSlideClipboard(app, true);
     if (!anchor.isConnected || !target.valid()) return;
     openSlidePasteOptions(app, anchor, source, page ? 'slides' : editor || host.cell ? 'text' : 'canvas', async choice => {
       target.check();
       if (choice === 'image') {
-        if (source.image) await host.objects.paste({ plain: '', image: source.image });
+        if (source.image) await operations.objects.paste({ plain: '', image: source.image });
         return;
       }
-      if (choice === 'objects') { await host.objects.paste(source); return }
+      if (choice === 'objects') { await operations.objects.paste(source); return }
       if (editor && draft && range) {
         if (slideClipboardEditorCurrent(editor, draft, range)) {
           editor.root.focus({ preventScroll: true });
@@ -174,22 +155,22 @@ export function createSlideClipboardSelection(host: ClipboardHost) {
         const cell = openClipboardCell();
         if (cell) cell.paste(source, choice, cell.selection());
       } else if (source.native?.kind === 'slides' && choice !== 'plain') {
-        if (position > 0) await host.pages.paste(position, signature, source, choice);
-      } else await host.objects.paste(source, choice);
+        if (position > 0) await operations.pages.paste(position, signature, source, choice);
+      } else await operations.objects.paste(source, choice);
     });
   }
 
   async function pasteSlideSelection(mode: SlidePasteMode = 'source'): Promise<void> {
-    const thumbnail = host.pages.thumbnail();
+    const thumbnail = host.thumbnail();
     if (thumbnail) {
-      const { pages, signature } = host.pages.roster();
+      const { pages, signature } = operations.pages.roster();
       const position = pages.findIndex(page => page.id === thumbnail);
-      if (position >= 0) await host.pages.paste(position + 1, signature);
+      if (position >= 0) await operations.pages.paste(position + 1, signature);
       return;
     }
     const editor = currentSlideInlineEditor() ?? openClipboardCell();
     if (editor) await pasteSlideText(editor, undefined, mode);
-    else if (!host.cell) await host.objects.paste();
+    else if (!host.cell) await operations.objects.paste();
   }
 
   function showSlidePasteChoices(root: HTMLElement, mode: SlidePasteMode, change: (mode: SlidePasteMode) => void): () => void {

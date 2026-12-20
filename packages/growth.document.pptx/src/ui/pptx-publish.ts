@@ -6,7 +6,7 @@ import { waitForSlideTextPaint } from './slide-text-paint.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { officeLabel } from '@mokrew/workbench/ui/values';
+import { blobBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import { records, type Fields } from '@mokrew/contracts/field-values';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { presentationSources } from './presentation-sources.js';
@@ -19,12 +19,6 @@ type Renderer = (source:Source,signal:AbortSignal)=>{draw:(slide:Fields)=>HTMLEl
 type FileResult = {name:string;path:string;size:number};
 const recent = new Map<string,string>();
 const folderOf = (path?:string)=>path?.match(/^(.*)[\\/][^\\/]+$/u)?.[1]||'';
-export const presentationOutputBase64 = (blob:Blob)=>new Promise<string>((resolve,reject)=>{
-  const reader=new FileReader();
-  reader.onload=()=>resolve(String(reader.result).split(',')[1]!);
-  reader.onerror=()=>reject(reader.error);
-  reader.readAsDataURL(blob);
-});
 
 async function reducePictures(page:HTMLElement,scale:number) {
   for(const img of page.querySelectorAll('img')) {
@@ -346,7 +340,7 @@ const selected=()=>rows.filter(row=>row.checked);
             if(format.value==='scan'){
               const blob=await exportOfficeObjectImage(page.node,page.node,Number(quality.value));
               const node=element('img','office-slide-print-paper');
-              node.src='data:image/png;base64,'+await presentationOutputBase64(blob);
+              node.src='data:image/png;base64,'+await blobBase64(blob);
               node.style.cssText='display:block;width:100%;height:100%;object-fit:fill';
               await node.decode();
               output.push({...page,node});
@@ -355,13 +349,13 @@ const selected=()=>rows.filter(row=>row.checked);
           const bytes=await officePdfBytes('slide', name,output,job);
           const protection=protect.checked?{userPassword:user.value,ownerPassword:owner.value,
             permissions:rights.flatMap(({input,values})=>input.checked?values:[])}:undefined;
-          await write(name+'.pdf',{base64:await presentationOutputBase64(new Blob([new Uint8Array(bytes)])),protection});
+          await write(name+'.pdf',{base64:await blobBase64(new Blob([new Uint8Array(bytes)])),protection});
         } else {
           const pictures:string[]=[];
           for(const [i,page] of pages.entries()){
             job.throwIfAborted();
             let blob=await exportOfficeObjectImage(page.node,page.node,image()?Number(quality.value):1);
-            if(!image()){pictures.push(await presentationOutputBase64(blob));continue}
+            if(!image()){pictures.push(await blobBase64(blob));continue}
             if(format.value==='jpg'||colors.value==='bw'){
               const bitmap=await createImageBitmap(blob);
               const canvas=element('canvas');
@@ -382,7 +376,7 @@ const selected=()=>rows.filter(row=>row.checked);
               blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(file=>file?resolve(file):reject(new Error(mime)),mime,.95));
             }
             const label=String(numbers[i]).padStart(Math.max(2,String(records(row.deck.slides).length).length),'0');
-            await write(name+'-'+label+'.'+format.value,{base64:await presentationOutputBase64(blob),byPresentation:folders.checked});
+            await write(name+'-'+label+'.'+format.value,{base64:await blobBase64(blob),byPresentation:folders.checked});
           }
           if(!image())await write(name+t('-图片版','-pictures')+'.pptx',{pictures,pages:numbers});
         }
