@@ -845,7 +845,9 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const label = shapeCaption(story);
         const box = label ? undefined : story;
         const isBox = Boolean(box || (text && !label));
-        const geometryDetail = !isBox && readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
+        const detail = (!isBox || box && box.geometry !== 'rect') &&
+            readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
+        const geometryDetail = !isBox && detail;
         const refs=shapeStyleReferences(shape,properties,theme,context.themeFonts?.themePalette?.formats);
         const connection = shape && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvCnPr')[0];
         const readEndpoint = name => {
@@ -867,7 +869,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
                 && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvSpPr').length
                 ? { canEditShapeText:true } : {}),
             ...(label ? { shapeLabel:label } : {}),
-            ...(box ? { box, inParagraph: true } : {}),
+            ...(box ? { box: detail ? { ...box, geometryDetail:detail } : box, inParagraph: true } : {}),
             placement,
             ...optional('name', name),
             ...optional('alt', alt),

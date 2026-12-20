@@ -2,6 +2,8 @@ import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { element } from './dom.js';
 import { wordSplitButton } from './word-split-button.js';
+import { wordShapeOutline } from './word-shape-geometry.js';
+import { wordTextBoxGallery } from './word-text-box-gallery.js';
 import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
@@ -161,10 +163,19 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   const width = numeric(drawing.width) || 240, height = numeric(drawing.height) || 90;
   frame.style.width = measure(width);
   frame.style.height = measure(height);
-  frame.style.backgroundColor = stringValue(authored.fill) || 'transparent';
-  frame.style.border = measure(numeric(authored.lineWidth)) + ' solid ' + (stringValue(authored.border) || 'transparent');
+  const fill = stringValue(authored.fill) || 'transparent';
+  const stroke = stringValue(authored.border) || 'transparent';
+  const outline = authored.geometryDetail && wordShapeOutline({ geometryDetail: authored.geometryDetail,
+    fill, stroke, strokeWidth: numeric(authored.lineWidth) * 12700 });
+  if (outline instanceof SVGSVGElement) {
+    frame.append(outline);
+    frame.dataset.wordBoxGeometry = stringValue(authored.geometry);
+  } else {
+    frame.style.backgroundColor = fill;
+    frame.style.border = measure(numeric(authored.lineWidth)) + ' solid ' + stroke;
+  }
   frame.style.padding = ['top', 'right', 'bottom', 'left'].map(edge => measure(numeric(insets[edge]))).join(' ');
-  frame.style.borderRadius = authored.geometry === 'roundRect' ? '7%' : '';
+  if (!outline && authored.geometry === 'roundRect') frame.style.borderRadius='7%';
   frame.setAttribute('role', 'group');
   frame.setAttribute('aria-label', stringValue(drawing.alt || drawing.name) || 'Text box');
   if (typeof authored.story === 'number') frame.dataset.textBoxStory = String(authored.story);
@@ -239,11 +250,8 @@ export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterPara
     const trigger = tools.action(caption, 'square-pen', ()=>place(vertical), { disabled });
     trigger.dataset.wordInsertTextBox = '';
     if (vertical) return trigger;
-    const options = tools.menu(['文本框', 'Text box'], 'chevron-down', disabled ? [] : [
-      { label: tools.label(['横向', 'Horizontal']), icon: 'align-left', run: () => place(false) },
-      { label: tools.label(['竖向', 'Vertical']), icon: 'arrow-down', run: () => place(true) },
-      { label: tools.label(['多行文字', 'Multiline text']), icon: 'rows-3', run: () => place(false) },
-    ], true, 'position');
+    const options = tools.action(['文本框','Text box'],'chevron-down',
+      anchor => wordTextBoxGallery(tools,anchor,afterParagraphId,place), {disabled,compact:true});
     options.dataset.wordInsertTextBox = '';
     return wordSplitButton(trigger, options);
   }

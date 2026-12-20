@@ -257,7 +257,10 @@ function insertTextBox(context, command) {
     const shape = command.kind === 'word.insertShape';
     const member = command.canvasId !== undefined;
     if (member && !shape) throw new TypeError('画布仅支持插入图形');
-    const geometry = shape ? command.geometry : 'rect';
+    const box = command.kind === 'word.insertTextBox';
+    const geometry = shape ? command.geometry : box && command.geometry !== undefined ? command.geometry : 'rect';
+    if (box && !['rect','roundRect','ellipse','wedgeRoundRectCallout','hexagon','snip2DiagRect'].includes(geometry))
+        throw new TypeError('Unsupported text box geometry');
     if (typeof geometry !== 'string' || !hasDrawingShapePreset(geometry))
         throw new TypeError('Unsupported drawing geometry');
     const art = command.kind === 'word.insertWordArt';
@@ -297,9 +300,15 @@ function insertTextBox(context, command) {
     const fill = (color, shade = false) => node('a:solidFill', {}, [
         node(shape ? 'a:schemeClr' : 'a:srgbClr', { val:color }, shade ? [node('a:shade', { val:65000 })] : []),
     ]);
+    const boxColor = (input, fallback) => {
+        if (!box || input === undefined) return fallback;
+        if (typeof input !== 'string' || !/^#?[0-9a-f]{6}$/iu.test(input))
+            throw new TypeError('Choose a six-digit RGB text box color');
+        return input.replace(/^#/u, '').toUpperCase();
+    };
     const surface = art ? [node('a:noFill'),node('a:ln',{},[node('a:noFill')])]
-        : [line ? node('a:noFill') : fill(shape ? 'accent1' : 'FFFFFF'),
-            node('a:ln',{w:12700},[fill(shape ? 'accent1' : '646C73', shape),
+        : [line ? node('a:noFill') : fill(shape ? 'accent1' : boxColor(command.fill, 'FFFFFF')),
+            node('a:ln',{w:12700},[fill(shape ? 'accent1' : boxColor(command.border, '646C73'), shape),
                 ...(command.tailEnd ? [node('a:tailEnd',{type:command.tailEnd})] : [])])];
     const body = art ? {wrap:'none',anchor:'ctr',lIns:0,tIns:0,rIns:0,bIns:0,fromWordArt:1} : {wrap:'square',anchor:'t'};
     if (command.insets !== undefined) {

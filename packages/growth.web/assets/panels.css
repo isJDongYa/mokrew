@@ -2768,6 +2768,10 @@
   position: relative; box-sizing: border-box; display: inline-flex; flex-direction: column; overflow: hidden;
   max-inline-size: 100%; vertical-align: baseline; font: 11pt/1.23 serif; color: #20252a;
 }
+.word-text-box[data-word-box-geometry] { overflow: visible }
+.word-text-box[data-word-box-geometry] > .word-text-box-story { position: relative; overflow: hidden }
+.word-text-box > .word-native-shape-outline { position: absolute; inset: 0; pointer-events: none }
+.word-text-box > .word-native-shape-outline > path { pointer-events: none }
 .word-text-box:is([data-selected], :focus-visible) { outline: 1px solid var(--word-object-stroke) }
 .word-text-box[data-word-text-edit] { outline: 1px dashed var(--word-control-stroke) }
 .word-text-box[data-selected] > .word-picture-handles { display: block; inset: calc(3px / var(--word-page-zoom, 1)) }
@@ -10292,3 +10296,20 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .word-icon-quick img { width: 21px; height: 21px; pointer-events: none }
 .word-icon-name { flex: 1; min-inline-size: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
 .word-icon-favorites[aria-pressed=true] .icon { fill: currentColor }
+.word-insert-gallery > .menu.word-box-commands {
+  position: static; flex-direction: row; flex-wrap: wrap; gap: 2px;
+  padding: 0 0 6px; border: 0; border-block-end: 1px solid var(--line); border-radius: 0;
+  box-shadow: none; background: transparent; overflow: visible;
+}
+.menu.word-box-commands > button { flex: 1 0 auto; justify-content: center; gap: 4px; font-size: inherit }
+.word-insert-gallery .word-box-filters { border: 0 }
+.word-insert-gallery .word-box-filters > button { border: 0; border-radius: 5px; padding: 4px }
+.word-insert-gallery .word-box-filters > button[aria-selected=true] { background-color: var(--accent-fill) }
+.word-insert-gallery[data-word-gallery=boxes] .word-insert-grid {
+  grid-template-columns: repeat(3,minmax(0,1fr)); grid-auto-rows: 85px; gap: 6px;
+  max-block-size: min(271px,38vh); min-block-size: 90px;
+}
+.word-insert-grid > button[data-box-preset] { padding: 7px; background: #fbfcfd; grid-template: minmax(0,1fr)/minmax(0,1fr) }
+.word-insert-grid > button[data-box-preset] > svg { inline-size: 100%; block-size: 100% }
+.menu.word-box-directions { min-inline-size: 110px }
+.word-box-directions button { justify-content: space-between }

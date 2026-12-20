@@ -283,20 +283,20 @@ function parsePageLayout(section, relationships, context) {
         })) : [];
     return {
         ...optional('footnoteColumns', wordDecimal(wordAttribute(officeChild(section, OOXML_NAMESPACE.word2012, 'footnoteColumns'), 'val'))),
-        width: roundPoint(width),
-        height: roundPoint(height),
+        // Keep odd twips in section measurements when edits are based on the AST.
+        width, height,
         orientation: orientationValue === 'landscape' || orientationValue === 'portrait'
             ? orientationValue : width > height ? 'landscape' : 'portrait',
         margins: {
-            top: roundPoint(points(wordAttribute(margins, 'top')) ?? DEFAULT_PAGE_LAYOUT.margins.top),
-            right: roundPoint(unsignedPoints(wordAttribute(margins, 'right')) ?? DEFAULT_PAGE_LAYOUT.margins.right),
-            bottom: roundPoint(points(wordAttribute(margins, 'bottom')) ?? DEFAULT_PAGE_LAYOUT.margins.bottom),
-            left: roundPoint(unsignedPoints(wordAttribute(margins, 'left')) ?? DEFAULT_PAGE_LAYOUT.margins.left),
+            top: points(wordAttribute(margins, 'top')) ?? DEFAULT_PAGE_LAYOUT.margins.top,
+            right: unsignedPoints(wordAttribute(margins, 'right')) ?? DEFAULT_PAGE_LAYOUT.margins.right,
+            bottom: points(wordAttribute(margins, 'bottom')) ?? DEFAULT_PAGE_LAYOUT.margins.bottom,
+            left: unsignedPoints(wordAttribute(margins, 'left')) ?? DEFAULT_PAGE_LAYOUT.margins.left,
         },
-        gutter: roundPoint(unsignedPoints(wordAttribute(margins, 'gutter')) ?? DEFAULT_PAGE_LAYOUT.gutter),
+        gutter: unsignedPoints(wordAttribute(margins, 'gutter')) ?? DEFAULT_PAGE_LAYOUT.gutter,
         ...onOffProperty(rightToLeftGutter, 'rightToLeftGutter'),
-        headerDistance: roundPoint(unsignedPoints(wordAttribute(margins, 'header')) ?? DEFAULT_PAGE_LAYOUT.headerDistance),
-        footerDistance: roundPoint(unsignedPoints(wordAttribute(margins, 'footer')) ?? DEFAULT_PAGE_LAYOUT.footerDistance),
+        headerDistance: unsignedPoints(wordAttribute(margins, 'header')) ?? DEFAULT_PAGE_LAYOUT.headerDistance,
+        footerDistance: unsignedPoints(wordAttribute(margins, 'footer')) ?? DEFAULT_PAGE_LAYOUT.footerDistance,
         columns: {
             count: customColumns.length || (Number.isSafeInteger(columnCount) && columnCount >= 1 ? columnCount : DEFAULT_PAGE_LAYOUT.columns.count),
             spacing: roundPoint(points(wordAttribute(columns, 'space')) ?? DEFAULT_PAGE_LAYOUT.columns.spacing),

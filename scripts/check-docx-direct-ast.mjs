@@ -282,3 +282,28 @@ test('DOCX compiles combined page, column and section breaks from the modified n
   assert.equal(session.redo(), true);
   assert.strictEqual(session.ast(), snapshot);
 });
+
+test('DOCX section layout preserves odd twips through AST reads, orientation changes and a subsequent edit', () => {
+  const name = 'docx-01-operations-handbook.docx';
+  const session = open(name, readFileSync(fixture(name)));
+  const first = doc => doc.ast().word.sections[0];
+  const sectionId = first(session).id;
+  const {margins} = first(session).pageLayout;
+  assert.equal(margins.top,1123/20);
+  assert.equal(margins.bottom,979/20);
+  const set = (doc, values) => doc.apply({kind:'word.setSectionLayout',sectionId,...values});
+  const measure = doc => {
+    const {width,height,margins}=first(doc).pageLayout;
+    return [width*20,height*20,margins.top*20,margins.bottom*20].map(Math.round);
+  };
+  set(session,{pageWidth:7087/20,pageHeight:9978/20});
+  assert.deepEqual(measure(session),[7087,9978,1123,979]);
+  set(session,{orientation:'landscape'});
+  assert.deepEqual(measure(session),[9978,7087,1123,979]);
+  const reopened=open(name,session.serialize());
+  const page=first(reopened).pageLayout;
+  set(reopened,{pageWidth:page.width,pageHeight:page.height,margins:{...page.margins,left:34.05}});
+  const saved=open(name,reopened.serialize());
+  assert.deepEqual(measure(saved),[9978,7087,1123,979]);
+  assert.equal(first(saved).pageLayout.margins.left,34.05);
+});

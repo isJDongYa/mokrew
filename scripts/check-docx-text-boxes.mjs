@@ -75,3 +75,39 @@ test('DOCX-E179 links two text boxes without duplicating or discarding story tex
     writeFileSync(join(output, 'docx-71-textboxes-linked.docx'), serialized);
   }
 });
+
+test('DOCX local text box presets preserve editable stories, shape geometry and RGB paint', () => {
+  const session = source();
+  const presets = ['rect','roundRect','ellipse','wedgeRoundRectCallout','hexagon','snip2DiagRect'];
+  const insets={left:14,right:14,top:12,bottom:12};
+  for (const [i, geometry] of presets.entries()) {
+    const title='Preset '+geometry;
+    const direction=i%2===0?'horz':'eaVert';
+    assert.ok(session.apply({kind:'word.insertTextBox', name:title, text:'待核', width:174, height:96,
+      insets, direction, geometry, fill:'#cef5dc', border:'21594b'}).changed);
+    const {drawingId}=byName(session,title);
+    assert.ok(session.apply({kind:'word.setTextBoxText', drawingId, text:'留档 '+i}).changed);
+  }
+  const reopened = open(name,session.serialize());
+  for (const [i, geometry] of presets.entries()) {
+    const drawing=byName(reopened,'Preset '+geometry);
+    assert.equal(drawing.drawingKind,'text-box');
+    const {box}=drawing;
+    assert.equal(box.editable,true);
+    assert.equal(box.paragraphs[0].text,'留档 '+i);
+    assert.deepEqual([box.geometry,box.direction,box.fill,box.border,box.insets],
+      [geometry,i%2===0?'horz':'eaVert','#CEF5DC','#21594B',insets]);
+    if(geometry!=='rect') assert.ok(box.geometryDetail.paths[0].d.length>0);
+  }
+  assert.equal(reopened.state().legacyFallbackCount,0);
+  assert.deepEqual(reopened.readPart('word/styles.xml'),source().readPart('word/styles.xml'));
+});
+
+test('DOCX text box presets reject unsupported geometry and malformed paint without mutation', () => {
+  const session=source();
+  const before=body(session);
+  for(const extra of [{geometry:'line'},{geometry:'custom'},{fill:'#73F'},{border:123456},{border:'#7ADD9A80'}]){
+    assert.throws(()=>session.apply({kind:'word.insertTextBox',name:'Invalid',text:'Test',...extra}),/text box (?:geometry|color)/u);
+    assert.equal(body(session),before);
+  }
+});
