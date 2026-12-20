@@ -16,6 +16,7 @@ export type WordImagePreferences = {
 export type WordImageTarget = {
   preferences: WordImagePreferences;
   workspace?: string;
+  source: string;
   path?: string;
   save(path: string, pictures: {name:string; raster:string}[], signal: AbortSignal): Promise<string[]>;
 };
@@ -26,6 +27,9 @@ export function wordImageControls(app: Workbench, target: WordImageTarget, setti
   const prefs=target.preferences;
   if (prefs.scope && Array.from(scope.options).some(x=>x.value===prefs.scope)) scope.value=prefs.scope;
   range.value=prefs.range??'';
+  const origin=element('span','word-image-source',local('来源','Source')+' · '+target.source);
+  origin.title=target.path??target.source;
+  settings.prepend(origin);
   const layout=element('select');
   layout.dataset.wordImageLayout='';
   layout.add(new Option(local('逐页图片','Separate images'),'pages'));

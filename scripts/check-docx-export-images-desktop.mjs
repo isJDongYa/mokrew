@@ -166,3 +166,93 @@ async function run(c,key,name){
 }
 export const checkImagePages=c=>run(c,'image-pages',book[0]);
 export const checkImageReview=c=>run(c,'image-review',review[0]);
+
+// Both documents have the same file name, but distinct paths, unsaved
+// paragraph markers and export settings. Compare pixels, not just file names.
+export function tabImages(c,{d,click,log,idle,selection,right,visible,marks,ids,folders,files}){
+  const parent=item('.menu[role=menu]','输出转换'),child=item('.menu[role=menu]','转换为图片');
+  const dir=i=>join(c.project,folders[i]);
+  const outputs=i=>readdirSync(dir(i)).filter(n=>n.endsWith('.png')).sort();
+  const read=selector=>c.evaluate(c.ui(selector)+'.value');
+  const shot=label=>c.shot('tab-images-'+label);
+  const close=async()=>{await click(item(pane,'关闭'));await idle()};
+  const ready=async i=>{
+    await d.observe(submit);await idle();
+    const path=await c.evaluate(c.ui(pane+'.word-image-source')+'.title');
+    const text=await c.evaluate('Array.from(document.querySelectorAll('+q(papers)+'),n=>n.innerText)');
+    const state={path,scope:await read(scope),range:await read(range),layout:await read(layout),quality:await read(quality),
+      folder:await c.evaluate(c.ui(pane+'.word-image-path')+'.textContent')};
+    log('image source',{i,...state,pages:text.map(s=>s.slice(0,120))});
+    assert.equal(path,files[i]);assert.ok(text[0].includes(marks[i]));assert.ok(!text.join('').includes(marks[1-i]));
+    return state;
+  };
+  const select=async(i,mode='range')=>{
+    await c.valueOf(scope,mode);
+    if(mode==='range')await c.evaluate('(()=>{const entry='+c.ui(range)+';entry.value="1-2";entry.dispatchEvent(new Event("input",{bubbles:true}))})()');
+    await d.observe(submit);
+    await click(item(pane,'选择输出目录…'));await c.waitForFolder(dir(i));
+    await click(d.picker+' .path-picker-accept:enabled');
+    const state=await ready(i);
+    assert.equal(state.scope,mode);assert.equal(state.folder,dir(i));
+    return state;
+  };
+  const take=async(i,stage,n)=>{
+    const old=outputs(i),other=outputs(1-i);
+    await click(submit);
+    await c.until(async()=>await visible(submit)&&outputs(i).length>=old.length+n,'output '+stage);
+    const entries=outputs(i).filter(x=>!old.includes(x));assert.equal(entries.length,n);
+    assert.deepEqual(outputs(1-i),other);await shot(stage);
+    const images=[];
+    for(const file of entries){
+      const path=join(dir(i),file),image=await pixels(path);
+      copyFileSync(path,join(c.savedChecklistSamples,stage+'-'+file));
+      const {rgba,...stats}=image;
+      log('image output',{i,stage,path,stats});images.push(image);
+    }
+    return images;
+  };
+  const hover=async i=>{
+    await right(i);
+    await c.call('Input.dispatchMouseEvent',{type:'mouseMoved',...await c.mousePoint(parent)});
+    await d.observe(child);
+    const labels=await c.evaluate('Array.from('+c.ui(child)+'.closest("[role=menu]").querySelectorAll("button"),b=>b.ariaLabel)');
+    assert.deepEqual(labels,['转换为图片']);log('tab submenu',{i,labels});
+  };
+  let reference,preferences;
+  return {
+    async activeFile(){
+      await click(ribbon+' .office-file-menu');await click(command);
+      assert.equal((await ready(0)).scope,'all');
+      preferences=await select(0);
+      reference=await take(0,'file',2);await close();
+    },
+    async tabs(para){
+      const chosen=async()=>{
+        await d.clickGlyph(para,1);await d.select(para,para,0,4,true);
+        const value=await selection();assert.equal(value.direction,'backward');return value;
+      };
+      const expected=await chosen(),previous=[outputs(0),outputs(1)];
+      await hover(0);await shot('nested');
+      await d.press('Escape','Escape',27);await idle();
+      assert.ok(await visible(parent));assert.ok(!await visible(child));await shot('parent');
+      await d.press('Escape','Escape',27);await idle();assert.ok(!await visible(parent));
+      assert.deepEqual([outputs(0),outputs(1)],previous);assert.deepEqual(await selection(),expected);
+      await hover(0);await click(child);assert.deepEqual(await ready(0),preferences);
+      const pair=await take(0,'background',2);
+      const diff=pair.map((p,i)=>difference(reference[i],p));log('same source',{diff});
+      assert.ok(diff.every(n=>n<reference[0].width*reference[0].height*.005));
+      await c.valueOf(quality,'0.5');await c.valueOf(layout,'long');
+      const [long]=await take(0,'background-long',1);
+      assert.equal(long.width,Math.round(pair[0].width/2));assert.equal(long.height,Math.round((pair[0].height+pair[1].height)/2));
+      await close();
+      assert.equal(await c.activeDocument(),ids[1]);assert.deepEqual(await selection(),expected);
+      const active=await chosen();await hover(1);await click(child);
+      const defaults=await ready(1);assert.equal(defaults.scope,'all');assert.equal(defaults.quality,'1');assert.match(defaults.folder,/下载/u);
+      await select(1,'current');
+      const [second]=await take(1,'active',1);
+      const changed=difference(pair[0],second);log('different source',{changed});assert.ok(changed>80);
+      await close();assert.deepEqual(await selection(),active);assert.equal(await c.activeDocument(),ids[1]);
+      await shot('return');
+    },
+  };
+}

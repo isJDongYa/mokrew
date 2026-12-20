@@ -394,7 +394,7 @@ const color = (value: unknown) => {
   return /^#?[0-9A-F]{6}$/i.test(hex) ? '#' + hex.replace(/^#/, '') : '';
 };
 const points = (value: unknown): string => typeof value === 'number' && Number.isFinite(value) ? value + 'pt' : '';
-type WordRender = { word: Fields; markup: boolean; printing: boolean; deferredImages: boolean; floats: Map<string, WordFloatingFrame>;
+type WordRender = { typography?: WordTypography; word: Fields; markup: boolean; printing: boolean; deferredImages: boolean; floats: Map<string, WordFloatingFrame>;
   textBoxFlows: ReturnType<typeof wordTextBoxFlows>; webLayout?: boolean; missingReferences?:Map<string,string>; intrinsicFields?:Map<string,Fields> };
 
 function officeLinkTarget(value: string): string | undefined {
@@ -526,6 +526,7 @@ const pdfTabViews=new WeakMap<Tab,{
   filling:boolean; section?:PdfNavigationSection; search?:PdfSearchResults; pendingMatch?:{query:string;index:number};
   pane:ReturnType<ReturnType<typeof createPdfSearchPane>['state']>;
 }>();
+const wordImagePrefs = new WeakMap<Tab,WordImagePreferences>();
 const officePendingPanels = new WeakMap<Workbench, Map<string, Promise<void>>>();
 const pausedSheetFind = new WeakMap<Workbench,Map<string,SheetFindSnapshot>>();
 type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
@@ -1258,7 +1259,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let closeSlideTools: (() => void) | undefined;
   let slideshow: { dialog: HTMLDialogElement; close: () => void; syncSource: () => void } | undefined;
   let printPreview: HTMLDialogElement | undefined;
-  const wordImagePreferences:WordImagePreferences={};
   let pdfTarget: PdfSelection = { page: pdf };
   let pdfReadLocation: PdfViewLocation | undefined;
   let pdfEditLocation: PdfViewLocation | undefined;
@@ -12483,62 +12483,82 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },filename);
   }
 
-  async function printWordDocument(merged?: Fields, mode: 'preview' | 'print' | 'pdf' | 'images' | 'manual' | 'quick' = 'preview'): Promise<void> {
+  async function printWordDocument(merged?: Fields, mode: 'preview' | 'print' | 'pdf' | 'images' | 'manual' | 'quick' = 'preview',
+    other?:Tab): Promise<void> {
     const directPrint = mode === 'print' || mode === 'manual' || mode === 'quick';
     if (printPreview?.open) return;
     // The platform can still have marked text in the editable paper. Let
     // the IME restore the committed DOM and enqueue any confirmed edit first.
-    if (paperInput.composing && !await paperInput.finish()) return;
-    commitInput();
-    await pendingMutation;
-    if (disposed || document?.format !== 'docx') return;
-    const item = document;
-    const word = obj(merged?.word ?? snapshot.word);
+    if (!other) {
+      if (paperInput.composing && !await paperInput.finish()) return;
+      commitInput();
+      await pendingMutation;
+    }
+    const returnToDraft=other?wordFileReturn():undefined;
+    if(other?.resource)await officePendingPanels.get(app)?.get(other.resource);
+    if(disposed || !document || other&&!other.resource)return;
+    const target=other?{id:other.resource!,workspace:other.workspaceId,...toolOwnerArgs(other)}:scope;
+    const preview=(reviewMode:string,signal:AbortSignal)=>app.api<{document:View;content:Fields}>('document.preview',{
+      ...target,view:'workbench',reviewMode,
+    },signal);
+    const peer=other?await preview('markup',viewEvents.signal):undefined;
+    const item=peer?.document??document;
+    if (disposed || printPreview?.open || item.format!=='docx' || item.id!==target.id) return;
+    const word = obj(merged?.word ?? (peer?.content??snapshot).word);
+    const readAsset=(resource:string,signal:AbortSignal)=>app.api<{mime:string;base64:string}>('document.resource',{
+      ...target,resource:resource.replace(/^echo-resource:/u,''),revision:item.revision,
+    },signal);
+    const peerFonts=other?await readWordTypography(list(word.fonts),resource=>readAsset(resource,viewEvents.signal)):undefined;
+    if (disposed || printPreview?.open) return;
+    const typography=peerFonts??wordTypography;
+    const prefs=wordImagePrefs.get(other??tab)??{};
+    if(mode==='images')wordImagePrefs.set(other??tab,prefs);
     const settings = obj(word.settings);
     const flags = obj(settings.flags);
     const reverseFold = flags.bookFoldRevPrinting === true;
-    if (!merged) wordPrefix?.resume('print');
+    if (!other&&!merged) wordPrefix?.resume('print');
     // The editing view can contain field instructions instead of their
     // cached results. These affect line widths as well as the printed text.
     const codeView = wordEditable() && (wordFieldCodes || wordIndexMarks);
-    const useVisiblePages = !merged && !codeView && !foldedPaperHeadings.size && wordPapers.length;
+    const useVisiblePages = !other && !merged && !codeView && !foldedPaperHeadings.size && wordPapers.length;
     const stream = useVisiblePages ? wordWindow : undefined;
-    const currentMode = wordReview.projection;
-    const pages = useVisiblePages ? wordPapers : renderWordPapers(word, documentRoot, currentMode === 'markup', true);
+    const currentMode = other?'markup':wordReview.projection;
+    const pages = other ? [] : useVisiblePages ? wordPapers : renderWordPapers(word, documentRoot, currentMode === 'markup', true);
     const hasRevisions = list(word.revisions).length > 0;
-    const selection = !merged && wordEditable() ? currentWordRange() : undefined;
+    const selection = !other && !merged && wordEditable() ? currentWordRange() : undefined;
     const selectedWord = selection && wordPrintSelection(word,selection);
     const focus = selection && wordFocusElement();
     const caretPage = focus?.checkVisibility() && focus.getBoundingClientRect().bottom > documentRoot.getBoundingClientRect().top
       && focus.getBoundingClientRect().top < documentRoot.getBoundingClientRect().bottom
       ? Number(focus.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) : undefined;
     const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal) =>
-      finishWordPrint(item, signal, () => app.api<View>('document.status', scope, signal),
-        revision => app.api<{content:T}>('document.preview', {...scope, view, revision, base64, plan}, signal));
+      finishWordPrint(item, signal, () => app.api<View>('document.status', target, signal),
+        revision => app.api<{content:T}>('document.preview', {...target, view, revision, base64, plan}, signal));
     const printViewId=paperViewId+'/print';
     const clearPrintLayout=()=>{
-      if (disposed || merged || document?.revision!==item.revision) return;
+      if (disposed || other || merged || document?.revision!==item.revision) return;
       void get({view:'word-paper-positions',viewId:printViewId,revision:item.revision,serial:nextPaperSerial(),
         environment:'pending',purpose:'print',pages:[]}).catch(()=>{});
     };
     const dialog = openWordPrintPreview(app, {
       directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
-      fieldsAvailable:!merged && !hasRevisions && !list(obj(snapshot.wordPackage).signatures).length
+      fieldsAvailable:!other && !merged && !hasRevisions && !list(obj(snapshot.wordPackage).signatures).length
         && !obj(settings.documentProtection).enforcement && list(word.fields).some(f=>!f.locked),
       bookmarks:list(word.bookmarks), exportPdf: mode === 'pdf', manualDuplex: mode === 'manual',
       imageTarget:mode==='images' ? {
-        preferences:wordImagePreferences,workspace:scope.workspace,path:item.path,
+        preferences:prefs,workspace:target.workspace,source:item.name,path:item.path,
         save:async(path,pictures,signal)=>{
           const result=await app.api<{paths:string[]}>('document.save',{
-            ...scope,copy:'word-page-images',revision:item.revision,path,pictures,directory:true,
+            ...target,copy:'word-page-images',revision:item.revision,path,pictures,directory:true,
           },signal);
           return result.paths;
         },
       }:undefined,
       ...(mode==='pdf'?{pdfSource:{core:obj(obj(obj(snapshot.wordPackage).properties).core),
         styles:list(word.styles),blocks:list(word.blocks),bookmarks:list(word.bookmarks)}}:{}),
-      name: item.name, current: merged ? 1 : caretPage || wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
-      markup: currentMode === 'markup', fonts: wordTypography?.faces ?? [],
+      name: item.name,
+      current:other ? Math.max(1,Number(localStorage.getItem(app.storage(':document-word-page:'+item.id)))||1) : merged ? 1 : caretPage || wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
+      markup: currentMode === 'markup', fonts: typography?.faces ?? [],
       layout: reverseFold || flags.bookFoldPrinting === true ? 'booklet' : flags.printTwoOnOne === true ? 'two' : 'single',
       binding: reverseFold ? 'right' : 'left',
       pagesPerBooklet: number(obj(settings.values).bookFoldPrintingSheets),
@@ -12556,7 +12576,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         clearPrintLayout();
         const serial=nextPaperSerial();
         const publish=(sheets:HTMLElement[], roots:readonly ParentNode[], root:HTMLElement)=>{
-          if (!same || merged || signal.aborted || document?.revision!==item.revision || output.selection ||
+          if (other || !same || merged || signal.aborted || document?.revision!==item.revision || output.selection ||
               output.updateFields || output.includeHidden || measuredDuringFontLoad) return;
           const pages=wordPaperAddresses(sheets,roots);
           const range=wordPaperSelection(documentRoot);
@@ -12565,7 +12585,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             environment:wordPaperEnvironment(),purpose:'print',profile:wordLayoutProfile.id, paperOverride:!!output.paper,
             pages,selection:range,glyphs,missingFonts:!!missingWordFonts(wordTypography).length}).catch(()=>{});
         };
-        if (same && !output.paper && !output.includeHidden && !output.selection && !output.updateFields &&
+        if (!other && same && !output.paper && !output.includeHidden && !output.selection && !output.updateFields &&
           !(wordEditable()&&documentRoot.querySelector('[data-word-hidden-run]'))) {
           publish(pages,stream?.roots()??pages,documentRoot);
           if (stream) return { ...stream.printSource(signal), comments: list(word.comments) };
@@ -12576,8 +12596,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         stream?.preserveFonts(signal);
         const projection = output.updateFields ? await get({view:'word-field-layout',viewId:paperViewId+'/print',command:{kind:'word.refreshFields',
           pagination:wordFieldPagination(pages,list(word.sections))}},signal) : same?undefined:
-          await get({view:'workbench',reviewMode:mode}, signal);
-        if (projection && projection.document.revision !== item.revision || document?.revision!==item.revision) {
+          other?await preview(mode,signal):await get({view:'workbench',reviewMode:mode},signal);
+        if (projection && projection.document.revision !== item.revision || !other&&document?.revision!==item.revision) {
           throw new Error(local(['文档已变更，请重新打开打印预览', 'The document changed. Reopen print preview.']));
         }
         signal.throwIfAborted();
@@ -12588,8 +12608,27 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         measuring.setAttribute('aria-hidden', 'true');
         host.append(measuring);
         try {
-          const projectedPages = renderWordPapers(wordPrintPaper(projectedWord, output.paper), measuring, markup, true);
+          // Deferred media, background tiles and embedded fonts must all be
+          // resolved against the same tab that supplied the page tree.
+          const assets=new Map<string,Promise<string>>();
+          const url=(resource:string)=>{
+            let pending=assets.get(resource);
+            if(!pending){
+              pending=readAsset(resource,signal).then(value=>'data:'+value.mime+';base64,'+value.base64);
+              assets.set(resource,pending);
+            }
+            return pending;
+          };
+          const projectedPages=renderWordPapers(wordPrintPaper(projectedWord,output.paper),measuring,markup,true,
+            !!other,undefined,undefined,peerFonts?{typography:peerFonts,url}:undefined);
           measuring.append(...projectedPages);
+          if(other){
+            await Promise.all(assets.values());
+            signal.throwIfAborted();
+            wordReadingOrder(projectedPages,item.id+'-print',local);
+            const source=wordPageWindow(projectedPages,measuring,peerFonts,readAsset,app.tr('retryDocumentPage'),signal);
+            return {...source.printSource(signal),comments:list(projectedWord.comments)};
+          }
           await Promise.allSettled(pictures.values());
           signal.throwIfAborted();
           wordReadingOrder(projectedPages, id + '-print', local);
@@ -12609,10 +12648,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       window.addEventListener(type, supersede, { capture:true, signal });
     }
     dialog.addEventListener('close', () => {
+      for(const face of peerFonts?.faces??[])window.document.fonts.delete(face);
       if (printPreview===dialog) clearPrintLayout();
       const restore = !signal.aborted && printPreview === dialog;
       returnToPaper.abort();
       if (printPreview === dialog) printPreview = undefined;
+      if (restore && !disposed) returnToDraft?.();
       if (restore && !disposed && selection && item.revision===document?.revision && wordEditable()) {
         documentRoot.focus({preventScroll:true});
         placeWordRange?.(selection,false);
@@ -13736,22 +13777,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function renderWordPapers(word: Fields, viewport: HTMLElement, markup: boolean, printing = false, deferredImages = false,
-    hiddenBlocks?: ReadonlySet<number>, transfer?:WordPageTransfer): HTMLElement[] {
-    for (const face of wordTypography?.faces ?? []) window.document.fonts.add(face);
+    hiddenBlocks?: ReadonlySet<number>, transfer?:WordPageTransfer,
+    peer?:{typography:WordTypography;url:(resource:string)=>Promise<string>}): HTMLElement[] {
+    for (const face of (peer?.typography??wordTypography)?.faces ?? []) window.document.fonts.add(face);
     const floats = new Map<string, WordFloatingFrame>();
-    const render: WordRender = { word, markup, printing, deferredImages, floats, textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
+    const render: WordRender = { word, markup, printing, deferredImages, floats,typography:peer?.typography, textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
     const pages = wordPages(word, viewport, (block, story) => {
       const node = wordBlocks([block], render, story)[0]!;
       if (!story && block.type === 'table') prepareWordFloatingTable(node, block, floats);
       return node;
     }, !printing && wordEditable(), floats, mark =>
-      renderWordWatermark(mark, resource => deferredImages ? wordPageImage(resource) : pic(resource)), pictureUrl, hiddenBlocks,
+      renderWordWatermark(mark, resource => deferredImages ? wordPageImage(resource) : pic(resource)), peer?.url??pictureUrl, hiddenBlocks,
       !printing && viewport===documentRoot ? {cache:wordReflowCache,
         view:{viewId:id,editable:wordEditable(),markup,reviewMode:wordReview.projection,wordLayout,wordFieldCodes,wordIndexMarks,deferredImages,showHidden:show('marks'),
           pixelRatio:window.devicePixelRatio,locale:navigator.language,workbenchTheme:window.document.documentElement.dataset.theme,
           fontEpoch:provisionalFontEpoch,fontFiles:wordTypography?.fontKey,fontFamilies:[...(wordTypography?.families??[])]}} : undefined,
       wordLayoutProfile,transfer);
-    for (const page of pages) addWordPageBackground(page, word);
+    for (const page of pages) addWordPageBackground(page, word,peer?.url);
     return pages;
   }
 
@@ -13801,15 +13843,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     modal.showModal();
   }
 
-  function addWordPageBackground(page: HTMLElement, word: Fields): void {
+  function addWordPageBackground(page: HTMLElement, word: Fields,peerUrl?:typeof pictureUrl): void {
     const background = obj(word.pageBackgroundImage);
     const resource = text(background.resourceId);
     if (!resource) return;
-    const surface = background.tile === true ? element('span') : pic(resource);
+    const surface = background.tile === true ? element('span') : peerUrl?wordPageImage(resource):pic(resource);
     surface.classList.add('word-page-background-image');
     surface.setAttribute('aria-hidden', 'true');
     if (surface instanceof HTMLImageElement) surface.alt = '';
-    else void pictureUrl(resource).then(url => {
+    else void (peerUrl??pictureUrl)(resource).then(url => {
       surface.style.backgroundImage = 'url(' + JSON.stringify(url) + ')';
     }).catch(() => {});
     page.prepend(surface);
@@ -13917,6 +13959,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function wordBlocks(blocks: Fields[], render: WordRender, story = false, cell = false, autoCellHeight = false): HTMLElement[] {
+    const typography=render.typography??wordTypography;
     const compatibility = obj(obj(render.word.settings).legacyCompatibility);
     const { word, markup, printing, deferredImages, floats } = render;
     const picture = (resource: string, width?: number, height?: number, fallback?: string) => deferredImages
@@ -14320,10 +14363,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if ((appearance.hidden === true && (printing ? word.includeHiddenText!==true : !wordEditable() || !show('marks'))) || (appearance.webHidden === true && render.webLayout)) span.hidden = true;
         if (appearance.hidden && !span.hidden && !printing) span.style.borderBottom = '1px dotted currentColor';
         if (appearance.emphasis) paintWordEmphasis(span, appearance.emphasis);
-        paintWordRunFonts(span, appearance, wordTypography);
+        paintWordRunFonts(span, appearance, typography);
         if (autoCellHeight && !vertical && !gridPitch && style.lineRule==='auto' && compatibility.useFELayout
             && !compatibility.noLeading && !compatibility.adjustLineHeightInTable && !compatibility.spacingInWholePoints) {
-          const line=wordTableIdeographicLine(appearance,wordTypography);
+          const line=wordTableIdeographicLine(appearance,typography);
           if (line) {
             span.style.lineHeight=points(line*(number(style.lineSpacing)||1));
             paragraph.dataset.wordEastAsianCellLine='';
@@ -14361,7 +14404,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (color(native.color)) part.style.color = color(native.color);
             decorateWordRun(part, native.underline ? { style: text(native.underlineStyle), color: color(native.underlineColor) } : undefined,
               native.strike === true, native.doubleStrike === true);
-            paintWordRunFonts(part, native, wordTypography);
+            paintWordRunFonts(part, native, typography);
             base.append(part);
           }
           base.append(annotation);
@@ -14377,7 +14420,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (math) {
           paragraph.dataset.wordContainsMath='';
           const family = wordFormulaFont(obj(run.math))||wordMathFont(obj(word.mathSettings));
-          if (family) math.style.fontFamily = wordFontFamily(family, wordTypography) + ', var(--word-math-fallback)';
+          if (family) math.style.fontFamily = wordFontFamily(family, typography) + ', var(--word-math-fallback)';
           const ordinal = obj(run.math).ordinal;
           const paragraphId = text(block.id);
           let linear: HTMLInputElement | undefined;
@@ -14660,7 +14703,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       appendReview(paragraph, paragraphChanges.filter(change => !text(change.type).startsWith('paragraph-')));
       appendReview(paragraph, paragraphChanges.filter(change => text(change.type).startsWith('paragraph-')), true);
       const start = number(block.wordSourceOffset);
-      const listMarker = !start && renderWordListMarker(block, style, wordTypography, picture);
+      const listMarker = !start && renderWordListMarker(block, style, typography, picture);
       if (listMarker) paragraph.prepend(listMarker);
       const sourceParagraph = block.wordSourceParagraph ? obj(block.wordSourceParagraph) : block;
       if (!story && typeof block.id === 'string') { paragraph.dataset.paragraph = block.id; if (!printing) wordNodes.set(block.id, sourceParagraph) }
@@ -23121,6 +23164,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!observedPath || !paths.has(observedPath)) return;
       sourcePending = true;
       await watch();
+    },
+    get exportWordTabImages(){
+      if(!document)return;
+      return (target:Tab)=>app.act(()=>printWordDocument(undefined,'images',target.resource===id?undefined:target));
     },
     get inspectWordTab() {
       if (document?.format !== 'docx') return;

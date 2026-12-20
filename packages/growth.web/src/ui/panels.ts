@@ -23,6 +23,7 @@ export interface Panel {
   pendingWordExit?: () => Promise<'ready'|'draft'|'composing'>;
   preserveCloseSelection?: () => (() => void) | undefined;
   saveWordTab?: (asCopy: boolean) => void;
+  exportWordTabImages?: (tab:Tab) => void;
   inspectWordTab?: (page: 'properties' | 'history') => void;
   restoreViewport?: () => void;
   restoreLayoutFocus?: () => void;

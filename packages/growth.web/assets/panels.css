@@ -10209,7 +10209,7 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .word-compare-panes[data-original-size] img { max-width:none; max-height:none }
 
 .word-print-preview[data-word-image-export] .word-print-settings { max-block-size: 31vh; overflow: auto }
-.word-image-path, .word-image-result {
+.word-image-source, .word-image-path, .word-image-result {
   max-inline-size: min(32em, 64vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px;
 }
 .word-image-result { max-inline-size: 100% }

@@ -559,6 +559,7 @@ try {
       wordTabSave: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkSave'],
       wordTabProperties: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkProperties'],
       wordTabHistory: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkHistory'],
+      wordTabImages: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkImages'],
       imagePages: ['./check-docx-export-images-desktop.mjs','book','checkImagePages'],
       imageReview: ['./check-docx-export-images-desktop.mjs','review','checkImageReview'],
       wordTabSaveAs: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkSaveAs'],

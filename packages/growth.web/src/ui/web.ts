@@ -2196,9 +2196,20 @@ export class Workbench {
     if (wordTab(tab)) {
       const right=files.slice(files.findIndex(file=>tabKey(file)===tabKey(tab))+1).filter(file=>!pinnedWordTab(file));
       const pin=pinnedWordTab(tab);
+      const panel=this.windows.get('editor')?.panel;
+      const images=panel?.exportWordTabImages;
+      const conversion:MenuAction[]=[];
+      if(images&&window.mokrew?.wordPrintPdf){
+        const exportPages=()=>{
+          if(panel===this.windows.get('editor')?.panel&&this.editorTabs(tab)?.files.includes(tab))images(tab);
+        };
+        conversion.push({label:this.language==='en'?'Convert and export':'输出转换',icon:'image-down',hoverOpen:true,
+          run:exportPages,children:[{label:this.language==='en'?'Convert to images':'转换为图片',icon:'image',run:exportPages}]});
+      }
       this.popups.menu(anchor,[
         {label:this.tr('save'),icon:'save',sample:()=>element('span','word-tab-save'),run:()=>this.act(()=>this.saveWordTab(tab,false))},
         {label:this.tr('saveAs'),icon:'save-all',sample:()=>element('span','word-tab-save-as'),run:()=>this.act(()=>this.saveWordTab(tab,true))},
+        ...conversion,
         {label:this.language==='en'?'Version history':'历史版本',icon:'history',run:()=>this.act(()=>this.inspectWordTab(tab,'history'))},
         {label:this.language==='en'?'Properties':'属性',icon:'info',run:()=>this.act(()=>this.inspectWordTab(tab,'properties'))},
         {label:this.language==='en'?(pin?'Unpin':'Pin tab'):(pin?'取消固定':'固定标签'),icon:'pin',run:()=>this.toggleWordPin(tab)},

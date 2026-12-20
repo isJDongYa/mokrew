@@ -14,6 +14,7 @@ const p='.document-body .office-page p[data-paragraph="word:para:E0000001"]';
 export const checkSave=context=>check(context,false);
 export const checkSaveAs=context=>check(context,true);
 export const checkProperties=context=>check(context,false,'z030');
+export const checkImages=context=>check(context,false,'z027');
 export const checkHistory=context=>check(context,false,'z029');
 async function check(ctx,as,inspect){
   const d=localDocxDriver(ctx);
@@ -157,6 +158,8 @@ async function check(ctx,as,inspect){
     log('draft-preserved',{target:sha(readFileSync(target)),restored:sha(readFileSync(path)),draft:(await d.word()).blocks[1].text});
     await shot(key+'-draft');
   };
+  const images=inspect==='z027'?(await import('./check-docx-export-images-desktop.mjs')).tabImages(ctx,
+    {d,click,log,idle,selection,right,visible,marks:mark,ids,folders,files}):undefined;
   let initial;
   for(const i of [0,1]){
     ids[i]=await show(i);
@@ -170,9 +173,11 @@ async function check(ctx,as,inspect){
     await until(async()=>(await d.status()).dirty,'dirty');
     await d.roundtrip(w=>w.blocks[1].text===origin.text,w=>w.blocks[1].text===after);
     await d.observe(badge(i));log('edit',{i,after,undoRedo:true,titles:await titles()});
+    if(i===0)await images?.activeFile();
   }
   assert.deepEqual(disk(),[original,original]);
-  if(inspect){
+  if(images)await images.tabs(p);
+  else if(inspect){
     await right(0);await click(btn(menu,'保存'));
     await until(async()=>disk()[0]!==original&&!await visible(badge(0)),'background tab saved');
     if(inspect==='z029'){
@@ -228,7 +233,7 @@ async function check(ctx,as,inspect){
     const xml=strFromU8(parts['word/document.xml']);
     assert.equal(xml.split(mark[0]).length,2);assert.ok(!xml.includes(mark[1]));
     log('saved',{sha:sha(bytes),changed});
-    if(ctx.savedChecklistSamples)copyFileSync(files[0],join(ctx.savedChecklistSamples,'z021-saved.docx'));
+    if(ctx.savedChecklistSamples)copyFileSync(files[0],join(ctx.savedChecklistSamples,key+'-saved.docx'));
   }
   assert.equal(await activeDocument(),ids[1]);
   await d.observe(badge(1));
@@ -255,5 +260,5 @@ async function check(ctx,as,inspect){
     log('reopen',{id:reopened,text:saved.text,format:saved.paragraphFormat,tabs:await titles()});
   }
   assert.equal(sha(readFileSync(src)),original);
-  passed(as?'UI-Z022':'UI-Z021');
+  if(images)passed('UI-Z027','UI-Z028');else passed(as?'UI-Z022':'UI-Z021');
 }
