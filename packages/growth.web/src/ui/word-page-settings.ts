@@ -203,7 +203,7 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
           Math.max(.1,context.fontSize+numeric(grid.characterSpace)/4096))),1,2000),step:1,disabled:d=>d.grid==='default'||d.grid==='lines',
           alternate:'charSpace',derive:d=>Math.max(1,Math.floor(measure(d).available/Math.max(.1,context.fontSize+Number(d.charSpace))))},
         {...unit('charSpace',['附加字距（磅）','Extra space (pt)'],numeric(grid.characterSpace)/4096,-100,100),
-          disabled:d=>d.grid==='default'||d.grid==='lines',alternate:'characters',
+          disabled:d=>d.grid==='default'||d.grid==='lines',alternate:'characters',explicit:grid.characterSpace===undefined,
           derive:(d,dirty)=>dirty.has('characters')?Number((measure(d).available/Number(d.characters)-context.fontSize).toFixed(3)):undefined},
       ]},
       {name:['分栏','Columns'],initial:columnTab,fields:[
@@ -251,11 +251,16 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
           throw new Error(label+' · '+(error instanceof Error?error.message:String(error)));
         }
       }
-      if (['grid','pitch','lines','charSpace','characters'].some(k=>dirty.has(k))) {
+      const gridFor = (source:Fields) => {
+        if (d.grid==='default') return null;
         const pitch = dirty.has('lines') ? (tall-m.top!-m.bottom!-(top?gutter:0))/Number(d.lines) : Number(d.pitch);
-        changed.grid = d.grid==='default' ? null : {type:d.grid,linePitch:pitch,
-          ...(d.grid!=='lines' ? {characterSpace:Math.round((dirty.has('characters')?available/Number(d.characters)-context.fontSize:Number(d.charSpace))*4096)} : {})};
-      }
+        // A pitch edit keeps each section's own increment, including an omitted value.
+        const space = dirty.has('characters') ? Math.round((available/Number(d.characters)-context.fontSize)*4096) :
+          dirty.has('charSpace') ? Math.round(Number(d.charSpace)*4096) : source.characterSpace;
+        return {type:d.grid,linePitch:pitch,
+          ...(space!==undefined && (d.grid!=='lines'||source.type==='lines') ? {characterSpace:space} : {})};
+      };
+      if (['grid','pitch','lines','charSpace','characters'].some(k=>dirty.has(k))) changed.grid=gridFor(grid);
       if (['count','spacing','separator','equal','preset',...columnInput.map(f=>f.key)].some(k=>dirty.has(k))) {
         const n = Number(d.count), gap = Number(d.spacing);
         if (d.equal==='true' || n===1) {
@@ -285,9 +290,14 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
         Array.from({length:sections.length-current-Number(atNext)},(_,i)=>'word:section:'+(current+Number(!atStart)+i)) : [id];
       const commands:Fields[] = [];
       if (after && split && sectionBreak) commands.push(sectionBreak);
+      const firstSource = d.scope==='all' ? 0 : current+Number(after&&atNext);
       for (const [index,sectionId] of ids.entries()) {
-        if (Object.keys(changed).length || index===0 && bindingChanged)
-          commands.push({kind:'word.setSectionLayout',sectionId,...changed,...(index?{}:global)});
+        if (Object.keys(changed).length || index===0 && bindingChanged) {
+          const source = firstSource+index;
+          const patch = changed.grid && source!==current
+            ? {...changed,grid:gridFor(object(object(sections[source]?.pageLayout).grid))} : changed;
+          commands.push({kind:'word.setSectionLayout',sectionId,...patch,...(index?{}:global)});
+        }
         if (firstPage!==undefined) commands.push({kind:'word.editPageStory',sectionId,action:'firstPage',enabled:firstPage});
       }
       commands.push(...extras);

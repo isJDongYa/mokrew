@@ -568,6 +568,7 @@ try {
       galleryStyles: ['./check-docx-gallery-states-desktop.mjs','book','styles'],
       galleryHints: ['./check-docx-gallery-states-desktop.mjs','hintFiles','hints'],
       gridBreaks: ['./check-docx-grid-breaks-desktop.mjs','kinsokuFiles','gridBreaks'],
+      gridSettings: ['./check-docx-grid-settings-desktop.mjs','gridFiles','gridSettings'],
       gridUnits: ['./check-docx-grid-spacing-desktop.mjs','gridFiles','units'],
       gridUnitsTable: ['./check-docx-grid-spacing-desktop.mjs','gridFiles','unitsTable'],
       manuscript: ['./check-docx-grid-cells-desktop.mjs','book','manuscript'],
