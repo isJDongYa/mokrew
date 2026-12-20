@@ -1,6 +1,6 @@
 // Exercise actual workbench windows. Only isolated project copies are edited.
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync} from 'node:fs';
+import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 import {book,mixed,sha,q} from './check-docx-story-paper-desktop.mjs';
@@ -26,7 +26,7 @@ async function windows(c,names,run,press){
   const {until,host,project,mediaFixture}=c;
   const events=[],connections=[],docs=[];
   const path=name=>join(project,name);
-  const originals=names.map(name=>join(mediaFixture,'__echoink_document_fixtures__','docx',name));
+  const originals=names.map(name=>join(mediaFixture,'__echoink_document_fixtures__','docx',name==='巡检丙.docx'?book[0]:name));
   const source=originals.map(original=>sha(readFileSync(original)));
   const build=readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
   const report={scene,build,names,source,events};
@@ -368,6 +368,76 @@ async function matrix(c,names,press,rows){
 export const tile=c=>matrix(c,transfer);
 export const arrange=c=>matrix(c,pair);
 export const nativeLayout=c=>runNativeMenu(c,'nativeWindowLayout',(press,rows)=>matrix(c,transfer,press,rows));
+
+async function three(c,press,rows,send){
+  const names=[...transfer,'巡检丙.docx'];
+  copyFileSync(join(c.project,book[0]),join(c.project,names[2]));
+  await c.evaluate('document.querySelector("[aria-label=文件工作区]").dispatchEvent(new Event("change",{bubbles:true}))');
+  await c.call('Emulation.clearDeviceMetricsOverride');
+  await windows(c,names,async({first,add,links,log,docs,stamp,history,split,close,cold})=>{
+    await add(0);await add(1);
+    const second=await split(1);
+    if(press){
+      await press('窗口','显示上一个窗口');
+      await c.until(()=>first.evaluate('document.hasFocus()'),'primary editor returns');
+    }
+    await add(2);
+    const third=await split(2),wins=[first,second,third];
+    const check=async(i,step)=>{
+      const snapshot=await wins[i].snap(step);
+      assert.equal(snapshot.selection,docs[i].p.text.slice(i,i+3));
+      assert.equal(snapshot.active,docs[i].id);
+    };
+    const activate=async(i,step)=>{
+      // Avoid a double-click gesture on title bars. Swift checks the actual
+      // focused AX window, independently of the renderer menu snapshot.
+      await new Promise(done=>setTimeout(done,600));
+      const point=await send('title/'+names[i]);
+      log('title click '+step,{i,point});
+      await check(i,step);
+    };
+    await third.select(2,2,5);
+    if(press)await press('窗口','显示上一个窗口');
+    await second.select(1,1,4);
+    if(press)await press('窗口','显示上一个窗口');
+    await first.select(0,0,3);
+    const before=await links();
+    if(press)await press('窗口','层叠');
+    else{await first.view('重排窗口');await first.mouseClick(label(menu,'层叠'))}
+    await c.until(async()=>(await links()).every(w=>w.arranged),'three cascaded workbenches');
+    const stack=await links();
+    const [a,b,d]=[stack[1],stack[2],stack[0]].map(w=>w.bounds);
+    assert.equal(a.width,b.width);assert.equal(a.height,d.height);
+    assert.ok(a.x<b.x&&b.x<d.x);assert.ok(a.y+16<=b.y&&b.y+16<=d.y);
+    log('stack',{before,stack});
+    await check(0,'front');await check(1,'back');await check(2,'middle');
+    if(press){
+      await activate(0,'raised-front');await activate(2,'raised-middle');await activate(1,'raised-back');
+      await press('窗口','显示上一个窗口');
+      await c.until(()=>rows('窗口').some(r=>r.checked&&r.route.at(-1)==='1 '+names[0]),'cycle to first');
+      await check(0,'cycled');
+    }
+    await first.view('重设位置');
+    await c.until(async()=>q((await links()).map(w=>w.bounds))===q(before.map(w=>w.bounds)),'all three positions restored');
+    for(const i of [0,1,2])await check(i,'restored-'+i);
+    await stamp(first,0);await history(first,0);
+    if(press)await press('窗口','显示上一个窗口');
+    await stamp(third,2);await history(third,2);await close(third,2);
+    assert.deepEqual((await links()).map(w=>w.title),names.slice(0,2));
+    if(press){
+      const target='2 '+names[1];
+      await c.until(()=>rows('窗口').some(r=>r.route.at(-1)===target),'remaining window in menu');
+      if(!(await second.state()).focus)await press('窗口',target);
+      await c.until(async()=>(await second.state()).focus,'remaining editor active');
+    }
+    await check(1,'middle-closed-second-intact');
+    assert.ok((await first.state()).tabs[0].dirty);
+    await stamp(second,1);await history(second,1);await close(second,1);
+    await cold();c.passed(press?'UI-N138':'UI-L132');
+  },press);
+}
+export const nativeCascade=c=>runNativeMenu(c,'nativeWindowCascade',(press,rows,send)=>three(c,press,rows,send));
+export const cascade=c=>three(c);
 
 export const nativeBottom=c=>runNativeMenu(c,'nativeWindowBottom',(press,rows,send)=>minimize(c,press,rows,send,false));
 export const nativeDockWindow=c=>runNativeMenu(c,'nativeWindowDock',(press,rows,send)=>minimize(c,press,rows,send,true));

@@ -64,6 +64,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
   function arrange(mode:string,owner:BrowserWindow,windows:BrowserWindow[]){
     const area=screen.getDisplayMatching(owner.getBounds()).workArea;
     const n=windows.length;
+    const titleHeight=documents.get(owner)?.active?Math.max(24,owner.getBounds().height-owner.getContentBounds().height):24;
     // Top/left tile belongs to the initiator. In a cascade it is the last, frontmost window.
     const ordered=windows.filter(w=>w!==owner);
     if(mode==='cascade')ordered.push(owner);
@@ -73,7 +74,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
       if(w.isMaximized())w.unmaximize();
       const bounds={...area};
       if(mode==='cascade'){
-        const step=Math.max(0,Math.min(24,Math.floor(Math.min(area.width-440,area.height-340)/Math.max(1,n-1))));
+        const step=Math.max(0,Math.min(titleHeight,Math.floor(Math.min(area.width-440,area.height-340)/Math.max(1,n-1))));
         bounds.x+=step*i;bounds.y+=step*i;bounds.width-=step*(n-1);bounds.height-=step*(n-1);
       }else{
         const horizontal=mode==='horizontal',axis=horizontal?'y':'x',dim=horizontal?'height':'width';
@@ -81,6 +82,8 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
         bounds[axis]+=start;bounds[dim]=end-start;
       }
       w.setBounds(bounds);
+      // Geometry alone leaves the middle title under a previously raised window.
+      if(mode==='cascade'&&n>2&&w!==owner)reveal(w);
     });
     reveal(owner);
   }
@@ -137,7 +140,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
     }else if(action==='move'){
       const {resource,position}=(arg??{}) as {resource?:string;position?:unknown};
       const tab=state?.tabs.find(t=>t.resource===resource);
-      if(!tab||state!.tabs.length<2||!tab.localFile)throw Error('请选择打开的本地文稿。');
+      if(!state||!tab||state.tabs.length<2||!tab.localFile)throw Error('请选择打开的本地文稿。');
       await open('word',tab,position);
     }else if(action==='close'){
       if(children.get(owner)?.kind!=='word'||state?.tabs.length)throw Error('文稿仍处于打开状态。');

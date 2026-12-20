@@ -232,6 +232,65 @@ func run() throws {
         output("ready " + previousIdentifier)
         while let command = readLine(), command != "stop" {
             let pair = command.components(separatedBy: "/")
+            if pair.count == 2, pair[0] == "title", foreground(app),
+               ["docx-01-operations-handbook.docx","docx-02-mixed-sections.docx","巡检丙.docx"].contains(pair[1]) {
+                let owner = AXUIElementCreateApplication(pid)
+                var list: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(owner,kAXWindowsAttribute as CFString,&list) == .success,
+                      let wins=list as? [AXUIElement] else { throw InputTestError.unavailable }
+                let matches=wins.filter { win in
+                    var name: CFTypeRef?
+                    return AXUIElementCopyAttributeValue(win,kAXTitleAttribute as CFString,&name) == .success &&
+                        name as? String == pair[1]+" · mokrew"
+                }
+                var position: CFTypeRef?, dimensions: CFTypeRef?
+                var origin=CGPoint.zero, size=CGSize.zero
+                guard matches.count==1,let window=matches.first,
+                      AXUIElementCopyAttributeValue(window,kAXPositionAttribute as CFString,&position) == .success,
+                      AXUIElementCopyAttributeValue(window,kAXSizeAttribute as CFString,&dimensions) == .success,
+                      let position,let dimensions,CFGetTypeID(position)==AXValueGetTypeID(),CFGetTypeID(dimensions)==AXValueGetTypeID(),
+                      AXValueGetValue(position as! AXValue,.cgPoint,&origin),AXValueGetValue(dimensions as! AXValue,.cgSize,&size) else {
+                    throw InputTestError.unavailable
+                }
+                let point=CGPoint(x:origin.x+size.width*0.75,y:origin.y+14)
+                let frames=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
+                let windows=frames.compactMap { row -> Int64? in
+                    guard row[kCGWindowOwnerPID as String] as? Int32 == pid,
+                          let box=row[kCGWindowBounds as String] as? [String:Double],
+                          box["X"]==origin.x,box["Y"]==origin.y,box["Width"]==size.width,box["Height"]==size.height else {return nil}
+                    return row[kCGWindowNumber as String] as? Int64
+                }
+                guard windows.count==1,let number=windows.first else {throw InputTestError.unavailable}
+
+                var at:AXUIElement?,process:Int32=0,top:CFTypeRef?
+                guard let previous=CGEvent(source:nil)?.location,
+                      AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&at) == .success,
+                      let at,AXUIElementGetPid(at,&process) == .success,process==pid,
+                      CFEqual(window,at) || (AXUIElementCopyAttributeValue(at,kAXWindowAttribute as CFString,&top) == .success && CFEqual(window,top)),
+                      foreground(app) else { throw InputTestError.focus }
+                defer {
+                    if CGEvent(source:nil)?.location == point { CGWarpMouseCursorPosition(previous) }
+                }
+                for kind:CGEventType in [.mouseMoved,.leftMouseDown,.leftMouseUp] {
+                    guard let event=CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:point,mouseButton:.left)
+                        else { throw InputTestError.creation }
+                    event.flags=[]
+                    event.setIntegerValueField(.mouseEventClickState,value:kind == .mouseMoved ? 0 : 1)
+                    event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:number)
+                    event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:number)
+                    event.post(tap:.cghidEventTap)
+                    RunLoop.current.run(until:Date(timeIntervalSinceNow:0.07))
+                }
+                var focused:CFTypeRef?
+                for _ in 0..<20 {
+                    if AXUIElementCopyAttributeValue(owner,kAXFocusedWindowAttribute as CFString,&focused) == .success && CFEqual(window,focused) {break}
+                    RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))
+                }
+
+                guard CFEqual(window,focused) else { throw InputTestError.focus }
+                output("done "+command+" "+String(Double(point.x))+","+String(Double(point.y)))
+                continue
+            }
             if command == "document/dock" {
                 // Only the isolated, uniquely titled test window is eligible.
                 let title="docx-02-mixed-sections.docx · mokrew"

@@ -900,10 +900,12 @@ try {
       nativeWindowBottom: ['./check-docx-workspace-windows-desktop.mjs','transfer','nativeBottom'],
       nativeWindowTransfer: ['./check-docx-workspace-windows-desktop.mjs','transfer','nativeTransfer'],
       nativeWindowLayout: ['./check-docx-workspace-windows-desktop.mjs','transfer','nativeLayout'],
+      nativeWindowCascade: ['./check-docx-workspace-windows-desktop.mjs','transfer','nativeCascade'],
       nativeWindowSame: ['./check-docx-workspace-windows-desktop.mjs','book','nativeSame'],
       wordMove: ['./check-docx-workspace-windows-desktop.mjs','transfer','move'],
       wordTile: ['./check-docx-workspace-windows-desktop.mjs','transfer','tile'],
       wordArrange: ['./check-docx-workspace-windows-desktop.mjs','pair','arrange'],
+      wordCascade: ['./check-docx-workspace-windows-desktop.mjs','transfer','cascade'],
       tabContext: ['./check-docx-tab-close-desktop.mjs','fixtures','checkTabContext'],
       ribbonContext: ['./check-docx-corner-menu-desktop.mjs','book','ribbonContext'],
       nativeFileIdentity: ['./check-docx-tab-close-desktop.mjs','fixtures','checkNativeIdentity'],
@@ -3786,7 +3788,7 @@ try {
   const fixedDocxScale=docxScenarioOnly && ['corePaperUnits','coreFloatUnits'].includes(process.env.MOKREW_DOCX_SCENARIO);
   const renderScale=process.env.MOKREW_DOCX_RENDER_SCALE==='2'?2:1;
   const args = [...(visible ? [] : ['--headless']), ...(fixedDocxScale?['--force-device-scale-factor='+renderScale]:[]),
-    ...(!visible&&/^word(?:Tile|Arrange|Move)$/u.test(process.env.MOKREW_DOCX_SCENARIO)||process.env.MOKREW_XLSX_SCENARIO?.split(',').includes('workbookWindows')&&!nativeXlsxWindow?['--screen-info={1728x1080}']:[]),
+    ...(!visible&&/^word(?:Tile|Arrange|Cascade|Move)$/u.test(process.env.MOKREW_DOCX_SCENARIO)||process.env.MOKREW_XLSX_SCENARIO?.split(',').includes('workbookWindows')&&!nativeXlsxWindow?['--screen-info={1728x1080}']:[]),
     '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   // Hidden windows otherwise throttle requestAnimationFrame to one frame per second.
   // Keep the same paint cadence as the visible editor without taking macOS focus.
