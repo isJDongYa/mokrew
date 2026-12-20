@@ -589,7 +589,10 @@ export async function viewSplit(context){
   const active=await panes(context,t,'left active');assert.ok(active[0].x<active[1].x&&active[1].top>2500);
   await t.step('edit active pane',()=>d.typing('左窗'));
   const now=await d.word();assert.equal(now.blocks[1].text,top.text.slice(0,3)+'左窗'+top.text.slice(3));assert.equal(now.blocks.at(-1).text,end.text);
+  const unchanged=await panes(context,t,'after history');
+  assert.ok(Math.abs(unchanged[1].top-active[1].top)<3);
   await t.shot('left-edit');await t.view('切换窗口');
+  await panes(context,t,'after switch');
   await until(async()=>(await panes(context,t))[0].top>2500,'activate bottom location');
   const chosen=await panes(context,t,'before close');await options('取消拆分');
   await d.observe('.word-paired-view[hidden]');const closed=await panes(context,t,'closed');
@@ -1160,3 +1163,93 @@ export async function viewCopyMarks(context){
   assert.equal((await d.status()).cursor,history);
   await t.cold('copy',projection);context.passed('UI-E044');
 }
+
+// A split has a single active editor. Moving to the other pane transfers
+// ownership of the insertion point, never a second copy of the document.
+async function splitEdit(context,horizontal,native){
+  const web=horizontal&&!native;
+  const axis=horizontal?'horizontal':'vertical';
+  const key=(native?'native-':web?'web-':'')+axis+'-edit';
+  const t=await start(context,book[0],key),{d,word}=t;
+  const {call,mousePoint,until,evaluate}=context;
+  const options=async label=>{
+    if(native)await native('拆分窗口',label);
+    else{await t.view('拆分窗口选项');await t.click(item(label))}
+  };
+  const target=word.blocks[1],last=word.blocks.at(-1);
+  const p=(root,block)=>root+' p[data-paragraph="'+block.id+'"]';
+  const points=async(label,block,offset)=>{
+    await t.idle();
+    const point=await d.cursor();
+    const editing=await evaluate(query(body)+'.contains(document.activeElement)');
+    t.log(label,{point,editing});
+    assert.equal(point?.id,block.id);assert.equal(point.offset,offset);assert.ok(point.visible&&editing);
+  };
+  if(web){await t.view('网页布局');await d.observe(flow('web'))}
+  if(native){
+    await options('dismiss');await t.idle();
+    await d.observe('.word-paired-view[hidden]');await t.noChange();await t.shot('dismissed');
+  }
+  await options(horizontal?'水平拆分':'垂直拆分');
+  const bar='.word-split-bar[aria-orientation='+axis+']:not([hidden])';
+  await d.observe(bar);await d.observe(p(other,target));await t.idle();
+  const layout=async label=>{
+    const paper=await evaluate('['+query(body)+','+query(other)+'].map(v=>({web:v.querySelectorAll(".word-flow[data-word-layout=web]").length,pages:v.querySelectorAll(".office-page").length,editors:v.querySelectorAll("[data-word-paper-text][contenteditable=true]").length}))');
+    t.log(label,{paper});
+    assert.equal(paper[0].web,web?1:0);assert.equal(paper[1].web,web?1:0);
+    assert.equal(paper[0].pages,paper[1].pages);assert.equal(paper[1].editors,0);
+    assert.ok(web?paper[0].pages===1:paper[0].pages>1);
+  };
+  await layout('same layout');
+  const from=await mousePoint(bar),first=await panes(context,t,'open');
+  const coordinate=horizontal?'y':'x',size=horizontal?'height':'width';
+  assert.ok(first[0][coordinate]>first[1][coordinate]);
+  for(const [type,delta,buttons] of [['mousePressed',0,1],['mouseMoved',64,1],['mouseReleased',64,0]]){
+    await call('Input.dispatchMouseEvent',{type,x:from.x+(horizontal?0:delta),y:from.y+(horizontal?delta:0),button:'left',buttons,clickCount:1});
+  }
+  await t.idle();
+  const moved=await panes(context,t,'drag');
+  assert.ok(moved[1][size]>first[1][size]+46&&moved[0][size]<first[0][size]-46);
+  const endSide=horizontal?body:other,firstSide=horizontal?other:body;
+  await scroll(context,endSide,1);await t.idle();
+  await d.observe(p(endSide,last));
+  const seen=await evaluate('('+function(a,b){
+    return [a,b].map(selector=>{
+      const n=document.querySelector(selector),r=n.getBoundingClientRect(),v=n.closest('.document-body').getBoundingClientRect();
+      return {id:n.dataset.paragraph,visible:r.top<v.bottom&&r.bottom>v.top};
+    });
+  }+')('+q(p(endSide,last))+','+q(p(firstSide,target))+')');
+  const split=await panes(context,t,'independent scroll');
+  const tail=horizontal?0:1;
+  t.log('first and last',{seen});
+  assert.ok(seen.every(n=>n.visible)&&split[tail].progress>.98&&Math.abs(split[1-tail].top-moved[1-tail].top)<3);
+  await t.shot('extremes');
+  await d.clickGlyph(p(firstSide,target),3);
+  await points('active side',target,3);
+  const active=await panes(context,t,'editing pane');
+  assert.ok(horizontal?active[0].y<active[1].y:active[0].x>active[1].x);
+  assert.ok(active[1].progress>.95);
+  const insert=horizontal?'上窗':'右窗',updated=target.text.slice(0,3)+insert+target.text.slice(3);
+  const expected=model(word);expected[1][1]=updated;
+  const both=async(label,changed)=>{
+    const value=changed?updated:target.text;
+    const compare=()=>evaluate('['+query(p(body,target))+','+query(p(other,target))+'].map(p=>p?.textContent)');
+    const rendered=await until(async()=>{const r=await compare();return r.every(v=>v===value)&&r},label+' same paragraph in both views');
+    const current=await d.word();
+    assert.deepEqual(model(current),changed?expected:model(word));assert.deepEqual(geometry(current),geometry(word));
+    t.log(label,{rendered,depth:(await d.status()).cursor});await t.shot(label);
+  };
+  await t.edit(()=>d.typing(insert));await scroll(context,other,0);await t.idle();
+  await both('synchronized',true);await layout('edited layout');
+  await t.round(async(label,n)=>both(label,n===1));
+  await points('before joining',target,3+insert.length);
+  await options('取消拆分');await d.observe('.word-paired-view[hidden]');await t.idle();
+  await points('after joining',target,3+insert.length);
+  assert.equal(await evaluate(query(body)+'.querySelectorAll(".word-flow[data-word-layout=web]").length'),web?1:0);
+  const joined=await panes(context,t,'joined');
+  assert.ok(!joined[1].height&&joined[0].top<200);await t.shot('joined');
+  await t.cold('split');
+  context.passed(native?(horizontal?'UI-N298':'UI-N299'):(horizontal?'UI-L133':'UI-L134'));
+}
+export const webSplitEdit=c=>splitEdit(c,true);
+export const verticalSplitEdit=c=>splitEdit(c,false);

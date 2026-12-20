@@ -903,6 +903,8 @@ try {
       npFolders: ['./check-docx-native-pdf-desktop.mjs','folderFixtures','npFolders'],
       inkRecognition: ['./check-docx-ink-recognition-desktop.mjs','book','remove'],
       otherFormats: ['./check-docx-save-formats-desktop.mjs','fixtures','otherFormats'],
+      webSplitEdit: ['./check-docx-view-ribbon-desktop.mjs','book','webSplitEdit'],
+      verticalSplitEdit: ['./check-docx-view-ribbon-desktop.mjs','book','verticalSplitEdit'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],

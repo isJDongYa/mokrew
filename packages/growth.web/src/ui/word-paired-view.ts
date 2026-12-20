@@ -29,6 +29,7 @@ const restore = (view: HTMLElement, at?: Position) => {
 
 export function createWordPairedView(app: Workbench, center: HTMLElement, primary: HTMLElement, key: string, tab: Tab, handlers: {
   render: (viewport: HTMLElement, other?: Fields) => HTMLElement[];
+  mountWebSplit: (viewport: HTMLElement, signal: AbortSignal) => boolean;
   readOther: (other: Tab, signal: AbortSignal) => Promise<Fields>;
   readAsset: (resource: string, signal: AbortSignal, other?: Tab) => Promise<Asset>;
   available: () => boolean;
@@ -246,21 +247,29 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     activate.hidden = !dual();
     const mount = (source?: Fields) => {
       if (signal.aborted) return;
-      const pages = handlers.render(viewport,source);
-      const page = dual() ? 1 : Math.max(1, Number(localStorage.getItem(key+':page')) || 1);
-      const papers = pages.map(paper => ({ width:parseFloat(paper.style.inlineSize), height:parseFloat(paper.style.minBlockSize), label:paper.dataset.pageLabel }));
-      let stream: ReturnType<typeof wordPageWindow> | undefined;
-      mountDocumentPages(app,viewport,controls,pages,{
-        initial:page,signal,modeKey:key+(dual()?':pane-mode':':page-mode'),papers,
-        select(index) {
-          if (!dual()) localStorage.setItem(key+':page',String(index));
-          stream?.select(index);
-          section.dataset.wordSecondaryPage = String(index);
-        },
-      });
-      stream = wordPageWindow(pages,viewport,undefined,(resource,abort)=>handlers.readAsset(resource,abort,other),app.tr('retryDocumentPage'),signal);
-      stream.select(Number(section.dataset.wordSecondaryPage) || 1);
+      if (layout==='split' && handlers.mountWebSplit(viewport,signal)) {
+        section.dataset.wordSecondaryPage = '1';
+      } else {
+        const pages = handlers.render(viewport,source);
+        const page = dual() ? 1 : Math.max(1, Number(localStorage.getItem(key+':page')) || 1);
+        const papers = pages.map(paper => ({ width:parseFloat(paper.style.inlineSize), height:parseFloat(paper.style.minBlockSize), label:paper.dataset.pageLabel }));
+        let stream: ReturnType<typeof wordPageWindow> | undefined;
+        mountDocumentPages(app,viewport,controls,pages,{
+          initial:page,signal,modeKey:key+(dual()?':pane-mode':':page-mode'),papers,
+          select(index) {
+            if (!dual()) localStorage.setItem(key+':page',String(index));
+            stream?.select(index);
+            section.dataset.wordSecondaryPage = String(index);
+          },
+        });
+        stream = wordPageWindow(pages,viewport,undefined,(resource,abort)=>handlers.readAsset(resource,abort,other),app.tr('retryDocumentPage'),signal);
+        stream.select(Number(section.dataset.wordSecondaryPage) || 1);
+      }
+      // Page mounting initially scrolls to its first page. Restore before
+      // enabling the scroll listener so an immediate second edit cannot
+      // adopt that transient location as the inactive pane's position.
       const top = secondaryScroll;
+      if (layout==='split') viewport.scrollTop=top;
       mounted = true;
       cancelAnimationFrame(ready);
       ready = requestAnimationFrame(() => {

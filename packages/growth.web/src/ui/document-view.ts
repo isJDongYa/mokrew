@@ -1075,6 +1075,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   workspace.append(wordComments.pane);
   const wordPair = createWordPairedView(app,center,documentRoot,savedWord+':second-view',tab,{
     render: (viewport,other) => renderWordPapers(other ?? obj(snapshot.word),viewport,other ? true : wordReview.mode === 'markup',true,true),
+    mountWebSplit(viewport,signal) {
+      if (!(document?.mode==='edit' ? wordWebEditing : wordLayout==='web')) return false;
+      mountWordFlow(viewport,renderWordFlow(obj(snapshot.word),'web',true),signal);
+      return true;
+    },
     async readOther(other,signal) {
       await app.pendingOfficeEdits.get(other.resource!);
       const value = await app.api<{ content: Fields }>('document.preview',{
@@ -14021,13 +14026,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     page.prepend(surface);
   }
 
-  function renderWordFlow(word: Fields, mode: 'web' | 'outline'): HTMLElement {
+  function mountWordFlow(viewport: HTMLElement, page: HTMLElement, signal: AbortSignal) {
+    viewport.append(page);
+    let width = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      if (signal.aborted || !entry || entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
+      layoutWordTabs(page);
+    });
+    observer.observe(page);
+    signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  }
+  function renderWordFlow(word: Fields, mode: 'web' | 'outline', mirror = false): HTMLElement {
     const page = element('article', 'office-page word-flow');
     page.dataset.wordLayout = mode;
     const background = color(word.pageBackground);
     if (background) page.style.backgroundColor = background;
     addWordPageBackground(page, word);
-    const render: WordRender = { word, markup: wordReview.mode === 'markup', printing: false, deferredImages: false, webLayout: mode === 'web',
+    const render: WordRender = { word, markup: wordReview.mode === 'markup', printing: mirror, deferredImages: false, webLayout: mode === 'web',
       floats: new Map(), textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
     const blocks = list(word.blocks).flatMap(block => block.type === 'alt-chunk' && list(block.blocks).length
       ? list(block.blocks).map(child => ({ ...child, wordAltChunkPath: block.partPath })) : [block]);
@@ -14051,7 +14067,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         flushWordRibbon();
       },
     }:undefined) : fragmentOf(lines));
-    if (document?.mode==='edit') {
+    if (!mirror && document?.mode==='edit') {
       page.dataset.documentPage='1';
       if (mode==='outline') outlineTools.paint(page);
     }
@@ -21473,15 +21489,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }) : undefined;
         if (flowMode) {
           wordPageStatus.textContent = local(flowMode === 'web' ? ['网页布局', 'Web layout'] : ['大纲视图', 'Outline view']);
-          documentRoot.append(pages[0]!);
-          let width = 0;
-          const observer = new ResizeObserver(([entry]) => {
-            if (controller.signal.aborted || !entry || entry.contentRect.width === width) return;
-            width = entry.contentRect.width;
-            layoutWordTabs(pages[0]!);
-          });
-          observer.observe(pages[0]!);
-          controller.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+          mountWordFlow(documentRoot,pages[0]!,controller.signal);
         }
         setWordBodyCount(countWordBody(word));
         openPage = pagesView?.jump;
