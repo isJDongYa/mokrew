@@ -235,7 +235,17 @@ export async function checkPdfSignaturePlacementDesktop({activeDocument,call,eva
     await hit('open appearance placement',entry);
     // The page-ready callback may refresh the ribbon on the next animation frame.
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
-    assert.equal(await evaluate(ui(entry)+'?.getAttribute("aria-expanded")'),'true',mode);
+    await shot('pdf-signature-appearance-source-menu');
+    // Compact groups temporarily mount the button in a separate popup.
+    // Once the menu takes over, that clone has been removed.
+    const expanded=await evaluate(`(()=>{
+      const b=${ui(entry)},r=b?.getBoundingClientRect();
+      const visible=r?.width&&!b.closest('[inert],[hidden]');
+      return visible && b.getAttribute('aria-expanded')==='true' ||
+        !visible && ['手写签名外观','输入签名外观','导入签名外观'].every(label=>
+          document.querySelector('[role=menuitem][aria-label="'+label+'"]')?.offsetWidth>0);
+    })()`);
+    assert.equal(expanded,true,mode);
     await hit(mode,'[role=menuitem][aria-label='+JSON.stringify(mode)+']:enabled');
   };
   const place=async()=>{

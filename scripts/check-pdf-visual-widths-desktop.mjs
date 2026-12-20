@@ -48,7 +48,7 @@ export async function replayAtWidth(ctx,routine,compact) {
       }
       return benchTab(ctx,label);
     }
-    if(label&&selector.startsWith('.document-ribbon button')&&!await visible(selector)){
+    if(label&&/^\.document-ribbon(?::not\(\[hidden\]\))? button/u.test(selector)&&!await visible(selector)){
       const exposed=await expose(ctx,label);
       if(selector.includes(':enabled'))assert.ok(await evaluate('!!'+ui(exposed+':enabled')));
       const result=await press(ctx,exposed);

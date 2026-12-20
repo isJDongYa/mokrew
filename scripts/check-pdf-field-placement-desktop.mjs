@@ -107,7 +107,7 @@ export async function checkPdfFieldPlacementDesktop({activeDocument,call,evaluat
 }
 
 export async function checkPdfNumericPropertiesDesktop({activeDocument,call,evaluate,hit,host,mouseClick,openOffice,project,
-  reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}) {
+  reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,toggleMax,visualWidth}) {
   const stage='.pdf-stage[data-page="1"]:not([hidden])';
   const canvas=stage+' canvas.pdf-page';
   const ribbon=label=>'.document-ribbon button[aria-label='+JSON.stringify(label)+']:enabled';
@@ -175,7 +175,7 @@ export async function checkPdfNumericPropertiesDesktop({activeDocument,call,eval
     if (!page?.width || !frame) return;
     const box=view.getBoundingClientRect();
     return {width:page.width,available:view.clientWidth,id:selected.dataset.annotationId,
-      page:${ui('.pdf-page-status')}?.textContent,top:(box.top-page.top)/page.height,
+      page:${ui('.pdf-page-status')}?.textContent,top:Math.max(0,box.top-page.top)/page.height,gutter:Math.max(0,page.top-box.top),
       anchor:[(frame.left-page.left)/page.width,(frame.top-page.top)/page.height]};
   })()`);
   const oldProjection=await until(projection,'capture the selected field anchor in fit-width mode');
@@ -185,15 +185,25 @@ export async function checkPdfNumericPropertiesDesktop({activeDocument,call,eval
   const compressed=await until(async()=>{const next=await projection();return next?.width<oldProjection.width-34 && next},
     'recompute fit width and the selected field projection before letting go of the navigation divider');
   await pointer('mouseReleased',newNav);
+  // A fully visible, short sheet has no scrolled page fraction. Its top
+  // gap is a fixed CSS distance, independent of the changing page height.
+  assert.ok(Math.abs(compressed.gutter-oldProjection.gutter)<.03);
   assert.equal(compressed.id,oldProjection.id);
   assert.equal(compressed.page,oldProjection.page);
   assert.ok(Math.abs(compressed.top-oldProjection.top)<.02 && Math.abs(compressed.available-compressed.width-24)<2);
   assert.ok(compressed.anchor.every((value,index)=>Math.abs(value-oldProjection.anchor[index])<.004));
   assert.equal(await evaluate('document.activeElement==='+ui(navGrip)),true);
   await shot('pdf-fit-width-navigation-divider-and-unchanged-widget-anchor');
+  await evaluate(ui(width)+'.scrollIntoView({block:"center",inline:"nearest"})');
   await mouseClick(width);
   const separator='.word-properties-grip[aria-label="调整属性窗格宽度"]:not([hidden])';
   const paneWidth=()=>evaluate(ui('.office-properties:not([hidden])')+'?.getBoundingClientRect().width');
+  if(visualWidth===416){
+    assert.equal(await evaluate(ui(separator)+'.offsetWidth'),0,'the property grip is hidden at 416 DIP');
+    await toggleMax(true);
+    await until(()=>evaluate(ui(separator)+'?.offsetWidth>0'),'restore the horizontal grip in the expanded editor');
+    await mouseClick(width);
+  }
   const previousWidth=await paneWidth(), split=await center(separator);
   const selectedBefore=await evaluate(ui('.pdf-selected-annotation[data-pdf-widget]')+'?.dataset.annotationId');
   await pointer('mousePressed',split);
@@ -204,6 +214,13 @@ export async function checkPdfNumericPropertiesDesktop({activeDocument,call,eval
   assert.equal(await evaluate('document.activeElement==='+ui(width)),true);
   assert.equal(await evaluate(ui('.pdf-selected-annotation[data-pdf-widget]')+'?.dataset.annotationId'),selectedBefore);
   await shot('pdf-property-pane-drag-preserves-focused-field-and-canvas-target');
+  if(visualWidth===416) {
+    await toggleMax(false);
+    await until(()=>evaluate(ui(separator)+'?.offsetWidth===0'),'restore the compact panel layout');
+    assert.equal(await evaluate(ui('.pdf-selected-annotation[data-pdf-widget]')+'?.dataset.annotationId'),selectedBefore);
+    await evaluate(ui(width)+'.scrollIntoView({block:"center",inline:"nearest"})');
+    await mouseClick(width);
+  }
   await key('ArrowUp','ArrowUp',38);
   assert.equal(await amount(width),initial+.1);
   assert.equal(await cursor(),0);

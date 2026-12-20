@@ -48,7 +48,10 @@ export async function checkPdfAttachmentPresentationDesktop({
   await hit('commit the native collection field changes',form+' button[type=submit]');
   await waitForForm();
 
+  await until(()=>evaluate('!!'+ui(ribbon+button('附件缩略图'))+'?.isConnected'),'remount the collection tools');
+  await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   await hit('open attachment thumbnail choices',ribbon+button('附件缩略图'));
+  await shot('pdf-thumbnail-remove-menu');
   await hit('select the first thumbnail',item('berth-a.csv'));
   await hit('remove the chosen author thumbnail',item('移除缩略图'));
   await saveDocument();
