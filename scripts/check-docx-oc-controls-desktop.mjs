@@ -424,24 +424,24 @@ export async function ocPhoto(c){
 }
 export async function ocBlock(c){
   const label='构建基块控件';
-  const choose=async(t,value,caption)=>{
+  const choose=async(t,value,caption,phase)=>{
     await t.press(label);
     const select=field('文档部件');
     await t.d.observe(select);
     const parts=await c.evaluate('Array.from('+ui(select)+'.options,n=>[n.value,n.label])');
     t.log('local parts',{parts});
     assert.deepEqual(parts,[[value,caption]]);
-    await t.shot('parts');
+    await t.shot('parts-'+phase);
   };
   const blank=await start(c,book[0],'oc-empty-library');
   const heading=await blank.focus();
   assert.equal(blank.word.glossary.length,0);
   const empty='无可用文档部件，插入空白块 · Quick Parts / General';
-  await choose(blank,'blank',empty);
+  await choose(blank,'blank',empty,'cancel');
   await blank.d.press('Escape','Escape',27);await blank.idle();
   assert.deepEqual((await blank.d.word()).blocks,blank.word.blocks);
   assert.equal((await blank.d.status()).cursor,0);
-  await choose(blank,'blank',empty);
+  await choose(blank,'blank',empty,'insert');
   await blank.fill({'标题':'交接记录'});
   const created=await blank.step('empty part',()=>blank.click(popup+' button[type=submit]:enabled'));
   const block=w=>{
@@ -464,7 +464,7 @@ export async function ocBlock(c){
   const reopened=await blank.cold('blank');
   assert.deepEqual(block(reopened.w),pair);
   assert.ok(strFromU8(reopened.zip['word/glossary/document.xml']).includes(pair.child.text));
-  await blank.resume();await blank.focus();await choose(blank,'blank',empty);
+  await blank.resume();await blank.focus();await choose(blank,'blank',empty,'reopen');
   await blank.d.press('Escape','Escape',27);await blank.idle();
   assert.ok(!(await blank.d.status()).dirty);
   await c.toggleMax(false);
@@ -478,7 +478,7 @@ export async function ocBlock(c){
   await plain.d.expect(s,x.text);await plain.shot('retained');assert.ok(!(await plain.d.status()).dirty);await c.toggleMax(false);
   const t=await start(c,register,'oc-block'),{d}=t,name='Gate release note';
   const old=unzipSync(readFileSync(join(c.project,register)))['word/glossary/document.xml'];
-  await t.focus();await choose(t,name,'autoText / Shift handover / '+name);
+  await t.focus();await choose(t,name,'autoText / Shift handover / '+name,'local');
   await t.fill({'文档部件':name});
   const next=await t.step(label,()=>t.click(popup+' button[type=submit]:enabled'));
   const check=w=>{

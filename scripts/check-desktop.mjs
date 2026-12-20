@@ -894,6 +894,7 @@ try {
       themeIdentity: ['./check-docx-theme-identity-desktop.mjs','book','identity'],
       reviewBalloons: ['./check-docx-review-ribbon-desktop.mjs','reviewBalloons','checkReviewBalloons'],
       diagramExtensions: ['./check-docx-diagram-extensions-desktop.mjs','book','branches'],
+      tabContext: ['./check-docx-tab-close-desktop.mjs','fixtures','checkTabContext'],
       ribbonContext: ['./check-docx-corner-menu-desktop.mjs','book','ribbonContext'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],

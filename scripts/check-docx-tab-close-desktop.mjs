@@ -190,21 +190,29 @@ export async function checkAll(context){
 }
 
 
-async function withPins(context,key){
-  const controls=await batch(context,key,4),{ui,d,run,right}=controls;
+async function withPins(context,key,size=4){
+  const controls=await batch(context,key,size),{ui,d,run,right}=controls;
   const {evaluate,until,mouseClick}=context;
   const tick=()=>evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   const order=async indices=>{
     const names=indices.map(i=>files[i]);
     await until(async()=>JSON.stringify((await ui()).tabs.map(t=>t.name))===JSON.stringify(names),'visible document order '+names.join(' / '));
   };
-  const switchPin=async(i,pin,step)=>{
+  const switchPin=async(i,pin,step,others=false,rightward=false)=>{
     const options=await right(i,step),command=pin?'固定标签':'取消固定';
     assert.equal(options[command],true);assert.ok(!((pin?'取消固定':'固定标签') in options));
-    if(!pin){assert.equal(options['关闭'],false);assert.equal(options['关闭其他'],false);assert.equal(options['关闭右侧'],false);assert.equal(options['关闭全部'],false)}
+    if(!pin){
+      assert.equal(options['关闭'],false);assert.equal(options['关闭其他'],others);
+      assert.equal(options['关闭右侧'],rightward);assert.equal(options['关闭全部'],others);
+    }
     await run(command);await tick();await pinState(i,pin,step+'-state');
   };
   const pinState=async(i,pin,step)=>{
+    // Inactive tabs expose their close button on hover or keyboard focus.
+    if(!pin){
+      await context.call('Input.dispatchMouseEvent',{type:'mouseMoved',...await context.mousePoint(title(files[i]))});
+      await tick();
+    }
     const state=await evaluate('('+function(selector){
       const node=document.querySelector(selector).closest('.tab');
       const visible=b=>!!b&&!!b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden'&&Number(getComputedStyle(b).opacity)>0;
@@ -252,6 +260,73 @@ async function withPins(context,key){
     await tick();
   };
   return {...controls,order,switchPin,pinState,move,clearIcon,closeRight};
+}
+
+// Z026 separately verifies the Finder selection. Keep this check in-app.
+export async function checkTabContext(context){
+  const {add,right,run,d,ui,reply,note,live,inspect,verify,snapshot,switchPin,finish}=await withPins(context,'tab-context',2);
+  const {until,mouseClick,evaluate,waitForFolder,project}=context;
+  await add(0);await add(1);
+  const before=await snapshot('two-drafts',[0,1],1,[0,1]);
+  const commands=['保存','另存为','打开文件位置','输出转换','历史版本','属性','固定标签','关闭','关闭其他','关闭右侧','关闭全部'];
+  for(const i of [1,0]){
+    const path=join(project,files[i]);
+    const options=await right(i,'target-'+i);
+    assert.deepEqual(Object.keys(options),commands);
+    assert.deepEqual(Object.values(options),commands.map(name=>name!=='关闭右侧'||i===0));
+    const unchanged=async()=>{
+      const current=await ui();
+      assert.deepEqual(current.tabs,before.tabs);assert.equal(current.active,files[1]);
+    };
+    const close=async(s,text='关闭')=>{
+      await mouseClick(label(s,text));
+      await until(()=>evaluate('!document.querySelector('+JSON.stringify(s)+')'),'dismiss '+s);
+      await unchanged();
+    };
+    await run('另存为');await waitForFolder(project);
+    const picker=d.picker+' .path-picker-details input';await d.observe(picker);
+    const name=await evaluate('document.querySelector('+JSON.stringify(picker)+').value');
+    note('save as '+i,{name});assert.equal(name,files[i]);
+    await close(d.picker,'取消');
+    for(const [command,panel] of [['属性','.word-file-details[open]'],['历史版本','.word-file-versions[open]']]){
+      await right(i,command+'-'+i);await run(command);
+      await d.observe(panel+' dt');
+      const data=await evaluate('Object.fromEntries([...document.querySelectorAll('+JSON.stringify(panel+' dt')+')].map(dt=>[dt.innerText,dt.nextElementSibling.innerText]))');
+      note(command,{i,data});assert.equal(data[command==='属性'?'位置':'文件来源'],path);
+      await close(panel);
+    }
+    await right(i,'conversion-'+i);
+    await context.call('Input.dispatchMouseEvent',{type:'mouseMoved',...await context.mousePoint(label(menu,'输出转换'))});
+    await d.observe(label(menu,'转换为图片'));await run('转换为图片');
+    const pane='.word-print-preview[data-word-image-export][open]';
+    await d.observe(pane+' [data-word-print-export-images]:enabled');
+    const result=await evaluate('('+function(pane){
+      const node=document.querySelector(pane);
+      return {source:node.querySelector('.word-image-source').title,text:node.querySelector('.word-print-sheets .word-print-paper').innerText};
+    }+')('+JSON.stringify(pane)+')');
+    note('image preview',{i,result});assert.equal(result.source,path);
+    assert.ok(result.text.includes(tag(i))&&!result.text.includes(tag(1-i)));
+    await close(pane);
+    await switchPin(i,true,'pin-'+i);
+    await switchPin(i,false,'unpin-'+i,true,i===0);
+    await unchanged();
+    await right(i,'close-'+i);await run('关闭');await reply(i,'取消','keep-'+i,[0,1]);
+    await unchanged();
+  }
+  for(const [i,command,target] of [[1,'关闭其他',0],[0,'关闭右侧',1],[1,'关闭全部',0]]){
+    await right(i,command);await run(command);await reply(target,'取消',command+'-cancel',[0,1]);
+    assert.deepEqual((await ui()).tabs,before.tabs);
+  }
+  await right(0,'save-background');await run('保存');
+  await until(async()=>!(await ui()).tabs[0].dirty,'only background saved');
+  await inspect(0,true);await inspect(1,false);await snapshot('after-save',[0,1],1,[1]);
+  await right(1,'close-active');await run('关闭');await reply(1,'保存','save-active',[0,1]);
+  await snapshot('survivor',[0],0,[]);await live(0);
+  await inspect(0,true);await inspect(1,true);
+  await right(0,'close-last');await run('关闭');
+  await until(async()=>!(await ui()).tabs.length,'last document closed');
+  await snapshot('empty',[],null,[]);await verify(0,true);await verify(1,true);
+  finish('UI-F005');
 }
 
 export async function checkPin(context){
