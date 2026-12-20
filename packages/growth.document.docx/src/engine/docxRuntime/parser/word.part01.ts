@@ -425,7 +425,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const databaseFields = scanWordDatabaseFields(body).map((group, ordinal) => {
         const declaration = readWordDatabaseInstruction(group.instruction);
         return { id: 'word:database:' + ordinal, cache:readFieldStamp(group.flag), ordinal, instruction: group.instruction, locked: group.locked,
-            ...(declaration ? { name: declaration.name } : {}) };
+            ...(declaration ? { name: declaration.name, source: declaration.source } : {}) };
     });
     for (const {field,end,paragraphs} of context.fieldSpans) {
         field.endParagraphId = context.nativeParagraphIds.get(end);

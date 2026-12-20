@@ -91,7 +91,7 @@ import { renderWordEmbeddedObject } from './word-embedded-object.js';
 import {sampleWordColor} from './word-color-sample.js';
 import {clipWordPaper} from './word-picture.js';
 import {paintGlyphEffects,wordFontSettings,wordParagraphSettings} from './word-format-settings.js';
-import {openWordLink} from './word-link-dialog.js';
+import {openWordLink,relativeFileLink} from './word-link-dialog.js';
 import {bookmarkActions} from './word-bookmark-controls.js';
 import {wordPictureCaptionDialog} from './word-reference-tools.js';
 import {columnizeWordIndexes} from './word-index.js';
@@ -6300,7 +6300,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const name = path.split(/[\\/]/u).at(-1) ?? path;
     const extension = name.split('.').at(-1)?.toLowerCase() ?? '';
     if (extensions.length && !extensions.includes(extension)) throw new Error(local(['请选择支持的文件格式', 'Choose a supported file format']) + ' · ' + extensions.join(', '));
-    const inspected = await invoke(app, 'file_inspect', { path, ...(purpose ? { sha256: true } : {}) }, scope.workspace);
+    const owner = document;
+    const revision = owner?.revision;
+    const inspect = () => invoke(app, 'file_inspect', { path, ...(purpose ? { sha256: true, workspaceOnly: true } : {}) }, scope.workspace);
+    const inspected = await inspect();
     const file = obj(inspected.value);
     if (number(file.size) > 20 * 1024 * 1024) throw new Error(local(['插入的文件不能超过 20 MiB', 'Inserted files must be at most 20 MiB']));
     const asset = await app.api<{ id: string; file: string }>('resource.import', { path, workspace: scope.workspace });
@@ -6310,7 +6313,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let binary = '';
     for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-    return { path,name,...(purpose ? { sourceSha256: asset.file } : {}),mime:mimeByExtension[extension] ?? blob.type ?? 'application/octet-stream',base64:btoa(binary) };
+    const result = {path,name,mime:mimeByExtension[extension] ?? blob.type ?? 'application/octet-stream',base64:btoa(binary)};
+    if (!purpose) return result;
+    const address = owner?.path && relativeFileLink(owner.path,path);
+    const confirmSource = async () => {
+      const checked = obj((await inspect()).value);
+      if (disposed || owner?.id !== document?.id || revision !== document?.revision || checked.sha256 !== asset.file)
+        throw new Error(local(['文档或源文件已更改，请重新选择', 'Document or source changed. Choose the file again.']));
+    };
+    return {...result,sourceSha256:asset.file,sourceAddress:address ? decodeURIComponent(address) : undefined,confirmSource};
   }
 
   function slideRibbonControl(anchor?: HTMLElement, command?: string) {
@@ -6407,10 +6418,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   function chooseFile(caption: Caption, anchor: HTMLElement, extensions: readonly string[], run: (data: OfficeFile) => Promise<void>, purpose?:'word-field'): void {
     const target = document?.format==='pptx' ? captureSlideOverlay(anchor) : undefined;
+    const owner = document?.id, revision = document?.revision;
     openPathPicker(app,{ kind:'file',extensions,title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
+      initialDirectory:purpose ? document?.path?.replace(/[\\/][^\\/]+$/u,'') : undefined,
       confirm:async ([path]) => {
         target?.check();
+        if (purpose && (disposed || document?.id!==owner || document?.revision!==revision))
+          throw new Error(local(['文档已更改，请重新选择', 'Document changed. Choose the file again.']));
         const data = await readOfficeFile(path, extensions, purpose);
+        await data.confirmSource?.();
         target?.check();
         await run(data);
       },

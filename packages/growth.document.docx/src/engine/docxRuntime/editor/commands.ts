@@ -6,6 +6,7 @@ import { coverDesigns } from '@mokrew/document/docx/cover-pages';
 import { selectedChartRelationship } from '../wordChartDrawing.js';
 import { assertWordFieldPermissions } from '../wordPermissionRanges.js';
 import { bindDerivedPlan, fieldEditPlan } from './derivedPlan.js';
+import { checkFieldLocation } from '../wordLinkedFields.js';
 import { fieldSourceStamp } from '../fieldCache.js';
 import { checkDocxPageInstance } from '../ast/layout.js';
 import { checkWordGridEdit } from '../ast/tableGrid.js';
@@ -696,6 +697,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     }
     const declaration = readWordDatabaseInstruction(field.instruction);
     if (!declaration) throw new Error('The DOCX DATABASE declaration does not point to a supported local data source');
+    checkFieldLocation(declaration.source,command.sourceAddress);
     const rows = refreshWordDatabaseValues(declaration, command.sourceName, command.base64);
     return Object.freeze({ ...reparseWordChange(ast, command, 'docx:' + field.id, 'replace'),
       writeCommand: bindDerivedPlan(ast, { kind: 'word.writeDatabaseCache', ordinal: field.ordinal, instruction: field.instruction, rows,
@@ -705,6 +707,24 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.refreshLinkedField') {
     const writeCommand = bindDerivedPlan(ast, prepareWordLinkedFieldCache(ast, command, fieldContext.filePath));
     return Object.freeze({ ...reparseWordChange(ast, command, 'docx:' + command.fieldId, 'replace'), writeCommand });
+  }
+  if (command.kind === 'word.refreshReferencedContents' && command.resultFieldId!==undefined) {
+    const fields=ast.word.fields.filter(f=>f.sourcePartPath===ast.container.documentPart && !f.hiddenByParent);
+    const result=fields.find(f=>f.id===command.resultFieldId);
+    const refs=fields.filter(f=>/^RD(?:\s|$)/iu.test(f.instruction.trim()));
+    if (refs.length!==1 || refs[0].id!==command.fieldId || command.tableId!==undefined ||
+        !result || result.locked || !/^(?:INDEX|TOA)(?:\s|$)/iu.test(result.instruction.trim()) ||
+        ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('请选择一个可编辑的索引或引文目录和对应的引用文档域');
+    }
+    const target=readWordReferenceTarget(ast,command,fieldContext.filePath);
+    const value=evaluateWordReferenceField(ast,result.instruction,command,
+      {document:target.document,pagination:command.referencePagination});
+    if (value===undefined) throw new Error('请先为主文档和引用文档分页，并核对索引标记');
+    const writes=[{paragraphId:result.paragraphId,ordinal:result.ordinal,instruction:result.instruction,result:value,dirty:false}];
+    assertWordFieldPermissions(ast.word,ast.container.documentPart,writes,[result.id,command.fieldId]);
+    return Object.freeze({...reparseWordChange(ast,command,ast.meta.nodeId,'replace'),
+      writeCommand:fieldEditPlan(ast,nativeWordFieldEdits(writes),target.reference)});
   }
   if (command.kind === 'word.insertHeadingContents' || command.kind === 'word.updateHeadingContents' || command.kind === 'word.refreshReferencedContents') {
     return editWordHeadingContents(ast, command, fieldContext.filePath);
@@ -1031,7 +1051,8 @@ function editWordHeadingContents(ast, command, filePath) {
   }
   const referenced = command.kind === 'word.refreshReferencedContents';
   if (!inserting && !referenced && command.scope !== 'all') throw new Error('Unknown DOCX table of contents update scope');
-  const references = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart && field.linked?.mode === 'reference');
+  const references = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart
+    && !field.hiddenByParent && /^RD(?:\s|$)/iu.test(field.instruction.trim()));
   if (!inserting && references.length && !referenced) throw new Error('Select the linked reference document to refresh this DOCX table of contents');
   if (referenced && references.length !== 1) throw new Error('Select one reference document for this table of contents');
   const maxDepth = command.depth ?? 3;

@@ -25,9 +25,10 @@ const rootOf=doc=>childOoxmlElements(doc)[0];
 const children=(parent,kind)=>parent?childOoxmlElements(parent).filter(node=>isWord(node,kind)):[];
 // Decode only the supplied document here. Destination edits always use its current draft.
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-function readDonor(base64,cache) {
+function readDonor(base64,cache,expected) {
   const bytes=Buffer.from(base64,'base64');
   const key=digest(bytes);
+  if (expected!==undefined && expected!==key) throw new Error('源文件版本已变化，请重新选择文件');
   if (cache?.has(key)) return cache.get(key);
   docxStage('external-source-start');
   try {
@@ -66,8 +67,8 @@ function clone(node,owner) {
 // Resolve references in the source package and allocate new identities in the destination, including nested style dependencies.
 export function insertWordDocument(entries,dest,context,command) {
   if (typeof command.base64!=='string'||command.base64.length>Math.ceil(20*1024*1024/3)*4) throw new Error('DOCX file exceeds 20 MiB');
-  const {archive,ast,key}=readDonor(command.base64,context.partChanges.importCache);
-  checkWordReferenceCycle(ast,command.destination,command.sourceName);
+  const {archive,ast,key}=readDonor(command.base64,context.partChanges.importCache,command.sourceSha256);
+  checkWordReferenceCycle(ast,command.destination,command.sourceAddress ?? command.sourceName);
   const append=command.kind==='word.appendPages';
   const styleKey=key.slice(0,20);
   const stagedStyles=[];

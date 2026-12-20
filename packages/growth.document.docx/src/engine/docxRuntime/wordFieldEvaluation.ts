@@ -98,16 +98,24 @@ function switchValue(field: Instruction, key: string): string | undefined {
 }
 const keyOf = (value: string) => value.toLowerCase();
 
-export function evaluateWordReferenceField(ast: FieldAst, instruction: string, options: RefreshInput = {}) {
-  return wordReferenceFieldResult(instruction, {
+function referenceInputs(ast: FieldAst, pagination?: WordPageMap) {
+  return {
     fields: ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart),
     bookmarks: ast.word.bookmarks,
     paragraphs: paragraphs(ast.word.blocks),
     styles: ast.word.styles,
-    pages: options.pagination?.paragraphs ?? {},
-    fieldPages: options.pagination?.fields,
-    locale: options.locale,
-  });
+    pages: pagination?.paragraphs ?? {},
+    fieldPages: pagination?.fields,
+  };
+}
+
+export function evaluateWordReferenceField(ast: FieldAst, instruction: string, options: RefreshInput = {},
+  reference?: { document: FieldAst; pagination: WordPageMap }) {
+  const local = referenceInputs(ast,options.pagination);
+  // Preserve the cache if a routine update cannot read the linked entries.
+  if (!reference && local.fields.some(f=>!f.hiddenByParent && /^RD(?:\s|$)/iu.test(f.instruction.trim()))) return;
+  return wordReferenceFieldResult(instruction,{...local,locale:options.locale},
+    reference && referenceInputs(reference.document,reference.pagination));
 }
 
 export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput) {

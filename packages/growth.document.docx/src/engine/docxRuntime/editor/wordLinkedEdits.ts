@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { posix } from 'node:path';
 import { fieldSourceStamp } from '../fieldCache.js';
 import { docxStage } from '../diagnostics.js';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -19,7 +20,7 @@ export function prepareWordLinkedFieldCache(ast, command, filePath) {
   }
   const item = readWordLinkedField(field.instruction);
   if (!item || item.mode === 'reference' || item.omitPictureCache) throw new Error('This DOCX linked field has no supported cached value');
-  const bytes = readWordLinkedSource(item, command.sourceName, command.base64);
+  const bytes = readWordLinkedSource(item, command.sourceName, command.base64, command.sourceAddress);
   const start = { paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction,
     stamp:fieldSourceStamp(bytes,command.sourceName,command,field.instruction) };
   if (item.mode === 'picture') {
@@ -36,7 +37,7 @@ export function prepareWordLinkedFieldCache(ast, command, filePath) {
     runs = [{ text: value }];
   } else {
     const source = linkedDocument(bytes, item.name);
-    checkWordReferenceCycle(source, filePath, item.name);
+    checkWordReferenceCycle(source, filePath, item.source);
     runs = readWordLinkedRuns(source, item.bookmark, item.mode === 'link');
   }
   if (!runs.length || runs.length > 2000 || runs.reduce((sum, run) => sum + run.text.length, 0) > 200_000
@@ -97,20 +98,31 @@ function subDocuments(ast) {
 
 // Only inspect the supplied AST. Never follow a link or resolve a path on disk.
 export function checkWordReferenceCycle(source, destination, donor) {
-  const name = path => String(path ?? '').split(/[\\/]/u).at(-1).normalize('NFC');
-  const parent = name(destination), child = name(donor);
+  const address = (base,path) => {
+    const value = String(path ?? '').replaceAll('\\','/').normalize('NFC');
+    const resolved = posix.normalize(!base || posix.isAbsolute(value) || /^[a-z]:\//iu.test(value)
+      ? value : posix.dirname(base)+'/'+value);
+    return /^[a-z]:\//iu.test(resolved) ? resolved.toLowerCase() : resolved;
+  };
+  const parent = address('',destination), child = address(parent,donor);
+  const cycle = target => new Error('DOCX 循环引用 ' + [posix.basename(parent),posix.basename(child),posix.basename(target)].join(' → '));
+  if (destination && donor && parent===child) throw cycle(parent);
   const refs = [...subDocuments(source), ...source.word.fields.map(f => readWordLinkedField(f.instruction))
     .filter(field => field && field.mode !== 'picture')];
-  const match = refs.find(field => [parent.toLowerCase(),child.toLowerCase()].includes(field.name.toLowerCase()));
-  if (match) throw new Error('DOCX 循环引用 ' + [parent, child || '导入的文档', match.name].join(' → '));
+  for (const ref of refs) {
+    const target = address(child,ref.source);
+    if (target===parent || target===child) throw cycle(target);
+  }
 }
 
 export function readWordReferencedDocument(ast, command, filePath) {
   if (command.relationshipId) {
     const ref = subDocuments(ast).find(item => item.relationshipId === command.relationshipId);
     if (!ref) throw new Error('Select a local DOCX subdocument relationship');
-    const source = linkedDocument(readWordLinkedSource(ref, command.sourceName, command.base64), ref.name);
-    checkWordReferenceCycle(source, filePath, ref.name);
+    const bytes = readWordLinkedSource(ref, command.sourceName, command.base64, command.sourceAddress);
+    fieldSourceStamp(bytes,command.sourceName,command);
+    const source = linkedDocument(bytes, ref.name);
+    checkWordReferenceCycle(source, filePath, ref.source);
     return source;
   }
   return readWordReferenceTarget(ast, command, filePath).document;
@@ -121,10 +133,10 @@ export function readWordReferenceTarget(ast, command, filePath) {
   if (!field || field.locked || field.hiddenByParent) throw new Error('Select an available DOCX reference document field');
   const parsed = readWordLinkedField(field.instruction);
   if (!parsed || parsed.mode !== 'reference') throw new Error('Select a DOCX RD field');
-  const source = readWordLinkedSource(parsed, command.sourceName, command.base64);
+  const source = readWordLinkedSource(parsed, command.sourceName, command.base64, command.sourceAddress);
   const stamp = fieldSourceStamp(source, command.sourceName, command, field.instruction);
   const doc = linkedDocument(source, parsed.name);
-  checkWordReferenceCycle(doc, filePath, parsed.name);
+  checkWordReferenceCycle(doc, filePath, parsed.source);
   return { document: doc, reference: { stamp, paragraphId: field.paragraphId,
     ordinal: field.ordinal, instruction: field.instruction } };
 }

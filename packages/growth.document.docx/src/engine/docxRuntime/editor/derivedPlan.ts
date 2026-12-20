@@ -25,9 +25,11 @@ export function bindDerivedPlan<T extends { kind: DerivedKind }>(ast: object, co
   return Object.freeze(command);
 }
 
-export function fieldEditPlan<T extends { changes?: object }>(ast: object, edits: readonly T[]) {
+export function fieldEditPlan<T extends { changes?: object }>(ast: object, edits: readonly T[], reference?: object) {
+  if (reference) freezeDocxTree(reference);
   return bindDerivedPlan(ast, {
     kind: 'word.applyFieldEdits',
+    ...(reference ? {reference} : {}),
     edits: Object.freeze(edits.map(edit => Object.freeze({
       ...edit, ...(edit.changes && { changes: Object.freeze({ ...edit.changes }) }),
     }))),

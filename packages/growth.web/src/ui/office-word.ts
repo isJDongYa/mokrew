@@ -39,7 +39,7 @@ import { wordPageControls, wordPaperSizes } from './word-page-settings.js';
 import { tableFormulaGroup, wordTableStyleTab } from './word-table-settings.js';
 import { wordStyleStrip } from './word-paragraph-layout.js';
 import { isWordTextEditable, wordFormattingTarget, wordRangeAllowed, wordFontControls, wordParagraphStyleGallery, wordParagraphStyles, wordRunFormatting, type WordFormatRange } from './word-format-controls.js';
-import type { OfficeView, WordSelection } from './office-workbench.js';
+import type { OfficeFile, OfficeView, WordSelection } from './office-workbench.js';
 import type { wordFieldProfile } from './word-field-profile.js';
 import { wordStyleControls, updateWordStyleFromSelection } from './word-style-controls.js';
 import { wordThemeTools } from './word-theme-tools.js';
@@ -1199,6 +1199,12 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       || !/^[rlud]$/u.test(values.direction ?? '')) throw new Error(tools.label(['请输入有效的位移距离', 'Enter a valid advance distance']));
     return { kind: 'word.updateField', fieldId: values.id, instruction: 'ADVANCE \\' + values.direction + ' ' + distance };
   }) : undefined;
+  const chosenSource = (data:OfficeFile,field:Fields) => {
+    const location = stringValue(object(field.linked).source ?? field.source);
+    const absolute = /^(?:file:|\/|[a-z]:[\\/])/iu.test(location);
+    return {fieldId:field.id,sourceName:data.name,sourceAddress:absolute?data.path:data.sourceAddress,
+      expectedInstruction:field.instruction,sourceSha256:data.sourceSha256,base64:data.base64};
+  };
   const linkedFields = bodyFields.filter(item => {
     const linked = object(item.linked);
     return item.locked !== true && linked.mode && linked.mode !== 'reference' && linked.omitPictureCache !== true;
@@ -1211,34 +1217,36 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       return {
         label: stringValue(field.instruction),
         run: () => extension && view.file(['选择域引用的文件', 'Choose the linked field source'], anchor, [extension], data =>
-          tools.dispatch({ kind: 'word.refreshLinkedField', fieldId: field.id, sourceName: data.name,
-            expectedInstruction: field.instruction, sourceSha256: data.sourceSha256, base64: data.base64 }), 'word-field'),
+          tools.dispatch({ kind: 'word.refreshLinkedField', ...chosenSource(data,field) }), 'word-field'),
       };
     }));
   }, { disabled: word.trackChanges === true || object(object(word.settings).documentProtection).enforcement === true }) : undefined;
   const references = bodyFields.filter(item => item.locked !== true && object(item.linked).mode === 'reference');
   const contentsForReference = records(word.contentsTables).filter(item => item.locked !== true);
-  const refreshReference = references.length === 1 && contentsForReference.length ? tools.action(
-    ['从文件更新引用目录', 'Update referenced contents from file'], 'list-tree', anchor => {
-      const field = references[0]!;
-      const pick = (tableId: string) => view.file(['选择 RD 引用的文档', 'Choose the document named by RD'], anchor, ['docx'], async data => {
-        const source = { fieldId: field.id, sourceName: data.name, base64: data.base64,
-          expectedInstruction: field.instruction, sourceSha256: data.sourceSha256 };
-        const referencePagination = await fieldView?.paginateReference(source);
-        const command = { kind: 'word.refreshReferencedContents', tableId, ...source, referencePagination };
-        if (fieldView) await tools.dispatch(await fieldView.settle(command));
-      }, 'word-field');
-      if (contentsForReference.length === 1) pick(stringValue(contentsForReference[0]?.id));
-      else tools.app.popups.menu(anchor.getBoundingClientRect(), contentsForReference.map(table => ({
-        label: stringValue(table.instruction), run: () => pick(stringValue(table.id)),
+  const indexesForReference = bodyFields.filter(item => item.locked !== true && !item.hiddenByParent &&
+    /^(?:INDEX|TOA)(?:\s|$)/iu.test(stringValue(item.instruction).trim()));
+  const referenceAction = (caption:Caption,targets:Fields[],key:'tableId'|'resultFieldId') =>
+    references.length === 1 && targets.length ? tools.action(caption,'list-tree',anchor=>{
+      const pick = (target:Fields) => view.file(['选择 RD 引用的文档', 'Choose the document named by RD'],anchor,['docx'],async data=>{
+        if (!fieldView) return;
+        const source=chosenSource(data,references[0]!);
+        const referencePagination=await fieldView.paginateReference(source);
+        const command=await fieldView.settle({kind:'word.refreshReferencedContents',[key]:target.id,...source,referencePagination});
+        await data.confirmSource?.();
+        await tools.dispatch(command);
+      },'word-field');
+      if (targets.length === 1) pick(targets[0]!);
+      else tools.app.popups.menu(anchor.getBoundingClientRect(),targets.map(t=>({
+        label:stringValue(t.instruction),run:()=>pick(t),
       })));
-    }, { disabled: !fieldView || word.trackChanges === true || object(object(word.settings).documentProtection).enforcement === true }) : undefined;
+    },{disabled:!fieldView || word.trackChanges===true || object(object(word.settings).documentProtection).enforcement===true}) : undefined;
+  const refreshReference = referenceAction(['从文件更新引用目录','Update referenced contents from file'],contentsForReference,'tableId');
+  const refreshIndex = referenceAction(['从文件更新引用索引','Update referenced index from file'],indexesForReference,'resultFieldId');
   const databaseFields = records(word.databaseFields).filter(item => item.name && item.locked !== true);
   const refreshDatabase = databaseFields.length ? tools.action(
     ['从文件刷新数据库域', 'Refresh database field from file'], 'database', anchor => {
       const pick = (field: Fields) => view.file(['选择数据库域引用的表格', 'Choose the table named in the database field'], anchor,
-        ['csv', 'tsv'], data => tools.dispatch({ kind: 'word.refreshDatabaseField', fieldId: field.id, sourceName: data.name,
-          expectedInstruction: field.instruction, sourceSha256: data.sourceSha256, base64: data.base64 }), 'word-field');
+        ['csv', 'tsv'], data => tools.dispatch({ kind: 'word.refreshDatabaseField', ...chosenSource(data,field) }), 'word-field');
       if (databaseFields.length === 1) pick(databaseFields[0]!);
       else tools.app.popups.menu(anchor.getBoundingClientRect(), databaseFields.map(field => ({
         label: stringValue(field.name), run: () => pick(field),
@@ -1289,7 +1297,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     tools.form(['锁定或解锁域', 'Lock or unlock field'], 'lock', [chosenField, {
       id: 'lock', label: ['状态', 'State'], options: [['lock', ['锁定', 'Locked']], ['unlock', ['解锁', 'Unlocked']]],
     }], fieldChoices.length ? values => ({ kind: 'word.updateField', fieldId: values.id, locked: values.lock === 'lock' }) : undefined,'position'),
-    changeHyperlink, fieldProfile, ...(refreshDatabase ? [refreshDatabase] : []), ...(refreshLinked ? [refreshLinked] : []), ...(refreshReference ? [refreshReference] : []), ...(answerPrompt ? [answerPrompt] : []), ...(adjustAdvance ? [adjustAdvance] : []),
+    changeHyperlink, fieldProfile, ...(refreshDatabase ? [refreshDatabase] : []), ...(refreshLinked ? [refreshLinked] : []), ...(refreshReference ? [refreshReference] : []), ...(refreshIndex ? [refreshIndex] : []), ...(answerPrompt ? [answerPrompt] : []), ...(adjustAdvance ? [adjustAdvance] : []),
   ];
   const findSplit=element('div','word-find-split');
   const findMain=tools.primary(tools.action(['查找','Find'],'search',()=>advancedSearch?advancedSearch(false,true):view.search()));

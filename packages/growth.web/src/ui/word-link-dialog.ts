@@ -8,7 +8,7 @@ type Target = { paragraph: Fields; start: number; end: number; picture?: Fields 
 
 // Document and target are supplied by the same local path picker. Encode each
 // component separately so that spaces, '#' and '?' remain part of the name.
-function relativeFileLink(source: string, target: string): string | undefined {
+export function relativeFileLink(source: string, target: string): string | undefined {
   const split=(path:string)=>path.split(/[/\\]/u);
   const base=split(source),file=split(target);
   base.pop();

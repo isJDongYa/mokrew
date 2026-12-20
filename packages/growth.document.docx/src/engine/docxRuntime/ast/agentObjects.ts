@@ -166,7 +166,8 @@ const summarizeField = (field: WordField) => ({
   ...(field.documentProperty ? {documentProperty:compact(field.documentProperty,['name','source','propertyId','valueType','available'])} : {}),
   ...(field.mergeField ? {mergeField:compact(field.mergeField,['kind','name','mapped','sourceColumn','unmatched','fallback'])} : {}),
   ...(field.cache?{cache:field.cache,operations:field.locked?[]:
-    [field.id.startsWith('word:database:')?'word.refreshDatabaseField':'word.refreshLinkedField']}:{}),
+    [field.id.startsWith('word:database:')?'word.refreshDatabaseField':/^RD(?:\s|$)/iu.test((field.instruction ?? "").trim())
+      ?'word.refreshReferencedContents':'word.refreshLinkedField']}:{}),
   ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'href', 'linkTip', 'locked', 'dirty', 'preserveReason', 'paragraphId', 'endParagraphId', 'ordinal', 'sourceStartOrder', 'sourceOrder', 'sourcePartPath']),
 });
 

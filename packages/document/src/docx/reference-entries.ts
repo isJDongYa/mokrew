@@ -113,7 +113,7 @@ export function wordIndexColumns(instruction:string) {
   return parsed ? smallPositiveInteger(value(parsed,'c'),4)??1 : 1;
 }
 
-export function wordReferenceFieldResult(instruction: string, options: ReferenceOptions): string | undefined {
+export function wordReferenceFieldResult(instruction: string, options: ReferenceOptions, reference?: ReferenceOptions): string | undefined {
   const keyword = instruction.trim().split(/\s/u, 1)[0]?.toUpperCase();
   if (keyword !== 'INDEX' && keyword !== 'TOA' && keyword !== 'TOC') return undefined;
   const values = keyword === 'INDEX' ? ['b', 'c', 'e', 'f', 'g', 'h', 'k', 'l', 'p', 'z']
@@ -134,11 +134,19 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
     const index = positions.get(id);
     return index !== undefined && start <= index && index <= end;
   };
-  const entries = options.fields.flatMap(item => {
-    if (item.hiddenByParent || !inScope(item.paragraphId)) return [];
-    const entry = readWordReferenceEntry(item.instruction);
-    return entry ? [{ ...entry, id: item.id, paragraphId: item.paragraphId }] : [];
-  });
+  // Paragraphs, bookmarks and physical page numbers are local to the
+  // document that declares the entry. A bookmark scope stays in its owner.
+  const collect = (owner: ReferenceOptions, local: boolean) => {
+    const anchors = local ? byBookmark : new Map([...owner.bookmarks].reverse().map(b=>[lower(b.name),b]));
+    const body = local ? undefined : new Set(owner.paragraphs.map(p=>p.id));
+    return owner.fields.flatMap(item => {
+      if (item.hiddenByParent || !(body ? body.has(item.paragraphId) : inScope(item.paragraphId))) return [];
+      const entry = readWordReferenceEntry(item.instruction);
+      return entry ? [{ ...entry, id: item.id, paragraphId: item.paragraphId, owner, anchors, local }] : [];
+    });
+  };
+  const entries = collect(options,true);
+  if (reference && !scopeName && keyword !== 'TOC') entries.push(...collect(reference,false));
 
   if (keyword === 'TOC') {
     const tcOnly = field.switches.has('f') || field.switches.has('l');
@@ -224,13 +232,15 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
       if (!group.crossReferences.includes(entry.crossReference)) group.crossReferences.push(entry.crossReference);
       continue;
     }
-    const anchor = entry.bookmark ? byBookmark.get(lower(entry.bookmark)) : undefined;
+    const anchor = entry.bookmark ? entry.anchors.get(lower(entry.bookmark)) : undefined;
     if (entry.bookmark && !anchor) return undefined;
-    const page = anchor ? options.pages[anchor.startParagraphId]
-      : entry.id && options.fieldPages?.[entry.id] || options.pages[entry.paragraphId];
-    const last = anchor?.endParagraphId ? options.pages[anchor.endParagraphId] : undefined;
+    const page = anchor ? entry.owner.pages[anchor.startParagraphId]
+      : entry.id && entry.owner.fieldPages?.[entry.id] || entry.owner.pages[entry.paragraphId];
+    const last = anchor?.endParagraphId ? entry.owner.pages[anchor.endParagraphId] : undefined;
     if (!page || anchor && !last) return undefined;
-    const position = (page: PagePosition) => String(page.physical ?? (page.section + ':' + page.label));
+    if (reference && [page,last].some(item=>item && (typeof item.label!=='string' || !item.label.trim() ||
+        item.label.length>30 || /[\x00-\x1f]/u.test(item.label)))) return undefined;
+    const position = (page: PagePosition) => (entry.local?'local:':'reference:') + (page.physical ?? (page.section + ':' + page.label));
     const first = position(page), final = last ? position(last) : undefined;
     if (!group.references.some(item => item.page === first && item.finalPage === final)) {
       group.references.push({ label: page.label, final: final && final !== first ? last?.label : undefined, page: first, finalPage: final });

@@ -59,7 +59,7 @@ import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension,
 import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension, escapeXml } from './wordDocumentEditor.part09.js';
 import { writeWordTheme } from './wordThemeEditing.js';
 
-import { writeWordLinkedFieldCache } from './wordLinkedFieldNative.js';
+import { markLinkedFieldRefresh, writeWordLinkedFieldCache } from './wordLinkedFieldNative.js';
 
 import { writeWordDatabaseCache } from './wordDatabaseNative.js';
 
@@ -611,6 +611,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         writeWordHeadingContents(context, command);
     }
     else if (command.kind === 'word.applyFieldEdits' || command.kind === 'word.applyBibliographyStyle') {
+        if (command.reference) markLinkedFieldRefresh(context, {...command.reference,revisionDate:command.revisionDate});
         applyWordFieldEdits(context, command.edits);
     }
     else if (command.kind === 'word.updateField') {
