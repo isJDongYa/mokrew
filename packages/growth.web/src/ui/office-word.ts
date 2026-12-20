@@ -1710,7 +1710,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         wordInsertArtTool(view, word.trackChanges === true || Boolean(target.table) || protection.enforcement === true, paragraphId)),
       tools.group(['链接','Links'],addComment(['批注','Comment']),
         tools.action(['链接', 'Link'], 'link', owner => {
-          if (paragraph) openWordLink(tools,owner,word,{paragraph,start,end},view.holdWordColorTarget?.(),view.wordLinkLocation?.());
+          if (paragraph) openWordLink(tools,owner,word,{paragraph,start,end,picture:target.picture},view.holdWordColorTarget?.(),view.wordLinkLocation?.());
         }, {disabled:!paragraphId || !canTypeFormat || Boolean(range && range.start.paragraphId!==range.end.paragraphId) ||
           word.trackChanges===true || protection.enforcement===true}),
         tools.form(['书签', 'Bookmark'], 'bookmark', [textField(['书签名', 'Bookmark name'])], paragraphId

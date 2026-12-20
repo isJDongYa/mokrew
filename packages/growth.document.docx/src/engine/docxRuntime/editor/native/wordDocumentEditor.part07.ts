@@ -1,4 +1,5 @@
 // @ts-nocheck
+import {writePictureLink} from './wordHyperlinkEditing.js';
 import { changeShapeVisibility } from '../../wordHiddenAppearance.js';
 import { wordChartReferenceIssue, selectedChartRelationship, chartExNamespace, chartDrawingLink, editChartDrawing } from '../../wordChartDrawing.js';
 import { editChartDrawingOptions, editThemeDrawingOptions } from '../../wordDrawingOptions.js';
@@ -1434,7 +1435,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
             .filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml)
             .filter((element) => getOoxmlAttribute(element, undefined, 'id') === command.drawingId)
             .filter((element) => descendantElementsByLocalName(element, 'imagedata').length > 0);
-        if (legacy.length === 1 && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
+        if (legacy.length === 1 && command.pictureLink===undefined && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
             && command.pictureStyle === undefined && command.crop === undefined && command.hidden === undefined
             && command.layerTarget === undefined && command.shapeAdjustment === undefined && command.shapePathPoint === undefined
             && command.shapeVisibility === undefined && command.shapeFill===undefined && command.shapeOutline===undefined && command.shapeText===undefined) {
@@ -1544,6 +1545,11 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         const target = wordPicturePart(placement);
         if (!target) throw new Error(`DOCX DrawingML picture was not found: ${command.drawingId}`);
         writeWordPictureCrop(target, command.crop);
+    }
+    if (command.pictureLink!==undefined) {
+        const target=wordPicturePart(placement);
+        if(!target)throw new Error('Select one picture to edit the hyperlink');
+        writePictureLink(context,docPr,target.blip.name.namespaceUri,command.pictureLink);
     }
     if (command.alt !== undefined) {
         if (typeof command.alt !== 'string' || command.alt.length > 32_767)

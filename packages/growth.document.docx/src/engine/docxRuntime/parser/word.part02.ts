@@ -590,9 +590,16 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const primaryTransform = primary && descendantsByLocalName(primary.picture,'xfrm')[0];
         const crop = primary && readWordPictureCrop(primary.fill);
         const pictureProperties = primary && descendantsByLocalName(primary.picture, 'cNvPr')[0];
+        const click=primary&&docPr&&childOoxmlElements(docPr,blip.name.namespaceUri,'hlinkClick')[0];
+        const active=click&&relationships.get(relationshipAttribute(click,'id'));
+        const pictureLink=active?.type.endsWith('/hyperlink')&&active.targetMode==='External'
+          ? {href:active.target,...optional('tip',getOoxmlAttribute(click,'','tooltip')),
+             ...optional('history',getOoxmlAttribute(click,'','history')===undefined?undefined:
+               ['true','1'].includes(getOoxmlAttribute(click,'','history')))} : undefined;
         output.push({
             type: 'image',
             ...sources,
+            ...optional('pictureLink',pictureLink),
             ...pictureResolution(blip, primary?.fill, context.defaultDpi),
             placement,
             ...optional('drawingId', drawingId),

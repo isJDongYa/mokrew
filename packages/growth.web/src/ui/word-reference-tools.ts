@@ -17,6 +17,41 @@ function sequenceLabel(value:number,style:string) {
   return style===style.toLowerCase()?result.toLowerCase():result;
 }
 
+// The parser exposes inline drawings separately from the paragraph that owns them.
+// Only offer to move a single, immediately adjacent figure caption. An ambiguous
+// match must leave the existing paragraphs alone.
+export function wordPictureCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,drawingId:string) {
+  const insert=()=>wordCaptionDialog(tools,anchor,word,paragraphId,{objectKind:'picture',objectId:drawingId});
+  const body=records(word.blocks).filter(b=>b.type==='paragraph'||b.type==='table');
+  const index=body.findIndex(b=>b.id===paragraphId);
+  if(index<0 || records(body[index]?.runs).filter(run=>run.image).length!==1)return insert();
+  const matches=[-1,1].flatMap(step=>{
+    const block=body[index+step];
+    if(block?.type!=='paragraph')return [];
+    const fields=records(word.fields).filter(field=>field.paragraphId===block.id && /^SEQ\s/iu.test(stringValue(field.instruction)));
+    const value=stringValue(block.text);
+    const number=stringValue(fields[0]?.result);
+    const prefix=/^\s*(图|Figure)\s*/iu.exec(value);
+    if(fields.length!==1 || !number || !prefix || !value.slice(prefix[0].length).startsWith(number)
+      || !/^SEQ\s+"?(?:图|Figure)"?(?:\s|$)/iu.test(stringValue(fields[0]?.instruction)))return [];
+    return [{id:block.id,placement:step<0?'before':'after',value,label:prefix[1],number}];
+  });
+  if(matches.length!==1)return insert();
+  const existing=matches[0]!;
+  const dialog=openWordSettings(tools,anchor,['题注','Caption'],[{name:['已有题注','Existing caption'],fields:[
+    {key:'label',title:['标签','Label'],value:existing.label,disabled:()=>true},
+    {key:'number',title:['编号','Number'],value:existing.number,disabled:()=>true},
+    {key:'placement',title:['位置','Placement'],value:existing.placement,
+      options:opt(['before','在所选对象上方','Above selection'],['after','在所选对象下方','Below selection'])},
+  ]}],d=>d.placement===existing.placement?undefined:
+    {kind:'word.moveParagraphs',paragraphIds:[existing.id],targetParagraphId:paragraphId,position:d.placement},
+  node=>{node.textContent=existing.value});
+  dialog.querySelector('.word-settings-footer')?.prepend(button(tools.label(['另插题注…','Insert another…']),()=>{
+    dialog.close();
+    insert();
+  }));
+}
+
 export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,
   target:{objectKind:string;objectId:string}) {
   const table=target.objectKind==='table';

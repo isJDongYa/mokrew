@@ -85,6 +85,7 @@ import {sampleWordColor} from './word-color-sample.js';
 import {clipWordPaper} from './word-picture.js';
 import {paintGlyphEffects,wordFontSettings,wordParagraphSettings} from './word-format-settings.js';
 import {openWordLink} from './word-link-dialog.js';
+import {wordPictureCaptionDialog} from './word-reference-tools.js';
 import { preserveWordSettings } from './word-settings.js';
 import { bindWordPen } from './word-draw-tools.js';
 import { renderWordInk } from './word-ink.js';
@@ -16146,6 +16147,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
+  function linkPicture(frame:HTMLElement,picture:Fields) {
+    const word=obj(snapshot.word);
+    if (word.trackChanges===true || obj(obj(word.settings).documentProtection).enforcement===true
+      || !wordEditable() || picture.inParagraph!==true) return;
+    openWordLink(tools,frame,word,{paragraph:wordTarget.paragraph??{},start:0,end:0,picture},undefined,view.wordLinkLocation?.());
+  }
+
   function wordSelectionDialogs(selection: WordQuickSelection) {
     const word = obj(snapshot.word);
     if (obj(obj(word.settings).documentProtection).enforcement === true || !selection.plain || !wordEditable()) return [];
@@ -16803,6 +16811,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           {label:local(['预览','Preview']),icon:'eye',run:()=>frame.querySelector<HTMLButtonElement>('[data-word-image-preview]')?.click()},
           {label:local(['旋转','Rotate']),icon:'rotate-cw',children:wordPictureTurns(view,current),run:()=>{}},
           {...tools.item(['删除','Delete'],{kind:'word.deleteDrawing',drawingId},'trash-2'),separated:true},
+          {label:local(['题注…','Caption…']),icon:'captions',run:()=>{
+            const id=text(current.anchorParagraphId)||frame.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph||text(wordTarget.paragraph?.id);
+            if(valid() && id)wordPictureCaptionDialog(tools,frame,word,id,drawingId);
+          }},
+          {label:local(['超链接…','Hyperlink…']),icon:'link',shortcut:navigator.platform.startsWith('Mac')?'⌘K':'Ctrl+K',
+            run:()=>{if(valid())linkPicture(frame,current)}},
           {label:local(['另存为图片','Save as picture']),icon:'image-down',run:()=>{},children:[
             {label:local(['原始图片','Original']),run:()=>view.processWordPictures?.('raw',drawingId)},
             {label:'PNG',run:()=>view.processWordPictures?.('png',drawingId)},
@@ -18305,6 +18319,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return;
     }
     if (object && wordEditable() && document?.format === 'docx' && !pictureCrop) {
+      if (object.dataset.wordPicture && event.code==='KeyK' && !event.altKey && !event.shiftKey
+        && (navigator.platform.startsWith('Mac') ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const picture=wordPictures.get(object.dataset.wordPicture);
+        if (picture && !event.repeat) linkPicture(object,picture);
+        return;
+      }
       if (object.dataset.wordDiagramNode && ['Escape', 'Delete', 'Backspace'].includes(event.key)) {
         event.preventDefault();
         event.stopPropagation();

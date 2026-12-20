@@ -1001,6 +1001,8 @@ try {
       picturesLetter: ['./check-docx-picture-output-desktop.mjs','book','checkPictureOutput'],
       picturesWatermark: ['./check-docx-picture-output-desktop.mjs','book','checkPictureOutput'],
       picturesProof: ['./check-docx-picture-output-desktop.mjs','book','checkPictureOutput'],
+      pictureCaption: ['./check-docx-picture-links-desktop.mjs','book','checkPictureLink'],
+      pictureLink: ['./check-docx-picture-links-desktop.mjs','book','checkPictureLink'],
       retouchKey: ['./check-docx-picture-retouch-desktop.mjs','book','checkRetouch'],
       retouchEdge: ['./check-docx-picture-retouch-desktop.mjs','book','checkRetouch'],
       retouchMany: ['./check-docx-picture-retouch-desktop.mjs','book','checkRetouch'],
