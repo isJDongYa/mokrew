@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 const filename='docx-102-harbor-source-register.docx';
 const bad='docx-95-strict-invalid-lexicals.docx';
 const paper='.document-body .office-page[data-document-page="1"]:not(.word-measure):not([hidden])';
-const dialog='.word-inspection-dialog[open]';
+const dialog='.office-inspection-dialog[open]';
 const view=dialog+' .word-source-attributes:not([hidden])';
 const part=view+' select';
 const term=view+' input[type="search"]';

@@ -911,6 +911,10 @@
 .slide-surface { position: relative; margin-block-start: 8px; overflow: hidden; container-type: inline-size; background: var(--slide-page-default) }
 .document-body .slide-surface { box-shadow: 0 0 0 1px var(--slide-page-edge), var(--slide-page-shadow) }
 .document-pages .slide-surface { inline-size: min(100%, 1100px); margin-block-start: 0 }
+/* A continuous stack has one column. Keep the height of each page tied
+   to its own zoomed width even when a populated slide is mounted again. */
+.document-pages[data-slide-pages][data-slide-page-mode="continuous"] { display: flex; flex-direction: column }
+.document-pages[data-slide-page-mode="continuous"] > :is(.slide-surface, .office-slide-workspace) { flex: none }
 /* Slide zoom already restores the logical viewport in both reader and editor. */
 .document-body:has(> .document-pages > :is(.office-slide-workspace, .slide-surface)) { overflow-anchor: none }
 .office-slide-workspace { inline-size: max-content; margin-inline: auto; isolation: isolate }

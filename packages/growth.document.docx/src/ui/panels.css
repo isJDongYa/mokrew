@@ -1315,7 +1315,6 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
 .word-embedded-label { display: block; inline-size: fit-content; border: 1px solid currentColor; padding: 4px 7px }
 .word-alt-chunk-retained { padding: 6px 9px; border-inline-start: 2px solid var(--accent); overflow-wrap: anywhere }
 .word-alt-chunk-retained span { display: block; font-size: .9em }
-.word-inspection-dialog { inline-size: min(650px, 94vw) }
 .word-inspection-section { display: grid; gap: 7px; padding-block: 9px; border-block-start: 1px solid var(--line) }
 .word-inspection-section h3, .word-inspection-entry p { margin: 0; overflow-wrap: anywhere }
 .word-inspection-section h3 { font-size: 1em }

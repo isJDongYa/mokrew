@@ -13,7 +13,7 @@ const approved = 'Transfer inspection approved';
 const surface = '.slide-surface[data-document-page="1"]';
 const details = '.presentation-package-dialog[open]';
 const versions = '.pptx-file-versions[open]';
-const properties = '.word-inspection-dialog[open][aria-label="自定义属性"]';
+const properties = '.office-inspection-dialog[open][aria-label="自定义属性"]';
 const ribbon = '.document-ribbon:not([hidden])';
 const slidePart = 'package/hall/inspection.xml';
 
@@ -178,6 +178,7 @@ export async function checkPptxPackageEditingDesktop(context) {
   assert.equal((await status()).dirty, false);
   const enterProperty = async (name, value, kind = 'lpwstr') => {
     await fileMenu('自定义属性');
+    await until(() => present(properties + ' input[aria-label="属性名称"]'), 'mount the shared custom property dialog');
     await valueOf(properties + ' input[aria-label="属性名称"]', name);
     await valueOf(properties + ' select[aria-label="属性类型"]', kind);
     await valueOf(properties + ' input[aria-label="属性值"]', value);

@@ -9,7 +9,7 @@ export async function checkDocxReviewers({ openOffice, reopenSavedOffice, saveDo
   evaluate, until, shot, passed, hit, click, toggleMax, resize, project, savedChecklistSamples, ui }) {
   const [fixture] = reviewerFixtures;
   const paper = '.document-body .office-page';
-  const dialog = '.word-inspection-dialog[open]';
+  const dialog = '.office-inspection-dialog[open]';
   const title = 'Reviewer Presence Register';
   const identity = 'S-1-5-21-91-91-91-1104';
   const peoplePath = 'word/review/panel-people.xml';

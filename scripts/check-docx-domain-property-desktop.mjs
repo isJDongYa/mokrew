@@ -48,7 +48,7 @@ export async function domainProperties(c){
     await d.observe(tab('reference'));await c.shot(label+'-reopen');
   };
   await c.resize(1640,995);await d.scenario(name);
-  const panel='.word-inspection-dialog[open] ';
+  const panel='.office-inspection-dialog[open] ';
   const begin=async()=>{
     await c.click('.office-file-menu');await c.hit('custom properties','[role=menuitem][aria-label="自定义属性"]');
     await d.observe(panel+'input[aria-label="属性名称"]');

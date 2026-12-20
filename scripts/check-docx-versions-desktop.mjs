@@ -20,7 +20,7 @@ const paper = '.document-body .office-page[data-document-page="1"]';
 const ribbon = '.document-ribbon:not([hidden])';
 const versions = '.word-file-versions[open]';
 const comparison = '.word-compare-dialog[aria-label="磁盘版本冲突"][open]';
-const inspection = '.word-inspection-dialog[open]';
+const inspection = '.office-inspection-dialog[open]';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export const wordVersionFixtures = [register, external, annotated];

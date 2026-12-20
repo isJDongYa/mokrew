@@ -41,7 +41,7 @@ export { wordRibbon } from './office-word.js';
 export { wordColumnResize } from './word-column-resize.js';
 export { createWordComments } from './word-comments.js';
 export { clearDiagramNode } from './word-diagram.js';
-export { openOfficeCustomProperties, openWordDocumentInspection } from './word-document-inspection.js';
+export { openWordDocumentInspection } from './word-document-inspection.js';
 export { bindWordPen } from './word-draw-tools.js';
 export type { WordEquationAddress } from './word-equation-mode.js';
 export { createWordEquationEditor } from './word-equation-editor.js';

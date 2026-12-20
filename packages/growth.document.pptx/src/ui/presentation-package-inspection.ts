@@ -4,6 +4,15 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
+// Pin an edited property's identity to the selected AST entry. A name typed
+// into a new row must never overwrite an existing entry.
+export function presentationPropertyCommand(properties: readonly Fields[], draft: Fields, selected?: Fields) {
+  if (!selected && properties.some(property => property.name === String(draft.name).trim())) return;
+  const check = selected ? { expectedPropertyId: selected.propertyId, expectedValueType: selected.valueType }
+    : { createOnly: true };
+  return { kind: 'presentation.setCustomProperty', ...draft, ...check };
+}
+
 const sections = {
   overview: ['概况', 'Overview'], parts: ['部件', 'Parts'], relationships: ['关系', 'Relationships'],
   zip: ['源 ZIP 条目', 'Source ZIP entries'], compatibility: ['兼容性', 'Compatibility'],

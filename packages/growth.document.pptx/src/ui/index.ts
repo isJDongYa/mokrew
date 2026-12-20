@@ -23,7 +23,7 @@ export { slideRibbonSettings } from './slide-ribbon-settings.js';
 export { openPresentationAssembly } from './pptx-assembly.js';
 export { openPptxDependencyBundle, packagePresentation } from './pptx-dependency-bundle.js';
 export { confirmPresentationReplace, pptxFileActions, recentPresentations, rememberPresentation } from './pptx-file-actions.js';
-export { openPresentationPackageInspection } from './presentation-package-inspection.js';
+export { openPresentationPackageInspection, presentationPropertyCommand } from './presentation-package-inspection.js';
 export { openSlideCapture, showSlideOcr } from './slide-capture.js';
 export { openSlideMediaTrim } from './slide-media-trim.js';
 export { selectSlideAudience } from './slide-presenter.js';

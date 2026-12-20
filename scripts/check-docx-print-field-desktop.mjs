@@ -31,7 +31,7 @@ export async function checkDocxPrintFields({ openOffice, reopenSavedOffice, save
   const page = '.document-body .office-page[data-document-page="1"]';
   const editedProse = [visibleProse[0], editText, ...visibleProse.slice(1)];
   const rows = page + ' p[data-paragraph]';
-  const inspect = '.word-inspection-dialog[open]';
+  const inspect = '.office-inspection-dialog[open]';
   const paper = '.word-print-preview[open]';
   const button = label => 'button[aria-label=' + JSON.stringify(label) + ']';
   const menu = label => '[role=menuitem][aria-label=' + JSON.stringify(label) + ']';

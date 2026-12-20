@@ -10,7 +10,7 @@ const legacy = 'docx-54-legacy-removal.docx';
 const paper = '.document-body .office-page[data-document-page="1"]';
 const main = 'word/document.xml';
 const ribbon = '.document-ribbon:not([hidden])';
-const inspection = '.word-inspection-dialog[open]';
+const inspection = '.office-inspection-dialog[open]';
 const propertyName = 'Inspection Desk Code';
 const privateComment = 'Private inspection queue includes the upstream witness.';
 const permissionText = 'Protected text. Flow setting. Locked tail.';

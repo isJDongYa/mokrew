@@ -1,6 +1,6 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue } from '@mokrew/contracts/field-values';
-import { officeLabel } from '@mokrew/workbench/ui/values';
+import { openOfficeInspection } from '@mokrew/document/ui/office-property-dialog';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -8,30 +8,9 @@ import { mountWordSourceAttributes } from './word-source-attributes.js';
 
 type Apply = (command: Fields) => Promise<void>;
 
-function openPanel(app: Workbench, caption: Caption, name: string, signal: AbortSignal) {
-  if (signal.aborted || document.querySelector('.word-inspection-dialog[open]')) return;
-  const local = (label: Caption) => officeLabel(app, label);
-  const dialog = element('dialog', 'pdf-scan-preview pdf-signing-dialog word-inspection-dialog');
-  dialog.setAttribute('aria-label', local(caption));
-  const header = element('header');
-  const heading = element('div', 'pdf-signatures-heading');
-  heading.append(element('strong', '', local(caption)), element('small', 'muted', name));
-  header.append(heading, button(local(['关闭', 'Close']), () => dialog.close(), 'x'));
-  const body = element('div', 'pdf-signing-body');
-  const controller = new AbortController();
-  const active = AbortSignal.any([signal, controller.signal]);
-  const remove = () => { controller.abort(); dialog.remove() };
-  signal.addEventListener('abort', remove, { once: true });
-  dialog.addEventListener('close', () => { signal.removeEventListener('abort', remove); remove() }, { once: true });
-  dialog.append(header, body);
-  document.body.append(dialog);
-  dialog.showModal();
-  return { dialog, body, local, active };
-}
-
 export function openWordDocumentInspection(app: Workbench, scope: Fields, name: string, signal: AbortSignal,
   revisionCaption: (kind: string, author: string) => string, apply?: Apply): void {
-  const panel = openPanel(app, ['检查文档', 'Inspect document'], name, signal);
+  const panel = openOfficeInspection(app, ['检查文档', 'Inspect document'], name, signal);
   if (!panel) return;
   const { dialog, body: content, local, active } = panel;
   const body = element('div', 'word-inspection-report');
@@ -170,102 +149,8 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
   });
 }
 
-const customTypes: ReadonlyArray<readonly [string, Caption]> = [
-  ['lpwstr', ['文本', 'Text']], ['i4', ['整数', 'Integer']], ['r8', ['数字', 'Number']],
-  ['bool', ['是或否', 'Yes or no']], ['filetime', ['日期和时间', 'Date and time']],
-];
-
-export function openOfficeCustomProperties(app: Workbench, name: string, values: Fields[], signal: AbortSignal, apply: Apply,
-  kind: 'word.setCustomProperty' | 'presentation.setCustomProperty'): void {
-  const panel = openPanel(app, ['自定义属性', 'Custom properties'], name, signal);
-  if (!panel) return;
-  const { dialog, body, local } = panel;
-  const form = element('form', 'pdf-signing-form');
-  const existingLabel = local(['现有属性', 'Existing properties']);
-  const existing = element('select');
-  existing.setAttribute('aria-label', existingLabel);
-  existing.append(element('option', '', local(['新建属性', 'New property'])));
-  for (const item of values) {
-    const name = stringValue(item.name);
-    const option = element('option', '', name);
-    option.value = name;
-    existing.append(option);
-  }
-  existing.options[0]!.value = '';
-  const nameLabel = local(['属性名称', 'Property name']);
-  const typeLabel = local(['属性类型', 'Property type']);
-  const nameField = input(nameLabel);
-  nameField.maxLength = 255;
-  const typeField = element('select');
-  typeField.setAttribute('aria-label', typeLabel);
-  const valueLabel = local(['属性值', 'Property value']);
-  const value = input(valueLabel);
-  const status = element('p', 'muted');
-  status.setAttribute('role', 'status');
-  const actions = element('div', 'pdf-signing-actions');
-  const submit = textButton(local(['应用属性', 'Apply property']), () => form.requestSubmit(), 'check', 'primary-button');
-  const remove = textButton(local(['删除属性', 'Remove property']), () => finish({ name: existing.value, remove: true }), 'trash-2');
-  actions.append(remove, submit);
-
-  function selectProperty(): void {
-    const selected = values.find(property => property.name === existing.value);
-    const type = stringValue(selected?.valueType);
-    typeField.replaceChildren();
-    for (const [id, label] of customTypes) {
-      const option = element('option', '', local(label));
-      option.value = id;
-      typeField.append(option);
-    }
-    if (type && !customTypes.some(([existing]) => existing === type)) {
-      const inherited = element('option', '', type);
-      inherited.value = type;
-      if (type !== 'lpstr' && type !== 'bstr') inherited.disabled = true;
-      typeField.prepend(inherited);
-    }
-    typeField.value = type || 'lpwstr';
-    nameField.value = stringValue(selected?.name);
-    nameField.readOnly = Boolean(selected);
-    value.value = stringValue(selected?.value);
-    remove.disabled = !selected;
-    status.textContent = '';
-  }
-  function finish(command: Fields): void {
-    const selected = values.find(property => property.name === existing.value);
-    if (kind === 'presentation.setCustomProperty') {
-      if (!selected && values.some(property => property.name === String(command.name).trim())) {
-        status.textContent = local(['同名属性已存在，请在现有属性中选择。', 'Select the existing property to change it.']);
-        return;
-      }
-      command = selected ? { ...command, expectedPropertyId: selected.propertyId, expectedValueType: selected.valueType }
-        : { ...command, createOnly: true };
-    }
-    dialog.close();
-    app.act(() => apply({ kind, ...command }));
-  }
-  existing.addEventListener('change', selectProperty);
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    const type = typeField.value;
-    const raw = value.value;
-    const normalized = raw.trim().toLowerCase();
-    const parsed = type === 'bool' ? normalized === 'true' || normalized === '1' ? true
-      : normalized === 'false' || normalized === '0' ? false : undefined
-      : type === 'i4' || type === 'r8' ? normalized ? Number(normalized) : undefined : raw;
-    if (!nameField.value.trim() || parsed === undefined || typeof parsed === 'number' && !Number.isFinite(parsed)
-      || typeField.selectedOptions[0]?.disabled) {
-      status.textContent = local(['请填写属性名称和对应类型的值。', 'Enter a property name and a value of the selected type.']);
-      return;
-    }
-    finish({ name: nameField.value, valueType: type, value: parsed });
-  });
-  form.append(field(existingLabel, existing), field(nameLabel, nameField), field(typeLabel, typeField),
-    field(valueLabel, value), status, actions);
-  body.append(form);
-  selectProperty();
-}
-
 export function openWordCoreProperties(app:Workbench, name:string, values:Fields, signal:AbortSignal, apply:Apply) {
-  const panel = openPanel(app,['标题和作者','Title and author'],name,signal);
+  const panel = openOfficeInspection(app,['标题和作者','Title and author'],name,signal);
   if (!panel) return;
   const {body,local,dialog} = panel;
   const form = element('form','pdf-signing-form');

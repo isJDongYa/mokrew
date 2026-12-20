@@ -1,3 +1,4 @@
+import { openOfficeCustomProperties } from '@mokrew/document/ui/office-property-dialog';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import { openSelectionReview } from '@mokrew/document/ui/office-selection-review';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
@@ -2880,8 +2881,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         disabledReason: local(['进入编辑模式后可修改属性', 'Enter edit mode to edit properties']), run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
-          if (document && request) editorUI.get('docx').openOfficeCustomProperties(app, document.name, list(obj(obj(snapshot.wordPackage).properties).custom),
-            request.signal, native => applyCommand({ command: native }), 'word.setCustomProperty');
+          if (document && request) openOfficeCustomProperties(app, document.name, list(obj(obj(snapshot.wordPackage).properties).custom),
+            request.signal, native => applyCommand({ command: native }), draft => ({ kind: 'word.setCustomProperty', ...draft }));
         }),
       }] : []),
       ...(item.format === 'pptx' ? [{
@@ -2995,9 +2996,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         label: local(['自定义属性', 'Custom properties']), icon: 'list-plus', disabled: item.mode !== 'edit', run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
-          const properties = obj(obj(obj(snapshot.presentation).package).properties);
-          if (document && request) editorUI.get('docx').openOfficeCustomProperties(app, document.name, list(properties.custom), request.signal,
-            native => applyCommand({ command: native }), 'presentation.setCustomProperty');
+          const properties = list(obj(obj(obj(snapshot.presentation).package).properties).custom);
+          if (document && request) openOfficeCustomProperties(app, document.name, properties, request.signal,
+            native => applyCommand({ command: native }),
+            (draft, selected) => editorUI.get('pptx').presentationPropertyCommand(properties, draft, selected));
         }),
       }, {
         label: local(['验证 XML 模式', 'Validate XML schema']), icon: 'file-check', run: () => app.act(async () => {
