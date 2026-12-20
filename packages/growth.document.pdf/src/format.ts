@@ -302,8 +302,10 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           throw new Error('第 '+conflict.page+' 页 '+place+' 存在冲突，'+message+'。请检查原表格或调整转换页码。');
         }
         return {documentId:frozen.documentId,revision:frozen.revision,warnings,cells:report.items.map(item=>{
-          const {table,rowIndex,columnIndex,rowSpan,columnSpan,role,text,dataType}=record(item);
-          return {table,rowIndex,columnIndex,rowSpan,columnSpan,role,text,dataType};
+          const {page,pageId,id,table,rowIndex,columnIndex,rowSpan,columnSpan,role,text,dataType,parts}=record(item);
+          // Merged cells and inferred rows can span several source text runs.
+          // Keep each run's UTF-16 range and AST anchor from this frozen tree.
+          return {page,pageId,id,table,rowIndex,columnIndex,rowSpan,columnSpan,role,text,dataType,parts};
         })};
       }
       if (request.view==='pdf-import-source') {

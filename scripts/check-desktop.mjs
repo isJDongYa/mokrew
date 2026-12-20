@@ -2917,6 +2917,7 @@ try {
       pdfCompactDock: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfCompactDockDesktop'],
       pdfScope: ['./check-pdf-scope-desktop.mjs','pdfScopeFixtures','checkPdfScopeDesktop'],
       pdfPageCapture: ['./check-pdf-page-capture-desktop.mjs','pdfPageCaptureFixtures','checkPdfPageCaptureDesktop'],
+      pdfViewContracts: ['./check-pdf-view-contracts-desktop.mjs','viewFixtures','checkViewContracts'],
       pdfScanInput: ['./check-pdf-scan-input-desktop.mjs','scanInputFixtures','checkScanInput'],
       pdfEditCycle: ['./check-pdf-edit-cycle-desktop.mjs','editFixtures','checkEditCycle'],
       pdfPageReorder: ['./check-pdf-page-reorder-desktop.mjs', 'pdfPageReorderFixtures', 'checkPdfPageReorderDesktop'],
