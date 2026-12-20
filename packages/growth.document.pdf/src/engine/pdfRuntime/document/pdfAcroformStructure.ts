@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAcroformStructure.mjs
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
-import { pdfIntegerValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfIntegerValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createPdfAnnotationSnapshot } from './pdfAnnotationStructure.js';
 import { pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureRefKey, pdfStructureSnapshotValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';

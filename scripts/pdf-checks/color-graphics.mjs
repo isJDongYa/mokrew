@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import * as annex from '../pdf-annex-q-fixture.mjs';
 import { compareEdit, comparePage } from './support/compare-render.mjs';
 import { compile, engine, fixtures, out, parse, sample, save, sha } from './support/runtime.mjs';
 
-const { pdfRef: ref } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const { createPdfColorContext } = await engine('content/pdfStreamContexts');
 const { resolvePdfPaintingColorSpace } = await engine('color/pdfColorspaces');
 const { evaluatePdfFunctionValue } = await engine('functions/pdfFunctions');

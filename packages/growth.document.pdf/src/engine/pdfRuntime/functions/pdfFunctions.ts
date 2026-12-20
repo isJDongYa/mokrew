@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/functions/pdfFunctions.mjs
-import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { evaluateCalculatorPdfFunction } from './pdfCalculatorFunction.js';
 import { clampPdfFunctionInputs, clampPdfFunctionOutputs, normalizeFunctionDomainOffset, pdfFunctionDictValue, resolvePdfFunctionValue, } from './pdfFunctionHelpers.js';
 import { evaluateSampledPdfFunction } from './pdfSampledFunction.js';

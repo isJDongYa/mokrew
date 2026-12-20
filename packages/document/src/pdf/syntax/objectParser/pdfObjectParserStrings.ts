@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/objectParser/pdfObjectParserStrings.mjs
 import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
 import { PdfSyntaxError } from '../pdfSyntaxError.js';
 export function readPdfLiteralString(text, index, baseOffset = 0) {

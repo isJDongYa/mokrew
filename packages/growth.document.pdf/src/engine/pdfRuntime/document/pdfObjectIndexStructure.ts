@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfObjectIndexStructure.mjs
 import { pdfStructureRefKey } from './pdfDocumentStructureHelpers.js';
-import { inspectPdfReferenceCycles } from './pdfObjectGraph.js';
+import { inspectPdfReferenceCycles } from '@mokrew/document/pdf/document/pdfObjectGraph';
 function sourceSnapshot(ref, source) {
     const base = {
         ref,

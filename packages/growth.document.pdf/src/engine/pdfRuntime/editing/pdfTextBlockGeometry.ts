@@ -9,10 +9,10 @@ import type { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
 import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction } from '../font/pdfTextRun.js';
 import { invertPdfMatrix, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
-import { pdfDictFromValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, objectKey } from '../syntax/pdfValues.js';
+import { pdfDictFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { assertPageOwnedContentStream, encodePdfTextForFont, pageContentSources } from './pdfPageTextEditing.js';
-import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { measurePdfTextBlock, pdfLineBreakUnits } from './pdfTextBlockLayout.js';
 
 type Model = ReturnType<typeof parsePdfDocumentModel>;

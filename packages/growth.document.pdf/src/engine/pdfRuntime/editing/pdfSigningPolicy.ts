@@ -1,18 +1,18 @@
 import { isDeepStrictEqual } from 'node:util';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
-import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
 import { inspectPdfSignatures } from '../document/pdfSignatureInspection.js';
 import { pdfSignatureRefKey } from '../document/pdfSignatureDeclarations.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { parsePdfSigningSeed } from './pdfSigningSeed.js';
 import type { PdfSigningSeed } from './pdfSigningSeed.js';
-import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ref = { kind: 'ref'; objectNumber: number; generationNumber: number };
 type Dictionary = { kind: 'dict'; entries: Record<string, unknown> };

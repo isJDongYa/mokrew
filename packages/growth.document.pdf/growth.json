@@ -35,10 +35,10 @@
       "operations": ["inspectScanImage", "composeScanPdf"]
     },
     {
-      "id": "mokrew.document.print-pdf",
+      "id": "mokrew.document.raster-print",
       "version": 1,
       "interaction": "call",
-      "operations": ["labelPrintedPdf", "rasterPrintedPdf"]
+      "operations": ["rasterPrintedPdf"]
     },
     {
       "id": "mokrew.document.protect-pdf",

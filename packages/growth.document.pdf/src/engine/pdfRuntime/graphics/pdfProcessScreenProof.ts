@@ -1,10 +1,10 @@
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { readEditedPdfContentStreams } from '../document/pdfDocumentContentAst.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { evaluatePdfFunctionValue } from '../functions/pdfFunctions.js';
-import { isPdfDict, isPdfName, isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export const processColorants = ['Cyan', 'Magenta', 'Yellow', 'Black'] as const;
 export type ProcessColorant = typeof processColorants[number];

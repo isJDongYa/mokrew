@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { countPdfSignatures } from '../editing/pdfSignatureEditingPolicy.js';
-import { PdfParseBudget } from './pdfParseBudget.js';
+import { PdfParseBudget } from '@mokrew/document/pdf/document/pdfParseBudget';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -8,8 +8,8 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { applyPdfMutationToDocumentModel, createAuthoredPdfModel, parsePdfDocumentModel } from './pdfDocumentModel.js';
 import { capturePdfContentHistory, createPdfPageContentSequence, readEditedPdfContentStreams, readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
 import { extractPdfSyntax } from './pdfDocumentHeader.js';
-import { isPdfRef, isPdfStream, markPdfStreamDataFrozen, objectKey } from '../syntax/pdfValues.js';
-import { recoverPdfPageTree } from './pdfPageTree.js';
+import { isPdfRef, isPdfStream, markPdfStreamDataFrozen, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { recoverPdfPageTree } from '@mokrew/document/pdf/document/pdfPageTree';
 
 export { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from './pdfDocumentContentAst.js';
 export { compilePdfDocumentAst, materializePdfDocumentAst, pdfAstCompilationChanges, serializePdfDocumentAst } from './pdfDocumentCompiler.js';

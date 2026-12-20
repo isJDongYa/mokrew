@@ -1,8 +1,8 @@
 // @ts-nocheck
 // PDF ToUnicode maps character bytes independently from the CID used for painting.
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, isPdfStream } from '../syntax/pdfValues.js';
+import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfUnicodeFromUtf16BeHex } from './pdfUnicodeHex.js';
 import { pdfCmapCodeSpaces, pdfCmapSourceHex } from './pdfCidCmap.js';
 export function parsePdfToUnicodeCMap(stream, objects = undefined, resolveNamed = undefined) {

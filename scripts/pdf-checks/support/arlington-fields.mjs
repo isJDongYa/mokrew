@@ -1,6 +1,7 @@
+import { installed } from '../../document-check.mjs';
 import { engine } from './runtime.mjs';
 import { evaluateArlington, evaluateArlingtonOptions, inactive, unknown, validArlingtonDate } from './arlington-predicates.mjs';
-const { isPdfRef, isPdfDict, isPdfStream, isPdfName } = await engine('syntax/pdfValues');
+const { isPdfRef, isPdfDict, isPdfStream, isPdfName } = await installed('document/dist/pdf/syntax/pdfValues.js');
 
 const validTypes=new Set(['array','boolean','bitmask','date','dictionary','integer','matrix','name','name-tree','null','number','number-tree',
   'rectangle','stream','string','string-ascii','string-byte','string-text']);

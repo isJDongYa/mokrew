@@ -3,11 +3,12 @@ import { collectPdfNameTree } from '../document/pdfDocumentStructureHelpers.js';
 import { editPdfNameTree } from './pdfNameTreeEditing.js';
 import { isStandardPdfStructureRole } from '../document/pdfStructureRoles.js';
 import { extractPdfLogicalStructure } from '../document/pdfLogicalStructure.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { parseRefSnapshot, validatePdfTextString } from './pdfEditingValidation.js';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, samePdfRef } from './pdfSessionMutationValues.js';
+import { samePdfRef } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 
 export function isPdfStructureMutation(kind) {

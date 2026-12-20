@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/objectParser/pdfIndirectObjectParser.mjs
 import { PdfObjectParser } from './pdfObjectParser.js';
 import { matchesPdfKeyword, parsePdfStreamBoundary, skipPdfTrivia, } from './pdfStreamBoundaries.js';
 import { isPdfDict, isPdfRef } from '../pdfValues.js';

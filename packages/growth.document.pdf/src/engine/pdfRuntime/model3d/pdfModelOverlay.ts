@@ -1,6 +1,6 @@
 import {applyPdfDocumentAstMutation, type createPdfDocumentAst} from '../document/pdfDocumentAst.js';
-import {maxPdfObjectNumber,pdfDict as dict,pdfName as name,pdfRef as ref,pdfStream as stream} from '../editing/pdfSessionMutationValues.js';
-import {serializePdfNumber} from '../document/pdfIncrementalUpdate.js';
+import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
+import {serializePdfNumber} from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 
 export function pdfModelOverlayDocument(ast:ReturnType<typeof createPdfDocumentAst>,overlayRef:string,width:number,height:number,scale:number) {
     const model=ast.model;

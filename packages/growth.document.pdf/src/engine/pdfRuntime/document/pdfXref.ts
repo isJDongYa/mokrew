@@ -1,12 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfXref.mjs
-import { findLatestXrefMarker, parseClassicXrefSection, parseHybridXrefStreamSection, parseXrefSection, pdfOffsetFromValue } from './xref/parser.js';
-import { buildPdfXrefRevisions, mergePdfXrefEntries } from './xref/revisions.js';
-import { PdfSyntaxError } from '../syntax/pdfSyntaxError.js';
-import { skipPdfTrivia } from '../syntax/objectParser/pdfStreamBoundaries.js';
-import { parsePdfIndirectObjectAt } from '../syntax/objectParser/pdfObjectParser.js';
-import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { parseHybridXrefStreamSection, parseXrefSection } from './xref/parser.js';
+import { findLatestXrefMarker, parseClassicXrefSection, pdfOffsetFromValue } from '@mokrew/document/pdf/document/xref/classic';
+import { buildPdfXrefRevisions, mergePdfXrefEntries } from '@mokrew/document/pdf/document/xref/revisions';
+import { PdfSyntaxError } from '@mokrew/document/pdf/syntax/pdfSyntaxError';
+import { skipPdfTrivia } from '@mokrew/document/pdf/syntax/objectParser/pdfStreamBoundaries';
+import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfXrefOptions } from './xref/parser.js';
 
 export { PdfExternalXrefRequired } from './xref/parser.js';

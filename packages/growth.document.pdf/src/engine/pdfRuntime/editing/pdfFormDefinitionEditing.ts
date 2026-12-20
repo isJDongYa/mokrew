@@ -1,12 +1,12 @@
 // @ts-nocheck
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isPdfPushbuttonField, validatePdfButtonFieldValue } from './pdfButtonFieldEditing.js';
 import { pdfChoiceFieldSelection, validatePdfChoiceFieldValue } from './pdfChoiceFieldEditing.js';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
-import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { pdfNumberAppearance } from '../document/pdfStandardFormRules.js';
 import { createFormTextAppearanceStream, encodeFormValue, formTextAppearancePlan } from './pdfTextAppearanceEditing.js';
 

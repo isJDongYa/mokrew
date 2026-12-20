@@ -2,11 +2,11 @@ import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst, createPdfAuthoredContentStreamAst } from '../document/pdfDocumentContentAst.js';
 import { extractPdfPageLabels } from '../document/pdfPageLabelStructure.js';
 import { pdfPageUserSpaceTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfPageLabelNumberTree } from './pdfPageLabelEditing.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfPageLabelNumberTree } from '@mokrew/document/pdf/document/pdfPageLabelNumberTree';
 import { editablePageTreeContext, materializePdfPageTreeLeafEntries, validatePdfPageSelection } from './pdfPageSequence.js';
-import { maxPdfObjectNumber,pdfDict,pdfName,pdfRef,pdfStream } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 type Ref=ReturnType<typeof pdfRef>;

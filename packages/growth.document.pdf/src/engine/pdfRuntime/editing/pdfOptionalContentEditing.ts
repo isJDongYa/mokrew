@@ -1,8 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfOptionalContentEditing.mjs
 import { extractPdfOptionalContent } from '../document/pdfOptionalContentStructure.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
-import { pdfDict as dict, pdfName as name, samePdfRef as sameRef } from './pdfSessionMutationValues.js';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { samePdfRef as sameRef } from './pdfSessionMutationValues.js';
+import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 const OPTIONAL_CONTENT_BASE_STATES = new Set(['ON', 'OFF', 'Unchanged']);
 const OPTIONAL_CONTENT_COMMAND_KINDS = new Set([

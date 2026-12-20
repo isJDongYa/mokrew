@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAcroformSummary.mjs
-import { pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import { fieldRefId, refSnapshot } from './pdfAcroformStructure.js';
 import { snapshotPdfLegacyXfa } from './pdfLegacyXfa.js';

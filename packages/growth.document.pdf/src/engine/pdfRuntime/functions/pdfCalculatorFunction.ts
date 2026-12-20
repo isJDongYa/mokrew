@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { pdfNumberArray as numberArray } from '../syntax/pdfValueAccessors.js';
+import { pdfNumberArray as numberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { clampPdfFunctionOutputs, decodePdfFunctionStream } from './pdfFunctionHelpers.js';
 
 const numericLiteral = /^[+-]?(?:\d+\.?\d*|\.\d+)$/u;

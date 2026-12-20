@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { pdfDocumentPartIndex } from '../document/pdfDocumentPartStructure.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export function planPdfDocumentPartRanges(model, changes, pages = model.getPages()) {
   if (!Array.isArray(changes) || !changes.length || changes.length > pages.length) {

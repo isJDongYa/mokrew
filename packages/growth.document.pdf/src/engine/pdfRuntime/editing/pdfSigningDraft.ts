@@ -1,5 +1,5 @@
-import { PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
-import { isPdfName } from '../syntax/pdfValues.js';
+import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 
 export const signingByteRangePlaceholders = [0, 9_876_543_211, 9_876_543_212, 9_876_543_213];

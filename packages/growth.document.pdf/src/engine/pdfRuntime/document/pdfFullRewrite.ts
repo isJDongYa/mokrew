@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { createPdfFile } from './pdfIncrementalUpdate.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { createPdfFile } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const keyOf = ref => objectKey(ref.objectNumber, ref.generationNumber);
 export const omitPdfValue = Symbol('omit PDF value');

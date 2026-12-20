@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/pdfValueAccessors.mjs
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey, } from './pdfValues.js';
 export function resolvePdfValue(objects, value, depth = 0) {
     if (typeof value === 'undefined') {

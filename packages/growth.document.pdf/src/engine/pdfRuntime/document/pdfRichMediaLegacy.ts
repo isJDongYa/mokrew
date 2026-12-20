@@ -1,9 +1,9 @@
 import {decodePdfEmbeddedStreamData} from '../filters/pdfEmbeddedStreamData.js';
-import {pdfNameValue,pdfNumericValue} from '../syntax/pdfValueAccessors.js';
-import {isPdfRef,isPdfStream} from '../syntax/pdfValues.js';
+import {pdfNameValue,pdfNumericValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import {isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {pdfStructureRefKey,pdfStructureResolvedArray,pdfStructureResolvedDict,pdfStructureStringValue} from './pdfDocumentStructureHelpers.js';
 import {pdfAnnotationIsVisible} from './pdfAnnotationAppearanceResolver.js';
-import {effectivePdfVersion} from './pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import type {PdfDocumentModel} from './pdfDocumentModel.js';
 
 const field=(model:PdfDocumentModel,value:unknown,key:string)=>pdfStructureResolvedDict(model,value)?.entries[key];

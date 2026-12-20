@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
@@ -7,9 +8,9 @@ import { deflateSync, inflateSync } from 'node:zlib';
 import { compareEdit } from './support/compare-render.mjs';
 import { engine, fixtures, out, sample, save, sha, verifier } from './support/runtime.mjs';
 
-const { writePdfWithFullCrossReference } = await engine('document/pdfIncrementalUpdate');
+const { writePdfWithFullCrossReference } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const { extractPdfSyntax } = await engine('document/pdfDocumentHeader');
-const { pdfStream, pdfName: name } = await engine('editing/pdfSessionMutationValues');
+const { pdfStream, pdfName: name } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 
 function equivalentFile(_path, model, phase) {
   const objects = [...model.objects.values()].flatMap(({ objectNumber, generationNumber, value }) => {

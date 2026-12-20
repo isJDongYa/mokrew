@@ -1,9 +1,9 @@
 // @ts-nocheck
-import { isPdfName, isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validateRgb } from './pdfEditingValidation.js';
 import { addPdfImageObjects, pdfImportedImage } from './pdfImageReplacement.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
-import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 const backgroundKey = 'EchoInkBackground';
 const watermarkKey = 'EchoInkWatermark';

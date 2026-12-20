@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfContentStream.mjs
-import { PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
-import { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
-import { isPdfDict, isPdfKeyword, isPdfName, isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
+import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { serializePdfNumber } from '@mokrew/document/pdf/syntax/pdfNumberSyntax';
+import { isPdfDict, isPdfKeyword, isPdfName, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfContentOperandError } from './pdfContentOperands.js';
 const PDF_CONTENT_OPERATOR_CATEGORIES = {
     q: 'graphics-state',

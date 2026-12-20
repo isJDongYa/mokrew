@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfShadingDiagnostics.mjs
-import { pdfDictFromValue, pdfDictValue, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, } from '../syntax/pdfValues.js';
+import { pdfDictFromValue, pdfDictValue, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfTilingPattern } from './pdfPatterns.js';
 import { resolvePdfShading, resolvePdfShadingPattern, } from './pdfShadings.js';
 function resourceObjectNumber(value) {

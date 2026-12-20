@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfViewerPreferencesStructure.mjs
 import {
     pdfBooleanValue, pdfDictValue, pdfIntegerValue, pdfNameArray, pdfNameValue, pdfNumberArray, resolvePdfValue,
-} from '../syntax/pdfValueAccessors.js';
+} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfStructureResolvedDict } from './pdfDocumentStructureHelpers.js';
 
 const PDF_PAGE_LAYOUTS = new Set([

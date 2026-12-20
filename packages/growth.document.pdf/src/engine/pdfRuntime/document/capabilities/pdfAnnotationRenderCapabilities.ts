@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdfAnnotationRenderCapabilities.mjs
 import { pdfAnnotationHasNormalAppearance, pdfAnnotationIsVisible, pdfAnnotationIsWidget, pdfAnnotationRequiresPaintedAppearance, pdfAnnotationSupportsGeneratedAppearance, } from '../pdfAnnotationAppearanceResolver.js';
-import { pdfArrayValue, pdfDictFromValue, resolvePdfValue, } from '../../syntax/pdfValueAccessors.js';
+import { pdfArrayValue, pdfDictFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';
 export const PDF_ANNOTATION_APPEARANCE_GENERATION_DETAIL = 'Visible annotations without normal appearance streams require native appearance generation before strict rendering is complete.';
 export const PDF_FORM_WIDGET_APPEARANCE_GENERATION_DETAIL = 'Visible form widgets without normal appearance streams require native appearance generation before strict rendering is complete.';

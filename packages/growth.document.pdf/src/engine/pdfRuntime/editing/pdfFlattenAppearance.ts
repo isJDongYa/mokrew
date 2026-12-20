@@ -2,13 +2,13 @@
 import { rgbColor } from '../content/pdfAnnotationAppearanceCommands.js';
 import { normalPdfAnnotationAppearanceValue, pdfAnnotationBorderWidth, pdfAnnotationIsVisible, pdfAnnotationRequiresPaintedAppearance } from '../document/pdfAnnotationAppearanceResolver.js';
 import { pdfAppearancePlacement } from '../geometry/pdfAnnotationGeometry.js';
-import { pdfNameValue, pdfNumberArray } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue, pdfNumberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createPdfAuthoredContentStreamAst, readEditedPdfContentStreams } from '../document/pdfDocumentContentAst.js';
 import { copyPdfContentDraft } from './pdfAuthoredContentDraft.js';
 import { createPdfShapeAnnotationAppearanceStream, pdfShapeAnnotationStyle } from './pdfShapeAnnotationEditing.js';
 import { createFormTextAppearanceStream, formTextAppearancePlan } from './pdfTextAppearanceEditing.js';
-import { pdfName, pdfStream } from './pdfSessionMutationValues.js';
+import { pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 function linkFrame(model,annotation,rect){
     const read=v=>model.resolve(v);

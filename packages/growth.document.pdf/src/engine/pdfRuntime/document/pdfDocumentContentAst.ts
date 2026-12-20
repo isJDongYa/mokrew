@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { createPdfContentOperator, parsePdfContentStreamAst, serializePdfContentAstNode, validatePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type PdfRef = Readonly<{ kind: 'ref'; objectNumber: number; generationNumber: number }>;
 type PdfRefNumbers = Pick<PdfRef, 'objectNumber' | 'generationNumber'>;

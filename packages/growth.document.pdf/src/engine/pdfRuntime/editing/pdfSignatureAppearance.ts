@@ -1,10 +1,11 @@
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { isPdfDict, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { addPdfImageObjects, pdfImportedImage } from './pdfImageReplacement.js';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
-import { pdfDict, pdfName, resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Command = { fieldId: string; widgetId: string; mimeType: string; dataBase64: string };
 type Ref = { kind: 'ref'; objectNumber: number; generationNumber: number };

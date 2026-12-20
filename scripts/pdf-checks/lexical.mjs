@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -5,8 +6,8 @@ import { join } from 'node:path';
 import { engine, save, sha, sample, out, parse, read, compile } from './support/runtime.mjs';
 
 const {applyPdfDocumentAstMutation:apply}=await engine('document/pdfDocumentAst');
-const {pdfDictValue}=await engine('syntax/pdfValueAccessors');
-const {PdfSyntaxError}=await engine('syntax/pdfSyntaxError');
+const { pdfDictValue } = await installed('document/dist/pdf/syntax/pdfValueAccessors.js');
+const { PdfSyntaxError } = await installed('document/dist/pdf/syntax/pdfSyntaxError.js');
 const syntaxFile='pdf-36-lexical-objects-and-extensions.pdf';
 const taggedFile='pdf-08-tagged-incremental.pdf';
 const ref=(objectNumber,generationNumber=0)=>({kind:'ref',objectNumber,generationNumber});

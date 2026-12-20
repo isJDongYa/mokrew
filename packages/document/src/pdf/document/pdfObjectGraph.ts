@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfObjectGraph.mjs
 import { createPdfIndirectObjectReader } from '../syntax/objectParser/pdfIndirectObjectParser.js';
 import { pdfDictFromValue, pdfNameValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey, } from '../syntax/pdfValues.js';
@@ -92,7 +91,7 @@ function xrefObjectError(entry, parsed) {
         generationNumber, offset, revision:entry.source.revisionIndex, section:entry.source.sectionIndex,
         ...(actual ? {actual} : {})});
 }
-export function parsePdfObjectGraphFromXref(buffer, xref, budget = undefined) {
+export function parsePdfObjectGraphFromXref(buffer, xref, budget?: import('./pdfParseBudget.js').PdfParseBudget) {
     const objects = new Map();
     const objectSources = new Map();
     const readObject=createPdfIndirectObjectReader(buffer);

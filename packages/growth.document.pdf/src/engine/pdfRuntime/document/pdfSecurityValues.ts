@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfSecurityValues.mjs
-import { pdfArrayValue, pdfBooleanValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumericValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, objectKey, } from '../syntax/pdfValues.js';
+import { pdfArrayValue, pdfBooleanValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumericValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 export function pdfSecurityStringToHex(value) {
     return Buffer.from(value, 'latin1').toString('hex');
 }

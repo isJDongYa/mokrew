@@ -1,8 +1,9 @@
+import { installed } from '../../document-check.mjs';
 import { deflateSync } from 'node:zlib';
-import { engine, parse, sha } from './runtime.mjs';
+import { parse, sha } from './runtime.mjs';
 
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
-const { pdfName: name, pdfRef: ref, pdfDict: dict, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { pdfName: name, pdfRef: ref, pdfDict: dict, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const stream = (bytes, entries) => pdfStream(Buffer.from(bytes, 'latin1'), entries);
 const group = Name => dict({ Type: name('OCG'), Name });
 const page = (width, height, contents, Resources, data = {}) => dict({

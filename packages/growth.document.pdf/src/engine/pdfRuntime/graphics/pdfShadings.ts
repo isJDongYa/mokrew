@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfShadings.mjs
-import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { colorFromPdfPaintingSpace, pdfColorComponentCount } from '../color/pdfColorspaces.js';
 import { IDENTITY_PDF_MATRIX, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { resolvePdfMeshShading } from './pdfMeshShadings.js';

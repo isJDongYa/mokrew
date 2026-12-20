@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/objectParser/pdfObjectParser.mjs
 import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
 import { readPdfHexString, readPdfKeyword, readPdfLiteralString, readPdfName, readPdfNumber, } from './pdfObjectParserStrings.js';
 import { isPdfKeyword, isPdfName, } from '../pdfValues.js';

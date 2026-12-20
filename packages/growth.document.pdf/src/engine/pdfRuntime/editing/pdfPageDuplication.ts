@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageDuplication.mjs
 import { cloneTaggedPageAssociations, planPdfTaggedPageDuplication } from './pdfPageTagDuplication.js';
 import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
-import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export function validateDuplicatablePdfPage(model, page) {
     if (!page?.dict || !isPdfDict(page.dict)) {

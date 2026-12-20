@@ -1,4 +1,4 @@
-import { pdfDictValue, pdfIntegerValue, pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
+import { pdfDictValue, pdfIntegerValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 
 export const pdfTransitionStyles = new Set(['Split', 'Blinds', 'Box', 'Wipe', 'Dissolve', 'Glitter', 'R', 'Fly', 'Push', 'Cover', 'Uncover', 'Fade']);

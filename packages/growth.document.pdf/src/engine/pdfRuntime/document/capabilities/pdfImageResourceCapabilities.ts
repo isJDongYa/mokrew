@@ -3,8 +3,8 @@
 import { createPdfImageEncodingContext } from '../../content/pdfStreamContexts.js';
 import { resolvePdfImageMask } from '../../image/pdfImages.js';
 import { resolvePdfImagePixelInfo } from '../../image/pdfImagePixelInfo.js';
-import { pdfBooleanValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, resolvePdfValue, } from '../../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfStream, } from '../../syntax/pdfValues.js';
+import { pdfBooleanValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';
 function isImageXObject(stream) {
     return pdfNameValue(stream.dict.entries.Subtype) === 'Image';

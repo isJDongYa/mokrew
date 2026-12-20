@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { packageFile } from '../document-check.mjs';
+import { installed, packageFile } from '../document-check.mjs';
 import { compareFileEdit, comparePage } from './support/compare-render.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { collection, dates, names, portfolio, withDates } from './support/portfolio-fixtures.mjs';
@@ -12,7 +12,7 @@ import { compile, engine, fixtures, out, parse, sample, save, sha } from './supp
 
 const { readPdfDocumentModel: inspect } = await engine('pdfEngine');
 const { applyPdfDocumentAstMutation: mutate } = await engine('document/pdfDocumentAst');
-const { decodePdfTextString: decode } = await engine('syntax/pdfTextString');
+const { decodePdfTextString: decode } = await installed('document/dist/pdf/syntax/pdfTextString.js');
 const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSession');
 const qpdf = (path, command) => execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), [command, path], { timeout: 30000 });
 const keys = model => names(model).filter((_, i) => i % 2 === 0).map(decode);

@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPopupAnnotationEditing.mjs
-import { isPdfName } from '../syntax/pdfValues.js';
+import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAnnotationCanHavePopup } from '../document/pdfAnnotationTypes.js';
 
 export function validatePdfPopupAnnotationCommand(command, { update = false } = {}) {

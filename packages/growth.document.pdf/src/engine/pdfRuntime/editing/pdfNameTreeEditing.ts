@@ -1,6 +1,6 @@
 import {isDeepStrictEqual} from 'node:util';
-import {isPdfDict,isPdfRef} from '../syntax/pdfValues.js';
-import {encodePdfTextStringHex} from '../syntax/pdfTextString.js';
+import {isPdfDict,isPdfRef} from '@mokrew/document/pdf/syntax/pdfValues';
+import {encodePdfTextStringHex} from '@mokrew/document/pdf/syntax/pdfTextString';
 
 type Dictionary = Record<string,unknown>;
 type Entry = {name:string; value:unknown};

@@ -4,8 +4,8 @@ import { pdfBlendModeFromValue, resolvePdfSoftMask, } from '../../graphics/pdfTr
 import { resolvePdfHalftone } from '../../graphics/pdfHalftones.js';
 import { resolvePdfTransferFunction } from '../../graphics/pdfTransferFunctions.js';
 import { unsupportedPdfPatternOrShadingResources } from '../../graphics/pdfShadingDiagnostics.js';
-import { pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue, } from '../../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfName, isPdfRef, } from '../../syntax/pdfValues.js';
+import { pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfName, isPdfRef, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';
 function numericUnitValue(value) {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;

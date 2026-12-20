@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { skipPdfTrivia } from '../syntax/objectParser/pdfStreamBoundaries.js';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { skipPdfTrivia } from '@mokrew/document/pdf/syntax/objectParser/pdfStreamBoundaries';
 
 const MAX_HINT_BYTES = 32 * 1024 * 1024;
 const MAX_SHARED_REFERENCES = 1_000_000;

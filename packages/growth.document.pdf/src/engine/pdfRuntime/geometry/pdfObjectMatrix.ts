@@ -1,7 +1,7 @@
 import { invertPdfMatrix, multiplyPdfMatrix } from './pdfGeometry.js';
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type Model=ReturnType<typeof parsePdfDocumentModel>;
 type Page=ReturnType<Model['getPages']>[number];

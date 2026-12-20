@@ -34,7 +34,8 @@ const { collectPdfAttachmentContexts } = await installed('growth.document.pdf/di
 const { createPdfIncrementalUpdate, parsePdfDocumentModel } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentModel.js');
 const { inspectPdfSignatures } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfSignatureInspection.js');
 const { pdfSignatureScheme } = await installed('growth.document.pdf/dist/engine/pdfRuntime/document/pdfSignatureCms.js');
-const { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream, resolvePdfArray } = await installed('growth.document.pdf/dist/engine/pdfRuntime/editing/pdfSessionMutationValues.js');
+const { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
+const { resolvePdfArray } = await installed('growth.document.pdf/dist/engine/pdfRuntime/editing/pdfSessionMutationValues.js');
 import { buildXlsxStandardExampleWorkbook, standardFormulaRows, xlsxCoordinateExamples } from './xlsx-standard-example-workbook.mjs';
 import { engineeringRows, xlsxEngineeringSheets } from './xlsx-engineering-cases.mjs';
 import { probabilityRows, xlsxProbabilitySheets } from './xlsx-probability-cases.mjs';

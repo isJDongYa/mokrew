@@ -1,8 +1,8 @@
 // @ts-nocheck
-import {pdfNameValue,pdfNumberArray} from '../syntax/pdfValueAccessors.js';
+import {pdfNameValue,pdfNumberArray} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import {pdfStructureRefKey,pdfStructureResolvedDict,pdfStructureResolvedValue,pdfStructureStringValue} from './pdfDocumentStructureHelpers.js';
 import {normalPdfAnnotationAppearanceValue} from './pdfAnnotationAppearanceResolver.js';
-import {isPdfRef,isPdfStream} from '../syntax/pdfValues.js';
+import {isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 
 const spreadTolerance=0.01;
 const boxNames=[['mediaBox','MediaBox'],['cropBox','CropBox'],['trimBox','TrimBox'],['bleedBox','BleedBox'],['artBox','ArtBox']];

@@ -36,8 +36,8 @@ export async function checkPrintLifetime(ctx){
   await d.observe(button);
   const owner=host.runtime.tree.startById('mokrew.documents');
   const provider=host.runtime.tree.startById('mokrew.document.docx');
-  const {printer}=owner;
-  const service=printer();
+  const {rasterizer}=owner;
+  const service=rasterizer();
   const id=await activeDocument(),before=await d.status(),binding=provider.get(id);
   const report={id,revision:before.revision,binding:before.binding,events:[],jobs:[]};
   const trace=label=>{
@@ -48,11 +48,7 @@ export async function checkPrintLifetime(ctx){
   const gate=Promise.withResolvers();
   let request,active=0;
   const late=[];
-  owner.printer=()=>({
-    labelPrintedPdf(bytes,plan) {
-      if(!request)request={base64:Buffer.from(bytes).toString('base64'),plan:structuredClone(plan)};
-      return service.labelPrintedPdf(bytes,plan);
-    },
+  owner.rasterizer=()=>({
     async rasterPrintedPdf(bytes,plan,signal) {
       const job={sequence:report.jobs.length,input:sha(bytes),pages:plan.length};
       report.jobs.push(job);
@@ -76,6 +72,21 @@ export async function checkPrintLifetime(ctx){
   });
   try {
     await evaluate('('+collectDownloads.toString()+')()');
+    await evaluate(`(() => {
+      const original = window.fetch;
+      window.fetch = function(url, options) {
+        if (typeof options?.body === 'string') {
+          let input;
+          try { input = JSON.parse(options.body) } catch {}
+          if (input?.args?.view === 'word-print-pdf') {
+            const { base64, plan } = input.args;
+            window.printRequest = { base64, plan };
+          }
+        }
+        return original.call(this, url, options);
+      };
+      window.stopPrintCapture = () => { window.fetch = original; delete window.printRequest; delete window.stopPrintCapture; };
+    })()`);
     try {
       await mouseClick(button);
       const print='dialog.word-print-preview[open] [data-word-print-export-pdf]:enabled';
@@ -85,11 +96,12 @@ export async function checkPrintLifetime(ctx){
       await until(()=>evaluate('typeof window.docxThemePdf==="string"'),'capture the actual print PDF');
       const pdf=Buffer.from(await evaluate('window.docxThemePdf'),'base64');
       assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
+      request=await evaluate('window.printRequest');
       assert.equal(request.plan.length,1);
       report.pdf=sha(pdf);report.plan=request.plan;
       writeFileSync(join(out,'printed.pdf'),pdf);
       trace('printed');
-    } finally { await evaluate('window.docxFinishTheme()'); }
+    } finally { await evaluate('window.stopPrintCapture();window.docxFinishTheme()'); }
     if(await evaluate('Boolean(document.querySelector("dialog.word-print-preview[open]"))')){
       await mouseClick('dialog.word-print-preview[open] button[aria-label="关闭"]');
     }
@@ -139,5 +151,5 @@ export async function checkPrintLifetime(ctx){
     await inspect('cold',updated,{released:id,opened:current.id});
     await shot('retained-print-reopened');
     passed('DOCX-07-SV-07');
-  } finally {gate.resolve();owner.printer=printer;}
+  } finally {gate.resolve();owner.rasterizer=rasterizer;}
 }

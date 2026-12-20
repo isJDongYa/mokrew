@@ -1,9 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGeneratedAnnotationAppearances.mjs
-import { decodePdfTextString } from '../syntax/pdfTextString.js';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { parsePdfContentStreamAst } from './pdfContentStream.js';
 import { inheritedPdfFormFieldValue, pdfAcroFormDefaultAppearance, pdfAcroFormDefaultResources, pdfAnnotationBorderWidth, pdfAnnotationIsWidget, pdfAnnotationSubtype, pdfAnnotationSupportsGeneratedAppearance, } from '../document/pdfAnnotationAppearanceResolver.js';
-import { pdfDictFromValue, pdfNameValue, pdfNumericValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { pdfDictFromValue, pdfNameValue, pdfNumericValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { normalizedRect, rgbColor } from './pdfAnnotationAppearanceCommands.js';
 function appendRectAppearance(renderOps, rect, fillColor, strokeColor, borderWidth) {
     renderOps.push({ type: 'save' });

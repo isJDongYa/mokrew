@@ -1,4 +1,4 @@
-import {isPdfDict,isPdfName,isPdfRef,isPdfStream} from '../syntax/pdfValues.js';
+import {isPdfDict,isPdfName,isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {createPdfRenderDocument} from '../pdfEngine.js';
 import type {createPdfDocumentAst} from './pdfDocumentAst.js';
 

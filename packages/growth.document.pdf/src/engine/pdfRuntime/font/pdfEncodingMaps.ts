@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfEncodingMaps.mjs
-import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, } from '../syntax/pdfValues.js';
+import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { glyphNameToUnicode } from './pdfGlyphNames.js';
 import { pdfPredefinedEncodingNames, pdfPredefinedGlyphUnicode } from './pdfStandardEncodingTables.js';
 

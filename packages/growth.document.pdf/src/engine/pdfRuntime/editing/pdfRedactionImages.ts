@@ -7,11 +7,11 @@ import { canonicalPdfStreamFilterName, decodePdfStreamData } from '../filters/pd
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
 import { pdfImageComponentCount, isPdfImageBitsPerComponent } from '../image/pdfImageSamples.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfName, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfName, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { boxPolygon, covers, overlaps, point } from './pdfRedactionCoverage.js';
 import { collectPdfImageUses, imageBounds, imageOwnershipError } from './pdfRedactionImageUses.js';
-import { pdfName, pdfStream } from './pdfSessionMutationValues.js';
+import { pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { jpegDimensions } from './pdfImageReplacement.js';
 
 const formatError = () => new Error('The hit PDF image uses an unsupported pixel encoding, mask or alternate image. No copy was created.');

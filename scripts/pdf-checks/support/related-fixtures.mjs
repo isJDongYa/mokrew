@@ -1,9 +1,10 @@
+import { installed } from '../../document-check.mjs';
 import { deflateSync } from 'node:zlib';
 import { zipSync } from 'fflate';
 import { engine } from './runtime.mjs';
 
-const { pdfName: n, pdfDict: d, pdfRef: ref, pdfStream } = await engine('editing/pdfSessionMutationValues');
-const { writePdfWithFullCrossReference, createPdfFile } = await engine('document/pdfIncrementalUpdate');
+const { pdfName: n, pdfDict: d, pdfRef: ref, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
+const { writePdfWithFullCrossReference, createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const stream = (bytes, entries) => pdfStream(Buffer.from(bytes), entries);
 const objects = values => values.map((value, i) => ({ value, ref: ref(i + 1) }));
 const pages = d({ Type: n('Pages'), Kids: [ref(3)], Count: 1 });

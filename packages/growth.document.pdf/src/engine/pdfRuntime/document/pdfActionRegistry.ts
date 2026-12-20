@@ -1,4 +1,4 @@
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedArray, pdfStructureResolvedDict } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureActionSnapshot } from './pdfActionStructure.js';

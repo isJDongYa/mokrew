@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfStreamFilterStructure.mjs
 import { canonicalPdfStreamFilterName, getPdfStreamDecodeParams, getPdfStreamFilters, } from '../filters/pdfFilters.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey } from './pdfDocumentStructureHelpers.js';
 function cryptStepSnapshot(document, index, name, cryptFilterName) {
     const snapshot = {

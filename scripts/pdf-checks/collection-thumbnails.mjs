@@ -12,7 +12,7 @@ import { compile, engine, fixtures, out, parse, sample, save, sha, verifier } fr
 
 const { create } = await installed('growth.document.pdf/dist/format.js');
 const { collectPdfAttachmentContexts } = await engine('document/pdfAttachmentStructure');
-const { decodePdfTextString: decode } = await engine('syntax/pdfTextString');
+const { decodePdfTextString: decode } = await installed('document/dist/pdf/syntax/pdfTextString.js');
 const { applyPdfDocumentAstMutation: mutate } = await engine('document/pdfDocumentAst');
 const independent = fileURLToPath(new URL('./support/collection-pixels.py', import.meta.url));
 const pixel = (surface, x, y) => [...surface.getContext('2d').getImageData(x, y, 1, 1).data];

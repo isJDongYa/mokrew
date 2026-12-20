@@ -2,11 +2,12 @@
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { createPdfAnnotationSnapshot } from '../document/pdfAnnotationStructure.js';
 import { pdfStructureRefKey, pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { flattenAppearanceObject, planPdfFlattenAppearance } from './pdfFlattenAppearance.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
-import { pdfDict as dict, resolvePdfArray as array, resolvedPdfDict as dictionary } from './pdfSessionMutationValues.js';
+import { resolvePdfArray as array, resolvedPdfDict as dictionary } from './pdfSessionMutationValues.js';
+import { pdfDict as dict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 export function isPdfFlattenCommand(kind) { return kind === 'pdf.deleteFormFields' || kind === 'pdf.flattenFields' || kind === 'pdf.flattenAnnotations'; }
 

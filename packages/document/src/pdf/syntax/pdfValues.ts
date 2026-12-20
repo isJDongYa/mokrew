@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/pdfValues.mjs
 export function objectKey(objectNumber, generationNumber) {
     return `${objectNumber} ${generationNumber}`;
 }

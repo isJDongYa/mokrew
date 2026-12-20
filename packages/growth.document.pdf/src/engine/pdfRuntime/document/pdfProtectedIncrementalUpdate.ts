@@ -1,14 +1,14 @@
 import * as cryptography from 'node:crypto';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import type { PdfRecipientKey } from './pdfPublicKeyProtection.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { authenticatePdfStandardSecurity, pdfAes128ObjectKey, pdfCryptMethodForFilter } from './pdfStandardSecurity.js';
 import { parsePdfFileIdBuffers } from './pdfSecurityValues.js';
 import { sealPdfStandaloneMac, verifyPdfStandaloneMac } from './pdfStandaloneMac.js';
-import { visitSupersededPdfObjects } from './pdfObjectGraph.js';
+import { visitSupersededPdfObjects } from '@mokrew/document/pdf/document/pdfObjectGraph';
 
 type Reference = { objectNumber: number; generationNumber: number };
 type CryptSelection = { name: string; method: 'AESV2' | 'AESV3' | 'AESV4' | 'Identity' };

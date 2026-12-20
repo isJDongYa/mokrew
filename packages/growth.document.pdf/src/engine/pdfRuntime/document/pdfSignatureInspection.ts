@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ContentInfo, SignedData } from 'pkijs';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfSignatureCoverage, declaredPdfSignatureByteRange, formerPdfSignatureObjects } from './pdfSignatureCoverage.js';
@@ -14,7 +14,7 @@ import type { PdfDssNativeEvidence } from './pdfSignatureValidationStore.js';
 import { readPdfValidationStore } from './pdfSignatureValidationStore.js';
 import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import { assessCertifiedPdfChangeScope } from './pdfCertificationChanges.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { derContents, detachedPdfSignatureContents } from './pdfSignatureAsn1.js';
 import { verifyTimestampToken } from './pdfSignatureTimestamp.js';
 import type { PdfTimestampReport, PdfTimestampValidationIdentity } from './pdfSignatureTimestamp.js';

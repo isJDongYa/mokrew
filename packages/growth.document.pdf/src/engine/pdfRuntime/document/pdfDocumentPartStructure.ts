@@ -1,5 +1,5 @@
-import { pdfIntegerValue, pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfDict } from '../syntax/pdfValues.js';
+import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import {
   pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue,
 } from './pdfDocumentStructureHelpers.js';

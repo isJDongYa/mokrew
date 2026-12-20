@@ -1,8 +1,8 @@
 // @ts-nocheck
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfName, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { boxPolygon, covers, normalizedBox, point } from './pdfRedactionCoverage.js';
 
 const invalidOcr = () => new Error('The OCR source geometry could not be verified. No copy was created.');

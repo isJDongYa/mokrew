@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfShapeAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
-import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
-import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
+import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
+import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { pdfPolygonArea } from '../document/pdfAnnotationMeasurement.js';
 import { pdfAnnotationPathCommands, readPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
 import { appendPdfMeasurementCaption, pdfShapeMeasurement, validateAnnotationCalibration } from './pdfAnnotationMeasurementEditing.js';

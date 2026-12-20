@@ -1,4 +1,4 @@
-import { pdfDict, pdfName, pdfRef } from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
+import { pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { preparePdfZeroOffsetRecovery } from './engine/pdfRuntime/document/pdfZeroOffsetRecovery.js';

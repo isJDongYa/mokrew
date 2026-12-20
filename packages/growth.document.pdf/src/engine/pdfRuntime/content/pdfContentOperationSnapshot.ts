@@ -1,9 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfContentOperationSnapshot.mjs
 import { serializePdfOperand } from './pdfOperatorHelpers.js';
-import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
-import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
-import { decodePdfTextString } from '../syntax/pdfTextString.js';
+import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
+import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 
 function markedProperties(property, resourceDictionary, objects) {
     const named = isPdfName(property);

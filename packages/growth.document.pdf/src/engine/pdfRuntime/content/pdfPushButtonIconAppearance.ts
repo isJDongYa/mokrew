@@ -3,7 +3,7 @@ import { extractPdfAnnotationIconFit } from '../document/pdfAnnotationAppearance
 import { pdfAnnotationBorderWidth, pdfPushButtonAppearanceIcon } from '../document/pdfAnnotationAppearanceResolver.js';
 import { enclosingPdfRectangle } from '../geometry/pdfAnnotationGeometry.js';
 import { IDENTITY_PDF_MATRIX } from '../geometry/pdfGeometry.js';
-import { pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
+import { pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 
 const defaultFit = { scaleWhen: 'A', scaleType: 'P', alignment: [.5, .5], fitBounds: false };
 const dict = entries => ({ kind: 'dict', entries });

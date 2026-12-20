@@ -3,9 +3,9 @@ import { assertPdfDocumentAst } from './pdfDocumentAst.js';
 import { encodeEditedPdfContentStream } from './pdfDocumentContentAst.js';
 import { applyPdfMutationToDocumentModel } from './pdfDocumentModel.js';
 import { inspectReachablePdfValues, rewritePdfDocument } from './pdfFullRewrite.js';
-import { createPdfIncrementalUpdate } from './pdfIncrementalUpdate.js';
+import { createPdfIncrementalUpdate } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 import { retirePdfLinearization } from './pdfLinearization.js';
-import { isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { countPdfSignatures } from '../editing/pdfSignatureEditingPolicy.js';
 import type { createPdfProtectedIncrementalUpdate } from './pdfProtectedIncrementalUpdate.js';
 

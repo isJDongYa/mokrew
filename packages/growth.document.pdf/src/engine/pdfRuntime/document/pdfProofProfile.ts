@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
 import { pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue } from './pdfDocumentStructureHelpers.js';
-import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfCmykLabTable } from '../color/pdfCmykClut.js';
 import { transformPdfIccColor } from '../color/pdfIccRuntime.js';

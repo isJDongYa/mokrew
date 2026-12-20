@@ -1,9 +1,10 @@
 // @ts-nocheck
 import { createPdfAuthoredContentStreamAst, readEditedPdfContentStreams,
     readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentContentAst.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream, samePdfRef } from './pdfSessionMutationValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { samePdfRef } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { isolateVectorPaint, validatePdfVectorShape, vectorProgram } from './pdfPageVectorEditing.js';
 import { pdfImageEditContext } from '../content/pdfImageCommands.js';
 import { pdfImportedImage, addPdfImageObjects } from './pdfImageReplacement.js';

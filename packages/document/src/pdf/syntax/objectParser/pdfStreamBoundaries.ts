@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/objectParser/pdfStreamBoundaries.mjs
 import { isPdfRef } from '../pdfValues.js';
 import { PdfSyntaxError } from '../pdfSyntaxError.js';
 function isWhitespaceByte(byte) {

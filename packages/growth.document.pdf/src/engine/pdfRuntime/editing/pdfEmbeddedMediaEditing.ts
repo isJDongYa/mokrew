@@ -4,7 +4,7 @@ import {pdfPlayableMediaType} from '../document/pdfSpecialAnnotationStructure.js
 import {decodePdfAttachmentBase64,validatePdfAttachmentFilename} from './pdfAttachmentEditing.js';
 import {encodeFormValue} from './pdfTextAppearanceEditing.js';
 import {pdfAnnotationTimestampEntries} from './pdfAnnotationReviewEditing.js';
-import {pdfDict as dict,pdfName as name,pdfStream as stream} from './pdfSessionMutationValues.js';
+import { pdfDict as dict, pdfName as name, pdfStream as stream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 function mediaData(command) {
     const bytes=decodePdfAttachmentBase64(command.dataBase64);

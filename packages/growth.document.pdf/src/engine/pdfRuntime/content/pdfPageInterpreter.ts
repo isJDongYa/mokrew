@@ -27,8 +27,8 @@ import { appendPdfInlineImage, applyPdfXObjectOperator } from './pdfXobjectOpera
 import { pdfImageEditContext } from './pdfImageCommands.js';
 import { IDENTITY_PDF_MATRIX, isIdentityPdfMatrix as isIdentityMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform as pageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
-import { isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { createPdfMarkedTextState } from './pdfMarkedText.js';
 import { createPdfPathHitCollector, pdfVectorShapeKey } from './pdfPathHitGeometry.js';
 import { appendPdfHitPath } from './pdfGlyphHitGeometry.js';

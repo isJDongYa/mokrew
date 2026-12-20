@@ -1,9 +1,10 @@
 // @ts-nocheck
 import { pdfAnnotationTabModes } from '../document/pdfAnnotationTabOrder.js';
 import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
-import { pdfName, resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 function widgetsOnPage(model, values) {
     return values.filter(value => pdfNameValue(resolvedPdfDict(model, value)?.entries.Subtype) === 'Widget');

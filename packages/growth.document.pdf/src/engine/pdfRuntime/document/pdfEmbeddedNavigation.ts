@@ -1,6 +1,6 @@
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAnnotationIsVisible } from './pdfAnnotationAppearanceResolver.js';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';

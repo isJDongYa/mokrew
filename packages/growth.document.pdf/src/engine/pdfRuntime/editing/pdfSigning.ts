@@ -12,7 +12,7 @@ import { requestPdfTimestamp } from './pdfTimestampAuthority.js';
 import { canAppendPdfDocumentTimestamp } from './pdfDocumentTimestamp.js';
 import { pdfSignatureCoverage } from '../document/pdfSignatureCoverage.js';
 import { pdfSignatureRefKey } from '../document/pdfSignatureDeclarations.js';
-import { isPdfDict } from '../syntax/pdfValues.js';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { loadPdfSigningMaterial } from './pdfSigningIdentity.js';
 import { preparePdfSigningDraft, signingByteRangePlaceholders } from './pdfSigningDraft.js';
 import { pdfSigningPlan, signingPolicyReason, signingTrailerEntries } from './pdfSigningPolicy.js';
@@ -20,7 +20,7 @@ import { pdfSigningFilter, pdfSigningSubFilter as cades, requirePdfSigningSeedCe
 import type { PdfExplicitSigningPolicy } from './pdfSigningSeed.js';
 import { checkedStaticSigningRevision, checkedStaticSigningSource, staticQualitySubFilter, staticSigningBuildProperties }
   from './pdfSigningStaticQuality.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type SigningMaterial = Awaited<ReturnType<typeof loadPdfSigningMaterial>>[number];
 const dataOid = '1.2.840.113549.1.7.1';

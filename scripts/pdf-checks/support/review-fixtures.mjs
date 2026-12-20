@@ -1,7 +1,8 @@
+import { installed } from '../../document-check.mjs';
 import { compile, engine, parse, sample, sha } from './runtime.mjs';
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const { applyPdfDocumentAstMutation: apply } = await engine('document/pdfDocumentAst');
-const { pdfRef: ref, pdfName: n, pdfDict: d, pdfStream, maxPdfObjectNumber } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref, pdfName: n, pdfDict: d, pdfStream, maxPdfObjectNumber } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const stream = (body, entries) => pdfStream(Buffer.from(body), entries);
 
 function objectsFor(version) {

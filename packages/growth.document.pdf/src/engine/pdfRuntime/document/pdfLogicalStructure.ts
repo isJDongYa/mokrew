@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfLogicalStructure.mjs
-import { pdfArrayValue, pdfNameValue, pdfNumericValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, } from '../syntax/pdfValues.js';
+import { pdfArrayValue, pdfNameValue, pdfNumericValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureStringValue, pdfStructureValueType, } from './pdfDocumentStructureHelpers.js';
 function extractRoleMap(document, root) {
     const roleMap = pdfStructureResolvedDict(document, root.entries.RoleMap);

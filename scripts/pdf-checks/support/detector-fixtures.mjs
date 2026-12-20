@@ -1,8 +1,9 @@
+import { installed } from '../../document-check.mjs';
 import { deflateSync } from 'node:zlib';
-import { engine, sha } from './runtime.mjs';
+import { sha } from './runtime.mjs';
 
-const { writePdfWithFullCrossReference } = await engine('document/pdfIncrementalUpdate');
-const { pdfName: n, pdfDict: d, pdfRef: ref, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { writePdfWithFullCrossReference } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { pdfName: n, pdfDict: d, pdfRef: ref, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const width = 32, height = 8;
 const alphaProfile = [32, 96, 160, 224], matte = [.1, .3, .55];
 const background = [57, 89, 126], subject = [203, 94, 42];

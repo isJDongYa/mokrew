@@ -1,8 +1,9 @@
+import { installed } from '../../document-check.mjs';
 import { compile, engine, parse, sha } from './runtime.mjs';
 
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
-const { pdfRef: ref, pdfDict: d, pdfName: n, pdfStream } = await engine('editing/pdfSessionMutationValues');
-const { encodePdfTextStringHex } = await engine('syntax/pdfTextString');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { pdfRef: ref, pdfDict: d, pdfName: n, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
+const { encodePdfTextStringHex } = await installed('document/dist/pdf/syntax/pdfTextString.js');
 const { applyPdfDocumentAstMutation: mutate } = await engine('document/pdfDocumentAst');
 const typed = (kind, fields) => d({ Type: n(kind), ...fields });
 const unicode = value => ({ kind: 'hex-bytes', data: Buffer.from(encodePdfTextStringHex(value), 'hex') });

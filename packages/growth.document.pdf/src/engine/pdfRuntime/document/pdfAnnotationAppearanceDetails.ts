@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationAppearanceDetails.mjs
-import { pdfNameValue, pdfNumberArray, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 function refSnapshot(value) {
     return isPdfRef(value) ? pdfStructureRefKey(value) ?? undefined : undefined;

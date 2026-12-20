@@ -1,8 +1,8 @@
 // @ts-nocheck
 import { readFileSync } from 'node:fs';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { pdfNumericValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNumericValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const hexPair=/<([0-9A-Fa-f\x00\x09\x0a\x0c\x0d\x20]+)>/gu;
 export function pdfCmapSourceHex(hex) {

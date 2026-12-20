@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { packageFile } from '../document-check.mjs';
+import { installed, packageFile } from '../document-check.mjs';
 import { compareFileEdit } from './support/compare-render.mjs';
 import { faxChart } from './support/fax-fixture.mjs';
 import { checkedEdit } from './support/history.mjs';
@@ -13,7 +13,7 @@ import { compile, engine, fixtures, out, parse, sample, save, sha, verifier } fr
 
 const { decodePdfStreamData: decode } = await engine('filters/pdfFilters');
 const { applyPdfDocumentAstMutation: mutate } = await engine('document/pdfDocumentAst');
-const { pdfDict: dict } = await engine('editing/pdfSessionMutationValues');
+const { pdfDict: dict } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const tiff = fileURLToPath(new URL('./support/fax-strip.py', import.meta.url));
 const directory = 'arlington-fax-rows/';
 const manifest = JSON.parse(sample(directory + 'manifest.json'));

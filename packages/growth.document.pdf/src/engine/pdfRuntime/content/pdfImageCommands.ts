@@ -10,8 +10,8 @@ import { pdfStreamStorageDictionary, resolvePdfStreamStorage } from '../filters/
 import { canonicalPdfStreamFilterName } from '../filters/pdfFilters.js';
 import { resolvePdfImageMask, } from '../image/pdfImages.js';
 import { pdfStencilSoftMask } from '../image/pdfImageAlpha.js';
-import { pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, objectKey, } from '../syntax/pdfValues.js';
+import { pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decomposePdfImagePlacement, pdfImageOpacityResource } from './pdfImagePlacement.js';
 export function createPdfImageMaskCommand(stream,fillColor,context,{external=false}={}) {
     const mask = resolvePdfImageMask(context, stream);

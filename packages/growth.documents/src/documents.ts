@@ -1,3 +1,4 @@
+import { labelPrintedPdf } from '@mokrew/document/pdf/printed-pages';
 import { projectDocument, reviewDocument } from './read-projection.js';
 import type { DocumentReviews } from './compatibility/index.js';
 import { type Binding, DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
@@ -9,7 +10,7 @@ import type { Operations } from '@mokrew/contracts/operations';
 import { documentEngine, pdfAccessPermissions } from '@mokrew/contracts/document-engine';
 import { pdfCertificateRequiredCode, pdfExternalXrefFileLimit, pdfExternalXrefName,
   pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
-import type { CreateDocxEngine, CreatePdfEngine, CreatePptxEngine, CreateXlsxEngine, DocumentEngine, Format, OpenDocument, PdfAccessPermission, PdfProtectionEngine, PdfProtectionSettings, PdfSigningEngine, PdfSigningRequest, PrintPdfEngine, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts/document-engine';
+import type { CreateDocxEngine, CreatePdfEngine, CreatePptxEngine, CreateXlsxEngine, DocumentEngine, Format, OpenDocument, PdfAccessPermission, PdfProtectionEngine, PdfProtectionSettings, PdfSigningEngine, PdfSigningRequest, PrintRasterizer, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts/document-engine';
 import { versionOf } from '@mokrew/contracts/file-text';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import type { ConversationReference } from '@mokrew/contracts/references';
@@ -200,7 +201,7 @@ export class Documents {
     private readonly formatEngine: (format: Format) => DocumentEngine | undefined,
     readonly context: (args: Record<string, unknown>, signal: AbortSignal) => ToolContext,
     private readonly scanner?: () => ScanPdfEngine | undefined,
-    private readonly printer?: () => PrintPdfEngine | undefined,
+    private readonly rasterizer?: () => PrintRasterizer | undefined,
     private readonly signer?: () => PdfSigningEngine | undefined,
     private readonly protector?: () => PdfProtectionEngine | undefined,
     private readonly createDocx?: () => CreateDocxEngine | undefined, private readonly createXlsx?: () => CreateXlsxEngine | undefined,
@@ -1353,8 +1354,6 @@ export class Documents {
   private async finalizeOfficePrint(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
     const sheetImage = request.view === 'sheet-print-images';
     if (entry.format !== (sheetImage ? 'xlsx' : 'docx') || entry.revision !== request.revision) throw new Error('请重新打开当前文档的打印预览');
-    const printer = this.printer?.();
-    if (!printer) throw new Error('PDF 打印引擎不可用');
     const input = string(request.base64, '打印 PDF');
     const pdf = Buffer.from(input, 'base64');
     if (pdf.subarray(0, 5).toString() !== '%PDF-' || !Array.isArray(request.plan) || !request.plan.length
@@ -1394,8 +1393,10 @@ export class Documents {
       }
       return page;
     });
-    const bytes = printer.labelPrintedPdf(pdf, plan);
+    const bytes = labelPrintedPdf(pdf, plan);
     if (request.view === 'word-print-images' || sheetImage) {
+      const printer = this.rasterizer?.();
+      if (!printer) throw new Error('未安装打印图像渲染服务');
       const images = await printer.rasterPrintedPdf(bytes, plan, signal ?? new AbortController().signal);
       return { document: this.view(entry), content: { images } };
     }

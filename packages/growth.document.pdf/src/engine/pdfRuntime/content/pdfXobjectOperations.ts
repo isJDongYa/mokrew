@@ -3,8 +3,8 @@
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { resolvePdfShading } from '../graphics/pdfShadings.js';
 import { resolvePdfTransparencyGroup } from '../graphics/pdfTransparency.js';
-import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, isPdfRef, } from '../syntax/pdfValues.js';
+import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, isPdfRef, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfInlineImageEditName, pdfInlineImageResourceId } from '../document/pdfResourceIds.js';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { createPdfImageMaskCommand, createPdfImageCommand, createPdfImageResourceSnapshot, createPdfInlineImageCommand, } from './pdfImageCommands.js';

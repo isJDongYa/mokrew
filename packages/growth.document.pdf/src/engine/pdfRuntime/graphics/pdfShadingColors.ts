@@ -3,8 +3,8 @@
 import { colorFromPdfPaintingSpace, resolvePdfImageColorSpace, resolvePdfPaintingColorSpace, } from '../color/pdfColorspaces.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { evaluatePdfShadingFunctions, pdfFunctionGradientComponentStops, } from '../functions/pdfFunctions.js';
-import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfName } from '../syntax/pdfValues.js';
+import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 export function createPdfShadingFunctionContext(objects) {
     const cache = new WeakMap();
     return {

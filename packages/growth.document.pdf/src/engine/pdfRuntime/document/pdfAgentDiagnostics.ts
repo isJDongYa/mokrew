@@ -1,5 +1,5 @@
 
-import { objectKey } from '../syntax/pdfValues.js';
+import { objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 
 type Ast = ReturnType<typeof createPdfDocumentAst>;

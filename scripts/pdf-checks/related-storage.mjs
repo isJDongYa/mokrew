@@ -14,7 +14,7 @@ const { create } = await installed('growth.document.pdf/dist/format.js');
 const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSession');
 const { extractPdfAttachments, readPdfFileAttachmentBytes } = await engine('document/pdfAttachmentStructure');
 const { applyPdfDocumentAstMutation: mutate } = await engine('document/pdfDocumentAst');
-const { pdfRef: ref, pdfName: n, pdfDict: d } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref, pdfName: n, pdfDict: d } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const qpdf = (...args) => processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), args, { timeout: 30000 });
 
 function fixture(folder, manifestFile, build) {

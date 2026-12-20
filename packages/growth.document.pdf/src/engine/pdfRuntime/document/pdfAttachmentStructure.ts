@@ -1,9 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAttachmentStructure.mjs
-import { pdfDictValue, pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfDictValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { pdfThumbnailSource, readPdfThumbnail } from './pdfAuthoredThumbnail.js';
 import { readPdfAttachmentCollection } from './pdfAttachmentCollection.js';
 import { collectPdfNameTree, pdfStructureFirstStreamEntry, pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';

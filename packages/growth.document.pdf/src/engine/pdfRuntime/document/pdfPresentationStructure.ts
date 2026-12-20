@@ -1,6 +1,6 @@
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
-import { pdfDictValue, pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfDictValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';
 import type { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
 import { pdfStructureRefSnapshot, pdfStructureResolvedDict, pdfStructureResolvedValue } from './pdfDocumentStructureHelpers.js';

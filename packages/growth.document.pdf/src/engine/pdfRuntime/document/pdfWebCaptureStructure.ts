@@ -1,8 +1,8 @@
 import {
     collectPdfNameTree, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue,
 } from './pdfDocumentStructureHelpers.js';
-import { pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export function extractPdfWebCapture(document: Parameters<typeof pdfStructureResolvedValue>[0]) {
     const info = pdfStructureResolvedDict(document,document.catalog.entries.SpiderInfo);

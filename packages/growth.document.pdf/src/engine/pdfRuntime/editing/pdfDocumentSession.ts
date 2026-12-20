@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfDocumentSession.mjs
-import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createPdfFreeTextAppearanceStream, pdfFreeTextEntries, pdfFreeTextStyle, validatePdfFreeTextCommand, } from './pdfFreeTextEditing.js';
 import { createPdfInkAppearanceStream, pdfInkStyle, validatePdfInkCommand, } from './pdfInkEditing.js';
 import { createPdfShapeAnnotationAppearanceStream, PDF_SHAPE_ANNOTATION_TYPES, pdfShapeAnnotationStyle, validatePdfShapeAnnotationCommand, writePdfShapeProperties } from './pdfShapeAnnotationEditing.js';
@@ -34,7 +34,8 @@ import { editPdfDocumentAst } from './pdfDocumentEditor.js';
 import { planPdfPageStitch } from './pdfPageStitch.js';
 import { planPdfContentTransform, validatePdfContentTransform } from './pdfPageContentTransform.js';
 import { stagePdfAuthoredContentDrafts } from './pdfAuthoredContentDraft.js';
-import { appendPdfPageContent, maxPdfObjectNumber as maxObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream, resolvePdfArray as resolveArray, resolvedPdfDict as resolvedDict, samePdfRef as sameRef, setPdfNormalAppearance } from './pdfSessionMutationValues.js';
+import { appendPdfPageContent, resolvePdfArray as resolveArray, resolvedPdfDict as resolvedDict, samePdfRef as sameRef, setPdfNormalAppearance } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber as maxObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
 import { validatePdfNamedDestinationCommand, writePdfNamedDestinations } from './pdfNamedDestinationEditing.js';
 import { applyPdfPageImageCommand, appendPdfPageImageContent } from './pdfImageReplacement.js';
@@ -57,7 +58,7 @@ import { applyPdfFormCommandValues, applyPdfStandardCalculations, validatePdfFor
 import { createPdfOptionalContentMutation, isPdfOptionalContentCommand, validatePdfOptionalContentCommand } from './pdfOptionalContentEditing.js';
 import { validatePdfTabOrder, writePdfTabOrder } from './pdfTabOrderEditing.js';
 import { createPdfDocumentAst, createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
-import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { validatePdfFormDefinition, writePdfFormDefinition } from './pdfFormDefinitionEditing.js';
 import { validatePdfFormFieldCreation, validatePdfFormFieldDuplicate, writePdfFormFieldCreation, writePdfFormFieldDuplicate } from './pdfFormFieldCreation.js';
 import { planPdfFormImport } from './pdfFormInterchange.js';

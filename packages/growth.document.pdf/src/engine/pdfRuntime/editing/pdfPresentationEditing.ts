@@ -1,8 +1,8 @@
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfTransitionStyles } from '../document/pdfPresentationStructure.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict } from '../syntax/pdfValues.js';
-import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Fields = Record<string, unknown>;
 type PagePresentation = { duration?: number | null; transition?: Fields | null };

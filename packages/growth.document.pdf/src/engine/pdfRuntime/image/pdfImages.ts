@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfImages.mjs
-import { pdfBooleanValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfBooleanValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { decodeJpxImageStream } from './pdfImagePixelInfo.js';
 function booleanValue(value) {
     return pdfBooleanValue(value) === true;

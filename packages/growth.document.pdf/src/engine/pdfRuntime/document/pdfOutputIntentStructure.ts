@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfOutputIntentStructure.mjs
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
+import { pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 function refSnapshot(value) {
     return pdfStructureRefKey(value) ?? undefined;

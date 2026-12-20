@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import { compile, engine, out, parse, read, sample, save, sha, verifier } from './support/runtime.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -5,8 +6,8 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const {createPdfIncrementalUpdate:append}=await engine('document/pdfIncrementalUpdate');
-const {collectPdfPages}=await engine('document/pdfPageTree');
+const { createPdfIncrementalUpdate:append } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { collectPdfPages } = await installed('document/dist/pdf/document/pdfPageTree.js');
 const {createPdf2DocumentSession:open}=await engine('editing/pdfDocumentSession');
 const file='pdf-35-canal-survey-page-tree.pdf',source=sample(file);
 const original=parse(source);

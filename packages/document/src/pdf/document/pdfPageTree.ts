@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfPageTree.mjs
 import { pdfDictFromValue, pdfDictValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '../syntax/pdfValues.js';
 const PAGE_TREE_DEPTH_LIMIT = 256;

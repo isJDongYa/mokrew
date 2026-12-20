@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfPageLabelStructure.mjs
-import { pdfDictValue, pdfIntegerValue, pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { pdfDictValue, pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { collectPdfNumberTree } from './pdfCatalogResources.js';
 import { pdfStructureResolvedDict, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 

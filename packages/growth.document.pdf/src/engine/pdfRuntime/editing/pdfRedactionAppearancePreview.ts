@@ -1,11 +1,11 @@
 // @ts-nocheck
 import { pdfRedactionPath, pdfRedactionPolygons } from '../geometry/pdfRedactionGeometry.js';
-import { decodePdfTextString } from '../syntax/pdfTextString.js';
-import { pdfNameValue, pdfNumberArray } from '../syntax/pdfValueAccessors.js';
-import { isPdfStream } from '../syntax/pdfValues.js';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
+import { pdfNameValue, pdfNumberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { existingPdfAnnotationContext } from './pdfAnnotationEditingContext.js';
 import { pdfAuthoredContentDraft, stagePdfAuthoredContentDrafts } from './pdfAuthoredContentDraft.js';
-import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 function exactRgb(value) {
     const rgb = pdfNumberArray(value);

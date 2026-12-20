@@ -9,8 +9,8 @@ import { locatePdfSignatureFields, pdfSignatureRefKey } from '../document/pdfSig
 import { inspectPdfSignatures } from '../document/pdfSignatureInspection.js';
 import { maxTimestampReply } from '../document/pdfSignatureTimestamp.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from './pdfSessionMutationValues.js';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { preparePdfSigningDraft, signingByteRangePlaceholders } from './pdfSigningDraft.js';
 import { signingTrailerEntries } from './pdfSigningPolicy.js';
 import { requestPdfTimestamp } from './pdfTimestampAuthority.js';

@@ -3,7 +3,8 @@ import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { isPdfPushbuttonField } from './pdfButtonFieldEditing.js';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
 import { pdfResetFormFields } from './pdfFormResetEditing.js';
-import { pdfDict, pdfName, resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 export function planPdfFormAction(model, command) {

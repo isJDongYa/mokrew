@@ -6,8 +6,8 @@ import { pdfFreeTextAppearanceProgram, pdfFreeTextStyle } from '../editing/pdfFr
 import { inheritedPdfFormFieldValue, pdfAnnotationAppearanceStream, pdfAnnotationIsVisible, pdfGeneratedFreeTextInputs } from '../document/pdfAnnotationAppearanceResolver.js';
 import {pdfModelMarkupIsVisible} from '../model3d/pdfModelViewDetails.js';
 import { pdfAnnotationAppearancePlacement } from '../geometry/pdfAnnotationGeometry.js';
-import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { createPdfInlineImageCommand } from './pdfImageCommands.js';
 import { createPdfPushButtonIconAppearance } from './pdfPushButtonIconAppearance.js';

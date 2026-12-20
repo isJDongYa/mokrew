@@ -1,9 +1,9 @@
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
 import { collectPdfNameTree } from '../document/pdfDocumentStructureHelpers.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
-import { pdfDict, pdfName, pdfRef } from './pdfSessionMutationValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { isDeepStrictEqual } from 'node:util';
 
 type Model=ReturnType<typeof parsePdfDocumentModel>;

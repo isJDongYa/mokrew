@@ -3,8 +3,8 @@
 import { decomposePdfImagePlacement, pdfImageOpacityResource, pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
 import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { pdfInlineImageEditName } from '../document/pdfResourceIds.js';
-import { isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfDict, pdfName, pdfStream } from './pdfSessionMutationValues.js';
+import { isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDict, pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { addPdfImageObjects, pdfAddedImagePlan, pdfImageReplacementContext, pdfImportedImage } from './pdfImageReplacement.js';
 
 const TARGET_FIELDS = [

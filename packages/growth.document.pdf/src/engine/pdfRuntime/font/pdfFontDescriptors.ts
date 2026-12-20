@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfFontDescriptors.mjs
-import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 export function descendantFontValue(objects, fontDict) {
     const descendants = dictValue(objects, fontDict, 'DescendantFonts');
     return Array.isArray(descendants) ? descendants[0] : undefined;

@@ -1,6 +1,6 @@
 import {readPdfDocumentContentStreamAst} from '../document/pdfDocumentContentAst.js';
 import {pdfPageToUserTransform,pdfPageUserSpaceTransform,pdfPageViewportSize} from '../geometry/pdfPageGeometry.js';
-import {pdfDict,pdfName} from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Role='watermark'|'header'|'footer'|'page-number'|'bates';
 type Group={role:Role;id:string;policy?:'sequence'|'fixed';start?:number;prefix?:string};

@@ -6,8 +6,8 @@ import type { createPdfPreviewDocumentSourceFromModel } from './engine/pdfRuntim
 import { pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 import { transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
 import { parsePdfImageResourceId } from './engine/pdfRuntime/document/pdfResourceIds.js';
-import { isPdfDict, isPdfRef } from './engine/pdfRuntime/syntax/pdfValues.js';
-import { resolvePdfValue } from './engine/pdfRuntime/syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { resourceUrl } from '@mokrew/document/native';
 import { adjustScan, editsScanPixels } from './scan-filters.js';
 import type { ScanFilter, ScanRect, ScanScope } from './scan-filters.js';

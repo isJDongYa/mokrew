@@ -1,11 +1,11 @@
 // @ts-nocheck
 // ISO 32000-2 clause 12.7.8. Import field values from the FDF root only.
-import { parsePdfObjectGraphFromXref } from './pdfObjectGraph.js';
+import { parsePdfObjectGraphFromXref } from '@mokrew/document/pdf/document/pdfObjectGraph';
 import { parsePdfCrossReference } from './pdfXref.js';
-import { PdfObjectParser, parsePdfIndirectObjectAt } from '../syntax/objectParser/pdfObjectParser.js';
-import { matchesPdfKeyword, skipPdfTrivia } from '../syntax/objectParser/pdfStreamBoundaries.js';
-import { isPdfDict, isPdfKeyword, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { PdfObjectParser, parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { matchesPdfKeyword, skipPdfTrivia } from '@mokrew/document/pdf/syntax/objectParser/pdfStreamBoundaries';
+import { isPdfDict, isPdfKeyword, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import { validatePdfExchangeIds } from './pdfXfdf.js';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';

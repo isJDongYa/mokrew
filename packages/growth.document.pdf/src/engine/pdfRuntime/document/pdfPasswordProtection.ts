@@ -1,13 +1,13 @@
 import * as cryptography from 'node:crypto';
 import type { PdfAccessPermission, PdfPasswordProtectionSettings } from '@mokrew/contracts/document-engine';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { countPdfSignatures } from '../editing/pdfSignatureEditingPolicy.js';
-import { pdfDict, pdfName, pdfRef } from '../editing/pdfSessionMutationValues.js';
+import { pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { createPdfDocumentAst } from './pdfDocumentAst.js';
 import { materializePdfDocumentAst } from './pdfDocumentCompiler.js';
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';
-import { writePdfWithFullCrossReference } from './pdfIncrementalUpdate.js';
+import { writePdfWithFullCrossReference } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 import { preparePdfPassword } from './pdfPasswordPreparation.js';
 import { buildPdfStandardAes256Entries } from './pdfStandardAes256Security.js';
 

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfEditingValidation.mjs
-import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
-import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
+import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export function validatePageBox(value, label) {
     if (!Array.isArray(value) || value.length !== 4 || value.some((item) => !Number.isFinite(item))) {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { skipPdfTrivia } from '../syntax/objectParser/pdfStreamBoundaries.js';
-import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { skipPdfTrivia } from '@mokrew/document/pdf/syntax/objectParser/pdfStreamBoundaries';
+import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { countPdfSignatures } from '../editing/pdfSignatureEditingPolicy.js';
 import { applyPdfDocumentAstMutation, createPdfDocumentAst } from './pdfDocumentAst.js';
 import { parsePdfZeroOffsetRecoveryModel } from './pdfDocumentModel.js';

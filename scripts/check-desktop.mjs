@@ -3437,7 +3437,7 @@ try {
     const pdfEnginePath = join(tree, 'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime');
     const { createPdf2DocumentSession } = await import(pathToFileURL(join(pdfEnginePath, 'editing/pdfDocumentSession.js')));
     const { createPdfIncrementalUpdate } = await import(pathToFileURL(join(pdfEnginePath, 'document/pdfDocumentModel.js')));
-    const { pdfName, pdfStream } = await import(pathToFileURL(join(pdfEnginePath, 'editing/pdfSessionMutationValues.js')));
+    const { pdfName, pdfStream } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/pdf/syntax/pdfObjectValues.js')));
     const originalScan = 'pdf-23-mixed-scan-image-reference.pdf';
     const model = createPdf2DocumentSession(originalScan, readFileSync(join(project, originalScan))).ast().model;
     writeFileSync(join(project, 'partially-damaged-scan.pdf'), createPdfIncrementalUpdate(model, { objects: [

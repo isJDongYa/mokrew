@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { assignedBreaks, verifyReadingTags } from './pdfReadingEvidence.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { substitutePdfTextItems } from '../content/pdfMarkedText.js';
 
 function ocrWordSpacing(items) {

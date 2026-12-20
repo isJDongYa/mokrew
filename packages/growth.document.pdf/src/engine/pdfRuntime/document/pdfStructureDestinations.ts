@@ -1,7 +1,7 @@
 // @ts-nocheck
 // ISO 32000-2 §12.3.2.3. Keep tagged destinations separate from their physical fallback.
-import {pdfNameValue} from '../syntax/pdfValueAccessors.js';
-import {isPdfRef} from '../syntax/pdfValues.js';
+import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import {isPdfRef} from '@mokrew/document/pdf/syntax/pdfValues';
 import {collectPdfNameTree,pdfStructureRefKey,pdfStructureResolvedDict,pdfStructureResolvedValue,pdfStructureStringValue} from './pdfDocumentStructureHelpers.js';
 
 const fitArity=new Map([['Fit',0],['FitB',0],['FitH',1],['FitV',1],['FitBH',1],['FitBV',1],['XYZ',3],['FitR',4]]);

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdfCapabilities.mjs
-import { pdfNameValue } from '../../syntax/pdfValueAccessors.js';
-import { isPdfStream } from '../../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue, featureFromCapabilityIssues, } from './pdfCapabilityIssues.js';
 import { analyzePdfAnnotationRenderingCapabilities, PDF_ANNOTATION_APPEARANCE_GENERATION_DETAIL, PDF_FORM_WIDGET_APPEARANCE_GENERATION_DETAIL, } from './pdfAnnotationRenderCapabilities.js';
 import { analyzePdfPageResourceCapabilities } from './pdfCapabilityResources.js';

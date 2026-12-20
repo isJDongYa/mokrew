@@ -1,11 +1,12 @@
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentContentAst.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
-import { serializePdfNumber } from '../document/pdfIncrementalUpdate.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { serializePdfNumber } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
-import { maxPdfObjectNumber, pdfDict, pdfRef, samePdfRef } from './pdfSessionMutationValues.js';
+import { samePdfRef } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ref=ReturnType<typeof pdfRef>;
 type Entries=Record<string,unknown>;

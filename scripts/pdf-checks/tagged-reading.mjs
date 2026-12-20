@@ -11,7 +11,7 @@ import { canvas, environmentBonds, raster } from './support/raster.mjs';
 import { engine, fixtures, out, parse, sample, save, sha, verifier } from './support/runtime.mjs';
 
 const { createPdfPreviewDocumentSourceFromAst: reader, readPdfDocumentBuffer: inspect } = await engine('pdfEngine');
-const { pdfRef: ref } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const pageMove = (pageNumber, position) => ({ operation: 'movePage', pageNumber, position });
 const text = row => row.text;
 const line = row => row.readingLine;

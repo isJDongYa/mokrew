@@ -3,8 +3,8 @@
 import { decodePdfEmbeddedStreamData, pdfStreamStorageDictionary, resolvePdfStreamStorage } from '../filters/pdfEmbeddedStreamData.js';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { evaluatePdfFunctionValue, } from '../functions/pdfFunctions.js';
-import { resolvePdfValue as resolveValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfStream } from '../syntax/pdfValues.js';
+import { resolvePdfValue as resolveValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 export function decodePdfStream(stream, objects = undefined) {
     return decodePdfEmbeddedStreamData(objects, stream);
 }

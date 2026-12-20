@@ -1,7 +1,7 @@
 import { fromBER } from 'asn1js';
 import { ContentInfo, EnvelopedData } from 'pkijs';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
-import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfSecurityNameOrUndefined, pdfSecurityResolvedDict } from './pdfSecurityValues.js';
 
 const PUBLIC_KEY_FILTERS = new Set(['Adobe.PubSec', 'Adobe.PPKLite', 'Entrust.PPKEF']);

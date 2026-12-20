@@ -1,5 +1,5 @@
 import { readPdfAstContentStream, type createPdfDocumentAst } from './pdfDocumentAst.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type Ast=ReturnType<typeof createPdfDocumentAst>;
 type ImageCommand={kind:string;pageNumber:number;target?:{transformOperatorIndex?:number;nested?:unknown}};

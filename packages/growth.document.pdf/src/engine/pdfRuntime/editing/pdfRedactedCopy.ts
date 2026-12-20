@@ -11,14 +11,15 @@ import { inspectReachablePdfValues, omitPdfValue } from '../document/pdfFullRewr
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
 import { pdfRedactionPolygons } from '../geometry/pdfRedactionGeometry.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { verifyNativePdfOcrBounds } from './pdfRedactionOcr.js';
 import { createPdfPathRedactionPlanner } from './pdfRedactionPaths.js';
 import { createPdfOptionalContentVisibilityContext } from '../content/pdfOptionalContentVisibility.js';
 import { preparePdfImageRedaction } from './pdfRedactionImages.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
-import { maxPdfObjectNumber, pdfDict, pdfRef, pdfStream, resolvePdfArray } from './pdfSessionMutationValues.js';
+import { resolvePdfArray } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { assertNonTextDisjoint, boxPolygon, covers, expandedPolygon, normalizedBox, outlinePolygon,
     overlaps, point, strokePadding } from './pdfRedactionCoverage.js';
 

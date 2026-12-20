@@ -2,9 +2,9 @@ import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { parsePdfContentStreamAst, serializePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { pdfStructureRefKey, pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict } from '../syntax/pdfValues.js';
-import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 type Entries = Record<string, unknown>;

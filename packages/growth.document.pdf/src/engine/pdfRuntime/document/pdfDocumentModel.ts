@@ -1,19 +1,19 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentModel.mjs
-import { PdfParseBudget } from './pdfParseBudget.js';
-import { pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfStream, isPdfDict, isPdfName, isPdfRef, objectKey, } from '../syntax/pdfValues.js';
-import { PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
+import { PdfParseBudget } from '@mokrew/document/pdf/document/pdfParseBudget';
+import { pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfStream, isPdfDict, isPdfName, isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
+import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { effectivePdfVersion, parsePdfDocumentHeader } from './pdfDocumentHeader.js';
-import { recoverPdfPageTree } from './pdfPageTree.js';
-import { decryptPdfObjects, findPdfCatalog, indexPdfObjectReferences, parsePdfObjectGraphFromXref, } from './pdfObjectGraph.js';
+import { effectivePdfVersion, parsePdfDocumentHeader } from '@mokrew/document/pdf/document/pdfVersion';
+import { recoverPdfPageTree } from '@mokrew/document/pdf/document/pdfPageTree';
+import { decryptPdfObjects, findPdfCatalog, indexPdfObjectReferences, parsePdfObjectGraphFromXref, } from '@mokrew/document/pdf/document/pdfObjectGraph';
 import { expandPdfObjectStreams } from './pdfObjectStreams.js';
 import { createPdfSecurityContext } from './pdfSecurity.js';
 import { pdfSignatureCoverage } from './pdfSignatureCoverage.js';
 import { parsePdfCrossReference, } from './pdfXref.js';
 import { inheritPdfDocumentContentStreams } from './pdfDocumentContentAst.js';
-export { createPdfIncrementalUpdate } from './pdfIncrementalUpdate.js';
+export { createPdfIncrementalUpdate } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 // Only the explicit recovery-copy planner may set this key. A normal open
 // (including a read-only tool request) always checks every live xref entry.
 const isolateZeroOffsets = Symbol('isolate zero-offset xref entries');

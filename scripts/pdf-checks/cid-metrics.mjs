@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,11 +8,11 @@ import { compareEdit, comparePage } from './support/compare-render.mjs';
 import { engine, fixtures, out, parse, sample, save, sha } from './support/runtime.mjs';
 
 const { createPdfPreviewDocumentSourceFromAst: reader, readPdfDocumentBuffer: inspect } = await engine('pdfEngine');
-const { pdfDict: dict, pdfName: name, pdfRef: ref, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { pdfDict: dict, pdfName: name, pdfRef: ref, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const { parsePdfToUnicodeCMap } = await engine('font/pdfToUnicodeCmap');
 const { readPdfSfntTables, pdfSfntTableSlice } = await engine('font/pdfTruetypeReader');
 const { decodePdfEmbeddedStreamData: decode } = await engine('filters/pdfEmbeddedStreamData');
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const metricsFile = 'arlington-cid-metrics/pdf17-cid-truetype-opentype-metrics.pdf';
 
 function checkResources(resources) {

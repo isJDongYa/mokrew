@@ -2,8 +2,8 @@
 import { describePdfDate } from '../syntax/pdfDate.js';
 import { readPdfAnnotationPath, supportsPdfAnnotationPath } from './pdfAnnotationPath.js';
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationStructure.mjs
-import { pdfBooleanValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
+import { pdfBooleanValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfAnnotationAppearanceCharacteristics, extractPdfAnnotationBorderEffect, extractPdfAnnotationBorderStyle, } from './pdfAnnotationAppearanceDetails.js';
 import { pdfAnnotationCanHavePopup, isStandardPdfAnnotationSubtype } from './pdfAnnotationTypes.js';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';

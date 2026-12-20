@@ -2,7 +2,7 @@
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfStampAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
-import { isPdfName } from '../syntax/pdfValues.js';
+import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 
 export const PDF_STANDARD_STAMP_NAMES = Object.freeze([

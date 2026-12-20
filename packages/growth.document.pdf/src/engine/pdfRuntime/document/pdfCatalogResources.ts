@@ -2,9 +2,9 @@
 import { readPdfThumbnail } from './pdfAuthoredThumbnail.js';
 import { describePdfCollectionFolders, pdfCollectionFields, readPdfCollectionSchema,
     hasPdf17AdobeExtensionLevel3 } from './pdfAttachmentCollection.js';
-import { pdfIntegerValue, pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { extractPdfWebCapture } from './pdfWebCaptureStructure.js';
 import { extractPdfAlternatePresentations } from './pdfAlternatePresentation.js';
 import { readPdfMetadataEntry } from './pdfMetadataStructure.js';

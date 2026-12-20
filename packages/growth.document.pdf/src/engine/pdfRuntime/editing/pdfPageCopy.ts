@@ -1,10 +1,11 @@
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { applyPdfDocumentAstMutation, type createPdfDocumentAst } from '../document/pdfDocumentAst.js';
 import { inspectReachablePdfValues } from '../document/pdfFullRewrite.js';
-import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { previewPdfDocumentAstCommand } from './pdfDocumentSession.js';
 import { pdfPageObjectKey, validatePdfPageSelection } from './pdfPageSequence.js';
-import { pdfDict, resolvePdfArray } from './pdfSessionMutationValues.js';
+import { resolvePdfArray } from './pdfSessionMutationValues.js';
+import { pdfDict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ast = ReturnType<typeof createPdfDocumentAst>;
 type Field = {id:string; terminal:boolean; widgets?: {pageNumber?:number;ref?:string}[]};

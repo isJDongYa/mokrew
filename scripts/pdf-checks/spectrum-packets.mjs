@@ -5,14 +5,14 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { packageFile } from '../document-check.mjs';
+import { installed, packageFile } from '../document-check.mjs';
 import { compareEdit } from './support/compare-render.mjs';
 import { engine, fixtures, out, sample, save, sha } from './support/runtime.mjs';
 
-const { effectivePdfVersion } = await engine('document/pdfDocumentHeader');
+const { effectivePdfVersion } = await installed('document/dist/pdf/document/pdfVersion.js');
 const { extractPdfMetadata, extractPdfObjectMetadata } = await engine('document/pdfMetadataStructure');
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
-const { pdfRef: ref, pdfDict: d, pdfName: n, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { pdfRef: ref, pdfDict: d, pdfName: n, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const { decodePdfStreamData } = await engine('filters/pdfFilters');
 
 const title = 'Harbor spectrum inventory';

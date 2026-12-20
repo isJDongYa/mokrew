@@ -1,6 +1,6 @@
 import { imageImpact } from './pdfImageImpact.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
-import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type Ast=ReturnType<typeof createPdfDocumentAst>;
 type Ref={objectNumber:number;generationNumber:number};

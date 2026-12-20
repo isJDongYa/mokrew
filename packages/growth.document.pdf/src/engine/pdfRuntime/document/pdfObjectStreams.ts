@@ -1,9 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfObjectStreams.mjs
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
-import { pdfIntegerValue, pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 function groupCompressedEntriesByStream(xref) {
     const entriesByStream = new Map();
     for (const entry of xref.entries.values()) {

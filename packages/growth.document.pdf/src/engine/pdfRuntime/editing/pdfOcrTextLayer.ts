@@ -1,9 +1,9 @@
 // @ts-nocheck
 import { pdfPageToUserTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
-import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
-import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
-import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 const ascii = text => Buffer.from(text, 'ascii');
 const operation = (operator, operands = []) => ({ operator, operands });

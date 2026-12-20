@@ -1,8 +1,8 @@
 import { certifiedFillPages } from './pdfCertifiedFields.js';
 import { isDeepStrictEqual } from 'node:util';
-import { parsePdfIndirectObjectAt, PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { parsePdfIndirectObjectAt, PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 
 const annotationTypes = new Set([

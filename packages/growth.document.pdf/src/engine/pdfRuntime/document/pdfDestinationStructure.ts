@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDestinationStructure.mjs
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { decodePdfTextString } from '../syntax/pdfTextString.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import {
     collectPdfNameTree,
     pdfStructureRefKey,

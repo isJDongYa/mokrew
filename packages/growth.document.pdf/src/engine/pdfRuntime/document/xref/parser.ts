@@ -1,17 +1,18 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/xref/parser.mjs
 import { canonicalPdfStreamFilterName, decodePdfStreamData } from '../../filters/pdfFilters.js';
 import { pdfStreamStorageDictionary } from '../../filters/pdfEmbeddedStreamData.js';
-import { parsePdfIndirectObjectAt, PdfObjectParser } from '../../syntax/objectParser/pdfObjectParser.js';
-import { pdfNameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '../../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfName, isPdfStream, objectKey, } from '../../syntax/pdfValues.js';
-import { isPdfDelimiter } from '../../syntax/objectParser/pdfObjectParserChars.js';
-import { PdfSyntaxError } from '../../syntax/pdfSyntaxError.js';
-import { parsePdfDocumentHeader } from '../pdfDocumentHeader.js';
+import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { pdfNameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfName, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
+import { PdfSyntaxError } from '@mokrew/document/pdf/syntax/pdfSyntaxError';
+import { parsePdfDocumentHeader } from '@mokrew/document/pdf/document/pdfVersion';
 import { pdfExternalXrefFileLimit, pdfExternalXrefName, pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
+import { parseClassicXrefSection, pdfOffsetFromValue } from '@mokrew/document/pdf/document/xref/classic';
+
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/xref/parser.mjs
 
 export interface PdfXrefOptions {
-    parseBudget?: import('../pdfParseBudget.js').PdfParseBudget;
+    parseBudget?: import('@mokrew/document/pdf/document/pdfParseBudget').PdfParseBudget;
     tableText?: () => string;
     /** Bytes independently supplied by the caller, keyed by the exact relative basename. */
     externalXrefFiles?: ReadonlyMap<string, Uint8Array>;
@@ -75,107 +76,7 @@ function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options,
     }
     return { data, fileName };
 }
-export function isWhitespace(char) {
-    return char === '\x00' || char === '\t' || char === '\n' || char === '\f' || char === '\r' || char === ' ';
-}
-export function skipWhitespace(text, index) {
-    while (index < text.length && isWhitespace(text[index] ?? '')) {
-        index += 1;
-    }
-    return index;
-}
-export function readToken(text, index) {
-    index = skipWhitespace(text, index);
-    const start = index;
-    // "trailer<<" is legal. PDF delimiters terminate a keyword without
-    // whitespace. Leave the dictionary delimiter to the object parser.
-    while (index < text.length && !isPdfDelimiter(text[index])) {
-        index += 1;
-    }
-    return { token: text.slice(start, index), next: index };
-}
-export function findLatestXrefMarker(buffer, text = buffer.toString('latin1')) {
-    const pattern = /(?:^|[\r\n])[\t ]*startxref[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+%%EOF(?=[\x00\t\n\f\r ]|$)/gu;
-    let latest = null;
-    let match;
-    while ((match = pattern.exec(text)) !== null) {
-        const keywordOffset = match.index + match[0].indexOf('startxref');
-        const offsetStart = match.index + match[0].indexOf(match[1], match[0].indexOf('startxref') + 9);
-        latest = { offset: Number(match[1]), keywordOffset, endOffset: pattern.lastIndex,
-            offsetSpan: { startOffset: offsetStart, endOffset: offsetStart + match[1].length } };
-    }
-    return latest;
-}
-export function pdfOffsetFromValue(value) {
-    const offset = numericValue(value);
-    return offset !== null && Number.isSafeInteger(offset) && offset >= 0 ? offset : null;
-}
-export function parseClassicXrefSection(buffer, startOffset, source, options: PdfXrefOptions = {}) {
-    if (buffer.toString('latin1',startOffset,startOffset + 4) !== 'xref') {
-        return null;
-    }
-    const text = options.tableText?.() ?? buffer.toString('latin1');
-    let cursor = startOffset + 4;
-    const entries = new Map();
-    while (cursor < text.length) {
-        const first = readToken(text, cursor);
-        cursor = first.next;
-        if (first.token === 'trailer') {
-            const parser = new PdfObjectParser(text, cursor);
-            const trailerValue = parser.readValue();
-            if (!isPdfDict(trailerValue)) {
-                return null;
-            }
-            return { kind: 'table', source, startOffset, endOffset: parser.position(), trailer: trailerValue, entries };
-        }
-        const countToken = readToken(text, cursor);
-        cursor = countToken.next;
-        const startObjectNumber = unsignedXrefInteger(first.token);
-        const count = unsignedXrefInteger(countToken.token);
-        if (startObjectNumber === null || count === null || !Number.isSafeInteger(startObjectNumber + count)) {
-            throw new PdfSyntaxError('PDF xref table has an invalid subsection header', cursor,
-                cursor >= buffer.length ? 'unexpected-end' : 'invalid-syntax');
-        }
-        options.parseBudget?.add('xrefEntries',count,'xref-table','offset '+cursor);
-        for (let index = 0; index < count; index += 1) {
-            if (index % 256 === 0) options.parseBudget?.check('xref-table','offset '+cursor);
-            const offsetToken = readToken(text, cursor);
-            const generationToken = readToken(text, offsetToken.next);
-            const flagToken = readToken(text, generationToken.next);
-            cursor = flagToken.next;
-            const objectNumber = startObjectNumber + index;
-            const offset = unsignedXrefInteger(offsetToken.token);
-            const generationNumber = unsignedXrefInteger(generationToken.token);
-            if (offset === null || generationNumber === null || generationNumber > 65535
-                || !['n', 'f'].includes(flagToken.token)) {
-                throw new PdfSyntaxError('PDF xref table contains an invalid entry', cursor,
-                    cursor >= buffer.length ? 'unexpected-end' : 'invalid-syntax');
-            }
-            if (flagToken.token === 'n') {
-                entries.set(objectKey(objectNumber, generationNumber), {
-                    kind: 'in-use',
-                    objectNumber,
-                    generationNumber,
-                    offset,
-                });
-            }
-            else {
-                entries.set(objectKey(objectNumber, generationNumber), {
-                    kind: 'free',
-                    objectNumber,
-                    generationNumber,
-                    nextFreeObjectNumber: offset,
-                });
-            }
-        }
-    }
-    throw new PdfSyntaxError('PDF xref table is missing its trailer', buffer.length, 'unexpected-end');
-}
-function unsignedXrefInteger(token) {
-    if (!/^\d+$/u.test(token)) return null;
-    const value = Number(token);
-    return Number.isSafeInteger(value) ? value : null;
-}
+
 export function readXrefStreamField(data, offset, width, fallback) {
     if (width === 0) {
         return fallback;

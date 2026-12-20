@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageSequence.mjs
-import { isPdfDict, isPdfName, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isTagPageEdge } from './pdfPageStructureProjection.js';
 import { extractPdfNamedDestinations } from '../document/pdfDestinationStructure.js';
 import { extractPdfOutline } from '../document/pdfOutlineStructure.js';
 import { extractPdfPageAnnotations } from '../document/pdfAnnotationStructure.js';
-import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { readPdfLegacyPresentationHidden, extractPdfOpenDestination } from '../document/pdfPresentationStructure.js';
 
 const PAGE_TREE_DEPTH_LIMIT = 256;

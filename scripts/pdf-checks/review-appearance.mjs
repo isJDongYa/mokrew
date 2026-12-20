@@ -14,7 +14,8 @@ import { appendixName, appendixText, createButtons, createPopup, createProjectio
 const { createPdfPreviewDocumentSourceFromAst: preview } = await engine('pdfEngine');
 const { inspectPdfAnnotationAppearances: appearances } = await engine('document/pdfAnnotationAppearanceRegistry');
 const { applyPdfDocumentAstMutation: apply, readPdfAstContentStream: content } = await engine('document/pdfDocumentAst');
-const { pdfRef: ref, pdfDict: dict, pdfName: name, pdfStream, setPdfNormalAppearance } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref, pdfDict: dict, pdfName: name, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
+const { setPdfNormalAppearance } = await engine('editing/pdfSessionMutationValues');
 const { renderPdfPageToCanvas: paint } = await installed('document/dist/canvas/pdfCanvasDevice.js');
 const { createCanvas, Image, DOMMatrix } = canvas;
 const browserRuntime = { window: { DOMException, Image, DOMMatrix }, document: { createElement: () => createCanvas(1, 1) } };
@@ -79,7 +80,7 @@ const reviewFolder = 'arlington-annotation-review';
 const reviews = archive(reviewFolder);
 assert.deepEqual(reviews.map(item => [item.version, item.annotations.length]), [['2.0', 18], ['1.7', 12]]);
 test('normal appearance updates isolate shared state maps and keep rollover and pressed states', async () => {
-  const { resolvePdfValue } = await engine('syntax/pdfValueAccessors');
+  const { resolvePdfValue } = await installed('document/dist/pdf/syntax/pdfValueAccessors.js');
   const objects = new Map();
   const bind = (n, value) => { objects.set(n + ' 0', { value }); return ref(n) };
   const model = { objects, resolve: value => resolvePdfValue(objects, value) };

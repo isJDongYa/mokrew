@@ -121,11 +121,10 @@ export type PrintedPage = {
   wordProperties?: WordPdfProperties;
   wordOutline?: { title: string; level: number; top: number }[];
 };
-export interface PrintPdfEngine {
-  labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[]): Uint8Array;
+export interface PrintRasterizer {
   rasterPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[], signal: AbortSignal): Promise<{ label: string; base64: string }[]>;
 }
-export const printPdfEngine = trait<PrintPdfEngine>('mokrew.document.print-pdf', 'call', 'labelPrintedPdf', 'rasterPrintedPdf');
+export const printRasterizer = trait<PrintRasterizer>('mokrew.document.raster-print', 'call', 'rasterPrintedPdf');
 
 export interface PdfReadAccess {
   authenticatedAs: 'user' | 'owner';

@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import { compile, engine, out, parse, read, sample, save, setup, sha, verifier } from './support/runtime.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -408,7 +409,7 @@ test('PDF-K-N-008 deletion respects indirect aliases used by a hidden layer, an 
   const {inspectPdfResourceCleanup:plan,createPdfResourceCleanupCopy:clean}=await engine('editing/pdfResourceCleanup');
   const {raster}=await import('./support/raster.mjs');
   const bytes=layeredSource(parse(sample(shared)),{
-    ...await engine('document/pdfDocumentAst'),...await engine('editing/pdfSessionMutationValues'),
+    ...await engine('document/pdfDocumentAst'),...await installed('document/dist/pdf/syntax/pdfObjectValues.js'),
   });
   const doc=open('layers.pdf',bytes);
   const images=ast=>read(ast,{scope:'objects',page:1,lastPage:2}).items.filter(i=>i.type==='image').map(i=>i.item);

@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import { compile, engine, out, parse, read, sample, save, sha, verifier } from './support/runtime.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +9,7 @@ const {applyPdfDocumentAstMutation:apply}=await engine('document/pdfDocumentAst'
 const {collectPdfNameTree}=await engine('document/pdfDocumentStructureHelpers');
 const {createPdf2DocumentSession:open}=await engine('editing/pdfDocumentSession');
 const {extractPdfNamedDestinations:names}=await engine('document/pdfDestinationStructure');
-const {decodePdfTextString:decode}=await engine('syntax/pdfTextString');
+const { decodePdfTextString:decode } = await installed('document/dist/pdf/syntax/pdfTextString.js');
 const file='pdf-35-canal-survey-page-tree.pdf',source=sample(file);
 const hex=value=>Buffer.from(value,'latin1').toString('hex');
 const treeOf=(ast,key='Dests')=>collectPdfNameTree(ast.model,ast.model.resolve(ast.model.catalog.entries.Names).entries[key]);

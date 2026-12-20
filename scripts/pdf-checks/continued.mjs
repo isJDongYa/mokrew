@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import { engine, out, parse, read, sample, save, setup, sha, verifier } from './support/runtime.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { environmentBonds, raster } from './support/raster.mjs';
 const archive='pdf-core-mokrew-k222-public-record-7a2e9e566f90.pdf',atlas='pdf-39-native-graphics-operator-atlas.pdf';
 const {readPdfAstOperation,applyPdfDocumentAstMutation,compilePdfDocumentAst}=await engine('document/pdfDocumentAst');
-const {pdfDict,pdfRef,maxPdfObjectNumber}=await engine('editing/pdfSessionMutationValues');
+const { pdfDict, pdfRef, maxPdfObjectNumber } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 
 function parts(base,lines,number=1) {
   const page=base.model.getPageTree().pages[number-1],first=maxPdfObjectNumber(base.model)+1;

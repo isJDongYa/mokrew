@@ -1,9 +1,9 @@
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { pdfStructureResolvedDict, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfThumbnailSource, readPdfThumbnail } from './pdfAuthoredThumbnail.js';
-import { pdfIntegerValue, pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 
 export function pdfCollectionFields(document: PdfDocumentModel) {
   const collection = pdfStructureResolvedDict(document, document.catalog.entries.Collection);

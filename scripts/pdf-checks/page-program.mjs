@@ -13,7 +13,7 @@ const atlas='pdf-39-native-graphics-operator-atlas.pdf',photos='pdf-42-native-im
 const shared='pdf-84-shared-form-instance-resources.pdf';
 const {readPdfDocumentBuffer,createPdfPreviewDocumentSource}=await engine('pdfEngine');
 const {applyPdfDocumentAstMutation,compilePdfDocumentAst,readPdfAstContentStream}=await engine('document/pdfDocumentAst');
-const {pdfDict,pdfName,pdfRef,maxPdfObjectNumber}=await engine('editing/pdfSessionMutationValues');
+const { pdfDict, pdfName, pdfRef, maxPdfObjectNumber } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const {createPdf2DocumentSession}=await engine('editing/pdfDocumentSession');
 const {renderPdfPageToCanvas}=await installed('document/dist/canvas/pdfCanvasDevice.js');
 function inkCount(canvas) {

@@ -1,8 +1,7 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/xref/revisions.mjs
 import { parsePdfIndirectObjectAt } from '../../syntax/objectParser/pdfObjectParser.js';
 import { isPdfDict } from '../../syntax/pdfValues.js';
-import { pdfOffsetFromValue } from './parser.js';
+import { pdfOffsetFromValue } from './classic.js';
 function entryKeysForRevision(sections) {
     const entries = new Map();
     for (const section of sections) {

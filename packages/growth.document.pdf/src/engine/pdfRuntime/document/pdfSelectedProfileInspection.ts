@@ -7,7 +7,7 @@ import { inspectPdfPrintProfile, supportsPdfPrintProfile } from './pdfPrintProfi
 import { inspectPdfFontEmbedding } from './pdfProfileFontInspection.js';
 import { inspectPdfPageTransparency } from './pdfPageTransparencyInspection.js';
 import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
-import { pdfDictFromValue, pdfDictValue, pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { pdfDictFromValue, pdfDictValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 
 const archival = /^PDF\/A-(?:1[ab]|2[abu]|3[abu]|4[ef]?)$/u;
 const accessibility = new Set(['PDF/UA-1','PDF/UA-2']);

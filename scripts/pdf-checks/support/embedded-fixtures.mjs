@@ -1,8 +1,9 @@
+import { installed } from '../../document-check.mjs';
 import { deflateSync } from 'node:zlib';
-import { engine, sha } from './runtime.mjs';
+import { sha } from './runtime.mjs';
 
-const { createPdfFile, writePdfWithFullCrossReference } = await engine('document/pdfIncrementalUpdate');
-const { pdfRef: ref, pdfName: n, pdfDict: d, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { createPdfFile, writePdfWithFullCrossReference } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { pdfRef: ref, pdfName: n, pdfDict: d, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const stream = (bytes, fields) => pdfStream(Buffer.from(bytes), fields);
 const objects = values => values.map((value, i) => ({ value, ref: ref(i + 1) }));
 const store = (payload, type) => stream(payload, {

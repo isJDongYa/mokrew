@@ -2,8 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfEmbeddedFonts.mjs
 import { pdfFontFamilyFromResourceId, pdfFontResourceId, } from '../document/pdfResourceIds.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumericValue, pdfStreamFromValue as streamFromValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, } from '../syntax/pdfValues.js';
+import { pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumericValue, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { parsePdfCffFont } from './pdfCff.js';
 import { pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor, } from './pdfFontDescriptors.js';
 import { parsePdfTrueTypeFont } from './pdfTruetype.js';

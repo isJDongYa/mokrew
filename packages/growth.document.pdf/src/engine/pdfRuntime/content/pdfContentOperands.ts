@@ -1,4 +1,4 @@
-import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const exactTypes: Readonly<Record<string, string>> = Object.freeze({
     q: '', Q: '', cm: 'nnnnnn', w: 'n', J: 'n', j: 'n', M: 'n', d: 'an', ri: 'N', i: 'n', gs: 'N',

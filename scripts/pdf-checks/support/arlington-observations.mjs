@@ -1,8 +1,9 @@
+import { installed } from '../../document-check.mjs';
 import { engine } from './runtime.mjs';
 import { unknown } from './arlington-predicates.mjs';
 import { literal } from './arlington-fields.mjs';
 const { readPdfPageContentMember } = await engine('document/pdfDocumentAst');
-const { isPdfRef, isPdfDict, isPdfStream, isPdfName } = await engine('syntax/pdfValues');
+const { isPdfRef, isPdfDict, isPdfStream, isPdfName } = await installed('document/dist/pdf/syntax/pdfValues.js');
 const { extractPdfMetadata } = await engine('document/pdfMetadataStructure');
 const { cffFontForDefinition,cidToGidMapForDefinition,trueTypeFontForDefinition,type1FontForDefinition } = await engine('font/pdfEmbeddedFonts');
 const { parsePdfToUnicodeCMap } = await engine('font/pdfToUnicodeCmap');

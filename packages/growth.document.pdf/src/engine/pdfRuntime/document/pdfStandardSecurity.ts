@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfStandardSecurity.mjs
-import { pdfBooleanValue, pdfNameValue, pdfNumericValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfName, isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
+import { pdfBooleanValue, pdfNameValue, pdfNumericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfName, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfSecurityStringBuffer } from './pdfSecurityValues.js';
 import { authenticatePdfStandardAes256Security } from './pdfStandardAes256Security.js';
 const STANDARD_SECURITY_PADDING = Buffer.from([

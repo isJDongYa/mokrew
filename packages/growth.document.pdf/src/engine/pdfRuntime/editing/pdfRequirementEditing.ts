@@ -1,7 +1,7 @@
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
-import { isPdfDict, isPdfName, isPdfRef } from '../syntax/pdfValues.js';
-import { pdfDict } from './pdfSessionMutationValues.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
+import { isPdfDict, isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type PdfModel = ReturnType<typeof parsePdfDocumentModel>;
 

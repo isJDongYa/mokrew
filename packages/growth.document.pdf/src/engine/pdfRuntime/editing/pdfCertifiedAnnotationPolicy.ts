@@ -2,8 +2,8 @@ import { certifiedCheckboxes } from '../document/pdfCertifiedFields.js';
 import { inspectPdfSignatures } from '../document/pdfSignatureInspection.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { locatePdfSignatures, pdfSignatureRefKey } from '../document/pdfSignatureDeclarations.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const allowed = new Set([
     'pdf.addTextAnnotation','pdf.addReplyAnnotation','pdf.addPopupAnnotation','pdf.addFreeTextAnnotation',

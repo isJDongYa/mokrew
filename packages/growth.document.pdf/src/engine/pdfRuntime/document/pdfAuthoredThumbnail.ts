@@ -1,8 +1,8 @@
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { createPdfImageEncodingContext } from '../content/pdfStreamContexts.js';
 import { encodePdfImageStreamAsPng } from '../image/pdfImageEncoding.js';
-import { pdfIntegerValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfStream } from '../syntax/pdfValues.js';
+import { pdfIntegerValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export const pdfThumbnailPixelLimit = 1024 * 1024;
 

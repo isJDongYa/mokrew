@@ -1,10 +1,11 @@
 // @ts-nocheck
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
-import { isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfPartialFieldName } from './pdfFormDefinitionEditing.js';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
-import { pdfDict as dict, pdfName as name, resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { createFormTextAppearanceStream, encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 const types = { text: 'Tx', choice: 'Ch', checkbox: 'Btn', radio: 'Btn', signature: 'Sig', button: 'Btn' };

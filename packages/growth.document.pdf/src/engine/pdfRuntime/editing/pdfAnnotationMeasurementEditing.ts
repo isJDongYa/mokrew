@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { readPdfAnnotationMeasurement } from '../document/pdfAnnotationMeasurement.js';
-import { pdfDict as dict, pdfName as name } from './pdfSessionMutationValues.js';
+import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 export function validateAnnotationCalibration(calibration, shapeType) {
     const { unit, unitPerPoint } = calibration ?? {};

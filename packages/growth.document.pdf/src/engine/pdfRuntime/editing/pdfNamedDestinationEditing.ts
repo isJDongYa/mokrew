@@ -1,9 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfNamedDestinationEditing.mjs
-import { decodePdfTextString } from '../syntax/pdfTextString.js';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { editPdfNameTree, pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
-import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validateCurrentPageNumber } from './pdfPageSequence.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 

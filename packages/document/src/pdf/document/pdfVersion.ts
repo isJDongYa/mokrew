@@ -1,0 +1,30 @@
+// @ts-nocheck
+import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+export function parsePdfDocumentHeader(buffer) {
+    const source = buffer.toString('latin1', 0, Math.min(buffer.length, 1024));
+    const marker = /(?:^|[\r\n])(%PDF-(\d+\.\d+))(?=[\x00\t\n\f\r ]|$)/u.exec(source);
+    if (!marker) return { version: 'unknown' };
+    const endOffset = marker.index + marker[0].length;
+    return { version: marker[2], span: { startOffset: endOffset - marker[1].length, endOffset } };
+}
+
+export function versionParts(value) {
+    const parts = /^(\d+)\.(\d+)$/u.exec(value ?? '');
+    return parts ? parts.slice(1).map(Number) : null;
+}
+export function versionIsHigher(candidate, current) {
+    const next = versionParts(candidate);
+    const prior = versionParts(current);
+    return next && (!prior || next[0] > prior[0] || next[0] === prior[0] && next[1] > prior[1]);
+}
+export function pdfVersionDeclarations(document) {
+    const headerVersion = document.header.version;
+    const catalogVersion = pdfNameValue(document.resolve(document.catalog.entries.Version));
+    const fromCatalog = versionIsHigher(catalogVersion, headerVersion);
+    return { headerVersion, catalogVersion,
+        versionSource: fromCatalog ? 'catalog' : 'header',
+        effectiveVersion: fromCatalog ? catalogVersion : headerVersion };
+}
+export function effectivePdfVersion(document) {
+    return pdfVersionDeclarations(document).effectiveVersion;
+}

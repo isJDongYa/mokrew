@@ -1,8 +1,8 @@
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { processColorant, processPlateGraphicsState, processPlateOrigin, processScreenResources, roundProcessScreen } from '../graphics/pdfProcessScreenProof.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
-import { maxPdfObjectNumber, pdfRef, pdfStream } from './pdfSessionMutationValues.js';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { maxPdfObjectNumber, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type StateContext = ReturnType<typeof processPlateGraphicsState>;
 type StateCommand = { pageNumber: number; resource: string };

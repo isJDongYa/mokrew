@@ -1,6 +1,6 @@
-import { isPdfRef } from '../syntax/pdfValues.js';
-import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from './pdfSessionMutationValues.js';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { createPdfLinkAnnotationEntries } from './pdfLinkAnnotationEditing.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { extractPdfOutline } from '../document/pdfOutlineStructure.js';

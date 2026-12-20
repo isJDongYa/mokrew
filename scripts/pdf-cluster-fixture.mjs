@@ -2,7 +2,7 @@ import { installed } from './document-check.mjs';
 
 const engine = module => installed('growth.document.pdf/dist/engine/pdfRuntime/' + module + '.js');
 const {parsePdfDocumentAst:parse,applyPdfDocumentAstMutation,compilePdfDocumentAst}=await engine('document/pdfDocumentAst');
-const {pdfDict,pdfRef}=await engine('editing/pdfSessionMutationValues');
+const { pdfDict, pdfRef } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 
 export function pdfClusterVariant(input,{ligature=false,metrics='explicit',punctuation=false}) {
   const ast=parse(input);

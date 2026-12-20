@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfParsedDocument.mjs
 import { analyzePdfDocumentCapabilities, } from './capabilities/pdfCapabilities.js';
 import { extractPdfDocumentStructure, } from './pdfDocumentStructure.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
 export function createParsedPdfDocumentFromModel(document) {
     if (!document || typeof document.getPages !== 'function' || !(document.objects instanceof Map)) {

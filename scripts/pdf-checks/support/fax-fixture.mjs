@@ -1,7 +1,8 @@
-import { engine, sha } from './runtime.mjs';
+import { installed } from '../../document-check.mjs';
+import { sha } from './runtime.mjs';
 
-const { writePdfWithFullCrossReference } = await engine('document/pdfIncrementalUpdate');
-const { pdfName: n, pdfDict: d, pdfRef: ref, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { writePdfWithFullCrossReference } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { pdfName: n, pdfDict: d, pdfRef: ref, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const width = 32, height = 8, background = [85, 107, 134];
 const title = 'Fax scan-line calibration';
 const eol = '000000000001';

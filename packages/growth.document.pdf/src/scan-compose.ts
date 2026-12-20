@@ -3,7 +3,7 @@ import type { ScanImage, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { compilePdfDocumentAst, createAuthoredPdfAst } from './engine/pdfRuntime/document/pdfDocumentAst.js';
 import { addPdfImageObjects, jpegDimensions, readPdfImportedImage } from './engine/pdfRuntime/editing/pdfImageReplacement.js';
-import { pdfDict, pdfName, pdfRef, pdfStream } from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
+import { pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Drawing = Awaited<ReturnType<CanvasEnvironment['context']>>;
 type DecodedImage = Awaited<ReturnType<Drawing['loadImage']>>;

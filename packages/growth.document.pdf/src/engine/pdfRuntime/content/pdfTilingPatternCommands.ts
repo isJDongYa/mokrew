@@ -3,8 +3,8 @@
 import { colorFromOperandsForColorSpace } from '../color/pdfColorspaces.js';
 import { invertPdfMatrix, isIdentityPdfMatrix, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { resolvePdfTilingPattern } from '../graphics/pdfPatterns.js';
-import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, resolvePdfValue as resolveValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, resolvePdfValue as resolveValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { applyPdfColorOperator, refreshPdfManagedColors } from './pdfColorOperations.js';
 import { applyPdfExtGState } from './pdfExtGstateOperations.js';
 import { applyPdfGraphicsStateParameterOperator, applyPdfGraphicsStateStackOperator, createInitialPdfGraphicsState, } from './pdfGraphicsStateOperations.js';

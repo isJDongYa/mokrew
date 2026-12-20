@@ -1,8 +1,8 @@
 // @ts-nocheck
 import { pdfStructureResolvedValue,pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import { pdfPageToUserTransform } from '../geometry/pdfPageGeometry.js';
-import { pdfNameValue,pdfNumberArray } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict } from '../syntax/pdfValues.js';
+import { pdfNameValue,pdfNumberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export function pdfPolygonArea(vertices) {
     const [x, y] = vertices;

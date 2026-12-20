@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -7,7 +8,7 @@ import { engine, out, parse, read, sample, save, setup, sha } from './support/ru
 import {canvas as installedCanvas,environmentBonds,raster} from './support/raster.mjs';
 const {createCanvas,loadImage}=installedCanvas;
 const {applyPdfDocumentAstMutation,compilePdfDocumentAst}=await engine('document/pdfDocumentAst');
-const {pdfDict,pdfRef,pdfName,maxPdfObjectNumber}=await engine('editing/pdfSessionMutationValues');
+const { pdfDict, pdfRef, pdfName, maxPdfObjectNumber } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const type3='pdf-40-native-text-clipping-and-type3-atlas.pdf';
 const stream=(content,entries={})=>({kind:'stream',dict:pdfDict(entries),data:Buffer.from(content,'latin1')});
 function customType3() {

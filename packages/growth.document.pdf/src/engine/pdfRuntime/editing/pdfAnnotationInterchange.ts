@@ -1,9 +1,9 @@
 // @ts-nocheck
 import { createHash } from 'node:crypto';
 import { pdfExchangeIds } from '../document/pdfXfdf.js';
-import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
-import { pdfNameValue, pdfNumberArray, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
-import { decodePdfTextString } from '../syntax/pdfTextString.js';
+import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue, pdfNumberArray, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { pdfAnnotationCanHavePopup } from '../document/pdfAnnotationTypes.js';
 import { wrapPdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { readPdfFileAttachmentBytes } from '../document/pdfAttachmentStructure.js';
@@ -19,7 +19,8 @@ import { createPdfFileAttachmentAppearanceStream, createPdfFileAttachmentFileSpe
 import { validatePdfAttachmentContentType, validatePdfAttachmentFilename } from './pdfAttachmentEditing.js';
 import { encodeFormValue as encodeText } from './pdfTextAppearanceEditing.js';
 import { createPdfTextMarkupAppearanceStream, PDF_TEXT_MARKUP_TYPES, pdfTextMarkupRect, validatePdfTextMarkupQuadPoints } from './pdfTextMarkupEditing.js';
-import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, setPdfNormalAppearance } from './pdfSessionMutationValues.js';
+import { setPdfNormalAppearance } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 const refId = value => isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber) : undefined;
 const identity = (page, name) => JSON.stringify([page, name]);

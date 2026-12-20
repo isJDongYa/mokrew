@@ -2,8 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfExtGstateAdvancedOperations.mjs
 import { resolvePdfHalftone } from '../graphics/pdfHalftones.js';
 import { resolvePdfTransferFunction } from '../graphics/pdfTransferFunctions.js';
-import { pdfDictValue as dictValue, pdfNameValue as nameValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfName, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfDictValue as dictValue, pdfNameValue as nameValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 export function resolvePdfGraphicsStateFont(objects,extGState) {
     const font = dictValue(objects,extGState,'Font');
     if (!Array.isArray(font) || font.length < 2) {

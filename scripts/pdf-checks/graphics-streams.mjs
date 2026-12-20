@@ -11,7 +11,7 @@ import { environmentBonds } from './support/raster.mjs';
 import { engine, fixtures, out, parse, sample, save } from './support/runtime.mjs';
 
 const { createPdfPreviewDocumentSourceFromAst: reader, readPdfDocumentBuffer: inspect } = await engine('pdfEngine');
-const { pdfRef: ref } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const { readPdfAstContentStream: content } = await engine('document/pdfDocumentAst');
 const { validatePdfContentStreamAst } = await engine('content/pdfContentStream');
 const { flattenPdfCubic } = await installed('document/dist/canvas/pdfCanvasPath.js');

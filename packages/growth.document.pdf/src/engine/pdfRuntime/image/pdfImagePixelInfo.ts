@@ -3,7 +3,7 @@
 import { pdfColorComponentCount, resolvePdfImageColorSpace, resolvePdfPaintingColorSpace } from '../color/pdfColorspaces.js';
 import { decodePdfJpxImage } from '../codec/pdfJpx.js';
 import { canonicalPdfStreamFilterName, getPdfStreamFilters, } from '../filters/pdfFilters.js';
-import { isPdfName } from '../syntax/pdfValues.js';
+import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfImageDimensions } from './pdfImageSamples.js';
 function imageColorSpaceForComponentCount(components) {
     if (components === 1)

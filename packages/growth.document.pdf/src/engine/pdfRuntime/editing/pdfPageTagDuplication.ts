@@ -1,8 +1,9 @@
 // @ts-nocheck
 import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
-import { pdfDict, samePdfRef } from './pdfSessionMutationValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { samePdfRef } from './pdfSessionMutationValues.js';
+import { pdfDict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 const refId = value => isPdfRef(value) ? value.objectNumber + ':' + value.generationNumber : undefined;
 

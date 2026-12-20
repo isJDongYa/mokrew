@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfMetadataEditing.mjs
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfDict as dict, pdfName, pdfStream } from './pdfSessionMutationValues.js';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDict as dict, pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { editablePdfXmpProperties, PDF_XMP_MAX_BYTES, writePdfXmpPacket } from '../document/pdfXmpPacket.js';

@@ -1,7 +1,8 @@
+import { installed } from '../../document-check.mjs';
 import { engine } from './runtime.mjs';
 
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
-const { pdfRef: ref, pdfName: n, pdfDict: d, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { pdfRef: ref, pdfName: n, pdfDict: d, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const stream = (bytes, fields) => pdfStream(Buffer.from(bytes), fields);
 const form = (w, h, body) => stream(body, { Type: n('XObject'), Subtype: n('Form'), BBox: [0, 0, w, h], Resources: d({}) });
 const rect = (rgb, x, y, w, h) => 'q ' + rgb + ' rg ' + [x, y, w, h].join(' ') + ' re f Q';

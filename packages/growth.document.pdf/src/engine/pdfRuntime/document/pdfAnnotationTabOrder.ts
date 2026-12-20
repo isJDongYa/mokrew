@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey, pdfStructureResolvedValue } from './pdfDocumentStructureHelpers.js';
 
 export const pdfAnnotationTabModes = new Set(['R', 'C', 'S', 'A', 'W']);

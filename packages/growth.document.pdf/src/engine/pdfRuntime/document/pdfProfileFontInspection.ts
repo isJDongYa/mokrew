@@ -2,8 +2,8 @@
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfStream } from '../content/pdfStreamContexts.js';
 import { pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor } from '../font/pdfFontDescriptors.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefSnapshot } from './pdfDocumentStructureHelpers.js';
 
 const showText = new Set(['Tj','TJ',"'",'"']);

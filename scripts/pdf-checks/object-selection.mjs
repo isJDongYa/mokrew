@@ -12,7 +12,7 @@ import { engine, fixtures, parse, sample, save } from './support/runtime.mjs';
 
 const { createPdfPreviewDocumentSourceFromAst: reader } = await engine('pdfEngine');
 const { readPdfAstContentStream: content } = await engine('document/pdfDocumentAst');
-const { pdfRef: ref } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const { pdfPathAt, pdfPathShapes } = await installed('growth.document.pdf/dist/ui/pdf-path-hit.js');
 const { containingPdfObjects, nextPdfObject, pdfObjectPicks, updatePdfObjectSelection } =
   await installed('growth.document.pdf/dist/ui/pdf-object-picks.js');

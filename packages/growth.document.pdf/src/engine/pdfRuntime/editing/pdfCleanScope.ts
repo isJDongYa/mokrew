@@ -1,8 +1,8 @@
 import { createPdfOptionalContentVisibilityContext } from '../content/pdfOptionalContentVisibility.js';
 import { applyPdfDocumentAstMutation, readPdfAstContentStream, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { inspectReachablePdfValues } from '../document/pdfFullRewrite.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type Model=ReturnType<typeof import('../document/pdfDocumentAst.js').parsePdfDocumentAst>['model'];
 type Dictionary={entries:Record<string,any>};

@@ -7,7 +7,7 @@ import { planPdfTableEdit } from './pdfTableCellEditing.js';
 import { resolveOcrCandidates } from '../document/pdfOcrCandidates.js';
 import { isDeepStrictEqual } from 'node:util';
 import { applyPdfDocumentAstMutation, readPdfAstContentStream, readPdfAstOperation } from '../document/pdfDocumentAst.js';
-import { isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { freezePdfDocumentCommand, preparePdfDocumentOperation } from './pdfDocumentCommand.js';
 
 function conflict(message, code = 'PDF_AST_REVISION_CONFLICT') {

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfFontFileStreamForDescriptor } from './pdfFontDescriptors.js';
 import { pdfFontResourceId } from '../document/pdfResourceIds.js';
-import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { cffFontForDefinition, cidToGidMapForDefinition, embeddedFontForDefinition, trueTypeFontForDefinition, type1FontForDefinition, } from './pdfEmbeddedFonts.js';
 import { descendantFontForFont, pdfFontDescriptorForFont, } from './pdfFontDescriptors.js';
 import { parsePdfCidDefaultVerticalMetrics, parsePdfCidVerticalMetrics, parsePdfCidWidthArray } from './pdfFontMetrics.js';

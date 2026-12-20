@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
-import { packageFile } from '../document-check.mjs';
+import { installed, packageFile } from '../document-check.mjs';
 import { buildSurvey } from './support/survey-fixtures.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { canvas, environmentBonds, paintPage } from './support/raster.mjs';
@@ -12,7 +12,7 @@ import { compile, engine, fixtures, out, parse, sample, save, sha } from './supp
 
 const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSession');
 const { readPdfDocumentBuffer: inspect } = await engine('pdfEngine');
-const { decodePdfTextString } = await engine('syntax/pdfTextString');
+const { decodePdfTextString } = await installed('document/dist/pdf/syntax/pdfTextString.js');
 const { extractPdfLogicalStructure } = await engine('document/pdfLogicalStructure');
 const folder = 'arlington-layout-navigation';
 const { records, standards } = JSON.parse(sample(folder + '/layout-navigation-source.json'));

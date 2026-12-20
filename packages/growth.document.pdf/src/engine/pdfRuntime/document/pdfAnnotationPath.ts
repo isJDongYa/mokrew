@@ -1,4 +1,4 @@
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 
 const pathSubtypes = new Set(['Ink', 'Polygon', 'PolyLine']);
 

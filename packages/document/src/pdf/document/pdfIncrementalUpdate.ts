@@ -1,11 +1,17 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfIncrementalUpdate.mjs
 import { createHash } from 'node:crypto';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
 import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
 import { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
-import type { createPdfProtectedIncrementalUpdate } from './pdfProtectedIncrementalUpdate.js';
+import { effectivePdfVersion } from './pdfVersion.js';
+
+type IncrementalProtection = {
+    matches(model: unknown): boolean;
+    protectObject(model: unknown, ref: { objectNumber: number; generationNumber: number }, value: unknown): unknown;
+    trailer(): Record<string, unknown>;
+    seal?: (prefix: Buffer[], suffix: Buffer) => Buffer;
+};
+
 function escapePdfString(value) {
     return value
         .replace(/\\/g, '\\\\')
@@ -108,7 +114,7 @@ export function createPdfFile(objects, root, info, version = '1.7', previousId: 
     chunks.push(Buffer.from(`xref\n0 ${rows.length}\n${rows.join('')}trailer\n${writeTrailerDict(entries)}\nstartxref\n${offset}\n%%EOF\n`, 'latin1'));
     return Buffer.concat(chunks);
 }
-export function createPdfIncrementalUpdate(document, mutation, protection?: ReturnType<typeof createPdfProtectedIncrementalUpdate>, currentModel = document) {
+export function createPdfIncrementalUpdate(document, mutation, protection?: IncrementalProtection, currentModel = document) {
     const encrypted = document.trailer.entries.Encrypt !== undefined;
     if (encrypted !== Boolean(protection) || protection && !protection.matches(document)) {
         throw new Error('An encrypted PDF increment requires its authenticated editing context');

@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfSecurity.mjs
-import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { authenticatePdfStandardSecurity, decryptPdfStandardValue, pdfCryptMethodForFilter, pdfStandardKeyLengthBytes, } from './pdfStandardSecurity.js';
 import { parsePdfCryptFilters, parsePdfFileIdBuffers, parsePdfFileIds, parsePdfStandardSecurityEntries, pdfSecurityBooleanOrUndefined, pdfSecurityEncryptObjectKey, pdfSecurityNameOrUndefined, pdfSecurityNumberOrUndefined, pdfSecurityResolvedDict, } from './pdfSecurityValues.js';
 import { inspectPdfMacDeclaration, inspectPdfPublicKeyHandler } from './pdfSecurityExtensions.js';

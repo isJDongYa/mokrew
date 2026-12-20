@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
@@ -375,7 +376,7 @@ test('PDF-S05-012 an Include lock binds DispatchWitness while the unlocked field
 
 test('PDF-S05-007 first-signature extension merge preserves siblings, refuses conflicts and leaves PDF 2.0 untouched',async()=>{
   const {applyPdfDocumentAstMutation,compilePdfDocumentAst}=await engine('document/pdfDocumentAst');
-  const {pdfDict,pdfName}=await engine('editing/pdfSessionMutationValues');
+  const { pdfDict, pdfName } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
   const {pdfSigningTargets}=await engine('editing/pdfSigning');
   const {pdfSigningPlan}=await engine('editing/pdfSigningPolicy');
   const base=parse(sample(fixture)),catalog=base.model.catalog;

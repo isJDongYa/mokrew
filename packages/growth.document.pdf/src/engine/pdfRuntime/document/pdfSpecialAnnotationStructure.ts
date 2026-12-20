@@ -1,15 +1,15 @@
 // @ts-nocheck
 // ISO 32000-2 clauses 12.5.6, 13.2–13.7 and ISO/TS 32007.
 // Media is described from PDF objects. No action is launched by parsing an annotation.
-import {pdfNameValue,pdfNumericValue,pdfNumberArray,pdfBooleanValue} from '../syntax/pdfValueAccessors.js';
-import {isPdfDict,isPdfRef,isPdfStream} from '../syntax/pdfValues.js';
+import {pdfNameValue,pdfNumericValue,pdfNumberArray,pdfBooleanValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import {isPdfDict,isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {collectPdfNameTree,pdfStructureRefKey,pdfStructureResolvedArray,pdfStructureResolvedDict,
     pdfStructureResolvedValue,pdfStructureStringValue,pdfStructureNormalizedRect} from './pdfDocumentStructureHelpers.js';
 import {decodePdfStreamData} from '../filters/pdfFilters.js';
 import {decodePdfEmbeddedStreamData} from '../filters/pdfEmbeddedStreamData.js';
 import {normalPdfAnnotationAppearanceValue,pdfAnnotationIsVisible} from './pdfAnnotationAppearanceResolver.js';
 import {pdfPrinterMarkDetails} from './pdfPrintCropMarks.js';
-import {effectivePdfVersion} from './pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import {pdfModelCuts,pdfModelGeospatial,pdfModelMeasures,pdfModelRenderMode,pdfModelUnits} from '../model3d/pdfModelViewDetails.js';
 import {readPdfWebmTimeline} from './pdfEmbeddedMediaTimeline.js';
 import {inspectPdfLegacySound,readPdfLegacySound} from './pdfLegacySound.js';

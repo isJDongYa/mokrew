@@ -1,17 +1,18 @@
+import { installed } from '../../document-check.mjs';
 import { createHash } from 'node:crypto';
 import { engine } from './runtime.mjs';
 import { evaluateArlington, evaluateArlingtonOptions, unknown } from './arlington-predicates.mjs';
 import { choose, chosenTypes, fieldDefinition, fieldResult, links, literal, matchDecodeFilter, record } from './arlington-fields.mjs';
 import { extensionDeclarations, fontHasLatinChars, hexStringAt, pageStructureParent } from './arlington-observations.mjs';
 
-const { isPdfRef, isPdfDict, isPdfStream, isPdfName } = await engine('syntax/pdfValues');
+const { isPdfRef, isPdfDict, isPdfStream, isPdfName } = await installed('document/dist/pdf/syntax/pdfValues.js');
 const { extractPdfAcroFormFields } = await engine('document/pdfAcroformStructure');
 const { extractPdfLogicalStructure } = await engine('document/pdfLogicalStructure');
 const { extractPdfDestinationSnapshot } = await engine('document/pdfDestinationStructure');
 const { inspectPdfLinearization } = await engine('document/pdfLinearization');
 const { collectPdfNameTree } = await engine('document/pdfDocumentStructureHelpers');
 const { collectPdfNumberTree } = await engine('document/pdfCatalogResources');
-const { decodePdfTextString } = await engine('syntax/pdfTextString');
+const { decodePdfTextString } = await installed('document/dist/pdf/syntax/pdfTextString.js');
 const filtersWithDefaults=new Set(['ASCIIHexDecode','ASCII85Decode','LZWDecode','FlateDecode','RunLengthDecode',
   'CCITTFaxDecode','JBIG2Decode','DCTDecode','JPXDecode','Crypt','BrotliDecode']);
 

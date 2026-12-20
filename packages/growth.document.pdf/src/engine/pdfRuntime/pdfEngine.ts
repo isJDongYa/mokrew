@@ -17,8 +17,8 @@ import { pdfPageViewportSize as pageSize, } from './geometry/pdfPageGeometry.js'
 import { createPdfFontDefinition, pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor, } from './font/pdfFontDefinition.js';
 import { buildOpenTypeFromCff } from './font/pdfCffOpentype.js';
 import { createPdfPreviewSnapshotFromDocumentSnapshot } from './display/pdfPreviewSnapshot.js';
-import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from './syntax/pdfValueAccessors.js';
-import { isPdfRef, objectKey, } from './syntax/pdfValues.js';
+import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfPagePresentation } from './document/pdfPresentationStructure.js';
 import { serializePdfXfdfFields } from './document/pdfXfdf.js';
 import { pdfPageMarkedContent } from './document/pdfLogicalStructure.js';

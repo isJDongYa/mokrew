@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfExtGstateOperations.mjs
 import { pdfBlendModeFromValue, resolvePdfSoftMask, } from '../graphics/pdfTransparency.js';
 import { colorFromPdfPaintingSpace, pdfColorComponentCount, resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
-import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { applyPdfAdvancedExtGStateParameters } from './pdfExtGstateAdvancedOperations.js';
 import { clampPdfUnitInterval } from './pdfOperatorHelpers.js';
 import { applyPdfDash, applyPdfLineCap, applyPdfLineJoin, applyPdfLineWidth, applyPdfMiterLimit, } from './pdfGraphicsStateOperations.js';

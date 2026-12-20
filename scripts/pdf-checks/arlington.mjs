@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,16 +7,16 @@ import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { compareFileEdit } from './support/compare-render.mjs';
 import { checkedEdit } from './support/history.mjs';
-import { engine, fixtures, out, sample, sha } from './support/runtime.mjs';
+import { fixtures, out, sample, sha } from './support/runtime.mjs';
 import { auditFiles } from './support/arlington-audit.mjs';
 import { arlingtonRevision } from './support/arlington-grammar.mjs';
 import { evaluateArlington, evaluateArlingtonOptions, inactive, unknown, validArlingtonDate } from './support/arlington-predicates.mjs';
 
-const { pdfName: name, pdfDict: dict, pdfRef: ref, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { pdfName: name, pdfDict: dict, pdfRef: ref, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const stream = (value, entries) => pdfStream(Buffer.from(value), entries);
 // The low-level fixture writer can express deliberately invalid and obsolete inputs.
 // Opening, editing, compiling and both grammar walks always use native document ASTs.
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const generated = join(out, 'generated');
 mkdirSync(generated, { recursive: true });
 const report = (folder, file) => JSON.parse(readFileSync(join(out, folder, file + '.json'), 'utf8'));

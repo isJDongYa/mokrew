@@ -2,8 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfTransferFunctions.mjs
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { evaluatePdfFunctionValue, } from '../functions/pdfFunctions.js';
-import { pdfNameValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, objectKey, } from '../syntax/pdfValues.js';
+import { pdfNameValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 function sourceSnapshot(value) {
     return isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber).replace(' ', ':') : undefined;
 }

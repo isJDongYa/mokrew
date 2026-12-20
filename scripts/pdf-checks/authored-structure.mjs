@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
@@ -9,7 +10,7 @@ import { compile, engine, fixtures, out, parse, sample, save, sha } from './supp
 const { applyPdfDocumentAstMutation: apply, createAuthoredPdfAst } = await engine('document/pdfDocumentAst');
 const { parsePdfType1 } = await engine('font/pdfType1');
 const { extractPdfLogicalStructure } = await engine('document/pdfLogicalStructure');
-const { pdfStream, pdfName: named, pdfDict: dict } = await engine('editing/pdfSessionMutationValues');
+const { pdfStream, pdfName: named, pdfDict: dict } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 
 function pixel(canvas, x, bottom) {
     return [...canvas.getContext('2d').getImageData(x, canvas.height - bottom, 1, 1).data].slice(0, 3);

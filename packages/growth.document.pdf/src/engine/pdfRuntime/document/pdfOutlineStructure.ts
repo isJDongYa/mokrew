@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfOutlineStructure.mjs
-import { pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey, pdfStructureResolvedDict, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';
 function extractOutlineUrl(document, item) {

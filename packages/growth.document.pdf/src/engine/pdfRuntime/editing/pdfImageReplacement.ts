@@ -2,8 +2,9 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfImageReplacement.mjs
 import { parsePdfImageResourceId, sanitizePdfResourceToken } from '../document/pdfResourceIds.js';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
-import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
-import { appendPdfPageContent, pdfDict, pdfName, pdfStream, samePdfRef } from './pdfSessionMutationValues.js';
+import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { appendPdfPageContent, samePdfRef } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { decodePdfImportedPng } from './pdfPngImport.js';
 import { deflateSync,inflateSync } from 'node:zlib';
 import { createPdfImageEncodingContext } from '../content/pdfStreamContexts.js';

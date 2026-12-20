@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfImagePixels.mjs
 import { colorFromPdfPaintingSpace } from '../color/pdfColorspaces.js';
 import { indexedBaseColorComponents } from '../color/pdfColorConversion.js';
-import { pdfNameValue as nameValue, pdfNumberArray as numberArray, } from '../syntax/pdfValueAccessors.js';
+import { pdfNameValue as nameValue, pdfNumberArray as numberArray, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { decodePdfImageSample, pdfImageComponentCount, pdfImageDecodeArray, readPdfImageRawSamples, } from './pdfImageSamples.js';
 import { pdfImageAlphaMask, pdfImageSamplesAreColorKeyed, } from './pdfImageAlpha.js';
 import { resolvePdfImagePixelInfo, resolvePdfImagePixels, } from './pdfImagePixelInfo.js';

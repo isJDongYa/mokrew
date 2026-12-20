@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync } from 'node:fs';
@@ -5,8 +6,8 @@ import { join } from 'node:path';
 import { out, parse, compile, engine, sha, sample, save, read } from './support/runtime.mjs';
 
 const {applyPdfDocumentAstMutation:apply}=await engine('document/pdfDocumentAst');
-const {createPdfIncrementalUpdate:append}=await engine('document/pdfIncrementalUpdate');
-const {PdfSyntaxError}=await engine('syntax/pdfSyntaxError');
+const { createPdfIncrementalUpdate:append } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { PdfSyntaxError } = await installed('document/dist/pdf/syntax/pdfSyntaxError.js');
 const hybrid=sample('pdf-37-hybrid-reference-and-filter-pipeline.pdf');
 const tagged=sample('pdf-08-tagged-incremental.pdf');
 const ref=(objectNumber,generationNumber=0)=>({kind:'ref',objectNumber,generationNumber});

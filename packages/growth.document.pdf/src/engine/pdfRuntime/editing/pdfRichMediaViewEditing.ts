@@ -1,10 +1,11 @@
 import {pdfClassic3dPlacementAvailable,selectPdfRichMediaView} from '../document/pdfRichMediaLegacy.js';
-import {effectivePdfVersion} from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import type {PdfDocumentModel} from '../document/pdfDocumentModel.js';
 import {pdfStructureRefKey,pdfStructureStringValue} from '../document/pdfDocumentStructureHelpers.js';
-import {pdfNameValue} from '../syntax/pdfValueAccessors.js';
-import {isPdfRef} from '../syntax/pdfValues.js';
-import {pdfDict,pdfName,resolvedPdfDict,resolvePdfArray} from './pdfSessionMutationValues.js';
+import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import {isPdfRef} from '@mokrew/document/pdf/syntax/pdfValues';
+import { resolvedPdfDict, resolvePdfArray } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 export function planPdfRichMediaInitialView(model:PdfDocumentModel,command:{
     annotationId:string; pageNumber:number; viewRef:string;

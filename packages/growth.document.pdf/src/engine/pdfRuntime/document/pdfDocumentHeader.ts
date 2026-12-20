@@ -1,9 +1,11 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentHeader.mjs
-import { isPdfDict } from '../syntax/pdfValues.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { decodePdfTextString } from '../syntax/pdfTextString.js';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { inspectPdfLinearization } from './pdfLinearization.js';
+import { pdfVersionDeclarations, versionParts, versionIsHigher } from '@mokrew/document/pdf/document/pdfVersion';
+
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentHeader.mjs
 
 // PDF Association, publicly documented developer extensions as of December 2026.
 const publishedExtensions = {
@@ -23,34 +25,7 @@ const publishedExtensions = {
     'ADBE/1.7/8': { name: 'PAdES Document Security Store and Document Time-stamp' },
 };
 
-export function parsePdfDocumentHeader(buffer) {
-    const source = buffer.toString('latin1', 0, Math.min(buffer.length, 1024));
-    const marker = /(?:^|[\r\n])(%PDF-(\d+\.\d+))(?=[\x00\t\n\f\r ]|$)/u.exec(source);
-    if (!marker) return { version: 'unknown' };
-    const endOffset = marker.index + marker[0].length;
-    return { version: marker[2], span: { startOffset: endOffset - marker[1].length, endOffset } };
-}
 
-function versionParts(value) {
-    const parts = /^(\d+)\.(\d+)$/u.exec(value ?? '');
-    return parts ? parts.slice(1).map(Number) : null;
-}
-function versionIsHigher(candidate, current) {
-    const next = versionParts(candidate);
-    const prior = versionParts(current);
-    return next && (!prior || next[0] > prior[0] || next[0] === prior[0] && next[1] > prior[1]);
-}
-export function pdfVersionDeclarations(document) {
-    const headerVersion = document.header.version;
-    const catalogVersion = pdfNameValue(document.resolve(document.catalog.entries.Version));
-    const fromCatalog = versionIsHigher(catalogVersion, headerVersion);
-    return { headerVersion, catalogVersion,
-        versionSource: fromCatalog ? 'catalog' : 'header',
-        effectiveVersion: fromCatalog ? catalogVersion : headerVersion };
-}
-export function effectivePdfVersion(document) {
-    return pdfVersionDeclarations(document).effectiveVersion;
-}
 export function extractPdfSyntax(document) {
     const versions = pdfVersionDeclarations(document);
     const { effectiveVersion } = versions;

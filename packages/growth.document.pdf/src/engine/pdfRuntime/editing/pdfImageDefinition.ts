@@ -1,7 +1,7 @@
 import {readPdfDocumentContentStreamAst} from '../document/pdfDocumentContentAst.js';
-import {isPdfDict,isPdfRef,isPdfStream,objectKey} from '../syntax/pdfValues.js';
-import {pdfNameValue} from '../syntax/pdfValueAccessors.js';
-import {maxPdfObjectNumber,pdfRef} from './pdfSessionMutationValues.js';
+import {isPdfDict,isPdfRef,isPdfStream,objectKey} from '@mokrew/document/pdf/syntax/pdfValues';
+import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { maxPdfObjectNumber, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import {addPdfImageObjects,pdfImportedImage} from './pdfImageReplacement.js';
 import type {PdfDocumentModel} from '../document/pdfDocumentModel.js';
 

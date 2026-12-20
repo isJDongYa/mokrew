@@ -1,8 +1,9 @@
+import { installed } from '../../document-check.mjs';
 import { deflateSync } from 'node:zlib';
 import { engine } from './runtime.mjs';
 
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
-const { pdfRef: ref, pdfName: n, pdfDict: d, pdfStream } = await engine('editing/pdfSessionMutationValues');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
+const { pdfRef: ref, pdfName: n, pdfDict: d, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const typed = (type, fields) => d({ Type: n(type), ...fields });
 const field = (subtype, name, order, editable = true, visible) => typed('CollectionField', {
   Subtype: n(subtype), N: name, O: order, E: editable, ...(visible !== undefined && { V: visible }),

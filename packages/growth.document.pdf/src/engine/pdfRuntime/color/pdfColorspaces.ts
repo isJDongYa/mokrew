@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/color/pdfColorspaces.mjs
 import { colorFromAlternateComponents, colorFromRawOperands, } from './pdfColorConversion.js';
-import { pdfDictFromValue as dictFromValue, pdfNumericValue as numericValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, isPdfStream, } from '../syntax/pdfValues.js';
+import { pdfDictFromValue as dictFromValue, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfCieImageColorSpace } from './pdfCieColorspaces.js';
 export { indexedColorToRgb } from './pdfColorConversion.js';
 function dictValue(context, dict, key) {

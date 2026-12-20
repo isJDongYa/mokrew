@@ -6,8 +6,8 @@ import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.
 import { resolvePdfGraphicsStateFont } from '../content/pdfExtGstateAdvancedOperations.js';
 import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
 import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction } from '../font/pdfTextRun.js';
-import { pdfDictFromValue, pdfDictValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { pdfDictFromValue, pdfDictValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const TEXT_SHOWING_OPERATORS = new Set(['Tj', 'TJ', "'", '"']);
 

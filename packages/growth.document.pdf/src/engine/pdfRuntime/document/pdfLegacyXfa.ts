@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Keep archived XDP byte streams in the native graph and inspect only their PDF envelope.
-import {isPdfStream} from '../syntax/pdfValues.js';
-import {pdfBooleanValue} from '../syntax/pdfValueAccessors.js';
+import {isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
+import {pdfBooleanValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import {pdfStructureRefKey,pdfStructureResolvedValue,pdfStructureStringValue} from './pdfDocumentStructureHelpers.js';
 
 export function snapshotPdfLegacyXfa(document,value) {

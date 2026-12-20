@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfAnnotationEditingContext.mjs
-import { isPdfDict, isPdfName, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
 
 export function existingPdfAnnotationContext(model, page, annotationId) {

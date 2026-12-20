@@ -1,7 +1,7 @@
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { objectKey } from '../syntax/pdfValues.js';
+import { objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type EntryDictionary = Record<string, unknown>;
 type Reference = { objectNumber: number; generationNumber: number };

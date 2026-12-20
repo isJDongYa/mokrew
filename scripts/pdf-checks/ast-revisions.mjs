@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -11,9 +12,9 @@ import { compile, engine, fixtures, out, parse, sample, save, sha } from './supp
 const { applyPdfDocumentAstMutation: mutate, createPdfAuthoredContentStreamAst: author,
   pdfAstCompilationChanges: changes, readPdfAstContentStream: content, readPdfAstOperation: lookup,
   replacePdfContentStreamAstNodes: replace } = await engine('document/pdfDocumentAst');
-const { createPdfFile } = await engine('document/pdfIncrementalUpdate');
+const { createPdfFile } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSession');
-const { pdfRef: ref, pdfDict: dict, pdfName: name, pdfStream: stream } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref, pdfDict: dict, pdfName: name, pdfStream: stream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const { createPdfPreviewDocumentSourceFromAst: preview, readPdfDocumentBuffer: readBuffer } = await engine('pdfEngine');
 const { extractPdfLogicalStructure } = await engine('document/pdfLogicalStructure');
 const { decodePdfEmbeddedStreamData } = await engine('filters/pdfEmbeddedStreamData');

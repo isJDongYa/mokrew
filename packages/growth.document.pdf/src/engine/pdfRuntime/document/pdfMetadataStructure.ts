@@ -1,6 +1,6 @@
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import { PDF_XMP_MAX_BYTES, readPdfXmpPacket } from './pdfXmpPacket.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';

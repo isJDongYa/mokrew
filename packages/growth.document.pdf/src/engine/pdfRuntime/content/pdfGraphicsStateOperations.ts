@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGraphicsStateOperations.mjs
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
-import { pdfNameValue as nameValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfNameValue as nameValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { createInitialPdfAdvancedGraphicsState, restorePdfAdvancedGraphicsState, snapshotPdfAdvancedGraphicsState, } from './pdfAdvancedGraphicsState.js';
 import { lastPdfNumberOperand, pdfLineCapStyle, pdfLineJoinStyle, } from './pdfOperatorHelpers.js';
 export function createInitialPdfGraphicsState(initialCtm) {

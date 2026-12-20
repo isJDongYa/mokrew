@@ -1,6 +1,6 @@
 import { IDENTITY_PDF_MATRIX, invertPdfMatrix, multiplyPdfMatrix } from './pdfGeometry.js';
 import { pdfPageUserSpaceTransform, pdfPageViewportSize } from './pdfPageGeometry.js';
-import { pdfDictFromValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
+import { pdfDictFromValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 
 export function enclosingPdfRectangle(matrix: number[], box: number[]): [number, number, number, number] {
   const [a=1,b=0,c=0,d=1,e=0,f=0]=matrix;

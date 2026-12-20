@@ -7,8 +7,8 @@ import {applyPdfDocumentAstMutation,compilePdfDocumentAst,parsePdfDocumentAst} f
 type PdfTree=ReturnType<typeof parsePdfDocumentAst>;
 import {writePdfa4Identification,readPdfXmpPacket} from './engine/pdfRuntime/document/pdfXmpPacket.js';
 import {countPdfSignatures} from './engine/pdfRuntime/editing/pdfSignatureEditingPolicy.js';
-import {maxPdfObjectNumber,pdfDict,pdfName,pdfRef,pdfStream} from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
-import {isPdfRef,isPdfStream} from './engine/pdfRuntime/syntax/pdfValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
+import {isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {decodePdfStreamData} from './engine/pdfRuntime/filters/pdfFilters.js';
 
 const flavors=['4','4e','4f'] as const;

@@ -14,8 +14,8 @@ import { readPdfSemanticAst,selectPdfPages } from './pdfSemanticAst.js';
 import type { PdfObjectHitContext } from '../geometry/pdfObjectPoint.js';
 import type { AttachmentBinding } from './pdfAttachmentResources.js';
 import { record } from '@mokrew/contracts/schema';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfVersionDeclarations } from './pdfDocumentHeader.js';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfVersionDeclarations } from '@mokrew/document/pdf/document/pdfVersion';
 import { readPdfAstContentStream, readPdfAstOperation, readPdfPageContentMember } from './pdfDocumentAst.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 

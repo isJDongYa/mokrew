@@ -1,6 +1,6 @@
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
-import { pdfIntegerValue, pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfIntegerValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';
 import { snapshotPdfStructureDestination } from './pdfStructureDestinations.js';

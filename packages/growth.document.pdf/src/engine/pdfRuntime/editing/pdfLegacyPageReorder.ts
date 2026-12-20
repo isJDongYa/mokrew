@@ -1,9 +1,9 @@
 // @ts-nocheck
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { inspectPdfLinearization } from '../document/pdfLinearization.js';
-import { isPdfDict, isPdfName, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { editablePageTreeContext, effectiveVirtualPages } from './pdfPageSequence.js';
 
 const referenceKey = ref => objectKey(ref.objectNumber, ref.generationNumber);

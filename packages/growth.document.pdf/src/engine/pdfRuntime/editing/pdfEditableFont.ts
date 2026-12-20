@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { deflateSync } from 'node:zlib';
 import { canEmbedEditablePdfFont, inspectPdfFontEmbedding } from '@mokrew/contracts/pdf-font-embedding';
 import { needsPdfShaping, shapePdfText } from './pdfTextShaping.js';
 import { parsePdfTrueTypeFont } from '../font/pdfTruetype.js';
 import { pdfSfntTableSlice, readPdfSfntTables } from '../font/pdfTruetypeReader.js';
-import { pdfDict, pdfName, pdfRef, pdfStream } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ref = ReturnType<typeof pdfRef>;
 type FontObject = { ref: Ref; value: unknown };

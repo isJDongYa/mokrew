@@ -1,10 +1,11 @@
+import { installed } from '../../document-check.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { engine, out, sample, sha } from './runtime.mjs';
+import { out, sample, sha } from './runtime.mjs';
 
-const { writePdfWithFullCrossReference } = await engine('document/pdfIncrementalUpdate');
+const { writePdfWithFullCrossReference } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 
 export const name = value => ({ kind: 'name', value });
 export const dict = entries => ({ kind: 'dict', entries });

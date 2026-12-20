@@ -1,12 +1,13 @@
 import {snapshotPdfSpecialAnnotation} from '../document/pdfSpecialAnnotationStructure.js';
-import {effectivePdfVersion} from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import type {parsePdfDocumentModel} from '../document/pdfDocumentModel.js';
 import {pdfStructureRefKey} from '../document/pdfDocumentStructureHelpers.js';
-import {pdfNameValue} from '../syntax/pdfValueAccessors.js';
-import {isPdfRef} from '../syntax/pdfValues.js';
-import {encodePdfTextStringHex} from '../syntax/pdfTextString.js';
+import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import {isPdfRef} from '@mokrew/document/pdf/syntax/pdfValues';
+import {encodePdfTextStringHex} from '@mokrew/document/pdf/syntax/pdfTextString';
 import {parseRefSnapshot} from './pdfEditingValidation.js';
-import {pdfDict,resolvedPdfDict,resolvePdfArray} from './pdfSessionMutationValues.js';
+import { resolvedPdfDict, resolvePdfArray } from './pdfSessionMutationValues.js';
+import { pdfDict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import type {ModelMeasure} from '../model3d/pdfModelViewDetails.js';
 
 type PdfModel = ReturnType<typeof parsePdfDocumentModel>;

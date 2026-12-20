@@ -2,8 +2,8 @@
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import { inspectReachablePdfValues } from '../document/pdfFullRewrite.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { boxPolygon, identity, normalizedBox, point } from './pdfRedactionCoverage.js';
 
 export const imageOwnershipError = () => new Error('The shared PDF image has a placement or alias whose visibility could not be verified. No copy was created.');

@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ import { compile, engine, fixtures, out, parse, sample, save, sha } from './supp
 const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSession');
 const { createPdfPreviewDocumentSourceFromAst: reader } = await engine('pdfEngine');
 const { readPdfAstContentStream: stream } = await engine('document/pdfDocumentAst');
-const { pdfRef: ref } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const { planPdfVectorOutline } = await engine('editing/pdfPageVectorEditing');
 const add = shape => ({ operation: 'addVectorShape', pageNumber: 1, ...shape });
 const object = (ast, number) => ast.model.resolve(ref(number));

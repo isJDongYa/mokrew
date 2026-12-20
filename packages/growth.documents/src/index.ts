@@ -3,7 +3,7 @@ import { Documents, documentOperations } from './documents.js';
 import { operationsFor } from '@mokrew/contracts/operations';
 import { resources, toolkit, context } from '@mokrew/contracts/domain';
 import { managedCredential } from '@mokrew/contracts/environment-traits';
-import { createDocxEngine, createPdfEngine, createPptxEngine, createXlsxEngine, documentEngine, pdfProtectionEngine, pdfSigningEngine, printPdfEngine, scanPdfEngine } from '@mokrew/contracts/document-engine';
+import { createDocxEngine, createPdfEngine, createPptxEngine, createXlsxEngine, documentEngine, pdfProtectionEngine, pdfSigningEngine, printRasterizer, scanPdfEngine } from '@mokrew/contracts/document-engine';
 import type { DocumentEngine } from '@mokrew/contracts/document-engine';
 import { trait } from '@mokrew/growth';
 import type { DocumentStorage, DocumentFiles } from './storage/index.js';
@@ -20,7 +20,7 @@ export function start(wiring: Wiring, { store }: StorageContext) {
     'cleanBackups', 'stageBackup', 'settleBackup', 'readBackup', 'atomicWrite', 'atomicWriteNew', 'verifyStaging', 'reconcile');
   const files = { ...wiring.use(fileAccess), ...wiring.use(publication, './storage') };
   const owner = new Documents(store, wiring.use(resources), wiring.use(scope), files, wiring.use(managedCredential),
-    format => wiring.optional(documentEngine(format)), wiring.use(context).context, () => wiring.optional(scanPdfEngine), () => wiring.optional(printPdfEngine),
+    format => wiring.optional(documentEngine(format)), wiring.use(context).context, () => wiring.optional(scanPdfEngine), () => wiring.optional(printRasterizer),
     () => wiring.optional(pdfSigningEngine), () => wiring.optional(pdfProtectionEngine), () => wiring.optional(createDocxEngine), () => wiring.optional(createXlsxEngine),
     () => wiring.optional(createPptxEngine), () => wiring.optional(createPdfEngine),
     () => wiring.use(reviews, './compatibility'));

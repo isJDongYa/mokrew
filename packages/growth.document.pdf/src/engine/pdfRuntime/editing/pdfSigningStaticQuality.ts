@@ -1,9 +1,10 @@
 import { type as osType } from 'node:os';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { writePdfWithFullCrossReference } from '../document/pdfIncrementalUpdate.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { pdfDict, pdfName, pdfRef, samePdfRef } from './pdfSessionMutationValues.js';
+import { writePdfWithFullCrossReference } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { samePdfRef } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Entries = Record<string, unknown>;
 type Ref = ReturnType<typeof pdfRef>;

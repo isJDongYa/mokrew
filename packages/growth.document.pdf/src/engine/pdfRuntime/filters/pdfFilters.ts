@@ -8,8 +8,8 @@ import { decodePdfJbig2Data } from '../codec/pdfJbig2.js';
 import { decodePdfJpxData } from '../codec/pdfJpx.js';
 import { decodePdfLzw } from './pdfLzwFilter.js';
 import { applyPdfPredictor } from './pdfPredictors.js';
-import { isPdfDict, isPdfName, isPdfStream, } from '../syntax/pdfValues.js';
-import { PDF_STREAM_DECODE_LIMITS, pdfStreamOutputLimit } from './pdfStreamLimits.js';
+import { isPdfDict, isPdfName, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
+import { PDF_STREAM_DECODE_LIMITS, pdfStreamOutputLimit } from '@mokrew/document/pdf/filters/pdfStreamLimits';
 export { PDF_STREAM_DECODE_LIMITS };
 function numericFilterValue(value) {
     return typeof value === 'number' && Number.isFinite(value) ? value : null;

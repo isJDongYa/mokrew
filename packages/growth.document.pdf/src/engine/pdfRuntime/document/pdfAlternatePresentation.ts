@@ -1,7 +1,7 @@
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 

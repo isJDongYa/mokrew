@@ -1,5 +1,5 @@
-import { PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
-import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
+import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
+import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 
 type ByteRange = [start: number, length: number, next: number, tail: number];

@@ -1,10 +1,11 @@
 // @ts-nocheck
 import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validatePdfTextString } from './pdfEditingValidation.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, samePdfRef } from './pdfSessionMutationValues.js';
+import { samePdfRef } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 const textPaintOperators = new Set(['Tj', 'TJ', "'", '"']);

@@ -2,8 +2,8 @@ import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { applyPdfDocumentAstMutation, compilePdfDocumentAst, createPdfDocumentAst, materializePdfDocumentAst,
   parsePdfDocumentAst, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict,isPdfRef,isPdfStream,objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict,isPdfRef,isPdfStream,objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 

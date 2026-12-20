@@ -1,6 +1,8 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageLabelEditing.mjs
 import { extractPdfPageLabels } from '../document/pdfPageLabelStructure.js';
+import { pdfPageLabelNumberTree } from '@mokrew/document/pdf/document/pdfPageLabelNumberTree';
+
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageLabelEditing.mjs
 
 const PAGE_LABEL_STYLES = ['D', 'R', 'r', 'A', 'a'];
 
@@ -112,17 +114,6 @@ function transformPdfPageLabelRanges(ranges, transformPageNumber) {
     return transformed;
 }
 
-export function pdfPageLabelNumberTree(ranges, { dict, name }) {
-    return dict({
-        Nums: ranges.flatMap((range) => {
-            const entries = { Type: name('PageLabel') };
-            if (range.style) entries.S = name(range.style);
-            if (range.prefix !== undefined) entries.P = range.prefix;
-            if (range.start !== 1) entries.St = range.start;
-            return [range.pageIndex, dict(entries)];
-        }),
-    });
-}
 
 export function writePdfPageLabelRanges({ model, commands, catalogRef, pendingDict, replaceEntries, dict, name }) {
     const pageLabelCommands = commands.filter(({ kind }) => kind === 'pdf.setPageLabelRange' || kind === 'pdf.deletePageLabelRange');

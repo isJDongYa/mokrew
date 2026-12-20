@@ -1,5 +1,5 @@
-import { isPdfDict, isPdfStream } from '../syntax/pdfValues.js';
-import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { decodePdfStreamData } from './pdfFilters.js';
 
 type ObjectTable = Parameters<typeof resolvePdfValue>[0];

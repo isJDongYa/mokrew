@@ -1,5 +1,5 @@
-import { pdfNameValue,pdfNumberArray } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict,isPdfRef,isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue,pdfNumberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict,isPdfRef,isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAnnotationAppearanceValue,pdfAnnotationIsVisible,pdfAnnotationSupportsGeneratedAppearance } from './pdfAnnotationAppearanceResolver.js';
 import { PDF_STANDARD_ANNOTATION_SUBTYPES,isStandardPdfAnnotationSubtype } from './pdfAnnotationTypes.js';
 import { pdfStructureRefKey,pdfStructureResolvedArray,pdfStructureResolvedDict,pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';

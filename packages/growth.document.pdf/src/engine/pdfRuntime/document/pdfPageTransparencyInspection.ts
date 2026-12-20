@@ -1,8 +1,8 @@
 // @ts-nocheck
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfStream } from '../content/pdfStreamContexts.js';
-import { pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfStream } from '../syntax/pdfValues.js';
+import { pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const fills=new Set(['f','F','f*','B','B*','b','b*','sh','Do','BI']);
 const strokes=new Set(['S','s','B','B*','b','b*']);

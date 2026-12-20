@@ -3,11 +3,11 @@ import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { collectPdfAttachmentContexts } from '../document/pdfAttachmentStructure.js';
 import { collectPdfCollectionFolders, isPdfCollectionValueField, pdfCollectionFields, supportsPdfCollectionFolderPresentation } from '../document/pdfAttachmentCollection.js';
 import { pdfThumbnailPixelLimit } from '../document/pdfAuthoredThumbnail.js';
-import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfAttachmentBase64, validatePdfAttachmentDescription } from './pdfAttachmentEditing.js';
 import { decodePdfImportedPng } from './pdfPngImport.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type AttachmentCommand = {attachmentId:string};
 type FolderCommand = {folderId:number};

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfSoftMaskGroupCommands.mjs
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
-import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNumberArray as numberArray, } from '../syntax/pdfValueAccessors.js';
+import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNumberArray as numberArray, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState, } from './pdfPathOperations.js';
 export function interpretPdfSoftMaskGroupCommands(context, stream) {

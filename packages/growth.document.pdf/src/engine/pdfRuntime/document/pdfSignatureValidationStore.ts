@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { fromBER } from 'asn1js';
 import { BasicOCSPResponse, Certificate, CertificateRevocationList, ContentInfo, OCSPResponse } from 'pkijs';
 import { canonicalPdfStreamFilterName, decodePdfStreamData, getPdfStreamFilters } from '../filters/pdfFilters.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 

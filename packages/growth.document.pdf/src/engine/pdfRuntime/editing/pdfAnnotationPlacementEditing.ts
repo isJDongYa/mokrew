@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { pdfNameValue, pdfNumberArray } from '../syntax/pdfValueAccessors.js';
+import { pdfNameValue, pdfNumberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { readPdfAnnotationPath, supportsPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
 import { writablePdfAnnotationContext } from './pdfAnnotationEditingContext.js';
 import { pdfFixedPrintWatermark } from '../geometry/pdfAnnotationGeometry.js';

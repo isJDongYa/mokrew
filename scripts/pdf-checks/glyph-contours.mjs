@@ -13,7 +13,7 @@ import { canvas, environmentBonds } from './support/raster.mjs';
 import { engine, fixtures, out, parse, sample, save, sha, verifier } from './support/runtime.mjs';
 
 const { createPdfPreviewDocumentSourceFromAst: reader, readPdfDocumentBuffer: inspect } = await engine('pdfEngine');
-const { pdfRef: ref } = await engine('editing/pdfSessionMutationValues');
+const { pdfRef: ref } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 const { pdfGlyphAt, pdfGlyphHitGeometry } = await installed('growth.document.pdf/dist/ui/pdf-glyph-hit.js');
 const replace = (target, text) => ({ operation: 'replaceText', pageNumber: 1, target, text });
 

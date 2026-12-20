@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfViewerPreferencesEditing.mjs
-import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
-import { pdfDict as dict, pdfName as name } from './pdfSessionMutationValues.js';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 const PDF_PAGE_LAYOUTS = new Set([
   'SinglePage',

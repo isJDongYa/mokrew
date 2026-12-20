@@ -5,8 +5,8 @@ import { inspectReachablePdfValues, omitPdfValue } from '../document/pdfFullRewr
 import { createPdfDocumentAst, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
 import { compilePdfFullCopy } from '../document/pdfDocumentCompiler.js';
 import { collectPdfNameTree, pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfStream } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 

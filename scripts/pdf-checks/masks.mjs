@@ -1,3 +1,4 @@
+import { installed } from '../document-check.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -71,7 +72,7 @@ print(json.dumps(dict(changed=changes,mask=alpha)))`,join(fixtures,source),predi
 
 test('PDF-S03-011 an affine image and its soft mask sample the same texels',async()=>{
   const {applyPdfDocumentAstMutation}=await engine('document/pdfDocumentAst');
-  const {pdfDict}=await engine('editing/pdfSessionMutationValues');
+  const { pdfDict } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
   const original=sample(shared),source=parse(original);
   const page=source.model.getPageTree().pages[0],ref=page.dict.entries.Contents.at(-1);
   const matrix=[300,150,-90,210,165,235];

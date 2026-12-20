@@ -4,9 +4,10 @@ import { pdfVectorShapeKey } from '../content/pdfPathHitGeometry.js';
 import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentContentAst.js';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream, samePdfRef } from './pdfSessionMutationValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { samePdfRef } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Region = { x: number; y: number; width: number; height: number };
 type Rgb = readonly [number, number, number];

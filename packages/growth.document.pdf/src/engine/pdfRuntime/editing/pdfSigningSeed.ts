@@ -3,11 +3,12 @@ import { BitString } from 'asn1js';
 import { CertificatePolicies, id_CertificatePolicies } from 'pkijs';
 import type { Certificate } from 'pkijs';
 import type { PdfSigningRequest } from '@mokrew/contracts/document-engine';
-import { effectivePdfVersion, extractPdfSyntax } from '../document/pdfDocumentHeader.js';
+import { extractPdfSyntax } from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { decodePdfTextString } from '../syntax/pdfTextString.js';
-import { isPdfDict } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export const pdfSigningFilter = 'Adobe.PPKLite';
 export const pdfSigningSubFilter = 'ETSI.CAdES.detached';

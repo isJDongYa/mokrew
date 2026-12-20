@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/functions/pdfSampledFunction.mjs
-import { pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { clampPdfFunctionOutputs, decodePdfFunctionStream, normalizeFunctionDomainOffset, readPdfSampleBits, } from './pdfFunctionHelpers.js';
 export function evaluateSampledPdfFunction(context, stream, dict, inputs) {
     const bitsPerSample = numericValue(dict.entries.BitsPerSample) ?? 8;

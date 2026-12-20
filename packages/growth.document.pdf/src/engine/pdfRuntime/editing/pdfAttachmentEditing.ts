@@ -2,8 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfAttachmentEditing.mjs
 import { collectPdfNameTree, pdfStructureResolvedDict } from '../document/pdfDocumentStructureHelpers.js';
 import { collectPdfAttachmentContexts, PDF_AF_RELATIONSHIPS } from '../document/pdfAttachmentStructure.js';
-import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 import { pdfDateString } from './pdfAnnotationReviewEditing.js';
 import { editPdfNameTree, pdfNameTreeTextKey } from './pdfNameTreeEditing.js';

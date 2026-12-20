@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {decodePdfStreamData} from '../filters/pdfFilters.js';
-import {pdfNameValue,pdfNumberArray,pdfNumericValue} from '../syntax/pdfValueAccessors.js';
-import {isPdfRef,isPdfStream} from '../syntax/pdfValues.js';
+import {pdfNameValue,pdfNumberArray,pdfNumericValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import {isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {pdfStructureRefKey,pdfStructureResolvedArray,pdfStructureResolvedDict,pdfStructureResolvedValue,
     pdfStructureStringValue} from '../document/pdfDocumentStructureHelpers.js';
 import type {Vector3} from './pdfModelGeometry.js';

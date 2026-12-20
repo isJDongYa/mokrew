@@ -9,7 +9,7 @@ import { compile, engine, fixtures, out, parse, sample, sha } from './runtime.mj
 
 const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSession');
 const { countPdfSignatures } = await engine('editing/pdfSignatureEditingPolicy');
-const { isPdfRef, objectKey } = await engine('syntax/pdfValues');
+const { isPdfRef, objectKey } = await installed('document/dist/pdf/syntax/pdfValues.js');
 const { create } = await installed('growth.document.pdf/dist/format.js');
 const { createCanvas, DOMMatrix, Image, loadImage } = canvas;
 const sheetSize = 900;

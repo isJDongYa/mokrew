@@ -1,9 +1,10 @@
-import {effectivePdfVersion} from '../document/pdfDocumentHeader.js';
+import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import type {parsePdfDocumentModel} from '../document/pdfDocumentModel.js';
 import {pdfStructureRefKey} from '../document/pdfDocumentStructureHelpers.js';
-import {pdfNameValue} from '../syntax/pdfValueAccessors.js';
-import {isPdfRef,isPdfStream} from '../syntax/pdfValues.js';
-import {pdfDict,resolvedPdfDict,resolvePdfArray} from './pdfSessionMutationValues.js';
+import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import {isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
+import { resolvedPdfDict, resolvePdfArray } from './pdfSessionMutationValues.js';
+import { pdfDict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type PdfModel = ReturnType<typeof parsePdfDocumentModel>;
 

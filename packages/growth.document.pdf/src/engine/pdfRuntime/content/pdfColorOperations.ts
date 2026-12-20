@@ -2,8 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfColorOperations.mjs
 import { resolvePdfShadingPattern } from '../graphics/pdfShadings.js';
 import { colorFromOperandsForColorSpace, colorFromPdfPaintingSpace, pdfColorComponentCount, pdfSpaceUsesProfile, resolvePdfPaintingColorSpace, } from '../color/pdfColorspaces.js';
-import { pdfDictFromValue, pdfDictValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfName } from '../syntax/pdfValues.js';
+import { pdfDictFromValue, pdfDictValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createPdfColorContext } from './pdfStreamContexts.js';
 const deviceColorOperators = {
     G: 'DeviceGray', g: 'DeviceGray',
