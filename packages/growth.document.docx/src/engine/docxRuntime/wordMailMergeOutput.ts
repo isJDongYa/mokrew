@@ -47,6 +47,12 @@ export function exportWordMailMerge(ast, entries, filePath, request, clock, sign
       if(Object.hasOwn(files,name))throw new Error('Duplicate mail merge destination');
       files[name] = bytes;
     }
+    // A local directory export receives only documents compiled here. The
+    // caller plans the paths after the full recipient set has succeeded.
+    if (typeof request.emitDocument==='function') {
+      for(const [name,bytes] of Object.entries(files))request.emitDocument(name,bytes);
+      return {count:Object.keys(files).length};
+    }
     return { mime: 'application/zip', name: wordMergeFileName(filePath, 'recipients').replace(/\.[^.]+$/u, '.zip'),
       count: Object.keys(files).length, base64: Buffer.from(zipSync(files, { level: 1 })).toString('base64') };
   }

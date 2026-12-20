@@ -863,6 +863,8 @@ try {
       qsDrop: ['./check-docx-review-controls-desktop.mjs','dateFiles','qsDrop'],
       qsDate: ['./check-docx-review-controls-desktop.mjs','dateFiles','qsDate'],
       qsRepeat: ['./check-docx-review-controls-desktop.mjs','repeatFiles','qsRepeat'],
+      mergeWorkbook: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeWorkbook'],
+      mergeDirectory: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeDirectory'],
       mergeOutput: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeOutput'],
       mergePrint: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergePrint'],
       mergeAlias: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeAlias'],

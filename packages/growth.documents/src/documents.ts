@@ -1,3 +1,5 @@
+import {readRecipientWorksheet} from './word-merge-files.js';
+import {saveNewWordFiles} from './word-output-files.js';
 import {saveWordPictures} from './word-pictures.js';
 import { DocumentCopies, projectDocument, reviewDocument } from './compatibility.js';
 import { type Binding, DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
@@ -1067,6 +1069,21 @@ export class Documents {
     if (request.view === 'word-paper-positions' && request.revision !== entry.revision)
       throw new Error('Word 纸面布局的版本已过期');
     // Recipient ordinals only identify rows in the revision that supplied the selection.
+    if (request.view==='word-merge-workbook') {
+      if(entry.format!=='docx'||entry.revision!==request.revision)throw new Error('文档已变更，请重新选择数据源。');
+      const abort=signal??new AbortController().signal;
+      const context=this.context(request,abort);
+      const path=this.documentReadPath(context,request.workbook);
+      if(extname(path).toLowerCase()!=='.xlsx')throw new Error('请选择 XLSX 工作簿。');
+      return this.withSavedDocument(path,abort,async(source,engine)=>{
+        if(source.format!=='xlsx')throw new Error('请选择 XLSX 工作簿。');
+        const content=await readRecipientWorksheet(source,request,query=>engine.project(source.id,query,abort));
+        if (this.documentReadPath(context,request.workbook)!==source.path ||
+            versionOf(this.files.readFileSync(source.path))!==source.version || this.get(id).revision!==entry.revision)
+          throw new Error('文档或工作簿已变更，请重新选择数据源。');
+        return {document:this.view(entry),content};
+      });
+    }
     if (entry.format === 'docx' && (request.view === 'word-mail-merge-preview' || request.view === 'word-mail-merge-export')
       && request.revision !== undefined && request.revision !== entry.revision)
       throw new Error('邮件合并的文档版本已过期，请重新选择收件人');
@@ -2389,6 +2406,31 @@ export class Documents {
     return {...result,existingVersion:undefined};
   }
 
+  async exportWordRecipients(id:string,context:ToolContext,args:Fields,signal:AbortSignal) {
+    const source=this.get(id);
+    const verify=()=>{
+      signal.throwIfAborted();
+      const current=this.get(id);
+      if(source.format!=='docx'||current.revision!==args.revision||current.version!==source.version||current.path!==source.path)
+        throw new Error('文档已变化，请重新选择收件人。');
+    };
+    verify();
+    const path=(name:string)=>this.tools.path(context,name,{mode:'write',followTargetSymlink:false});
+    const folder=path(string(args.path,'输出文件夹'));
+    const engine=await this.engine(source);
+    const outputs:{name:string;bytes:Buffer}[]=[];
+    const {rows,fillInAnswers,locale}=args;
+    await engine.project(id,{view:'word-mail-merge-export',destination:'separate',rows,fillInAnswers,locale,
+      emitDocument:(name:string,bytes:Buffer)=>{
+        verify();
+        if(extname(name).toLowerCase()!=='.docx')throw new Error('请选择 DOCX 邮件合并模板。');
+        outputs.push({name,bytes});
+      },
+    },signal);
+    if(!outputs.length)throw new Error('没有可以合并的收件人。');
+    return saveNewWordFiles(this.files,folder,outputs,path,verify);
+  }
+
   async exportWordPictures(id:string,context:ToolContext,args:Fields,signal:AbortSignal) {
     const source=this.get(id);
     const verify=()=>{
@@ -3623,6 +3665,7 @@ export const documentOperations = {
       const target=owner.tools.path(owner.context(args,signal),string(args.path,'保存路径'),{mode:'write'});
       return owner.worksheetOutput(id,args,signal,target);
     }
+    if (args.copy === 'word-recipients') return owner.exportWordRecipients(id,owner.context(args,signal),args,signal);
     if (args.copy === 'word-pictures' || args.copy === 'word-page-images') return owner.exportWordPictures(id,owner.context(args,signal),args,signal);
     if (args.copy === 'pptx-pictures') {
       const context=owner.context(args,signal);

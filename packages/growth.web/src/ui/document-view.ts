@@ -6939,6 +6939,36 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     snapshot: () => obj(snapshot.word),
     revision: () => document?.revision,
     reload: load,
+    pickSource(revision,accept) {
+      let source:Fields;
+      openPathPicker(app,{kind:'file',workspace:scope.workspace,extensions:['csv','tsv','xlsx'],
+        title:local(['选择 CSV、TSV 或 XLSX 收件人文件','Select a CSV, TSV or XLSX recipient file']), accept:app.tr('confirm'),
+        confirm:async ([path])=>{
+          if (/\.xlsx$/iu.test(path)) {
+            const {content}=await get({view:'word-merge-workbook',workbook:path,revision});
+            source={workbook:path,...content};
+          } else {
+            const data=await readOfficeFile(path,['csv','tsv']);
+            source={sourceName:data.name,dataBase64:data.base64};
+          }
+        },
+        accepted:()=>{ if (!disposed) return accept(source) },
+      });
+    },
+    worksheet: async request => (await get({view:'word-merge-workbook',...request})).content,
+    separate(details) {
+      const signal = request?.signal;
+      if (!signal || signal.aborted) return;
+      openPathPicker(app,{kind:'directory',workspace:scope.workspace,
+        title:local(['合并到不同新文档','Merge to separate files']),accept:local(['合并','Merge']),
+        initialDirectory:document?.path?.replace(/[\\/][^\\/]+$/u,''),
+        confirm:async ([path])=>{
+          commitInput();
+          await pendingMutation;
+          await app.api('document.save',{...scope,...details,copy:'word-recipients',path},signal);
+        },
+      });
+    },
     export: async request => {
       commitInput();
       await pendingMutation;

@@ -1,4 +1,5 @@
-import {basename,dirname,extname,join} from 'node:path';
+import {basename,dirname,extname} from 'node:path';
+import {saveNewWordFiles} from './word-output-files.js';
 import type {FileEnvironment} from '@mokrew/contracts/environment';
 import {record,string} from '@mokrew/contracts/schema';
 
@@ -37,14 +38,12 @@ export async function saveWordPictures(files:FileEnvironment,target:string,reque
   if(pages&&(!directory||!Array.isArray(items)||items.length>40))throw new Error('请选择输出目录和最多 40 个输出页面。');
   if(!Array.isArray(items)||!items.length||!directory&&items.length!==1)throw new Error('请选择要导出的图片。');
   const folder=directory?target:dirname(target);
-  if(!files.statSync(folder).isDirectory())throw new Error('请选择输出目录。');
-  const resources=new Map<string,Resource>(),destinations=new Set<string>();
-  const plan:{path:string;bytes:Buffer}[]=[];
+  const resources=new Map<string,Resource>();
+  const outputs:{name:string;bytes:Buffer}[]=[];
   for(const value of items){
     verify();
     const item=record(value);
     const name=directory?string(item.name,'图片名称'):basename(target);
-    if(!name||name!==basename(name)||/[\\/:\x00-\x1f\x7f]/u.test(name)||name==='.'||name==='..')throw new Error('请使用有效的图片名称。');
     const ext=extname(name);
     let bytes:Buffer;
     if(pages){
@@ -59,30 +58,7 @@ export async function saveWordPictures(files:FileEnvironment,target:string,reque
       resources.set(source,image);
       bytes=imageBytes(item,image,ext.toLowerCase());
     }
-    let index=1;
-    for(;;){
-      const next=index===1?name:name.slice(0,-ext.length)+'-'+index+ext;
-      const path=authorize(join(folder,next));
-      const key=path.normalize('NFC').toLowerCase();
-      if(!destinations.has(key)&&!files.existsSync(path)){
-        destinations.add(key);plan.push({path,bytes});break;
-      }
-      ++index;
-    }
+    outputs.push({name,bytes});
   }
-  verify();
-  const created:typeof plan=[];
-  try{
-    for(const item of plan){
-      verify();
-      files.atomicWriteNew(item.path,item.bytes);
-      created.push(item);
-    }
-  }catch(error){
-    for(const item of created.reverse())try{
-      if(item.bytes.equals(files.readFileSync(item.path)))files.unlinkSync(item.path);
-    }catch{}
-    throw error;
-  }
-  return {paths:plan.map(item=>item.path)};
+  return saveNewWordFiles(files,folder,outputs,authorize,verify);
 }
