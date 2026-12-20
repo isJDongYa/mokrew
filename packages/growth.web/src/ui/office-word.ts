@@ -56,7 +56,7 @@ import type { WordPictureCropActions } from './word-picture.js';
 import { wordVectorIconTool } from './word-vector-icon.js';
 import { insertWordChartTool, wordChartRibbon } from './word-chart.js';
 import { wordDiagramEditor,wordDiagramRibbon } from './word-diagram.js';
-import { wordInsertArtTool,wordPlaceArtTool,wordTextEffects } from './word-art.js';
+import { canEditWordArt,wordInsertArtTool,wordPlaceArtTool,wordTextEffects } from './word-art.js';
 import { wordInsertTextBox, wordTextBoxRibbon } from './word-text-box.js';
 import { wordEmbeddedObjectTools } from './word-embedded-object.js';
 import { isWordFillControl, openWordProtectedControl, renderWordControlDesigner, renderWordControlIcons, renderWordControlProperties, type WordControlSelection, wordControlValue } from './word-control-design.js';
@@ -154,6 +154,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   // A table text control belongs to the current cell. Never silently append
   // to the end of the document if a cell selection has no insertion point.
   const protection = object(object(word.settings).documentProtection);
+  const locked=!!protection.enforcement||word.trackChanges===true;
   const richSelection = across && !crossesStory && permitted && !word.trackChanges && !protection.enforcement
     && !!range && from!==undefined && to!==undefined && from>=0 && to>=from
     && range.start.offset===0 && range.end.offset===stringValue(bodyBlocks[to]?.text).length
@@ -390,8 +391,11 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   }
   const textEffects = tools.menu(['文字效果', 'Text effects'], 'a-large-small', [
     ...wordTextEffects(paintChoice,tools,!canFormat),
-    tools.item(['三维旋转','3D rotation'],undefined),
-    tools.item(['转换','Transform'],undefined),
+    {...tools.item(['三维旋转','3D rotation'],undefined),
+      disabledReason:tools.label(['文字不支持三维旋转','3D rotation is unavailable for text'])},
+    {label:tools.label(['转换','Transform']),disabled:!view.wordEditArt || !canEditWordArt(target.textBox,locked),
+      disabledReason:tools.label(['请选择可编辑的艺术字','Select editable WordArt']),
+      run:()=>view.wordEditArt?.(textEffects)},
     paintChoice(['空心字','Outline only'],hollow),
     paintChoice(['清除填充与轮廓','Clear fill and outline'],clearPaint),
     {label:tools.label(['文本填充…','Text fill…']),disabled:!canFormat,run:()=>glyphFill.click()},
@@ -1532,7 +1536,6 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const watermarks = () => tools.group(['水印','Watermark'], ...markTools().controls());
   const selectedShapes=view.wordObjects?.arrangement();
   const picture=selectedShapes && selectedShapes.count>1 ? undefined : target.picture;
-  const locked=!!protection.enforcement||word.trackChanges===true;
   const peers=target.floatingPeers??[];
   const layers=wordPictureLayers(view,picture,peers,locked);
   const layerControl=(direction:'forward'|'backward')=>{
@@ -2255,7 +2258,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     target.floatingPeers, pictureCrop,object(object(word.themePalette).palette)));
   if (target.chart) tabs.push(wordChartRibbon(view, target.chart, word.trackChanges === true));
   if (target.diagram) tabs.push(wordDiagramRibbon(view, target.diagram, word.trackChanges === true || protection.enforcement === true));
-  if (target.textBox) tabs.push(wordTextBoxRibbon(view, target.textBox, target.textBoxes ?? [], word.trackChanges === true));
+  if (target.textBox) tabs.push(wordTextBoxRibbon(view, target.textBox, target.textBoxes ?? [], locked));
   if (equation) {
     const enabled=!equation.linear && !!paragraphId && !word.trackChanges && !protection.enforcement;
     const families=[...new Set(['Cambria Math','STIX Two Math','Times New Roman','Arial',equation.font])];

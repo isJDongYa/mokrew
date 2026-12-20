@@ -138,6 +138,11 @@ export function wordPlaceArtTool(view:OfficeView,disabled:boolean,place:(vertica
   },{disabled});
 }
 
+export function canEditWordArt(drawing:Fields|undefined,readOnly:boolean) {
+  const box=object(drawing?.box);
+  return !readOnly && !!stringValue(drawing?.drawingId) && !!box.wordArtPreset && box.simple===true;
+}
+
 export function wordArtRibbon(view: OfficeView, drawing: Fields, readOnly: boolean): OfficeTab {
   const { tools } = view;
   const box = object(drawing.box);
@@ -151,7 +156,7 @@ export function wordArtRibbon(view: OfficeView, drawing: Fields, readOnly: boole
       [{ id: 'text', label: ['艺术字正文', 'WordArt text'], value },
        { id: 'preset', label: ['形态','Transform'],options:presets,value:preset },
        { id: 'color', label: ['文字颜色','Text color'],type:'color',value:color }],
-      !readOnly && drawingId && box.simple === true
+      canEditWordArt(drawing,readOnly)
         ? values => ({ kind: 'word.setTextBoxText', drawingId,text:values.text,
           ...(values.preset!==preset ? {preset:values.preset} : {}),
           ...(values.color!==color ? {color:values.color} : {}) }) : undefined,'position',artPreview(tools,records(paragraph?.runs)[0]))));

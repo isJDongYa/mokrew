@@ -231,3 +231,84 @@ export async function artPlacement(c){
   await confirm(cold[0],final,'textWave1',paint,effect,'reopened');
   c.passed('UI-T136','UI-T398');
 }
+
+export async function artTransform(c) {
+  const {d,t,note,state,bounds,change,insert,input,submit,preview,confirm,reopen}=await open(c,'art-transform',book[0]);
+  const home='.document-ribbon:not([hidden]) [data-office-tab=home]';
+  const item=label=>'.menu [role^=menuitem][aria-label="'+label+'"]';
+  const rotation=item('三维旋转'),transform=item('转换');
+  const status=async()=>{
+    const {revision,cursor,dirty}=await d.status();
+    return {revision,cursor,dirty};
+  };
+  const content=async()=>(await d.word()).blocks.map(b=>[b.id,b.text,b.styleId]);
+  const original=await content(),start=await status(),before=await state();
+  const title=first+' p[data-paragraph="'+original[0][0]+'"]';
+  const close=async selector=>{
+    await d.press('Escape','Escape',27);await c.until(()=>d.node(selector,'!n'),'dismiss '+selector);await d.idle();
+  };
+  const effects=async (selected,stage)=>{
+    if(!await d.node(home,'n.ariaSelected==="true"'))await d.click(home);
+    await d.tool('文字效果');await d.observe(rotation+':disabled');
+    const read=selector=>d.node(selector,'({disabled:n.disabled,reason:n.getAttribute("aria-description")})');
+    const menu={rotation:await read(rotation),transform:await read(transform)};
+    note(selected?'art-actions':'title-actions',menu);
+    assert.ok(menu.rotation.disabled);assert.match(menu.rotation.reason,/三维旋转/u);
+    assert.equal(menu.transform.disabled,!selected);
+    if(!selected)assert.match(menu.transform.reason,/艺术字/u);
+    await c.shot(selected?'art-transform-actions-'+stage:'art-transform-title');
+    for(const selector of selected?[rotation]:[rotation,transform]){
+      await d.click(selector);
+      assert.ok(await d.node(selector,'n?.disabled'));assert.ok(await d.node(panel,'!n'));
+    }
+  };
+  assert.equal(await d.select(title,title,2,5,true),'观测站');await d.idle();
+  await effects(false);await close(rotation);
+  assert.deepEqual(await status(),start);assert.deepEqual(await content(),original);assert.deepEqual(await state(),before);
+  const name='北湾观测',color='#155982';
+  const after=await change('insert',async()=>{
+    await insert();await input('艺术字正文',name);await submit();
+  });
+  const added=after.filter(a=>!before.some(b=>b.id===a.id));
+  assert.equal(added.length,1);
+  const [shape]=added,{id}=shape;
+  const old=await confirm(shape,name,'textArchUp',color,'plain','inserted');
+  const focus=async()=>{
+    await d.observe(art(id));await d.node(art(id),'n.scrollIntoView({behavior:"instant",block:"center"})');await d.idle();
+    if(!await d.node(art(id),'n.hasAttribute("data-selected")'))await d.click(art(id));
+    await d.observe(art(id)+'[data-selected]');await d.observe('.document-ribbon [role=tab][aria-label="艺术字格式"]');
+  };
+  const geometry=async()=>{
+    const a=await bounds(art(id)),b=await bounds(first);
+    return {left:a.left-b.left,top:a.top-b.top,width:a.width,height:a.height};
+  };
+  const draft=async stage=>{
+    await effects(true,stage);await d.click(transform);await d.observe(control('形态'));
+    assert.equal(await d.node(control('形态'),'n.value'),'textArchUp');
+    assert.equal(await d.node(control('艺术字正文'),'n.value'),name);
+    const sample=label=>preview(panel+' .word-art-preview',name,color,'plain',label);
+    const arch=await sample('arch');assert.match(arch.path,/ Q /u);
+    await d.change(control('形态'),'textWave1');
+    const wave=await sample('wave');assert.match(wave.path,/ C /u);assert.notEqual(wave.path,arch.path);
+    await c.shot('art-transform-wave-preview-'+stage);
+  };
+  await focus();
+  const inserted=await content(),depth=await status(),rect=await geometry();
+  await draft('cancel');
+  assert.deepEqual(await state(),after);assert.deepEqual(await status(),depth);
+  await close(panel);
+  assert.deepEqual(await content(),inserted);assert.deepEqual(await state(),after);assert.deepEqual(await status(),depth);
+  const same=await geometry();assert.deepEqual(same,rect);
+  const cancelled=await confirm(shape,name,'textArchUp',color,'plain','cancelled');
+  assert.equal(cancelled.path,old.path);
+  note('cancel',{rect,same,depth});await c.shot('art-transform-cancel');
+  const updated=await change('apply',async()=>{await focus();await draft('apply');await submit()});
+  const changed=updated.find(a=>a.id===id);
+  const actual=await confirm(changed,name,'textWave1',color,'plain','applied');
+  assert.notEqual(actual.path,old.path);assert.equal(changed.rotation,shape.rotation);
+  assert.deepEqual(await content(),inserted);assert.deepEqual(await geometry(),rect);
+  const cold=await reopen();
+  await confirm(cold.find(a=>a.id===id),name,'textWave1',color,'plain','cold');
+  assert.deepEqual(await content(),inserted);
+  c.passed('UI-H021','UI-H022');
+}

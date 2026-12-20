@@ -6720,6 +6720,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (show('navigation') && wordNavMode==='sections') {toggle('navigation'); return}
       view.wordNavigationPane?.('sections');
     },
+    wordEditArt:anchor=>officeRibbon.openFormAt('word-text-box','Edit WordArt text',anchor),
     wordSwitchTab:id=>{
       app.popups.closeAll();
       if(id==='tools' && officeRibbon.current()==='developer') {
