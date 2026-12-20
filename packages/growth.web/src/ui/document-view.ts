@@ -21319,7 +21319,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           select: index => {
             const changed = wordPage !== index;
             wordPage = index;
-            wordSection = (editable && sectionAt(wordFocusElement())) || pages[index - 1]?.dataset.section || undefined;
             localStorage.setItem(savedWord, String(index));
             wordWindow?.select(index);
             thumbs?.select(index);
@@ -21328,6 +21327,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             // switch back to the reading position when the viewport moves on.
             if (wordCaretPage && (wordCaretPage.scrollTop !== documentRoot.scrollTop
               || wordPapers[wordCaretPage.index - 1]?.closest('[hidden]'))) wordCaretPage = undefined;
+            // A dialog takes the DOM selection away from the paper. Until the
+            // caret page is invalidated, keep its section, even on a split page.
+            wordSection = (editable && sectionAt(wordFocusElement())) || (wordCaretPage && wordSection)
+              || pages[index - 1]?.dataset.section || undefined;
             paintWordPageStatus();
             refreshWordRulers?.();
             if (changed) scheduleRibbon();
@@ -21937,7 +21940,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             localStorage.setItem(savedWord + ':nav-pane', mode);
             navigation.scrollTop = navScroll.get(mode) ?? 0;
           };
-          const findPane = wordNavigationFind(local,navFindState,wordSearchSource(navFindState,true),advancedWordSearch,()=>showTab('outline'));
+          const findPane = wordNavigationFind(local,document.name,navFindState,wordSearchSource(navFindState,true),advancedWordSearch,()=>showTab('outline'));
           refreshNavFind = findPane.refresh;
           navContent.append(types);
           const add = (id: WordNavMode, title: Caption, pane: HTMLElement) => {

@@ -1508,7 +1508,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const marginButton=tools.form(['页边距', 'Margins'], 'move', ['top', 'right', 'bottom', 'left'].map((id, index) => ({ id,
     label: ([['上（pt）', 'Top (pt)'], ['右（pt）', 'Right (pt)'], ['下（pt）', 'Bottom (pt)'], ['左（pt）', 'Left (pt)']] as const)[index]!,
     type: 'number', value: stringValue(object(sectionLayout.margins)[id]) || '72',
-  })),canDecorate && !across && !(end > start && paragraphId)?values=>section({margins:Object.fromEntries(Object.entries(values).map(([key,value])=>[key,Number(value)]))}):undefined);
+  })),canDecorate && !across && !(end > start && paragraphId)?pageControls.pointMargins:undefined,
+    'element',undefined,anchor=>()=>anchor.focus({preventScroll:true}));
   const marginSplit=element('div','word-margin-split');
   marginSplit.append(tools.primary(marginButton),pageControls.marginMenu);
   const markTools=()=>wordWatermarkTools(view,activeSection,surfaceSection,canDecorate,records(word.sections));

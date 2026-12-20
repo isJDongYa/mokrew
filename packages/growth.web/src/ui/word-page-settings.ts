@@ -39,12 +39,27 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
       throw new Error(tools.label(['上下边距与顶部装订线之和必须小于纸张高度。','Top and bottom margins and gutter must fit the paper height.']));
   };
   const width = numeric(layout.width) || 612, height = numeric(layout.height) || 792;
-  const quick = wordCentimeters(tools,sides.map(([key,name])=>({name,value:side(key),update:value=>{
+  const marginCommand = (patch:Record<string,number>) => {
     const top = context.flags.gutterAtTop === true && !context.flags.mirrorMargins;
     const gutter = numeric(layout.gutter);
-    validate({...margins,[key]:value},width,height-(top?gutter:0),top?0:gutter);
-    return {kind:'word.setSectionLayout',sectionId:id,margins:{[key]:value}};
-  }})),enabled && !selection,.1);
+    validate({...margins,...patch},width,height-(top?gutter:0),top?0:gutter);
+    return {kind:'word.setSectionLayout',sectionId:id,margins:patch};
+  };
+  const pointMargins = (values:Values) => {
+    const patch:Record<string,number> = {};
+    for (const [key] of sides) {
+      const raw = values[key]?.trim(), value = Number(raw);
+      if (!raw || !Number.isFinite(value) || value < 0 || value > pts(352)) {
+        throw new Error(tools.label(['请输入非负的有效页边距。','Enter a valid, nonnegative margin.']));
+      }
+      const points = Math.round(value*20)/20;
+      if (points !== side(key)) patch[key] = points;
+    }
+    return marginCommand(patch);
+  };
+  const quick = wordCentimeters(tools,sides.map(([key,name])=>({
+    name,value:side(key),wheel:true,update:value=>marginCommand({[key]:value}),
+  })),enabled && !selection,.1);
   const columns = object(layout.columns), items = records(columns.items);
   const count = numeric(columns.count) || 1;
   const spacing = Number(columns.spacing ?? items[0]?.spacing ?? 36);
@@ -443,5 +458,5 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
     {section,group:tools.label(['纸张和分栏','Orientation and columns']),label:tools.label(['分栏','Columns']),run:()=>activate(button)},
     {section:tools.label(['格式','Format']),label:tools.label(['分栏…','Columns…']),disabled:blocked,run:()=>open(button,true)},
   ]);
-  return {quick,launch,columns:button,marginMenu,openSetup:open,openPaper:(anchor:HTMLElement)=>open(anchor,false,true)};
+  return {quick,launch,columns:button,marginMenu,pointMargins,openSetup:open,openPaper:(anchor:HTMLElement)=>open(anchor,false,true)};
 }

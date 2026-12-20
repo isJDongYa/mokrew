@@ -524,14 +524,19 @@ export class Popups {
         return;
       }
       if (event.key === 'ArrowLeft' && options.nested) { event.preventDefault(); this.close(true); return }
-      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      const letter = panel.hasAttribute('data-word-menu') && !event.isComposing && !event.altKey && !event.metaKey &&
+        !event.ctrlKey && /^\p{L}$/u.test(event.key) ? event.key.toLocaleLowerCase() : '';
+      if (!letter && !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const entries = [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
       const index = entries.indexOf(document.activeElement as HTMLButtonElement);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1
-        : (index + (event.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length;
-      entries[next]?.focus();
-      entries[next]?.scrollIntoView({ block: 'nearest' });
+      // Search after the current item and wrap so repeated initials cycle.
+      const next = letter ? [...entries.slice(index + 1), ...entries.slice(0, index + 1)]
+        .find(entry => entry.ariaLabel?.trimStart().toLocaleLowerCase().startsWith(letter))
+        : entries[event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1
+          : (index + (event.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length];
+      next?.focus();
+      next?.scrollIntoView({ block: 'nearest' });
     });
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
