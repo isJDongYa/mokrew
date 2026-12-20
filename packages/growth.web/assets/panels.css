@@ -2614,6 +2614,9 @@
 .document-pane[data-office-format="docx"] .document-body .office-page:has(.word-picture:not([data-word-floating-anchor])):not(:has([data-selected])) {
   overflow-x: clip;
 }
+/* Reflections extend below their source. Keep them out of the page gutter
+   even when the source picture is selected in the editor. */
+.office-page:has(.word-picture-surface[data-word-reflection]):not(:has(.word-picture-crop-box)) { overflow: clip }
 .office-workspace[data-word-paper-tone="warm"] { --word-screen-paper: #f5ebcf }
 .word-flow { margin: 0; padding: clamp(12px, 2cqw, 24px); min-inline-size: 0; inline-size: 100%; min-block-size: 100%; box-shadow: none }
 .word-flow-notes { border-block-start: 1px solid #9f998b; margin-block-start: 24px; padding-block-start: 12px }

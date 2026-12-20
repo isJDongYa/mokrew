@@ -2,8 +2,8 @@ import { wordSplitButton } from './word-split-button.js';
 import { wordAlignmentItems } from './word-grouping.js';
 import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js';
 import { rasterizeWordSvg } from './word-vector-icon.js';
-import { paintPictureStyle,pictureStyleTool } from './word-picture-style.js';
-import { cm, wordCentimeters } from './word-settings.js';
+import { paintPictureStyle,pictureStyleTool,pictureStyleMenus,pictureCamera } from './word-picture-style.js';
+import { cm, pts, flag, unit, wordCentimeters, wordLauncher, openWordSettings, type Values } from './word-settings.js';
 import { element, icon } from './dom.js';
 import { numeric, object, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeTab } from './office-ribbon.js';
@@ -128,6 +128,36 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
     }
   }
   sizeLimits();
+  const dimensions=['图片尺寸设置','Picture size settings'] as const;
+  const sizeWindow=wordLauncher(tools,dimensions,anchor=>{
+    let last='width',aspect=w/h;
+    const link=(axis:'width'|'height',other:string)=>(draft:Values):Values=>{
+      last=axis;
+      if(draft.lockAspect!=='true'||!draft[axis])return {};
+      const ratio=axis==='width'?1/aspect:aspect;
+      return {[other]:String(Number((Number(draft[axis])*ratio).toFixed(2)))};
+    };
+    openWordSettings(tools,anchor,dimensions,[{name:['大小','Size'],requireChanges:true,fields:[
+      {...unit('width',['宽度（厘米）','Width (cm)'],cm(w),.01,352),step:.01,link:link('width','height')},
+      {...unit('height',['高度（厘米）','Height (cm)'],cm(h),.01,352),step:.01,link:link('height','width')},
+      {...flag('lockAspect',['锁定纵横比','Lock aspect ratio'],locked()),link:draft=>{
+        if(draft.lockAspect==='true'&&Number(draft.width)>0&&Number(draft.height)>0) {
+          aspect=Number(draft.width)/Number(draft.height);
+          last='';
+        }
+        return {};
+      }},
+    ]}],(draft,dirty)=>{
+      const lockAspect=draft.lockAspect==='true';
+      const change:Fields=dirty.has('lockAspect')?{lockAspect}:{};
+      if(dirty.has('width')||dirty.has('height')){
+        const width=pts(Number(draft.width)),height=pts(Number(draft.height));
+        if(!last||!lockAspect)Object.assign(change,{width:dirty.has('width')?width:w,height:dirty.has('height')?height:h});
+        else Object.assign(change,last==='width'?{width,height:width/aspect}:{height,width:height*aspect});
+      }
+      return update(change);
+    });
+  },!readOnly&&!!cropActions&&w>0&&h>0);
   const original = cropActions?.originals.get(drawingId);
   const resetSize = tools.command(['还原初始尺寸','Restore initial size'],'undo-2',
     !readOnly && original && (original.width !== w || original.height !== h) ? update({width:original.width,height:original.height}) : undefined);
@@ -136,7 +166,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   const style = object(picture.pictureStyle);
   // Leave unsupported authored line/effect definitions alone when resetting a
   // different picture adjustment. Shape transparency is independent of the image.
-  const defaults: Fields = {borderWidth:0,effect:'none',brightness:0,contrast:0,grayscale:false,transparency:0};
+  const defaults: Fields = {borderWidth:0,effect:'none',softEdge:0,reflection:null,camera:null,threshold:null,brightness:0,contrast:0,grayscale:false,transparency:0};
   const clear = Object.fromEntries(Object.entries(defaults).filter(([key]) => style[key] !== undefined));
   const resetStyle = tools.command(['重设图片样式','Reset picture style'],'rotate-ccw',
     !readOnly && Object.keys(clear).length ? update({pictureStyle:clear}) : undefined);
@@ -197,10 +227,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
     const now=numeric(style[key]),value=Math.min(100,Math.max(-100,now+step));
     return !readOnly && value!==now ? update({pictureStyle:{brightness:numeric(style.brightness),contrast:numeric(style.contrast),[key]:value}}) : undefined;
   };
-  const colorModes = [
-    { ...tools.item(['自动','Automatic'],update({pictureStyle:{grayscale:false}})), checked:!style.grayscale },
-    { ...tools.item(['灰度','Grayscale'],update({pictureStyle:{grayscale:true}})), checked:!!style.grayscale },
-  ];
+  const menus=pictureStyleMenus(tools,picture,readOnly);
   return { ...tools.tab('picture', ['图片格式', 'Picture format'],
     tools.group(['图片', 'Picture'],
       tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => replaceWordPicture(view,anchor,drawingId), { disabled: readOnly }),
@@ -218,7 +245,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
       tools.form(['替代文本', 'Alternative text'], 'text', [
         { id: 'alt', label: ['图片说明', 'Image description'], type: 'textarea', value: stringValue(picture.alt) },
       ], readOnly ? undefined : values => update({ alt: values.alt ?? '' }))),
-    tools.group(['大小','Size'],size,lock,resetSize,resetRotation),
+    tools.group(['大小','Size'],size,lock,resetSize,resetRotation,sizeWindow),
     tools.group(['排列', 'Arrange'],
       tools.primary(tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false))),
       tools.menu(['旋转','Rotate'],'rotate-cw',readOnly?[]:wordPictureTurns(view,picture)),
@@ -227,12 +254,12 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
       view.wordObjects && tools.action(['选择窗格','Selection pane'],'list-tree',view.wordObjects.toggle,{pressed:view.wordObjects.active()}),
       view.wordObjects && tools.action(['框选对象','Select objects by rectangle'],'box-select',view.wordObjects.toggleBox,
         {pressed:view.wordObjects.boxActive(),disabled:readOnly || picture.placement!=='floating'})),
-    tools.group(['图片效果','Picture effects'],pictureStyleTool(tools,picture,readOnly),resetStyle,
-      tools.menu(['图片颜色','Picture color'],'palette',readOnly?[]:colorModes),
+    tools.group(['样式与效果','Style and effects'],pictureStyleTool(tools,picture,readOnly),resetStyle,
+      menus.color,menus.line,menus.effects,
       tools.command(['增加对比度','Increase contrast'],'contrast',adjust('contrast',10),{compact:true}),
       tools.command(['降低对比度','Decrease contrast'],'contrast',adjust('contrast',-10),{compact:true}),
       tools.command(['增加亮度','Increase brightness'],'sun',adjust('brightness',10),{compact:true}),
-      tools.command(['降低亮度','Decrease brightness'],'sun',adjust('brightness',-10),{compact:true})),
+      tools.command(['降低亮度','Decrease brightness'],'sun',adjust('brightness',-10),{compact:true}),menus.launcher),
 
   ), contextual: true };
 }
@@ -631,6 +658,7 @@ export function renderWordPicture(picture: Fields, image: HTMLImageElement, edit
   surface.append(image);
   if(picture.cropShape)pictureMask(surface,picture,width,height);
   if (picture.pictureStyle) paintPictureStyle(surface,object(picture.pictureStyle));
+  if (object(picture.pictureStyle).camera) frame.style.transform=pictureCamera(picture);
   frame.append(surface);
   if (edit) {
     frame.contentEditable = 'false';
