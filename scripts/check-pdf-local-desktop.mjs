@@ -5470,6 +5470,61 @@ export async function checkInsertReview(ctx){
   await shot('pdf-insert-annotation-escape');
 }
 
+export async function checkInlineRanges(ctx) {
+  const {hit,ui,call,until,evaluate,shot}=ctx;
+  await editReady(ctx,A,1);
+  const old=await joinedPageText(ctx);
+  await openText(ctx,'BOLD ',1);
+  await evaluate(ui(input)+'.setSelectionRange(6,10)');
+  await call('Input.insertText',{text:'H2O'});
+  await until(()=>evaluate('!!'+ui('.pdf-inline-page-preview')),'H2O live draft');
+  await hit('commit formula',bar+action('应用改字')+':enabled');
+  await readyStep(ctx,1);
+  const state=async()=>(await textItems(ctx)).map(({text,x,y,editorAppearance:a})=>[text,x,y,!!a?.underline,a?.risePoints??0]);
+  const format=async(needle,start,end,name,n)=>{
+    const before=await state();
+    await paperMouse(ctx,350,150);
+    await dragLine(ctx,1,needle,start,end);
+    console.log('selection',needle,await evaluate('window.getSelection().toString()'));
+    await hit(name,ribbon(name)+':enabled');
+    await readyStep(ctx,n);
+    const after=await state();
+    console.log('range typography',name,after);
+    assert.equal(await joinedPageText(ctx),old.replace('BOLD','H2O'));
+    await historyStep(ctx,'撤销',n-1);await waitPage(ctx);assert.deepEqual(await state(),before);
+    await historyStep(ctx,'重做',n);await waitPage(ctx);assert.deepEqual(await state(),after);
+    return after;
+  };
+  const base=await state();
+  const level=base.find(v=>v[0].startsWith('H2O'))[2];
+  const lowered=await format('H2O',1,2,'下标',2);
+  const two=lowered.find(v=>v[0]==='2');
+  assert.ok(two[4]<0 && two[2]<level);
+  assert.equal(lowered.find(v=>v[0].startsWith('O'))[2],level);
+  await shot('pdf-chemical-subscript');
+  const caret=async name=>{
+    await paperMouse(ctx,350,150);
+    await openText(ctx,name);
+    assert.equal(await evaluate(ui(input)+'.value'),name);
+    const point=await caretCenter(ctx,0);
+    const y=await evaluate('(()=>{const p='+ui(page(1))+'.getBoundingClientRect();return (p.bottom-'+point.y+')*380/p.height})()');
+    await key(ctx,'Escape',27);
+    return y;
+  };
+  const low=await caret('2'),normal=await caret('H');
+  console.log('formula caret',low,normal);
+  assert.ok(Math.abs(normal-low-5.52)<.1);
+  const raised=await format('Plain',4,5,'上标',3);
+  const n=raised.find(v=>v[0]==='n');
+  assert.ok(n[4]>0 && n[2]>level);
+  assert.equal(raised.find(v=>v[0]==='H')[2],level);
+  const final=await format('White native text',5,7,'正文下划线',4);
+  assert.deepEqual(final.filter(v=>v[3]).map(v=>v[0]),[' n']);
+  assert.equal((await annotations(ctx)).length,0);
+  await shot('pdf-space-letter-underline');
+  await saveCopy(ctx,A,'pdf-inline-ranges');
+  assert.deepEqual(await state(),final);
+}
 export async function checkIncreaseLimit(ctx){
   const {hit,evaluate,ui,shot,until}=ctx;
   await editReady(ctx,A,1);
@@ -5498,4 +5553,69 @@ export async function checkIncreaseLimit(ctx){
   await historyStep(ctx,'撤销',1);assert.deepEqual(await state(),first);
   await historyStep(ctx,'重做',2);assert.deepEqual(await state(),stable);
   await saveCopy(ctx,A,'pdf-size-boundary');assert.deepEqual(await state(),stable);
+}
+
+export async function checkSecondIndent(ctx){
+  const {hit,valueOf,ui,until,evaluate,shot}=ctx;
+  await editReady(ctx,block87,1);
+  const items=async()=>(await textItems(ctx)).map(i=>[i.text,i.x,i.y]);
+  const initial=await items();
+  await dragLine(ctx,1,'LEFT RED TIDE RIGHT');
+  await hit('change second paragraph only',ribbon('原生文字块排版')+':enabled');
+  const d='.pdf-text-block-layout[open] ',apply=d+action('应用排版');
+  const set=(label,n)=>valueOf(d+'input[aria-label="'+label+'"]',String(n));
+  const lines=()=>evaluate('Array.from(document.querySelectorAll(".pdf-text-block-line"),n=>[+n.dataset.paragraph,+n.dataset.lineX,+n.dataset.lineY,n.textContent])');
+  await until(()=>evaluate('!!'+ui(d+'textarea')),'paragraph controls');
+  await evaluate(ui(d+'textarea')+'.select()');
+  await ctx.call('Input.insertText',{text:'LEFT RED\nNORTH DOCK EAST WEST'});
+  await set('块宽度（pt）',235);await set('块高度（pt）',110);
+  await set('基线行距（pt）',29);
+  await set('设置第几段',2);await set('基线行距（pt）',29);await set('首行缩进（pt）',13);
+  const result=await until(async()=>{
+    const rows=await lines();
+    return rows.some(r=>r[0]===1&&r[1]===13)&&rows;
+  },'inset second paragraph',3500).catch(async err=>{
+    await shot('pdf-indent-state');
+    console.log('layout diagnostic',await lines(),await evaluate(ui('.pdf-text-block-layout')+'?.innerText'));
+    throw err;
+  });
+  console.log('second paragraph layout',result);
+  const second=result.findIndex(r=>r[0]===1);
+  assert.ok(second>0&&second<result.length-1);
+  assert.ok(result.every((row,index)=>row[1]===(index===second?13:0)));
+  await shot('pdf-second-paragraph-only');
+  await hit('apply paragraph indent',apply+':enabled');
+  await readyStep(ctx,1).catch(async err=>{
+    console.log('layout commit diagnostic',await evaluate('[document.querySelector(".pdf-text-block-layout")?.innerText,document.querySelector("#notice")?.innerText]'));
+    throw err;
+  });
+  const final=await items();
+  console.log('native layout',final);
+  assert.ok(final.slice(0,result.length).every((row,index)=>Math.abs(row[1]-initial[0][1]-(index===second?13:0))<.01));
+  assert.deepEqual(final.at(-1),initial.at(-1));
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await items(),initial);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await items(),final);
+  await saveCopy(ctx,block87,'pdf-second-paragraph');assert.deepEqual(await items(),final);
+}
+export async function checkDraftOverflow(ctx){
+  const {call,ui,hit,until,evaluate,shot}=ctx;
+  await editReady(ctx,A,1);
+  const original=await read(ctx);
+  await openText(ctx,'BOLD ',1);
+  await evaluate(ui(input)+'.setSelectionRange(6,10)');
+  await ctx.valueOf(bar+'select[aria-label="文字排法"]','preserve-position');
+  await evaluate(ui(input)+'.focus({preventScroll:true})');
+  await call('Input.insertText',{text:'BOLD PLUS'});
+  const error='.pdf-inline-text-error';
+  await until(()=>evaluate(ui(error)+'?.textContent.includes("缩短")'),'a recoverable position conflict');
+  const geometry=async()=>evaluate('['+[error,bar+'.pdf-context-draft [role=alert]',bar+action('应用改字'),bar+action('放弃改字')].map(s=>ui(s)).join(',')+'].map(n=>{const b=n.getBoundingClientRect();return [n.innerText,b.x,b.y,b.width,b.height,n.scrollWidth,n.clientWidth,n.scrollHeight,n.clientHeight,n.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))]})');
+  console.log('error layout',await geometry());
+  await shot('pdf-draft-overflow-visible');
+  for(const [name,x,y,w,h,sw,cw,sh,ch,seen] of await geometry()){
+    assert.ok(x>=0 && y>=0 && w>0 && h>0 && sw<=cw+1 && sh<=ch+1 && seen,name);
+    if(name.includes('缩短'))assert.ok(w>=200 && h<=145);
+  }
+  await hit('discard the conflicting edit',bar+action('放弃改字'));
+  assert.deepEqual(await read(ctx),original);
+  assert.equal(await cursor(ctx),0);
 }

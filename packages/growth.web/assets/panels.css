@@ -9966,7 +9966,14 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .pdf-symbol-choices button { font-size:18px; min-height:32px; border:1px solid var(--line); border-radius:4px }
 .pdf-symbol-choices [aria-pressed="true"] { color:var(--focus); border-color:var(--focus); background:var(--hover) }
 .pdf-symbol-dialog [role=status] { white-space:normal; overflow-wrap:anywhere; padding:6px 0 }
-.pdf-context-draft [role=alert] { max-width: min(42vw,34rem); overflow:auto; white-space:normal }
+/* Keep the recovery actions in the first row even when the reason spans several lines. */
+.pdf-context:has(.pdf-context-draft [role=alert]:not([hidden])) { flex-wrap:wrap }
+.pdf-context .pdf-context-details:has(.pdf-context-draft [role=alert]:not([hidden])) {
+  order:5; flex:0 0 100%; max-block-size:30vh; overflow:auto; flex-wrap:wrap
+}
+.pdf-context .pdf-context-draft:has([role=alert]:not([hidden])) { flex-wrap:wrap; inline-size:100%; min-inline-size:0 }
+.pdf-context-draft [role=alert] { order:-1; flex:0 0 100%; white-space:normal; overflow-wrap:anywhere }
+.pdf-context-draft:has([role=alert]:not([hidden])) .pdf-context-range { white-space:normal; overflow-wrap:anywhere }
 .pdf-inline-offset { display:inline-flex; gap:4px; align-items:center }
 .pdf-inline-offset input { max-inline-size:5rem }
 .pdf-context-draft:has(.pdf-inline-offset:not([hidden])) { flex-wrap:wrap }
