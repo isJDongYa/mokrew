@@ -75,10 +75,13 @@ export async function checkPdfPageCaptureDesktop(ctx) {
       }
       const page=await begin();
       const source={x:page.x+page.width*.12,y:page.y+page.height*.14};
-      const to={x:page.x+page.width*.84,y:page.y+page.height*.77};
+      const to={x:turn?page.x+page.width*.84:page.right+35,y:page.y+page.height*.77};
       await drag('mousePressed',source.x,source.y);
+      await drag('mouseMoved',page.x+page.width*.63,page.y+page.height*.47);
+      await points();
       await drag('mouseMoved',to.x,to.y);
       const rect=await points();
+      if(!turn)assert.equal(Math.max(...rect.map(p=>p[0])),1000);
       await drag('mouseReleased',to.x,to.y);
       const img=dialog+' img';
       const png=await until(()=>evaluate(ui(img)+'?.naturalWidth && '+ui(img)+'.src'),'render the selected PDF area');
