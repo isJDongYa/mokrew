@@ -6,6 +6,7 @@ import {join} from 'node:path';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 
 export function resolvePdfFixture(corpus,id) {
+  if(/^arlington-[a-z0-9-]+\/[a-z0-9-]+\.pdf$/u.test(id))return id;
   if(id==='alternate')return 'arlington-reference-next/bfo-pdfa2-duplicate-layer-names.pdf';
   if(id==='folders')return 'arlington-collection-folder-presentation/pdf20-collection-folder-presentation.pdf';
   if(id==='collections')return 'arlington-authored/portfolio-collection-views.pdf';
