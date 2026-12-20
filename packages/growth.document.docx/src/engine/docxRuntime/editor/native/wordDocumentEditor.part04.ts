@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part04.mjs
+import { modelNamespaces } from '../../wordModel3d.js';
 import { newWordPart } from './wordNodes.js';
 import { collectWordMoveRanges as collectMoveRanges, completeWordMovePairs } from '../../wordMoveRanges.js';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
@@ -515,7 +516,7 @@ function wordParagraphs(context) {
 export function activeWordElements(context) {
     const elements = new Set();
     const locked = [];
-    processMarkupCompatibility(context.document, SUPPORTED_DOCX_NAMESPACES, {
+    processMarkupCompatibility(context.document, new Set([...SUPPORTED_DOCX_NAMESPACES,...modelNamespaces]), {
         onElement: source => {
             const {namespaceUri, localName} = source.name;
             if (namespaceUri === context.wordNamespace) elements.add(source);

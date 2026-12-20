@@ -1442,12 +1442,14 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         throw new TypeError('DOCX image drawingId is invalid');
     }
     const cellPlacement = command.allowOverlap !== undefined || command.layoutInCell !== undefined;
+    const activeModel=command.removeDrawingExtension?.kind==='animPr' && activeWordElements(context);
     const matches = descendantElementsByLocalName(context.root, 'docPr').filter((element) => {
         const parent = findParent(context.root, element);
         return (parent?.name.localName === 'inline' || parent?.name.localName === 'anchor')
             && [OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE.strictWordprocessingDrawing].includes(parent.name.namespaceUri)
             && parent.name.namespaceUri === element.name.namespaceUri
-            && getOoxmlAttribute(element, '', 'id') === command.drawingId;
+            && getOoxmlAttribute(element, '', 'id') === command.drawingId
+            && (!activeModel || activeModel.has(findParent(context.root,parent)));
     });
     if (matches.length === 0) {
         const legacy = descendantElementsByLocalName(context.root, 'shape')

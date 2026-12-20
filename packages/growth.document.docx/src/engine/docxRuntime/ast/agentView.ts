@@ -441,6 +441,7 @@ function describeObject(object: Fields, location: Location, equation: boolean) {
       ...(diagram?.canAppendNode||diagram?.hierarchy?['word.insertDiagramNode']:[]),
       ...(diagram?.hierarchy?['word.changeDiagramLevel','word.deleteDiagramNode']:[])],
     ink: ['word.updateInk'],
+    model3d: object.drawingExtensions && !(object.anchor as Fields|undefined)?.locked ? ['word.setImageProperties'] : [],
     'text-box': ['word.updateDrawing', ...(box?.simple ? ['word.setTextBoxText'] : []),
       ...(box?.editable ? ['word.editTextBoxParagraph'] : []),
       ...(box && !box.wordArtPreset && !box.continuation ? ['word.setTextBoxDirection','word.linkTextBoxes'] : [])],

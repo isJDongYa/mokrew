@@ -14690,7 +14690,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const legacyDrawing = image.compatibilityMode === 'vml';
         const legacyShape = legacyDrawing && image.drawingKind === 'shape';
         const legacyPicture = legacyDrawing && !legacyShape;
-        const graphic = chartDrawing || diagramDrawing || textBoxDrawing || nativeShape || groupDrawing || inkDrawing;
+        const modelDrawing = image.drawingKind === 'model3d';
+        const graphic = chartDrawing || diagramDrawing || textBoxDrawing || nativeShape || groupDrawing || inkDrawing || modelDrawing;
         const graphicId = graphic ? text(image.drawingId) : '';
         const pictureId = image.inParagraph === true && !graphic && !legacyShape ? text(image.drawingId) : '';
         const canEditPicture = pictureId && !legacyPicture && !story && !printing && wordEditable();
@@ -14820,7 +14821,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             anchor.wrap,anchor.behindText].join(':');
           rendered.tabIndex = 0;
         }
-        if (pictureId && !legacyPicture) {
+        if (modelDrawing) {
+          rendered.dataset.wordModel = graphicId;
+          const model=obj(image.model3d),camera=obj(model.camera),poster=obj(model.posterFrame);
+          const source=obj(model.source),motion=obj(model.embeddedAnimation);
+          const summary=[
+            text(image.name)||local(['三维模型','3D model']),
+            local(['静态预览','Static preview']),
+            source.status==='embedded'?local(['内嵌模型','Embedded model']):local(['模型不可用','Model unavailable']),
+            camera.projection==='perspective'?local(['视角','Field of view'])+' '+number(camera.fieldOfView)/60000+'°':local(['正交投影','Orthographic']),
+            local(['光源','Lights'])+' '+list(model.lights).length,
+            poster.frame!==undefined?local(['海报帧','Poster frame'])+' '+number(poster.frame)/1000+'%':'',
+            motion.status==='matched'?local(['动画','Animation'])+' '+text(obj(motion.clip).name):'',
+          ].filter(Boolean).join(' · ');
+          rendered.title=summary;
+          rendered.setAttribute('aria-description',summary);
+        }
+        if ((pictureId || modelDrawing) && !legacyPicture) {
           if (image.pictureUnavailable) {
             const message=image.pictureUnavailable==='linked-image'?local(['外部图片未加载','External picture not loaded']):
               local(['图片资源缺失或损坏','Missing or damaged picture']);
@@ -14831,7 +14848,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             rendered.title=message;
           }
           rendered.dataset.wordPicture = pictureId;
-          if (canEditPicture) {
+          if (canEditPicture && pictureId) {
             wordPictures.set(pictureId,selectedPicture);
             if (holder?.showingPlaceholder && !protectedPicture && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement) {
               const choose=button(local(['选择图片','Choose picture']),event=>{
@@ -17109,7 +17126,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       for(const removeDrawingExtension of list(drawing.drawingExtensions)){
         const name=text(removeDrawingExtension.name)||text(removeDrawingExtension.relationshipId);
         const member=text(removeDrawingExtension.memberId);
-        const title:Caption=removeDrawingExtension.kind==='classification'?['移除分类标记 '+member,'Remove classification '+member]
+        const title:Caption=removeDrawingExtension.kind==='animPr'?['移除动画属性 '+name,'Remove animation properties '+name]
+          : removeDrawingExtension.kind==='classification'?['移除分类标记 '+member,'Remove classification '+member]
           : removeDrawingExtension.kind==='lineSketchStyleProps'?['移除手绘设置 '+member,'Remove sketch settings '+member]
           : removeDrawingExtension.kind==='hlinkClr'?['移除链接配色 '+member,'Remove link color '+member]
           : removeDrawingExtension.kind==='contentPart'

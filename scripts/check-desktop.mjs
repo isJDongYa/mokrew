@@ -911,6 +911,8 @@ try {
       nativeWindowHorizontal: ['./check-docx-view-ribbon-desktop.mjs','book','nativeWindowSplit'],
       nativeWindowVertical: ['./check-docx-view-ribbon-desktop.mjs','book','nativeWindowSplit'],
       nativeWindowCompare: ['./check-docx-view-ribbon-desktop.mjs','dualBook','nativeWindowCompare'],
+      modelLocal: ['./check-docx-model-object-desktop.mjs','book','local'],
+      modelPoster: ['./check-docx-model-object-desktop.mjs','book','missing'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],

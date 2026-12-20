@@ -1,13 +1,14 @@
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import type {NativeElement as Element} from './editor/native/wordNodes.js';
+import {modelNamespace,modelTiming} from './wordModel3d.js';
 import {drawingKeywords} from './wordDrawingTypes.js';
 
 type Flag = 'isCanvas' | 'shadowObscured';
 type Part = {kind:'contentPart'; relationshipId:string; bwMode?:string; name?:string};
 type Member = {kind:'lineSketchStyleProps'|'classification'|'hlinkClr'; memberId:string; uri:string;
   value?:string; relationshipId?:string; preset?:string; seed?:string; sd?:string};
-type Extension = {kind:Flag;value:boolean}|Part|Member;
+type Extension = {kind:Flag;value:boolean}|Part|Member|NonNullable<ReturnType<typeof modelTiming>>['extension'];
 type Target = {extension:Extension; parent:Element; node:Element};
 const tags = {
   isCanvas:'{42C33886-CC25-47F2-ACA8-312CCD89CECE}',
@@ -179,6 +180,12 @@ function targets(placement:Element,validPart:(id:string)=>boolean):Target[] {
   if(!data||!root||others.length||value(data,'uri')!==root.name.namespaceUri)return [];
   const picture=strict?ns.strictPicture:ns.picture;
   if(is(root,picture,'pic'))return flag(one(root,picture,'spPr'),uri,'shadowObscured');
+  if (is(root,modelNamespace,'model3d')) {
+    const lock=one(one(placement,placement.name.namespaceUri,'cNvGraphicFramePr'),uri,'graphicFrameLocks');
+    if (lock && ['true','1'].includes(value(lock,'noSelect')??'')) return [];
+    const time=modelTiming(root,uri);
+    return time?[time]:[];
+  }
   if(!is(root,uri,'grpSp'))return [];
   const found=flag(root,uri,'isCanvas').concat(memberProperties(root,uri));
   const parts=children(root).filter(n=>is(n,a14,'contentPart'));

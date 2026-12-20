@@ -3,6 +3,7 @@ import { formatListCounter } from '@mokrew/document/docx/pagination';
 import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { chartExChoiceSupport } from './wordChartEx.js';
+import { modelNamespaces } from '../wordModel3d.js';
 import { chartExNamespace } from '../wordChartDrawing.js';
 import { cacheNamespace } from '../fieldCache.js';
 import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnchor.js';
@@ -457,7 +458,7 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
     }
     try {
         const visit = pkg.namespaceAudit?.visitPart(partPath);
-        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace,...partNamespaces]), { ...callbacks, validateOrder: true,
+        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace,...modelNamespaces,...partNamespaces]), { ...callbacks, validateOrder: true,
             supportsChoice: chartExChoiceSupport(pkg, partPath),
             onAlternate(decision, node) {
                 if (node.children.some(child => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim()))

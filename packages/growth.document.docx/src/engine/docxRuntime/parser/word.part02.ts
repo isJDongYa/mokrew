@@ -1,4 +1,5 @@
 // @ts-nocheck
+import {readModel} from '../wordModel3d.js';
 import {inkRecognitions} from '../wordInkRecognition.js';
 import {drawingExtensions,gvmlRelationship} from '../wordDrawingExtensions.js';
 import { extendedSymbol } from '../wordExtendedSymbol.js';
@@ -531,6 +532,16 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
     };
     const originalNode=node=>context.sourceNodes?.get(node)?.source??node;
     const extensions=drawingExtensions(originalNode(groupContainer),id=>!!gvmlTarget(id));
+    const model=readModel(groupContainer,context.pkg,relationships);
+    if (model) {
+        const preview=model.blip && pictureSources(model.blip,context.pkg,relationships,context.addResource);
+        return [{type:'drawing',id:'word:drawing:'+context.drawingIndex++,drawingKind:'model3d',model3d:model.info,
+            inParagraph:true,placement,...visibility,...optional('drawingId',drawingId),...optional('name',name),...optional('alt',alt),
+            ...optional('drawingExtensions',extensions),...optional('width',width),...optional('height',height),...optional('wrap',wrap),
+            ...optional('horizontalOffset',horizontalOffset),...optional('verticalOffset',verticalOffset),...optional('anchor',anchor),
+            ...optional('resourceId',preview?.resourceId),...optional('pictureUnavailable',preview?.pictureUnavailable??(!preview?'missing-poster':undefined)),
+        }];
+    }
     const group = groupContainer && readWordDrawingGroup(groupContainer, { width, height }, id => {
         const target = internalDocxTarget(relationships.get(id));
         const resourceId = target && context.addResource(target);
