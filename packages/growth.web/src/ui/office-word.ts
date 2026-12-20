@@ -541,7 +541,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const tabEm=numeric(format.fontSize)||11;
   const tabDraft=new Map<number,Fields>();
   let stopDirty=false;
-  const tabStopsControl = tools.form(['制表位', 'Tab stops'], 'ellipsis', [
+  const tabStopsControl = tools.form(['制表位', 'Tab stops'], 'ruler', [
     { id: 'position', label: ['制表位位置（pt）', 'Position (pt)'], type: 'number', value: stringValue(currentStop.position ?? 0),step:'0.05' },
     { id: 'alignment', label: ['制表位对齐', 'Tab alignment'], value: currentStop.alignment === 'start' ? 'left'
       : currentStop.alignment === 'end' ? 'right' : stringValue(currentStop.alignment ?? 'left'), options: tabAlignmentOptions },
@@ -1405,6 +1405,9 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       return undefined;
     });
   for(const control of [tabStopsControl,sortControl])control.classList.add('office-compact','word-icon-only');
+  const markItems = marks && wordMarkKinds.map(([kind,title])=>({
+    label:tools.label(title),checked:view.show('marks') && marks.includes(kind),run:()=>marks.toggle(kind),
+  }));
   const paragraphTools = tools.rows([
     listButton('bullet',['项目符号','Bullets'],'list'),
     listButton('number',['编号','Numbering'],'list-ordered'),
@@ -1412,11 +1415,15 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     indent(-1), indent(1), detail(eastAsian),
     detail(split(tools.action(['显示格式标记','Show formatting marks'],'pilcrow',
       () => view.toggle('marks'), { compact:true, pressed:view.show('marks') }),
-      tools.menu(['编辑标记选项','Formatting mark options'],'pilcrow',marks ? [
-        { label:tools.label(['显示全部标记','Show all marks']),run:()=>marks.toggle() },
-        ...wordMarkKinds.map(([kind,title])=>({
-          label:tools.label(title),checked:view.show('marks') && marks.includes(kind),run:()=>marks.toggle(kind),
+      tools.menu(['编辑标记选项','Formatting mark options'],'pilcrow',marks && markItems ? [
+        markItems[0]!,
+        ...([['layout',['显示/隐藏段落布局按钮','Show/hide paragraph layout button']],
+          ['grip',['显示/隐藏段落柄按钮','Show/hide paragraph handle']]] as const).map(([key,title])=>({
+          label:tools.label(title),checked:marks.marginShown(key),checkedRole:'menuitemcheckbox' as const,
+          run:()=>marks.toggleMargin(key),
         })),
+        ...markItems.slice(1),
+        { label:tools.label(['显示全部标记','Show all marks']),run:()=>marks.toggle() },
       ] : [],true))),
     detail(sortControl), detail(tabStopsControl), spacingMenu,
   ], [

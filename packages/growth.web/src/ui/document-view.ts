@@ -7930,7 +7930,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       selectWord(next, window.getSelection());
       flushWordRibbon();
     }
-  });
+  }, wordMarks);
   let beforeContents:WordHistorySelection|undefined;
   const outlineTools = createWordOutlineTools(documentRoot, tools, toggleOutline, anchor=>{
     const tables=list(obj(snapshot.word).contentsTables);

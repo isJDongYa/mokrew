@@ -3,6 +3,8 @@ import { button, element, input } from './dom.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTab, OfficeTools } from './office-ribbon.js';
 
+import type { WordMarkOptions } from './word-formatting-marks.js';
+
 type LayoutState = { id: string; block: Fields; siblings: Fields[]; selected: Fields[]; word: Fields; grid: boolean;
   storyCommand?: Fields };
 type Side = 'spaceBefore' | 'spaceAfter' | 'leftIndent' | 'rightIndent' | 'firstLineIndent' | 'hangingIndent';
@@ -212,7 +214,7 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
 
 // The controls are siblings of the editor. They never become editable content, copied text or printed marks.
 export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, tools: OfficeTools, signal: AbortSignal,
-  refresh: (activate: boolean) => void, go: (id: string) => void) {
+  refresh: (activate: boolean) => void, go: (id: string) => void, marks: () => WordMarkOptions) {
   const caption: Caption = ['段落布局', 'Paragraph layout'];
   const layer = element('div', 'word-paragraph-overlay');
   layer.hidden = true;
@@ -273,6 +275,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     tools.app.popups.toolbar(() => state?.id === target && grip.isConnected && !layer.hidden ? grip.getBoundingClientRect() : undefined,
       strip, undefined, grip, root);
   }, 'grip-vertical', 'word-paragraph-grip');
+  const layout = button(label(caption),start,'align-left','word-paragraph-layout-button');
   const band = element('div','word-paragraph-band');
   const otherBands:HTMLElement[] = [];
   const fragmentsOf = (id:string) => [...root.querySelectorAll<HTMLElement>('p[data-paragraph="' + CSS.escape(id) + '"]')]
@@ -280,7 +283,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
   const exit = button(label(['关闭段落布局','Close paragraph layout']),close,'x','word-layout-exit');
   const value = element('output','word-layout-value');
   value.hidden = true;
-  layer.append(grip, band, exit, value);
+  layer.append(grip, layout, band, exit, value);
   layer.addEventListener('pointerdown', event => event.preventDefault());
   function anchor() {
     if (!state) return;
@@ -420,7 +423,8 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       mark.style.width=rect.width+'px';
       mark.style.height=rect.height+'px';
     }
-    grip.hidden = active;
+    grip.hidden = active || !marks().marginShown('grip');
+    layout.hidden = active || !marks().marginShown('layout');
     // Keep the cell's entry point outside the row-selection band and resize handles.
     const table = paragraph.closest('table');
     const fold = paragraph.querySelector<HTMLElement>('[data-word-paper-heading-toggle]')?.getBoundingClientRect();
@@ -464,6 +468,17 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     } else if ((table || fold) && edge < 1) {
       const outer = table ? table.getBoundingClientRect().right - view.left + 18 : right + 4;
       locate(grip, Math.min(root.clientWidth - 22, outer), y);
+    }
+    if (!layout.hidden) {
+      // Stay on the outer side of the grip, clear of text, resize handles and column dividers.
+      const group = flow || table || paragraph;
+      const bounds = group.getBoundingClientRect();
+      const gx = parseFloat(grip.style.left);
+      const left = Math.min(gx - 23, bounds.left - view.left - 56);
+      const right = Math.max(gx + 23, bounds.right - view.left + 10);
+      if (left >= 1) locate(layout,left,y);
+      else if (right+22 <= root.clientWidth) locate(layout,right,y);
+      else layout.hidden=true;
     }
     for (const item of [exit,band,...handles.values()]) item.hidden = !active;
     if (!active) return;

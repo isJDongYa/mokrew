@@ -15,7 +15,9 @@ export function wordMarkOptions(key:string, visible:()=>boolean, change:(show:bo
   const all=wordMarkKinds.map(([kind])=>kind);
   const allowed=new Set<WordMarkKind>(all);
   let chosen=new Set(all);
+  const margin={layout:true,grip:true};
   try {
+    for (const name of ['layout','grip'] as const) margin[name]=localStorage.getItem(key+':'+name)!=='false';
     const saved:unknown=JSON.parse(localStorage.getItem(key)??'null');
     if (Array.isArray(saved)) {
       const valid=saved.filter(kind=>allowed.has(kind));
@@ -23,6 +25,12 @@ export function wordMarkOptions(key:string, visible:()=>boolean, change:(show:bo
     }
   } catch { /* Keep all marks when the local view setting cannot be read. */ }
   return {
+    marginShown:(name:keyof typeof margin)=>margin[name],
+    toggleMargin:(name:keyof typeof margin)=>{
+      margin[name]=!margin[name];
+      localStorage.setItem(key+':'+name,String(margin[name]));
+      change(visible());
+    },
     includes:(kind:WordMarkKind)=>chosen.has(kind),
     toggle:(kind?:WordMarkKind)=>{
       if (!kind) chosen=new Set(all);

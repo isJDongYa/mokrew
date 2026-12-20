@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {probe} from './check-docx-page-geometry-desktop.mjs';
-import {session} from './check-docx-shape-drawing-desktop.mjs';
+import {book,session} from './check-docx-shape-drawing-desktop.mjs';
 
+export {book};
 export const samples=['docx-17-paragraph-surfaces-and-tabs.docx','docx-19-operating-procedures-numbering.docx'];
 const ribbon='.document-ribbon:not([hidden]) ';
 const tab=name=>ribbon+'[data-office-tab="'+name+'"]';
@@ -10,6 +11,7 @@ const item=label=>'.menu [aria-label="'+label+'"]';
 const line=id=>'.document-body .office-page p[data-paragraph="'+id+'"]';
 const paint=p=>p.paragraphFormat??{};
 const palette='.word-font-palette[role=dialog]';
+const margins=['显示/隐藏段落布局按钮','显示/隐藏段落柄按钮'];
 const labels=['段落标记','空格','制表符','手动换行符','分页符','分栏符','分节符','书签标记'];
 
 const inputs=['部门,数量,日期,记录','北区,12,2026-12-12,甲','东区,14,2025-01-08,乙',
@@ -23,11 +25,11 @@ const highlight=xml=>xml.replace('<w:r><w:t>Plant 17','<w:r><w:rPr><w:highlight 
 
 async function setup(c){
   const key=process.env.MOKREW_DOCX_SCENARIO;
-  const sort=key==='spanSort',name=samples[sort?1:0];
+  const sort=key==='spanSort',name=['marginButtons','tabStopOwner'].includes(key)?book[0]:samples[sort?1:0];
   if(sort||key==='spanShade')probe(c,name).prepare(sort?sortable:highlight);
   const {d,t,wait,history,note}=await session(c,key,name);
   await c.resize(1890,1030);await d.idle();await d.click(tab('home'));
-  const count=sort?8:4;
+  const count=sort?8:key==='marginButtons'?6:4;
   const read=async()=>{
     const blocks=(await t.read({scope:'body',limit:count})).items;
     const data=[];
@@ -62,7 +64,7 @@ async function setup(c){
     const reopened=await read();note('reopen',{reopened});assert.deepEqual(reopened,state);
     await c.shot('reopened');
   };
-  return {d,note,p,original,read,select,step,reopen};
+  return {d,t,note,p,original,read,select,step,reopen};
 }
 
 export async function spanSort(c){
@@ -94,8 +96,8 @@ export async function spanMarks(c){
   const options=async shown=>{
     await d.click(tool('编辑标记选项'));await d.observe(item('制表符'));
     const list=await c.evaluate('Array.from(document.querySelectorAll(".menu [role^=menuitem]"),n=>[n.ariaLabel,n.ariaChecked])');
-    assert.deepEqual(list.map(([name])=>name),['显示全部标记',...labels]);
-    assert.deepEqual(list.filter(([,v])=>v==='true').map(([name])=>name),shown);
+    assert.deepEqual(list.map(([name])=>name),[labels[0],...margins,...labels.slice(1),'显示全部标记']);
+    assert.deepEqual(list.filter(([name,v])=>!margins.includes(name)&&v==='true').map(([name])=>name),shown);
     return list;
   };
   const shown=[];
@@ -211,4 +213,82 @@ export async function spanEdges(c){
   const box=await visual(1);
   assert.ok(box.left>=2*96/72);
   await reopen();c.passed('UI-T083','UI-T084');
+}
+
+export async function marginButtons(c){
+  const {d,t,p,note,select,original,step,reopen}=await setup(c);
+  const controls=['.word-paragraph-layout-button','.word-paragraph-grip'];
+  const depth=(await d.status()).cursor;
+  const over=async point=>c.call('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  const menu=async(label,layout,grip)=>{
+    await d.click(tool('编辑标记选项'));await d.observe(item(margins[1]));
+    const values=await c.evaluate('Array.from(document.querySelectorAll(".menu [role=menuitemcheckbox]"),n=>[n.ariaLabel,n.ariaChecked])');
+    note(label,{values});assert.deepEqual(values,margins.map((name,i)=>[name,String(i?grip:layout)]));
+    await c.shot(label);
+  };
+  const toggle=async i=>{await d.click(item(margins[i]));await d.idle()};
+  const verify=async(label,index,visible)=>{
+    await over(await c.mousePoint(p(index)));await d.idle();
+    const top=await d.node(p(index),'n.getBoundingClientRect().top'),points=[];
+    for(const [i,selector] of controls.entries()){
+      await c.until(()=>d.node(selector,'!!n && !!n.getClientRects().length==='+visible[i]),selector+' '+visible[i]);
+      if(!visible[i])continue;
+      const at=await c.mousePoint(selector);
+      assert.ok(Math.abs(at.y-top-10)<3);points[i]=at;
+      await over(at);
+      assert.ok(await d.node(selector,'n.contains(document.elementFromPoint('+at.x+','+at.y+'))'));
+    }
+    note(label,{top,index,visible,points});await c.shot(label);
+    return points;
+  };
+  const removed=async p=>{
+    await over(p);await d.idle();
+    assert.equal(await c.evaluate('!!document.elementFromPoint('+p.x+','+p.y+')?.closest(".word-paragraph-overlay")'),false);
+  };
+  await select(1);
+  const [layout,grip]=await verify('both',1,[true,true]);
+  await menu('choices',true,true);await toggle(0);
+  await verify('only-grip',1,[false,true]);await removed(layout);
+  await d.click(controls[1]);await d.observe('.word-paragraph-actions [aria-label="段落布局"]');
+  await c.shot('grip-menu');await d.press('Escape','Escape',27);
+  await menu('without-layout',false,true);await toggle(1);
+  await verify('neither',1,[false,false]);await removed(grip);
+  await select(4);await menu('disabled',false,false);await toggle(0);
+  await verify('only-layout',4,[true,false]);await d.click(controls[0]);
+  await d.observe('.word-layout-grip:not([hidden])');await c.shot('layout');
+  await d.click('.word-layout-exit');await d.click(tab('home'));await d.idle();
+  await menu('without-grip',true,false);await toggle(1);
+  const next=await verify('relocated',4,[true,true]);assert.notDeepEqual(next[1],grip);
+  assert.equal((await d.status()).cursor,depth);
+  await d.click(controls[1]);
+  const after=await step('align',()=>d.click('.word-paragraph-actions [aria-label="居中"]'));
+  assert.equal(paint(after[4]).alignment,'center');assert.deepEqual(after[1],original[1]);
+  await t.pages('aligned');await select(4);await d.click(tool('编辑标记选项'));await toggle(1);
+  await reopen();await d.click('button.document-mode[aria-label="编辑"]');await d.idle();await d.click(tab('home'));
+  await select(4);await verify('saved-view',4,[true,false]);await menu('restored',true,false);await toggle(1);
+  await verify('restored-both',4,[true,true]);c.passed('UI-H049 H050');
+}
+
+export async function tabStopOwner(c){
+  const {d,note,select,original,read,step,reopen}=await setup(c);
+  const form='.word-stop-editor',button=tool('制表位');
+  const ruler=()=>d.node('.office-ruler','n?.hidden');
+  const before=await ruler(),depth=(await d.status()).cursor;
+  await select(1);
+  await c.call('Input.dispatchMouseEvent',{type:'mouseMoved',...await c.mousePoint(button)});
+  const hint='.workbench-hint[role=tooltip]';
+  await d.observe(hint);const text=await d.node(hint,'n.textContent');
+  note('tooltip',{text,before});assert.ok(text.includes('制表位'));
+  await c.shot('hint');await d.click(button);await d.observe(form);
+  await c.shot('form');await d.press('Escape','Escape',27);await d.idle();
+  assert.equal(await ruler(),before);assert.equal((await d.status()).cursor,depth);
+  assert.deepEqual(await read(),original);
+  const after=await step('tab-stops',async()=>{
+    await d.click(button);await d.observe(form);
+    for(const [name,value] of [['制表位位置（pt）',144],['制表位对齐','left'],['前导符','dot']])
+      await d.change(form+' [aria-label="'+name+'"]',value);
+    await c.shot('draft');await d.click(form+' [type=submit]');
+  });
+  assert.ok(paint(after[1]).tabStops.some(t=>t.position===144&&t.alignment==='left'&&t.leader==='dot'));
+  assert.equal(await ruler(),before);await reopen();c.passed('UI-T074');
 }

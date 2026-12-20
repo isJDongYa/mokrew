@@ -6503,15 +6503,15 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   pointer-events:none; background:color-mix(in srgb,var(--muted) 13%,transparent); outline:1px dashed var(--focus);
   box-sizing:content-box
 }
-.word-paragraph-grip, .word-layout-exit, .word-layout-grip {
+.word-paragraph-grip, .word-paragraph-layout-button, .word-layout-exit, .word-layout-grip {
   display:grid; place-items:center; color:var(--text); border:1px solid var(--line); border-radius:5px;
   background:var(--raised); width:20px; height:21px; min-width:0; min-height:0; padding:0; touch-action:none
 }
-.word-paragraph-grip .icon, .word-layout-exit .icon { width:15px; height:15px }
+.word-paragraph-grip .icon, .word-paragraph-layout-button .icon, .word-layout-exit .icon { width:15px; height:15px }
 .word-layout-grip { width:11px; height:11px; transform:translate(-50%, -50%); border:1px solid var(--focus); cursor:ew-resize }
 .word-layout-grip[data-word-layout-handle^="space"] { border-radius:50%; cursor:ns-resize; background:var(--focus) }
 .word-layout-grip[data-word-layout-handle="firstLineIndent"] { border-radius:1px; transform:translate(-50%, -50%) rotate(45deg) }
-.word-layout-grip:hover, .word-paragraph-grip:hover, .word-layout-exit:hover { background:var(--selected); color:var(--focus) }
+.word-layout-grip:hover, .word-paragraph-grip:hover, .word-paragraph-layout-button:hover, .word-layout-exit:hover { background:var(--selected); color:var(--focus) }
 .word-layout-value { pointer-events:none; padding:3px 7px; border-radius:5px; background:var(--text); color:var(--chrome); font-variant-numeric:tabular-nums }
 .word-paragraph-actions { display:grid; grid-template-columns:repeat(5,32px); gap:3px; padding:6px }
 .word-paragraph-actions > button { display:grid; place-items:center; padding:0; min-height:26px }

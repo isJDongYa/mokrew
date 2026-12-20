@@ -1039,6 +1039,8 @@ try {
       selectionTargets: ['./check-docx-field-selection-desktop.mjs','samples','selectionTargets'],
       nestedRefresh: ['./check-docx-field-selection-desktop.mjs','samples','nestedRefresh'],
       nativeInsertFieldPrint: ['./check-docx-field-selection-desktop.mjs','samples','showAndPrint'],
+      marginButtons: ['./check-docx-paragraph-span-desktop.mjs','book','marginButtons'],
+      tabStopOwner: ['./check-docx-paragraph-span-desktop.mjs','book','tabStopOwner'],
       spanMarks: ['./check-docx-paragraph-span-desktop.mjs','samples','spanMarks'],
       spanSort: ['./check-docx-paragraph-span-desktop.mjs','samples','spanSort'],
       spanShade: ['./check-docx-paragraph-span-desktop.mjs','samples','spanShade'],
