@@ -26,6 +26,7 @@ import { photoProperties, vectorProperties } from '../../parser/wordPictureSourc
 import { wordPicturePart, writeWordPictureCrop, writeWordPictureGeometry, writeWordPictureStyle } from '../../wordPictures.js';
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
+import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { setWordShapeText } from './wordTextBoxEditing.js';
 import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline, setWordShapeFill } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
@@ -1495,8 +1496,20 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (command.shapePathPoint !== undefined) setWordShapePathPoint(context, placement, command.shapePathPoint);
     if(command.lockAspect !== undefined || command.cropShape !== undefined || command.flipH !== undefined || command.flipV !== undefined) {
         const target=wordPicturePart(placement);
-        if (!target) throw new Error('Select a DrawingML picture');
-        writeWordPictureGeometry(target,command);
+        if (target) writeWordPictureGeometry(target,command);
+        else {
+            const props=standalone && childOoxmlElements(standalone,undefined,'spPr')[0];
+            const geometry=props && childOoxmlElements(props,undefined,'prstGeom')[0];
+            const transform=props && childOoxmlElements(props,undefined,'xfrm')[0];
+            if (!transform || !isDrawingLinePreset(getOoxmlAttribute(geometry,undefined,'prst'))
+                || command.lockAspect!==undefined || command.cropShape!==undefined || locked('noResize')
+                || locked('noMove') || locked('noEditPoints')) throw new Error('Select an editable DrawingML line or picture');
+            for (const key of ['flipH','flipV']) {
+                if (command[key]===undefined) continue;
+                if (typeof command[key]!=='boolean') throw new TypeError('Invalid line direction');
+                setOoxmlAttribute(transform,ooxmlName('',key,''),command[key]?'1':undefined);
+            }
+        }
     }
     if (command.pictureStyle !== undefined) {
         const target=wordPicturePart(placement);

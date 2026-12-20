@@ -4,6 +4,10 @@ export function isStraightDrawingLinePreset(preset: unknown): boolean {
   return preset === 'line' || preset === 'lineInv' || preset === 'straightConnector1';
 }
 
+export function isDrawingLinePreset(preset: unknown): boolean {
+  return isStraightDrawingLinePreset(preset) || typeof preset === 'string' && /^(?:bent|curved)Connector[2-5]$/u.test(preset);
+}
+
 export function fitDrawingLine(start: Point, end: Point, inverted = false) {
   return {
     bounds: {

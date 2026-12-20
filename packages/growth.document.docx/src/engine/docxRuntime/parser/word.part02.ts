@@ -23,6 +23,7 @@ import { parseRelationships, resolveOfficeDocumentPart, } from '@mokrew/document
 import { parseWordChartContent, parseWordDiagramContent, } from './wordDrawing.js';
 import { readWordDrawingGroup } from './wordGroupDrawing.js';
 import { readWordTextBox } from './wordTextBox.js';
+import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { readWordShapeGeometry } from './wordShapeGeometry.js';
 import { paint } from './wordDiagramDrawing.js';
@@ -814,6 +815,12 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const properties = shape && childOoxmlElements(shape, undefined, 'spPr')[0];
         const line = properties && childOoxmlElements(properties, undefined, 'ln')[0];
         const transform = properties && childOoxmlElements(properties,undefined,'xfrm')[0];
+        const marker = name => {
+            const end = line && childOoxmlElements(line,line.name.namespaceUri,name)[0];
+            if (!end) return;
+            return {type:getOoxmlAttribute(end,undefined,'type'),length:getOoxmlAttribute(end,undefined,'len'),
+                width:getOoxmlAttribute(end,undefined,'w')};
+        };
         const label = story?.shapeLabel && story.paragraphs[0]?.runs[0];
         const box = label ? undefined : story;
         const isBox = Boolean(box || (text && !label));
@@ -835,7 +842,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...visibility,
             drawingKind: isBox ? 'text-box' : 'shape',
             ...optional('shapeVisibility',!isBox ? shapeVisibility(properties) : undefined),
-            ...(!isBox && shape?.name.namespaceUri === OOXML_NAMESPACE.wordprocessingShape && !locked('noTextEdit')
+            ...(!isBox && !isDrawingLinePreset(geometry) && shape?.name.namespaceUri === OOXML_NAMESPACE.wordprocessingShape && !locked('noTextEdit')
                 && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvSpPr').length
                 ? { canEditShapeText:true } : {}),
             ...(label ? { shapeLabel:{...label, insets:story.insets} } : {}),
@@ -857,6 +864,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...(locked('noResize') ? { noResize: true } : {}),
             ...(locked('noRot') ? { noRotate: true } : {}),
             ...(geometryDetail ? { geometryDetail, inParagraph: true, ...refs,
+                ...optional('headEnd',marker('headEnd')), ...optional('tailEnd',marker('tailEnd')),
                 fill: paint(properties, theme) ?? refs.fill, stroke: paint(line, theme) ?? refs.stroke,
                 strokeWidth: Number(getOoxmlAttribute(line, undefined, 'w')) || refs.strokeWidth || 0 } : {}),
             ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipH')) ? { flipH:true } : {}),

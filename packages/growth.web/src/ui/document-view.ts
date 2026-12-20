@@ -254,6 +254,7 @@ import { renderOfficeChart } from './office-chart.js';
 import { renderWordChart } from './word-chart.js';
 import { placeWordDrawingConnections } from './word-shape-connections.js';
 import { bindDiagramNodes, clearDiagramNode, renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
+import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { renderWordShape, wordShapePreview } from './word-shape-geometry.js';
 import { wordAlignmentItems, wordCanGroup, wordGroupItems, wordGroupSelection } from './word-grouping.js';
 import { renderWordTextBox, wordTextBoxFlows, emptyWordBoxFlows } from './word-text-box.js';
@@ -9157,7 +9158,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const patch=(shapeOutline:Fields)=>({kind:'word.setImageProperties',drawingId:shape.drawingId,shapeOutline});
         const destination=groups??tabs.find(tab=>tab.id==='home');
         destination?.groups.push(tools.group(['形状轮廓','Shape outline'],
-          ...(list(obj(shape.geometryDetail).paths).some(path=>path.fill!=='none')?[
+          ...(!isDrawingLinePreset(shape.geometry)&&list(obj(shape.geometryDetail).paths).some(path=>path.fill!=='none')?[
             ...(shape.canEditShapeText ? [tools.form(['形状文字','Shape text'],'pencil',[
               {id:'text',label:['文字','Text'],value:text(shape.text)},
             ],v=>({kind:'word.setImageProperties',drawingId:shape.drawingId,shapeText:v.text}))] : []),
@@ -13705,13 +13706,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         ...(xReference ? { horizontalRelativeFrom: xReference } : {}),
         ...(yReference ? { verticalRelativeFrom: yReference } : {}),
       } : {};
-      return applyCommand({ command: { kind: 'word.setImageProperties', drawingId, width, height, ...position } });
+      const orientation=displacement?.flipH===undefined ? {} : {flipH:displacement.flipH,flipV:displacement.flipV};
+      return applyCommand({ command: { kind: 'word.setImageProperties', drawingId, width, height, ...position, ...orientation } });
     };
     return {
       label: local(shape ? ['调整形状大小', 'Resize shape'] : ['调整图片大小', 'Resize picture']),
       rotationLabel: local(shape ? ['旋转形状', 'Rotate shape'] : ['旋转图片', 'Rotate picture']),
       signal: request?.signal, floating: Boolean(floating), rotatedFrame: shape,
-      resize: shape && drawing.noResize === true ? undefined : resize,
+      resize: shape && (drawing.noResize === true || isDrawingLinePreset(drawing.geometry) && drawing.noEditPoints===true)
+        ? undefined : resize,
       rotate: shape && drawing.noRotate === true ? undefined
         : rotation => applyCommand({ command: { kind: 'word.setImageProperties', drawingId, rotation } }),
       failed: error => app.act(() => { throw error }),
@@ -14959,7 +14962,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     cancelWordObjectBox();
     documentRoot.focus({ preventScroll: true });
   }, { signal: viewEvents.signal });
-  function placeWordTextBox(vertical=false,drawing?:Fields): void {
+  function placeWordTextBox(vertical=false,drawing?:Fields,repeat=false): void {
     const mode = drawing ? text(drawing.kind) : vertical?'vertical':'horizontal';
     if (wordBoxTool) {
       const same = !drawing && documentRoot.dataset.wordPlaceTextBox === mode;
@@ -14978,7 +14981,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const ghost = element('div', 'word-text-box-placement');
     documentRoot.dataset.wordPlaceTextBox = mode;
     ghost.textContent=drawing ? text(drawing.text ?? drawing.name) : vertical?local(['竖排','Vertical']):local(['横排','Horizontal']);
-    const preview=drawing?.kind==='word.insertShape'?wordShapePreview(ghost,text(drawing.geometry),signal):undefined;
+    const preview=drawing?.kind==='word.insertShape'?wordShapePreview(ghost,text(drawing.geometry),signal,text(drawing.tailEnd)):undefined;
+    const line=!!preview && isDrawingLinePreset(drawing?.geometry);
+    if(repeat)documentRoot.dataset.wordRepeatShape=text(drawing?.geometry);
     if(preview)ghost.dataset.geometry=text(drawing?.geometry);
     if (drawing?.kind==='word.insertImage') {
       const img=element('img');
@@ -14991,6 +14996,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       wordBoxTool = undefined;
       ghost.remove();
       delete documentRoot.dataset.wordPlaceTextBox;
+      delete documentRoot.dataset.wordRepeatShape;
     }, { once: true });
     window.addEventListener('blur', () => controller.abort(), { signal });
     window.addEventListener('pointerdown', event => {
@@ -15027,6 +15033,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const clampY=(n:number)=>Math.max(region.top,Math.min(region.bottom,n));
         const originX=clampX(start.clientX),originY=clampY(start.clientY);
         let endX=clampX(x),endY=clampY(y);
+        if(line){
+          const from={x:originX,y:originY};
+          const to=shift?snapDrawingLineEndpoint(from,{x:endX,y:endY}):{x:endX,y:endY};
+          endX=clampX(to.x);endY=clampY(to.y);
+          const units=(x:number,y:number)=>({x:x*scale*10,y:y*scale*10});
+          const fit=fitDrawingLine(units(originX,originY),units(endX,endY),drawing?.geometry==='lineInv');
+          return {paper,region,scale,left:Math.min(originX,endX),top:Math.min(originY,endY),
+            width:fit.bounds.width/(scale*10),height:fit.bounds.height/(scale*10),
+            direction:{flipH:fit.flipHorizontal,flipV:fit.flipVertical}};
+        }
         if(shift&&preview){
           const dx=endX-originX,dy=endY-originY;
           const side=Math.min(Math.max(Math.abs(dx),Math.abs(dy)),
@@ -15051,6 +15067,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         event.stopPropagation();
         const target = box(event.clientX, event.clientY,event.shiftKey);
         preview?.(target.width*target.scale,target.height*target.scale);
+        if(target.direction)ghost.style.transform='scale('+(target.direction.flipH?-1:1)+','+(target.direction.flipV?-1:1)+')';
         Object.assign(ghost.style, { left: target.left + 'px', top: target.top + 'px',
           width: target.width + 'px', height: target.height + 'px' });
       }, { signal, capture: true });
@@ -15059,7 +15076,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         event.preventDefault();
         event.stopPropagation();
         const target = placed ? box(event.clientX, event.clientY,event.shiftKey) : {
-          paper:page,region:bounds,scale:factor,
+          paper:page,region:bounds,scale:factor,direction:undefined,
           left: start.clientX, top: start.clientY, width: (number(drawing?.width) || (vertical?64:180)) / factor,
           height: (number(drawing?.height) || (vertical?180:64)) / factor,
         };
@@ -15083,13 +15100,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ?? target.paper.querySelector<HTMLElement>('p[data-paragraph]');
         if(!anchor?.dataset.paragraph || !target.paper.contains(anchor) || anchor.closest('table'))return;
         const address=picture ? {paragraphId:anchor.dataset.paragraph,offset:wordFragmentStart(anchor)} : {afterParagraphId};
-        app.act(() => applyCommand({ editInsertedTextBox: !drawing, selectPlacedDrawing:!!drawing, command: {
+        app.act(async()=>{
+          await applyCommand({ editInsertedTextBox: !drawing, selectPlacedDrawing:!!drawing&&!repeat, command: {
           ...(drawing ?? {kind:'word.insertTextBox',direction:vertical?'eaVert':'horz'}),
-          ...address, placement:'floating',
+          ...address,...target.direction,placement:'floating',
           horizontalOffset: Math.max(0, (target.left - target.region.left) * target.scale),
           verticalOffset: Math.max(0, (target.top - target.region.top) * target.scale),
           width: Math.min(1200, target.width * target.scale), height: Math.min(1200, target.height * target.scale),
-        } }));
+          } });
+          if(repeat && !disposed && wordEditable() && !wordBoxTool)placeWordTextBox(vertical,drawing,true);
+        });
       }, { signal, capture: true });
       documentRoot.addEventListener('pointercancel', event => {
         if (event.pointerId === start.pointerId) controller.abort();

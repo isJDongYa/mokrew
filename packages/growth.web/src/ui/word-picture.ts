@@ -1,3 +1,4 @@
+import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { wordSplitButton } from './word-split-button.js';
 import { wordAlignmentItems,wordGroupActions } from './word-grouping.js';
 import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js';
@@ -621,9 +622,10 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
   };
 }
 
+type DrawingDisplacement = { x:number; y:number; centered:boolean; flipH?:boolean; flipV?:boolean };
 export type WordDrawingControls = {
   label: string;
-  resize?: (width: number, height: number, displacement?: { x: number; y: number; centered: boolean }) => Promise<void>;
+  resize?: (width: number, height: number, displacement?: DrawingDisplacement) => Promise<void>;
   floating?: boolean;
   rotatedFrame?: boolean;
   rotationLabel: string;
@@ -865,29 +867,51 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
   };
   // Drawing shapes retain their own grip limits. Picture dimensions use the
   // same centimetre range as the ribbon, without snapping an untouched axis.
-  const min = edit.quick ? .01 * 72 / 2.54 : 4;
+  const line = edit.rotatedFrame && edit.floating && isDrawingLinePreset(drawing.geometry);
+  const inverted = drawing.geometry==='lineInv';
+  const min = line ? .1 : edit.quick ? .01 * 72 / 2.54 : 4;
   const max = edit.quick ? 352 * 72 / 2.54 : 1000;
   const dimension = (value: number) => Math.max(min, Math.min(max, value));
   const ratioStep = (factor: number) => Math.max(Math.min(1,min / Math.min(width,height)),
     Math.min(Math.max(1,max / Math.max(width,height)),factor));
   const resize = edit.resize;
   if (resize) for (const [x, y] of gripDirections) {
+    if(line && x*y!==(inverted?-1:1))continue;
     const grip = element('button', 'word-picture-resize');
     grip.type = 'button';
     grip.style.left = 50 * (1 + x) + '%';
     grip.style.top = 50 * (1 + y) + '%';
     grip.dataset.wordResize = x + ',' + y;
+    if(line)grip.dataset.wordLineEnd=x<0?'start':'end';
     resizeGrips.push({ grip, x, y });
     const location = (y < 0 ? '↑' : y > 0 ? '↓' : '') + (x < 0 ? '←' : x > 0 ? '→' : '');
     grip.setAttribute('aria-label', x === 1 && y === 1 ? edit.label : edit.label + ' ' + location);
     controls.append(grip);
     let nextWidth = width, nextHeight = height;
-    let displacement: { x: number; y: number; centered: boolean } | undefined;
+    let displacement: DrawingDisplacement | undefined;
+    const originalTransform=frame.style.transform;
     dragHandle(grip, (event, start, bounds) => {
       const page = frame.closest<HTMLElement>('.office-page');
       const scale = page?.offsetWidth ? page.getBoundingClientRect().width / page.offsetWidth : bounds.width / (width * 4 / 3);
       const dx = (event.clientX - start.clientX) / scale * .75;
       const dy = (event.clientY - start.clientY) / scale * .75;
+      if(line) {
+        // In the unrotated local frame the opposite endpoint stays fixed.
+        const moving={x:x*flipX>0?width:0,y:y*flipY>0?height:0};
+        const fixed={x:width-moving.x,y:height-moving.y};
+        const to={x:moving.x+cosine*dx+sine*dy,y:moving.y-sine*dx+cosine*dy};
+        const at=event.shiftKey ? snapDrawingLineEndpoint(fixed,to) : to;
+        const units=(p:{x:number;y:number})=>({x:p.x*10,y:p.y*10});
+        const draft=x<0 ? fitDrawingLine(units(at),units(fixed),inverted) : fitDrawingLine(units(fixed),units(at),inverted);
+        nextWidth=draft.bounds.width/10;nextHeight=draft.bounds.height/10;
+        const cx=(at.x-moving.x)/2,cy=(at.y-moving.y)/2;
+        displacement={x:cosine*cx-sine*cy-(nextWidth-width)/2,y:sine*cx+cosine*cy-(nextHeight-height)/2,
+          centered:false,flipH:draft.flipHorizontal,flipV:draft.flipVertical};
+        frame.style.transform='rotate('+rotation+'deg) scale('+(draft.flipHorizontal?-1:1)+','+(draft.flipVertical?-1:1)+')';
+        frame.style.translate=displacement.x+'pt '+displacement.y+'pt';
+        size(nextWidth,nextHeight);
+        return;
+      }
       const centered = edit.floating === true && (event.ctrlKey || event.metaKey);
       const factor = centered ? 2 : 1;
       const dw = x * flipX * (cosine * dx + sine * dy) * factor;
@@ -910,7 +934,9 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
         frame.style.translate = displacement.x + 'pt ' + displacement.y + 'pt';
       }
     }, () => Math.abs(width - nextWidth) + Math.abs(height - nextHeight) >= .1
+      || line && displacement && (displacement.flipH!==!!drawing.flipH || displacement.flipV!==!!drawing.flipV)
       ? resize(nextWidth, nextHeight, displacement) : Promise.resolve(), () => {
+      if(line)frame.style.transform=originalTransform;
       frame.style.removeProperty('translate');
       size(width, height);
     });

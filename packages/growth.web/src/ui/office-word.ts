@@ -80,13 +80,15 @@ const tabLeaderOptions: OfficeOption[] = [
   ['underscore', ['下划线', 'Underline']], ['heavy', ['粗线', 'Heavy line']], ['middleDot', ['中点', 'Middle dots']],
 ];
 
-function drawingPlacementTools(view:OfficeView, place:(vertical?:boolean,object?:Fields)=>void, disabled:boolean) {
+function drawingPlacementTools(view:OfficeView, place:(vertical?:boolean,object?:Fields,repeat?:boolean)=>void, disabled:boolean) {
   const {tools} = view;
+  const shapes=(repeat:boolean)=>disabled?[]:wordShapeMenu(tools,
+    (geometry,name,tailEnd)=>place(false,{kind:'word.insertShape',geometry,name,...(tailEnd?{tailEnd}:{})},repeat));
   return tools.group(['纸面绘制','Draw on page'],
     // Closing the overflow group can remove its trigger on the next reflow.
     // Keep this menu at the original click position while the ribbon settles.
-    tools.menu(['插入形状','Insert shape'],'shapes',disabled ? [] : wordShapeMenu(tools,
-      (geometry,name)=>place(false,{kind:'word.insertShape',geometry,name})),false,'position'),
+    tools.menu(['插入形状','Insert shape'],'shapes',shapes(false),false,'position'),
+    tools.menu(['连续绘制形状','Repeat drawing'],'repeat',shapes(true),false,'position'),
     tools.action(['放置艺术字','Place WordArt'],'type',anchor=>{
       tools.app.form(anchor.getBoundingClientRect(),[
         {id:'text',label:tools.label(['艺术字正文','WordArt text'])},
@@ -115,7 +117,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   proofing?: WordProofing, pairedView?: ReturnType<typeof import('./word-paired-view.js').createWordPairedView>, mailMerge?: WordMailMerge,
   controlDesign?: WordControlSelection,
   selectionTools?: { select: (scope:'paragraph'|'body'|'all'|'similar')=>void; collected:string; count: (anchor: HTMLElement) => void; copy: (anchor: HTMLElement) => void; presentation: (anchor: HTMLElement) => void },
-  pictureCrop?: WordPictureCropActions, placeTextBox?: (vertical?:boolean, object?:Fields) => void, previewColor?: (color?: string) => void,
+  pictureCrop?: WordPictureCropActions, placeTextBox?: (vertical?:boolean, object?:Fields,repeat?:boolean) => void, previewColor?: (color?: string) => void,
   tableBorders?: { pen: WordTablePen; mode?: WordTableBorderMode; toggle: (mode: WordTableBorderMode) => void; preview: WordPreviewTableBorder }, marks?:WordMarkOptions, numbers?:WordStorySurface): OfficeTab[] {
   const tools = view.tools;
   const paragraph = target.paragraph;

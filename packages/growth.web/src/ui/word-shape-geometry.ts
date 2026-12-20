@@ -5,6 +5,7 @@ import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { mountWordPathPoints, type WordPathPoint } from './word-path-points.js';
 import type { Caption } from './office-ribbon.js';
+import { lineMarker, svg } from './office-svg.js';
 import { rememberWordShape } from './word-shape-connections.js';
 import { mountWordDrawingControls, type WordDrawingControls } from './word-picture.js';
 
@@ -36,6 +37,10 @@ export function wordShapeOutline(source: Fields): SVGSVGElement | undefined {
   }
   const fill = stringValue(source.fill) || '#4472c4';
   const stroke = stringValue(source.stroke) || '#344d6a';
+  const defs=svg('defs');
+  const head=lineMarker(defs,object(source.headEnd),stroke);
+  const tail=lineMarker(defs,object(source.tailEnd),stroke);
+  if(head||tail)vector.append(defs);
   const thickness = (numeric(source.strokeWidth) || 9_525).toString();
   for (const command of paths) {
     const outline = document.createElementNS(svgNamespace,'path');
@@ -46,6 +51,8 @@ export function wordShapeOutline(source: Fields): SVGSVGElement | undefined {
       ? 'color-mix(in srgb, ' + fill + ', ' + shade[0] + ' ' + shade[1] + '%)' : fill;
     if (command.stroke !== false && stroke !== 'transparent') {
       outline.style.stroke = stroke;
+      if(head)outline.setAttribute('marker-start',head);
+      if(tail)outline.setAttribute('marker-end',tail);
       outline.setAttribute('stroke-width',thickness);
     }
     vector.append(outline);
@@ -53,7 +60,7 @@ export function wordShapeOutline(source: Fields): SVGSVGElement | undefined {
   return vector;
 }
 
-export function wordShapePreview(host:HTMLElement,preset:string,signal:AbortSignal){
+export function wordShapePreview(host:HTMLElement,preset:string,signal:AbortSignal,tail?:string){
   let paint:((w:number,h:number)=>void)|undefined;
   let width=0,height=0;
   void import('@mokrew/document/drawing/shape-geometry-core').then(({resolveDrawingShapeGeometry})=>{
@@ -61,7 +68,7 @@ export function wordShapePreview(host:HTMLElement,preset:string,signal:AbortSign
     paint=(w,h)=>{
       const detail=resolveDrawingShapeGeometry({kind:'preset',preset,adjustments:[]},Math.round(w*12700),Math.round(h*12700));
       if(!('paths' in detail))return;
-      const graph=wordShapeOutline({geometryDetail:detail,strokeWidth:12700,stroke:'currentColor',fill:'var(--word-selection-fill)'});
+      const graph=wordShapeOutline({geometryDetail:detail,tailEnd:{type:tail},strokeWidth:12700,stroke:'currentColor',fill:'var(--word-selection-fill)'});
       if(graph)host.replaceChildren(graph);
     };
     if(width&&height)paint(width,height);

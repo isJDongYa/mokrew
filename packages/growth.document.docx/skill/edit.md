@@ -29,6 +29,8 @@
 
 在 `canEditShapeText` 为真的图形内输入单行文字，可用 `{"kind":"word.setImageProperties","drawingId":"2","shapeText":"检查"}`。复读 `shapeLabel`、`text` 与 `geometryDetail`。链接故事或复杂段落请使用文本框编辑命令。
 
+画带箭头直线可用 `{"kind":"word.insertShape","afterParagraphId":"P","placement":"floating","geometry":"line","tailEnd":"triangle","width":100,"height":50,"horizontalOffset":50,"verticalOffset":40,"flipH":true}`。直线和连接符预设的端点可通过 `word.setImageProperties` 修改尺寸、锚点偏移和 `flipH`、`flipV`，随后复读 `geometryDetail` 及 `tailEnd`。编辑已绑定目标的自定义连接线时保留原连接引用。
+
 ## 组内对象
 
 从 `drawings` 详情读取外组的 `drawingId`。在 `group.items` 中沿子组读取 `modelId`，仅选择同一父组下的成员。例 `{"kind":"word.transformGroupMembers","drawingId":"75","parentIds":["102"],"drawingIds":["103"],"operation":"move","deltaX":11,"deltaY":-20}`。位移是父组 `padding` 坐标系的整数单位。直接成员用 `parentIds:[]`。重读坐标、父级和同级节点，确认外层锚点及相邻内容未变。

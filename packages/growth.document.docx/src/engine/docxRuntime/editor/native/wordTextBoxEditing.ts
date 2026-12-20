@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName,
   parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -192,7 +193,9 @@ function validatedWordArtText(value) {
 
 export function setWordShapeText(context, shape, value) {
     const properties = shapeChild(shape,'cNvSpPr'), body = shapeChild(shape,'bodyPr');
-    if (!properties || !body || shapeChild(shape,'linkedTxbx') || ['1','true'].includes(attribute(properties,'txBox'))
+    const surface=shapeChild(shape,'spPr');
+    const preset=surface && attribute(childOoxmlElements(surface,undefined,'prstGeom')[0],'prst');
+    if (!properties || !body || isDrawingLinePreset(preset) || shapeChild(shape,'linkedTxbx') || ['1','true'].includes(attribute(properties,'txBox'))
         || childOoxmlElements(body,undefined,'prstTxWarp').length)
         throw new TypeError('选择单个可编辑文字的原生图形');
     if (typeof value !== 'string' || !value.trim() || !value.isWellFormed() || /[\x00-\x1f\uFFFE\uFFFF]/u.test(value))
@@ -231,7 +234,14 @@ function insertTextBox(context, command) {
     const title = command.name ?? (art ? 'WordArt ' : shape ? 'Shape ' : 'Text Box ') + id;
     if (typeof title !== 'string' || title.length > 255 || /[\u0000-\u001f]/u.test(title)) throw new Error('Enter a valid text-box name');
     const width = Number(command.width ?? (art ? 280 : 252)), height = Number(command.height ?? 90);
-    if (!(width >= 24 && width <= 1200 && height >= 24 && height <= 1200)) throw new RangeError('Text box width and height must be between 24 and 1,200 points');
+    const line = shape && isDrawingLinePreset(geometry);
+    const minimum = line ? .1 : 24;
+    if (!(width >= minimum && width <= 1200 && height >= minimum && height <= 1200))
+        throw new RangeError('Drawing dimensions must be between ' + minimum + ' and 1,200 points');
+    if (command.tailEnd!==undefined && (!line || !['arrow','triangle','oval','stealth','diamond'].includes(command.tailEnd)))
+        throw new TypeError('请选择线条和有效的终点箭头');
+    if ([command.flipH,command.flipV].some(value=>value!==undefined && (!line || typeof value!=='boolean')))
+        throw new TypeError('请选择线条及有效的翻转方向');
     const cx = Math.round(width * 12_700), cy = Math.round(height * 12_700);
     if (art && command.effect !== undefined && command.effect !== 'outlineShadow')
         throw new TypeError('Choose a supported WordArt effect');
@@ -241,7 +251,9 @@ function insertTextBox(context, command) {
         node(shape ? 'a:schemeClr' : 'a:srgbClr', { val:color }, shade ? [node('a:shade', { val:65000 })] : []),
     ]);
     const surface = art ? [node('a:noFill'),node('a:ln',{},[node('a:noFill')])]
-        : [fill(shape ? 'accent1' : 'FFFFFF'), node('a:ln',{w:12700},[fill(shape ? 'accent1' : '646C73', shape)])];
+        : [line ? node('a:noFill') : fill(shape ? 'accent1' : 'FFFFFF'),
+            node('a:ln',{w:12700},[fill(shape ? 'accent1' : '646C73', shape),
+                ...(command.tailEnd ? [node('a:tailEnd',{type:command.tailEnd})] : [])])];
     const body = art ? {wrap:'none',anchor:'ctr',lIns:0,tIns:0,rIns:0,bIns:0,fromWordArt:1} : {wrap:'square',anchor:'t'};
     if (command.insets !== undefined) {
         const values = command.insets;
@@ -257,9 +269,11 @@ function insertTextBox(context, command) {
         if ((body.lIns ?? 91440) + (body.rIns ?? 91440) >= cx || (body.tIns ?? 45720) + (body.bIns ?? 45720) >= cy)
             throw new RangeError('Text box insets leave no room for the story');
     }
+    const drawing = drawingGeometry(node,cx,cy,geometry);
+    for (const flag of ['flipH','flipV']) if (command[flag]) setOoxmlAttribute(drawing[0],property(flag),'1');
     const wsp = node('wsh:wsp',{},[
         node('wsh:cNvSpPr',shape ? {} : {txBox:1}),
-        node('wsh:spPr',{},[...drawingGeometry(node, cx, cy, geometry), ...surface]),
+        node('wsh:spPr',{},[...drawing, ...surface]),
         ...(shape ? [] : [node('wsh:txbx',{},[node('w:txbxContent')])]),
         node('wsh:bodyPr',{vert:!art && command.direction === 'eaVert' ? 'eaVert' : 'horz', ...body},
             [...(art ? [node('a:prstTxWarp',{prst:command.preset},[node('a:avLst')])] : []), node('a:noAutofit')]),

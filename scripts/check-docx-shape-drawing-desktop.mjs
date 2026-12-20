@@ -17,7 +17,7 @@ const pathList=n=>Array.from(n.querySelectorAll('svg.word-native-shape-outline >
 const near=(x,y,t=.1)=>assert.ok(Math.abs(x-y)<=t,x+' expected '+y);
 const categories={
   snip1Rect:'矩形和多边形',leftRightArrow:'箭头',bentArrow:'箭头',mathDivide:'括号和运算符',mathNotEqual:'括号和运算符',
-  star5:'星与旗帜',ribbon:'星与旗帜',flowChartProcess:'流程图',flowChartDecision:'流程图',wedgeRectCallout:'标注',line:'线条与连接符',
+  star5:'星与旗帜',ribbon:'星与旗帜',flowChartProcess:'流程图',flowChartDecision:'流程图',wedgeRectCallout:'标注',line:'线条与连接符',bentConnector3:'线条与连接符',curvedConnector3:'线条与连接符',
 };
 export async function session(c,key,name=book[0]){
   const t=probe(c,name),events=[];
@@ -58,9 +58,9 @@ export async function session(c,key,name=book[0]){
     await d.observe(locator+'[data-selected]');
     return locator;
   };
-  const invoke=async geometry=>{
+  const invoke=async(geometry,arrow,repeat)=>{
     if(!await d.node(tab('insert'),'n.ariaSelected==="true"'))await d.click(tab('insert'));
-    await d.tool('插入形状');
+    await d.tool(repeat?'连续绘制形状':'插入形状');
     await d.observe(preset('ellipse')+' svg path');
     const category=categories[geometry];
     if(category){
@@ -68,17 +68,17 @@ export async function session(c,key,name=book[0]){
       await d.node(title,'n.scrollIntoView({block:"nearest",behavior:"instant"})');await d.idle();
       await d.click(title);
     }
-    const tile=preset(geometry);
+    const tile=arrow?'.menu [data-word-line-arrow]':preset(geometry);
     await d.observe(tile+' svg path');
     await d.node(tile,'n.scrollIntoView({block:"nearest",behavior:"instant"})');await d.idle();
     await d.click(tile);await d.observe(picker);
   };
   const place=async(geometry,index,options={})=>{
-    const {shift=false,cancel=false,click=false}=options;
-    const label=geometry+'-'+index+(cancel?'-cancel':'');
+    const {shift=false,cancel=false,click=false,arrow=false,repeat=false,armed=false}=options;
+    const label=geometry+'-'+index+(cancel?'-cancel':'')+(repeat?'-repeat':'');
     const depth=(await d.status()).cursor;
     const ids=await list();
-    await invoke(geometry);
+    if(!armed)await invoke(geometry,arrow,repeat);
     await d.node(paper,'n.scrollIntoView({block:"start",behavior:"instant"})');await d.idle();
     const page=await bounds(paper);
     const start={x:Math.round(page.x+120+(index%2)*305),y:Math.round(page.y+226+Math.floor(index/2)*215)};
@@ -92,7 +92,8 @@ export async function session(c,key,name=book[0]){
     }
     if(cancel)await d.press('Escape','Escape',27);
     await point('mouseReleased',end,shift);
-    await c.until(()=>d.node(picker+','+ghost,'!n'),'exit placement');
+    await c.until(()=>d.node(ghost,'!n'),'clear placement preview');
+    if(!repeat||cancel)await c.until(()=>d.node(picker,'!n'),'exit placement');
     if(cancel){
       assert.deepEqual(await list(),ids);await wait(depth);return;
     }
@@ -100,7 +101,9 @@ export async function session(c,key,name=book[0]){
     const inserted=(await list()).filter(id=>!ids.includes(id));
     assert.equal(inserted.length,1);
     const id=inserted[0],shape=await draw(id);
-    const locator=await select(id);
+    if(repeat)await d.observe(picker+'[data-word-repeat-shape="'+geometry+'"]');
+    const locator=repeat?frame(id):await select(id);
+    await d.observe(locator);
     const box=await bounds(locator),actual=await paths(locator);
     note(label+'-insert',{id,geometry,box,shape,actual});
     assert.equal(shape.geometry,geometry);assert.equal(shape.placement,'floating');
@@ -268,3 +271,92 @@ async function captions(c,callout) {
 
 export const shapeFlowchart=c=>captions(c,false);
 export const shapeCallout=c=>captions(c,true);
+
+export async function shapeLines(c){
+  const {t,d,draw,place,note,wait,history,select}=await session(c,'lines');
+  const endpoints=id=>d.node(frame(id)+' .word-native-shape-outline > path',`(()=>{
+    const matrix=n.getScreenCTM();
+    const ends=[0,n.getTotalLength()].map(i=>n.getPointAtLength(i).matrixTransform(matrix)).map(p=>[p.x,p.y]);
+    return {d:n.getAttribute('d'),ends,arrow:n.hasAttribute('marker-end')};
+  })()`);
+  const expected=[];
+  for(const [i,geometry] of ['line','line','bentConnector3','curvedConnector3'].entries()){
+    const arrow=i===1;
+    const {id,shape}=await place(geometry,i,{arrow});
+    const locator=await select(id);
+    const end=i===2?'start':'end';
+    const grip=locator+' [data-word-line-end="'+end+'"]';
+    await d.observe(grip);
+    const prior=await endpoints(id),depth=(await d.status()).cursor;
+    assert.equal(prior.arrow,arrow);
+    const move=arrow?[-202,-18]:i===2?[-38,12]:[28,-20];
+    await d.drag(grip,...move);
+    await wait(depth+1);await d.idle();
+    const after=await draw(id),visible=await endpoints(id);
+    note('endpoint-'+i,{shape,prior,after,visible,move});
+    assert.equal(after.geometry,geometry);
+    assert.equal(visible.arrow,arrow);
+    assert.equal(after.tailEnd?.type,arrow?'triangle':undefined);
+    assert.equal(Boolean(after.flipH),arrow);
+    for(const [j,p] of prior.ends.entries()){
+      const delta=(end==='end')===Boolean(j)?move:[0,0];
+      near(visible.ends[j][0]-p[0],delta[0],.8);
+      near(visible.ends[j][1]-p[1],delta[1],.8);
+    }
+    if(i===2)assert.equal(visible.d.match(/L/g)?.length,3);
+    if(i===3)assert.ok(visible.d.includes('C'));
+    await c.shot('lines-endpoint-'+i);
+    await history('撤销',depth);assert.deepEqual(await draw(id),shape);
+    await history('重做',depth+1);assert.deepEqual(await draw(id),after);
+    expected.push([id,after,visible]);
+  }
+  await place('line',0,{cancel:true});
+  await t.reopen();
+  for(const [id,after,visible] of expected){
+    assert.deepEqual(await draw(id),after);
+    await d.observe(frame(id));
+    const cold=await endpoints(id);
+    assert.equal(cold.d,visible.d);assert.equal(cold.arrow,visible.arrow);
+    note('reopened-'+id,{after,cold});
+  }
+  await c.shot('lines-reopened');
+  c.passed('UI-I066');
+}
+
+export async function repeatDrawing(c) {
+  const {t,d,draw,place,note,history}=await session(c,'repeat',guides[0]);
+  const originals=await Promise.all(['920','921','922'].map(draw)),expected=[];
+  for(const [idx,name] of ['rect','line'].entries()){
+    await place(name,idx,{cancel:true});
+    const {id,shape}=await place(name,idx,{click:true});
+    near(shape.width,180);near(shape.height,64);
+    const tools=tab('word-shapes');
+    await d.observe(tools);
+    if(!await d.node(tools,'n.ariaSelected==="true"'))await d.click(tools);
+    await d.observe(tools+'[aria-selected=true]');
+    await d.node(frame(id),'n.focus({preventScroll:true})');
+    await d.press('Escape','Escape',27);
+    await c.until(()=>d.node(tools,'!n||n.ariaSelected!=="true"'),'leave shape context');
+    note(name+'-context-exit',{id,active:await d.node('.document-ribbon [role=tab][aria-selected=true]','n.ariaLabel')});
+    expected.push([id,shape]);
+    const depth=(await d.status()).cursor;
+    await history('撤销',depth-1);await history('重做',depth);
+    assert.deepEqual(await draw(id),shape);
+    const one=await place(name,idx+2,{repeat:true});
+    const two=await place(name,idx+4,{repeat:true,armed:true});
+    expected.push([one.id,one.shape],[two.id,two.shape]);
+    await d.press('Escape','Escape',27);
+    await c.until(()=>d.node(picker,'!n'),'escape repeat placement');
+    assert.equal((await d.status()).cursor,depth+2);
+    assert.notEqual(await d.node('.document-body','getComputedStyle(n).cursor'),'crosshair');
+    await c.shot('repeat-exit-'+idx);
+  }
+  await t.reopen();
+  for(const [id,shape] of expected){
+    const cold=await draw(id);assert.deepEqual(cold,shape);
+    note('reopened-'+id,{cold});
+  }
+  assert.deepEqual(await Promise.all(['920','921','922'].map(draw)),originals);
+  await c.shot('repeat-reopened');
+  c.passed('UI-T132');
+}
