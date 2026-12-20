@@ -421,6 +421,8 @@ try {
       reviewBatchLayout: ['./check-docx-review-ribbon-desktop.mjs','batchFixtures','checkBatchLayout'],
       reviewCorrection: ['./check-docx-review-targets-desktop.mjs','proofing','checkCorrection'],
       ownedSettings: ['./check-docx-settings-owners-desktop.mjs','sample','checkSettingOwners'],
+      markBook: ['./check-docx-mark-final-desktop.mjs','handbook','checkHandbook'],
+      markReview: ['./check-docx-mark-final-desktop.mjs','reviewed','checkReview'],
       reviewFinalize: ['./check-docx-review-targets-desktop.mjs','finalDoc','checkFinalize'],
       reviewInk: ['./check-docx-review-targets-desktop.mjs','ink','checkInk'],
       reviewInkPages: ['./check-docx-review-targets-desktop.mjs','ink','checkInkPages'],

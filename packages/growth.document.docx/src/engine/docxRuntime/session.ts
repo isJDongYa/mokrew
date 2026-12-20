@@ -304,6 +304,13 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       docxStage('command-start', operation);
       try {
         const before = working.ast;
+        // A final mark is reversible. Require the editor or Agent to remove
+        // it explicitly before changing content, including inside a batch.
+        const final=before.container.properties?.custom?.find(property=>
+          property.name?.toLowerCase()==='_markasfinal' && ['true','1'].includes(String(property.value).toLowerCase()));
+        if (final && nested.kind!=='document.removeDigitalSignatures' &&
+            !(nested.kind==='word.setCustomProperty' && nested.name===final.name && nested.remove===true))
+          throw Object.assign(new Error('此文档已定稿，请先选择继续编辑。'),{code:'docx-marked-final'});
         assertWordReadOnlyRangeEdit(before.word, nested);
         // Finishing review is a single undo step. Only allow stopping as the
         // last step after resolving every change, never before an untracked edit.

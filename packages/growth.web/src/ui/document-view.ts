@@ -3001,8 +3001,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   });
 
+  const cannotChangeFinal = () => !!tab.readOnly || wordReview.mode!=='markup' || !!wordMailMerge?.previewing || wordFormsProtected();
   function finalPrompt(mark:boolean) {
-    if (document?.format!=='docx'||tab.readOnly||host.querySelector('dialog.word-final-prompt[open]')) return;
+    if (document?.format!=='docx'||cannotChangeFinal()||host.querySelector('dialog.word-final-prompt[open]')) return;
+    const owner=document.id;
     const dialog=element('dialog','editor-close-dialog word-final-prompt');
     const title=local(mark?['标记为定稿','Mark as final']:['继续编辑','Edit anyway']);
     dialog.setAttribute('aria-label',title);
@@ -3011,13 +3013,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     actions.append(cancel,button(title,()=>{
       dialog.close();
       app.act(async()=>{
-        if (document?.mode==='read') await switchDocumentMode();
-        if (document?.format!=='docx'||document.mode!=='edit'||mark===wordFinal()) return;
+        if (document?.id!==owner || cannotChangeFinal()) return;
+        if (document.mode==='read') await switchDocumentMode();
+        else await commitInput(true);
+        await pendingMutation;
+        if (document?.id!==owner || document.mode!=='edit' || cannotChangeFinal() || mark===wordFinal()) return;
         await applyCommand({command:{kind:'word.setCustomProperty',name:finalProperty()?.name??'_MarkAsFinal',
           ...(mark?{valueType:'bool',value:true}:{remove:true})}});
       });
     },undefined,'primary-button'));
-    dialog.append(element('header','',title),element('p','',local(mark?
+    dialog.append(element('header','',title),element('p','muted',document.name),element('p','',local(mark?
       ['保存后，打开文档时会提示已定稿。任何有编辑权限的人都可以移除此标记。','Save to show a final notice on open. Anyone with editing rights can remove it.']:
       ['仅移除定稿标记，密码和限制编辑设置继续有效。','Remove the final mark. Passwords and editing restrictions remain in effect.'])),actions);
     host.append(dialog);
@@ -4211,6 +4216,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (document && request && (family === 'strict' || family === 'transitional'))
             openWordConformanceDialog(app, scope, document, family, request.signal, openWordVersionCopy);
         }),
+      }, {
+        fileCommand: 'final' as const, label: local(wordFinal()?['继续编辑','Edit anyway']:['文档定稿','Finalize document']),
+        icon:'file-check',disabled:cannotChangeFinal(),run:()=>finalPrompt(!wordFinal()),
       }, {
         fileCommand: 'history' as const, label: local(['备份与恢复', 'Backup and recovery']), icon: 'history', run: wordVersions('history'),
         children: [
@@ -9320,7 +9328,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const viewTab = tabs.find(tab=>tab.id==='view');
       const reviewTab=tabs.find(tab=>tab.id==='review');
       const finalCaption = (mark:boolean):Caption => mark ? ['标记为定稿','Mark as final'] : ['继续编辑','Edit anyway'];
-      const locked = !!tab.readOnly || wordReview.mode!=='markup';
+      const locked = cannotChangeFinal();
       const finalControl=tools.action(finalCaption(!wordFinal()),'file-check',()=>finalPrompt(!wordFinal()),
         {disabled:locked,pressed:wordFinal()});
       const finalOptions=tools.menu(['文档定稿','Finalize document'],'chevron-down',locked?[]:

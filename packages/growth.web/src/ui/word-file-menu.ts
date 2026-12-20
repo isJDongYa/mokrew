@@ -5,7 +5,7 @@ import type { Workbench } from './web.js';
 export type WordFileAction = MenuAction & {
   protectedCopy?: MenuAction;
   fileCommand?: 'new' | 'open' | 'save' | 'saveAs' | 'pdf' | 'image' | 'print' | 'preview' | 'protect' |
-    'history' | 'reviewCopy' | 'inspect' | 'download';
+    'history' | 'reviewCopy' | 'inspect' | 'final' | 'download';
 };
 
 export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: WordFileAction[],
@@ -35,7 +35,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     // opens a modal. A file switch manages its own focus.
     if (action === create || action === saveWord || action === command('save') || action === print || action === preview ||
         action === manual || action === pdf || action === image || action === saveAs ||
-        action === protect || action === protect?.protectedCopy || action === history ||
+        action === protect || action === protect?.protectedCopy || action === history || action === command('final') ||
         protect?.children?.includes(action) || history?.children?.includes(action)) cancel();
     action.run();
   }
@@ -115,7 +115,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     }
   }
   group(create, load, command('save'), saveAs, pdf, image, print, preview);
-  group(protect, history, copy, command('inspect'), command('download'));
+  group(protect, command('final'), history, copy, command('inspect'), command('download'));
   group(...pool);
   const first = (box: HTMLElement) => box.querySelector<HTMLButtonElement>('[role=menuitem]:enabled');
   function back() {
