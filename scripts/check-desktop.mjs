@@ -563,6 +563,7 @@ try {
       wordTabLocation: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkLocation'],
       wordTabAccess: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkAccess'],
       wordDefaultTemplate: ['./check-docx-default-template-desktop.mjs','fixtures','check'],
+      iconGallery: ['./check-docx-insert-gallery-desktop.mjs','book','icons'],
       recommendedParagraph: ['./check-docx-recommended-desktop.mjs','book','paragraph'],
       recommendedWatermark: ['./check-docx-recommended-desktop.mjs','book','watermark'],
       recommendedToc: ['./check-docx-recommended-desktop.mjs','book','contents'],

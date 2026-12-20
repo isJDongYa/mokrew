@@ -3,7 +3,7 @@ import { rasterizeOfficeSvg } from './office-svg-file.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
-import { element } from './dom.js';
+import { wordIconGallery } from './word-icon-gallery.js';
 import { object, solidColor, stringValue } from './office-ribbon.js';
 import { themeColors } from './word-color-picker.js';
 
@@ -100,22 +100,11 @@ export function wordVectorIconTool(view: OfficeView, target: Fields, editable: b
     await tools.dispatch({ kind: 'word.insertImage', ...target, fileName, alt, svgBase64, mimeType: 'image/png',
       base64: pngBase64, width: width * scale, height: height * scale });
   };
-  return tools.action(['矢量图标', 'Vector icon'], 'shapes', anchor => {
-    tools.app.popups.menu(anchor.getBoundingClientRect(), [
-      ...library.flatMap(([category,items],i)=>[
-        {label:tools.label(category),disabled:true,separated:i>0,run:()=>{}},
-        ...items.map(([name,caption,path])=>{
-          const svgBase64=btoa('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'+
-            '<path d="'+path+'" fill="none" stroke="#206680" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>');
-          return {label:tools.label(caption),leadingSample:()=>{
-            const sample=element('img');
-            sample.alt='';sample.src='data:image/svg+xml;base64,'+svgBase64;
-            return sample;
-          },run:()=>tools.app.act(()=>insert(name+'.svg',tools.label(caption),svgBase64,42))};
-        }),
-      ]),
-      { label: tools.label(pickFile), icon: 'file-image', separated: true,
-        run: () => view.file(pickFile, anchor, ['svg'], data => insert(data.name, data.name, data.base64, 96)) },
-    ]);
-  }, { disabled: !editable });
+  const trigger=tools.action(['矢量图标','Vector icon'],'shapes',anchor=>{
+    wordIconGallery(tools,anchor,library,(name,alt,data)=>insert(name,alt,data,42),
+      ()=>view.file(pickFile,anchor,['svg'],data=>insert(data.name,data.name,data.base64,96)));
+  }, {disabled:!editable});
+  trigger.setAttribute('aria-haspopup','dialog');
+  trigger.setAttribute('aria-expanded','false');
+  return trigger;
 }
