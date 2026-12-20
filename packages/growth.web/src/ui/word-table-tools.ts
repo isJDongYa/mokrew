@@ -495,7 +495,7 @@ export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelect
 
 export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readOnly: boolean,
   drawing?: { pen: WordTablePen; mode?: WordTableBorderMode; toggle: (mode: WordTableBorderMode) => void; preview: WordPreviewTableBorder },
-  holdTarget?: () => (() => void) | undefined, word:Fields={}, selectPart?:OfficeView['selectWordTablePart']) {
+  holdTarget?: () => (() => void) | undefined, word:Fields={}, selectPart?:OfficeView['selectWordTablePart'],toggleCells?:()=>void) {
   const table = target.table;
   if (!table) return;
   const tableId = table.id;
@@ -662,9 +662,11 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
           ['table',tools.item(['表格','Table'],rowId && cellId ? {kind:'word.deleteTable',tableId,rowId,cellId} : undefined,'trash-2')],
         ]:[]),
       ]),
-      wordTableSubmenu(tools,['选择','Select table parts'],'mouse-pointer-2',selectPart ? ([
+      wordTableSubmenu(tools,['选择','Select table parts'],'mouse-pointer-2',selectPart ? [...([
         ['cell',['单元格','Cell']],['column',['列','Column']],['row',['行','Row']],['table',['表格','Table']],
-      ] as const).map(([scope,caption])=>[scope,{ label:tools.label(caption),run:()=>selectPart(scope) }] as const) : [])),
+      ] as const).map(([scope,caption])=>[scope,{ label:tools.label(caption),run:()=>selectPart(scope) }] as const),
+        ['rectangle',{label:tools.label(['虚框选择表格','Select table by rectangle']),disabled:!toggleCells||readOnly,run:()=>toggleCells?.()}],
+      ] : [])),
     tools.group(['表格属性','Table properties'],tableSizeControls(tools,target,layout,cells),
       tools.action(['表格属性','Table properties'],'table-properties',anchor=>tableProperties(tools,target,anchor,target.cellRange ? undefined : holdTarget?.()),{disabled:!layout||!rowId||!cellId})),
     tools.group(['表格布局', 'Table layout'],merge,splitButton,repeat),

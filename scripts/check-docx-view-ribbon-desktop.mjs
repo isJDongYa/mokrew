@@ -687,24 +687,31 @@ export async function viewTableGrid(context){
   };
   await t.tabTo('view');
   const history=(await d.status()).cursor;
+  assert.ok((await inspect('default on',page))[1].guides.length);
+  const toggle=async checked=>{
+    if(context.tableGridMenu){await context.tableGridMenu(checked);await t.idle()}
+    else await t.view('表格网格线');
+    await context.until(async()=>await context.evaluate('!!document.querySelector("[data-word-table-gridlines]")')===!checked,'toggle table grid '+!checked);
+  };
+  await toggle(true);
   const before=await inspect('off',page);
   assert.equal(before[1].guides.length,0);
   const print=async key=>{
-    await t.press('打印预览');await d.observe(printPaper+' table');
+    await t.click('.office-file-menu');await t.click('[role=menuitem][aria-label="打印预览"]');await d.observe(printPaper+' table');
     const row=await inspect(key,printPaper);
     assert.ok(!row[1].marked&&!row[1].guides.length&&row[1].borders.every(v=>v.startsWith('0px')));
     await t.shot(key);const hashes=await pdfScreens(context,t,key);
     await t.esc();return hashes;
   };
   const off=await print('print-off');
-  await t.view('表格网格线');
+  await toggle(false);
   const grid=await inspect('on',page);await t.shot('guides');
   assert.ok(grid[1].guides.length&&grid[1].marked&&!grid[2].guides.length);
   assert.deepEqual(grid.map(x=>x.borders),before.map(x=>x.borders));
   assert.ok(grid[2].borders.some(v=>!v.startsWith('0px')));
   const on=await print('print-on');
   assert.deepEqual(on,off);
-  await t.view('表格网格线');assert.deepEqual(await inspect('off again',page),before);
+  await toggle(true);assert.deepEqual(await inspect('off again',page),before);
   assert.equal((await d.status()).cursor,history);
   await t.cold('grid',border);context.passed('UI-T275');
 }

@@ -175,8 +175,17 @@ export async function tableDraw(c){
   const body=async()=>(await t.read({scope:'body',limit:100})).items;
   const esc=async()=>{await d.press('Escape','Escape',27);await d.idle()};
   await t.open();
+  if(c.tableDrawMenu){
+    await c.call('Emulation.clearDeviceMetricsOverride');
+    await d.clickGlyph(para((await body())[0].id),0);
+    const count=(await d.status()).cursor;await d.press('Enter','Enter',13);await wait(count+1);await d.idle();
+  }
   const initial=await body(),p=initial[0],startDepth=(await d.status()).cursor;
   const show=async()=>{
+    if(c.tableDrawMenu){
+      assert.ok(!p.preview);await d.click(para(p.id));await c.tableDrawMenu();
+      await d.observe('[data-word-place-text-box="word.insertTable"]');return;
+    }
     await d.clickGlyph(para(p.id),2);await d.idle();
     await d.click('.document-ribbon:not([hidden]) [data-office-tab="insert"]');
     await d.tool('表格');await d.observe(panel+action('绘制表格'));
@@ -232,10 +241,11 @@ export async function tableDraw(c){
   const edited=await grid('typed');
   assert.deepEqual(edited.items[0].cells.map(c=>c.firstBlock.preview),['西岸','东岸']);
   await c.shot('draw-table-typed');
-  const start=await d.clickGlyph(para(p.id),0),stop=await d.clickGlyph(para(p.id),4);
+  const title=initial.find(b=>b.preview?.length>=4);
+  const start=await d.clickGlyph(para(title.id),0),stop=await d.clickGlyph(para(title.id),4);
   await pointer('mousePressed',start);await pointer('mouseMoved',stop);await pointer('mouseReleased',stop);
   const selection=await c.evaluate('getSelection().toString()');
-  note('exit-selection',{selection});assert.equal(selection,p.preview.slice(0,4));
+  note('exit-selection',{selection});assert.equal(selection,title.preview.slice(0,4));
   await c.shot('draw-table-exit');
   await t.reopen();
   assert.deepEqual(await grid('reopened'),edited);

@@ -4,7 +4,7 @@ const pageMenus=['Breaks','Columns','Lines','Next','Continuous','Even','Odd','Po
   'RailContinuous','RailSection','RailPage','RailExceptions','Dock'].map(key=>'native'+key);
 const tableMenus=['Status','Left','Right','Above','Below','Drop','DropRow','DropColumn',
   'Select','SplitRow','SplitColumn','SplitMerged','Fit','Layout','Narrow','PlainGrid','Quick','Average','Maximum','Minimum','Formula','Merge','Split','Transpose','Convert','Shift','ShiftDown','ShiftDrop','ShiftUp','Create',
-  'Distribute'].map(key=>'nativeGrid'+key);
+  'Distribute','Draw','Rectangle','Headers','Diagonal','Properties','Guides'].map(key=>'nativeGrid'+key);
 const textMenus=['Popup','Clean','Breaks','Hang','Indent','Separate','Convert','Expand','Insert','Delete','Trim','Spaces','Lines']
   .map(key=>'nativeFlow'+key);
 const insertMenus=['Font','Paragraph','Script','Stops','Initial','Style','Case','Columns','Borders','Asian','Lists','Direction','PaperInk','Bookmark','Link','CellLink','History','Date','Dynamic','Symbol','Number','Comment','Field','References'].map(key=>'nativeInsert'+key);

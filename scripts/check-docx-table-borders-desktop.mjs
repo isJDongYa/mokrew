@@ -82,6 +82,8 @@ export async function checkDocxTableBorders(context) {
   await mouseClick('.document-ribbon:not([hidden]) [role=tab][aria-label="视图"]');
   const grid=()=>clickWordRibbon(context,'button[aria-label="表格网格线"]');
   await grid();
+  await until(()=>evaluate('!document.querySelector("[data-word-table-gridlines]")'),'edit gridlines disabled');
+  await grid();
   await until(()=>evaluate('!!document.querySelector("[data-word-table-gridlines]")'),'edit gridlines enabled');
   const mergedGuide=await evaluate('getComputedStyle('+q(merged)+'.rows[0].cells[0],"::after").borderBottomWidth');
   assert.equal(mergedGuide,'0px','the editorial grid must not draw through two painted shorter edges');

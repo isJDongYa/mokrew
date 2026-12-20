@@ -4605,6 +4605,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         disabled:shapes.disabled,run:()=>placeWordTextBox(false,wordCanvasDrawing(tools))});
       nativeInsert(['插入艺术字','Insert WordArt'],['艺术字','WordArt'],pictures);
       const word=obj(snapshot.word);
+      const tableSection=local(['表格','Table']);
+      const locked=word.trackChanges===true||obj(obj(word.settings).documentProtection).enforcement===true;
+      const draw=local(['绘制表格','Draw table']);
+      entries.push(
+        {section:tableSection,label:draw,disabled:locked||!!wordTarget.table||!!wordTarget.textBox||!wordTarget.paragraph,
+          run:()=>placeWordTextBox(false,{kind:'word.insertTable',name:draw})},
+        {section:tableSection,label:local(['虚框选择表格','Select table by rectangle']),disabled:locked,run:()=>toggleWordRectangle('cells')},
+        {section:tableSection,label:local(['显示虚框','Show gridlines']),checked:show('grid'),run:()=>toggle('grid')},
+      );
       const watermark=local(['水印','Watermark']);
       const gallery=commands.find(item=>item.section===local(['设计','Design']) && item.label===watermark);
       if (gallery) {
@@ -4914,6 +4923,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   });
   function show(area: OfficeDisplay): boolean {
     if (area === 'layers') return pdfReadNavigation === 'layers';
+    if (area === 'grid' && document?.format === 'docx') return display.grid ?? true;
     if (document?.format === 'pptx' && (area === 'notes' || area === 'navigation')) return display[area] ?? document.mode === 'edit';
     return display[area] ?? (area === 'navigation' && document?.format === 'pdf');
   }

@@ -390,7 +390,7 @@ export async function tsColumns(context){
 const sheet='.document-body .office-page[data-document-page="3"] table[data-word-table]';
 const printed='dialog.word-print-preview[open] .word-print-sheets .word-print-paper[data-word-print-page="3"] table';
 async function toPrint(context,d,step,measure){
-  await d.click(btn('打印预览'));await d.observe(printed);
+  await d.click('.office-file-menu');await d.click('[role=menuitem][aria-label="打印预览"]');await d.observe(printed);
   await context.evaluate(q(printed)+'.scrollIntoView({block:"center",behavior:"instant"})');await d.idle();
   const actual=await measure(printed);await context.shot('ts-print-'+step);
   if(step.startsWith('B104-'))await checkRulePdf(context,d,step);
@@ -411,8 +411,9 @@ export async function tsPrint(context){
         borders:['Top','Right','Bottom','Left'].map(k=>[line['border'+k+'Style'],line['border'+k+'Width']])};
     });
   }+')('+q(selector)+')');
-  const before=await inspect(sheet),history=(await d.status()).cursor;
   await d.click(tab('view'));await d.tool('表格网格线');await d.idle();
+  const before=await inspect(sheet),history=(await d.status()).cursor;
+  await d.tool('表格网格线');await d.idle();
   const grid=await inspect(sheet);await context.shot('ts-print-guides');
   const preview=await toPrint(context,d,'B097',inspect);
   d.note('B097-output',{before,grid,preview});

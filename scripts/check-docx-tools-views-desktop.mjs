@@ -75,7 +75,7 @@ export async function webNavigation(c){
   const depth=(await d.status()).cursor,before=await read();
   await c.resize(1610,895);await d.clickGlyph(row(first),2);await d.idle();
   await d.click(tab('view'));await d.tool('网页布局');await d.observe('.office-page[data-word-layout="web"]');
-  await d.tool('显示格式标记');await d.tool('表格网格线');await d.observe('.word-format-mark');
+  await d.tool('显示格式标记');await d.observe('[data-word-table-gridlines]');await d.observe('.word-format-mark');
   const menu=async(expected,next)=>{
     await d.tool('导航窗格选项');await d.observe('.menu [aria-label="靠左"]');
     const rows=await c.evaluate('Array.from(document.querySelectorAll(".menu [aria-checked]"),n=>[n.ariaLabel,n.ariaChecked])');

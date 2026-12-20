@@ -2228,7 +2228,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   }
   const mainTabs = ['home','insert','layout','reference','review','view','tools','draw','design','mailings','developer'];
   tabs.sort((a,b) => mainTabs.indexOf(a.id) - mainTabs.indexOf(b.id));
-  const tableRibbon = wordTableRibbon(tools, target, word.trackChanges === true || protection.enforcement === true, tableBorders, view.holdWordColorTarget,word,view.selectWordTablePart);
+  const tableRibbon = wordTableRibbon(tools, target, word.trackChanges === true || protection.enforcement === true, tableBorders, view.holdWordColorTarget,word,view.selectWordTablePart,view.wordObjects?.toggleCells);
   if (tableRibbon) {
     const locked = word.trackChanges === true || protection.enforcement === true;
     tableRibbon.groups.splice(5,0,tableFormulaGroup(tools,target,word,locked));

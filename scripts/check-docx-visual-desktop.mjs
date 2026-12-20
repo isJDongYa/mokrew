@@ -529,6 +529,7 @@ export async function checkDocxPaperStatusTools(context) {
   await active('编号');
   await mouseClick(ribbon + ' [role=tab][aria-label="视图"]');
   const grid = action('表格网格线');
+  await active('表格网格线');await mouseClick(grid);await observe(grid+'[aria-pressed="false"]');
   await mouseClick(grid);
   await active('表格网格线');
   await mouseClick(grid);
@@ -18440,6 +18441,7 @@ export async function checkDocxLocalPrintGuides(context) {
   };
   const wanted=[false,false,false,false];
   for(const label of labels) await observe(action(label)+':enabled');
+  await expect([false,true,false,false]);await mouseClick(action(labels[1]));
   await expect(wanted);
   for(const index of [0,1,2,3,1,1,0,0,2,2,3,3]){
     await mouseClick(action(labels[index]));
@@ -18448,7 +18450,8 @@ export async function checkDocxLocalPrintGuides(context) {
   }
   await shot('docx-all-guides-on');
   await mouseClick(ribbon+' [data-office-tab=reference]');
-  await mouseClick(action('打印预览'));
+  await mouseClick('.office-file-menu');await observe('[role=menuitem][aria-label="打印预览"]');
+  await mouseClick('[role=menuitem][aria-label="打印预览"]');
   const preview='.word-print-preview[open] .word-print-paper';
   await observe(preview);
   const print=await evaluate(`(()=>{
@@ -19202,6 +19205,9 @@ export async function checkDocxPaperGridlines(context) {
   await scenario(fixture);
   await observe(cell);
   const before = await status();
+  await mouseClick(ribbon + ' [role=tab][aria-label="视图"]');
+  await observe(toggle+'[aria-pressed="true"]');await mouseClick(toggle);
+  await observe(toggle+'[aria-pressed="false"]');
   const originalState = await state();
   assert.equal(originalState.border, 'none');
   assert.equal(originalState.outline, 'none');

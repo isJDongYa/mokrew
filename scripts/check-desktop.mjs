@@ -422,6 +422,7 @@ try {
       tableMiniEdges: ['./check-docx-table-mini-desktop.mjs','surfaceFiles','miniEdges'],
       tableMiniSpace: ['./check-docx-table-mini-desktop.mjs','surfaceFiles','miniSpace'],
       tableMiniRich: ['./check-docx-table-mini-desktop.mjs','surfaceFiles','miniRich'],
+      ribbonCellBox: ['./check-docx-grid-tools-desktop.mjs','surfaceFiles','ribbonCellBox'],
       tableOptionWrap: ['./check-docx-table-options-desktop.mjs','optionFiles','tableOptionWrap'],
       tableOptionBorder: ['./check-docx-table-options-desktop.mjs','optionFiles','tableOptionBorder'],
       tableOptionMargins: ['./check-docx-table-options-desktop.mjs','optionFiles','tableOptionMargins'],
