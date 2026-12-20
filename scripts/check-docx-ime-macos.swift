@@ -191,7 +191,8 @@ func run() throws {
         }
         let routes = [
             "工具": ["本地备份…","拼写检查…","设置拼写检查语言…","中文简繁转换…","字数统计…","修订","比较…"],
-            "文件": ["本地备份…","备份管理…","文字偏好设置…","页面设置…","属性…","文件加密…","打印","打印预览","导出 PDF","导出页面图片"],
+            "工作区": ["docx-01-operations-handbook.docx","巡检乙.docx"],
+            "文件": ["1 docx-01-operations-handbook.docx","2 docx-01-operations-handbook.docx","1 巡检乙.docx","2 巡检乙.docx","本地备份…","备份管理…","文字偏好设置…","页面设置…","属性…","文件加密…","打印","打印预览","导出 PDF","导出页面图片"],
             "编辑": ["复制","剪切","粘贴","选择性粘贴…","查找…","替换…","定位…","全选"],
             "清除": ["格式","内容","dismiss"],
             "视图": ["页眉页脚","脚注","页面","大纲","Web 版式","写作模式","任务窗格","显示文稿窗口面板","状态栏","标尺","网格线","显示段落标记","全屏显示","护眼模式","显示脚注和尾注分隔线","显示比例…","标记"],
@@ -277,7 +278,7 @@ func run() throws {
                 if pair[0] == "页眉横线颜色" { path.append(pair[0]) }
                 if pair[1] == "dismiss" { try pressMenu(path, app: app, cancel:true) }
                 else { try pressMenu(path + [pair[1]], app: app) }
-            } else if ["文件","工具"].contains(pair[0]) {
+            } else if ["文件","工具","工作区"].contains(pair[0]) {
                 guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
                 try pressMenu(pair, app: app)
             } else if ["编辑","清除"].contains(pair[0]) {

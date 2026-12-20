@@ -42,6 +42,7 @@ const native=async(c,key,run)=>{
     key.startsWith('nativeInsert')?row.route[0]==='插入'&&(group==='插入菜单'?row.route.length===2:row.route[1]===group):
     key==='nativeHeaderRule'?row.route[0]==='插入'&&row.route[1]==='页眉横线'&&row.route[2]==='页眉横线颜色':
     key.startsWith('nativeTool')?row.route[0]==='工具'&&row.route.length===2:
+    key==='nativeFileIdentity'&&group==='工作区'?row.route[0]===group&&row.route.length===2:
     key.startsWith('nativeFile')?row.route[0]==='文件'&&row.route.length===2:
     key.startsWith('nativeEdit')&&group!=='视图'?row.route[0]==='编辑'&&(group==='编辑'?row.route.length===2:row.route[1]===group):
     (key.startsWith('nativeView')||key.startsWith('nativeEdit'))?row.route[0]==='视图'&&(group==='视图'?row.route.length===2:row.route[1]===group):

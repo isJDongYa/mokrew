@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {copyFileSync,readFileSync,statSync} from 'node:fs';
+import {copyFileSync,readFileSync,renameSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
@@ -143,6 +143,105 @@ async function batch(context,key,size){
     guide.check();report.finishBuild=build();d.record(key,source,report);passed(id);
   };
   return {add,run,right,reply,verify,snapshot,inspect,live,finish,ui,d,note};
+}
+
+export async function checkNativeIdentity(context){
+  const key='nativeFileIdentity';
+  const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+  await runNativeMenu(context,key,async(send,rows)=>{
+    const {add,ui,d,note,inspect,snapshot,run,right,reply,finish}=await batch(context,key,2);
+    const {call,activeDocument,evaluate,until,project,shot}=context;
+    const ids=[],points=[];
+    // Check receipt independently of the visible result. Choosing an
+    // already active recent document deliberately keeps its current view.
+    await evaluate('window.fileIdentityMenu=[];window.mokrew.onWordMenu((_token,version,index)=>window.fileIdentityMenu.push([version,index]));true');
+    const press=async(...args)=>{
+      const n=await evaluate('window.fileIdentityMenu.length');
+      await send(...args);
+      await until(()=>evaluate('window.fileIdentityMenu.length==='+ (n+1)),'native command received '+args[1]);
+      note('native command',{group:args[0],title:args[1],events:await evaluate('window.fileIdentityMenu')});
+    };
+    const position=async(i,offset)=>{
+      const p=(await d.word()).blocks[1];
+      const s=paragraph(p);
+      await d.clickGlyph(s,offset);await d.select(s,s,offset,offset);
+      const point=await d.cursor();
+      assert.equal(point.id,p.id);assert.equal(point.offset,offset);assert.ok(point.visible);
+      ids[i]=await activeDocument();points[i]=point;
+      note('file position',{i,point,id:ids[i]});
+    };
+    const recent=()=>rows('文件').map(r=>r.route[1]).filter(s=>/^[12] /u.test(s));
+    const open=()=>rows('工作区').map(r=>[r.route[1],r.checked,r.enabled]);
+    const check=async(i,stage,count=2)=>{
+      const title=files[i]+' · mokrew';
+      const names=files.slice(0,count);
+      const order=[i,1-i].slice(0,ids.length).map((n,index)=>(index+1)+' '+files[n]);
+      const workspace=names.map(name=>[name,name===files[i],true]);
+      await until(async()=>{
+        if(await activeDocument()!==ids[i])return false;
+        return JSON.stringify(open())===JSON.stringify(workspace)&&JSON.stringify(recent())===JSON.stringify(order)&&
+          await evaluate('document.title')===title;
+      },stage+' menu, title, recent order and document identity').catch(async error=>{
+        note(stage+' timeout',{recent:recent(),workspace:open(),tabs:await ui(),id:await activeDocument(),
+          title:await evaluate('document.title'),commands:await evaluate('window.fileIdentityMenu||[]')});
+        throw error;
+      });
+      await d.observe('.document-body .office-page');
+      await until(async()=>{
+        const p=await d.cursor();
+        return p?.id===points[i].id&&p.offset===points[i].offset&&p.visible;
+      },stage+' restore editable insertion point');
+      const point=await d.cursor(),tabs=await ui(),status=await d.status();
+      const {targetInfo}=await call('Target.getTargetInfo');
+      note(stage,{recent:recent(),workspace:open(),point,tabs,title:targetInfo.title,id:status.id});
+      assert.equal(targetInfo.title,title);assert.equal(tabs.active,files[i]);
+      assert.equal(status.id,ids[i]);assert.equal(status.path,join(project,files[i]));assert.ok(status.dirty);
+      assert.deepEqual(tabs.tabs.map(t=>t.id),ids.slice(0,count));
+      assert.deepEqual(point,points[i]);
+      const p=(await d.word()).blocks[1];assert.ok(p.text.endsWith(tag(i)));
+      await shot('native-identity-'+stage);
+      // An edit, a page focus and a tab switch can each replace the native
+      // menu. Do not start an AX traversal across two menu generations.
+      const path=join(context.savedChecklistSamples,'menu-items.json');
+      let generation,stableSince;
+      await until(async()=>{
+        const stamp=statSync(path).mtimeMs;
+        if(stamp!==generation) {generation=stamp;stableSince=performance.now();return false}
+        return performance.now()-stableSince>=200&&await evaluate('document.hasFocus()')&&
+          JSON.stringify(open())===JSON.stringify(workspace)&&JSON.stringify(recent())===JSON.stringify(order);
+      },stage+' stable foreground menu');
+
+    };
+    await add(0);await position(0,4);await check(0,'first',1);
+    await add(1);await position(1,11);await check(1,'second');
+    for(const i of [0,1]){
+      await press('工作区',files[i],{[files[i]]:false,[files[1-i]]:true});
+      await check(i,'workspace-'+i);
+    }
+    await press('文件','1 '+files[1]);
+    await check(1,'current');
+
+    for(const i of [0,1]){
+      await press('文件','2 '+files[i]);
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+      note('after recent '+i,{id:await activeDocument(),tabs:await ui(),recent:recent(),workspace:open(),title:await evaluate('document.title'),notice:await evaluate('document.getElementById("notice").textContent')});
+      await check(i,'recent-'+i);
+    }
+    await right(1,'close-second');await run('关闭');await reply(1,'保存','save-second',[0,1]);
+    await check(0,'first-again',1);await inspect(1,true);
+    const path=join(project,files[1]),moved=path+'.moved';
+    renameSync(path,moved);
+    try{
+      await press('文件','2 '+files[1]);
+      const feedback=await until(()=>evaluate('document.getElementById("notice").textContent||false'),'missing recent file');
+      note('missing file',{feedback,point:await d.cursor()});
+      assert.equal(feedback,'文件已移走或无法读取。');
+      await check(0,'missing',1);
+    }finally{renameSync(moved,path)}
+    await inspect(1,true);await inspect(0,false);
+    await snapshot('only-first',[0],0,[0]);finish('UI-N029');
+    context.passed('UI-N124');
+  });
 }
 
 export async function checkSingle(context){

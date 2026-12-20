@@ -27,7 +27,7 @@ import { invoke } from './panels.js';
 import { wordBackgroundChoice } from './word-background.js';
 import { wordDocumentOutput } from './word-document-output.js';
 import { wordOutputPages } from './word-output-pages.js';
-import { openWordDocument, rememberWordDocument, wordRecentDocuments } from './word-open-document.js';
+import { openWordDocument, rememberWordDocument, wordDocumentMenus, wordRecentDocuments } from './word-open-document.js';
 import { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
 import { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
 import { wordPreferences, wordPasteChoices } from './word-preferences.js';
@@ -4816,6 +4816,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         local(['护眼模式','Paper tint']),local(['显示格式标记','Show formatting marks'])]);
       entries.push(...commands.filter(item=>!promoted.has(item)&&item!==markup&&(item.section!==section||!direct.has(item.label))));
     }
+    entries.push(...wordDocumentMenus(app,tab.workspaceId,id,openLocalWordDocument));
     const keys=new Set<string>();
     return entries.filter(e=>{
       const key=JSON.stringify([e.section,e.group,e.subgroup,e.label]);
@@ -4824,7 +4825,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
   let scheduleWordMenu:((clipboardChanged?:boolean)=>void)|undefined;
+  let wordTitle: {original:string;shown:string}|undefined;
   function publishWordCommands(){
+    if (app.activeEditorFile()?.resource===id && host.isConnected) {
+      const owner=host.ownerDocument;
+      const shown=tab.name+' · mokrew';
+      wordTitle={original:wordTitle?.original??owner.title,shown};
+      if (owner.title!==shown) owner.title=shown;
+    }
     scheduleWordMenu??=wordNativeMenu(viewEvents.signal,()=>!disposed&&host.isConnected&&document?.format==='docx'&&
       app.activeEditorFile()?.resource===tab.resource,systemWordCommands,async()=>{
         if(paperInput.composing&&!await paperInput.finish())return false;
@@ -23358,6 +23366,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if(sheetView?.hasDraft())throw new Error(local(['请先完成工作表输入。','Finish the current entry first.']));
       }:undefined },
     dispose: () => {
+      if(wordTitle && host.ownerDocument.title===wordTitle.shown)host.ownerDocument.title=wordTitle.original;
       slideViewport?.remember();
       if(document?.format==='pdf' && pdfReader){
         pdfTabViews.set(tab,{id,revision:document.revision,mode:document.mode,ribbon:officeRibbon.selectedTab,target:pdfTarget,location:pdfReader.location(),

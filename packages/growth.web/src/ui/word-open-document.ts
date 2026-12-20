@@ -1,3 +1,4 @@
+import type {WordMenuEntry} from './word-native-menu.js';
 import { button, element, field, icon, input, resourceIcon } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
 import { openPathPicker } from './path-picker.js';
@@ -86,6 +87,38 @@ function fileTypes(app: Workbench): HTMLSelectElement {
   }
   type.add(new Option(officeLabel(app, ['所有文件', 'All files']), 'all'));
   return type;
+}
+
+// The native menu only receives leaf names. The row actions retain the exact
+// workspace document or local path, even for two files with identical names.
+export function wordDocumentMenus(app: Workbench, workspace: string|undefined, active: string,
+  open: (path:string)=>Promise<void>): WordMenuEntry[] {
+  const files = officeLabel(app,['文件','File']);
+  const section = officeLabel(app,['工作区','Workspace']);
+  const word = (item:{name:string}) => /\.do[ct][xm]$/iu.test(item.name);
+  const tabs = app.openDocumentTabs().filter(tab=>tab.workspaceId===workspace && word(tab));
+  const recent = wordRecentDocuments(app,workspace).filter(word).slice(0,2);
+  const items: WordMenuEntry[] = recent.map(({name,path},index)=>({
+    section:files,label:(index+1)+' '+name,separated:index===0,
+    run:()=>app.act(async()=>{
+      const existing=app.openDocumentTabs().find(tab=>tab.workspaceId===workspace && tab.localFile===path);
+      if (existing) { if(existing.resource!==active)app.open(existing); return }
+      try { await open(path) }
+      catch (error) {
+        if (!(error instanceof Error && 'code' in error && (error.code==='ENOENT'||error.code==='ENOTDIR'))) throw error;
+        app.alert(officeLabel(app,['文件已移走或无法读取。','The file has moved or is no longer accessible.']));
+      }
+    }),
+  }));
+  const names=new Set<string>();
+  for (const tab of tabs) {
+    const leaf=tab.name.replace(/[\u0000-\u001f\u007f]/gu,' ').slice(0,150);
+    let label=leaf;
+    for(let n=2;names.has(label);n++)label=leaf+' ('+n+')';
+    names.add(label);
+    items.push({section,label,checked:tab.resource===active,run:()=>{if(tab.resource!==active)app.open(tab)}});
+  }
+  return items;
 }
 
 export function openWordDocument(app: Workbench, workspace: string | undefined,

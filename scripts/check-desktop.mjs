@@ -896,6 +896,7 @@ try {
       diagramExtensions: ['./check-docx-diagram-extensions-desktop.mjs','book','branches'],
       tabContext: ['./check-docx-tab-close-desktop.mjs','fixtures','checkTabContext'],
       ribbonContext: ['./check-docx-corner-menu-desktop.mjs','book','ribbonContext'],
+      nativeFileIdentity: ['./check-docx-tab-close-desktop.mjs','fixtures','checkNativeIdentity'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],
