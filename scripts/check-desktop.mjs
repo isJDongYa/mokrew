@@ -2707,6 +2707,8 @@ try {
       pdfBenchLinesCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','formSamples','linesCompact'],
       pdfBenchValidateNumberWide: ['./check-pdf-workbench-boundaries-desktop.mjs','validationSamples','validateNumberWide'],
       pdfBenchValidateNumberCompact: ['./check-pdf-workbench-boundaries-desktop.mjs','validationSamples','validateNumberCompact'],
+      pdfBenchPageChosenWide: ['./check-pdf-page-output-desktop.mjs','chosenPages','chosenWide'],
+      pdfBenchPageChosenCompact: ['./check-pdf-page-output-desktop.mjs','chosenPages','chosenCompact'],
       pdfBenchPageArchiveWide: ['./check-pdf-page-output-desktop.mjs','pageFixtures','archiveWide'],
       pdfBenchPageQualityWide: ['./check-pdf-page-output-desktop.mjs','draftFinalizeFixtures','qualityWide'],
       pdfBenchPageArchiveCompact: ['./check-pdf-page-output-desktop.mjs','pageFixtures','archiveCompact'],

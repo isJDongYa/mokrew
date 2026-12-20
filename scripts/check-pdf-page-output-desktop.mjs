@@ -7,6 +7,7 @@ import {action} from './check-pdf-core-metrics-desktop.mjs';
 import {exposePdfRibbonCommand as expose,key} from './check-pdf-local-desktop.mjs';
 
 export {pageFixtures,draftFinalizeFixtures};
+export const chosenPages=['pdf-59-canal-print-range-and-paper.pdf'];
 
 async function exportsFor(ctx,compact,fixture) {
   const {host,activeDocument,savedChecklistSamples:dir,evaluate,ui,until,call,valueOf}=ctx;
@@ -23,13 +24,14 @@ async function exportsFor(ctx,compact,fixture) {
   };
   for(const [imageFormat,quality,background] of [['png',60],['jpeg',0],['jpeg',101],['jpeg',42.5],['jpeg',88,'transparent'],['jpeg','24'],['other',10]])
     await assert.rejects(agent(1,144,{imageFormat,quality},background));
-  const combinations=archive?[[96,'png',90,[1,3,6]],[144,'jpeg',270,[1,3,6]],[96,'jpeg',0,[6,1,3]]]:
+  const combinations=fixture===chosenPages[0]?[[96,'png',0,[2]],[144,'png',0,[2,3]]]:archive?[[96,'png',90,[1,3,6]],[144,'jpeg',270,[1,3,6]],[96,'jpeg',0,[6,1,3]]]:
     [[72,'png',0,[1]],[180,'png',0,[1]],[180,'jpeg',0,[1]]];
   const report={fixture,source,snapshot,outputs:[]};
   const d='dialog.pdf-image-output[open] ',input=label=>d+'[aria-label="'+label+'"]';
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
   try {
     for(const [dpi,imageFormat,turn,pages] of combinations){
+      const batch=pages.length>1;
       const jpeg=imageFormat==='jpeg',ext=jpeg?'jpg':'png',tag=imageFormat+'-'+dpi;
       await benchTab(ctx,'转换');
       await press(ctx,await expose(ctx,'当前页转图片'));
@@ -62,21 +64,26 @@ async function exportsFor(ctx,compact,fixture) {
       assert.ok(label.includes(String(pages[0])));
       await record(tag+'-ready',undefined,{dpi,pages,turn,imageFormat,label});
       await press(ctx,accept);
-      const downloaded=join(dir,name+(archive?'-images.zip':'-1.'+ext));
+      const downloaded=join(dir,name+(batch?'-images.zip':'-'+pages[0]+'.'+ext));
       await until(()=>existsSync(downloaded)&&readFileSync(downloaded).length>=bytes.length,'desktop download');
-      const stored=tag+(archive?'.zip':'.'+ext);
+      const stored=tag+(batch?'.zip':'.'+ext);
       renameSync(downloaded,join(dir,stored));
       await until(()=>evaluate('!'+ui(d.trim())),'end output');
       if(await evaluate('!!'+ui('.office-group-popup')))await key(ctx,'Escape',27);
       const payload=readFileSync(join(dir,stored)),members=pages.map(page=>name+'-'+page+'.'+ext);
-      const entries=archive?unzipSync(payload):{[members[0]]:payload};
+      const entries=batch?unzipSync(payload):{[members[0]]:payload};
       assert.deepEqual(Object.keys(entries),members);
       assert.equal(hash(entries[members[0]]),hash(bytes));
       const results=[];
       for(const [i,page] of pages.entries()){
         const options={turn,imageFormat,...(jpeg?{quality:92}:{})};
-        const original=entries[members[i]],render=await agent(page,dpi,options);
+        const original=Buffer.from(entries[members[i]]),render=await agent(page,dpi,options);
         assert.equal(hash(render),hash(original));
+        if(fixture===chosenPages[0]){
+          const {width,height}=await query('page',{page});
+          assert.deepEqual([original.readUInt32BE(16),original.readUInt32BE(20)],
+            [Math.ceil(width*dpi/72),Math.ceil(height*dpi/72)]);
+        }
         results.push({page,entry:members[i],sha256:hash(original),bytes:original.length});
       }
       report.outputs.push({dpi,stored,turn,imageFormat,label,results});
@@ -93,3 +100,5 @@ export const archiveWide=ctx=>exportsFor(ctx,false,pageFixtures[0]);
 export const archiveCompact=ctx=>exportsFor(ctx,true,pageFixtures[0]);
 export const qualityWide=ctx=>exportsFor(ctx,false,draftFinalizeFixtures[0]);
 export const qualityCompact=ctx=>exportsFor(ctx,true,draftFinalizeFixtures[0]);
+export const chosenWide=ctx=>exportsFor(ctx,false,chosenPages[0]);
+export const chosenCompact=ctx=>exportsFor(ctx,true,chosenPages[0]);
