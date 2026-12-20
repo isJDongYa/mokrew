@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import {suite,tag,attr} from './docx-drawing-text-cases.mjs';
 import {rgb,paint} from './docx-drawing-color-cases.mjs';
 
@@ -37,8 +38,11 @@ export function drawingThemeCases(options){
   const {cases,add,change,bad,cycle}=suite(options,x=>x);
   if(options.family==='transitional'){
     const source=options.originalTheme;
+    assert.ok(source.startsWith("<?xml version='1.0' encoding='UTF-8' standalone='yes'?>"));
+    assert.equal(source.split('4F81BD').length,2);
+    assert.ok(source.includes('<a:accent1>')&&source.includes('<a:srgbClr val="4F81BD"/>'));
     change([11,23,259,262],'theme-source',colors+'.accent1[0].srgbClr[0]@val','4F81BD','1C6699',
-      v=>v==='4F81BD'?source:source.replace('4F81BD',v).replace(/^<\?xml [^>]*>/u,prologue=>prologue.replaceAll("'",'"')));
+      v=>v==='4F81BD'?source:source.replace('4F81BD',v));
   }
   cycle([259,262],'theme-label',root+'@name',v=>whole(main(),attr('name',v)),['Day','暮色'],'theme',
     {initial:'',invalid:[],guards:['\u0001']});

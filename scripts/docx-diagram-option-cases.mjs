@@ -331,8 +331,10 @@ export function diagramCases(family,parts,document) {
   const ref=document.match(/<dgm:relIds [^<>]*r:dm="rId5"[^<>]*\/>/u)[0];
   const directionKey='layout.title[0]@val';
   const titleChange=patch(directionKey,'','Reference updated');
-  // The edited XML declaration uses the serializer's LF line ending.
-  const target=parts.layout.replace('?>\r\n','?>\n').replace('<dgm:title val=""/>','<dgm:title val="Reference updated"/>');
+  // The targeted edit preserves the declaration and the authored line ending.
+  assert.equal(parts.layout.split('<dgm:title val=""/>').length,2);
+  assert.ok(parts.layout.includes(family==='transitional'?'?>\r\n':'?>\n'));
+  const target=parts.layout.replace('<dgm:title val=""/>','<dgm:title val="Reference updated"/>');
   assert.notEqual(target,parts.layout);
   add([54,55],'ref-valid','layout',parts.layout,{reference:ref,changes:[titleChange],expected:target});
   for (const slot of ['dm','lo','qs','cs']){
