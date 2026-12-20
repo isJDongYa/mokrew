@@ -34,7 +34,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     // Restore the captured paper range before a command reads the selection or
     // opens a modal. A file switch manages its own focus.
     if (action === create || action === saveWord || action === command('save') || action === print || action === preview ||
-        action === manual || action === pdf || action === image || action === saveAs ||
+        action === manual || action === pdf || action === image || action === originalImages || action === saveAs ||
         action === protect || action === protect?.protectedCopy || action === history || action === command('final') ||
         protect?.children?.includes(action) || history?.children?.includes(action)) cancel();
     action.run();
@@ -84,6 +84,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
   // Preserve the OOXML package type. A change of suffix alone is not a conversion.
   const saveWord=saveAs && {...saveAs,icon:'file-text',label:local('Word 文件','Word file')+' (*'+extension+')'};
   const pdf = command('pdf'), image = command('image');
+  const originalImages=image && {...image,label:local('原文输出图片','Export original pages')};
   const print = command('print'), preview = command('preview');
   const manual: MenuAction = { label: local('手动双面打印', 'Manual duplex printing'), icon: 'printer', run: manualDuplex };
   const protect = command('protect'), history = command('history'), copy = command('reviewCopy');
@@ -98,7 +99,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
       line.append(item);
       if (action === load) initial = item;
       const options = action === print ? [print, preview, manual] : action === saveAs ? [saveWord, copy, protect?.protectedCopy] :
-        action === create ? [create,...(create.children??[])] : action.children;
+        action === create ? [create,...(create.children??[])] : action === image ? [originalImages] : action.children;
       const children = options?.filter((child): child is MenuAction => !!child);
       if (children) {
         branches.set(item, children);

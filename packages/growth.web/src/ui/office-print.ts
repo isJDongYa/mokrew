@@ -323,16 +323,76 @@ export async function exportSheetSelectionImage(name: string, range: string, pag
   downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '-' + range.replace(/[^A-Z\d]+/giu, '-') + '.png', 'image/png', result);
 }
 
+export type WordImageOutput = {
+  long: boolean;
+  scale: number;
+  save?: (pictures:{name:string; raster:string}[],signal:AbortSignal)=>Promise<string[]>;
+};
+
+// Read PNG sizes before allocating a long sheet. Decode one page at a time,
+// keeping each source page at the requested scale, including mixed orientations.
+async function wordPageImages(images:PrintedWordImage[],signal:AbortSignal,output?: WordImageOutput) {
+  if (!output || (!output.long && output.scale===1)) return images.map(image=>image.base64);
+  const sizes=images.map(({base64})=>{
+    const header=new DataView(decoded(base64.slice(0,32)).buffer);
+    const dimension=(at:number)=>Math.max(1,Math.round(header.getUint32(at)*output.scale));
+    return {width:dimension(16),height:dimension(20)};
+  });
+  const canvas=element('canvas');
+  const ctx=canvas.getContext('2d');
+  if(!ctx)throw new Error('无法生成图片。');
+  const resize=(width:number,height:number)=>{
+    if(height>32767 || width>32767 || width*height>64_000_000)
+      throw new Error('长图过大，请降低清晰度、缩小页范围或选择逐页图片。');
+    canvas.width=width;
+    canvas.height=height;
+    ctx.fillStyle='#fff';
+    ctx.fillRect(0,0,width,height);
+    ctx.imageSmoothingQuality='high';
+  };
+  const result:string[]=[];
+  let top=0;
+  try {
+    if(output.long)resize(Math.max(...sizes.map(s=>s.width)),sizes.reduce((height,s)=>height+s.height,0));
+    for (const [i,{base64}] of images.entries()){
+      signal.throwIfAborted();
+      const {width,height}=sizes[i]!;
+      if(!output.long)resize(width,height);
+      const page=await createImageBitmap(new Blob([decoded(base64)],{type:'image/png'}));
+      try{
+        signal.throwIfAborted();
+        ctx.drawImage(page,Math.floor((canvas.width-width)/2),top,width,height);
+      }finally{page.close()}
+      if(output.long)top+=height;
+      if(!output.long||i===images.length-1){
+        const data=canvas.toDataURL('image/png').split(',',2)[1];
+        if(!data)throw new Error('无法生成图片，请减小输出范围。');
+        result.push(data);
+      }
+    }
+    return result;
+  }finally{canvas.width=canvas.height=0}
+}
+
 export async function exportWordPrintImages(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal,
-  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>): Promise<void> {
+  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>, output?:WordImageOutput) {
   if (pages.length > 40) throw new Error('Choose up to 40 output pages at a time.');
   const { base64, plan } = await wordPrintPdfSource(name, pages, signal);
   const images = await finalize(base64, plan, signal);
   signal.throwIfAborted();
-  const entries = images.map((image, index) => [`page-${String(index + 1).padStart(3, '0')}.png`, decoded(image.base64)] as const);
+  if(!images.length || images.length!==plan.length)throw new Error('预览与输出页数不一致，请重新选择。');
+  const pictures=await wordPageImages(images,signal,output);
+  signal.throwIfAborted();
+  const entries=pictures.map((raster,i)=>({name:output?.long?'long.png':'page-'+String(i+1).padStart(3,'0')+'.png',raster}));
   const base = name.replace(/\.[^.]+$/u, '');
-  if (entries.length === 1) downloadPrintedFile(base + '-' + entries[0]![0], 'image/png', entries[0]![1]);
-  else if (entries.length) downloadPrintedFile(base + '-pages.zip', 'application/zip', officeArchive(Object.fromEntries(entries)));
+  if(output?.save){
+    const paths=await output.save(entries.map(({name,raster})=>({name:base+'-'+name,raster})),signal);
+    return {paths};
+  }
+  const download=base+(entries.length===1?'-'+entries[0]!.name:'-pages.zip');
+  if(entries.length===1)downloadPrintedFile(download,'image/png',decoded(entries[0]!.raster));
+  else downloadPrintedFile(download,'application/zip',officeArchive(Object.fromEntries(entries.map(({name,raster})=>[name,decoded(raster)]))));
+  return {download};
 }
 
 export async function printOfficePages(name: string, pages: readonly PrintablePage[], fonts: readonly FontFace[] = [],

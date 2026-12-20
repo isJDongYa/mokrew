@@ -3623,7 +3623,7 @@ export const documentOperations = {
       const target=owner.tools.path(owner.context(args,signal),string(args.path,'保存路径'),{mode:'write'});
       return owner.worksheetOutput(id,args,signal,target);
     }
-    if (args.copy === 'word-pictures') return owner.exportWordPictures(id,owner.context(args,signal),args,signal);
+    if (args.copy === 'word-pictures' || args.copy === 'word-page-images') return owner.exportWordPictures(id,owner.context(args,signal),args,signal);
     if (args.copy === 'pptx-pictures') {
       const context=owner.context(args,signal);
       return owner.savePresentationPictures(id,owner.tools.path(context,args.path,{mode:'write',followTargetSymlink:false}),args,signal);

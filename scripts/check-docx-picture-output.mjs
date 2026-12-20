@@ -49,3 +49,26 @@ test('a destination created by another writer survives a later file conflict',as
   const files=fs.readdirSync(d);assert.equal(files.length,1);
   assert.equal(fs.readFileSync(join(d,files[0]),'utf8'),'existing');
 });
+
+const printed=(folder,pictures,verify=()=>{},write=atomicWriteNew)=>saveWordPictures({...fs,atomicWriteNew:write},
+  folder,{copy:'word-page-images',pictures,directory:true},path=>{assert.equal(dirname(path),folder);return path},
+  async()=>assert.fail('printed pages do not refer to embedded image resources'),verify);
+const page=name=>({name,raster:png.toString('base64')});
+test('page PNGs get distinct names without changing occupied files',async()=>{
+  const dest=folder(),existing=join(dest,'First.png');fs.writeFileSync(existing,'prior');
+  const result=await printed(dest,[page('First.png'),page('First.png')]);
+  assert.equal(fs.readFileSync(existing,'utf8'),'prior');
+  assert.deepEqual(result.paths,[join(dest,'First-2.png'),join(dest,'First-3.png')]);
+  for(const path of result.paths)assert.deepEqual(fs.readFileSync(path),png);
+});
+test('page image export rejects non-PNG bytes, path components, excess sheets and invalidated revisions',async()=>{
+  const dest=folder();
+  const oversized=Buffer.from(png);oversized.writeUInt32BE(32768,16);
+  for(const invalid of [page('../original.png'),page('bad.docx'),{name:'bad.png',raster:'YWJj'},{name:'too-tall.png',raster:oversized.toString('base64')}])
+    await assert.rejects(printed(dest,[page('valid.png'),invalid]),/图片/);
+  await assert.rejects(printed(dest,Array.from({length:41},()=>page('extra.png'))),/40/);
+  let valid=true;
+  await assert.rejects(printed(dest,[page('first.png'),page('second.png')],()=>{if(!valid)throw new Error('expired')},
+    (path,bytes)=>{atomicWriteNew(path,bytes);valid=false}),/expired/);
+  assert.deepEqual(fs.readdirSync(dest),[]);
+});

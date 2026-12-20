@@ -342,6 +342,7 @@ import { wordInspectorNumber } from './word-inspector-number.js';
 import { wordHeadingTree, type WordHeading } from './word-heading-tree.js';
 import { hiddenWordPaperBlocks, mountWordPaperFolds, wordPaperHeadingRanges } from './word-paper-fold.js';
 import { finishWordPrint } from './word-print-snapshot.js';
+import type { WordImagePreferences } from './word-print-images.js';
 import { openWordPrintPreview, wordPrintPaper, wordPrintSelection } from './word-print-view.js';
 import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
@@ -1257,6 +1258,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let closeSlideTools: (() => void) | undefined;
   let slideshow: { dialog: HTMLDialogElement; close: () => void; syncSource: () => void } | undefined;
   let printPreview: HTMLDialogElement | undefined;
+  const wordImagePreferences:WordImagePreferences={};
   let pdfTarget: PdfSelection = { page: pdf };
   let pdfReadLocation: PdfViewLocation | undefined;
   let pdfEditLocation: PdfViewLocation | undefined;
@@ -12523,7 +12525,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
       fieldsAvailable:!merged && !hasRevisions && !list(obj(snapshot.wordPackage).signatures).length
         && !obj(settings.documentProtection).enforcement && list(word.fields).some(f=>!f.locked),
-      bookmarks:list(word.bookmarks), exportPdf: mode === 'pdf', exportImages: mode === 'images', manualDuplex: mode === 'manual',
+      bookmarks:list(word.bookmarks), exportPdf: mode === 'pdf', manualDuplex: mode === 'manual',
+      imageTarget:mode==='images' ? {
+        preferences:wordImagePreferences,workspace:scope.workspace,path:item.path,
+        save:async(path,pictures,signal)=>{
+          const result=await app.api<{paths:string[]}>('document.save',{
+            ...scope,copy:'word-page-images',revision:item.revision,path,pictures,directory:true,
+          },signal);
+          return result.paths;
+        },
+      }:undefined,
       ...(mode==='pdf'?{pdfSource:{core:obj(obj(obj(snapshot.wordPackage).properties).core),
         styles:list(word.styles),blocks:list(word.blocks),bookmarks:list(word.bookmarks)}}:{}),
       name: item.name, current: merged ? 1 : caretPage || wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
