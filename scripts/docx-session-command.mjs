@@ -68,6 +68,7 @@ const fixtures={
     "docx-69-tidal-intake-headers.docx",
     "94443539c57e"
   ],
+  "D109": ["docx-70-archived-gate-markings.docx","20d6721f2d34"],
   "D110": [
     "docx-71-spillway-textbox-dispatch.docx",
     "bbe7a7fff9b3"

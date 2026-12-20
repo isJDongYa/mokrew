@@ -17002,7 +17002,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if(drawing && canChange && !word.trackChanges && !obj(drawing.anchor).locked){
       for(const removeDrawingExtension of list(drawing.drawingExtensions)){
         const name=text(removeDrawingExtension.name)||text(removeDrawingExtension.relationshipId);
-        const title:Caption=removeDrawingExtension.kind==='contentPart'
+        const member=text(removeDrawingExtension.memberId);
+        const title:Caption=removeDrawingExtension.kind==='classification'?['移除分类标记 '+member,'Remove classification '+member]
+          : removeDrawingExtension.kind==='lineSketchStyleProps'?['移除手绘设置 '+member,'Remove sketch settings '+member]
+          : removeDrawingExtension.kind==='hlinkClr'?['移除链接配色 '+member,'Remove link color '+member]
+          : removeDrawingExtension.kind==='contentPart'
           ? ['移除内容引用 '+name,'Remove content reference '+name]
           : removeDrawingExtension.kind==='isCanvas'?['移除画布标记','Remove canvas flag']:['移除阴影遮挡设置','Remove shadow obscuration'];
         actions.push(tools.item(title,{kind:'word.setImageProperties',drawingId:drawing.drawingId,removeDrawingExtension},'eraser'));

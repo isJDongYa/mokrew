@@ -5,7 +5,9 @@ import {drawingKeywords} from './wordDrawingTypes.js';
 
 type Flag = 'isCanvas' | 'shadowObscured';
 type Part = {kind:'contentPart'; relationshipId:string; bwMode?:string; name?:string};
-type Extension = {kind:Flag;value:boolean}|Part;
+type Member = {kind:'lineSketchStyleProps'|'classification'|'hlinkClr'; memberId:string; uri:string;
+  value?:string; relationshipId?:string; preset?:string; seed?:string; sd?:string};
+type Extension = {kind:Flag;value:boolean}|Part|Member;
 type Target = {extension:Extension; parent:Element; node:Element};
 const tags = {
   isCanvas:'{42C33886-CC25-47F2-ACA8-312CCD89CECE}',
@@ -79,6 +81,95 @@ export function gvmlPart(node:Element):Part|undefined {
   return {kind:'contentPart',relationshipId,...(bwMode?{bwMode}:{}),...(name?{name}:{})};
 }
 
+const sketch='http://schemas.microsoft.com/office/drawing/2018/sketchyshapes';
+const classification='http://schemas.microsoft.com/office/drawing/2020/classificationShape';
+const hyperlink='http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor';
+const uint=(raw:string)=>/^(?:[+]?\d+|-0+)$/u.test(raw.trim()) && Number(raw)<=4294967295;
+
+function sketchProperties(root:Element,uri:string):Pick<Member,'value'|'preset'|'sd'|'seed'>|undefined {
+  const sd=value(root,'sd');
+  if (!clean(root,['sd']) || sd!==undefined && !uint(sd)) return;
+  const result:Pick<Member,'value'|'preset'|'sd'|'seed'>=sd!==undefined?{sd}:{};
+  let rank=-1;
+  for (const item of children(root)) {
+    if (is(item,uri,'prstGeom') && rank<0) {
+      const preset=value(item,'prst'), list=children(item);
+      if (!preset || !drawingKeywords.get('ShapeType')?.has(preset) || !clean(item,['prst']) ||
+         list.length && (list.length!==1 || !is(list[0]!,uri,'avLst') || !clean(list[0]!,[]) || children(list[0]).length)) return;
+      result.preset=preset;
+      rank=0;
+    } else if (is(item,sketch,'type') && rank<1) {
+      const [choice,...more]=children(item);
+      if (!clean(item,[]) || more.length || choice && (choice.name.namespaceUri!==sketch ||
+         !['lineSketchNone','lineSketchCurved','lineSketchFreehand','lineSketchScribble'].includes(choice.name.localName) ||
+         !clean(choice,[]) || children(choice).length)) return;
+      if (choice) result.value=choice.name.localName;
+      rank=1;
+    } else if (is(item,sketch,'seed') && rank<2) {
+      const text=item.children.map(n=>n.kind==='text'?n.value:'').join('');
+      if (children(item).length || !uint(text) || item.attributes.some(a=>a.name.namespaceUri!==ns.xmlns)) return;
+      result.seed=text;
+      rank=2;
+    } else return;
+  }
+  return result;
+}
+
+// Expose only individually addressable, direct members. An unknown child
+// may have its own resources, so its carrier stays intact.
+function memberProperties(root:Element,uri:string):Target[] {
+  const result:Target[]=[];
+  const seen=new Set<number>(),repeated=new Set<number>();
+  const many=(parent:Element|undefined,tag:string)=>children(parent).filter(n=>is(n,uri,tag));
+  for (const shape of many(root,'sp')) {
+    const props=one(shape,uri,'nvSpPr');
+    const named=one(props,uri,'cNvPr'), locks=one(one(props,uri,'cNvSpPr'),uri,'spLocks');
+    const memberId=named && value(named,'id');
+    if (!memberId || !uint(memberId)) continue;
+    if (seen.has(Number(memberId))) repeated.add(Number(memberId));
+    seen.add(Number(memberId));
+    if (locks && ['true','1'].includes(value(locks,'noSelect')?.trim()??'')) continue;
+    const entries:Target[]=[];
+    const scan=(host:Element|undefined,nsName:string,kind:Member['kind'])=>{
+      const parent=one(host,uri,'extLst');
+      if (!parent) return;
+      for(const node of many(parent,'ext')){
+        const item=one(node,nsName,kind),identifier=value(node,'uri');
+        if (!item || !identifier?.trim() || !clean(node,['uri']) || children(node).length!==1) continue;
+        const extension:Member={kind,memberId,uri:identifier};
+        if (kind==='classification') {
+          const outcome=value(item,'classificationOutcomeType');
+          if (children(item).length || !clean(item,['classificationOutcomeType']) ||
+              outcome!==undefined && !['none','hdr','ftr','watermark'].includes(outcome)) continue;
+          if (outcome!==undefined) extension.value=outcome;
+        } else if (kind==='hlinkClr') {
+          const color=value(item,'val');
+          const rel=uri===ns.strictDrawingml?ns.strictRelationshipAttributes:ns.relationshipAttributes;
+          const id=getOoxmlAttribute(host,rel,'id');
+          if (!id || children(item).length || !clean(item,['val']) || color!=='hlink' && color!=='tx') continue;
+          extension.value=color; extension.relationshipId=id;
+        } else {
+          const details=sketchProperties(item,uri);
+          if (!details) continue;
+          Object.assign(extension,details);
+        }
+        entries.push({parent,node,extension});
+      }
+    };
+    scan(named,classification,'classification');
+    scan(one(shape,uri,'spPr'),sketch,'lineSketchStyleProps');
+    const body=one(one(shape,uri,'txSp'),uri,'txBody');
+    for (const p of many(body,'p')) for (const run of many(p,'r'))
+      scan(one(one(run,uri,'rPr'),uri,'hlinkClick'),hyperlink,'hlinkClr');
+    const kinds=new Set(entries.map(t=>t.extension.kind));
+    for (const kind of kinds) {
+      const matches=entries.filter(t=>t.extension.kind===kind);
+      if (matches.length===1) result.push(matches[0]!);
+    }
+  }
+  return result.filter(t=>'memberId' in t.extension && !repeated.has(Number(t.extension.memberId)));
+}
+
 function targets(placement:Element,validPart:(id:string)=>boolean):Target[] {
   const strict=placement.name.namespaceUri===ns.strictWordprocessingDrawing;
   if(!strict && placement.name.namespaceUri!==ns.wordprocessingDrawing)return [];
@@ -89,7 +180,7 @@ function targets(placement:Element,validPart:(id:string)=>boolean):Target[] {
   const picture=strict?ns.strictPicture:ns.picture;
   if(is(root,picture,'pic'))return flag(one(root,picture,'spPr'),uri,'shadowObscured');
   if(!is(root,uri,'grpSp'))return [];
-  const found=flag(root,uri,'isCanvas');
+  const found=flag(root,uri,'isCanvas').concat(memberProperties(root,uri));
   const parts=children(root).filter(n=>is(n,a14,'contentPart'));
   const counts=new Map<string,number>();
   for(const node of parts){
@@ -113,9 +204,9 @@ export function drawingExtensions(placement:Element|undefined,validPart:(id:stri
 }
 
 export function removeDrawingExtension(placement:Element,request:Extension,validPart:(id:string)=>boolean) {
-  const target=targets(placement,validPart).find(({extension:e})=>e.kind===request?.kind && (
-    e.kind==='contentPart' && request.kind==='contentPart'?e.relationshipId===request.relationshipId&&e.bwMode===request.bwMode&&e.name===request.name:
-    e.kind!=='contentPart' && request.kind!=='contentPart' && e.value===request.value));
+  const target=targets(placement,validPart).find(({extension})=>request && typeof request==='object' &&
+    Object.keys(request).length===Object.keys(extension).length &&
+    Object.entries(extension).every(([key,expected])=>Object.hasOwn(request,key)&&Reflect.get(request,key)===expected));
   if(!target)throw new Error('图形扩展已更改，或不属于所选对象');
   // Keep the relationship and payload. They may be owned by another shape.
   target.parent.children.splice(target.parent.children.indexOf(target.node),1);
