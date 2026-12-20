@@ -30,7 +30,7 @@ export { openSlideShapeMerge, type SlideMergeOperation, type SlideMergePreview }
 export { openSlideCountdown } from './slide-show-timer.js';
 export { slideSvgPaintTargets, type SlideSvgPaint } from './slide-svg-paint.js';
 export { type SlideTabLayout } from './slide-tabs.js';
-export { confirmSlideTextFit } from './slide-text-fit-confirm.js';
+export { createSlideTextEditing, type SlideTextPlacement } from './slide-text-editing.js';
 export { openSlideTimingInspection } from './slide-timing-inspection.js';
 
 export { slideReadingText, slideSpelling } from './slide-review.js';
@@ -64,7 +64,7 @@ export { composeSlideComment, mountSlideCommentMarkers, slideComments, type Slid
 export { mountSlideConnectorHandles } from './slide-connector-controls.js';
 export { mountSlideFreeform } from './slide-freeform.js';
 export { mountSlideInk, openSlideInkBrush, slideInkCommand, slideInkHit, type SlideInkBrush, type SlideStroke } from './slide-ink.js';
-export { copySlideTextRange, editSlideInline, formatSlideTextSelection, slideAuthoredParagraphs, slideInlineSelection, type SlideInlineDraft, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
+export { copySlideTextRange, formatSlideTextSelection, slideInlineSelection, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
 export { openSlideContentPicker } from './slide-insert-pickers.js';
 export { clearsFinal, finalCommand, finalPresentation } from './slide-local-review.js';
 export { presentationSystemMenu } from './slide-mac-menu.js';
@@ -78,9 +78,9 @@ export { startSlidePictureCrop } from './slide-picture-crop.js';
 export { openSlideNotesPage, openSlidePrintPreview } from './slide-print-view.js';
 export { mountSlideSelectionFrame } from './slide-selection-transform.js';
 export { slideBackgroundPattern } from './slide-shape-geometry.js';
-export { mountSlideTableResize, slideTableResizeCommand, slideTableResizeMinimum } from './slide-table-resize.js';
-export { mountSlideTableRange, paintSlideTableRange, selectedSlideTable, slideTableRange } from './slide-table-selection.js';
-export { mountSlideTableTool, type SlideTableTool, type TablePen } from './slide-table-tools.js';
+export { slideTableResizeCommand, slideTableResizeMinimum } from './slide-table-resize.js';
+export { paintSlideTableRange, selectedSlideTable, slideTableRange } from './slide-table-selection.js';
+export { type SlideTableTool, type TablePen } from './slide-table-tools.js';
 export { playSlideTransition, previewUsesPreviousSlide } from './slide-transition-player.js';
 export { readSlideTypography, type SlideTypography } from './slide-typography.js';
 export { openSlideCompanion, openSlideSorter } from './slide-workbench-views.js';

@@ -68,7 +68,7 @@ import type {
   SlideMergePreview, mountSlideInk, SlideInkBrush, mountSlideSelectionFrame,
   createSlideInspector, mountSlideFreeform, SlideDrawingTool, SlideInspector,
   mountSlideKeyboardNudge, SlideTableTool, TablePen, mountSlideChartControls, SlideChartTool,
-  SlideInlineDraft, SlideInlineEditor, SlideTextEntry, SlidePasteMode, SlideClipboardData,
+  createSlideTextEditing, SlideTextPlacement, SlideInlineEditor, SlideTextEntry, SlidePasteMode, SlideClipboardData,
   AdjustmentMode, PictureExportSettings, SlideSvgPaint, mountSlideNavigationWidth, SlideNavigation,
   SlideNavigationEdit, SlidePageSelection, SlideMasterSelection, presentationSystemMenu, SlideTypography,
   mountSlideNotesPane,
@@ -563,8 +563,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const slideInlineEditors = new WeakMap<HTMLElement, SlideInlineEditor>();
   const slideTextPreviews = new WeakMap<HTMLElement, { paragraphs: Fields[]; inheritedFormat?: Fields; render: (paragraphs: Fields[]) => void }>();
   const slideTextBoxPlacers = new WeakMap<HTMLElement, (bounds: SlideTextBoxBounds, recovery?: FailedSlideText) => void>();
-  let slideTextPlacement: { shape: Fields & { id: string }; slideId: string; bounds: SlideTextBoxBounds;
-    before: SlideNativeSelection; pageChoice: number; selectionChoice: number; recovery?: FailedSlideText } | undefined;
+  let slideTextPlacement: SlideTextPlacement | undefined;
   const slideCellEditors = new WeakMap<HTMLElement, (range?: SlideTextEntry) => void>();
   const slideCellTextFormats = new WeakMap<HTMLElement, Fields>();
   const slidePathEditors = new WeakMap<HTMLElement, () => void>();
@@ -576,10 +575,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let slidePathTarget: { slideId: unknown; shapeId: string; selection?: SlidePathFocus } | undefined;
   let slidePathControls: AbortController | undefined;
   let slideTextRange: SlideTextRange | undefined;
-  let slideFitTarget:Fields|undefined;
-  let reviewSlideFit: { slideId:string; shapeId:string; revision:number } | undefined;
-  const reviewingFit=(slideId:unknown,shapeId:unknown)=>!!reviewSlideFit && reviewSlideFit.revision===document?.revision
-    && reviewSlideFit.slideId===slideId && reviewSlideFit.shapeId===shapeId;
+  let slideTextEditing: ReturnType<typeof createSlideTextEditing> | undefined;
   let slideFormattingInput: { field: HTMLInputElement; valid: () => boolean } | undefined;
   let slideFormattingPopup: { dismiss: () => void; valid: () => boolean } | undefined;
   let slideChartDataPopup: { dismiss: () => void; valid: () => boolean } | undefined;
@@ -777,7 +773,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const read=(cancellation?:AbortSignal)=>app.api<{ document: View; content: Fields }>('document.preview', {
       ...scope,
       ...(mountedFormat !== 'docx' || wordReview.mode === 'markup' ? {} : { reviewMode: wordReview.projection }),
-      ...(document?.format === 'pptx' && slideFitTarget && ['workbench','presentation-frame-text','presentation-frame-resize'].includes(String(fields.view)) ? { target:slideFitTarget } : {}),
+      ...(document?.format === 'pptx' ? slideTextEditing?.request(fields.view) : undefined),
       ...(document?.format === 'pdf' && hidePdfReview && !fields.print && (!fields.view || fields.view === 'workbench') ? {hideReview:true} : {}),
       ...(document?.format !== 'pdf' ? {} : pdfLayers.preview(document.mode === 'read')),
       ...fields,
@@ -6591,15 +6587,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               setSlidePathTarget(slidePathTarget?.slideId === current.id && slidePathTarget?.shapeId === id ? undefined : id);
               syncRibbon();
             },
-            fitAfterEdit:shapes.length===1 && !slideMasterSelection ? {
-              selected:reviewingFit(current.id,shapes[0]?.id),
-              toggle:()=>{
-                if(!document)return;
-                reviewSlideFit=reviewingFit(current.id,shapes[0]?.id)?undefined:
-                  {slideId:text(current.id),shapeId:text(shapes[0]?.id),revision:document.revision};
+            fitAfterEdit: shapes.length === 1 && !slideMasterSelection && slideTextEditing ? {
+              selected: slideTextEditing.reviewing(current.id, shapes[0]?.id),
+              toggle: () => {
+                slideTextEditing?.toggleFit(text(current.id), text(shapes[0]?.id));
                 syncRibbon();
               },
-            }:undefined,
+            } : undefined,
             inkSettings: anchor => {
               const highlighter = drawingTool?.kind === 'inkHighlighter';
               const surface = currentSlideSurface();
@@ -8346,7 +8340,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       const presentation = obj(snapshot.presentation);
       const version = text(snapshot.snapshot);
-      const target=slideFitTarget && {...slideFitTarget,purpose:'print'};
+      const target = slideTextEditing?.printTarget();
       const dialog = editorUI.get('pptx').openSlidePrintPreview(app, {
         renderPrintImage: async (slideId, signal) => {
           const { content } = await get({ view: 'presentation-print-page', snapshot: version, slideId, target }, signal);
@@ -11264,6 +11258,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         markersByShape.set(target, markers);
       }
     }
+    const inputs = slideTextEditing?.page(item, surface, editingSignal, documentSurface && !slideMasterSelection);
     const placeShape = slidesUI.mountSlideScene(surface, { width, height }, {
       app, base, item, slides, staticPreview, documentSurface, printing: thumbnail === 'print', actionInShow,
       navigate: page => (companionNavigate ?? openPage)?.(page),
@@ -11282,110 +11277,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       editing: !thumbnail && document?.mode === 'edit',
       transition: thumbnail === 'transition',
       placing: shape => shape === slideTextPlacement?.shape,
-      cell({ shape, node }, { table, td, cellId, tableTextStyle, cellParagraphs, plain, canEditCell, protectedCell, renderCell, change }, editable) {
-        slideCellTextFormats.set(td, tableTextStyle);
-        if (editable && item.id === currentSlide().id && shapeIds.includes(text(shape.id)) && slideCell === cellId)
-          td.setAttribute('aria-selected', 'true');
-        if (editable) {
-          if (canEditCell && !protectedCell) slideTextPreviews.set(td, { paragraphs: cellParagraphs, inheritedFormat: tableTextStyle, render: renderCell });
-          td.tabIndex = -1;
-          const editCell = (initial?: SlideTextEntry) => {
-            if (shapeIds.length !== 1 || shapeIds[0] !== shape.id || slideCell !== cellId || slideCellEnd) selectSlideShape(node, cellId);
-            if (!canEditCell) {
-              inlineText(td, app.tr('text'), plain, () => {}, undefined, { textBox: td, readOnly: true });
-              return;
-            }
-            const address = { slideId: text(item.id), shapeId: text(shape.id), cellId };
-            const ownsRange = () => slideTextRange?.slideId === address.slideId
-              && slideTextRange.shapeId === address.shapeId && slideTextRange.cellId === address.cellId;
-            const editor = slidesUI.editSlideInline({
-              root: td, owner: td, label: app.tr('text'), paragraphs: cellParagraphs, inheritedFormat: tableTextStyle, render: renderCell,
-              initial: initial ?? (ownsRange() ? slideTextRange : undefined), signal: request?.signal, protectedRuns: protectedCell,
-              ...slideRecovery.options(address, cellParagraphs, async (paragraphs, slideTextSource) => {
-                const command = change(paragraphs);
-                if (command) await applyCommand({ slideTextSource, command });
-              }),
-              select: (range, showToolbar) => selectSlideTextRange(surface, { ...address, ...range },
-                () => td.matches('[data-slide-inline-editor]') ? td : null, showToolbar),
-              retainFocus: target => slideClipboard.retainFocus(target, td),
-              pasteChoices: (mode, change) => slideClipboard.showChoices(td, mode, change),
-              nextCell: backward => {
-                const cells = [...table.querySelectorAll<HTMLTableCellElement>('[data-slide-cell]')];
-                const next = cells[cells.indexOf(td) + (backward ? -1 : 1)]?.dataset.slideCell;
-                if (!next) return undefined;
-                return () => app.act(async () => {
-                  await pendingMutation;
-                  if (document?.mode !== 'edit' || currentSlide().id !== item.id) return;
-                  const target = currentSlideSurface()?.querySelector<HTMLElement>('[data-slide-cell="' + CSS.escape(next) + '"]');
-                  const owner = target?.closest<HTMLElement>('[data-slide-shape]');
-                  if (target && owner) {
-                    selectSlideShape(owner, next);
-                    slideCellEditors.get(target)?.();
-                  }
-                });
-              },
-              close: cancelled => {
-                slideInlineEditors.delete(td);
-                resumeSlideProjection();
-                if (!ownsRange()) return;
-                slideMenus?.closeTools();
-                if (cancelled) slideTextRange = undefined;
-                slideFocus.paintText();
-                scheduleRibbon();
-              },
-            });
-            if (editor) slideInlineEditors.set(td, editor);
-          };
-          slideCellEditors.set(td, editCell);
-          td.addEventListener('dblclick', event => {
-            event.stopPropagation();
-            if (!td.hasAttribute('data-slide-inline-editor')) editCell();
-          });
-          td.addEventListener('keydown', event => {
-            if (event.target !== td || td.hasAttribute('data-slide-inline-editor') || event.isComposing
-              || item.id !== currentSlide().id || drawingTool || slideBrush) return;
-            if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
-              const cells = table.querySelectorAll<HTMLElement>('[data-slide-cell]');
-              const first = cells[0], last = cells[cells.length - 1];
-              if (!first || !last) return;
-              setSlideSelection([text(shape.id)], surface, first.dataset.slideCell, first !== last ? last.dataset.slideCell : undefined);
-              first.focus({ preventScroll: true });
-            } else if (event.ctrlKey || event.metaKey || event.altKey) return;
-            else if (event.key === 'Delete' || event.key === 'Backspace') {
-              if (slideCell !== cellId || shapeIds[0] !== shape.id) selectSlideShape(node, cellId);
-              if (!event.repeat) app.act(slideClipboard.clearCells);
-            } else if (event.key === 'Enter' || event.key === 'F2') editCell();
-            else return;
-            event.preventDefault();
-            event.stopPropagation();
-          });
-        }
-      },
-      table({ shape, node }, { table, resize }) {
-        if (item.id === currentSlide().id && shapeIds.length === 1 && shapeIds[0] === shape.id && slideCellEnd)
-          slidesUI.paintSlideTableRange(table, slidesUI.slideTableRange(shape, slideCell, slideCellEnd));
-        if (editingSignal && documentSurface && !slideMasterSelection) slidesUI.mountSlideTableRange(table, shape, editingSignal,
-          event => item.id === currentSlide().id && !drawingTool && !slideBrush && !currentSlideInlineEditor()
-            && slidesUI.slideGroupTarget(node, event.altKey) === node, (anchor, end) => {
-            if (item.id !== currentSlide().id) return;
-            setSlideSelection([text(shape.id)], surface, anchor, end);
-            activeSlideCell()?.focus({ preventScroll: true });
-          });
-        if (editingSignal && documentSurface && !slideMasterSelection) {
-          const mount = (tool: SlideTableTool) => slidesUI.mountSlideTableTool(app, node, surface, item, shape, tool, editingSignal, () => {
-            stopSlideTableTool();
-            syncRibbon();
-          }, mutation => applyCommand({ command: mutation }));
-          slideTableToolMounts.set(node, mount);
-          const activeTool = slideTableTool;
-          if (activeTool && activeTool.slideId === item.id && activeTool.shapeId === shape.id)
-            stopTableToolOverlay = mount(activeTool.tool);
-        }
-        if (editingSignal && documentSurface && !slideMasterSelection) slidesUI.mountSlideTableResize(app, node, table, surface, item, shape, editingSignal,
-          () => item.id !== currentSlide().id || Boolean(drawingTool || slideBrush || currentSlideInlineEditor()), () => {
-            if (item.id === currentSlide().id && !shapeIds.includes(text(shape.id))) setSlideSelection([text(shape.id)], surface);
-          }, resize, mutation => applyCommand({ command: mutation }));
-      },
+      cell: (target, cell, editable) => inputs?.cell(target, cell, editable),
+      table: (target, table) => inputs?.table(target, table),
       chart({ shape, node }, theme, editingSignal) {
         const active = () => currentSlide().id === item.id && shapeIds.length === 1 && shapeIds[0] === shape.id;
         slideChartControls.set(node, slidesUI.mountSlideChartControls(app, node, surface, shape, theme, editingSignal, {
@@ -11426,10 +11319,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         slidesUI.openSlideContentPicker(view, anchor, kind, command => tools.dispatch({ ...command, slideId: item.id, placeholderId: shape.id }),obj(obj(item.theme).colors));
       },
       text({ shape, node, rect, source, axisRatio, geometry, vector, lineShape, paintRotation, wordArt }, layout) {
-        const { textBox, paragraphs, selectable, canEditText, shapeText, protectedText, inlineParagraphs, textCommand, renderShapeText } = layout;
+        const { textBox, selectable } = layout;
         const placement = shape === slideTextPlacement?.shape ? slideTextPlacement : undefined;
         let syncResizeHandles: (() => void) | undefined;
-        if (canEditText && !protectedText) slideTextPreviews.set(node, { paragraphs: inlineParagraphs, render: renderShapeText });
         if (selectable && !placement) {
           node.tabIndex = 0;
           if (editingSignal && shape.type==='image' && !slideMasterSelection && !obj(shape.locks).noCrop) {
@@ -11558,118 +11450,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               if (document?.revision===revision && plan.document.revision===revision) return plan.content.frame;
             } : undefined);
         }
-        if (canEditText && typeof item.id === 'string' && typeof shape.id === 'string') {
-          const slideId = item.id, shapeId = shape.id;
-          node.tabIndex = 0;
-          node.dataset.inlineEditable = '';
-          node.dataset.slideShape = shape.id;
-          const stillPlacedHere = () => placement && !disposed && surface.isConnected && surface === currentSlideSurface()
-            && slidePageChoice === placement.pageChoice && slideSelectionChoice === placement.selectionChoice;
-          const commit = async (edited: Fields[], slideTextSource?: SlideTextSource) => {
-            if (placement) {
-              try {
-                await applyCommand({ slidePlacementBefore: placement.before, command: {
-                  kind: 'presentation.addTextShape', slideId, bounds: placement.bounds, paragraphs: slidesUI.slideAuthoredParagraphs(edited),
-                  ...(obj(obj(placement.shape.textBody).properties).vertical==='east-asian-vertical'?{vertical:'east-asian-vertical'}:{}),
-                } });
-              } catch (error) {
-                if (stillPlacedHere()) slideFocus.restore(placement.before);
-                throw error;
-              }
-              return;
-            }
-            let command=textCommand(edited,slideId,shapeId);
-            if (!command) return;
-            const priorTarget=slideFitTarget;
-            if(reviewingFit(slideId,shapeId) && document && request) {
-              const revision=document.revision,signal=request.signal;
-              const plan=await get({view:'presentation-text-fit',command,revision},signal);
-              const selection=await slidesUI.confirmSlideTextFit(app,plan.content,signal,async target=>
-                (await get({view:'presentation-text-fit',command,revision,target},signal)).content);
-              const {choice}=selection;
-              if(choice==='cancel')throw new Error(local(['保留了本次文字草稿。','The text draft was retained.']));
-              if(plan.document.revision!==revision || selection.plan.revision!==plan.content.revision || document?.revision!==revision)throw new Error(local(['文本框已变化，请重新核对。','Review the updated text frame.']));
-              slideFitTarget=choice==='adjust'?selection.target:undefined;
-              if(choice==='adjust') command=slideFitTarget?{...command,fitTarget:slideFitTarget}:obj(selection.plan.combined);
-              reviewSlideFit=undefined;
-            }
-            try {
-              await applyCommand({slideTextSource,command});
-            } catch(error) {
-              slideFitTarget=priorTarget;
-              throw error;
-            }
-          };
-          const select = ({ start, end }: { start: number; end: number }, showToolbar = true) => selectSlideTextRange(surface,
-            { slideId, shapeId, start, end }, () => node.querySelector<HTMLElement>('[data-slide-inline-editor], .document-inline-input'), showToolbar);
-          const close = (cancelled: boolean) => {
-            slideInlineEditors.delete(textBox);
-            if (placement && slideTextPlacement === placement) {
-              const committed = textBox.hasAttribute('data-slide-text-committing');
-              const restore = stillPlacedHere() && !committed;
-              const focus = restore && (cancelled || node.contains(window.document.activeElement));
-              slideTextPlacement = undefined;
-              node.remove();
-              if (!committed && !cancelled && placement.recovery) slideRecovery.forget(placement.recovery);
-              if (restore) slideFocus.restore(placement.before);
-              if (focus) {
-                const prior = shapeIds.at(-1);
-                const target = prior ? surface.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(prior) + '"]') : undefined;
-                (target ?? surface).focus({ preventScroll: true });
-              }
-              scheduleRibbon();
-            }
-            resumeSlideProjection();
-            slideMenus?.closeTools();
-            if (cancelled && slideTextRange?.slideId === slideId && slideTextRange.shapeId === shapeId) slideTextRange = undefined;
-            slideFocus.paintText();
-          };
-          const edit = (range?: SlideTextEntry) => {
-            const initial = range ?? (slideTextRange?.slideId === slideId && slideTextRange.shapeId === shapeId ? slideTextRange : undefined);
-            if (wordArt) {
-              inlineText(node, app.tr('text'), shapeText, value => app.act(() => commit(value.split('\n').map((line, index) => ({
-                ...paragraphs[index], runs: replaceRunText(list(paragraphs[index]?.runs), line),
-              })))), initial, {
-                readOnly: protectedText,
-                select: (start, end) => select({ start, end }),
-                close,
-              });
-              return;
-            }
-            const editor = slidesUI.editSlideInline({
-              root: textBox, owner: node, label: app.tr('text'), paragraphs: inlineParagraphs,
-              initial, render: renderShapeText, ...slideRecovery.options({ slideId, shapeId }, inlineParagraphs, commit, placement?.bounds),
-              ...(placement ? { shouldCommit: ({ paragraphs }: SlideInlineDraft) => paragraphs.some(paragraph =>
-                list(paragraph.runs).some(run => text(run.text).trim())) } : {}),
-              select, close, signal: placement ? editingSignal : request?.signal, protectedRuns: protectedText,
-              retainFocus: target => slideClipboard.retainFocus(target, textBox),
-              pasteChoices: (mode, change) => slideClipboard.showChoices(textBox, mode, change),
-            });
-            if (editor) slideInlineEditors.set(textBox, editor);
-          };
-          slideTextEditors.set(node, edit);
-          if (placement) {
-            node.dataset.slideTextPlacement = '';
-            node.classList.add('office-active-object');
-          } else {
-            node.addEventListener('dblclick', event => {
-              if (event.target instanceof Element && event.target.closest('button, a, textarea, [data-slide-text-protected], [data-slide-inline-editor]')) return;
-              event.stopPropagation();
-              if (slidesUI.slideParentGroup(node) && (shapeIds.length !== 1 || shapeIds[0] !== shapeId)) return;
-              edit();
-            });
-            node.addEventListener('keydown', event => {
-              if (event.target !== node || event.isComposing || drawingTool || slideBrush) return;
-              const startsTyping = !protectedText && !shapeText && !event.ctrlKey && !event.metaKey && !event.altKey
-                && Array.from(event.key).length === 1;
-              if (event.key !== 'F2' && event.key !== 'Enter' && !startsTyping) return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (shapeIds.length !== 1 || shapeIds[0] !== shapeId) selectSlideShape(node, undefined);
-              edit(startsTyping ? { start: 0, end: 0, insert: event.key } : undefined);
-            });
-          }
-        }
+        inputs?.shape(shape, node, Boolean(wordArt), layout);
         return syncResizeHandles;
       },
     });
@@ -13707,7 +13488,27 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         get presentation() { return obj(snapshot.presentation) },
         changed() { if (!disposed) syncSlideDraftStatus() },
       });
-      officeRibbon.attachSlides(editorUI.get('pptx').slideRibbonSettings);
+      slideTextEditing = presentation.createSlideTextEditing(selection, {
+        clipboard: slideClipboard, focus: slideFocus, recovery: slideRecovery,
+        textEditors: slideTextEditors, previews: slideTextPreviews, cellFormats: slideCellTextFormats,
+        tableTools: slideTableToolMounts,
+        get tableTool() { return slideTableTool },
+        get drawing() { return Boolean(drawingTool || slideBrush) },
+        get revision() { return document?.revision },
+        get signal() { return request?.signal },
+        get pageChoice() { return slidePageChoice },
+        get selectionChoice() { return slideSelectionChoice },
+        get range() { return slideTextRange },
+        set range(value) { slideTextRange = value },
+        get placement() { return slideTextPlacement },
+        set placement(value) { slideTextPlacement = value },
+        selectText: selectSlideTextRange, selectShape: selectSlideShape, select: setSlideSelection,
+        activateOverlay: close => { stopTableToolOverlay = close },
+        stopTableTool() { stopSlideTableTool(); syncRibbon() },
+        resume: resumeSlideProjection, closeTools: () => slideMenus?.closeTools(), scheduleRibbon,
+        preview: get, apply: applyCommand,
+      });
+      officeRibbon.attachSlides(presentation.slideRibbonSettings);
       notesPane = editorUI.get('pptx').mountSlideNotesPane(app, notes, (slideId, paragraphTexts, expectedParagraphTexts) => applyCommand({
         command: { kind: 'presentation.setNotesText', slideId, paragraphTexts, expectedParagraphTexts },
       }), viewEvents.signal);

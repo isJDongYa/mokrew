@@ -18,7 +18,7 @@ type TextTarget = Shape & Pick<Drawing,'geometry'|'vector'|'lineShape'|'paintRot
   source:'slide'|'inherited'; rect:Fields; axisRatio:number; wordArt:ReturnType<Text['paintArt']>;
 };
 
-interface SceneBindings {
+export interface SceneBindings {
   editing:boolean;
   transition:boolean;
   placing(shape:Fields):boolean;
