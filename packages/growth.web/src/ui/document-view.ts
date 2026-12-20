@@ -348,7 +348,7 @@ import { wordHeadingTree, type WordHeading } from './word-heading-tree.js';
 import { hiddenWordPaperBlocks, mountWordPaperFolds, wordPaperHeadingRanges } from './word-paper-fold.js';
 import { finishWordPrint } from './word-print-snapshot.js';
 import type { WordImagePreferences } from './word-print-images.js';
-import { openWordPrintPreview, wordPrintPaper, wordPrintSelection } from './word-print-view.js';
+import { openWordPrintPreview, wordPrintPaper, wordPrintSelection, type WordPrintOptions } from './word-print-view.js';
 import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
 import { renderWordWatermark } from './word-watermark.js';
@@ -12603,10 +12603,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },filename);
   }
 
-  async function printWordDocument(merged?: Fields, mode: 'preview' | 'print' | 'pdf' | 'images' | 'manual' | 'quick' = 'preview',
-    other?:Tab): Promise<void> {
+  async function prepareWordPrint(merged?: Fields, mode: 'preview' | 'print' | 'pdf' | 'images' | 'manual' | 'quick' = 'preview',
+    other?:Tab, nested=false) {
     const directPrint = mode === 'print' || mode === 'manual' || mode === 'quick';
-    if (printPreview?.open) return;
+    if (printPreview?.open && !nested) return;
     // The platform can still have marked text in the editable paper. Let
     // the IME restore the committed DOM and enqueue any confirmed edit first.
     if (!other) {
@@ -12623,13 +12623,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },signal);
     const peer=other?await preview('markup',viewEvents.signal):undefined;
     const item=peer?.document??document;
-    if (disposed || printPreview?.open || item.format!=='docx' || item.id!==target.id) return;
+    if (disposed || printPreview?.open&&!nested || item.format!=='docx' || item.id!==target.id) return;
     const word = obj(merged?.word ?? (peer?.content??snapshot).word);
     const readAsset=(resource:string,signal:AbortSignal)=>app.api<{mime:string;base64:string}>('document.resource',{
       ...target,resource:resource.replace(/^echo-resource:/u,''),revision:item.revision,
     },signal);
     const peerFonts=other?await readWordTypography(list(word.fonts),resource=>readAsset(resource,viewEvents.signal)):undefined;
-    if (disposed || printPreview?.open) return;
+    if (disposed || printPreview?.open&&!nested) {
+      for(const face of peerFonts?.faces??[])window.document.fonts.delete(face);
+      return;
+    }
     const typography=peerFonts??wordTypography;
     const prefs=wordImagePrefs.get(other??tab)??{};
     if(mode==='images')wordImagePrefs.set(other??tab,prefs);
@@ -12651,16 +12654,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const caretPage = focus?.checkVisibility() && focus.getBoundingClientRect().bottom > documentRoot.getBoundingClientRect().top
       && focus.getBoundingClientRect().top < documentRoot.getBoundingClientRect().bottom
       ? Number(focus.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) : undefined;
-    const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal) =>
+    const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal, forFolder=false) =>
       finishWordPrint(item, signal, () => app.api<View>('document.status', target, signal),
-        revision => app.api<{content:T}>('document.preview', {...target, view, revision, base64, plan}, signal));
+        revision => app.api<{content:T}>('document.preview', {...target, view, revision, base64, plan, ...(forFolder?{forFolder}:{})}, signal));
     const printViewId=paperViewId+'/print';
     const clearPrintLayout=()=>{
       if (disposed || other || merged || document?.revision!==item.revision) return;
       void get({view:'word-paper-positions',viewId:printViewId,revision:item.revision,serial:nextPaperSerial(),
         environment:'pending',purpose:'print',pages:[]}).catch(()=>{});
     };
-    const dialog = openWordPrintPreview(app, {
+    const options:WordPrintOptions={
       directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
       fieldsAvailable:!other && !merged && !hasRevisions && !list(obj(snapshot.wordPackage).signatures).length
         && !obj(settings.documentProtection).enforcement && list(word.fields).some(f=>!f.locked),
@@ -12674,7 +12677,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return result.paths;
         },
       }:undefined,
-      ...(mode==='pdf'?{pdfSource:{core:obj(obj(obj(snapshot.wordPackage).properties).core),
+      folder:mode==='pdf'&&app.localRuntime&&!merged&&item.path?{
+        path:item.path,workspace:target.workspace,
+        save:async(path,name,base64,plan,signal)=>{
+          const {content}=await output<{ticket:string;revision:number}>('word-print-pdf',base64,plan,signal,true);
+          const result=await app.api<{paths:string[]}>('document.save',{
+            ...target,copy:'word-print-pdf',revision:content.revision,ticket:content.ticket,path,name,
+          },signal);
+          return result.paths[0]!;
+        },
+      }:undefined,
+      ...(mode==='pdf'?{pdfSource:{core:obj(obj(obj((peer?.content??snapshot).wordPackage).properties).core),
         styles:list(word.styles),blocks:list(word.blocks),bookmarks:list(word.bookmarks)}}:{}),
       name: item.name,
       current:other ? Math.max(1,Number(localStorage.getItem(app.storage(':document-word-page:'+item.id)))||1) : merged ? 1 : caretPage || wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
@@ -12756,7 +12769,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return { pages: projectedPages, comments: list(projectedWord.comments) };
         } finally { measuring.remove() }
       },
-    });
+    };
+    return {options,peerFonts,selection,item,clearPrintLayout,returnToDraft};
+  }
+
+  async function printWordDocument(merged?: Fields, mode: 'preview' | 'print' | 'pdf' | 'images' | 'manual' | 'quick' = 'preview',
+    other?:Tab): Promise<void> {
+    const ready=await prepareWordPrint(merged,mode,other);
+    if(!ready)return;
+    const {options,peerFonts,selection,item,clearPrintLayout,returnToDraft}=ready;
+    if(options.folder)options.files=app.openDocumentTabs()
+      .filter(t=>t.workspaceId===tab.workspaceId&&t.localFile&&t.resource!==item.id&&/\.do[ct][xm]$/iu.test(t.name))
+      .map(t=>({name:t.name,path:t.localFile!,load:async()=>{
+        const peer=await prepareWordPrint(undefined,'pdf',t,true);
+        if(!peer)throw new Error(local(['请重新打开文稿','Reopen this document']));
+        return peer.options;
+      }}));
+    const dialog=openWordPrintPreview(app,options);
     printPreview = dialog;
     // The dialog's close event is queued. A new paper gesture can already
     // be selecting text by the time it runs. Never replace that gesture

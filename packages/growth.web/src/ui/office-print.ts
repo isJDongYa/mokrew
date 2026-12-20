@@ -201,10 +201,9 @@ function downloadPrintedFile(name: string, mimeType: string, bytes: Uint8Array) 
 }
 const decoded = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0));
 
-export async function exportWordPrintPdf(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal,
-  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>,
+export async function prepareWordPrintPdf(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal,
   scan?: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>, quality?:string,
-  metadata?:Pick<PrintedPage,'wordProperties'|'wordOutline'>[]): Promise<void> {
+  metadata?:Pick<PrintedPage,'wordProperties'|'wordOutline'>[]) {
   const prepared=quality&&quality!=='high'?await prepareWordPdfPictures(pages,quality==='standard'?1.5:.75,signal):pages;
   // Keep the source and download file names out of the underlying PDF Info
   // dictionary, including the earlier revision before finalization.
@@ -228,6 +227,14 @@ export async function exportWordPrintPdf(name: string, pages: readonly (Printabl
     ({base64,plan}=await wordPrintPdfSource(caption,scanned,signal));
   }
   if(metadata)plan.forEach((item,i)=>Object.assign(item,metadata[i]));
+  return {base64,plan};
+}
+
+export async function exportWordPrintPdf(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal,
+  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>,
+  scan?: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>, quality?:string,
+  metadata?:Pick<PrintedPage,'wordProperties'|'wordOutline'>[]): Promise<void> {
+  const {base64,plan}=await prepareWordPrintPdf(name,pages,signal,scan,quality,metadata);
   const pdf = await finalize(base64, plan, signal);
   if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', decoded(pdf));
 }

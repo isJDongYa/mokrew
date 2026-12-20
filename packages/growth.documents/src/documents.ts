@@ -1374,6 +1374,17 @@ export class Documents {
     return {document:this.view(entry),content:{filename,dimensions,slides:images,resource:deck.id,report}};
   }
 
+  // Only the finalized output for this local document revision may be
+  // written to a folder. Do not expose an arbitrary file writer via save.
+  private readonly printedWordFiles=new Map<string,{
+    ticket:string;revision:number;version:string;path:string;bytes:Buffer;
+  }>();
+  private expireWordPrint(id:string,ticket:string) {
+    setTimeout(()=>{
+      if(this.printedWordFiles.get(id)?.ticket===ticket)this.printedWordFiles.delete(id);
+    },30_000).unref();
+  }
+
   private async finalizeOfficePrint(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
     const sheetImage = request.view === 'sheet-print-images';
     if (entry.format !== (sheetImage ? 'xlsx' : 'docx') || entry.revision !== request.revision) throw new Error('请重新打开当前文档的打印预览');
@@ -1422,6 +1433,15 @@ export class Documents {
     if (request.view === 'word-print-images' || sheetImage) {
       const images = await printer.rasterPrintedPdf(bytes, plan, signal ?? new AbortController().signal);
       return { document: this.view(entry), content: { images } };
+    }
+    if(request.view==='word-print-pdf'&&request.forFolder===true){
+      signal?.throwIfAborted();
+      if(!entry.path)throw new Error('请先保存本地文稿。');
+      const ticket=randomUUID();
+      const {id,revision,version,path}=entry;
+      this.printedWordFiles.set(id,{ticket,revision,version,path,bytes:Buffer.from(bytes)});
+      this.expireWordPrint(id,ticket);
+      return {document:this.view(entry),content:{ticket,revision}};
     }
     return { document: this.view(entry), content: { base64: Buffer.from(bytes).toString('base64') } };
   }
@@ -2492,6 +2512,25 @@ export class Documents {
     },signal);
     if(!outputs.length)throw new Error('没有可以合并的收件人。');
     return saveNewWordFiles(this.files,folder,outputs,path,verify);
+  }
+
+  exportWordPdf(id:string,context:ToolContext,args:Fields,signal:AbortSignal) {
+    const pending=this.printedWordFiles.get(id);
+    if(!pending||pending.ticket!==args.ticket||args.base64!==undefined)
+      throw new Error('请重新生成文稿的 PDF。');
+    this.printedWordFiles.delete(id);
+    const verify=()=>{
+      signal.throwIfAborted();
+      const current=this.get(id);
+      if(current.format!=='docx'||current.revision!==args.revision||current.revision!==pending.revision||
+        current.version!==pending.version||current.path!==pending.path)
+        throw new Error('文稿已变更，请重新打开打印预览。');
+    };
+    const name=string(args.name,'PDF 文件名');
+    if(!/^.{1,200}\.pdf$/iu.test(name)||/[\\/:\x00-\x1f\x7f*?"<>|]/u.test(name)||/[. ]\.pdf$/iu.test(name))
+      throw new Error('无效的 PDF 文件名。');
+    const path=(value:string)=>this.tools.path(context,value,{mode:'write',followTargetSymlink:false});
+    return saveNewWordFiles(this.files,path(string(args.path,'保存路径')),[{name,bytes:pending.bytes}],path,verify);
   }
 
   async exportWordPictures(id:string,context:ToolContext,args:Fields,signal:AbortSignal) {
@@ -3728,6 +3767,7 @@ export const documentOperations = {
       const target=owner.tools.path(owner.context(args,signal),string(args.path,'保存路径'),{mode:'write'});
       return owner.worksheetOutput(id,args,signal,target);
     }
+    if (args.copy === 'word-print-pdf') return owner.exportWordPdf(id,owner.context(args,signal),args,signal);
     if (args.copy === 'word-pages') return owner.exportWordPages(id,owner.context(args,signal),args,signal);
     if (args.copy === 'word-recipients') return owner.exportWordRecipients(id,owner.context(args,signal),args,signal);
     if (args.copy === 'word-pictures' || args.copy === 'word-page-images') return owner.exportWordPictures(id,owner.context(args,signal),args,signal);

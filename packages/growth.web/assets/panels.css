@@ -7499,6 +7499,30 @@ label.word-default-template { display: flex; align-items: center; gap: 5px; whit
 .word-pdf-actions output { overflow-wrap:anywhere; font-size:12px }
 .word-pdf-actions output[data-word-pdf-state=failed], .word-pdf-error { color:var(--danger); overflow-wrap:anywhere }
 .word-pdf-error:empty, .word-pdf-actions output:empty, .word-pdf-interval[hidden], .word-pdf-actions [hidden] { display:none }
+.word-pdf-folders[open] {
+  display:flex; flex-direction:column; gap:14px; width:min(610px,92vw);
+  max-height:90vh; overflow:auto; padding:20px;
+}
+.word-pdf-folders .actions, .word-pdf-location, .word-pdf-add { display:flex; flex-wrap:wrap; gap:10px; align-items:center }
+.word-pdf-add select { min-width:0; flex:1 }
+.word-pdf-hint, .word-pdf-file output, .word-pdf-destination, .word-pdf-summary {
+  color:var(--secondary); font-size:12px; overflow-wrap:anywhere;
+}
+.word-pdf-queue { display:grid; overflow:auto; gap:12px; min-block-size:min(168px,40vh) }
+.word-pdf-file { padding:12px; border:1px solid var(--line); border-radius:8px; display:grid; gap:10px }
+.word-pdf-file .word-pdf-entry strong { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.word-pdf-fields { display:grid; grid-template-columns:2fr 1fr 1fr; gap:12px }
+.word-pdf-fields .field { min-width:0; display:grid; gap:5px; grid-template-columns:1fr }
+.word-pdf-fields :is(input,select) { width:100%; min-width:0 }
+.word-pdf-file[data-state=failed] output, .word-pdf-file:has([aria-invalid=true]) output { color:var(--danger) }
+.word-pdf-location { border-top:1px solid var(--line); padding-top:12px }
+.word-pdf-destination { width:100% }
+.word-pdf-summary { margin-inline-end:auto }
+.word-pdf-folders [hidden] { display:none }
+@media(max-width:550px){
+  .word-pdf-fields { grid-template-columns:1fr 1fr }
+  .word-pdf-fields .field:first-child { grid-column:1 / -1 }
+}
 .word-pdf-details[open] { display:grid; gap:12px; min-width:300px; max-height:90%; overflow:auto; padding:20px }
 .word-pdf-style-level { display:flex; gap:8px; padding-inline-start:22px }
 .word-pdf-style-level select { max-width:200px; flex:1 }

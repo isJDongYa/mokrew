@@ -899,6 +899,8 @@ try {
       nativeFileIdentity: ['./check-docx-tab-close-desktop.mjs','fixtures','checkNativeIdentity'],
       memberExtensions: ['./check-docx-member-extensions-desktop.mjs','book','remove'],
       chartTable: ['./check-docx-chart-table-desktop.mjs','book','table'],
+      npMultiple: ['./check-docx-native-pdf-desktop.mjs','folderFixtures','npMultiple'],
+      npFolders: ['./check-docx-native-pdf-desktop.mjs','folderFixtures','npFolders'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],

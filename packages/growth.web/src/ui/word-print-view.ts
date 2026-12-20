@@ -2,7 +2,7 @@ import type { PrintedPage } from '@mokrew/contracts/document-engine';
 import { button, element, field, input, textButton } from './dom.js';
 import { officeLabel, stringValue, records as items, object } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
-import { exportWordPrintImages, exportWordPrintPdf, printOfficePages, printableClone, printWordPagesWithSettings } from './office-print.js';
+import { exportWordPrintImages, exportWordPrintPdf, prepareWordPrintPdf, printOfficePages, printableClone, printWordPagesWithSettings } from './office-print.js';
 import type { PrintedWordImage, WordPrintSettings } from './office-print.js';
 import { wordPrintSides } from './word-print-layout.js';
 import type { WordPrintBinding, WordPrintLayout, WordPrintPaper, WordPrintSide } from './word-print-layout.js';
@@ -13,6 +13,7 @@ import { copyWordShapeGeometry, projectWordDrawingConnections } from './word-sha
 import type { Workbench } from './web.js';
 
 import { wordImageControls, type WordImageTarget } from './word-print-images.js';
+import {wordPdfFolders} from './word-pdf-folders.js';
 import {wordPdfControls,type WordPdfSource} from './word-pdf-export.js';
 
 type Scope = 'between' | 'all' | 'current' | 'range' | 'odd' | 'even' | 'section' | 'selection';
@@ -81,7 +82,12 @@ type WordPrintSource = {
   comments: readonly Fields[];
   prepare?: (indices: readonly number[]) => Promise<void>;
 };
-type PrintOptions = {
+export type WordPrintOptions = {
+  folder?:{
+    workspace?:string;path:string;
+    save:(path:string,name:string,base64:string,plan:PrintedPage[],signal:AbortSignal)=>Promise<string>;
+  };
+  files?:{name:string;path:string;load:()=>Promise<WordPrintOptions>}[];
   directPrint?:boolean;
   quickPrint?:boolean;
   manualDuplex?: boolean;
@@ -265,7 +271,7 @@ function isolatePrintLinks(papers: readonly WordPrintPaper[], bookmarks: readonl
   }
 }
 
-export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTMLDialogElement {
+export function openWordPrintPreview(app: Workbench, options: WordPrintOptions): HTMLDialogElement {
   const title = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const dialog = element('dialog', 'office-print-preview word-print-preview');
   const caption = options.quickPrint ? title('直接打印','Quick print') : options.imageTarget ? title('导出页面图片','Export page images') : options.exportPdf ? title('导出 PDF','Export PDF') : options.directPrint ? title('打印','Print') : app.tr('printPreview');
@@ -429,7 +435,29 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
     print.remove();exportPdf?.remove();
   }
   const pdf=options.exportPdf&&exportPdf?wordPdfControls(title,options.name,rangeMode,range,settings,exportPdf,notes,revisions,
-    render,()=>task?.abort(),options.pdfSource):undefined;
+    render,()=>task?.abort(),options.pdfSource,
+    options.folder?()=>wordPdfFolders(app,dialog,options,async(file,signal)=>{
+      const content=await file.read(false,signal,{selection:false,updateFields:false,includeHidden:false});
+      return {
+        count:content.pages.length,
+        select:value=>wordPrintRange(value,content.pages.length),
+        save:async(indices,name,path,quality,signal)=>{
+          await content.prepare?.(indices);
+          signal.throwIfAborted();
+          const logical=indices.map(index=>previewPage(content.pages[index-1]!,index,true,false,[],''));
+          isolatePrintLinks(logical,file.bookmarks??[]);
+          const stage=element('div','document-body office-print-measure');
+          stage.setAttribute('aria-hidden','true');
+          stage.append(...logical.map(page=>page.node));
+          dialog.append(stage);
+          try{
+            await projectWordDrawingConnections(stage,signal);
+            const {base64,plan}=await prepareWordPrintPdf(name,logical,signal,undefined,quality,[]);
+            return await file.folder!.save(path,name,base64,plan,signal);
+          }finally{stage.remove()}
+        },
+      };
+    }):undefined):undefined;
   if(pdf){
     dialog.dataset.wordPdfExport='';
     print.remove();exportImages?.remove();

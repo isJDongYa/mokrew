@@ -8,9 +8,21 @@ export type WordPdfSource={core:Fields;styles:Fields[];blocks:Fields[];bookmarks
 type Localize=(zh:string,en:string)=>string;
 type Job='idle'|'running'|'cancelled'|'failed'|'complete';
 
+export function wordPdfQuality(title:Localize){
+  const quality=element('select');quality.setAttribute('aria-label',title('图片质量','Image quality'));
+  quality.add(new Option(title('高清品质','High quality'),'high'));
+  quality.add(new Option(title('标准品质','Standard quality'),'standard'));
+  quality.add(new Option(title('低品质','Low quality'),'low'));quality.value='standard';
+  return quality;
+}
+
+export function validWordPdfName(name:string) {
+  return !!name&&name.length<=200&&!/[\u0000-\u001F\u007f\\/:*?"<>|]/u.test(name)&&!/[. ]$/u.test(name);
+}
+
 export function wordPdfControls(title:Localize,source:string,scope:HTMLSelectElement,range:HTMLInputElement,
   panel:HTMLElement,submit:HTMLButtonElement,comments:HTMLInputElement,revisions:HTMLInputElement,
-  refresh:()=>void,cancelJob:()=>void,document?:WordPdfSource){
+  refresh:()=>void,cancelJob:()=>void,document?:WordPdfSource,folder?:()=>void){
   const root=element('div','word-pdf-options');
   const filename=input(title('输出文件名','Output file name'),source.replace(/\.[^.]+$/u,''));
   filename.dataset.wordPdfName='';
@@ -42,10 +54,7 @@ export function wordPdfControls(title:Localize,source:string,scope:HTMLSelectEle
   normal.name=scan.name='pdf-kind';normal.checked=true;
   const type=element('div','word-pdf-type');
   type.append(field(title('普通 PDF','Standard PDF'),normal),field(title('扫描型 PDF','Scanned PDF'),scan));
-  const quality=element('select');quality.setAttribute('aria-label',title('图片质量','Image quality'));
-  quality.add(new Option(title('高清品质','High quality'),'high'));
-  quality.add(new Option(title('标准品质','Standard quality'),'standard'));
-  quality.add(new Option(title('低品质','Low quality'),'low'));quality.value='standard';
+  const quality=wordPdfQuality(title);
   const mark=input(title('水印文字','Watermark text'));mark.maxLength=90;
   const position=element('select');position.setAttribute('aria-label',title('水印位置','Watermark placement'));
   position.add(new Option(title('居中斜向','Diagonal center'),'diagonal'));
@@ -107,6 +116,7 @@ export function wordPdfControls(title:Localize,source:string,scope:HTMLSelectEle
   previousScope?.remove();
   const extras=element('details','word-pdf-advanced');
   extras.append(element('summary','',title('页面选项','Page options')),...Array.from(panel.childNodes));
+  if(folder)root.append(textButton(title('输出到文件夹…','Export to folder…'),folder,'folder-open'));
   root.append(extras);
   panel.append(empty,root,actions,config);
   function queue(included:boolean){
@@ -124,7 +134,7 @@ export function wordPdfControls(title:Localize,source:string,scope:HTMLSelectEle
   };
   const valid=()=>{
     const n=name();
-    const bad=!n||/[\u0000-\u001F\\/:*?"<>|]/u.test(n)||/[. ]$/u.test(n)||n.length>200;
+    const bad=!validWordPdfName(n);
     if(bad)filename.setAttribute('aria-invalid','true');else filename.removeAttribute('aria-invalid');
     const interval=scope.value==='between';
     const from=start.valueAsNumber,to=end.valueAsNumber;
