@@ -63,6 +63,11 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
     assert.deepEqual(reopened.readPreviewResource(item.resourceId).bytes,Buffer.from(initialPng,'base64'));
   });
   test('XLSX-E232 projects updated values, cell formatting and selected graphics through the reopened native camera reference',()=>{
+    const picture=agent(reopened,target.id,item.id);
+    assert.equal(picture.camera.source,cameraReference);
+    assert.equal(picture.camera.legacyShapeId,'0');
+    assert.equal(picture.items.find(cell=>cell.reference==='C3').value,11);
+    assert.equal(picture.items.find(cell=>cell.reference==='C4').value,22);
     const active=details(reopened,item.camera.source);
     assert.equal(at(active,'C3').value,'11.0');
     assert.equal(at(active,'C4').value,'22.0');
