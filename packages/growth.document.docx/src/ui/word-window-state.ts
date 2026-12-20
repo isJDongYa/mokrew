@@ -3,12 +3,14 @@ import type { WordEditorHost } from './word-editor.js';
 import type { WordHistorySelection } from './word-paper-input.js';
 import { preserveWordSettings } from './word-settings.js';
 
-type Session = Pick<WordEditorHost, 'app' | 'host' | 'documentRoot' | 'layout' | 'document' | 'disposed' | 'pending'>;
+type Session = Pick<WordEditorHost, 'app' | 'host' | 'documentRoot' | 'document' | 'disposed' | 'pending'>;
 interface Selection {
+  readonly layout: WordTabPosition['layout'];
   editable(): boolean;
   range(visibleFallback?: boolean): WordHistorySelection | undefined;
   place(range: WordHistorySelection, focus?: boolean): void;
   remember(revision: number): void;
+  readonly pendingWindow?: Promise<void>;
   composing(): boolean;
   equationChanged(): boolean;
 }
@@ -47,7 +49,7 @@ export function wordWindowState(session: Session, selection: Selection) {
     const source = session.document;
     if (!source) return;
     if (remember && selection.editable()) selection.remember(source.revision);
-    return { id: source.id, revision: source.revision, mode: source.mode, layout: session.layout, top: root.scrollTop, left: root.scrollLeft };
+    return { id: source.id, revision: source.revision, mode: source.mode, layout: selection.layout, top: root.scrollTop, left: root.scrollLeft };
   }
   function restore(prior?: WordTabPosition) {
     const source = session.document;
@@ -58,10 +60,11 @@ export function wordWindowState(session: Session, selection: Selection) {
     const saved = prior ?? fromWindow;
     // Apply scroll coordinates only after pagination and caret restoration.
     if (saved && saved.id === source.id && saved.revision === source.revision &&
-        saved.mode === source.mode && saved.layout === session.layout)
+        saved.mode === source.mode && saved.layout === selection.layout)
       root.scrollTo({ top: saved.top, left: saved.left, behavior: 'instant' });
   }
   async function pendingExit() {
+    while (selection.pendingWindow) await selection.pendingWindow;
     await session.pending;
     // Leave the native input client attached until composition has ended.
     if (selection.composing()) return 'composing' as const;

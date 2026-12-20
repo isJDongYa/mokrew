@@ -337,13 +337,17 @@ def main():
     require(not destination.exists(), 'proof path must be new')
     raw = manifest.read_bytes()
     scope = json.loads(raw)['records']
-    rows = [r for r in scope if r.get('done') is True]
+    standard = [r for r in scope if r.get('done') is True]
+    authorized = [r for r in scope if r['id'] in ('P213', 'P217')]
+    require(all(not r.get('done') for r in authorized), 'unexpected original permissions')
+    rows = standard + authorized
     ids = {r['id'] for r in scope}
     require(rows and len(ids) == len(scope) and all(re.fullmatch(r'P[0-9]{3}', k) for k in ids), 'bad case IDs')
     records = [verify(row, fixtures, output) for row in rows]
     products = [item for case in records for item in case['outputs'].values()]
     summary = dict(manifestRecords=len(scope), cases=len(rows), products=len(products),
-                   fullScope=len(scope) == 257 and len(rows) == 246, failed=sum(not p['ok'] for p in products),
+                   authorized=len(authorized), fullScope=(len(scope), len(standard), len(authorized)) == (257, 246, 2),
+                   failed=sum(not p['ok'] for p in products),
                    failedCases=[case['id'] for case in records if not case['ok']],
                    verifiedSourceCopies=sum('copySha256' in r['source'] and
                                             r['source']['copySha256'] == r['source'].get('sha256') for r in records),

@@ -23,13 +23,14 @@ interface Commands {
   editable(): boolean;
   finalized(): boolean;
   canMarkFinal(): boolean;
+  finalPrompt(mark: boolean): void;
   reviewCaption(kind: string, author: string): string;
 }
 type Host = Pick<WordEditorHost, 'app' | 'scope' | 'tab' | 'view' | 'ribbon' | 'document' | 'paintSignal' | 'snapshot' |
-  'pending' | 'commitInput' | 'applyCommand' | 'finalPrompt'>;
+  'pending' | 'commitInput' | 'applyCommand'>;
 
 export function wordFileCommands(shell: Host, files: ReturnType<typeof createWordFileSession>, ops: Commands) {
-  const { app, scope, tab, view: { tools }, ribbon, commitInput, applyCommand, finalPrompt } = shell;
+  const { app, scope, tab, view: { tools }, ribbon, commitInput, applyCommand } = shell;
   const local = (label: Caption) => officeLabel(app, label);
   function sections() {
     const wordSeal = list(obj(shell.snapshot.wordPackage).signatures);
@@ -77,7 +78,7 @@ export function wordFileCommands(shell: Host, files: ReturnType<typeof createWor
         }),
       }, {
         fileCommand: 'final' as const, label: local(ops.finalized()?['继续编辑','Edit anyway']:['文档定稿','Finalize document']),
-        icon:'file-check',disabled:!ops.canMarkFinal(),run:()=>finalPrompt(!ops.finalized()),
+        icon:'file-check',disabled:!ops.canMarkFinal(),run:()=>ops.finalPrompt(!ops.finalized()),
       }, {
         fileCommand: 'history' as const, label: local(['备份与恢复', 'Backup and recovery']), icon: 'history', run: files.wordVersions('history'),
         children: [

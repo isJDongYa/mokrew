@@ -1,5 +1,9 @@
+import type { WordEditorHost } from './word-editor.js';
+import type { createWordFileSession } from './word-file-session.js';
+import type { createWordPrinter } from './word-printer.js';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { QuickAction } from '@mokrew/document/ui/office-ribbon';
-import { button, element, field, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { button, element, field, icon, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Preferences = {order:string[]; names:boolean; center:boolean; auto:boolean};
@@ -142,4 +146,34 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
     }});
   }
   return {menu,load:()=>{read();apply(false)},auto:()=>state.auto};
+}
+
+export function wordQuickActions(shell: WordEditorHost, files: ReturnType<typeof createWordFileSession>, print: ReturnType<typeof createWordPrinter>): QuickAction[] {
+  const { app, quickSave, saveCurrentAs, undo, redo, shortcutPrefix } = shell;
+  const local = (caption: Caption) => officeLabel(app, caption);
+  const wordDirectPrint=button(local(['打印','Print']),()=>app.act(()=>print(undefined, 'print')),'printer','word-quick-extra');
+  wordDirectPrint.dataset.wordDirectPrint='';
+  const wordQuickPrint = button(app.tr('printPreview'),()=>app.act(()=>print()),'printer','word-preview-button');
+  wordQuickPrint.append(icon('search'));
+  wordQuickPrint.dataset.hint+=' · '+(navigator.platform.startsWith('Mac')?'⌘⌥P':'Ctrl+Alt+P');
+  const wordQuickSaveAs = button(app.tr('saveAs'),saveCurrentAs,'save-all','word-quick-extra');
+  const wordQuickPdf = button(local(['导出 PDF','Export PDF']),()=>app.act(()=>print(undefined, 'pdf')),'file-down','word-quick-extra');
+  const quickNew=button(local(['新建','New']),() => files.newWordDraft(),'file-plus','word-quick-extra');
+  const quickOpen=button(local(['打开','Open']),() => files.chooseLocalWordDocument(),'folder-open','word-quick-extra');
+  const quickDuplex=button(local(['手动双面打印','Manual duplex printing']),()=>app.act(()=>print(undefined,'manual')),'printer','word-quick-extra word-quick-duplex');
+  const quickDirect=button(local(['直接打印','Quick print']),()=>app.act(()=>print(undefined,'quick')),'printer','word-quick-extra word-quick-direct');
+  quickDirect.append(icon('zap'));
+  quickDuplex.append(icon('copy'));
+  wordDirectPrint.dataset.hint+= ' · '+shortcutPrefix+'P';
+  wordQuickPdf.dataset.hint=local(['输出为 PDF','Export PDF']);
+  return [
+    {id:'new',control:quickNew},{id:'open',control:quickOpen},
+    {id:'save',control:quickSave,standard:true},
+    {id:'pdf',control:wordQuickPdf,label:local(['输出为PDF','Export PDF']),standard:true,unavailable:!window.mokrew?.wordPrintPdf},
+    {id:'print',control:wordDirectPrint,standard:true},{id:'preview',control:wordQuickPrint,standard:true},
+    {id:'direct',control:quickDirect},{id:'manual',control:quickDuplex},
+    {id:'undo',control:undo,label:local(['撤消','Undo']),standard:true},
+    {id:'redo',control:redo,label:local(['恢复','Redo']),standard:true},
+    {id:'save-as',control:wordQuickSaveAs},
+  ];
 }

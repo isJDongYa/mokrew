@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildId, documentSamples, installed, packageFile } from './document-check.mjs';
 import { assertSlideCompilation, session } from './pptx-checks/support/deck.mjs';
@@ -31,20 +31,6 @@ const source = id => sample(names[id]);
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const formulas=xml=>xml.match(/<a14:m\b[\s\S]*?<\/a14:m>/gu);
 const summary=({edition,invalidParts,origins,issues,math})=>({edition,invalidParts,origins,issues,math});
-after(() => {
-  const extras = catalog ? ['strict', 'transitional'].map(family =>
-    'regressions/xsd-office-math/pptx-' + family + '-native-office-math-declarations.pptx') : [];
-  for (const file of extras) sample(file);
-  const verifier = fileURLToPath(new URL('./pptx-checks/support/math-parts.py', import.meta.url));
-  execFileSync(process.env.MOKREW_PPTX_PYTHON ?? 'python3',
-    ['-I', '-B', verifier, output, fixtures, packageFile('document/assets/ooxml-schemas'),
-      iso, process.execPath, ...(catalog ? [catalog] : [])], { stdio: 'inherit' });
-  for (const file of extras) sample(file);
-  for (const id of Object.keys(names)) source(id);
-  writeFileSync(join(output, 'build.sha256'), buildId() + '\n');
-  console.log('Verified math output', output);
-});
-
 async function check(id,part,doc,count,unprotected=0) {
   const reports=[];
   for (const edition of editions) {
@@ -197,3 +183,17 @@ for (const [label,uri,body,valid] of [
 ]) test(label,()=>variant('P084',label,props,s=>s.replace('</p:extLst>',
   '<p:ext uri="'+uri+'"><a14:m xmlns:a14="'+ns.drawing2010+'" xmlns:m="'+ns.strictMath+'"><m:mathPr>'+body+
   '</m:mathPr></a14:m></p:ext></p:extLst>'),{invalid:valid?0:1,content:valid?0:1,host:label==='wrong-extension'?'unsupported':'properties'}));
+
+test('Validate all saved equation parts against the published schemas', () => {
+  const extras = catalog ? ['strict', 'transitional'].map(family =>
+    'regressions/xsd-office-math/pptx-' + family + '-native-office-math-declarations.pptx') : [];
+  for (const file of extras) sample(file);
+  const verifier = fileURLToPath(new URL('./pptx-checks/support/math-parts.py', import.meta.url));
+  execFileSync(process.env.MOKREW_PPTX_PYTHON ?? 'python3',
+    ['-I', '-B', verifier, output, fixtures, packageFile('document/assets/ooxml-schemas'),
+      iso, process.execPath, ...(catalog ? [catalog] : [])], { stdio: 'inherit' });
+  for (const file of extras) sample(file);
+  for (const id of Object.keys(names)) source(id);
+  writeFileSync(join(output, 'build.sha256'), buildId() + '\n');
+  console.log('Verified math output', output);
+});

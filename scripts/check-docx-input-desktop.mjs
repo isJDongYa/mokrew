@@ -378,6 +378,12 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
   assert.notEqual(plain.color, 'rgb(139, 18, 102)');
   const archive = unzipSync(readFileSync(join(project, source)));
   const xml = Buffer.from(archive['word/document.xml']).toString();
+  if (savedChecklistSamples) {
+    writeFileSync(join(savedChecklistSamples, 'split-result.json'), JSON.stringify({
+      secondId, paragraphs: [...xml.matchAll(/<w:p(?=[\s>])[^>]*>/gu)].map(match => match[0]),
+    }, null, 2));
+    copyFileSync(join(project, source), join(savedChecklistSamples, 'docx-input-saved.docx'));
+  }
   const wordParagraph = id => [...xml.matchAll(/<w:p(?=[\s>])[^>]*>[\s\S]*?<\/w:p>/gu)].map(match=>match[0]).find(tag=>tag.startsWith('<w:p w14:paraId="'+id+'"'));
   assert.match(wordParagraph(secondId.split(':').at(-1)),/<w:b\b[\s\S]*<w:color w:val="963551"/u);
   assert.match(wordParagraph('00004604'),/<w:br\s*\/>/u);
@@ -398,7 +404,6 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
   assert.match(Buffer.from(archive['word/_rels/document.xml.rels']).toString(),/relationships\/image" Target="media\//u);
   await until(() => evaluate(q(paragraph(11) + ' img[src]') + '?.naturalWidth === 68'), 'pasted PNG displays again from saved bytes');
 
-  if (savedChecklistSamples) copyFileSync(join(project, source), join(savedChecklistSamples, 'docx-input-saved.docx'));
   await shot('docx-46-input-reopened');
   await toggleMax(false);
   await openOffice(tableSource, 'table[data-word-table]');

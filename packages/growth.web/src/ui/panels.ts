@@ -29,7 +29,7 @@ export interface Panel {
   preserveDockLayout?: () => (() => void) | undefined;
   pendingWordExit?: () => Promise<'ready'|'draft'|'composing'>;
   preserveCloseSelection?: () => (() => void) | undefined;
-  saveWordTab?: (asCopy: boolean) => void;
+  saveWordTab?: (asCopy: boolean) => Promise<boolean>;
   exportWordTabImages?: (tab:Tab) => void;
   inspectWordTab?: (page: 'properties' | 'history') => void;
   wordTemplateChoice?: () => MenuAction;
@@ -418,10 +418,17 @@ export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel 
       host.append(body);
       return { key: '' };
     }
-    case 'document':
-      if (app.documents) return app.documents.createDocumentView(app, tab, host);
-      host.append(unsupportedFile(app, tab.name));
+    case 'document': {
+      const unavailable = () => {
+        const panel = element('div', 'unsupported-file');
+        const message = app.language === 'en' ? 'The editor for this document is not installed.' : '未安装此文档的编辑器。';
+        panel.append(icon('file-warning'), element('strong', '', message), element('span', 'muted', tab.name));
+        host.replaceChildren(panel);
+      };
+      if (app.documents) return app.documents.createDocumentView(app, tab, host, unavailable);
+      unavailable();
       return { key: tabKey(tab) };
+    }
     case 'image': return createImageView(app, tab, host, signal => app.resourceBlob(tab.resource!, signal));
     default: host.textContent = tab.name; return { key: '' };
   }

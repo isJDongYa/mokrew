@@ -4265,7 +4265,9 @@ export async function checkDocxPaperTableBorderPanel(context) {
     assert.ok(menu.box.top >= menu.viewport.top && menu.box.bottom <= menu.viewport.bottom);
     assert.ok(menu.handles.every(handle => menu.box.right <= handle.left || menu.box.left >= handle.right
       || menu.box.bottom <= handle.top || menu.box.top >= handle.bottom));
-    assert.deepEqual(menu.labels, ['表格样式', '表格边框', '合并单元格', '插入', '删除']);
+    assert.deepEqual(menu.labels, [
+      '底纹', '表格底纹选项', '边框', '边框选项', '表格样式', '表格边框', '合并单元格', '插入', '删除',
+    ]);
     await shot('docx-table-' + axis + '-quick-tools-at-viewport-edge');
     return { selectedCells, menu };
   };

@@ -910,7 +910,7 @@ export async function checkDocxExplicitBreaks(context) {
   await hit('Word layout for a break inside a formatted run', '[role=tab][data-office-tab=layout]');
   const caretText = 'Start check. Crossing gate crew logged evidence. Handoff checklist';
   await caretIn(caretText, caretText.indexOf('gate'));
-  await hit('open the section break menu', 'button[aria-label="分节符"]:not(:disabled)');
+  await clickWordRibbon(context, 'button[aria-label="分节符"]:not(:disabled)');
   await hit('add a continuous break at the live caret', '[role=menuitem][aria-label="连续"]');
   await until(() => evaluate(`(() => {
     const paragraphs = [...document.querySelectorAll('.office-page p[data-paragraph]')];

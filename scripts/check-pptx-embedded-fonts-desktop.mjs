@@ -50,7 +50,7 @@ export async function checkPptxEmbeddedFontsDesktop(context) {
   async function inspectSubstitution(width) {
     await exists(face(2,4) + '[data-slide-font-missing=' + JSON.stringify(missingFamily) + '][data-slide-font-substitute="sans-serif"]',
       'missing source font renders with explicit substitute');
-    const missing = '.document-pane .word-font-warning:not([hidden])';
+    const missing = '.document-pane .office-font-warning:not([hidden])';
     await hit('show missing font substitutions', missing);
     await exists('[role=menuitem][aria-label=' + JSON.stringify(missingFamily + ' · 已替换为 sans-serif') + ']',
       'status names original and substituted face');

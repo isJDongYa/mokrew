@@ -205,7 +205,8 @@ export async function checkFiles(c){
       log('release saved',{id:id[i],name:names[i],revision:current.revision});
     }
     const row='.file-row[data-path='+JSON.stringify(files[i])+']';
-    await c.toggleMax(false);
+    if(await visible('[data-window=editor] .dock-nav-menu') && await c.evaluate('document.querySelectorAll(".dock").length===1'))
+      await c.toggleMax(false);
     if(!await visible('.file-list'))await c.mouseClick('#activity [data-rail-view=files]');
     await c.evaluate('document.querySelector("[aria-label=文件工作区]").dispatchEvent(new Event("change",{bubbles:true}));true');
     if(i===0&&!await visible(row))await c.hit('show target folder','.file-row[aria-label="待重试"]');
@@ -259,6 +260,22 @@ export async function checkFiles(c){
       await c.shot('native-save-all-retry');
     }finally{chmodSync(dir,mode);chmodSync(files[0],fileMode)}
     await saveAll();await expectTabs('retry saved',[0,1],[]);assert.ok(disk(0).includes('甲次稿'));
+    // Invoke the same guard as the desktop close event without quitting the
+    // test runner. At the moment permission is granted the edited bytes must
+    // already be on disk, even for the active panel.
+    await edit(1,'乙复核');
+    const answer=async()=>{
+      const guard='dialog[data-word-exit][open]';
+      await d.observe(guard);
+      assert.equal(await d.text(guard+' li'),names[1]);
+      await c.mouseClick(guard+' button[aria-label="保存"]');
+    };
+    const [exit]=await Promise.all([c.evaluate('window.confirmMokrewWordExit()'),answer()]);
+    assert.equal(exit,true);
+    assert.ok(disk(1).includes('乙复核'));
+    assert.equal((await d.status()).dirty,false);
+    await expectTabs('exit after active save',[0,1],[]);
+    await d.clickGlyph(line,1);
     await edit(1,'乙三稿');await invoke(send,'menuClose','关闭');await reply(1,'取消');
     await expectTabs('cancel close',[0,1],[1]);await d.expect(line,expected[1]);
     const state=await c.evaluate('({selection:getSelection().toString(),direction:getSelection().direction,paper:!!document.activeElement.closest(".document-body")})');
@@ -316,6 +333,9 @@ export async function checkCreate(c){
   assert.ok(selection.page&&primary.dirty);
   const origin=async stage=>{
     await d.observe(title);await d.expect(title,value);await ready();
+    await c.until(()=>JSON.parse(readFileSync(menu,'utf8')).some(m=>
+      m.route[0]==='窗口'&&m.checked&&m.enabled&&m.route.at(-1).endsWith(' '+name)
+    ),'the native menu belongs to the original document');
     const active=await d.status(),current=await range();
     log(stage,{id:active.id,revision:active.revision,dirty:active.dirty,selection:current,tabs:await tabs()});
     assert.equal(active.id,owner);assert.equal(active.revision,primary.revision);
@@ -337,7 +357,20 @@ export async function checkCreate(c){
     await c.until(async()=>!await exists(d.picker)&&(await d.status()).path===location(target),'saved '+target);
     assert.equal(await c.activeDocument(),status.id);
     assert.equal((await d.status()).dirty,false);
-    log('save as',{id:status.id,from:input,target,hash:fingerprint(target).sha256});
+    const label=target+' · mokrew';
+    await c.until(async()=>await c.evaluate('document.title')===label,'updated title after renaming '+target);
+    const fileActions=['关闭','关闭所有文档','保存所有文档'];
+    const actions=await c.until(async()=>{
+      const rows=JSON.parse(readFileSync(menu,'utf8')).filter(m=>m.route[0]==='文件'&&m.visible&&m.enabled);
+      return fileActions.every(action=>rows.some(m=>m.route[1]===action))&&rows.map(m=>m.route[1]);
+    },'file commands remain bound to '+target);
+    const current=(await tabs()).filter(item=>item.id===status.id);
+    assert.deepEqual(current,[{id:status.id,name:target,dirty:false}]);
+    const persisted=await c.until(async()=>{
+      const lists=(await c.host.runtime.dispatch('workbench.list')).filter(item=>item.kind==='editors');
+      return lists.flatMap(item=>item.value.files).find(tab=>tab.resource===status.id&&tab.name===target&&tab.path===location(target));
+    },'the persisted tab owns the new path');
+    log('save as',{id:status.id,from:input,target,hash:fingerprint(target).sha256,label,actions,persisted});
   };
   const built=[];
   const result=await useMacInput(helper,c.desktopPid,async send=>{
@@ -346,9 +379,30 @@ export async function checkCreate(c){
       await send(action);await c.until(async()=>await c.activeDocument()!==owner&&await exists(ribbon),'new blank');
       const info=await d.status();assert.equal(info.path,undefined);
       const first=(await d.word()).blocks[0];assert.equal(first.text,'');
-      log(action,{id:info.id,name:info.name,blank:first.text});await switchBack(action+' returned');
+      log(action,{id:info.id,name:info.name,blank:first.text});
+      if(action==='menuNew'){
+        const marker='空白稿另存见证',target='空白新稿.docx';
+        await c.until(()=>c.evaluate('document.activeElement?.classList.contains("document-body")'),'new draft input focus');
+        await d.typing(marker);await d.expect('.document-body .office-page p[data-paragraph]',marker);
+        assert.ok((await d.status()).dirty);
+        await saveAs(send,target);
+        const text=strFromU8(unzipSync(bytes(target))['word/document.xml']);
+        assert.ok(text.includes(marker));assert.equal((await d.word()).blocks[0].text,marker);
+        await c.shot('native-blank-renamed');
+        await send('menuClose');
+        await c.until(async()=>!(await tabs()).some(tab=>tab.id===info.id),'close the renamed blank draft');
+        assert.equal(await c.activeDocument(),owner);
+        d.record('native-new-draft',target,{id:info.id,marker,target,closed:true});
+      }
+      await switchBack(action+' returned');
     }
-    await send('menuOpen');const open='.word-open-document[open]';await click(open+choice('取消'));await origin('open cancelled');
+    await send('menuOpen');const open='.word-open-document[open]';
+    try { await click(open+choice('取消')); }
+    catch (error) {
+      log('open failed',await c.evaluate('({dialogs:[...document.querySelectorAll("dialog[open]")].map(d=>d.className),notice:document.querySelector("#notice")?.textContent,focus:document.activeElement?.className})'));
+      throw error;
+    }
+    await origin('open cancelled');
     await send('shortcutOpen');await click(open+choice('浏览'));await d.pick(other);
     await c.until(async()=>(await d.status()).path===location(other),'second document open');
     await d.observe(title);const first=await d.text(title);

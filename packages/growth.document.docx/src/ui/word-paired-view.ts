@@ -451,9 +451,17 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   }
   type ChildView={
     child:Window; frame:string; body:HTMLElement; controller?:AbortController; other?:Tab; zoom:number;
-    pending:number; composing:boolean; writes:Promise<void>;
+    heading: HTMLElement; composing: boolean;
   };
   let detached:ChildView|undefined;
+  // A submitted child edit belongs to this document even if the child closes.
+  // Never refresh from an intermediate revision while the next input still
+  // references the text of the previous keystroke.
+  let writing: Promise<void> | undefined;
+  async function flushWindow() {
+    while (writing) await writing;
+    if (detached?.composing) throw new Error(local(['请先完成第二窗口中的输入。', 'Finish composing in the second window first.']));
+  }
   // The native window owns its DOM and caret. Its edits use the main document's
   // command queue and history, never a second document model or a file write.
   function childCaret(body:HTMLElement) {
@@ -503,13 +511,13 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         if (signal.aborted || state.composing || current===after || current===undefined) return;
         const before=current;
         current=after;
-        state.pending++;
-        state.writes=state.writes.then(()=>handlers.replaceText(id,before,after)).catch(error=>{
-          app.act(async()=>{throw error});
-        }).finally(()=>{
-          state.pending--;
-          if (!state.pending && detached===state) refreshWindow();
+        const task = (writing ?? Promise.resolve()).then(() => handlers.replaceText(id, before, after)).finally(() => {
+          if (writing !== task) return;
+          writing = undefined;
+          refreshWindow();
         });
+        writing = task;
+        app.act(() => task);
       };
       block.addEventListener('compositionstart',()=>{state.composing=true},{signal});
       block.addEventListener('compositionend',()=>{state.composing=false;commit()},{signal});
@@ -528,7 +536,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   const hasWindow=()=>!!detached&&!detached.child.closed;
   function refreshWindow(){
     const state=detached;
-    if(!state||state.child.closed||state.pending||state.composing||stopped||!handlers.available())return;
+    if(!state||state.child.closed||writing||state.composing||stopped||!handlers.available())return;
     state.controller?.abort();
     const controller=state.controller=new AbortController();
     const {signal}=controller;
@@ -548,7 +556,8 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       restore(body,at);
       restoreChildCaret(body,caret);
       state.child.document.documentElement.dataset.theme=document.documentElement.dataset.theme??'';
-      state.child.document.title=(state.other??tab).name+' · 2';
+      state.heading.textContent = (state.other ?? tab).name;
+      state.child.document.title = state.heading.textContent + ' · 2';
     });
   }
   function closeWindow(){
@@ -569,16 +578,21 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       if(!child)throw new Error(local(['未能打开文档窗口。','Unable to open a document window.']));
       const doc=child.document;
       doc.documentElement.lang=document.documentElement.lang;
-      for(const original of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')){
-        const link=doc.createElement('link');link.rel='stylesheet';link.href=original.href;doc.head.append(link);
+      // Keep the DOCX stylesheet in cascade order without sharing its lifetime with the source tab.
+      for(const original of document.head.querySelectorAll<HTMLLinkElement | HTMLStyleElement>(
+        'link[rel="stylesheet"], style[data-document-ui="docx"]')){
+        const copy=doc.importNode(original,true);
+        if(original instanceof HTMLLinkElement)copy.setAttribute('href',original.href);
+        doc.head.append(copy);
       }
       for(const font of document.fonts)doc.fonts.add(font);
       const frameNode=element('main','document-pane word-native-view');
       const header=element('div','panel-toolbar');
-      header.append(element('strong','',(other??tab).name),element('span','spacer'));
+      const heading = element('strong', '', (other ?? tab).name);
+      header.append(heading,element('span','spacer'));
       const body=element('div','document-body word-paired-body');
       body.dataset.wordSecondary='';
-      const state:ChildView={child,frame,body,other,zoom:100,pending:0,composing:false,writes:Promise.resolve()};
+      const state:ChildView={child,frame,body,heading,other,zoom:100,composing:false};
       const zoomLevel=button('100%',()=>zoom(100));
       const zoom=(value:number)=>{
         const next=Math.min(400,Math.max(10,value));
@@ -644,6 +658,9 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   }
   let otherCount=peers().length;
   return {
+    get composing() { return !!detached?.composing },
+    get pending() { return writing },
+    flushWindow,
     open,split,splitOptions,splitCommands,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow()||app.wordWindows.some(w=>w.current&&w.arranged),
     workspaceCommands(){
       if(!native||!window.mokrew?.wordWorkspace)return [];

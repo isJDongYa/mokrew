@@ -21,6 +21,11 @@ assert.equal(new Set(cases.map(row => row.id)).size, cases.length);
 const rejected = new Map([['P029', 'invalid-signature'], ['P030', 'invalid-signature'],
   ['P151', 'broken-relationship'], ['P152', 'unavailable-markup-namespace'], ['P153', 'invalid-archive']]);
 const readonly = new Set(['P086', 'P213', 'P214', 'P215', 'P216', 'P217']);
+// Only these two original test decks have a published sample credential.
+const portable = new Map([
+  ['P213', 'ecffb33cf98fb84f216d8546d7feadbd68c57642af3e9ddfddc329476697ec93'],
+  ['P217', 'e10fe1b923c5ffe0b16db46e7f23a0ed2574d223af87b43388fa05096780c788'],
+]);
 const build = buildId();
 let failed = 0;
 const records = [];
@@ -59,7 +64,8 @@ function verify(row, result) {
   } else {
     const initial = row.originalHidden;
     assert.equal(typeof initial, 'boolean');
-    const guarded = readonly.has(row.id);
+    const guarded = readonly.has(row.id), authorized = portable.has(row.id);
+    if (authorized) assert.equal(portable.get(row.id), row.hash);
     assert.equal(!!row.done, !guarded);
     const session = (file, hidden, run) => {
       const input = bytes(file);
@@ -71,19 +77,9 @@ function verify(row, result) {
         result.slideId ??= slide.slideId;
         assert.equal(slide.slideId, result.slideId);
         result.noopChecks++;
-        return run?.(doc, slide, input);
-      } finally {
-        doc.close();
-        assert.deepEqual(bytes(file), input);
-      }
-    };
-    const produce = prefix => {
-      const file = prefix ? join(dir, prefix + '.pptx') : original;
-      const before = prefix ? !initial : initial;
-      session(file, before, (doc, slide, input) => {
-        const command = { kind: 'presentation.setSlideHidden', slideId: slide.slideId, hidden: !before };
-        const previous = doc.ast();
+        const command = { kind: 'presentation.setSlideHidden', slideId: slide.slideId, hidden: !hidden };
         if (guarded) {
+          const previous = doc.ast();
           const reason = row.id === 'P086' ? /digitally signed/u
             : row.id === 'P214' ? /修改密码验证方式不受支持/u : { code: 'pptx-modify-password-required' };
           assert.throws(() => doc.preflight(command), reason);
@@ -92,8 +88,24 @@ function verify(row, result) {
           assert(!doc.state().dirty && !doc.state().canUndo);
           assert.deepEqual(doc.serialize(), input);
           result.protected = true;
-          return;
+          if (!authorized || !run) return;
+          doc.assertEditable('Mokrew 口令🧪 sample');
+          assert.strictEqual(doc.ast(), previous);
+          assert.equal(doc.state().revision, 0);
+          assert(!doc.state().dirty && !doc.state().canUndo);
+          result.authorizations = (result.authorizations ?? 0) + 1;
         }
+        return run?.(doc, slide, input, command);
+      } finally {
+        doc.close();
+        assert.deepEqual(bytes(file), input);
+      }
+    };
+    const produce = prefix => {
+      const file = prefix ? join(dir, prefix + '.pptx') : original;
+      const before = prefix ? !initial : initial;
+      session(file, before, (doc, slide, input, command) => {
+        const previous = doc.ast();
         const plan = doc.preflight(command, { baseRevision: 0 });
         assert(plan.changed && !doc.state().dirty);
         assert.strictEqual(previous, doc.ast());
@@ -135,11 +147,15 @@ function verify(row, result) {
       });
     };
     produce('');
-    if (!guarded) {
+    if (!guarded || authorized) {
       for (const mode of ['I', 'F']) {
         produce(mode);
         for (const second of ['I', 'F']) session(join(dir, mode + second + '.pptx'), initial);
       }
+    }
+    if (authorized) {
+      assert.equal(result.authorizations, 3);
+      assert.equal(result.noopChecks, 7);
     }
   }
   assert.equal(sha(sample(row.name)), row.hash);
@@ -165,7 +181,7 @@ assert.equal(failed, 0);
 assert.deepEqual(bytes(index), manifest);
 const selected = join(output, 'selected.json');
 write(selected, only.length ? JSON.stringify({records:cases}) : manifest);
-const editable = cases.filter(row => row.done === true).length;
+const editable = cases.filter(row => row.done === true || portable.has(row.id)).length;
 if (editable) {
   const proof = join(output, 'packages.json.gz');
   verifyParts('visibility-parts',[fixtures,selected,output,proof],{schemas:false});
@@ -177,7 +193,8 @@ if (editable) {
   assert.equal(summary.relationshipChanges,0);
   assert.equal(summary.structuralChanges,0);
   if (!only.length) {
-    assert.equal(editable,246);
+    assert.equal(editable,248);
+    assert.equal(summary.authorized,2);
     assert.equal(summary.fullScope,true);
   }
 } else {

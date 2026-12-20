@@ -66,7 +66,7 @@ export async function checkDocxTypography({ openOffice, reopenSavedOffice, saveD
 
   await resize(1600,960);
   await openOffice(name,paper(2));
-  const missingFont = '.document-pane .word-font-warning:not([hidden])';
+  const missingFont = '.document-pane .office-font-warning:not([hidden])';
   const source = unzipSync(readFileSync(join(project, name)));
   const specimenFace = /w:ascii="([^"]*Absent Typography Specimen 53)"/u.exec(Buffer.from(source['word/document.xml']).toString())?.[1];
   assert.ok(specimenFace, 'the test document declares its missing-font specimen');

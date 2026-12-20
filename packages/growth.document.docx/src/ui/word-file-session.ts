@@ -13,10 +13,10 @@ import type { WordEditorHost } from './word-editor.js';
 
 type Source = NonNullable<WordEditorHost['document']>;
 type FileHost = Pick<WordEditorHost, 'app' | 'scope' | 'tab' | 'document' | 'ribbon' | 'paintSignal' | 'snapshot' |
-  'applyCommand' | 'commitInput' | 'pending' | 'lifetime' | 'disposed' | 'status' | 'wordDirtyStatus'>;
+  'applyCommand' | 'commitInput' | 'pending' | 'lifetime' | 'disposed' | 'status'>;
 
-export function createWordFileSession(shell: FileHost, editable: () => boolean, fileReturn: () => () => void) {
-  const { app, scope, tab, ribbon, applyCommand, commitInput, status, wordDirtyStatus } = shell;
+export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElement, editable: () => boolean, fileReturn: () => () => void) {
+  const { app, scope, tab, ribbon, applyCommand, commitInput, status } = shell;
   const { id } = scope;
   const local = (caption: Caption) => officeLabel(app, caption);
   let wordComparison: ReturnType<typeof openWordComparison> | undefined;

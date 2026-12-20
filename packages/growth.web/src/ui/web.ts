@@ -3,6 +3,7 @@ import type { SheetWindowBridge } from '@mokrew/contracts/workbook-window';
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
 import type { FileKind } from '@mokrew/contracts/file-format';
+import { documentForClose, finishDocumentExit, installedTab, moveDocumentTab } from './editor-tabs.js';
 import { fileObservationKey } from '@mokrew/contracts/file-observation';
 import type { FileObservation, FileRevisions } from '@mokrew/contracts/file-observation';
 import type { AccountStatus } from '@mokrew/contracts/account';
@@ -124,11 +125,10 @@ function retained<T>(key: string, fallback: T): T {
   try { const text = localStorage.getItem(key); return text ? JSON.parse(text) as T : fallback }
   catch { return fallback }
 }
-function workbookTab(tab: Tab): boolean {
-  return tab.type === 'document' && canOpenDocument(tab.name, 'xlsx');
-}
+const presentationTab = (tab: Tab) => installedTab(tab, 'pptx') && /\.pptx$/iu.test(tab.name);
+const workbookTab = (tab: Tab) => installedTab(tab, 'xlsx');
+const wordTab = (tab: Tab) => installedTab(tab, 'docx') && /\.do[ct][xm]$/iu.test(tab.name);
 
-const wordTab = (tab:Tab) => tab.type==='document' && /\.do[ct][xm]$/iu.test(tab.name);
 type OfficeWindow={kind:'word'|'sheet';slot:number;tab:Tab;position?:import('./panels.js').WordTabPosition};
 type WordWindow={id:number;title:string;current:boolean;minimized:boolean;arranged:boolean};
 type WordFileTab = Tab & {wordPinned?:boolean; wordDraftOrigin?:string};
@@ -370,7 +370,7 @@ export class Workbench {
     return this.editorTabs()?.files.filter(file => file.type === 'document' && file.resource) ?? [];
   }
   openPresentationTabs(owner = this.toolOwner): readonly Tab[] {
-    return (this.editorTabs(owner)?.files ?? []).filter(tab=>tab.type==='document' && tab.resource && /\.pptx$/iu.test(tab.name));
+    return (this.editorTabs(owner)?.files ?? []).filter(tab => tab.resource && presentationTab(tab));
   }
   activeEditorFile(): Tab | undefined {
     const editor = this.editorTabs();
@@ -1547,15 +1547,13 @@ export class Workbench {
         });
         let moved = false;
         for (const editor of Object.values(this.content.editors)) {
-          editor.files = editor.files.map(tab => {
-            if (tab.type !== 'document' || tab.resource !== scope.id || tab.path === saved.path) return tab;
-            const next = { ...tab, path: saved.path, localFile: tab.localFile ? saved.path : undefined, name: saved.name };
-            if (editor.activeFile === tabKey(tab)) editor.activeFile = tabKey(next);
-            this.dirtyDocuments.delete(tabKey(tab));
+          for (const tab of editor.files) {
+            if (tab.type !== 'document' || tab.resource !== scope.id || tab.path === saved.path && tab.name === saved.name) continue;
+            const previous = moveDocumentTab(editor, tab, saved);
+            this.dirtyDocuments.delete(previous);
             moved = true;
-            this.rememberWorkbook(next);
-            return next;
-          });
+            this.rememberWorkbook(tab);
+          }
         }
         if (moved) {
           this.saveContent();
@@ -1975,7 +1973,8 @@ export class Workbench {
       const items = await Promise.all(tabs.map(async tab => {
         if (wordTab(tab) && tab.resource) await this.pendingOfficeEdits.get(tab.resource);
         const scope = this.documentScope(tab);
-        const document = tab.type === 'document' ? await this.api<OpenDocument & { revision: number; docxRecovery?:{source?:string} }>('document.status', scope) : undefined;
+        const document = await documentForClose(tab, !!this.documents, () =>
+          this.api<OpenDocument & { docxRecovery?:{source?:string} }>('document.status', { ...scope, keepDraft: !canOpenDocument(tab.name) }));
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
         const drafts = document?.format === 'pptx' && tab.resource
           ? (await loadDocumentClient('pptx')).slideDraftsFor(this) : undefined;
@@ -2145,23 +2144,24 @@ export class Workbench {
       if (this.windows.get('editor')?.panel===panel && !document.querySelector('dialog[open]')) restore?.();
     },{once:true});
   }
-  private async saveWordTab(tab:Tab,asCopy:boolean):Promise<void> {
+  private async saveWordTab(tab:Tab,asCopy:boolean):Promise<boolean> {
     if(tab.resource)await this.pendingOfficeEdits.get(tab.resource);
+    if(!this.editorTabs(tab)?.files.includes(tab))return false;
     const key=tabKey(tab);
     const panel=this.windows.get('editor')?.panel;
     if (panel?.key===key && panel.saveWordTab) return panel.saveWordTab(asCopy);
     const scope=this.documentScope(tab);
     const doc=await this.api<OpenDocument & {revision:number;docxRecovery?:{source?:string}}>('document.status',scope);
-    if (doc.format!=='docx' || !this.editorTabs(tab)?.files.includes(tab)) return;
+    if (doc.format!=='docx' || !this.editorTabs(tab)?.files.includes(tab)) return false;
     if (asCopy || !doc.path || doc.docxRecovery?.source===doc.path) {
       const name=!asCopy && doc.path ? doc.name.replace(/(\.[^.]+)$/u,'-recovered$1') : doc.name;
       this.saveDocumentAs(scope,{...doc,name},()=>this.markTabDirty(tab,false));
-      return;
+      return false;
     }
-    if (doc.dirty) {
-      const saved=await this.api<OpenDocument>('document.save',{...scope,revision:doc.revision});
-      this.markTabDirty(tab,saved.dirty);
-    }
+    if (!doc.dirty) return true;
+    const saved=await this.api<OpenDocument>('document.save',{...scope,revision:doc.revision});
+    this.markTabDirty(tab,saved.dirty);
+    return saved.id===doc.id && !saved.dirty;
   }
   // An application quit does not close individual tabs. Keep the session and
   // other views intact until the user has decided about this window's drafts.
@@ -2181,10 +2181,11 @@ export class Workbench {
       const status=(tab:Tab)=>this.api<OpenDocument & {revision:number}>('document.status',this.documentScope(tab));
       const states=await Promise.all(tabs.map(async tab=>{
         if(tab.resource)await this.pendingOfficeEdits.get(tab.resource);
-        return {tab,doc:await status(tab)};
+        const doc = await status(tab);
+        const changed = doc.format==='docx' && (doc.dirty || pending==='draft' && tabKey(tab)===editor.panel.key);
+        return {tab,doc,changed};
       }));
-      const dirty=states.filter(({doc,tab})=>doc.format==='docx'&&
-        (doc.dirty||pending==='draft'&&tabKey(tab)===editor.panel.key));
+      const dirty=states.filter(state=>state.changed);
       if(!dirty.length)return true;
       if(document.querySelector('dialog[open]'))return false;
       const answer=await new Promise<'cancel'|'discard'|'save'>(resolve=>{
@@ -2205,19 +2206,12 @@ export class Workbench {
         document.body.append(dialog);dialog.showModal();cancel.focus();
       });
       if(answer==='cancel'){restore?.();return false}
-      if(this.windows.get('editor')!==editor)return false;
-      for(const {tab,doc} of dirty) {
-        if(!this.editorTabs()?.files.includes(tab))return false;
-        const current=await status(tab);
-        if(current.revision!==doc.revision || current.id!==doc.id)return false;
-        if(answer==='save'){
-          await this.saveWordTab(tab,false);
-          // A draft opens Save As. Return control to the picker. A failed or
-          // cancelled save may never turn into permission to close the app.
-          if(document.querySelector('dialog[open]') || (await status(tab)).dirty)return false;
-        }
-      }
-      return true;
+      const current = (tab:Tab) => this.windows.get('editor')===editor && !!this.editorTabs()?.files.includes(tab)
+        && !document.querySelector('dialog[open]');
+      const save = answer==='save' ? (tab:Tab) => this.saveWordTab(tab,false) : undefined;
+      if(!await finishDocumentExit(states,current,status,save))return false;
+      if(active && save && editor.panel.pendingWordExit && await editor.panel.pendingWordExit()!=='ready')return false;
+      return tabs.every(current);
     }catch(error){this.report(error);restore?.();return false}
   }
   wordFileCommands(tab:Tab):MenuAction[] {
@@ -2233,7 +2227,7 @@ export class Workbench {
         const failed:string[]=[];
         for(const file of [...files].sort((a,b)=>Number(!!b.path)-Number(!!a.path))){
           if(!this.editorTabs(tab)?.files.includes(file))continue;
-          try {await this.saveWordTab(file,false)}
+          try {if(!await this.saveWordTab(file,false))break}
           catch(error) {failed.push(file.name+' · '+errorText(error))}
           if(!file.path || document.querySelector('dialog[open]'))break;
         }
@@ -2332,7 +2326,7 @@ export class Workbench {
       return;
     }
     const key=tabKey(tab);
-    const presentation=tab.type==='document'&&/\.pptx$/iu.test(tab.name);
+    const presentation=presentationTab(tab);
     const extra:MenuAction[]=[];
     if (presentation) {
       const t=(zh:string,en:string)=>this.language.startsWith('zh')?zh:en;
@@ -2655,7 +2649,7 @@ export class Workbench {
   private mount(window: WindowKind, tab: Tab): MountedWindow {
     const home = this.sessionHome();
     const key = window === 'session' && !tab.resource ? this.homeDraftKey(home) : tabKey(tab);
-    const language = window === 'editor' && tab.type === 'document' && /\.(?:docx|docm|dotx|dotm)$/iu.test(tab.name)
+    const language = window === 'editor' && wordTab(tab)
       ? this.language : undefined;
     const previous = this.windows.get(window);
     if (previous?.panel.key === key && previous.language === language) return previous;

@@ -1,7 +1,7 @@
 export const uiVersion = 1;
 export { documentImages } from '@mokrew/document/ui/office-images';
 export { default as stylesheet } from './controls.css.js';
-export { missingWordFonts, wordFontReplacement, readWordTypography } from './word-typography.js';
+export { readWordTypography } from './word-typography.js';
 export { plainWordSelection } from './word-reading-tools.js';
 export { mapWordPoint } from '@mokrew/docx-shared/positions';
 

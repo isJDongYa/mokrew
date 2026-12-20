@@ -36,6 +36,7 @@
     "./ui/office-capture": { "types": "./src/ui/office-capture.ts", "default": "./dist/ui/office-capture.js" },
     "./ui/office-svg": { "types": "./src/ui/office-svg.ts", "default": "./dist/ui/office-svg.js" },
     "./ui/office-file-versions": { "types": "./src/ui/office-file-versions.ts", "default": "./dist/ui/office-file-versions.js" },
+    "./ui/office-font-warning": { "types": "./src/ui/office-font-warning.ts", "default": "./dist/ui/office-font-warning.js" },
     "./ui/word-ink": { "types": "./src/ui/word-ink.ts", "default": "./dist/ui/word-ink.js" },
     "./ui/office-math": { "types": "./src/ui/office-math.ts", "default": "./dist/ui/office-math.js" },
     "./ui/word-schema-dialog": { "types": "./src/ui/word-schema-dialog.ts", "default": "./dist/ui/word-schema-dialog.js" },

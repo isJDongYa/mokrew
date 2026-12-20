@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { installed } from './document-check.mjs';
 import { changedParts, sha256 } from './pptx-external-agent-roundtrip.mjs';
 import { open, readOoxmlArchive } from './pptx-checks/support/declaration-imports.mjs';
+import { sourceAttributes } from './pptx-checks/support/source-attributes.mjs';
 import { declarationSamples } from './pptx-checks/support/declaration-samples.mjs';
 import { applyWithHistory, archiveModes, editions, writeCopy } from './pptx-checks/support/native-edits.mjs';
 
@@ -25,79 +26,6 @@ assert.equal(sha256(Buffer.from(manifest.map(([, hash]) => hash).join(''))),
   '3b01ad150d39d2f0d63d0c1fbe3cb4c597e0f9c90024fa798faa8745f3f17c56');
 const record = (key, data) => writeFileSync(join(output, key + '.json'), JSON.stringify(data) + '\n');
 record('metadata', Object.fromEntries(manifest));
-
-function exactValue(session, request, detail) {
-  let { raw, value } = detail, page = detail;
-  let chunks = 1;
-  while (page.rawNextOffset !== undefined || page.valueNextOffset !== undefined) {
-    const next = session.inspectPackage({ ...request,
-      sourceRawOffset: page.rawNextOffset ?? page.rawLength, sourceValueOffset: page.valueNextOffset ?? page.valueLength });
-    assert.equal(next.total, 1);
-    page = next.rows[0].detail;
-    assert.equal(page.rawOffset, raw.length);
-    assert.equal(page.valueOffset, value.length);
-    assert.ok(page.raw.length + page.value.length);
-    raw += page.raw;
-    value += page.value;
-    chunks++;
-  }
-  if (chunks > 1) {
-    assert.equal(raw.length, detail.rawLength);
-    assert.equal(value.length, detail.valueLength);
-  }
-  return { raw, value, chunks };
-}
-
-function attributes(session, expected) {
-  const sources = new Map(), groups = new Map();
-  return expected.map(({ part, owner, attribute, path, value, key }) => {
-    const query = 'name=' + attribute + ' parent=' + owner;
-    const request = { section: 'source-attributes', part, query, pageSize: 7 };
-    const group = part + '\n' + query;
-    if (!groups.has(group)) {
-      const records = [];
-      let total;
-      do {
-        const page = session.inspectPackage({ ...request, offset: records.length });
-        total ??= page.total;
-        assert.equal(total, page.total);
-        assert.ok(page.rows.length);
-        records.push(...page.rows);
-      } while (records.length < total);
-      assert.equal(records.length, total);
-      groups.set(group, records);
-    }
-    const matches = groups.get(group).filter(({ detail }) => detail.name === attribute && detail.path === path);
-    assert.equal(matches.length, 1, query);
-    const precise = { ...request, query: query + ' path=' + path };
-    const result = session.inspectPackage(precise);
-    assert.equal(result.total, 1);
-    const { detail } = result.rows[0];
-    const preview = matches[0].detail;
-    for (const prop of ['part', 'parent', 'name', 'path', 'position', 'end', 'quote', 'line', 'column', 'length']) {
-      assert.equal(detail[prop], preview[prop]);
-    }
-    assert.deepEqual([detail.part, detail.parent, detail.name, detail.path], [part, owner, attribute, path]);
-    const resolved = exactValue(session, precise, detail);
-    assert.equal(resolved.value, value);
-    assert.equal(detail.valueLength, resolved.value.length);
-    assert.equal(detail.rawLength, resolved.raw.length);
-    const first = text => text.slice(0, 768).replace(/[\uD800-\uDBFF]$/, '');
-    assert.equal(preview.raw, first(resolved.raw));
-    assert.equal(preview.value, first(resolved.value));
-    assert.equal(!!preview.truncated, preview.raw !== resolved.raw || preview.value !== resolved.value);
-    assert.match(detail.quote, /^['"]$/);
-    if (!sources.has(part)) sources.set(part, decodeOoxmlXmlSource(session.readPart(part)));
-    const text = sources.get(part);
-    const lexical = text.slice(detail.position, detail.end);
-    assert.ok(lexical.endsWith(detail.quote + resolved.raw + detail.quote));
-    const prior = text.slice(0, detail.position).split(/\r\n|[\r\n]/);
-    assert.deepEqual([detail.line, detail.column], [prior.length, prior.at(-1).length + 1]);
-    return { key, part, owner, attribute, path, ...resolved, quote: detail.quote, lexical,
-      line: detail.line, column: detail.column, position: detail.position, end: detail.end,
-      queryLength: precise.query.length, candidates: groups.get(group).length };
-  });
-}
 
 async function schemas(session, id) {
   const results = [];
@@ -139,7 +67,7 @@ async function correctedControl(bytes, expected) {
   const session = open(join(output, 'uri-control.pptx'), control);
   try {
     const validation = await schemas(session, 'control');
-    assert.deepEqual(attributes(session, expected).map(i => i.value), expected.map(i => i.value));
+    assert.deepEqual(sourceAttributes(session, expected).map(i => i.value), expected.map(i => i.value));
     return { sha256: sha256(control), validation };
   } finally { session.close() }
 }
@@ -164,13 +92,13 @@ for (const { id, name, hash } of selected) {
     try {
       const initial = await schemas(session, id);
       const control = id === 'P208' ? await correctedControl(bytes, archived.observations) : undefined;
-      const observations = attributes(session, archived.observations);
+      const observations = sourceAttributes(session, archived.observations);
       const { slides } = session.ast().presentation;
       const page = slides.find(s => !observations.some(item => item.part === s.partPath)) ?? slides.at(-1);
       const action = { kind: 'presentation.setSlideHidden', slideId: page.id, hidden: !page.hidden };
       applyWithHistory(session, action);
       assert.equal(session.ast().presentation.slides.find(s => s.id === page.id).hidden, action.hidden);
-      assert.deepEqual(attributes(session, archived.observations).map(i => i.value), observations.map(i => i.value));
+      assert.deepEqual(sourceAttributes(session, archived.observations).map(i => i.value), observations.map(i => i.value));
       const copies = [];
       for (const mode of archiveModes) {
         const file = id + '-' + mode + '.pptx', path = join(output, file);
@@ -182,7 +110,7 @@ for (const { id, name, hash } of selected) {
           const checked = await schemas(cold, id);
           const corrected = id === 'P208' ? await correctedControl(saved, archived.observations) : undefined;
           assert.deepEqual(checked, initial);
-          const after = attributes(cold, archived.observations);
+          const after = sourceAttributes(cold, archived.observations);
           for (const [i, item] of after.entries()) {
             for (const prop of ['part', 'owner', 'attribute', 'path', 'raw', 'value', 'quote', 'lexical']) {
               assert.equal(item[prop], observations[i][prop], prop);

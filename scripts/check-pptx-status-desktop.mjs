@@ -14,7 +14,7 @@ const stage = '.office-slideshow[open] .office-slideshow-viewport .slide-surface
 const activity = '.editor-status .slide-activity-status:not([hidden])';
 const summary = '.editor-status .slide-summary-status:not([hidden])';
 const dirty = '.editor-status .slide-dirty-status:not([hidden])';
-const fonts = '.editor-status .word-font-warning:not([hidden])';
+const fonts = '.editor-status .office-font-warning:not([hidden])';
 const save = '.office-quick-actions button[aria-label="保存"]:not(:disabled)';
 
 export async function checkPptxStatusDesktop(context) {

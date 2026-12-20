@@ -84,7 +84,17 @@ async function check(c,name,kind){
   await click(banner+' button');await edit(()=>click(accept));
   await current('resumed',false,copy);await round(stage=>current('resume '+stage,stage==='undo',copy));
   await edit(()=>test.edit(insert));assert.equal((await test.read({scope:'paragraph',id:title.id})).text,insert.text+title.text);
-  await d.history('撤销');await c.until(async()=> (await test.read({scope:'paragraph',id:title.id})).text===title.text,'undo test typing');
+  const renderedTitle = () => c.evaluate(`(() => {
+    const id = ${JSON.stringify(title.id)};
+    const paragraph = [...document.querySelectorAll('.document-body p[data-paragraph]')].find(p => p.dataset.paragraph === id);
+    return paragraph?.textContent;
+  })()`);
+  log('agent change', { rendered: await renderedTitle(), revision: (await d.status()).revision, expected: insert.text + title.text });
+  await c.until(async () => (await renderedTitle())?.includes(insert.text + title.text), 'the Agent edit reaches the editable paragraph before Undo');
+  await d.history('撤销');
+  await c.until(async()=> (await test.read({scope:'paragraph',id:title.id})).text===title.text,'undo test typing');
+  await c.until(async () => (await renderedTitle()) === title.text, 'the same paragraph shows the restored text');
+
   await current('editable',false,copy);await c.saveDocument();await c.reopenSavedOffice(copy,paper);
   await current('cleared copy',false,copy);assert.deepEqual(wordParts(dest),source);
   assert.equal(sha(readFileSync(original)),marked);

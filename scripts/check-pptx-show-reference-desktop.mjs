@@ -19,12 +19,12 @@ const button = name => dialog+' button[aria-label="'+name+'"]';
 // A fresh desktop project is used for these three fixtures. 58 is a blank
 // animation authoring fixture. Keep the authored file for both vendor players.
 export async function checkPptxShowReferenceDesktop(context) {
-  const { call, evaluate, hit, mouseClick, openOffice, passed, project, resize, ui, until, toggleMax } = context;
+  const { call, evaluate, hit, mouseClick, openOffice, passed, project, resize, savedChecklistSamples, ui, until, toggleMax } = context;
   const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
   const { createPptxDocumentSession: open } = await import(pathToFileURL(join(tree,
     'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
   const build = readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim();
-  const out = resolve(process.env.MOKREW_PPTX_SHOW_EVIDENCE ?? join(project,'pptx-proof'));
+  const out = resolve(process.env.MOKREW_PPTX_SHOW_EVIDENCE ?? join(savedChecklistSamples ?? project, 'pptx-show-reference'));
   mkdirSync(out,{recursive:true});
   const cases = [];
   const start = async (key,file) => {

@@ -18,6 +18,7 @@ EDITIONS = {'E': 'ecma-2016', 'I': 'iso-2026'}
 
 # Local helper modules are loaded from the verified scripts, never the test output.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from equation_runs import check_runs
 from schema_archives import Schemas, schema_directory
 
 def host_projection(root):
@@ -62,18 +63,7 @@ def read_math(root, label, compiled, counts):
         formula = deepcopy(box[0])
         if xml.QName(formula).namespace != m[1:-1]:
             statuses.append('wrong-namespace')
-        for run in formula.iter(m + 'r'):
-            if run.find(m + 't') is None:
-                statuses.append('missing-text')
-            if any(k.tag not in (m + 'rPr', m + 't', a + 'rPr') for k in run):
-                statuses.append('foreign-run-content')
-            for style in run.findall(a + 'rPr'):
-                table = xml.fromstring(('<a:tbl xmlns:a="' + a[1:-1] + '"><a:tblGrid><a:gridCol w="1"/></a:tblGrid>'
-                    '<a:tr h="1"><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>x</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl>').encode())
-                table.find('.//' + a + 'r').insert(0, style)
-                if not drawing.validate(table):
-                    statuses.append('bad-run-style')
-                counts['drawingStyles'] += 1
+        statuses.extend(check_runs(formula, m, a, drawing, counts))
         if not math.validate(formula):
             statuses.append('shared-math')
         counts['mathRoots'] += 1

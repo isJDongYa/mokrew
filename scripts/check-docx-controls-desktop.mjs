@@ -691,7 +691,6 @@ export async function topUnits(context){
   passed('DOCX-T-262 compare character and phrase conversion','UI-T262');
 }
 
-
 export async function topCellFill(context){
   const {resize,call,mouseClick,evaluate,until,shot,passed,saveDocument,reopenSavedOffice,waitForForm}=context;
   const {scenario,word,line,clickGlyph,observe,roundtrip,status,record}=localDocxDriver(context);
@@ -1374,6 +1373,21 @@ export async function topTwoWindows(context){
   await until(async()=>{const [a,b]=await geometry();return a[1]<b[1]&&a[0]===b[0]},'stacked windows');
   const stacked=await geometry();
   assert.equal(stacked[0][1]+stacked[0][3],stacked[1][1],'minimum window height must not overlap the lower sheet');
+  const childLayout = () => evaluate(`(() => {
+    const child = window.testDocxWindow, doc = child.document;
+    const body = doc.querySelector('.word-paired-body');
+    return { height: body.clientHeight, total: body.scrollHeight, overflow: child.getComputedStyle(body).overflowY,
+      viewport: child.innerHeight, page: body.querySelector('.office-page')?.getBoundingClientRect().height,
+      styles: [...doc.querySelectorAll('link[rel=stylesheet],style[data-document-ui]')].map(n => [n.dataset.documentUi ?? n.href, !!n.sheet]) };
+  })()`);
+  const firstLayout = await childLayout();
+  const layout = await until(async () => {
+    const view = await childLayout();
+    return view.styles.every(([, loaded]) => loaded) && ['auto','scroll'].includes(view.overflow)
+      && view.height > 0 && view.total > view.height && view;
+  }, 'the tiled child has loaded its stylesheet and is scrollable').catch(error => {
+    console.error({ firstLayout }); throw error;
+  });
   await evaluate('window.testDocxWindow.document.querySelector(".word-paired-body").scrollTop=150');
   const readOffset=()=>evaluate('window.testDocxWindow.document.querySelector(".word-paired-body").scrollTop');
   const offset=await readOffset();
@@ -1387,7 +1401,7 @@ export async function topTwoWindows(context){
   await click('.tab button.title[aria-label="'+north+'"]');await until(async()=>await activeDocument()===first,'activate north');
   await click('.tab button.title[aria-label="'+south+'"]');await until(async()=>await activeDocument()===second,'return to south');
   assert.equal((await status()).cursor,current);
-  record('two-windows',south,{north,before,stacked,after,offset,offsetAfter,current});passed('DOCX-T-001-285-290 two local documents');
+  record('two-windows',south,{north,before,stacked,after,firstLayout,layout,offset,offsetAfter,current});passed('DOCX-T-001-285-290 two local documents');
 }
 
 export async function topFontEffectsD027(context) {

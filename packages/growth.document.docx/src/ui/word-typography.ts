@@ -313,3 +313,25 @@ export function missingWordFonts(typography: OfficeTypography | undefined): stri
   }
   return missing.sort((a,b) => a.localeCompare(b));
 }
+
+export function wordFontStatus(root: HTMLElement, typography?: OfficeTypography) {
+  return {
+    missing: missingWordFonts(typography),
+    failed: typography?.failedFaces,
+    replacement(name: string) {
+      const target = root.querySelector<HTMLElement>('[data-word-declared-font="' + CSS.escape(name) + '" i]');
+      if (!target?.closest('[data-paragraph]')) return;
+      return {
+        label: wordFontReplacement(name, typography),
+        reveal() {
+          target.scrollIntoView({ block: 'center', inline: 'nearest' });
+          const range = root.ownerDocument.createRange();
+          range.selectNodeContents(target);
+          const selection = root.ownerDocument.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+        },
+      };
+    },
+  };
+}

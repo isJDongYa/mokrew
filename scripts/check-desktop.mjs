@@ -55,6 +55,11 @@ if (!process.env.MOKREW_TEST_RUNTIME_LOCK_PORT && isolatedFormat) {
   process.env.MOKREW_TEST_RUNTIME_LOCK_PORT=String(probe.address().port);
   await new Promise(resolve=>probe.close(resolve));
 }
+let child;
+try {
+const restore = isolatedFormat === 'XLSX' && process.env.MOKREW_XLSX_SCENARIO === 'missingEditors'
+  ? await import('./check-document-missing-desktop.mjs') : undefined;
+restore?.runCompanion(directory, 'prepare');
 const hostStart = performance.timeOrigin + performance.now();
 const host = await Host.open(join(directory, 'state'));
 const hostReady = performance.timeOrigin + performance.now();
@@ -62,7 +67,6 @@ const environment = {
   ...process.env, MOKREW_DATA_DIR: host.runtime.store.directory, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
 };
 delete environment.ELECTRON_RUN_AS_NODE;
-let child;
 let launchedPid;
 let socket;
 let modelServer;
@@ -2233,6 +2237,7 @@ try {
       ...(process.env.MOKREW_XLSX_SCENARIO==='workbookReviews' ? {
         workbookReviews: ['./check-xlsx-workbook-reviews-desktop.mjs','reviewFixtures','checkWorkbookReviews'],
       } : {}),
+      ...(restore ? { missingEditors: ['./check-document-missing-desktop.mjs', 'files', 'checkMissingEditors'] } : {}),
       styles: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyles'],
       styleContext: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyleContext'],
       cellPaint: ['./check-xlsx-cell-paint-desktop.mjs', 'cellPaintFixtures', 'checkCellPaint'],
@@ -4111,6 +4116,16 @@ try {
     }
     await toggleMax(true);
     await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && ' + ready), 'expanded checklist surface ' + name, timeout);
+    const mounted = await evaluate(`(() => {
+      const pane = ${ui('.document-pane ' + surface)}.closest('.document-pane');
+      return { format: pane.dataset.officeFormat, counts: [
+        '.word-writing-reveal', '.word-writing-exit', '.word-writing-tools', '.word-status-tools',
+        '.word-final-banner', '.word-page-status', '.word-count-status', '.word-dirty-status',
+      ].map(selector => pane.querySelectorAll(selector).length) };
+    })()`);
+    assert.ok(mounted.format, 'the active document has mounted its format controls');
+    assert.deepEqual(mounted.counts, Array(8).fill(mounted.format === 'docx' ? 1 : 0),
+      'only a DOCX editor mounts writing, final notice and word status controls');
     await visualPdf?.opened(name);
   };
   const click = selector => evaluate(ui(selector) + '.click()');
@@ -6076,7 +6091,6 @@ try {
     const { checkDocxEmbeddedFlow } = await import('./check-docx-layout-desktop.mjs');
     await checkDocxEmbeddedFlow(docxContext);
 
-
     {
       const { checkDocxImposition, checkDocxPageAssets } = await import('./check-docx-paper-assets-desktop.mjs');
       await checkDocxImposition(docxContext);
@@ -6085,7 +6099,6 @@ try {
 
     const { checkDocxMath } = await import('./check-docx-math-desktop.mjs');
     await checkDocxMath(docxContext);
-
 
     const { checkDocxCharacterFormat } = await import('./check-docx-layout-desktop.mjs');
     await checkDocxCharacterFormat(docxContext);
@@ -6112,7 +6125,6 @@ try {
 
     const { checkDocxParagraphPagination } = await import('./check-docx-layout-desktop.mjs');
     await checkDocxParagraphPagination(docxContext);
-
 
     await openOffice('docx-02-mixed-sections.docx', '.office-page');
     const wordPage = await evaluate(ui('.office-page[data-section="word:section:0"]') + '.dataset.documentPage');
@@ -8054,7 +8066,6 @@ try {
       await resize(1280,900);
     }
     // XLSX-CLASSIC-ICONS-END
-
 
     // Slide thumbnails, sections, outline and notes.
     {
@@ -12389,7 +12400,6 @@ try {
     }
     // PDF-34-PASSWORD-PROTECTION-END
 
-
   }
   if (pdfLegacyOnly('scan')) {
     // Scan previews are nondestructive. Applying and exporting use the chosen physical pages.
@@ -13408,6 +13418,9 @@ try {
     await stopped;
   }
   await host.close();
+}
+restore?.runCompanion(directory, 'verify');
+} finally {
   // Chromium helpers can finish writing their profile after the isolated
   // DOCX window exits. Keep cleanup strict after a bounded retry.
   rmSync(directory, { recursive: true, force: true,

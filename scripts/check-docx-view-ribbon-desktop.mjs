@@ -600,6 +600,13 @@ export async function viewSplit(context){
   const down=await panes(context,t,'independent');assert.ok(down[0].top>2500&&Math.abs(down[1].top-moved[1].top)<3);await t.shot('right');
   const top=word.blocks[1];await d.clickGlyph(other+' p[data-paragraph="'+top.id+'"]',3);
   await until(async()=>{const p=await d.cursor();return p?.id===top.id&&p.offset===3},'switch pane caret');
+  // The two viewports swap roles synchronously, but page scale follows the
+  // resize observer. Compare scroll pixels only after the same width has
+  // recovered the previous page extent.
+  await until(async () => {
+    const [, right] = await panes(context,t);
+    return right.width === down[0].width && Math.abs(right.range + right.height - down[0].range - down[0].height) < 3;
+  }, 'the right pane has adopted its new page scale');
   const active=await panes(context,t,'left active');assert.ok(active[0].x<active[1].x&&active[1].top>2500);
   const inactive=await paneAnchor(context,t,other,'right before editing left');
   await t.step('edit active pane',()=>d.typing('左窗'));

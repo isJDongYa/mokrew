@@ -1752,9 +1752,6 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
 .word-drop-letter .word-run { font-size: inherit; line-height: inherit }
 p[data-word-vertical-flow] { margin-inline: 0; margin-inline-start: auto; white-space: pre-wrap }
 
-.word-font-warning { padding: 1px 4px; border: 0; background: transparent; color: var(--accent); white-space: nowrap }
-.word-font-warning:not([hidden]):is(:hover,:focus-visible) { background: var(--accent-fill) }
-.word-font-warning[hidden] { display: none }
 .word-collected-status { max-inline-size: 30ch; text-overflow: ellipsis; overflow: hidden }
 
 .word-paired-view { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; min-block-size: 0 }
@@ -2899,3 +2896,5 @@ label.word-default-template { display: flex; align-items: center; gap: 5px; whit
   position: absolute; inset: 0; z-index: 10; display: grid; place-content: center; pointer-events: none;
   font-weight: 600; color: rgba(72, 96, 121, .23); white-space: nowrap; transform: rotate(-25deg);
 }
+
+.word-page-status, .word-count-status, .word-dirty-status { white-space: nowrap }

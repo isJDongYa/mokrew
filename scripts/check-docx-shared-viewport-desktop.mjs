@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { strFromU8, unzipSync } from 'fflate';
 import {sample} from './check-docx-paragraph-geometry-desktop.mjs';
 import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 
@@ -10,7 +13,7 @@ const line=id=>'p[data-paragraph="'+id+'"]';
 
 export async function checkSharedViewport(ctx){
   const {evaluate,call,mouseClick,until,shot,passed,ui}=ctx;
-  const {test,d,start,capture,reopen}=sample(ctx,dualFiles[0],'dual-viewport');
+  const {test,d,start,capture}=sample(ctx,dualFiles[0],'dual-viewport');
   const prefix=labels.map((text,i)=>'<w:p w14:paraId="'+targets[i].slice(-8)+'"><w:r><w:t>'+text+'</w:t></w:r></w:p>').join('');
   test.prepare(xml=>xml.replace('<w:body>','<w:body>'+prefix));
   await start();
@@ -85,13 +88,45 @@ export async function checkSharedViewport(ctx){
   assert.equal((await d.status()).revision,initial.revision+1);
   await press('撤销');await state('undo',labels[2]);
   await press('重做');await state('redo',amended);
+  const rapid = amended + ' 123';
+  // Do not yield to the first command before the last input and Save have been sent.
+  const issued = await evaluate(`(() => {
+    const doc = ${childDocument}, p = doc.querySelector(${JSON.stringify(line(targets[2])+'[data-word-child-editor]')});
+    if (!p) return false;
+    p.focus();
+    const selection = doc.getSelection();
+    selection.selectAllChildren(p);
+    selection.collapseToEnd();
+    for (const value of [' 1', '2', '3']) if (!doc.execCommand('insertText', false, value)) return false;
+    document.querySelector('.office-quick-actions button[aria-label="保存"]').click();
+    return p.textContent;
+  })()`);
+  assert.equal(issued, rapid);
+  try {
+    await state('child input before save', rapid);
+  } catch (error) {
+    const raw = strFromU8(unzipSync(readFileSync(join(ctx.project,dualFiles[0])))['word/document.xml']);
+    const pos = raw.indexOf(targets[2].slice(-8));
+    const agent = await test.read({scope:'paragraph',id:targets[2]});
+    const details = { ...await observe(), text: agent.text, issued, archived: raw.slice(pos, pos + 240),
+      notice: await evaluate('document.querySelector("#notice")?.innerText') };
+    await capture('inconsistent child write', details);
+    console.error(JSON.stringify(details));
+    throw error;
+  }
+  await until(async () => !(await d.status()).dirty, 'a single save drains all child edits');
+  const onDisk = strFromU8(unzipSync(readFileSync(join(ctx.project,dualFiles[0])))['word/document.xml']);
+  const written = onDisk.split('w14:paraId="' + targets[2].slice(-8) + '"')[1]?.split('</w:p>')[0];
+  assert.equal([...(written ?? '').matchAll(/<w:t(?: [^>]*)?>([^<]+)<\/w:t>/gu)].map(m => m[1]).join(''), rapid);
+  await capture('all child edits persisted', { text: rapid });
   await press('关闭窗口');
   await until(async()=>!(await peerWindows()).some(p=>p.targetId===child.targetId),'close only the child');
-  const xml=await reopen();
+  await ctx.reopenSavedOffice(dualFiles[0], '.document-body .office-page');
+  const xml = strFromU8(unzipSync(readFileSync(join(ctx.project,dualFiles[0])))['word/document.xml']);
   assert.ok(xml.includes('confirmed'));
   const cold=await test.read({scope:'paragraph',id:targets[2]});
-  assert.equal(cold.text,amended);
-  await until(()=>evaluate(ui('.document-body '+line(targets[2]))+'?.textContent==='+JSON.stringify(amended)),'reopen the shared edit');
+  assert.equal(cold.text,rapid);
+  await until(()=>evaluate(ui('.document-body '+line(targets[2]))+'?.textContent==='+JSON.stringify(rapid)),'reopen the shared edit');
   await capture('cold',{agent:cold.text,closed:true});
   await shot('dual-view-reopened');
   passed('DOCX-07-BD-11');

@@ -52,7 +52,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
   const local = (caption: Caption) => officeLabel(app, caption);
   const { editWordTextBox } = bindWordGestures(context, wordEditing, ops, showWordFormatBar);
 
-  const wordCollectedStatus = element('button','word-font-warning word-collected-status');
+  const wordCollectedStatus = element('button','office-status-action word-collected-status');
   wordCollectedStatus.hidden = true;
   ops.statusAnchor.before(wordCollectedStatus);
   const copySelection = createWordCopySelection(app, documentRoot, { edit: editCollectedWordRanges,

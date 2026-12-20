@@ -190,7 +190,7 @@
 .office-nav-item:hover { background: var(--raised) }
 .office-nav-item[aria-current="page"] { color: var(--text); background: var(--accent-fill); box-shadow: inset 2px 0 var(--focus) }
 .office-nav-item[aria-pressed="true"] { color: var(--text); background: var(--accent-fill); box-shadow: inset 0 0 0 1px var(--focus) }
-.word-page-status, .word-count-status, .word-dirty-status, .pdf-page-status, .pdf-zoom-status, .pdf-dirty-status { white-space: nowrap }
+.pdf-page-status, .pdf-zoom-status, .pdf-dirty-status { white-space: nowrap }
 .office-pinned-actions { display: flex; min-inline-size: 0; max-inline-size: min(24cqw, 216px); overflow: auto; scrollbar-width: none }
 .office-pinned-actions:empty, .office-pinned-actions[hidden] { display: none }
 @container dock (max-width: 490px) { .office-pane-grip { display: none } }
@@ -371,3 +371,7 @@
 .office-capture-canvas { max-inline-size: 100%; max-block-size: 64vh; object-fit: contain; cursor: crosshair; touch-action: none; }
 .office-capture-ocr { inline-size: 100%; resize: vertical; }
 .office-capture-status:empty { display: none; }
+
+.office-status-action { padding: 1px 4px; border: 0; background: transparent; color: var(--accent); white-space: nowrap }
+.office-status-action:not([hidden]):is(:hover,:focus-visible) { background: var(--accent-fill) }
+.office-status-action[hidden] { display: none }
