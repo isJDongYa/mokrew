@@ -110,7 +110,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   fieldView?: { profile:ReturnType<typeof wordFieldProfile>; codes: boolean; indexMarks:boolean; toggleIndex:()=>void; locateField:(id:string)=>void; toggle: () => void; refresh: (ids?: string[]) => Fields;
     chooseConcordance: (apply:(source:Fields)=>Promise<void>)=>void;
     paginateReference: (request: Fields) => Promise<Fields>; settle: (command: Fields) => Promise<Fields> },
-  clipboard?: { available: boolean; copy: () => void; mode: () => WordPasteMode; cut: () => void; clear:()=>void; special:(anchor:HTMLElement, modes?:boolean)=>void; paste: (mode: WordPasteMode) => void },
+  clipboard?: { available: boolean; history:(anchor:HTMLElement)=>void; copy: () => void; mode: () => WordPasteMode; cut: () => void; clear:()=>void; special:(anchor:HTMLElement, modes?:boolean)=>void; paste: (mode: WordPasteMode) => void },
   advancedSearch?: (replace: boolean, compact?: boolean) => void,
   formatBrush?: { available: boolean; armed: boolean; toggle: (event: MouseEvent) => void; marker?:boolean; mark?:(name:string)=>void },
   proofing?: WordProofing, pairedView?: ReturnType<typeof import('./word-paired-view.js').createWordPairedView>, mailMerge?: WordMailMerge,
@@ -1354,6 +1354,9 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   pasteArrow.setAttribute('aria-expanded', 'false');
   const splitPaste = split(pasteMain, pasteArrow, 'word-paste-split');
   const clipboardTools = element('div', 'word-home-clipboard');
+  const clipboardHistory = clipboard && wordLauncher(tools,['剪贴板历史','Clipboard history'],clipboard.history,true);
+  clipboardHistory?.setAttribute('aria-haspopup','menu');
+  clipboardHistory?.setAttribute('aria-expanded','false');
   const painter = tools.primary(tools.action(['格式刷', 'Format painter'], 'paintbrush',
     (_anchor, event) => formatBrush?.toggle(event), { disabled: !formatBrush?.available && !formatBrush?.armed, pressed: formatBrush?.armed }));
   clipboardTools.append(detail(painter), splitPaste,
@@ -1644,7 +1647,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   };
   const tabs = [
     tools.tab('home', ['开始', 'Home'],
-      tools.group(['剪贴板', 'Clipboard'], clipboardTools),
+      tools.group(['剪贴板', 'Clipboard'], clipboardTools, clipboardHistory),
       tools.group(['字体', 'Font'], font, fontSettings.launcher),
       tools.group(['段落', 'Paragraph'], paragraphTools, paragraphDialog),
       ...(quickStyles ? [{ ...tools.group(['快速样式','Quick styles'],quickStyles.control,styleSets,styleLauncher),

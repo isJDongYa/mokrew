@@ -50,7 +50,9 @@ export async function setup(context,[name],label) {
     await saveDocument();
     const saved=source();
     for (const key of compare) assert.deepEqual(saved[key],before[key],key);
-    await reopenSavedOffice(name,selector);
+    // Reopening finishes in the reader. Keep the exact paragraph selector
+    // but drop the editor-only state on its container.
+    await reopenSavedOffice(name,selector.replace('[data-word-paper-editor]',''));
     const restored=await capture('reopen');
     assert.deepEqual(structure(restored),structure(expected));
     await shot(label+'-'+snapshot);

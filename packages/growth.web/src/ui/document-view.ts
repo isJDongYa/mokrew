@@ -48,7 +48,7 @@ import { wordPageMetrics } from './word/render/word-page-metrics.js';
 import { wordFormatSample, wordPaintFormat, type WordFormatSample } from './word-format-painter.js';
 import { isWordTextEditable, lastWordFormat, wordFormattingTarget, wordRangeAllowed, wordRangePermission, markWordEditableRanges, wordFontControls, wordRunFormatting, wordSimilarText, wordSelectionFormatBar, wordTextFormatMenu, type WordFormatRange } from './word-format-controls.js';
 import { paintWordFontHover } from './word-font-hover.js';
-import { copyWordPicture, clipboardPictureData, createWordCopySelection, rememberWordFragment, readWordClipboard, setWordClipboardStyle, wordClipboardEvent, wordClipboardMarkup, wordPasteCommands, wordPasteFormats } from './word-clipboard.js';
+import { captureWordCopy, clearWordCopies, wordCopyHistory, copyWordPicture, clipboardPictureData, createWordCopySelection, rememberWordFragment, readWordClipboard, setWordClipboardStyle, wordClipboardEvent, wordClipboardMarkup, wordPasteCommands, wordPasteFormats } from './word-clipboard.js';
 import type { WordClipboardData, WordClipboardStyle, WordPasteMode } from './word-clipboard.js';
 import { openSheetFindReplace } from './sheet-find-replace.js';
 import type { SheetFindSnapshot } from './sheet-find-replace.js';
@@ -3355,6 +3355,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (cells) {
         event.clipboardData.setData('text/plain', cells.plain);
         event.clipboardData.setData('text/html', cells.html);
+        captureWordCopy(tab.workspaceId, cells)();
         event.preventDefault();
         return;
       }
@@ -3362,7 +3363,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const selected = plainWordSelection(documentRoot, window.getSelection());
     if (!selected) return;
     event.clipboardData.setData('text/plain', selected);
-    const html = wordClipboardMarkup(window.getSelection(), wordNodes);
+    let html = wordClipboardMarkup(window.getSelection(), wordNodes);
     if (html) {
       // Non-editable hyperlink and image runs may be endpoints of a copy.
       const live=window.getSelection(), dom=live?.rangeCount?live.getRangeAt(0):undefined;
@@ -3372,8 +3373,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       };
       const start=dom&&boundary(dom.startContainer,dom.startOffset),end=dom&&boundary(dom.endContainer,dom.endOffset);
       const range=start&&end?{start,end}:wordPaperSelection(documentRoot);
-      event.clipboardData.setData('text/html',wordTransferHtml(html,range));
+      html=wordTransferHtml(html,range);
+      event.clipboardData.setData('text/html',html);
     }
+    captureWordCopy(tab.workspaceId,{plain:selected,html})();
     event.preventDefault();
   }, { signal: viewEvents.signal });
   function wordIndependentClipboardTarget(target: EventTarget | null): boolean {
@@ -3576,6 +3579,39 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return id === range.end.paragraphId
       && (wordTextBoxParagraphs.has(id) || wordControlParagraphs.has(id) || wordPageStoryParagraphs.has(id) || wordNoteParagraphs.has(id));
   }
+  function openWordCopyHistory(anchor:HTMLElement) {
+    const target=wordClipboardSelection(), range=target?.range ?? currentWordRange();
+    const id=document?.id, revision=document?.revision;
+    const current=()=>!disposed && host.isConnected && !host.closest('[hidden]')
+      && document?.id===id && document?.revision===revision && wordEditable();
+    const entries=wordCopyHistory(tab.workspaceId);
+    let pasting=false;
+    const items:MenuAction[]=entries.map((value,index)=>{
+      const image=!!value.images?.length;
+      const preview=value.plain.replace(/\s+/gu,' ').trim() || local(image?['图片','Picture']:['表格','Table']);
+      return {
+        label:preview.length>48 ? preview.slice(0,48)+'…' : preview,
+        icon:image?'image':'clipboard-paste', shortcut:String(index+1), disabled:!target || !current(),
+        run:()=>{
+          if (!target || !current()) return;
+          pasting=true;
+          app.act(()=>pasteWord(image?'source':defaultWordPaste(),value,target,range));
+        },
+      };
+    });
+    if (!items.length) items.push({label:local(['暂无复制内容','No copied items']),disabled:true,run:()=>{}});
+    items.push({label:local(['清空历史记录','Clear history']),icon:'trash-2',separated:true,disabled:!entries.length,
+      run:()=>clearWordCopies(tab.workspaceId)});
+    anchor.setAttribute('aria-expanded','true');
+    app.popups.menu(anchor,items,{
+      caption:local(['本机剪贴板 · 本次会话','Local clipboard · This session']),minWidth:260,
+      onClose:()=>{
+        anchor.setAttribute('aria-expanded','false');
+        queueMicrotask(()=>{if (!pasting && current() && range) placeWordRange?.(range,true)});
+      },
+    });
+  }
+
   async function wordPasteSpecial(anchor: HTMLElement, modes = false, captured?: WordQuickSelection, point?: DOMRect): Promise<void> {
     const at = wordClipboardSelection(captured?.range), revision = document?.revision, rect = point ?? anchor.getBoundingClientRect();
     if (!at) return;
@@ -3722,9 +3758,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   async function copyWordText(plain: string, html: string, range?:WordHistorySelection): Promise<void> {
     html=wordTransferHtml(html,range);
+    const remember=captureWordCopy(tab.workspaceId,{plain,html});
     if (html) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([plain], { type: 'text/plain' }),
       'text/html': new Blob([html], { type: 'text/html' }) })]);
     else await navigator.clipboard.writeText(plain);
+    remember();
     scheduleWordMenu?.(true);
   }
   async function deleteWordSelection(selected: ClipboardTarget, before?: WordHistorySelection, keepEmptyFormat = false) {
@@ -8218,6 +8256,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(wordPapers.length ? { pagination: wordFieldPagination(wordPapers, list(obj(snapshot.word).sections)) } : {}),
         }),
       }, {
+        history: openWordCopyHistory,
         special:(anchor, modes) => app.act(() => wordPasteSpecial(anchor, modes)),
         clear: clearWordContents,
         available: Boolean(wordClipboardSelection()), mode:defaultWordPaste, cut: () => app.act(cutWord),
@@ -16918,7 +16957,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const copy=(cut:boolean)=>app.act(async()=>{
           const data=await app.api<{mime:string;base64:string}>('document.resource',{...scope,resource:source},request?.signal);
           if(!valid())return;
-          await copyWordPicture(current,data);
+          const copied=await copyWordPicture(current,data);
+          captureWordCopy(tab.workspaceId,copied)();
           if(cut && valid())await applyCommand({command:{kind:'word.deleteDrawing',drawingId}});
         });
         const layers=wordPictureLayers(view,current,wordTarget.floatingPeers??[],false);

@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { docxClipboardFragment } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/clipboardFragment.js';
-import { wordPasteCommands, rememberWordFragment } from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/word-clipboard.js';
+import { wordPasteCommands, rememberWordFragment, captureWordCopy, wordCopyHistory, clearWordCopies } from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/word-clipboard.js';
 
 const root=join(resolve(process.argv[2] ?? process.env.MOKREW_TEST1_DIR),'__echoink_document_fixtures__','docx');
 const out=resolve(process.argv[3] ?? 'dist/test-results/docx-cross-paste');
@@ -196,6 +196,28 @@ const html=rememberWordFragment('<p>fallback</p>',async()=>fragment);
 const commands=await wordPasteCommands({html,plain:'fallback'},'source',select,styles(paper),false,['Carry']);
 const pasted=await persist(paper,'clipboard',batch(commands),2,1);
 pasted.close();
+// Explicit history selection can still access the old rich fragment.
+const copied={plain:'fallback',html};
+captureWordCopy('local',copied)();
+const newer={plain:'newer',html:rememberWordFragment('<p>newer</p>')};
+captureWordCopy('local',newer)();
+captureWordCopy('other',{plain:'independent'})();
+captureWordCopy('local',{plain:'failed write'});
+assert.deepEqual(wordCopyHistory('local'),[newer,copied]);
+const historical=session(original);
+const restore=await wordPasteCommands(wordCopyHistory('local')[1],'source',select,styles(historical),false,['Carry']);
+const oldCopy=await persist(historical,'older-clipboard-item',batch(restore),2,1);
+oldCopy.close();
+for(let i=0;i<14;i++)captureWordCopy('local',{plain:String(i)})();
+assert.deepEqual(wordCopyHistory('local').map(item=>item.plain),Array.from({length:12},(_,i)=>String(13-i)));
+captureWordCopy('local',{plain:'x'.repeat(8_000_001)})();
+assert.equal(wordCopyHistory('local')[0].plain,'13');
+captureWordCopy('other',{plain:'independent'})();
+clearWordCopies('local');
+assert.equal(wordCopyHistory('local').length,0);
+assert.equal(wordCopyHistory('other')[0].plain,'independent');
+clearWordCopies('other');
+report.history={limit:12,olderFragment:true,failedWriteIgnored:true,otherWorkspaceUnaffected:true,oversizeIgnored:true};
 // Partial endpoints retain the surrounding paragraphs' local properties.
 // Test unsupported source formatting, and the explicit use-destination mode.
 for(const styleMode of ['source','destination']) {

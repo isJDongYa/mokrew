@@ -57,6 +57,7 @@ export async function copyWordPicture(picture:Fields,asset:{mime:string;base64:s
   const marker=new Blob(['<div data-mokrew-image="'+token+'"></div>'],{type:'text/html'});
   await navigator.clipboard.write([new ClipboardItem({'image/png':png,'text/html':marker})]);
   pictureCopy={token,properties};
+  return {plain:'',html:await marker.text(),images:[png]};
 }
 
 export async function clipboardPictureData(image:Blob){
@@ -374,9 +375,49 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   return { open, clear, summary, restore, backward:(range:Range)=>backwards.has(range), active:(range:Range)=>range===activeRange };
 }
 
-// Keep one in-process clipboard entry. The system clipboard carries only
-// ordinary HTML, plain text and a random lookup key, never encoded DOCX data.
+// Ordinary paste can only resolve the most recent clipboard marker.
+// History keeps older fragments private to the original in-memory entry.
 let transfer:{key:string;data:Promise<Fragment|undefined>}|undefined;
+type CopyEntry = {workspace?:string; value:WordClipboardData; size:number;
+  fragment?:NonNullable<typeof transfer>; picture?:NonNullable<typeof pictureCopy>};
+const copies:CopyEntry[] = [];
+const maxCopySize = 16_000_000;
+
+export function wordCopyHistory(workspace?:string) {
+  return copies.filter(entry=>entry.workspace===workspace).map(entry=>entry.value);
+}
+
+export function clearWordCopies(workspace?:string) {
+  for (let i=copies.length-1;i>=0;i--) if (copies[i]!.workspace===workspace) copies.splice(i,1);
+}
+
+function trimCopies() {
+  let size=0;
+  const end=copies.findIndex((entry,index)=>index>=12 || (size+=entry.size)>maxCopySize);
+  if (end>=0) copies.length=end;
+}
+
+// Capture the marker before an asynchronous write. A rejected system copy
+// must not be displayed as a successful history entry.
+export function captureWordCopy(workspace:string|undefined, value:WordClipboardData) {
+  const {plain,html='',images=[]}=value;
+  const size=(plain.length+html.length)*2+images.reduce((total,blob)=>total+blob.size,0);
+  const fragment=transfer && html.includes('data-mokrew-clip="'+transfer.key+'"') ? transfer : undefined;
+  const picture=pictureCopy && html.includes('data-mokrew-image="'+pictureCopy.token+'"') ? pictureCopy : undefined;
+  return ()=>{
+    if (!size || size>maxCopySize) return;
+    const entry:CopyEntry={workspace,value,size,fragment,picture};
+    copies.unshift(entry);
+    trimCopies();
+    if (fragment) void fragment.data.then(data=>{
+      if (!data || !copies.includes(entry)) return;
+      entry.size+=JSON.stringify(data).length*2;
+      if (entry.size>maxCopySize) copies.splice(copies.indexOf(entry),1);
+      else trimCopies();
+    });
+  };
+}
+
 export function rememberWordFragment(html:string, read?:()=>Promise<unknown>):string {
   transfer=undefined;
   if(!read||!html)return html;
@@ -389,12 +430,13 @@ export function rememberWordFragment(html:string, read?:()=>Promise<unknown>):st
     ? marker + html.slice(4) : marker + '>' + html + '</div>';
 }
 
-async function fragmentCommands(html:string|undefined,mode:WordPasteMode,selection:SelectedWordRange,
+async function fragmentCommands(clipboard:WordClipboardData,mode:WordPasteMode,selection:SelectedWordRange,
   styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[]){
-  const item=transfer;
-  if(mode==='plain'||!item||!html?.includes('data-mokrew-clip="'+item.key+'"'))return;
+  const current=()=>copies.find(entry=>entry.value===clipboard)?.fragment ?? transfer;
+  const item=current();
+  if(mode==='plain'||!item||!clipboard.html?.includes('data-mokrew-clip="'+item.key+'"'))return;
   const fragment=await item.data;
-  if(!fragment||item!==transfer)return;
+  if(!fragment||item!==current())return;
   return planWordFragment(fragment,mode,selection,styles,hasSuffix,bookmarkNames,()=>
     'word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase());
 }
@@ -402,7 +444,7 @@ async function fragmentCommands(html:string|undefined,mode:WordPasteMode,selecti
 export async function wordPasteCommands(clipboard: WordClipboardData, mode: WordPasteMode, selection: SelectedWordRange,
   styles: WordClipboardStyle[], hasSuffix=false, bookmarkNames?:string[]): Promise<Fields[]> {
   if(bookmarkNames){
-    const batch=await fragmentCommands(clipboard.html,mode,selection,styles,hasSuffix,bookmarkNames);
+    const batch=await fragmentCommands(clipboard,mode,selection,styles,hasSuffix,bookmarkNames);
     if(batch)return batch;
   }
   const commands: Fields[] = [];
@@ -459,8 +501,9 @@ export async function wordPasteCommands(clipboard: WordClipboardData, mode: Word
       consumed = true;
     }
     const {base64}=await clipboardPictureData(image);
-    const original=mode==='source'&&index===0&&pictureCopy&&clipboard.html?.includes('data-mokrew-image="'+pictureCopy.token+'"')
-      ? pictureCopy.properties : {};
+    const copied=copies.find(entry=>entry.value===clipboard)?.picture ?? pictureCopy;
+    const original=mode==='source'&&index===0&&copied&&clipboard.html?.includes('data-mokrew-image="'+copied.token+'"')
+      ? copied.properties : {};
     const suffix = image.type === 'image/jpeg' ? 'jpg' : image.type.slice(6);
     commands.push({ kind: 'word.insertImage', paragraphId: selection.paragraphId, offset, mimeType: image.type,
       fileName: 'Clipboard image ' + (index + 1) + '.' + suffix, base64, width, height, ...original });
