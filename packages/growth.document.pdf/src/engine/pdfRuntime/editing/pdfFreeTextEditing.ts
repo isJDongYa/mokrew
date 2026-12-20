@@ -16,11 +16,13 @@ export function validatePdfFreeTextCommand(command, { update = false } = {}) {
         }
     }
     if (!update || command.text !== undefined) validateFreeText(command.text);
+    if (command.calloutElbow!==undefined && (!Array.isArray(command.calloutElbow) || command.calloutElbow.length!==2 ||
+        !command.calloutElbow.every(Number.isFinite))) throw new TypeError('引线折点必须是有效的页面坐标。');
     if (command.calloutTarget !== undefined) {
         if (!Array.isArray(command.calloutTarget) || command.calloutTarget.length !== 2 || !command.calloutTarget.every(Number.isFinite)) {
             throw new TypeError('引线目标必须是有效的页面坐标。');
         }
-        if (hasGeometry) calloutGeometry(pdfFreeTextRect(command), command.calloutTarget);
+        if (hasGeometry) calloutGeometry(pdfFreeTextRect(command), command.calloutTarget,command.calloutElbow);
     }
     if (command.fontSize !== undefined && (!Number.isFinite(command.fontSize) || command.fontSize <= 0)) {
         throw new RangeError('PDF FreeText fontSize must be positive');
@@ -37,7 +39,7 @@ export function validatePdfFreeTextCommand(command, { update = false } = {}) {
     if (command.opacity !== undefined && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) {
         throw new RangeError('PDF FreeText opacity must be a number from 0 through 1');
     }
-    if (update && command.calloutTarget === undefined && !hasGeometry && ['text','fontSize','color','textColor','borderColor','fillColor','borderWidth','borderStyle','opacity']
+    if (update && command.calloutTarget === undefined && command.calloutElbow===undefined && !hasGeometry && ['text','fontSize','color','textColor','borderColor','fillColor','borderWidth','borderStyle','opacity']
         .every(key=>command[key]===undefined)) {
         throw new TypeError('PDF FreeText update requires a geometry, content, or appearance change');
     }
@@ -49,7 +51,7 @@ export function pdfFreeTextRect(command, fallback) {
     return [...fallback];
 }
 
-function calloutGeometry(box, target) {
+function calloutGeometry(box,target,elbow) {
     const [left,bottom,right,top] = box;
     const [x,y] = target;
     if (x>=left && x<=right && y>=bottom && y<=top) throw new RangeError('请将说明框移到引线目标外。');
@@ -57,8 +59,13 @@ function calloutGeometry(box, target) {
     const px=side ? (x<left ? left : right) : (left+right)/2;
     const py=side ? (bottom+top)/2 : (y<bottom ? bottom : top);
     const offset=amount=>Math.sign(amount)*Math.min(14, Math.abs(amount)*.45);
-    const elbowX=px+(side ? offset(x-px) : 0),elbowY=py+(side ? 0 : offset(y-py));
-    const rect=[Math.min(x-8,left),Math.min(y-8,bottom),Math.max(x+8,right),Math.max(y+8,top)];
+    const [elbowX,elbowY]=elbow ?? [px+(side ? offset(x-px) : 0),py+(side ? 0 : offset(y-py))];
+    if (elbow && (Math.hypot(elbowX-x,elbowY-y)<.01 || Math.hypot(elbowX-px,elbowY-py)<.01 ||
+        (side ? (elbowX-px)*(x-px)<0 : (elbowY-py)*(y-py)<0))) {
+        throw new RangeError('请将折点放在引线一侧的说明框外，并避开两个端点。');
+    }
+    const rect=[Math.min(x-8,left,elbowX-1),Math.min(y-8,bottom,elbowY-1),
+        Math.max(x+8,right,elbowX+1),Math.max(y+8,top,elbowY+1)];
     return {rect,callout:[x,y,elbowX,elbowY,px,py],insets:box.map((v,i)=>Math.abs(v-rect[i]))};
 }
 
@@ -70,7 +77,15 @@ export function pdfFreeTextStyle(command, entries = {}) {
     const previous=target && Array.isArray(inset) && inset.length===4 && Array.isArray(original)
         ? original.map((v,i)=>v+(i<2 ? inset[i] : -inset[i])) : original;
     const box = pdfFreeTextRect(command, previous);
-    const geometry=target ? calloutGeometry(box,target) : {rect:box};
+    if (!target && command.calloutElbow) throw new TypeError('仅有引线的文本框可以调整折点。');
+    let elbow=command.calloutElbow;
+    if (!elbow && !command.calloutTarget && target && entries.CL.length===6 && entries.CL.every(Number.isFinite)) {
+        const existing=entries.CL.slice(2,4);
+        const automatic=calloutGeometry(previous,target).callout;
+        // A dragged elbow is page-relative. A default elbow follows a moved box.
+        if (Math.hypot(existing[0]-automatic[2],existing[1]-automatic[3])>.01) elbow=existing;
+    }
+    const geometry=target ? calloutGeometry(box,target,elbow) : {rect:box};
     const border=entries.BS?.entries ?? {};
     const color=command.textColor ?? command.color ?? parseDefaultAppearanceColor(entries.DA) ?? rgb(entries.C,[0,0,0]);
     const borderWidth=command.borderWidth ?? (typeof border.W==='number' && border.W>=0 ? border.W : 1);

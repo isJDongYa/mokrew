@@ -2035,7 +2035,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             || pdfEdit?.fieldId && pdfEdit.fieldId === beforePdf?.target.field?.id
             || (editOperation.startsWith('update') || editOperation==='moveAnnotation') && pdfEdit?.annotationId && pdfEdit.annotationId === beforePdf?.target.annotation?.id;
           if (movedPdfCursor && keepsObject) {
-            pdfReselect = beforePdf?.target;
+            // Pointer selection may change while a numeric field commits on blur.
+            // Keep the mutation bound to its old target, then restore the newly picked occurrence.
+            pdfReselect = pdfTarget.page===pdf && pdfTarget.image && pdfTarget!==beforePdf?.target
+              ? pdfTarget : beforePdf?.target;
           }
           pdfTarget = { page: pdf, annotation: pdfTarget.annotation };
         }
@@ -21932,7 +21935,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             exitLinkMode:()=>setPdfLinkEditing(false),
             annotationSelection: () => pdfTarget.annotation ?? (pdfTarget.field ? obj(pdfTarget.field.widget) : undefined),
             editAnnotationVertices:(pageNumber,annotation,geometry)=>command({edit:{
-              operation:'updateShapeAnnotation',pageNumber,annotationId:annotation.id,geometry,
+              pageNumber,annotationId:annotation.id,...(annotation.intent==='FreeTextCallout'
+                ? {operation:'updateFreeTextAnnotation',calloutElbow:geometry.slice(2,4)}
+                : {operation:'updateShapeAnnotation',geometry}),
             }}),
             annotationBatch:()=>pdfReviewVisible && show('properties') && snapshot.pdfCertifiedAnnotationsOnly!==true
               && obj(snapshot.pdfAccess).annotate!==false ? selectedPdfAnnotations : undefined,

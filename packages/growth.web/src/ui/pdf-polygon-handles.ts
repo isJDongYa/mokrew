@@ -30,6 +30,7 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
   toPaper:(point:Point)=>Point;
   capturePageTransform:()=>((x:number,y:number)=>Point);
   label:(index:number)=>string;
+  editable?:(index:number)=>boolean;
   commit:(geometry:number[])=>void;
   closed?:boolean;
   snap?:(point:Point)=>Point;
@@ -51,6 +52,7 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
   }
   let active:AbortController|undefined;
   const grips=vertices.map((_,index)=>{
+    if (options.editable && !options.editable(index)) return;
     const grip=button(options.label(index+1),()=>{},undefined,'pdf-annotation-vertex');
     grip.textContent='';
     grip.title=options.label(index+1);
@@ -68,8 +70,10 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
       if (dragging) readout.textContent=options.measure!(points).text;
     }
     for (const [index,{x,y}] of visible.entries()) {
-      grips[index]!.style.left=x*100+'%';
-      grips[index]!.style.top=y*100+'%';
+      const grip=grips[index];
+      if (!grip) continue;
+      grip.style.left=x*100+'%';
+      grip.style.top=y*100+'%';
     }
   }
   function begin(event:PointerEvent,index:number,grip:HTMLButtonElement): void {

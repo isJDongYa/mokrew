@@ -2548,11 +2548,37 @@ export async function checkPdfLocalCalloutDesktop(ctx){
   assert.deepEqual(after.line.slice(0,2),before.line.slice(0,2));
   assert.ok(after.box[0]<before.box[0]-10 && after.box[1]<before.box[1]-10);
   await shot('pdf-L083-moved');
+  const dragHandle=async(selector,dx,dy,n)=>{
+    const grip='.pdf-annotation-transform[data-pdf-free-text] '+selector;
+    await until(()=>evaluate('!!'+ui(grip)),'show '+selector);
+    await evaluate(ui(grip)+'.scrollIntoView({block:"center",inline:"center"})');
+    const from=await until(()=>evaluate(`(()=>{
+      const g=${ui(grip)},r=g?.getBoundingClientRect();if(!r?.width)return;
+      const x=r.left+r.width/2,y=r.top+r.height/2;
+      return g.contains(document.elementFromPoint(x,y))&&{x,y};
+    })()`),'reach '+selector);
+    await gesture(ctx,from,{x:from.x+dx,y:from.y+dy},true);
+    await readyStep(ctx,n);
+    return verify();
+  };
+  const angled=await dragHandle(action('移动引线折点'),19,-31,3);
+  assert.deepEqual(angled.box,after.box);
+  assert.deepEqual(angled.line.slice(0,2),after.line.slice(0,2));
+  assert.ok(angled.line[2]>after.line[2]+4 && angled.line[3]>after.line[3]+8);
+  await shot('pdf-callout-elbow');
+  const resized=await dragHandle('[data-pdf-image-corner="0,0"]',-30,24,4);
+  assert.deepEqual(resized.line.slice(0,4),angled.line.slice(0,4));
+  assert.ok(resized.box[0]<angled.box[0]-5 && resized.box[1]<angled.box[1]-5);
+  await shot('pdf-callout-separate-resize');
+  await historyStep(ctx,'撤销',3);assert.deepEqual(await verify(),angled);
+  await historyStep(ctx,'撤销',2);assert.deepEqual(await verify(),after);
   await historyStep(ctx,'撤销',1);assert.deepEqual(await verify(),before);
   await historyStep(ctx,'撤销',0);assert.deepEqual(await annotations(ctx),initial);
   await historyStep(ctx,'重做',1);await historyStep(ctx,'重做',2);assert.deepEqual(await verify(),after);
   assert.deepEqual(readFileSync(join(project,C)),actual);
-  await saveCopy(ctx,C,'pdf-L083-callout');assert.deepEqual(await verify(),after);
+  await historyStep(ctx,'重做',3);assert.deepEqual(await verify(),angled);
+  await historyStep(ctx,'重做',4);assert.deepEqual(await verify(),resized);
+  await saveCopy(ctx,C,'pdf-L083-callout');assert.deepEqual(await verify(),resized);
   await shot('pdf-L083-reopened');
   console.log(execFileSync(process.env.MOKREW_PDF_PYTHON,['-c',`
 import pikepdf as pdf,sys
@@ -5618,4 +5644,88 @@ export async function checkDraftOverflow(ctx){
   await hit('discard the conflicting edit',bar+action('放弃改字'));
   assert.deepEqual(await read(ctx),original);
   assert.equal(await cursor(ctx),0);
+}
+
+async function inspectorForEdit(ctx,file) {
+  await editReady(ctx,file,1);
+  const {hit,evaluate,until,ui}=ctx;
+  await hit('view options',tab('工具'));
+  if(await evaluate('!!'+ui('.office-nav')+'?.offsetWidth'))await hit('hide the thumbnail list',ribbon('导航窗格'));
+  if(!await evaluate('!!'+ui('.office-properties')+'?.offsetWidth'))await hit('show the property pane',ribbon('属性窗格'));
+  await until(()=>evaluate('!!'+ui('.office-properties')+'?.offsetWidth'),'show the property pane');
+  await hit('edit native objects',tab('编辑'));
+  await waitPage(ctx);
+  await ctx.shot('pdf-inspector-start');
+}
+const propertyInput=name=>'.pdf-object-properties input[aria-label="'+name+'"]';
+async function draftProperty(ctx,selector,value) {
+  await ctx.until(()=>ctx.evaluate('!!'+ctx.ui(selector)),'editable '+selector);
+  await ctx.evaluate(ctx.ui(selector)+'.scrollIntoView({block:"center",inline:"nearest"})');
+  await ctx.mouseClick(selector);
+  await ctx.evaluate(ctx.ui(selector)+'.select()');
+  await ctx.call('Input.insertText',{text:String(value)});
+  assert.equal(await ctx.evaluate(ctx.ui(selector)+'.valueAsNumber'),value);
+}
+export async function checkSlantedSpacing(ctx){
+  const {until,evaluate,ui,shot}=ctx;
+  await inspectorForEdit(ctx,A);
+  const spacing=propertyInput('字符间距（pt）');
+  const data=async()=>{
+    const item=(await textItems(ctx)).find(r=>r.text==='Turn type');
+    return [item.x,item.y,item.transform,item.editorAppearance.spacing,item.advances.map(g=>g[1])];
+  };
+  const original=await data();
+  await gesture(ctx,await rotatedInk(ctx));
+  await draftProperty(ctx,spacing,-1);
+  const firstField=await evaluate(ui(spacing)+'.id');
+  await key(ctx,'Enter',13);
+  await readyStep(ctx,1);
+  const after=await data();
+  console.log('rotated tracking',original,after);
+  assert.deepEqual(after.slice(0,3),original.slice(0,3));
+  assert.equal(after[3],-1);
+  assert.ok(after[4].every((advance,index)=>Math.abs(advance+1-original[4][index])<.0001));
+  await until(()=>evaluate(ui(spacing)+'?.id!=='+JSON.stringify(firstField)+' && '+ui(spacing)+'?.valueAsNumber===-1 && document.activeElement==='+ui(spacing)),'refocus after native spacing update');
+  await draftProperty(ctx,spacing,-35);await key(ctx,'Enter',13);
+  const error='.pdf-number-feedback:not(:empty)';
+  await until(()=>evaluate(ui(error)+'?.textContent.includes("过密")'),'explain non-monotonic glyphs',3800).catch(async err=>{
+    console.log('tracking limit',await data(),await evaluate('[document.querySelector(".pdf-object-properties")?.innerText,document.querySelector("#notice")?.innerText]'));
+    await shot('pdf-negative-tracking-debug');throw err;
+  });
+  assert.equal(await cursor(ctx),1);assert.deepEqual(await data(),after);
+  await shot('pdf-negative-tracking-limit');
+  await key(ctx,'Escape',27);
+  assert.equal(await evaluate(ui(spacing)+'.valueAsNumber'),-1);
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await data(),original);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await data(),after);
+  await saveCopy(ctx,A,'pdf-rotated-tracking');assert.deepEqual(await data(),after);
+}
+export async function checkInspectorSwitch(ctx){
+  await inspectorForEdit(ctx,F);
+  const {until,evaluate,ui,shot}=ctx;
+  const width=propertyInput('图片宽度（pt）');
+  const pick=x=>paperMouse(ctx,x,210,1,520,370);
+  const base=await stateOfPhotos(ctx);
+  await pick(83);
+  await draftProperty(ctx,width,113);
+  await pick(293);
+  await readyStep(ctx,1);
+  const result=await stateOfPhotos(ctx);
+  console.log('switch property',base,result,await evaluate(ui('.pdf-object-properties')+'?.innerText'));
+  assert.deepEqual(result[1],base[1]);
+  assert.equal(result[0].editablePlacement.width,113);
+  const other=base[1].editablePlacement.width;
+  await until(()=>evaluate(ui(width)+'?.valueAsNumber==='+other),'second image uses own width',3600).catch(async err=>{
+    await shot('pdf-inspector-switch-debug');
+    console.log('inspector state',await evaluate('[document.querySelector(".pdf-selection-status")?.innerText, document.querySelector(".pdf-object-properties")?.innerText,document.activeElement?.outerHTML.slice(0,190)]'));
+    throw err;
+  });
+  await draftProperty(ctx,width,87);
+  await key(ctx,'Escape',27);
+  assert.equal(await evaluate(ui(width)+'.valueAsNumber'),other);
+  assert.equal(await cursor(ctx),1);
+  await shot('pdf-inspector-switch-owner');
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await stateOfPhotos(ctx),base);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await stateOfPhotos(ctx),result);
+  await saveCopy(ctx,F,'pdf-property-switch');assert.deepEqual(await stateOfPhotos(ctx),result);
 }

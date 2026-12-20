@@ -3156,6 +3156,8 @@ try {
       pdfIncreaseLimit: ['./check-pdf-local-desktop.mjs','pdfLocalTextFixtures','checkIncreaseLimit'],
       pdfSecondIndent: ['./check-pdf-local-desktop.mjs','pdfLocalLayoutFixtures','checkSecondIndent'],
       pdfDraftOverflow: ['./check-pdf-local-desktop.mjs','pdfLocalTextFixtures','checkDraftOverflow'],
+      pdfSlantedSpacing: ['./check-pdf-local-desktop.mjs','pdfLocalTextFixtures','checkSlantedSpacing'],
+      pdfInspectorSwitch: ['./check-pdf-local-desktop.mjs','pdfLocalPhotosFixtures','checkInspectorSwitch'],
       pdfTopBounds: ['./check-pdf-vector-objects-desktop.mjs','pdfVectorFixtures','checkTopBounds'],
       pdfArrangeObjects: ['./check-pdf-vector-objects-desktop.mjs','pdfVectorFixtures','checkPdfArrangeDesktop'],
       vectorObjects: ['./check-pdf-vector-objects-desktop.mjs', 'pdfVectorFixtures', 'checkPdfVectorDesktop'],

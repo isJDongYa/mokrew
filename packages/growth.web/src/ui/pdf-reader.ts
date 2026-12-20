@@ -2063,8 +2063,9 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const isLine=annotation.subtype==='Line';
     const isClosed=annotation.subtype==='Polygon';
     const isPolyline=annotation.subtype==='PolyLine';
+    const callout=resizableFreeText && annotation.intent==='FreeTextCallout' && Array.isArray(annotation.callout) && annotation.callout.length===6;
     const originalVertices=activeTool()==='annotation' && !annotation.path
-      ? isLine ? pdfAnnotationVertices(annotation.linePoints,2)
+      ? callout ? pdfAnnotationVertices(annotation.callout,3) : isLine ? pdfAnnotationVertices(annotation.linePoints,2)
         : isClosed || isPolyline ? pdfAnnotationVertices(annotation.vertices,isClosed?3:2) : undefined
       : undefined;
     const repeated=isPolyline && originalVertices && originalVertices.length>2 && originalVertices[0]!.x===originalVertices.at(-1)!.x
@@ -2091,7 +2092,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
             : local(['测量需要有效的边长和面积','The measurement needs valid geometry']);
           return {valid,text:[notice,ratio].filter(Boolean).join(' · ')};
         } : undefined,
-        label:index=>isLine ? local(index===1 ? ['移动线条起点','Move line start'] : ['移动线条终点','Move line end'])
+        editable:callout ? index=>index===1 : undefined,
+        label:index=>callout ? local(['移动引线折点','Move callout elbow']) : isLine ? local(index===1 ? ['移动线条起点','Move line start'] : ['移动线条终点','Move line end'])
           : local(['调整顶点 ','Move vertex '])+index,
         commit:geometry=>editVertices(slot.number,annotation,repeated ? [...geometry,geometry[0]!,geometry[1]!] : geometry),
       }));
