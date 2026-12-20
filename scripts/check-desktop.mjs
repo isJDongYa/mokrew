@@ -2927,6 +2927,7 @@ try {
       pdfWordOutput: ['./check-pdf-word-output-desktop.mjs','wordFixtures','checkWordOutput'],
       pdfCustomStamp: ['./check-pdf-custom-stamp-desktop.mjs','customStampFixtures','checkCustomStamps'],
       pdfApprovalStamp: ['./check-pdf-custom-stamp-desktop.mjs','customStampFixtures','checkApprovalStamps'],
+      pdfMovingStamp: ['./check-pdf-custom-stamp-desktop.mjs','customStampFixtures','checkMovingStamps'],
       pdfSignedStamp: ['./check-pdf-custom-stamp-desktop.mjs','signedStampFixtures','checkSignedStamps'],
       pdfReaderState: ['./check-pdf-reader-state-desktop.mjs','readerStateFixtures','checkReaderState'],
       pdfScope: ['./check-pdf-scope-desktop.mjs','pdfScopeFixtures','checkPdfScopeDesktop'],

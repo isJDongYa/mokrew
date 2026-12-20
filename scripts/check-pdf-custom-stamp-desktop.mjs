@@ -12,6 +12,7 @@ export const signedStampFixtures=[signed,fleet];
 
 export const checkCustomStamps=ctx=>exercise(ctx,false);
 export const checkApprovalStamps=ctx=>exercise(ctx,true);
+export const checkMovingStamps=ctx=>exercise(ctx,'motion');
 export const checkSignedStamps=ctx=>exercise(ctx,false,true);
 async function exercise(ctx,preset,certified=false){
   const {activeDocument,call,evaluate,hit,host,openOffice,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples:out,
@@ -97,7 +98,26 @@ async function exercise(ctx,preset,certified=false){
     assert.equal(added.name,'Custom');
     assert.ok(Math.abs(added.rect[0]-x)<1.5&&Math.abs(added.rect[1]-y)<1.5,JSON.stringify(added));
     assert.deepEqual(after.slice(0,-1),before);
-    if(name==='已归档'){
+    if(preset==='motion'&&presets.indexOf(name)<4){
+      const [from,to]=await evaluate(`(()=>{
+        const r=${ui(stage+' .pdf-surface')}.getBoundingClientRect();
+        return [0,12].map(d=>({x:r.left+r.width*(${x}+65+d)/612,y:r.top+r.height*(1-(${y}+20-d)/792)}));
+      })()`);
+      await send('mousePressed',from,true);await send('mouseMoved',to,true);
+      await until(()=>evaluate('!!'+ui(stage+' .pdf-annotation-transform[data-pdf-image-dragging]')),'move '+name);
+      await send('mouseReleased',to);
+      await until(async()=>(await status()).cursor===cursor+2,'commit moved stamp');
+      await painted();
+      const moved=await stamps();
+      assert.deepEqual(moved.slice(0,-1),before);
+      // Drag targets within 5 pt of a guide can snap to that guide.
+      const [x1,y1,x2,y2]=moved.at(-1).rect;
+      assert.ok(Math.abs(x1-added.rect[0]-12)<=5.1 && Math.abs(y1-added.rect[1]+12)<=5.1);
+      assert.ok(Math.abs(x2-x1-150)<.001 && Math.abs(y2-y1-40)<.001);
+      assert.equal(moved.at(-1).ref,added.ref);
+      await history(cursor+2,{撤销:after,重做:moved});
+      proof.push({name:'移动 '+name,rect:moved.at(-1).rect,from:added.rect});
+    }else if(name==='已归档'){
       const handle=stage+' .pdf-annotation-transform[data-pdf-stamp] [data-pdf-image-corner="1,1"]';
       const grip=await until(()=>evaluate(`(()=>{
         const c=${ui(handle)},r=c?.getBoundingClientRect();
@@ -171,10 +191,20 @@ async function exercise(ctx,preset,certified=false){
   }
   await begin(fleet);
   if(preset){
-    for(const [i,name] of presets.entries())await apply(fleet,name,20+186*(i%3),688-92*Math.floor(i/3));
-    assert.equal(new Set((await stamps()).map(s=>s.ref)).size,presets.length);
+    const selected=preset==='motion'?[...presets.slice(0,4),...presets.slice(10)]:presets;
+    for(const [i,name] of selected.entries())await apply(fleet,name,20+186*(i%3),688-92*Math.floor(i/3));
+    assert.equal(new Set((await stamps()).map(s=>s.ref)).size,selected.length);
     await shot('pdf-stamp-preset-grid');
     await save(fleet);
+    if(preset==='motion'){
+      const meter='.document-reading-controls:not([hidden]) input[data-zoom]';
+      for(const n of [85,160]){
+        await valueOf(meter,String(n));
+        await until(()=>evaluate(ui(meter)+'.value==="'+n+'%"'),'zoom to '+n);
+        await painted();
+        await shot('pdf-stamp-zoom-'+n);
+      }
+    }
     return;
   }
   await apply(fleet,'现场核对 31',204,318,true);
