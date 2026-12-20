@@ -22,6 +22,7 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
   const selected = element('select', 'office-select');
   selected.setAttribute('aria-label', local('配置', 'Profile'));
   for (const profile of profiles) selected.append(new Option(profile, profile));
+  selected.append(new Option(local('源 ICC 配置与使用对象','Source ICC profiles and usage'),'source-icc'));
   selected.value = declarations.map(item => {
     const name=stringValue(item.label);
     return profiles.includes(name)?name:name.split(':')[0] ?? '';
@@ -43,6 +44,26 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
       const model = await read(selected.value, pending);
       if (pending.aborted || !popup.open) return;
       const batch = document.createDocumentFragment();
+      if(selected.value==='source-icc'){
+        const sources=records(model.sources);
+        if(!sources.length)batch.append(element('p','muted',local('未发现使用 ICC 配置的绘制对象。','No ICC-based paint operations found.')));
+        const kinds:Record<string,string>={image:local('图片','Image'),shading:local('渐变','Shading'),
+          fill:local('填充','Fill'),stroke:local('描边','Stroke'),mask:local('蒙版','Mask')};
+        for(const item of sources){
+          const icc=object(item.profile);
+          const channels=icc.components??item.declaredChannels;
+          const target=[item.page+local(' 页',' page'),kinds[stringValue(item.kind)],item.resource?'/'+item.resource:'',
+            item.object,local('流 ','Stream ')+item.stream+' #'+item.index+' '+item.operator].filter(Boolean).join(' · ');
+          const source=['ICC '+(icc.ref??'—'),icc.color,channels?channels+local(' 通道',' channels'):'',
+            icc.valid?local('已嵌入','Embedded'):local('无效或缺失','Invalid or missing'),
+            item.alternate?local('替代色 ','Alternate ')+item.alternate:''].filter(Boolean).join(' · ');
+          const row=element('p','',target);
+          row.append(element('small','muted',' · '+source));
+          batch.append(row);
+        }
+        if(Array.isArray(model.incomplete)&&model.incomplete.length)
+          batch.append(element('p','',local('未能完整检查的页 ','Incomplete pages ')+model.incomplete.join(', ')));
+      }
       for (const issue of [...records(model.checks),...records(model.pressChecks)]) {
         const caption = pdfProfileCheckCaptions[stringValue(issue.code)];
         if (!caption) continue;

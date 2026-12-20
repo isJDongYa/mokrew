@@ -1,6 +1,5 @@
 // @ts-nocheck
-import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import {readPdfDocumentContentStreamAst} from './pdfDocumentContentAst.js';
 import { pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfStream } from '../syntax/pdfValues.js';
 
@@ -16,7 +15,6 @@ export function inspectPdfPageTransparency(document,page,signal,inspectImage,ins
     const entry=(owner,key)=>pdfDictValue(objects,owner,key);
     const reasons=new Set();
     const stack=new Set();
-    const cache=new Map();
     let unresolved=false;
     let operationBudget=1_000_000;
     const resources=(pool,kind,name)=>entry(dict(entry(pool,kind)),name);
@@ -66,9 +64,10 @@ export function inspectPdfPageTransparency(document,page,signal,inspectImage,ins
         const available=dict(entry(item.dict,'Resources')) ?? pool;
         stack.add(item);
         try {
-            if (!cache.has(item)) cache.set(item,parsePdfContentStreamAst(decodePdfStream(item,document.objects)).nodes);
+            const ast=readPdfDocumentContentStreamAst(document,item);
+            if(ast.opaque){unresolved=true;return}
             const state=type==='page' ? graphics : {state:{...graphics.state},saves:[]};
-            visit(cache.get(item),available,state,depth,item);
+            visit(ast.nodes,available,state,depth,item);
         } catch (error) {
             signal?.throwIfAborted();
             unresolved=true;

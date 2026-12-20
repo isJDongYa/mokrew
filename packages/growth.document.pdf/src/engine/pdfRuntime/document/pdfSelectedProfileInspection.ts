@@ -3,6 +3,7 @@ import { extractPdfLogicalStructure } from './pdfLogicalStructure.js';
 import { pdfDeclaredProfileChecks } from './pdfProfileChecks.js';
 import { isStandardPdfStructureRole } from './pdfStructureRoles.js';
 import { inspectPdfStructureHierarchy } from './pdfStructureHierarchy.js';
+import { inspectPdfSourceProfiles } from './pdfPrintContent.js';
 import { inspectPdfPrintProfile, supportsPdfPrintProfile } from './pdfPrintProfileInspection.js';
 import { inspectPdfFontEmbedding } from './pdfProfileFontInspection.js';
 import { inspectPdfPageTransparency } from './pdfPageTransparencyInspection.js';
@@ -13,6 +14,7 @@ const archival = /^PDF\/A-(?:1[ab]|2[abu]|3[abu]|4[ef]?)$/u;
 const accessibility = new Set(['PDF/UA-1','PDF/UA-2']);
 
 export async function inspectSelectedPdfProfile(document, label, signal) {
+    if(label==='source-icc')return inspectPdfSourceProfiles(document,signal);
     if (typeof label !== 'string' || !archival.test(label) && !accessibility.has(label) && !supportsPdfPrintProfile(label)) {
         throw new TypeError('Choose a supported PDF/A, PDF/UA, or PDF/X inspection profile');
     }

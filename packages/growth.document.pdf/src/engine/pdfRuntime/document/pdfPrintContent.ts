@@ -10,7 +10,7 @@ type Dict = {kind:'dict';entries:Props};
 type Stream = {kind:'stream';dict:Dict;data:Buffer};
 type Page = {pageNumber:number;dict:Dict;mediaBox:number[];cropBox:number[];trimBox:number[];bleedBox:number[];artBox:number[]};
 type Paint = {
-  node:{operator:string;sourceSpan:{start:number;end:number}}; index:number;
+  node:{operator:string;nodeId?:string;operands:readonly unknown[];sourceSpan:{start:number;end:number}}; index:number;
   stream:Stream; kind:string; space:unknown; pool:Dict; object?:Stream;
 };
 type Space = {family:string; components?:number; profile?:Icc; inks?:string[]; alternate?:string; named?:string};
@@ -55,8 +55,7 @@ function iccInfo(document:PdfDocumentModel,value:Stream,ref?:string):Icc {
   } catch { return invalid }
 }
 
-export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,base:string,
-    targets:Target[],intents:Intent[],signal?:AbortSignal) {
+function paintResources(document:PdfDocumentModel){
   const refs=new Map<object,string>();
   const streams=new Map<string,Stream>();
   for(const [key,entry] of document.objects) {
@@ -101,6 +100,38 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
     return {family:device?family:'Unresolved'};
   }
 
+  return {refs,streams,resolve,fields,profile,space};
+}
+
+// Report only actual paint operations, including profile use inside a Form.
+// A named resource alone is not evidence that a page uses the profile.
+export function inspectPdfSourceProfiles(document:PdfDocumentModel,signal?:AbortSignal){
+  const {refs,streams,space,resolve,fields}=paintResources(document);
+  const sources:Props[]=[],incomplete:number[]=[];
+  for(const page of document.getPages() as Page[]){
+    signal?.throwIfAborted();
+    const scan=inspectPdfPageTransparency(document,page,signal,undefined,(event:Paint)=>{
+      const color=space(event.space,event.pool),profile=color.profile;
+      if(!profile)return;
+      const {operator,operands,nodeId}=event.node;
+      const objectKey=operator==='Do'?'XObject':operator==='sh'?'Shading':undefined;
+      const resource=objectKey?asName(operands[0]):color.named;
+      const raw=resource&&objectKey?fields(event.pool.entries[objectKey])[resource] as {kind:string;objectNumber:number;generationNumber:number}:undefined;
+      const object=raw?.kind==='ref'?raw.objectNumber+':'+raw.generationNumber:event.object&&refs.get(event.object);
+      const entries=profile.ref&&streams.get(profile.ref)?.dict.entries;
+      const count=entries?resolve(entries.N):undefined;
+      const alternate=entries?asName(resolve(entries.Alternate)):undefined;
+      sources.push({page:page.pageNumber,stream:refs.get(event.stream),index:event.index,operator,nodeId,object,
+        kind:event.kind,resource,profile,declaredChannels:typeof count==='number'?count:undefined,alternate});
+    });
+    if(scan.unresolved)incomplete.push(page.pageNumber);
+  }
+  return {sources,incomplete};
+}
+
+export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,base:string,
+    targets:Target[],intents:Intent[],signal?:AbortSignal) {
+  const {refs,streams,resolve,fields,profile,space}=paintResources(document);
   const legacy=base==='PDF/X-1a' || base==='PDF/X-1';
   const violations:string[]=[], dependencies:string[]=[], unmapped:string[]=[], boxes:string[]=[], misaligned:string[]=[];
   const pageReports=[];

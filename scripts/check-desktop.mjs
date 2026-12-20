@@ -3126,6 +3126,7 @@ try {
       colorShadings: ['./check-pdf-color-shadings-desktop.mjs', 'pdfColorShadingFixtures', 'checkPdfColorShadingsDesktop'],
       imageCodecs: ['./check-pdf-image-codecs-desktop.mjs', 'pdfImageCodecFixtures', 'checkPdfImageCodecsDesktop'],
       transparency: ['./check-pdf-transparency-desktop.mjs', 'pdfTransparencyFixtures', 'checkPdfTransparencyDesktop'],
+      pdfSourceProfiles: ['./check-pdf-icc-intents-desktop.mjs','pdfIccIntentFixtures','checkSourceProfiles'],
       iccIntents: ['./check-pdf-icc-intents-desktop.mjs', 'pdfIccIntentFixtures', 'checkPdfIccIntentsDesktop'],
       cidFonts: ['./check-pdf-cid-fonts-desktop.mjs', 'pdfCidFontFixtures', 'checkPdfCidFontsDesktop'],
       pdfClusterSelection: ['./check-pdf-cluster-selection-desktop.mjs','pdfClusterSelectionFixtures','checkPdfClusterSelectionDesktop'],
