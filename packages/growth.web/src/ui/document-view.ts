@@ -8844,7 +8844,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const revision=document?.revision;
           const {content,document:source}=await get({view:'text-style-source',command:target},request?.signal);
           if (document?.mode!=='edit' || source.revision!==revision || document.revision!==revision) return;
-          pdfTextBrush={revision:source.revision,style:content,...(continuous?{label:sourceText || text(content.family) || 'PDF'}:{})};
+          pdfTextBrush={revision:source.revision,style:{...content,fitOriginal:true},...(continuous?{label:sourceText || text(content.family) || 'PDF'}:{})};
           syncRibbon();
         },
         reflowTextBlock:(target,initial)=>showPdfTextBlockLayout(tools,target,initial,viewEvents.signal,

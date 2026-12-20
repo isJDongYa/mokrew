@@ -67,3 +67,39 @@ test('capture paint and type style from one object, brush it on another and clea
     execFileSync('pdftoppm',['-r','96','-singlefile','-png',saved,join(output,name)]);
   }
 });
+
+test('a sampled type size fits one glyph without covering the next origin or suppressing manual collision errors',async()=>{
+  const file=join(samples,'__echoink_document_fixtures__','pdf','pdf-ui-visual-native-backgrounds-20261210.pdf');
+  const source=readFileSync(file);
+  const line=async bytes=>(await readPdfDocumentBuffer(file,bytes,{pageLimit:1})).pages[0].textItems.filter(i=>Math.abs(i.y-264)<.01);
+  const original=await line(source);
+  const target=(run,end)=>({kind:'pdf.setTextStyle',pageNumber:1,target:run.editTarget,start:0,end});
+  const session=createPdf2DocumentSession(file,source);
+  const style=planPdfTextStyle(session.model,target(original[1],4),'style').captured;
+  assert.equal(style.size,23);
+  const selection=target(original[0],1);
+  assert.throws(()=>session.apply({...selection,style}),{code:'PDF_TEXT_COLLISION'});
+  assert.throws(()=>session.apply({...selection,style:{fitOriginal:true}}),/字号/);
+  session.apply({...selection,style:{...style,fitOriginal:true}});
+  const saved=Buffer.from(session.save());
+  const painted=await line(saved);
+  const geometry=run=>[run.text,run.x,run.y,run.width,run.fontSize];
+  assert.equal(painted[0].text,'P');
+  assert.equal(painted[0].fontSize,23);
+  assert.equal(painted[1].text,'lain ');
+  assert.equal(painted[1].fontSize,20);
+  assert.ok(Math.abs(painted[0].x+painted[0].width-painted[1].x)<.001);
+  assert.ok(Math.abs(painted[1].x-63.34)<.001);
+  assert.deepEqual(painted.slice(2).map(geometry),original.slice(1).map(geometry));
+  const reopened=createPdf2DocumentSession(file,saved);
+  reopened.apply({...target(painted[0],1),kind:'pdf.clearTextStyle'});
+  const cleared=await line(reopened.serialize());
+  assert.equal(cleared[0].fontSize,20);
+  assert.equal(cleared[0].width,painted[0].width);
+  assert.deepEqual(cleared.slice(1).map(geometry),painted.slice(1).map(geometry));
+  assert.deepEqual(readFileSync(file),source);
+  mkdirSync(output,{recursive:true});
+  writeFileSync(join(output,'single-letter-brush.pdf'),saved);
+  writeFileSync(join(output,'single-letter-geometry.json'),JSON.stringify({source:original.map(geometry),
+    painted:painted.map(geometry),cleared:cleared.map(geometry)},null,2));
+});

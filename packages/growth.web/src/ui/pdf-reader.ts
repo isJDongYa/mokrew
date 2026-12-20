@@ -2721,14 +2721,14 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       }
     }
   }
-  function transformedTextPoint(stage:HTMLElement,span:HTMLElement,x:number,y:number,underLink=false):TextPoint|undefined {
+  function transformedTextPoint(stage:HTMLElement,span:HTMLElement,x:number,y:number,useAdvances=false):TextPoint|undefined {
     const node=span.firstChild,item=textTargets.get(span),slot=slots[Number(stage.dataset.page)-1];
     if (!slot || !(node instanceof Text) || !item || !Array.isArray(item.advances) ||
         item.writingMode===1 || !Array.isArray(item.transform)) return;
     const [a,b,c,d,e,f]=item.transform;
     // A horizontal CID may expand to several code points in the text layer.
     // Position both selection ends from the original glyph advances in that case.
-    if(!underLink && a>0 && d>0 && Math.abs(b)+Math.abs(c)<.0001 && !Array.isArray(item.compoundGlyphRanges)) return;
+    if(!useAdvances && a>0 && d>0 && Math.abs(b)+Math.abs(c)<.0001 && !Array.isArray(item.compoundGlyphRanges)) return;
     const det=a*d-b*c;
     if(Math.abs(det)<1e-8) return;
     const bounds=stage.getBoundingClientRect();
@@ -2760,7 +2760,9 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         .includes(stringValue(object(textTargets.get(span)?.contentSource).kind))) ?? candidates[0];
     }
     if(targetSpan && stage.contains(targetSpan) && !targetSpan.hasAttribute('data-pdf-nonpainting-text')) {
-      const transformed=transformedTextPoint(stage,targetSpan,x,y,Boolean(link));
+      // With a format brush, the target can be narrower than the browser's
+      // caret rounding. Use the glyph advances for both ends of a painted range.
+      const transformed=transformedTextPoint(stage,targetSpan,x,y,Boolean(link)||viewport.hasAttribute('data-pdf-format-brush'));
       if(transformed)return transformed;
     }
     if (!options.editing && !targetSpan) {
@@ -3245,11 +3247,14 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     textDrag.word=word;
     window.getSelection()?.setBaseAndExtent(node,word.start,node,word.end);
   },{capture:true,signal});
+  // A painter often targets a single narrow glyph. A plain click still has
+  // zero travel and must not reuse a previous range.
+  const textDragThreshold=()=>viewport.hasAttribute('data-pdf-format-brush')?1:4;
   viewport.addEventListener('pointermove',event=>{
     const drag=textDrag;
     if (!drag || drag.pointer!==event.pointerId || !(event.buttons&1) || !drag.anchor.node.isConnected) return;
     if (!drag.captured) {
-      if (Math.hypot(event.clientX - drag.origin.x, event.clientY - drag.origin.y) < 4) return;
+      if (Math.hypot(event.clientX - drag.origin.x, event.clientY - drag.origin.y) < textDragThreshold()) return;
       try { viewport.setPointerCapture(event.pointerId) } catch { /* Pointer capture requires a live device event. */ }
       drag.captured = true;
     }
@@ -3412,7 +3417,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const allowGraphics = tool === 'content' && !textOnly() || tool === 'general';
     const point = pointOnPage(slot, event.clientX, event.clientY);
     const chosen = window.getSelection();
-    const dragged = start && Math.hypot(start.x - event.clientX, start.y - event.clientY) >= 4;
+    const dragged = start && Math.hypot(start.x - event.clientX, start.y - event.clientY) >= textDragThreshold();
     const selection = allowText && chosen && !chosen.isCollapsed && chosen.rangeCount && stage?.contains(chosen.anchorNode)
       && stage.contains(chosen.focusNode) ? chosen.getRangeAt(0) : undefined;
     const inSelection = selection && event.button === 2 && [...selection.getClientRects()].some(rect =>

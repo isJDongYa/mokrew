@@ -29,13 +29,13 @@ type NativeRun = {
   decoded: { text:string; vertical:boolean; advance:number; glyphs:{ text:string; codeBytes:number[]; advance:number }[] };
 };
 type Style = { family?:string; size?:number; color?:number[]; opacity?:number; bold?:boolean; italic?:boolean;
-  underline?:boolean; strike?:boolean; rise?:'super'|'sub'|'normal'; spacing?:number; risePoints?:number };
+  underline?:boolean; strike?:boolean; rise?:'super'|'sub'|'normal'; spacing?:number; risePoints?:number; fitOriginal?:boolean };
 type StyleCommand = { kind:string; pageNumber:number; target:{ streamObjectNumber:number;streamGenerationNumber:number;operatorIndex:number;textOperandIndex:number };
   start:number; end:number; style?:Style; replacement?:{text:string; fontBase64:string; fitOriginal?:boolean;missingOnly?:boolean;extendLine?:boolean}; layout?:PdfTextBlockOptions };
 
 const allowedTextSetup = new Set(['Tf','Tc','Tw','Tz','TL','Tr','Ts','Td','TD','T*','Tm']);
 const trailingTextPositions = new Set(['Td','T*','Tm']);
-const allowedStyles = new Set(['family','size','color','opacity','bold','italic','underline','strike','rise','spacing','risePoints']);
+const allowedStyles = new Set(['family','size','color','opacity','bold','italic','underline','strike','rise','spacing','risePoints','fitOriginal']);
 const wrapperPrefix=new Set(['rg','RG','gs']);
 const wrapperSuffix=new Set(['cm','w','m','l','S']);
 const families = ['Helvetica','Times','Courier'];
@@ -78,7 +78,7 @@ function shapedGroup(nodes:readonly OperationDraft[],start:number,operation:numb
 // Changes of size and tracking preserve every unselected glyph origin. Compare
 // painted runs in the selected text's local basis, including rotated baselines.
 function checkInlineClearance(run:NativeRun,others:NativeRun[],before:number,after:number,suffix:string,
-  font:Font,codes:string,size:number,spacing:number) {
+  font:Font,codes:string,size:number,spacing:number,fitOriginal:boolean) {
   const {textState:state}=run;
   const direction=Math.sign(state.horizontalScale);
   const measured=decodeAndMeasurePdfText(codes,font,{...state,fontSize:size,charSpacing:spacing});
@@ -111,7 +111,12 @@ function checkInlineClearance(run:NativeRun,others:NativeRun[],before:number,aft
     if (Math.abs(b)>.001*Math.abs(a) || Math.abs(y+d*next.textState.textRise-state.textRise)>.1*state.fontSize) continue;
     check(next.decoded.glyphs,x,a);
   }
-  if (edge>limit+.01) throw Object.assign(new RangeError('字号或字距会覆盖相邻文字。可用 '+Number(limit.toFixed(2))+
+  if (edge<=limit+.01) return;
+  // A format painter copies the type size. If that would cover the next
+  // untouched glyph, fit only the selected ink using the PDF text scale (Tz).
+  // Direct size and spacing changes must still report the conflicting widths.
+  if (fitOriginal && original>0) return state.horizontalScale*original/edge;
+  throw Object.assign(new RangeError('字号或字距会覆盖相邻文字。可用 '+Number(limit.toFixed(2))+
     '，需要 '+Number(edge.toFixed(2))+' 个文字单位。请减小字号或字距。'),{code:'PDF_TEXT_COLLISION'});
 }
 
@@ -133,6 +138,8 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     || style.color!==undefined && (!Array.isArray(style.color)||style.color.length!==3||style.color.some(v=>!Number.isFinite(v)||v<0||v>1))
     || style.rise!==undefined && !['super','sub','normal'].includes(style.rise)
     || style.risePoints!==undefined && (!Number.isFinite(style.risePoints)||Math.abs(style.risePoints)>300)) throw new RangeError('PDF 文字格式参数无效。');
+  if (style.fitOriginal!==undefined && (typeof style.fitOriginal!=='boolean' || style.size===undefined))
+    throw new TypeError('适配原字宽需要指定要刷入的字号。');
   for (const flag of [style.bold,style.italic,style.underline,style.strike]) {
     if (flag!==undefined && typeof flag!=='boolean') throw new TypeError('PDF 文字式样必须是布尔值。');
   }
@@ -230,9 +237,9 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   }
   const bytes=(index:number)=>Buffer.from(parts[index]!.codes).toString('latin1');
   if (!parts[1]!.codes.length) throw new Error('所选文字没有可修改的原生字形。');
-  const set=(fontName:string,fontSize:number,charSpacing:number,textRise:number)=>[
+  const set=(fontName:string,fontSize:number,charSpacing:number,textRise:number,scale=textState.horizontalScale)=>[
     node('Tf',[pdfName(fontName),fontSize]),node('Tc',[charSpacing]),node('Tw',[textState.wordSpacing]),
-    node('Tz',[textState.horizontalScale]),node('Ts',[textRise]),node('Tr',[0]),node('TL',[textState.leading]),
+    node('Tz',[scale]),node('Ts',[textRise]),node('Tr',[0]),node('TL',[textState.leading]),
   ];
   const oldSet=set(textState.fontName,textState.fontSize,textState.charSpacing,textState.textRise);
   const block=(offset:number,codes:string,properties=oldSet)=>[
@@ -359,7 +366,9 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   const size=style.size ?? textState.fontSize;
   const rise=style.risePoints ?? (style.rise==='super' ? size*.36 : style.rise==='sub' ? -size*.24 : style.rise==='normal' ? 0 : textState.textRise);
   const spacing=style.spacing ?? textState.charSpacing;
-  if (checkSpacing) checkInlineClearance(run,neighbours,before,after,bytes(2),font,selected,size,spacing);
+  const scale=checkSpacing
+    ? checkInlineClearance(run,neighbours,before,after,bytes(2),font,selected,size,spacing,style.fitOriginal===true) ?? textState.horizontalScale
+    : textState.horizontalScale;
   const recordStyle=!reflowing && !replacing;
   const reuseWrapper=recordStyle && authored && command.start===0 && command.end===decoded.text.length;
   const underline=style.underline ?? (reuseWrapper && tags?.Underline===true);
@@ -417,12 +426,12 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   const selectedBlock=positioned() ?? (fallback ? fallback.pieces.flatMap(piece=>
     block(before+piece.offset,piece.codes,piece.fallback?set(name,size,spacing,rise):oldSet)) : reflowNodes ? [node('BT'),...oldSet,
       ...(command.layout?.spacing!==undefined ? [node('Tc',[command.layout.spacing])] : []),
-      ...geometry(),...reflowNodes,...(command.layout?.spacing!==undefined ? [node('Tc',[textState.charSpacing])] : []),node('ET')] : block(before,selected,set(name,size,spacing,rise)));
+      ...geometry(),...reflowNodes,...(command.layout?.spacing!==undefined ? [node('Tc',[textState.charSpacing])] : []),node('ET')] : block(before,selected,set(name,size,spacing,rise,scale)));
   const selectedShowing=selectedBlock.find(value=>value.operator==='TJ' || value.operator==='Tj');
   if (selectedShowing) Object.assign(selectedShowing,{meta:ast.nodes[operation]!.meta});
   const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,...selectedBlock];
   if (underline || strike) {
-    const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,textRise:rise}).advance;
+    const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,textRise:rise,horizontalScale:scale}).advance;
     replacement.push(...decoration(before,width,size,rise,underline,strike));
   }
   replacement.push(node('Q'),...(recordStyle ? [node('EMC')] : []));

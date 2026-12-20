@@ -764,7 +764,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     if(review?.brushSource)review.cancelBrush?.();
     else if(review?.copyTextStyle)tools.app.act(()=>review.copyTextStyle!(textSelection,true));
   },{pressed:!!review?.brushSource,disabled:!review?.brushSource && (!canStyle || !review?.copyTextStyle)});
-  painter.title=review?.brushSource ? tools.label(['格式刷 · '+review.brushSource+' · Esc 退出','Format painter · '+review.brushSource+' · Esc to exit'])
+  painter.title=review?.brushSource ? tools.label(['格式刷 · '+review.brushSource+' · 必要时适配字宽 · Esc 退出','Format painter · '+review.brushSource+' · Fit width as needed · Esc to exit'])
     : tools.label(['吸取格式后拖选要应用的文字，可连续使用','Pick up formatting and drag over one or more ranges']);
   const textBackground=tools.action(['正文文字底色','Text background'],'paint-bucket',()=>tools.app.alert(tools.label([
     '当前原生文字不能在改字、换行和移框时可靠保留底色。可在批注中使用高亮，标记将单独列在审阅列表中。',
