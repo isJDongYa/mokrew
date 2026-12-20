@@ -223,6 +223,11 @@ interface PptxRequest {
   completed: boolean;
 }
 
+type SavedDocumentRead<T> = (
+  entry: { id: string; name: string; path: string; format: Format; version: string },
+  engine: DocumentEngine,
+) => Promise<T>;
+
 export class Documents {
   readonly certificates: PdfCertificateRegistry;
   private readonly folder: string;
@@ -1766,9 +1771,16 @@ export class Documents {
     return () => this.resources.create(name + '-page-' + page + '.png', asset.bytes, scope, asset.mimeType);
   }
 
-  private async withSavedDocument<T>(path: string, signal: AbortSignal,
-    read: (entry: { id: string; name: string; path: string; format: Format; version: string }, engine: DocumentEngine) => Promise<T>) {
+  private readSavedTarget<T>(path: string, context: ToolContext, read: SavedDocumentRead<T>) {
+    return this.withSavedDocument(path, context.signal, read, () => {
+      if (this.documentReadPath(context, path) !== path) throw new Error('文档读取路径已变化，请重新选择');
+    });
+  }
+
+  private async withSavedDocument<T>(path: string, signal: AbortSignal, read: SavedDocumentRead<T>,
+    checkAccess?: () => void) {
     signal.throwIfAborted();
+    checkAccess?.();
     const bytes = this.files.readFileSync(path);
     const name = basename(path);
     const signature = bytes.subarray(0, 8);
@@ -1783,7 +1795,15 @@ export class Documents {
       const version = versionOf(bytes);
       const result = await read({ id, name, path, format, version }, provider);
       signal.throwIfAborted();
-      if (format === 'pdf' && versionOf(this.files.readFileSync(path)) !== version) throw new Error('磁盘 PDF 已变更，请重新读取');
+      // The projected AST still describes the bytes we opened. Recheck the
+      // grant before touching the path again, then reject a concurrent save
+      // before returning an observation or publishing a render resource.
+      checkAccess?.();
+      if ((checkAccess || format === 'pdf') && versionOf(this.files.readFileSync(path)) !== version) {
+        if (format === 'xlsx') throw Object.assign(new Error('已保存的工作簿已更改，请重新读取'), { code: 'XLSX_STALE_READ' });
+        throw Object.assign(new Error(format === 'pdf' ? '磁盘 PDF 已变更，请重新读取' : '磁盘版本已变化，请重新读取'),
+          { code: 'DOCUMENT_STALE_READ' });
+      }
       return result;
     } finally {
       provider.close(id);
@@ -3687,11 +3707,9 @@ export class Documents {
             const content=await project(engine,id,format,{source:'active',binding,revision,version});
             verify(document(args,context));
             return {document:{id,format,binding,revision,version,source:'session'},content};
-          }) : await this.withSavedDocument(this.documentReadPath(context,path!),context.signal,async(saved,engine)=>{
+          }) : await this.readSavedTarget(path!,context,async(saved,engine)=>{
             const {id,version,format}=saved;
             const content=await project(engine,id,format,{source:'saved',binding:id,revision:0,version});
-            if (this.documentReadPath(context,path!)!==saved.path || versionOf(this.files.readFileSync(saved.path))!==version)
-              throw new Error('磁盘版本已变化，请重新读取');
             return {document:{format,version,source:'disk'},content};
           });
           authorize();
@@ -3704,12 +3722,10 @@ export class Documents {
         return {canRetry:true,execute:()=>withTarget(view,async()=>{
           const value=entry ? await this.preview(document(args,context).id,
             {view:'document-compatibility',review:args.review,revision:entry.revision},context.signal)
-            : await this.withSavedDocument(this.documentReadPath(context,path!),context.signal,async({id,...saved},engine)=>{
+            : await this.readSavedTarget(path!,context,async({id,...saved},engine)=>{
               if (saved.format==='pdf') throw new Error('当前格式不支持此兼容检查');
               const content=await reviewDocument(engine,id,{source:'saved',binding:id,revision:0,version:saved.version},
                 args.review,this.reviews(),context.signal);
-              if (this.documentReadPath(context,path!)!==saved.path || versionOf(this.files.readFileSync(saved.path))!==saved.version)
-                throw new Error('磁盘版本已变化，请重新读取');
               return {document:{...saved,source:'disk'},content};
             });
           context.signal.throwIfAborted();
@@ -3740,7 +3756,7 @@ export class Documents {
                 }
                 return output;
               }
-              return this.withSavedDocument(side.path!, context.signal, async ({ id, ...saved }, engine) => {
+              return this.readSavedTarget(side.path!, context, async ({ id, ...saved }, engine) => {
                 if (saved.format !== 'pptx') throw new Error('比较双方都需要是 PPTX 演示文稿。');
                 return run(id, { ...saved, readSource: 'saved' }, engine);
               });
@@ -3788,14 +3804,9 @@ export class Documents {
             })()
             : entry ? entry.format === 'xlsx' ? await activeWorkbook()
             : await this.preview(entry.id, readRequest(entry.format), context.signal)
-            : await this.withSavedDocument(this.documentReadPath(context,path!), context.signal, async ({ id, ...document }, provider) => ({
+            : await this.readSavedTarget(path!, context, async ({ id, ...document }, provider) => ({
               document: { ...document, source: 'disk', ...(document.format === 'pptx' ? {readSource:'saved'} : {}) }, content: document.format === 'pdf' ? await pdfQuery({id,...document},provider) : document.format === 'xlsx'
-                ? await readWorkbookAst(args, { id, ...document }, async request => {
-                  const result = await provider.project(id, request, context.signal);
-                  if (versionOf(this.files.readFileSync(path!)) !== document.version)
-                    throw Object.assign(new Error('已保存的工作簿已更改，请重新读取'), { code:'XLSX_STALE_READ' });
-                  return result;
-                })
+                ? await readWorkbookAst(args, { id, ...document }, request => provider.project(id, request, context.signal))
                 : await provider.project(id, { ...readRequest(document.format),
                 ...(document.format === 'docx' ? { snapshotKey: JSON.stringify([document.path, document.version]) } : {}) }, context.signal),
             }));
@@ -3834,7 +3845,7 @@ export class Documents {
           return { image, format:source.format, identity, source:source.format==='docx' && wordReadSource(source.revision !== undefined ? {id:source.id,revision:source.revision} : {path:source.path!,version:source.version},'document_render',scope) };
         };
         const rendered = entry ? await render(this.view(document(args,context)),await this.engine(entry))
-          : await this.withSavedDocument(this.documentReadPath(context,path!),context.signal,render);
+          : await this.readSavedTarget(path!,context,render);
         context.signal.throwIfAborted();
         const published=rendered.image();
         const detail='pdfImage' in published ? {pdfImage:published.pdfImage} : undefined;
