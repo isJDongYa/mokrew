@@ -119,6 +119,7 @@ async function preferences(c,t,press){
     await t.shot(label);
     return state;
   };
+  let launches=0;
   const launch=async()=>{
     if(press)await press('文件',setting);
     else{
@@ -130,7 +131,7 @@ async function preferences(c,t,press){
           icon:n.querySelector('.icon').style.getPropertyValue('--icon')};
       }+')('+q(menu)+')');
       assert.ok(last.last);assert.match(last.icon,/settings\.svg/u);
-      await t.idle();await t.shot('menu');await t.click(menu);
+      await t.idle();await t.shot('menu-'+ ++launches);await t.click(menu);
     }
     await d.observe(dialog);
   };

@@ -94,7 +94,7 @@ async function verify(c,t){
     if(cancel){await untouched('cancelled picker');return}
     await d.observe(form+' .word-background-sample');
   };
-  const sample=async mode=>{
+  const sample=async (mode,stage)=>{
     const details=await look(async form=>{
       const n=document.querySelector(form);
       const box=n.querySelector('.word-background-sample'),image=new Image();
@@ -103,7 +103,7 @@ async function verify(c,t){
       return {pixels:[image.naturalWidth,image.naturalHeight],size:box.style.backgroundSize,
         mode:n.querySelector('[name=backgroundMode]').value,caption:n.querySelector('.word-background-caption').innerText};
     },form);
-    log('sample '+mode,{details});await shotAt('sample-'+mode);
+    log('sample '+mode,{details});await shotAt('sample-'+stage+'-'+mode);
     assert.equal(details.mode,mode);assert.deepEqual(details.pixels,size);
     if(mode==='frame')assert.equal(details.size,'100% 100%');
     else assert.match(details.size,/^40%(?: auto)?$/u);
@@ -113,12 +113,12 @@ async function verify(c,t){
   };
   await choose('picker',true);
   await choose('preview');
-  await sample('frame');await d.fill('backgroundMode','tile');await sample('tile');
+  await sample('frame','preview');await d.fill('backgroundMode','tile');await sample('tile','preview');
   await click(form+' button[aria-label="取消"]');
   await c.until(()=>c.evaluate('!document.querySelector('+q(form)+')'),'picture draft cancelled');
   await untouched('cancelled preview');
   assert.equal(await t.selected(),'观测站');
-  await choose('apply');await sample('frame');
+  await choose('apply');await sample('frame','apply');
   await t.edit(d.submit);
   const mounted=async(label,on,scope=paper)=>{
     let rows;
@@ -145,9 +145,9 @@ async function verify(c,t){
   await click('.office-file-menu');await click('[role=menuitem][aria-label="打印预览"]');
   const check=print+' [data-word-print-option=background]';
   await d.observe(printed);
-  for(const on of [false,true,false]){
+  for(const [index,on] of [false,true,false].entries()){
     if(await t.value(check,'checked')!==on)await click(check);
-    await mounted('printed-'+on,on,printed);
+    await mounted('printed-'+index+'-'+on,on,printed);
   }
   await t.esc();await mounted('after-print',true);
   assert.equal(sha(readFileSync(file)),t.report.initial);
