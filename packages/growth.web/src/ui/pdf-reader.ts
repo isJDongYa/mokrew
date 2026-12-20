@@ -4312,7 +4312,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         }
       },undefined,['框选页面截图','Draw a page capture rectangle']);
     },
-    selectOcrRegion:(pick:(page:number,bounds:PdfPickBox)=>void)=>{
+    selectOcrRegion:(pick:(page:number,bounds:PdfPickBox)=>void,ended?:()=>void)=>{
       if(viewport.hasAttribute('data-pdf-pan'))setHand(false);
       clearOcrRegion();
       window.getSelection()?.removeAllRanges();
@@ -4325,7 +4325,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         ocrRegion={page,bounds};
         paintOcrRegion(slot,bounds);
         pick(page,bounds);
-      },undefined,undefined,undefined,['框选识别范围','Draw OCR region']);
+      },undefined,ended,undefined,['框选识别范围','Draw OCR region']);
     },
     openView: () => ({ pageNumber: current, zoom: zoomPercent() / 100 }),
     // Derive the quotation from visible glyph centres. Do not copy document text

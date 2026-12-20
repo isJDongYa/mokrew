@@ -2820,6 +2820,7 @@ try {
       pdfLocalObjects: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalObjectsDesktop'],
       pdfLocalLayers: ['./check-pdf-local-desktop.mjs', 'pdfLocalLayersFixtures', 'checkPdfLocalLayersDesktop'],
       pdfBatchOcr: ['./check-pdf-local-desktop.mjs', 'pdfBatchOcrFixtures', 'checkPdfBatchOcrDesktop'],
+      pdfRestrictedRegion: ['./check-pdf-local-desktop.mjs','pdfRegionTextFixtures','checkPdfRestrictedRegionDesktop'],
       pdfRegionText: ['./check-pdf-local-desktop.mjs', 'pdfRegionTextFixtures', 'checkPdfRegionTextDesktop'],
       pdfLocalRegion: ['./check-pdf-local-desktop.mjs', 'pdfLocalRegionFixtures', 'checkPdfLocalRegionDesktop'],
       pdfLocalGridRoute: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalGridRouteDesktop'],
@@ -3500,6 +3501,11 @@ try {
        process.env.MOKREW_PDF_TEST_OFFLINE==='1' && process.execArgv.some(arg=>arg.endsWith('/check-pdf-local-offline.cjs')))) {
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.unshift(resolve('scripts/check-pdf-local-offline.cjs'));
+  } else if (!bundled && !pdfWeb && process.env.MOKREW_PDF_SCENARIO_ONLY==='1' &&
+      process.env.MOKREW_PDF_TEST_SCREEN_DENIED==='1' &&
+      /^pdfVisual(?:Wide|Compact)_pdf(?:RestrictedRegion|PageCapture)$/.test(process.env.MOKREW_PDF_SCENARIO??'')) {
+    environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
+    args.unshift(resolve('scripts/check-pdf-local-capture.cjs'));
   } else if (pdfWeb) args.push('--no-first-run','--no-default-browser-check',host.address.url);
   else if (!bundled) args.unshift(app);
   // For unbundled PPTX benchmarks only. fileArguments treats absolute

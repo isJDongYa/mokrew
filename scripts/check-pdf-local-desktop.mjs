@@ -4754,7 +4754,9 @@ export async function checkPdfOfficeBatchDesktop(ctx) {
 }
 
 export const pdfRegionTextFixtures=[mixedScan,scanOnly];
-export async function checkPdfRegionTextDesktop(ctx) {
+export const checkPdfRegionTextDesktop=ctx=>regionReading(ctx,true);
+export const checkPdfRestrictedRegionDesktop=ctx=>regionReading(ctx,false);
+async function regionReading(ctx,checkClipboard) {
   const {evaluate,hit,ui,shot,project,until,host}=ctx;
   const pop='.pdf-region-text[open] ';
   const select=async (file,rect,dimensions)=>{
@@ -4765,6 +4767,8 @@ export async function checkPdfRegionTextDesktop(ctx) {
     await hit('open local tools',tab('工具'));
     await pointClick(ctx,await expose(ctx,'区域取字'));
     await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfDrawing==="ocr-area"'),'arm the region picker');
+    const focus=()=>evaluate('({tag:document.activeElement.tagName,label:document.activeElement.getAttribute("aria-label"),cls:document.activeElement.className})');
+    const trigger=await focus();
     await paperDrag(ctx,...rect,...dimensions);
     const ready=await until(()=>evaluate(ui(pop+'textarea:enabled')+'?.value || '+ui(pop+'[role=status]')+'?.innerText?.replace("正在读取选区…","")'),
       'read native characters and recognize only the selected scan',45000);
@@ -4773,6 +4777,12 @@ export async function checkPdfRegionTextDesktop(ctx) {
     return {text:ready,async close(){
       await key(ctx,'Escape',27);
       await until(()=>evaluate('!'+ui(pop.trim())+' && !'+ui('.pdf-ocr-region')),'remove selection preview');
+      if(!checkClipboard){
+        const after=await focus();
+        console.log('Region focus',trigger,after);
+        assert.equal(after.tag,'BUTTON');
+        assert.equal(after.label,trigger.label);
+      }
       assert.deepEqual(await state(),before);
       assert.deepEqual(await read(ctx),tree);
       assert.deepEqual(readFileSync(join(project,file)),original);
@@ -4782,20 +4792,22 @@ export async function checkPdfRegionTextDesktop(ctx) {
   const mixed=await select(mixedScan,[16,257,423,190],[430,280]);
   assert.equal(mixed.text,'NATIVE ALPHA SCANNED BRAVO');
   await shot('pdf-extract-mixed');
-  const corrected='NATIVE ALPHA CORRECTED BRAVO';
-  const pasteboard=spawn(process.env.MOKREW_PDF_MACOS_IME_HELPER,['--test-clipboard',corrected],{stdio:['pipe','pipe','inherit']});
-  const done=once(pasteboard,'close'),lines=createInterface({input:pasteboard.stdout})[Symbol.asyncIterator]();
-  try {
-    assert.equal((await lines.next()).value,'ready clipboard');
-    await evaluate(ui(pop+'textarea')+'.value='+JSON.stringify(corrected)+';'+ui(pop+'textarea')+'.dispatchEvent(new Event("input",{bubbles:true}))');
-    await hit('copy corrected region',pop+action('复制文字'));
-    await until(()=>evaluate(ui(pop+'[role=status]')+'?.innerText.includes("已复制")'),'copy on actual desktop');
-    pasteboard.stdin.write(corrected+'\n');
-    assert.equal((await lines.next()).value,'matched clipboard');
-    await shot('pdf-extract-corrected');
-  } finally {
-    pasteboard.stdin.end('stop\n');
-    assert.equal((await done)[0],0);
+  if(checkClipboard){
+    const corrected='NATIVE ALPHA CORRECTED BRAVO';
+    const pasteboard=spawn(process.env.MOKREW_PDF_MACOS_IME_HELPER,['--test-clipboard',corrected],{stdio:['pipe','pipe','inherit']});
+    const done=once(pasteboard,'close'),lines=createInterface({input:pasteboard.stdout})[Symbol.asyncIterator]();
+    try {
+      assert.equal((await lines.next()).value,'ready clipboard');
+      await evaluate(ui(pop+'textarea')+'.value='+JSON.stringify(corrected)+';'+ui(pop+'textarea')+'.dispatchEvent(new Event("input",{bubbles:true}))');
+      await hit('copy corrected region',pop+action('复制文字'));
+      await until(()=>evaluate(ui(pop+'[role=status]')+'?.innerText.includes("已复制")'),'copy on actual desktop');
+      pasteboard.stdin.write(corrected+'\n');
+      assert.equal((await lines.next()).value,'matched clipboard');
+      await shot('pdf-extract-corrected');
+    } finally {
+      pasteboard.stdin.end('stop\n');
+      assert.equal((await done)[0],0);
+    }
   }
   await mixed.close();
   await closeCurrent(ctx,mixedScan);await ctx.openOffice(scanOnly,page(1));

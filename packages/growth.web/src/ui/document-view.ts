@@ -8928,17 +8928,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         protection: protectPdf,
         openOcr: () => showPdfInspector('ocr'),
         capturePage:obj(snapshot.pdfAccess).copy===false?undefined:capturePdfPage,
-        regionText:obj(snapshot.pdfAccess).copy===false?undefined:()=>{
+        regionText:obj(snapshot.pdfAccess).copy===false?undefined:anchor=>{
           const reader=pdfReader,signal=request?.signal,revision=document?.revision;
           if(!reader||!signal||revision===undefined)return;
+          const label=anchor.getAttribute('aria-label');
+          const restore=()=>{
+            if(signal.aborted||pdfReader!==reader||!host.isConnected||host.closest('[hidden]'))return;
+            const command=label&&ribbon.querySelector<HTMLElement>('button[aria-label="'+CSS.escape(label)+'"]:not(:disabled)');
+            const owner=command&&command.closest('[data-office-group="compact"]')?.querySelector<HTMLElement>('.office-group-trigger');
+            const target=owner||command||anchor;
+            (target.getClientRects().length?target:documentRoot).focus({preventScroll:true});
+          };
           reader.selectOcrRegion((page,region)=>{
-            showPdfRegionText(app,page,signal,()=>reader.clearOcrRegion(),async live=>{
+            showPdfRegionText(app,page,signal,()=>{reader.clearOcrRegion();restore()},async live=>{
               const result=await get({view:'ocr',page,region,extractRegion:true},live);
               if(result.document.revision!==revision || document?.revision!==revision)
                 throw new Error(local(['文档已修改，请重新选取。','The document changed. Select again.']));
               return {text:text(result.content.text),nativeCount:number(result.content.nativeCount),imageCount:number(result.content.imageCount)};
             },async live=>revision===(await app.api<View>('document.status',scope,live)).revision);
-          });
+          },restore);
         },
         editOcr: (page, blockRef, value) => preparePdfOcrCommand({ page, blockRef, text: value }, document?.revision ?? -1),
         openScan: () => showPdfInspector('scan'),
