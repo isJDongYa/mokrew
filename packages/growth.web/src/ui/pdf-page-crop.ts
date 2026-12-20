@@ -122,6 +122,10 @@ export function showPdfPageCrop(options: {
     }
     status.textContent = total + local([' 页 · 裁剪只改变可见范围，框外内容仍可能保留。移除内容请使用保护工具。',
       ' pages · Cropping changes visibility. Content outside the box may remain. Use protection tools for removal.']);
+    const targets = total <= 12 || scope.value === 'selected' ? active.join(', ')
+      : active[0]+'–'+active[total-1]+' '+(scope.selectedOptions[0]?.textContent??'');
+    status.textContent += local([' 页码 '+targets+'。关闭前可用「撤销」恢复各页原裁剪框。',
+      ' Pages '+targets+'. Use Undo before closing to restore each previous crop box.']);
     status.textContent+=' '+[...orientations].map(([a,count])=>a+'° × '+count).join(' · ');
     if (total > 1) status.textContent += ' ' + local(['各页按原裁剪边界的相同比例调整。','Applies the same proportions to each page’s current crop box.']);
   }
