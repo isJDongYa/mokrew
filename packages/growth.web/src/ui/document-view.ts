@@ -903,8 +903,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         metrics: wordPageMetrics(page),
         width: parseFloat(page.style.inlineSize),
         height: parseFloat(page.style.minBlockSize),
+        // Section and document endnotes sit directly in the body flow, outside
+        // the footnote tray. Their paragraph IDs belong to separate stories.
         spans: Array.from((roots[i] ?? page).querySelectorAll<HTMLElement>('p[data-paragraph]')).filter(p =>
-          !p.closest('[data-word-story],.word-page-notes,[data-word-text-box],.word-text-box-story')).map(p => ({
+          !p.closest('[data-word-story],.word-page-notes,.word-note-entry,.word-note-separator,[data-word-text-box],.word-text-box-story')).map(p => ({
           paragraphId: p.dataset.paragraph, start: wordFragmentStart(p),
           ...(p.hasAttribute('data-word-continues') ? { end: wordFragmentEnd(p) } : {}),
           ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),
