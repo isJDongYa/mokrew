@@ -1,3 +1,4 @@
+import { parentDirectory } from '@mokrew/contracts/file-observation';
 import type { FileReplaceReport, FileSearchReport, Workspace } from '@mokrew/contracts/schema';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
@@ -280,7 +281,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
       let path = reference.path;
       while (path.length > value.path.length && /[\\/]/u.test(path.slice(value.path.length))) {
         expanded.add(path);
-        path = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')));
+        path = parentDirectory(path);
       }
     }
     const tree = element('div', 'file-tree');

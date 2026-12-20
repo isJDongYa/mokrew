@@ -1,3 +1,4 @@
+import { parentDirectory } from '@mokrew/contracts/file-observation';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Template, TemplateSummary, ToolResult } from '@mokrew/contracts/schema';
@@ -196,6 +197,11 @@ export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: (
     const next = JSON.stringify([app.language, templates, query]);
     if (stamp === next) return;
     stamp = next;
+    // A collapsed prompt still participates in language-file search.
+    app.observeFiles(host, templates.flatMap(item => {
+      const variant = item.source === 'user' && item.variants?.[0];
+      return variant ? [{ kind: 'directory' as const, path: parentDirectory(variant.path) }] : [];
+    }));
     if (query !== activeQuery) {
       activeQuery = query;
       collapsedMatches.clear();
@@ -285,7 +291,7 @@ export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: (
     }
   }
   search.addEventListener('input', update);
-  return { key: '', update };
+  return { key: '', update, dispose: () => app.observeFiles(host, []) };
 }
 
 function emptySessionTool(app: Workbench, host: HTMLElement): Panel {

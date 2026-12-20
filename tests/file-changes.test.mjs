@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parentDirectory } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-observation.js';
 import { FileChanges } from '../dist/tree/node_modules/@mokrew/growth.files/dist/file-changes.js';
 import { workspaceSearch } from '../dist/tree/node_modules/@mokrew/growth.files/dist/workspace-search.js';
 
@@ -133,4 +134,58 @@ test('an active search recovers missed nested renames, without polling an unobse
   tick();
   assert.deepEqual(probes, []);
   assert.equal(files.trackSearch(root), undefined);
+});
+
+test('host paths keep their separator and volume when observing a library directory', () => {
+  assert.equal(parentDirectory('/tasks/a\\b/SKILL.md'), '/tasks/a\\b');
+  assert.equal(parentDirectory('/notes.txt'), '/');
+  assert.equal(parentDirectory('C:\\notes.txt'), 'C:\\');
+  assert.equal(parentDirectory('C:/notes.txt'), 'C:/');
+  assert.equal(parentDirectory('\\\\host\\volume\\test\\PROMPT.md'), '\\\\host\\volume\\test');
+});
+
+test('visible library directories reconcile missed changes while unrelated profile paths stay private', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'] });
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-library-')));
+  const data = join(root, 'profile');
+  const skills = join(data, 'skills');
+  const templates = join(data, 'templates');
+  const skill = join(skills, 'example');
+  const prompt = join(templates, 'team', 'guide');
+  const unrelated = join(data, 'sessions');
+  for (const path of [skill, prompt, unrelated]) mkdirSync(path, { recursive: true });
+  const changes = new FileChanges({ realpathSync, statSync, watch: () => ({ on() {}, close() {} }) }, data, skills, templates);
+  t.after(() => { changes.close(); rmSync(root, { recursive: true, force: true }); });
+  const alias = join(skill, 'other');
+  symlinkSync(unrelated, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const client = randomUUID();
+  const workspace = changes.observe(client, [
+    ...[skill, prompt, unrelated, alias, data].map(path => ({ kind: 'directory', path })),
+    ...[root, skills, templates, prompt].map(path => ({ kind: 'tree', path })),
+  ]);
+  assert.deepEqual(Object.keys(workspace.paths).sort(), ['directory:' + skill, 'directory:' + prompt, 'tree:' + root].sort());
+  const tick = () => {
+    t.mock.timers.tick(4000);
+    t.mock.timers.tick(65);
+    const state = changes.snapshot(client);
+    assert.equal(state.paths['tree:' + root], workspace.paths['tree:' + root]);
+    return state;
+  };
+  writeFileSync(join(skill, 'outside.md'), 'draft');
+  utimesSync(skill, 10, 10);
+  const added = tick();
+  assert.ok(added.skills > workspace.skills);
+  assert.equal(added.templates, workspace.templates);
+  rmSync(join(skill, 'outside.md'));
+  const removed = tick();
+  assert.ok(removed.skills > added.skills);
+  writeFileSync(join(prompt, 'PROMPT.fr.md'), 'exemple');
+  utimesSync(prompt, 10, 10);
+  const localized = tick();
+  assert.equal(localized.skills, removed.skills);
+  assert.ok(localized.templates > removed.templates);
+  changes.observe(client, []);
+  utimesSync(skill, 30, 30);
+  t.mock.timers.tick(4100);
+  assert.equal(changes.snapshot().skills, localized.skills);
 });

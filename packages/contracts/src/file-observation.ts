@@ -16,3 +16,11 @@ export interface FileObservationSource {
 }
 
 export const fileObservationKey = ({ kind, path }: FileObservation): string => kind + ':' + path;
+
+// Paths come from the host, which may use a different separator than the UI.
+export function parentDirectory(path: string): string {
+  const separator = path.startsWith('/') || !path.includes('\\') ? '/' : '\\';
+  const end = path.lastIndexOf(separator);
+  if (end < 0) return '';
+  return path.slice(0, end === 0 || end === 2 && path[1] === ':' ? end + 1 : end);
+}

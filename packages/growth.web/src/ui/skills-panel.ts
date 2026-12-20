@@ -1,3 +1,4 @@
+import { parentDirectory } from '@mokrew/contracts/file-observation';
 import type { Skill, SkillEntry } from '@mokrew/growth.skills/skills';
 import { button, element, icon, resourceIcon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
@@ -14,6 +15,12 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
   let load: AbortController | undefined;
   let loaded = '';
   const expanded = new Set<string>();
+  const directories = new Map<HTMLButtonElement, string>();
+  function observeBranches(): void {
+    const paths = [...directories].filter(([trigger]) =>
+      trigger.getAttribute('aria-expanded') === 'true' && !trigger.closest('[hidden]'));
+    app.observeFiles(host, paths.map(([, path]) => ({ kind: 'directory', path })));
+  }
   const refresh = button(app.tr('reload'), () => { void update(true) }, 'refresh-cw', 'window-action');
 
   function open(skill: Skill, path: string): void {
@@ -22,8 +29,10 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
     app.act(() => app.openPath(path, undefined, undefined, owner, skill.scope === 'bundled'));
   }
 
-  function branch(skill: Skill, directory: string | undefined, trigger: HTMLButtonElement, children: HTMLElement,
+  function branch(skill: Skill, entry: SkillEntry | undefined, trigger: HTMLButtonElement, children: HTMLElement,
     populate: (entries: SkillEntry[]) => void, signal: AbortSignal): void {
+    const directory = entry?.relativePath;
+    if (skill.scope === 'user') directories.set(trigger, entry?.path ?? parentDirectory(skill.path));
     const key = JSON.stringify([skill.id, directory]);
     children.id = 'echo-skill-files-' + crypto.randomUUID();
     trigger.setAttribute('aria-controls', children.id);
@@ -41,8 +50,10 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
         if (signal.aborted) return;
         scanned = true;
         children.replaceChildren();
-        if (entries.length) populate(entries);
-        else children.append(element('div', 'skill-files-message muted', app.tr('pickerEmpty')));
+        if (entries.length) {
+          populate(entries);
+          observeBranches();
+        } else children.append(element('div', 'skill-files-message muted', app.tr('pickerEmpty')));
       }).catch(error => {
         if (!signal.aborted) children.replaceChildren(element('div', 'skill-files-message danger',
           error instanceof Error ? error.message : String(error)));
@@ -51,6 +62,7 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
     trigger.addEventListener('click', () => {
       if (!expanded.delete(key)) expanded.add(key);
       showBranch();
+      observeBranches();
     });
     showBranch();
   }
@@ -70,7 +82,7 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
     if (directory) {
       const children = element('div', 'skill-files');
       row.append(children);
-      branch(skill, entry.relativePath, control, children,
+      branch(skill, entry, control, children,
         entries => children.append(...entries.map(entry => fileEntry(skill, entry, depth + 1, signal))), signal);
     }
     return row;
@@ -115,7 +127,9 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
       const active = document.activeElement instanceof HTMLElement && rows.contains(document.activeElement)
         ? document.activeElement : undefined;
       const scroll = rows.scrollTop;
+      directories.clear();
       rows.replaceChildren(...catalog.map(skill => skillEntry(skill, signal)));
+      observeBranches();
       rows.scrollTop = scroll;
       if (active) {
         const restored = [...rows.querySelectorAll<HTMLButtonElement>('button')].find(button =>
@@ -134,5 +148,8 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
     }
   }
 
-  return { key: '', headerAction: refresh, update: () => { void update() }, dispose: () => lifecycle.abort() };
+  return { key: '', headerAction: refresh, update: () => { void update() }, dispose: () => {
+    lifecycle.abort();
+    app.observeFiles(host, []);
+  } };
 }

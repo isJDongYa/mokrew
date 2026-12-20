@@ -61,7 +61,9 @@ export class FileChanges {
       // Resolve through the parent when the file or directory is temporarily absent.
       const resolved = this.resolvePath(path);
       if (this.protected(resolved) || this.protected(resolve(path))) {
-        if (kind !== 'file' || ![this.skills, this.templates].some(library =>
+        // A visible library branch can observe its own directory. Never allow
+        // a recursive subscription or an alias crossing the library boundary.
+        if (kind === 'tree' || ![this.skills, this.templates].some(library =>
           inside(library.resolved, resolved) && inside(library.path, resolve(path)))) continue;
       }
       const existing = previous?.paths.get(key);
