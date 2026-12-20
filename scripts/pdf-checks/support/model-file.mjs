@@ -22,8 +22,8 @@ export function modelFile() {
     return add({ kind: 'stream', dict: dict(compress ? { ...entries, Filter: name('FlateDecode') } : entries),
       data: compress ? deflateSync(bytes) : bytes });
   };
-  function finish(root, info, id) {
-    return writePdfWithFullCrossReference(objects, { Root: root, Info: info, ID: [id, id] }, '2.0');
+  function finish(root, info, id, version = '2.0') {
+    return writePdfWithFullCrossReference(objects, { Root: root, Info: info, ...(id ? { ID: [id, id] } : {}) }, version);
   }
   return { add, replace, stream, finish };
 }
@@ -32,7 +32,7 @@ export function modelFile() {
 // to its own manifest and compare the actual views after opening both.
 export function modelInputs(folder, bytes, manifest, assets = {}) {
   function copy(label, data, metadata, files) {
-    const output = join(out, label);
+    const output = join(out, label, Array.isArray(entries) ? manifest.filename + '-case' : '');
     const path = join(output, 'input');
     mkdirSync(path, { recursive: true });
     const source = join(path, manifest.filename);
@@ -44,9 +44,11 @@ export function modelInputs(folder, bytes, manifest, assets = {}) {
       writeFileSync(join(path, file), value);
     }
     writeFileSync(join(path, 'manifest.json'), JSON.stringify(metadata, null, 2) + '\n');
-    return { source, bytes: data, output, manifest: metadata };
+    return { label, source, bytes: data, output, manifest: metadata };
   }
-  const original = JSON.parse(sample(join(folder, 'manifest.json')).toString());
+  const entries = JSON.parse(sample(join(folder, 'manifest.json')).toString());
+  const original = Array.isArray(entries) ? entries.find(item => item.filename === manifest.filename) : entries;
+  assert.ok(original, manifest.filename);
   const originalFiles = Object.fromEntries(Object.keys(assets).map(file => [file, sample(join(folder, file))]));
   return [
     copy('sample', sample(join(folder, manifest.filename)), original, originalFiles),

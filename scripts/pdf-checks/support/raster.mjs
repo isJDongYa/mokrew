@@ -15,11 +15,13 @@ export const environmentBonds={
     id==='mokrew.trait.environment.filesystem'?fs:undefined,
 };
 
-export async function paintPage(name,ast,pageNumber,scale,bonds=environmentBonds) {
+export async function paintPage(name,ast,pageNumber,scale,bonds=environmentBonds,inspectImage) {
   const view=reader(name,ast,{environmentBonds:bonds});
   const snapshot=await view.createPreviewSnapshot((_,key)=>'echo-resource:'+key,{pageOffset:pageNumber-1,pageLimit:1});
   const page=await images(snapshot.pages[0],async id=>{
-    const {buffer,mimeType}=await view.readImageResourceBuffer(id);
+    const resource=await view.readImageResourceBuffer(id);
+    if (inspectImage) await inspectImage(resource, () => view.readOriginalImageResourceBuffer(id));
+    const {buffer,mimeType}=resource;
     return 'data:'+mimeType+';base64,'+buffer.toString('base64');
   });
   const canvas=createCanvas(1,1);

@@ -8,8 +8,8 @@ import { compile, engine, fixtures, out, parse, sample, save, sha } from './runt
 
 const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSession');
 
-export async function comparePage(path, ast, stage, equivalent = file => file, number = 1) {
-  const { canvas: native, page } = await paintPage(path, ast, number, 1);
+export async function comparePage(path, ast, stage, equivalent = file => file, number = 1, inspectImage) {
+  const { canvas: native, page } = await paintPage(path, ast, number, 1, environmentBonds, inspectImage);
   const png = native.toBuffer('image/png');
   const external = execFileSync(process.env.MOKREW_TEST_PDFTOPPM ?? 'pdftoppm',
     ['-r', '72', '-f', String(number), '-l', String(number), '-singlefile', '-png', equivalent(path, ast.model, stage)],
@@ -25,14 +25,21 @@ export async function comparePage(path, ast, stage, equivalent = file => file, n
 // Only the independent comparison may substitute an equivalent encoding.
 // The editor always starts with the original bytes and a live AST.
 export async function compareEdit(file, label, command, equivalent) {
-  const input = sample(file), path = join(fixtures, file);
+  return compareFileEdit({ file, label, path: join(fixtures, file), input: sample(file), equivalent,
+    edit(doc, before) {
+      const edits = command(before);
+      for (const action of Array.isArray(edits) ? edits : [edits]) checkedEdit(doc, action);
+    },
+  });
+}
+
+export async function compareFileEdit({ file, path, input, label, edit, equivalent, inspectImage }) {
   const doc = open(path, input, { environmentBonds });
   let before, bytes;
   try {
-    before = await comparePage(path, doc.ast(), label + '-input', equivalent);
+    before = await comparePage(path, doc.ast(), label + '-input', equivalent, 1, inspectImage);
     const original = doc.ast();
-    const edits = command(before);
-    for (const edit of Array.isArray(edits) ? edits : [edits]) checkedEdit(doc, edit);
+    await edit(doc, before);
     const edited = doc.ast();
     assert.notStrictEqual(edited, original);
     bytes = Buffer.from(doc.serialize());
@@ -44,8 +51,8 @@ export async function compareEdit(file, label, command, equivalent) {
   const saved = readFileSync(output);
   const reopened = parse(saved);
   assert.deepEqual(Buffer.from(compile(reopened)), bytes);
-  const after = await comparePage(output, reopened, label + '-saved', equivalent);
+  const after = await comparePage(output, reopened, label + '-saved', equivalent, 1, inspectImage);
   assert.deepEqual(readFileSync(path), input);
   save(label + '-render', { file, source: sha(input), result: sha(saved), before: before.rendered, after: after.rendered });
-  return { before, after };
+  return { before, after, output };
 }
