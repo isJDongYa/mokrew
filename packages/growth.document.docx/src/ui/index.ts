@@ -7,6 +7,7 @@ export { wordVersionPreview } from './word-version-preview.js';
 export { openWordComparison, type WordComparison } from './word-compare-dialog.js';
 export type { WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 export { countWordBody, countWordParagraph, countWordText, plainWordSelection, revealWordOutline, showWordCount, wordOutlineFlow } from './word-reading-tools.js';
+export { createWordSelectionSurface } from './word-selection-surface.js';
 export { wordContextMenu, wordSelectionDialogs, type WordQuickSelection, type WordClipboardTarget } from './word-context-menu.js';
 export { createWordCopySelection, rememberWordFragment, wordClipboardEvent, wordClipboardMarkup, wordPasteFormats } from './word-clipboard.js';
 export { wordLogicalRevisions, wordRevisionMembers } from '@mokrew/docx-shared/revision-selection';

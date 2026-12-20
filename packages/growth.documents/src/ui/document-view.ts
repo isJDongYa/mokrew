@@ -52,7 +52,7 @@ import type { SheetWorkbench, SheetSelection } from '@mokrew/growth.document.xls
 import type { OfficeDisplay, OfficeFile, OfficeView } from '@mokrew/document/ui/office-workbench';
 
 import { readOfficeClipboard, type OfficeClipboardData, type OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
-import type { WordClipboardStyle, WordClipboardTarget as ClipboardTarget, WordQuickSelection, createWordCopySelection, createWordNavigation } from '@mokrew/growth.document.docx/ui';
+import type { WordClipboardStyle, WordClipboardTarget as ClipboardTarget, WordQuickSelection, createWordSelectionSurface, createWordCopySelection, createWordNavigation } from '@mokrew/growth.document.docx/ui';
 
 import { documentRefresh } from './document-refresh.js';
 import { documentInterface } from './document-interface.js';
@@ -222,6 +222,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   ribbon.hidden = reading.hidden = ruler.hidden = true;
   const documentRoot = element('div', 'document-body');
   let wrapPreview: ReturnType<typeof wordFloatingWrapPreview>;
+  let wordSurface: ReturnType<typeof createWordSelectionSurface>;
   let wordCopySelection: ReturnType<typeof createWordCopySelection>;
   let grouping: ReturnType<typeof wordGroupSelection>;
   const navigation = element('aside', 'office-side office-nav');
@@ -370,7 +371,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const roots = wordWindow?.roots() ?? wordPapers;
       const pages = wordPaperAddresses(wordPapers,roots);
       const explicit=editorUI.get('docx').wordPaperSelection(documentRoot);
-      const selection=explicit ?? (!wordEditable() ? visibleWordTextRange() : undefined);
+      const selection=explicit ?? (!wordEditable() ? wordSurface.visibleTextRange() : undefined);
       void get({ view: 'word-paper-positions', revision, serial, complete:!pending,
         viewId:paperViewId, primary:true, profile:wordLayoutProfile.id, missingFonts:!!editorUI.get('docx').missingWordFonts(wordTypography).length,
         environment:wordPaperEnvironment(),
@@ -800,34 +801,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         && number(start.offset) >= 0 && number(end.offset) >= 0) return selection as WordHistorySelection;
     } catch { /* Invalid persisted presentation metadata is ignored. */ }
   }
-  function visibleWordTextRange(): WordHistorySelection | undefined {
-    const selection = window.getSelection();
-    if (selection?.rangeCount && documentRoot.contains(selection.anchorNode) && documentRoot.contains(selection.focusNode)) {
-      const range = selection.getRangeAt(0);
-      const point = (node: Node, offset: number) => {
-        const owner = wordBodyParagraph(node);
-        return owner && !owner.closest('.word-page-story,.word-page-notes,[data-word-repeated-header]')
-          ? { paragraphId: owner.dataset.paragraph!, offset: editorUI.get('docx').wordSourceOffset(owner,{ node, offset }) } : undefined;
-      };
-      const start = point(range.startContainer, range.startOffset);
-      const end = point(range.endContainer, range.endOffset);
-      if (start && end) return { start, end,
-        backward: selection.anchorNode !== range.startContainer || selection.anchorOffset !== range.startOffset };
-    }
-  }
-  // Page virtualization can change the topmost visible page while the caret stays in another section.
-  function wordFocusElement(): HTMLElement | undefined {
-    const focus = window.getSelection()?.focusNode;
-    const owner = focus instanceof HTMLElement ? focus : focus?.parentElement;
-    if (owner && documentRoot.contains(owner) && owner.closest('[data-paragraph]')) return owner;
-  }
-  function sectionAt(node?: Element): string | undefined {
-    return node?.closest<HTMLElement>('[data-word-section]')?.dataset.wordSection
-      || node?.closest<HTMLElement>('.office-page[data-section]')?.dataset.section;
-  }
   function currentWordRange(): WordHistorySelection | undefined {
     if (!wordEditable() || wordTarget.picture || wordTarget.chart || wordTarget.diagram || wordTarget.shape) return undefined;
-    const range = editorUI.get('docx').wordPaperSelection(documentRoot) ?? visibleWordTextRange();
+    const range = editorUI.get('docx').wordPaperSelection(documentRoot) ?? wordSurface.visibleTextRange();
     if (wordTarget.textBox && !wordTextBoxParagraphs.has(text(wordTarget.paragraph?.id))) return;
     if (range) return range;
     if (wordTarget.revisionRange) return { ...wordTarget.revisionRange, backward:wordTarget.backward };
@@ -2612,7 +2588,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!pasteId || !caret || !document || document.revision === expected || interaction !== paperInteraction) return;
       const saved = document.revision;
       closeWordPasteResult = word.showWordPasteResult(app, documentRoot, choice, caret,
-        () => valid(saved), visibleWordAnchor, next => commit(next, saved, pasteId), () => { closeWordPasteResult = undefined });
+        () => valid(saved), wordSurface.visibleAnchor, next => commit(next, saved, pasteId), () => { closeWordPasteResult = undefined });
     };
     if (revision !== undefined) await commit(mode, revision);
   }
@@ -2719,7 +2695,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       else app.alert(local(['选区跨越受保护或无法合并的结构，未粘贴。', 'Cannot paste across protected or incompatible document structures.']));
       return;
     }
-    const owner = wordBodyParagraph(window.getSelection()?.focusNode ?? null);
+    const owner = wordSurface.bodyParagraph(window.getSelection()?.focusNode ?? null);
     if (owner) selectWord(owner, window.getSelection());
     if (!wordClipboardSelection()) {
       if (range && input.plain) {
@@ -3426,7 +3402,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   function showWordShortcuts(){
     const root=documentRoot.ownerDocument;
-    const restore=editorUI.get('docx').wordPaperSelection(documentRoot)??visibleWordTextRange();
+    const restore=editorUI.get('docx').wordPaperSelection(documentRoot)??wordSurface.visibleTextRange();
     const revision=document?.revision;
     const title=local(['快捷键操作','Keyboard shortcuts']);
     const dialog=element('dialog','editor-close-dialog word-shortcuts');
@@ -4493,7 +4469,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const slidePrintButton = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'printer');
   const wordNavigation = button(local(['文档导航', 'Document navigation']), () => toggle('navigation'), 'panel-left');
   const setWordLayout = (layout: WordLayout) => {
-    const range = visibleWordTextRange();
+    const range = wordSurface.visibleTextRange();
     wordViewportToRestore = wordViewportAnchor();
     wordLayout = wordLayout === layout ? 'pages' : layout;
     localStorage.setItem(wordLayoutKey, wordLayout);
@@ -4505,7 +4481,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const wordOutlineLayout = button(local(['大纲视图', 'Outline view']), () => setWordLayout('outline'), 'list-tree');
   const toggleWordBreakRules = () => {
     if (document?.format !== 'docx' || paperInput.composing || wordStoryEdit) return;
-    const range = visibleWordTextRange();
+    const range = wordSurface.visibleTextRange();
     wordViewportToRestore = wordViewportAnchor();
     clearPaperPositions();
     wordLayoutProfile = wordLayoutProfile===editorUI.get('docx').docxLayoutProfiles.standard ? editorUI.get('docx').docxLayoutProfiles.desktop : editorUI.get('docx').docxLayoutProfiles.standard;
@@ -4993,7 +4969,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const live=window.getSelection();
     const pageOf=(node?:Node|null)=>Number(node?.parentElement?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1;
     const pages=selection ? Math.abs(pageOf(live?.focusNode)-pageOf(live?.anchorNode))+1 : wordPapers.length;
-    editorUI.get('docx').showWordCount(tools, anchor, selection, obj(snapshot.word), pages, selection ? wordQuickSelection()?.parts : undefined,wordFileReturn());
+    editorUI.get('docx').showWordCount(tools, anchor, selection, obj(snapshot.word), pages, selection ? wordSurface.read()?.parts : undefined,wordFileReturn());
   }
   function locateWordTarget(anchor:HTMLElement) {
     const original=currentWordRange(), revision=document?.revision;
@@ -6154,7 +6130,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const validFormatting = () => sameFormattingObject() && editorUI.get('pptx').sameSlideTextRange(formattingRange, slideTextRange);
     let undoFormatPreview: (() => void) | undefined;
     const paperRange = document.format === 'docx' && wordEditable() ? currentWordRange() : undefined;
-    if (paperRange) wordSection = sectionAt(wordFocusElement()) ?? wordSection;
+    if (paperRange) wordSection = wordSurface.sectionAt(wordSurface.focusElement()) ?? wordSection;
     const insertionPoint = paperRange && paperRange.start.paragraphId === wordTarget.paragraph?.id
       && paperRange.start.paragraphId === paperRange.end.paragraphId && paperRange.start.offset === paperRange.end.offset;
     const wordRibbonTarget = insertionPoint ? { ...wordTarget, typingFormat: wordTyping?.paragraphId === paperRange.start.paragraphId
@@ -6216,7 +6192,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (cells) await copyWordText(cells.plain, cells.html);
             return;
           }
-          const selected = wordQuickSelection();
+          const selected = wordSurface.read();
           if (selected?.plain) await copyWordText(selected.plain, selected.html,selected.range);
           else {
             const value = wordClipboardSelection();
@@ -8334,7 +8310,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const hasRevisions = list(word.revisions).length > 0;
     const selection = !merged && wordEditable() ? currentWordRange() : undefined;
     const selectedWord = selection && editorUI.get('docx').wordPrintSelection(word,selection);
-    const focus = selection && wordFocusElement();
+    const focus = selection && wordSurface.focusElement();
     const caretPage = focus?.checkVisibility() && focus.getBoundingClientRect().bottom > documentRoot.getBoundingClientRect().top
       && focus.getBoundingClientRect().top < documentRoot.getBoundingClientRect().bottom
       ? Number(focus.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) : undefined;
@@ -9114,7 +9090,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
     }
     if (cellRange) start = end = 0;
-    const section = sectionAt(node) || wordSection;
+    const section = wordSurface.sectionAt(node) || wordSection;
     const editingBoxText = wordTextBoxParagraphs.has(paragraph);
     const activeObject = pictureElement ?? (editingBoxText ? undefined : graphicElement) ?? equationElement;
     if (!equationChanged && wordTarget.paragraph === block && wordTarget.picture === picture && wordTarget.chart === chart && wordTarget.diagram === diagram
@@ -9583,100 +9559,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!revealed) app.showReferenceExcerpt(value, true);
   }
 
-  function wordBodyParagraph(node: Node | null): HTMLElement | undefined {
-    const paragraph = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('p[data-paragraph], [data-word-paper-text]');
-    return paragraph && documentRoot.contains(paragraph) && (!paragraph.closest('.word-page-notes') || wordNoteParagraphs.has(paragraph.dataset.paragraph ?? ''))
-      ? paragraph : undefined;
-  }
-
-  function visibleWordAnchor(rect: DOMRect): DOMRect | undefined {
-    const viewport = documentRoot.getBoundingClientRect();
-    const left = Math.max(rect.left, viewport.left);
-    const top = Math.max(rect.top, viewport.top);
-    const right = Math.min(rect.right, viewport.right);
-    const bottom = Math.min(rect.bottom, viewport.bottom);
-    if (right >= left && bottom > top && documentRoot.isConnected) return new DOMRect(left, top, right - left, bottom - top);
-  }
-
-  function mountWordNoteParagraphs(pages: HTMLElement[], word: Fields): void {
-    const editable = wordEditable() && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true;
-    const notes = new Map(['footnote', 'endnote'].flatMap(type => list(word[type + 's'])
-      .map(note => [type + ':' + text(note.id), list(note.blocks).filter(block => block.type === 'paragraph' && block.inParagraph !== true)] as const)));
-    for (const page of pages) for (const node of page.querySelectorAll<HTMLElement>('[data-word-note-paragraph]')) {
-      delete node.dataset.inlineEditable;
-      if (!editable) { delete node.dataset.wordPaperText; continue }
-      const key = node.closest<HTMLElement>('[data-word-note-key]')?.dataset.wordNoteKey ?? '';
-      const [noteType, noteId] = key.split(':');
-      const paragraph = Number(node.dataset.wordNoteParagraph);
-      const block = notes.get(key)?.[paragraph];
-      if (!block || !noteId || (noteType !== 'footnote' && noteType !== 'endnote')) continue;
-      const id = editorUI.get('docx').wordNoteParagraphId(noteType, noteId, paragraph);
-      node.dataset.paragraph = id;
-      node.dataset.wordPaperText = '';
-      wordNodes.set(id, { ...block, id });
-      wordNoteParagraphs.set(id, { noteType, noteId, paragraph });
-    }
-  }
-
-  function wordQuickSelection(event?: MouseEvent, context = false, includeCaret = false): WordQuickSelection | undefined {
-    if (!wordEditable() || document?.format !== 'docx') return;
-    const active = window.document.activeElement;
-    const inline = event ? event.target : active;
-    if (inline instanceof HTMLTextAreaElement && inline.matches('.document-inline-input') && documentRoot.contains(inline)) {
-      const owner = wordBodyParagraph(inline);
-      const id = owner?.dataset.paragraph;
-      const paragraph = id && wordNodes.get(id);
-      if (!id || !paragraph) return;
-      const start = inline.selectionStart, end = inline.selectionEnd;
-      const rect = inline.getBoundingClientRect();
-      const x = event ? Math.max(0, Math.min(rect.width - 1, event.clientX - rect.left)) : 0;
-      const y = event ? Math.max(0, Math.min(rect.height - 1, event.clientY - rect.top)) : 0;
-      const source = { ...paragraph, text: inline.value,
-        runs: replaceRunText(list(paragraph.runs), inline.value) };
-      return { range: { ...editorUI.get('docx').wordParagraphSelection(id, start, end), backward: inline.selectionDirection === 'backward' },
-        parts: [{ paragraph: source, start, end }], plain: inline.value.slice(start, end), html: '',
-        anchor: () => {
-          if (!inline.isConnected) return;
-          const current = inline.getBoundingClientRect();
-          return visibleWordAnchor(new DOMRect(current.left + x, current.top + y, 1, 14));
-        } };
-    }
-    const live = window.getSelection();
-    let source = live?.rangeCount ? live.getRangeAt(0) : undefined;
-    if (context && event && (!source || source.collapsed || event.button === 2 && ![...source.getClientRects()].some(rect =>
-      event.clientX >= rect.left - 1 && event.clientX <= rect.right + 1 && event.clientY >= rect.top && event.clientY <= rect.bottom))) {
-      const caret = window.document.caretRangeFromPoint(event.clientX, event.clientY);
-      if (!caret || !wordBodyParagraph(caret.startContainer)) return;
-      source = caret;
-      live?.setBaseAndExtent(caret.startContainer, caret.startOffset, caret.startContainer, caret.startOffset);
-    }
-    if (!source || !context && !includeCaret && source.collapsed) return;
-    const first = wordBodyParagraph(source.startContainer), last = wordBodyParagraph(source.endContainer);
-    if (!first?.dataset.paragraph || !last?.dataset.paragraph) return;
-    const firstId = first.dataset.paragraph, lastId = last.dataset.paragraph;
-    const start = editorUI.get('docx').wordSourceOffset(first, { node: source.startContainer, offset: source.startOffset });
-    const end = editorUI.get('docx').wordSourceOffset(last, { node: source.endContainer, offset: source.endOffset });
-    const selected = source.cloneRange();
-    const backward = live?.direction === 'backward';
-    const ids = firstId === lastId ? [firstId] : [...new Set([...documentRoot.querySelectorAll<HTMLElement>('p[data-paragraph]')]
-      .filter(node => wordBodyParagraph(node) === node && selected.intersectsNode(node)).map(node => node.dataset.paragraph!))];
-    const parts = ids.flatMap(paragraphId => {
-      const paragraph = wordNodes.get(paragraphId);
-      if (!paragraph) return [];
-      const from = paragraphId === firstId ? start : 0;
-      const to = paragraphId === lastId ? end : text(paragraph.text).length;
-      return from < to || selected.collapsed ? [{ paragraph, start: from, end: to }] : [];
-    });
-    if (!parts.length) return;
-    return { range: editorUI.get('docx').wordPaperSelection(documentRoot) ?? { start: { paragraphId: firstId, offset: start }, end: { paragraphId: lastId, offset: end }, backward },
-      parts, plain: editorUI.get('docx').plainWordSelection(documentRoot, live), html: editorUI.get('docx').wordClipboardMarkup(live, wordNodes),
-      anchor: () => {
-        const rectangles = [...selected.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
-        const rect = backward ? rectangles[0] : rectangles.at(-1);
-        return rect && visibleWordAnchor(rect);
-      } };
-  }
-
   async function prepareWordQuickAction(selection: WordQuickSelection): Promise<boolean> {
     await commitInlineWordInput();
     return !disposed && wordEditable() && selection.parts.every(({ paragraph }) =>
@@ -9729,7 +9611,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const word = obj(snapshot.word);
     const protection = obj(obj(word.settings).documentProtection);
     if (protection.enforcement===true && protection.edit!=='readOnly') return;
-    const selected = wordQuickSelection(event);
+    const selected = wordSurface.read('selection', event);
     if (selected && !editorUI.get('docx').wordRangeAllowed(word,selected.parts)) return;
     if (!selected?.plain.trim() || !selected.anchor()) return;
     const toolbar = wordQuickFormatToolbar(selected, word);
@@ -9779,9 +9661,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!toolbar) return;
     const anchor = () => {
       const first = [...documentRoot.querySelectorAll<HTMLElement>('[data-word-cell-selected]')]
-        .find(cell => visibleWordAnchor(cell.getBoundingClientRect()));
+        .find(cell => wordSurface.visibleAnchor(cell.getBoundingClientRect()));
       const bounds = first?.getBoundingClientRect();
-      return bounds && visibleWordAnchor(new DOMRect(bounds.left + 12, bounds.top - 22, Math.max(4, bounds.width - 24), bounds.height + 44));
+      return bounds && wordSurface.visibleAnchor(new DOMRect(bounds.left + 12, bounds.top - 22, Math.max(4, bounds.width - 24), bounds.height + 44));
     };
     if (anchor()) closeWordFormatBar = app.popups.toolbar(anchor, toolbar,
       () => { closeWordFormatBar = undefined }, undefined, documentRoot);
@@ -9900,7 +9782,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const word = obj(snapshot.word);
         if (!wordEditable() || !document || word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true
           || wordBoxTool || wordTableBorderMode || wordFormatBrush) return;
-        const text = wordQuickSelection();
+        const text = wordSurface.read();
         if (!text?.plain || !writable(text.range.start.paragraphId)) return;
         const { start, end } = text.range;
         const body = list(word.blocks);
@@ -10044,7 +9926,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (word.trackChanges===true || obj(obj(word.settings).documentProtection).enforcement===true) return;
     const cell=editorUI.get('docx').wordCell(target);
     if (!cell || cell.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable!==wordTarget.table.id) return;
-    const selection = !wordTarget.cellRange && wordQuickSelection();
+    const selection = !wordTarget.cellRange && wordSurface.read();
     if (selection && selection.plain.trim() && selection.parts.length === 1
       && selection.parts[0]?.paragraph?.id === wordTarget.paragraph?.id && editorUI.get('docx').wordRangeAllowed(word, selection.parts)) {
       const textBar = wordQuickFormatToolbar(selection, word);
@@ -10074,7 +9956,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const nextDrawing = nextWordFloatingObject(event.clientX, event.clientY);
     const picture = target.closest<HTMLElement>('[data-word-picture]');
-    const selection = picture ? undefined : wordQuickSelection(event, true);
+    const selection = picture ? undefined : wordSurface.read('context', event);
     if (picture) window.getSelection()?.removeAllRanges();
     const range = selection?.range;
     const retained = range && range.start.paragraphId === range.end.paragraphId ? { start: range.start.offset, end: range.end.offset } : undefined;
@@ -10093,7 +9975,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         special: (selected, point) => wordPasteSpecial(documentRoot, false, selected, point),
         painter: selectionPainter, persistent: () => !!wordFormatBrush?.persistent && !wordFormatBrush.marker,
         stopReading: utterance ? stopReading : undefined, read: readSelectedWord,
-        followLink: followWordLink, paragraph: wordBodyParagraph, spelling: wordSpelling, replace: replaceWordSuggestion,
+        followLink: followWordLink, paragraph: wordSurface.bodyParagraph, spelling: wordSpelling, replace: replaceWordSuggestion,
       },
       picture: {
         drawings: wordPictures, crop: startWordPictureCrop, select: selectWord,
@@ -10615,7 +10497,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           return;
         }
-        const caret = paperBlank && wordBodyParagraph(selection?.focusNode ?? null);
+        const caret = paperBlank && wordSurface.bodyParagraph(selection?.focusNode ?? null);
         // A text box needs its own tab stop for selecting and moving the object.
         // Once the user places a text range inside it, focus the editing host
         // before the first IME input and keep both endpoints in their original order.
@@ -10640,7 +10522,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         // A new paper selection may arrive after edit permission but before
         // the edit projection is mounted. Prefer it to the saved reading range.
         if (switchingMode && restoreWordSelection && document?.format === 'docx' && !cells && event.target.closest('[data-paragraph]')) {
-          const range = editorUI.get('docx').wordPaperSelection(documentRoot) ?? visibleWordTextRange();
+          const range = editorUI.get('docx').wordPaperSelection(documentRoot) ?? wordSurface.visibleTextRange();
           if (range) {
             wordModeSelection = { revision: document.revision, range };
             if (wordEditable()) wordHistorySelection = range;
@@ -10649,7 +10531,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         selectWord(caret || event.target, selection, undefined, cells);
         flushWordRibbon();
         if (wordFormatBrush && paragraph && wordEditable()) {
-          const selected = wordQuickSelection(undefined, false, true);
+          const selected = wordSurface.read('caret');
           if(wordFormatBrush.marker && !selected?.plain)return;
           const ranges = selected?.parts.map(part => part.start === part.end
             ? { ...part, start: 0, end: text(part.paragraph?.text).length } : part);
@@ -10706,7 +10588,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (paperInput.composing || event.isComposing) return;
         if (wordTarget.cellRange && (event.shiftKey && event.key.startsWith('Arrow') || event.key.toLowerCase()==='a')) return;
         const selection = window.getSelection();
-        selectWord(event.target === documentRoot ? wordBodyParagraph(selection?.focusNode ?? null) : event.target, selection);
+        selectWord(event.target === documentRoot ? wordSurface.bodyParagraph(selection?.focusNode ?? null) : event.target, selection);
         if (event.shiftKey || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') showWordFormatBar();
         else closeWordFormatBar?.();
       }
@@ -10721,7 +10603,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (active !== documentRoot && !(active instanceof HTMLElement && active.isContentEditable && documentRoot.contains(active))) return;
       const selection = window.getSelection();
       if (!selection?.isCollapsed || !selection.rangeCount) return;
-      const owner = wordBodyParagraph(selection.focusNode);
+      const owner = wordSurface.bodyParagraph(selection.focusNode);
       if (owner && documentRoot.contains(owner)) selectWord(owner, selection);
     }, { signal: viewEvents.signal });
   }
@@ -10782,7 +10664,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document?.format !== 'docx' || !wordEditable() || event.detail !== 3 || event.button !== 0
       || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || !(event.target instanceof Element)
       || event.target.closest('button, input, select, [data-word-picture], [data-word-equation-ordinal]')) return;
-    const paragraph = wordBodyParagraph(event.target);
+    const paragraph = wordSurface.bodyParagraph(event.target);
     const id = paragraph?.dataset.paragraph;
     const model = id && wordNodes.get(id);
     if (!paragraph || !id || !model || !request || !placeWordRange?.(editorUI.get('docx').wordParagraphSelection(id, 0, text(model.text).length), true)) return;
@@ -10796,7 +10678,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!(pointer.buttons & 1)) { stop(); return }
       if (Math.hypot(pointer.clientX - event.clientX, pointer.clientY - event.clientY) < 4) return;
       const location = window.document.caretRangeFromPoint(pointer.clientX, pointer.clientY);
-      const next = location && wordBodyParagraph(location.startContainer);
+      const next = location && wordSurface.bodyParagraph(location.startContainer);
       const nextId = next?.dataset.paragraph;
       const nextModel = nextId && wordNodes.get(nextId);
       if (!next || !nextId || !nextModel || next.closest('[data-word-cell], .word-page-story, .word-note-entry, .word-text-box') !== container) return;
@@ -10940,7 +10822,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document?.format === 'docx' && wordEditable() && !event.defaultPrevented && !object
       && (navigator.platform.startsWith('Mac') ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
       && !event.altKey && !event.shiftKey && ['1','5','2'].includes(event.key) && event.target===documentRoot) {
-      const selected=wordQuickSelection(undefined,false,true);
+      const selected=wordSurface.read('caret');
       if (!selected) return;
       const {start,end}=selected.range;
       const word=obj(snapshot.word), first=wordNodes.get(start.paragraphId);
@@ -10977,7 +10859,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         return;
       }
       if(primary && !(mac?event.ctrlKey:event.metaKey) && !event.shiftKey && !event.altKey && event.key==='Enter' && !event.isComposing) {
-        const selected=wordQuickSelection(undefined,false,true);
+        const selected=wordSurface.read('caret');
         const word=obj(snapshot.word),start=selected?.range.start,end=selected?.range.end;
         if(selected && start && end && start.paragraphId===end.paragraphId && start.offset===end.offset
           && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement && editorUI.get('docx').wordRangeAllowed(word,selected.parts)
@@ -10992,7 +10874,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const special=primary && !event.shiftKey && key==='KeyV' && (mac ? event.ctrlKey && !event.altKey : event.altKey && !event.metaKey);
       const plain=primary && event.shiftKey && key==='KeyV' && (mac ? event.altKey && !event.ctrlKey : !event.altKey && !event.metaKey);
       if (plain || special) {
-        const selected=wordQuickSelection(undefined,false,true);
+        const selected=wordSurface.read('caret');
         const at=selected && wordClipboardSelection(selected.range);
         if (selected && at) {
           event.preventDefault();
@@ -11007,7 +10889,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (primary && !(mac?event.ctrlKey:event.metaKey) && !event.shiftKey &&
           (event.altKey ? key==='KeyM' : key==='KeyD'||key==='KeyK')) {
-        const selected=wordQuickSelection();
+        const selected=wordSurface.read();
         const dialog = selected && wordEditable() && editorUI.get('docx').wordSelectionDialogs(
           selected, wordQuickTools(selected), wordView, obj(snapshot.word), wordNodes, documentRoot,
         ).find(item => item.shortcut?.endsWith(key.slice(-1)));
@@ -11025,7 +10907,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && (navigator.platform.startsWith('Mac') ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
       && !event.altKey && (strikeKey || scriptKey || !event.shiftKey && ['b', 'i', 'u'].includes(event.key.toLowerCase()))
       && event.target === documentRoot) {
-      const selected = wordQuickSelection(undefined, false, true);
+      const selected = wordSurface.read('caret');
       if (!selected) return;
       const collapsed = selected.range.start.paragraphId === selected.range.end.paragraphId
         && selected.range.start.offset === selected.range.end.offset;
@@ -11168,7 +11050,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         closeWordPageStory();
         return;
       }
-      const frame = wordBodyParagraph(window.getSelection()?.focusNode ?? null)?.closest<HTMLElement>('[data-word-text-edit]');
+      const frame = wordSurface.bodyParagraph(window.getSelection()?.focusNode ?? null)?.closest<HTMLElement>('[data-word-text-edit]');
       if (frame) {
         event.preventDefault();
         window.getSelection()?.removeAllRanges();
@@ -11191,7 +11073,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (selection && editorUI.get('docx').wordPaperSelection(documentRoot)) {
           const direction=event.key === 'ArrowLeft' ? 'left' : 'right';
           const {anchorNode,anchorOffset,focusNode,focusOffset}=selection;
-          if (anchorNode && focusNode && wordBodyParagraph(anchorNode)!==wordBodyParagraph(focusNode)) {
+          if (anchorNode && focusNode && wordSurface.bodyParagraph(anchorNode)!==wordSurface.bodyParagraph(focusNode)) {
             // Blink can reverse an existing backward range across editable
             // blocks. Move only its active end and retain the user's anchor.
             selection.collapse(focusNode,focusOffset);
@@ -11215,7 +11097,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return;
     }
     if (event.key === 'F2' && event.target === documentRoot) {
-      const paragraph = wordBodyParagraph(window.getSelection()?.focusNode ?? null);
+      const paragraph = wordSurface.bodyParagraph(window.getSelection()?.focusNode ?? null);
       if (paragraph?.hasAttribute('data-inline-editable')) {
         event.preventDefault();
         editWordParagraph(paragraph);
@@ -11243,7 +11125,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     if (event.key === 'Tab' && wordEditable() && event.target instanceof Element
       && (event.target === documentRoot || !event.target.closest('input,textarea,select,[contenteditable]'))) {
-      const owner = event.target === documentRoot ? wordBodyParagraph(window.getSelection()?.focusNode ?? null) : event.target;
+      const owner = event.target === documentRoot ? wordSurface.bodyParagraph(window.getSelection()?.focusNode ?? null) : event.target;
       const current = owner && editorUI.get('docx').wordCell(owner);
       const tableId = current?.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable;
       if (current && tableId) {
@@ -12309,7 +12191,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           });
         }
         schedulePaperPositions();
-        mountWordNoteParagraphs(pages, word);
+        wordSurface.mountNotes(pages, word);
         const noteTarget = editorUI.get('docx').wordReadingOrder(pages, id, local, wordEditable());
         for (const region of pages.flatMap(page => [...page.querySelectorAll<HTMLElement>('[data-word-story]')])) {
           const header = region.dataset.wordStory === 'header';
@@ -12327,7 +12209,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           select: index => {
             const changed = wordPage !== index;
             wordPage = index;
-            wordSection = (editable && sectionAt(wordFocusElement())) || pages[index - 1]?.dataset.section || undefined;
+            wordSection = (editable && wordSurface.sectionAt(wordSurface.focusElement())) || pages[index - 1]?.dataset.section || undefined;
             localStorage.setItem(savedWord, String(index));
             wordWindow?.select(index);
             wordNav.select(index);
@@ -12386,7 +12268,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return pages[wordPage - 1]?.querySelector<HTMLTableElement>(selector) ?? undefined;
         };
         const rulerPage = () => {
-          const focused = wordFocusElement()?.closest<HTMLElement>('.office-page');
+          const focused = wordSurface.focusElement()?.closest<HTMLElement>('.office-page');
           if (focused && !focused.hidden && !wordTarget.picture) {
             const box = focused.getBoundingClientRect(), view = documentRoot.getBoundingClientRect();
             if (box.bottom > view.top && box.top < view.bottom) return focused;
@@ -12485,8 +12367,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             } };
         }, side => {
           const paper = rulerPage();
-          const focus = wordFocusElement();
-          const id = focus && paper?.contains(focus) ? sectionAt(focus) : paper?.dataset.section;
+          const focus = wordSurface.focusElement();
+          const id = focus && paper?.contains(focus) ? wordSurface.sectionAt(focus) : paper?.dataset.section;
           const section = paper && list(word.sections).find(item => item.id === id);
           if (!paper || !section || !wordEditable() || word.trackChanges === true
             || obj(obj(word.settings).documentProtection).enforcement === true) return;
@@ -13502,6 +13384,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     if (format === 'docx') {
       const word = editorUI.get('docx');
+      wordSurface = word.createWordSelectionSurface(documentRoot, paragraphs, wordEditable);
       wordFold = word.mountWordPropertyFold(propertiesTitle, inspector, local, () => {
         const range = currentWordRange();
         syncDisplay();
@@ -13509,7 +13392,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       });
       wordSearch = word.createWordSearch({
         app, host, documentRoot, signal: viewEvents.signal, tools, wordTarget, wordNodes, wordEditable,
-        currentWordRange, visibleWordAnchor,
+        currentWordRange, visibleWordAnchor: wordSurface.visibleAnchor,
         word: () => obj(snapshot.word), revision: () => document?.revision, editingStory: () => wordStoryEdit,
         navigationFind: () => wordNav.mode === 'find' && !navigation.hidden ? wordNav.find : undefined,
         refreshNavigation: () => wordNav.refreshSearch(),
@@ -13519,7 +13402,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         found: value => { lastFoundText = value; }, edit: command => applyCommand({ command }),
       });
       wordPageEditor = word.createWordPageEditor({
-        app, host, documentRoot, wordView, currentWordRange, wordEditable, wordFocusElement,
+        app, host, documentRoot, wordView, currentWordRange, wordEditable, wordFocusElement: wordSurface.focusElement,
         word: () => obj(snapshot.word), editing: () => wordStoryEdit, pages: () => wordPapers,
         page: () => wordPage, section: () => wordSection,
         paragraphIndex: id => wordPageStoryParagraphs.get(id)?.index,
@@ -13614,7 +13497,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         await pendingMutation;
         if (!document || document.format !== 'docx') return;
         const revision = document.revision;
-        const range = editorUI.get('docx').wordPaperSelection(documentRoot) ?? visibleWordTextRange();
+        const range = editorUI.get('docx').wordPaperSelection(documentRoot) ?? wordSurface.visibleTextRange();
         const textAt = (point: WordHistorySelection['start']) => wordNodes.get(point.paragraphId)?.text;
         const ends = range && [textAt(range.start), textAt(range.end)];
         if (wordReview.mode === 'markup') markupSelection = range && { revision, range };
@@ -13719,7 +13602,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const page=wordPapers[(wordCaretPage?.index??wordPage)-1];
         return {
           page,sections:list(obj(snapshot.word).sections).map(s=>text(s.id)),
-          section:wordCaretPage?sectionAt(wordFocusElement())??page?.dataset.wordSection:page?.dataset.wordSection,
+          section:wordCaretPage?wordSurface.sectionAt(wordSurface.focusElement())??page?.dataset.wordSection:page?.dataset.wordSection,
           track:obj(snapshot.word).trackChanges===true,
           enabled:document?.format==='docx' && document.mode==='edit' && !wordPageStatus.hidden,
         };
@@ -14415,7 +14298,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function preserveWordDockLayout() {
     if (document?.format !== 'docx') return;
     if (documentRoot.isConnected) {
-      const range = wordEditable() ? editorUI.get('docx').wordPaperSelection(documentRoot) : visibleWordTextRange();
+      const range = wordEditable() ? editorUI.get('docx').wordPaperSelection(documentRoot) : wordSurface.visibleTextRange();
       wordDockLocation = { revision: document.revision, range, top: documentRoot.scrollTop, left: documentRoot.scrollLeft,
         restoreSettings: editorUI.get('docx').preserveWordSettings(host) };
     }
@@ -14451,7 +14334,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (document?.format !== 'docx' || !wordEditable()) return;
       return () => {
         const revision = document?.revision;
-        const range = editorUI.get('docx').wordPaperSelection(documentRoot) ?? visibleWordTextRange();
+        const range = editorUI.get('docx').wordPaperSelection(documentRoot) ?? wordSurface.visibleTextRange();
         if (!range) return;
         return () => {
           if (!disposed && documentRoot.isConnected && document?.revision === revision && wordEditable()) {
