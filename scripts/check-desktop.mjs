@@ -2915,6 +2915,7 @@ try {
       pdfCompactDock: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfCompactDockDesktop'],
       pdfScope: ['./check-pdf-scope-desktop.mjs','pdfScopeFixtures','checkPdfScopeDesktop'],
       pdfPageCapture: ['./check-pdf-page-capture-desktop.mjs','pdfPageCaptureFixtures','checkPdfPageCaptureDesktop'],
+      pdfScanInput: ['./check-pdf-scan-input-desktop.mjs','scanInputFixtures','checkScanInput'],
       pdfEditCycle: ['./check-pdf-edit-cycle-desktop.mjs','editFixtures','checkEditCycle'],
       pdfPageReorder: ['./check-pdf-page-reorder-desktop.mjs', 'pdfPageReorderFixtures', 'checkPdfPageReorderDesktop'],
       pdfPageRotation: ['./check-pdf-page-rotation-desktop.mjs', 'pdfPageRotationFixtures', 'checkPdfPageRotationDesktop'],
@@ -11582,6 +11583,21 @@ try {
         ['comparison-32-indexed-dss.pdf',[trust]], ['comparison-32-malformed-dss.pdf',[trust]],
       ]) {
         await openOffice(name,canvas);
+        if(name===title){
+          const id=await activeDocument();
+          const status=()=>host.runtime.dispatch('document.status',{id});
+          const before=await status(),original=readFileSync(join(project,name));
+          const path=join(project,'cancelled-document-timestamp.pdf');
+          const abort=new AbortController();
+          const request=host.runtime.dispatch('document.pdfTimestamp',{workspace:workspace.id,id,revision:before.revision,
+            timestampAuthority:'https://127.0.0.1:1/timestamp',path},abort.signal);
+          abort.abort();
+          await assert.rejects(request,{name:'AbortError'});
+          assert.equal(existsSync(path),false);
+          assert.deepEqual(await status(),before);
+          assert.deepEqual(readFileSync(join(project,name)),original);
+          console.log('Cancelled document.pdfTimestamp before network access. No revision or target file created.');
+        }
         await inspect();
         await until(() => evaluate('Boolean(' + ui(dialog) + ')'),'native signature inspection opens');
         assert.deepEqual(await details('timestamp-status'),statuses);
