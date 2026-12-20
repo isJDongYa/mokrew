@@ -8,7 +8,7 @@ import { object as obj, records as list, numeric as number, stringValue as text,
 
 import type {
   worksheetZoomEdits, connectSheetPresence, SpellingPage, SheetSolverPlan, createSheetInspector, createSheetSearch, createSheetTransfer, SelectionHost,
- SheetMenuExtras, SheetPalette, SheetPrintAction,
+  createWorkbookSurface, SheetPalette, SheetPrintAction,
   SheetCameraPage, createSheetClipboard, SheetValidationRule, createSheetRtdFeed,
   SheetReviewRequest, SheetConditionalRule, mountSheetView, createSheetSelectionActions,
   SheetInputChange, SheetInputResult, SheetViewAnchor, createSheetCompanion,
@@ -497,9 +497,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const sheetHistory = new SelectionHistory<SheetViewAnchor>();
   let sheetNavigationVersion = 0;
   let sheetHistoryAnchor: { selection: SheetViewAnchor; navigation: number } | undefined;
-  let groupedSheetIds: string[] = [];
-  let sheetBeforeDrawing:string|undefined;
-  let selectedDrawing: Fields | undefined;
+  let workbookSurface: ReturnType<typeof createWorkbookSurface>;
   let shapeIds: string[] = [];
   let slideFocus: ReturnType<typeof createSlideSelection>;
   let slideViewport: { mode: View['mode']; remember: () => void; preserve: () => (() => void) | undefined;
@@ -683,8 +681,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let hidePdfReview = false;
   const pdfReviewDisplay:PdfReviewDisplay={query:'',order:'page'};
   let pdfReader: ReturnType<typeof mountPdfReader>;
-  let toggleSheetFilter: (()=>void) | undefined;
-  let sheetMenuExtras:SheetMenuExtras|undefined;
   let pdfViewLanguage = app.language;
   let sheetView: ReturnType<typeof mountSheetView> | undefined;
   const circledValidationSheets=new Set<string>();
@@ -1100,7 +1096,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       const movedPdfCursor = document.format === 'pdf' && update.cursor !== previousCursor;
       const relocatedChart = movedSheetCursor && mutation.kind==='sheet.moveChartToSheet';
-      if (relocatedChart) selectedDrawing=undefined;
+      if (relocatedChart) workbookSurface.relocateChart();
       let restoredSheet = movedSheetCursor ? sheetHistory.restore(data.direction, previousCursor, update.cursor) : undefined;
       if(movedSheetCursor&&['sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addCamera','sheet.addFormControl'].includes(text(mutation.kind))){
         const previous=list(sheets().find(item=>item.id===mutation.sheetId)?.drawings).map(item=>text(item.id));
@@ -6176,7 +6172,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         } },
       placeWordTextBox, paperSelection.preview.previewWordColor, { pen:wordTablePen, mode: wordTableBorderMode,
         toggle: mode => setWordTableBorderMode(wordTableBorderMode === mode ? undefined : mode), preview: previewTableBorder },wordMarks(),wordPageEditor.numbers)
-      : document.format === 'xlsx' ? editorUI.get('xlsx').sheetRibbon(sheetHost, sheets(), () => sheetTarget, selectedDrawing, obj(obj(snapshot.workbook).calculation),
+      : document.format === 'xlsx' ? editorUI.get('xlsx').sheetRibbon(sheetHost, sheets(), () => sheetTarget, workbookSurface.drawing, obj(obj(snapshot.workbook).calculation),
         list(obj(snapshot.workbook).namedStyles), obj(obj(snapshot.workbook).theme), {...obj(obj(snapshot.workbook).protection),
           final:list(obj(obj(snapshot.workbook).documentProperties).custom).some(c=>c.name==='_MarkAsFinal'&&c.value===true)},
         () => list(obj(snapshot.workbook).definedNameEntries), () => obj(snapshot.workbook).dateSystem === '1904' ? '1904' : '1900',
@@ -6359,7 +6355,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           { open: showSheetAnnotations, available: hasSheetAnnotations() }, sheetActions.transform, sheetClipboard, sheetActions.fill,
           { mode: sheetActions.painter ? sheetActions.painter.persistent ? 'persistent' : 'once' : undefined,
             toggle: sheetActions.togglePainting },
-          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(),{
+          workbookSurface.drawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(),{
             previewSort:range=>sheetView?.previewSort(range),
             sort:(command,undoRange)=>{
               const at=sheetView?.selectionAnchor();
@@ -6379,7 +6375,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             groupedSheets:()=>sheetView?.groupedSheets()??[],openSheetMenu:a=>sheetView?.openSheetMenu(a),
             viewMode:mode=>sheetView?.viewMode(mode),showLines:()=>sheetView?.showLines()??false,
             read:async fields=>(await get(fields,request?.signal)).content,
-            pageHeadings:async fields=>(await get({...fields,view:'print-band-preview'},request?.signal)).content,pictureUrl},(toggle,extras)=>{toggleSheetFilter=toggle;sheetMenuExtras=extras})
+            pageHeadings:async fields=>(await get({...fields,view:'print-band-preview'},request?.signal)).content,pictureUrl},workbookSurface.bindMenus)
       : document.format === 'pptx' ? slideMasterSelection ? editorUI.get('pptx').slideMasterRibbon(view, obj(snapshot.presentation),
         slideMasterSelection, switchSlideMaster, part => slideOutput.background(undefined, part), previewSlideTheme)
         : editorUI.get('pptx').slidesRibbon(view, obj(snapshot.presentation), { slide: current, shapes, shapeOrder: shapeIds, cellId: slideCell, cellEnd: slideCellEnd, sectionId: slideSection,
@@ -11480,115 +11476,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       case 'xlsx': {
         sheetLanguage = app.language;
-        const revision = document.revision;
-        const { source: workbook, tabCommands, duplicateName, finalized, initial, reservedNames, calculation } =
-          editorUI.get('xlsx').workbookView(obj(snapshot.workbook), {
-            signal: controller.signal, revision, storage: savedSheet, editable, request: get, dispatch: tools.dispatch,
-          });
-        const source = {
-          ...workbook, current: () => sheet, picture: pic, pictureUrl,
-          comparisonChanged: () => sheetView?.refreshComparison(), focusPrimary: () => sheetView?.focus(),
-        };
-        if (!editable) groupedSheetIds = [];
-        const restoreSelection = sheetHistoryAnchor?.navigation === sheetNavigationVersion ? sheetHistoryAnchor.selection : undefined;
+        const restore = sheetHistoryAnchor?.navigation === sheetNavigationVersion ? sheetHistoryAnchor.selection : undefined;
         sheetHistoryAnchor = undefined;
-        const pictureMenu = editorUI.get('xlsx').sheetPictureContext(sheetHost,()=>sheetTarget,fields=>source.read(fields,controller.signal),
-          change=>sheetView?.pickLocalRange(change),pictureUrl);
         app.worksheetBeforeSave.set(id,flushWorkbookZoom);
-        sheetView = editorUI.get('xlsx').mountSheetView(app, documentRoot, pageTools, {
-          circledValidationSheets,zoomEdits,
-          spell:window.mokrew?.checkSpelling?(anchor,selection)=>checkSheetSpelling(anchor,selection):undefined,
-          ...source, reservedNames, initial, calculation,
-          retainDrawing:sheetDrawingRestore, companion: mode => companion?.open(mode), companionControls:()=>companion, compareTo: own => companion?.compareTo(own),
-          auditFormula: sheetActions.audit.run,
-          statusTools: sheetStatusTools, ...(editable && !finalized ? { numberFormat: editSheetCellFormat } : {}),
-          editable: editable && !finalized, signal: controller.signal, finalized,
-          ...(editable && finalized ? {resumeEditing:()=>tools.dispatch({kind:'workbook.setFinal',final:false})} : {}),
-          storage: savedSheet, select: index => {
-            if (sheet !== index) sheetNavigationVersion++;
-            sheet = index;
-            localStorage.setItem(savedSheet, String(index));
-            companion?.primaryChanged();
-            renderInspector();
-          },
-          commit: sheetActions.commit,
-          ...(editable ? { group:{sheets:groupedSheetIds,changed:ids=>{groupedSheetIds=ids}} } : {}),
-          clipboardSource: sheetClipboard.source,
-          clearClipboardSource: sheetClipboard.clear,
+        const mounted = workbookSurface.mount(documentRoot, pageTools, {
+          signal: controller.signal, revision: document.revision, editable, statusTools: sheetStatusTools,
+          picture: pic, pictureUrl, retainDrawing: sheetDrawingRestore, circledValidationSheets, zoomEdits,
+          spell: window.mokrew?.checkSpelling ? checkSheetSpelling : undefined,
           downloadAttachment: downloadSheetAttachment,
-          pictureMenu,
-          cellMenu:(anchor,cell,selection) => {
-            editorUI.get('xlsx').sheetCellMenu(tools,anchor,selection,{...sheetActions.protection(selection.sheet),readOnly:!editable||finalized},sheetClipboard,
-              () => editSheetCellFormat(cell,selection),sheetPalette(selection),referenceAction(cell),pictureMenu(selection.sheet,selection.ranges??[selection.range]),
-              editable&&!finalized?sheetMenuExtras?.(cell,selection,()=>sheetView?.pickExistingText(cell)):undefined);
-          },
-
-          ...(editable && !finalized ? {
-            copyNative:sheetClipboard.copy, cutNative:sheetClipboard.cut, pasteNative:() => sheetClipboard.paste('all'),
-            copyChart:sheetClipboard.copyChart,
-            editHyperlink:(anchor,sheetId,range,link)=>editorUI.get('xlsx').editSheetHyperlink(tools,anchor,sheetId,range,link),
-            clearCells:selection => editorUI.get('xlsx').clearSheetSelection(tools,selection),
-            quickFormat:selection => editorUI.get('xlsx').sheetQuickFormat(tools,selection,sheetActions.protection(selection.sheet),sheetPalette(selection)),
-            toggleFilter:()=>toggleSheetFilter?.(),
-            painter:{ active:() => Boolean(sheetActions.painter), cancel:sheetActions.cancelPainting, apply:sheetActions.paint },
-            transfer:sheetActions.transfer,
-            fill:sheetActions.dragFill,smartFill:gesture=>sheetActions.smartFill(sheetTarget,gesture),
-          } : {}),
-          commitValue: (sheetId, cell, value) => applyCommand({ command: { kind: 'sheet.setCell', sheet: sheetId, cell, value } }),
-          selected: value => {
-            sheetTarget = value; sheetPresence.notify(); scheduleRibbon();
-            if(editable&&!finalized)pivotReportSelection(value);
-          },
-          traces: editable ? sheetActions.audit.traces : [], ...(editable ? {clearTrace:sheetActions.audit.clear} : {}),
           openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
           openAnnotation: (anchor, sheetId, cell) => showSheetAnnotations(anchor, 'view', { sheet: sheetId, cell }),
-          chartAction:name=>{
-            officeRibbon.activate('drawing');
-            const control=ribbon.querySelector<HTMLButtonElement>('.office-ribbon-body button[aria-label="'+CSS.escape(name)+'"]');
-            control?.click();
-          },
-          drawing: value => {
-            if (selectedDrawing === value) return;
-            const sameDrawing=selectedDrawing?.id===value?.id;
-            if(value&&!selectedDrawing)sheetBeforeDrawing=officeRibbon.current();
-            const panel=workspace.querySelector('.sheet-chart-format-panel');
-            panel?.remove();
-            selectedDrawing = value;
-            if (value) {
-              const last=officeRibbon.current();
-              syncRibbon();
-              const chart=value.chart&&ribbon.querySelector('[data-office-tab="chartDesign"]');
-              const keep=sameDrawing&&['chartDesign','drawing','chartText'].includes(last)&&ribbon.querySelector('[data-office-tab="'+last+'"]');
-              officeRibbon.activate(value.slicer?'slicer':value.editingText?'drawingText':
-                chart?keep?last:'chartDesign':'drawing');
-              if(panel&&value.chart&&value.partKind!=='axis'&&value.partKind!=='grid'){
-                if(!ribbon.querySelector('[data-format-chart]'))officeRibbon.activate('drawing');
-                ribbon.querySelector<HTMLButtonElement>('[data-format-chart]')?.click();
-              }
-            } else if(sheetBeforeDrawing){
-              const restore=sheetBeforeDrawing;
-              sheetBeforeDrawing=undefined;
-              syncRibbon();
-              officeRibbon.activate(restore);
-            } else scheduleRibbon();
-          },
-          ...(editable ? { axisCommand: command => tools.dispatch(command) } : {}),
-          ...(editable ? { resizeTable:(sheetId,tableId,range)=>tools.dispatch({kind:'sheet.manageStructuredTable',action:'resize',sheetId,tableId,range}) } : {}),
-          tabCommands,
-          ...(editable ? {sheetTools:(anchor,item,named)=>editorUI.get('xlsx').openTabMenu({
-            view:sheetHost,commands:tabCommands,order:sheets(),finalized,duplicateName,copyTo:copySheetToWorkbook,
-            theme:obj(obj(snapshot.workbook).theme),tabSize:()=>sheetView?.tabSize()??12,setTabSize:n=>sheetView?.setTabSize(n),
-          },anchor,item,named)} : {}),
         });
-        if (restoreSelection) sheetView.restoreSelection(restoreSelection);
-        sheetPresence.notify();
-        // Restore the object after the cell selection. Restoring cells clears object focus.
-        const retained=sheetDrawingRestore;
+        sheetView = mounted.grid;
+        mounted.restore(restore, () => sheetPresence.notify(), Boolean(restoreSheetFocus));
         sheetDrawingRestore = undefined;
-        sheetView.setPainter(sheetActions.painter);
-        if (retained) sheetView.restoreDrawing();
-        else if (restoreSheetFocus) sheetView.focus();
-        companion = editorUI.get('xlsx').createSheetCompanion(app,center,savedSheet + ':companion',source);
+        companion = mounted.companion(center);
         break;
       }
       case 'pptx': {
@@ -12586,7 +12488,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         offerChoice: choice => sheetView?.offerPasteChoice(choice),
         message: (zh,en) => local([zh,en]),
       });
-      zoomEdits = editorUI.get('xlsx').worksheetZoomEdits();
+      workbookSurface = ui.createWorkbookSurface({
+        shared, view: sheetHost, tools, actions: sheetActions, clipboard: sheetClipboard,
+        officeRibbon, workspace, storage: savedSheet, syncRibbon,
+        current: () => sheet, grid: () => sheetView, companion: () => companion,
+        pivot: pivotReportSelection, palette: sheetPalette, reference: referenceAction,
+        format: editSheetCellFormat, copySheet: copySheetToWorkbook,
+        selected(value) {
+          sheetTarget = value;
+          sheetPresence.notify();
+        },
+        select(index) {
+          if (sheet !== index) sheetNavigationVersion++;
+          sheet = index;
+          localStorage.setItem(savedSheet,String(index));
+          companion?.primaryChanged();
+          renderInspector();
+        },
+      });
+      zoomEdits = ui.worksheetZoomEdits();
       if(app.localRuntime)editorUI.get('xlsx').bindSheetWindow(tab,viewEvents.signal,remoteSheetChange);
       const { connectSheetPresence, nativeSheetGroup } = editorUI.get('xlsx');
       sheetPresence = connectSheetPresence({

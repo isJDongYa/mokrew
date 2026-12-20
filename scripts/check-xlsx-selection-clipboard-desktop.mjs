@@ -15,6 +15,23 @@ const ribbon = caption => '.document-ribbon button[aria-label='+JSON.stringify(c
 const menu = caption => '[role=menuitem][aria-label='+JSON.stringify(caption)+']';
 const marker = 'web application/x-mokrew-sheet-selection';
 
+function clipboard(evaluate,until) {
+  const token = ()=>evaluate(`navigator.clipboard.read().then(async items=>{
+    const entry=items.find(item=>item.types.includes(${JSON.stringify(marker)}));
+    return entry ? (await entry.getType(${JSON.stringify(marker)})).text() : '';
+  })`);
+  async function copyToken(copy) {
+    // A previous workbook may have left a valid range marker on the system clipboard.
+    const before = await token();
+    await copy();
+    return until(async () => {
+      const current = await token().catch(() => '');
+      return current && current !== before ? current : false;
+    }, 'clipboard contains a new native selection marker');
+  }
+  return { token, copyToken };
+}
+
 export async function checkXlsxAxisClipboard({activeDocument,call,evaluate,hit,host,mouseClick,openOffice,pressEnter,project,
   reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,toggleMax,ui,until}) {
   const modifier = process.platform==='darwin' ? 4 : 2;
@@ -23,10 +40,7 @@ export async function checkXlsxAxisClipboard({activeDocument,call,evaluate,hit,h
   };
   const status = async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const wait = (selector,description)=>until(()=>evaluate('Boolean('+ui(selector)+')'),description);
-  const token = ()=>evaluate(`navigator.clipboard.read().then(async items=>{
-    const entry=items.find(item=>item.types.includes(${JSON.stringify(marker)}));
-    return entry ? (await entry.getType(${JSON.stringify(marker)})).text() : '';
-  })`);
+  const { copyToken } = clipboard(evaluate,until);
   const native = async(rowStart,columnStart,rowCount,columnCount)=>{
     const id = await activeDocument();
     const {content} = await host.runtime.dispatch('document.preview',{id,view:'grid',sheet:'workbook:sheet:1',
@@ -47,7 +61,9 @@ export async function checkXlsxAxisClipboard({activeDocument,call,evaluate,hit,h
     await pressEnter(name,ref);
     await wait(cell(active)+'.worksheet-active-cell','focus the worksheet address '+active);
   };
-  const scope = ref=>until(()=>evaluate(ui(name)+'?.value === '+JSON.stringify(ref)),'the worksheet scope is '+ref);
+  // The name box displays the active cell and describes the entire selected axis.
+  const scope = ref=>until(()=>evaluate(ui(name)+'?.getAttribute("aria-description") === '+JSON.stringify(ref)),
+    'the worksheet scope is '+ref);
   const heading = (axis,index)=>grid+' [data-axis='+JSON.stringify(axis)+'][data-index='+JSON.stringify(String(index))+']';
   const history = caption=>hit(caption,'.office-quick-actions button:not(:disabled)[aria-label='+JSON.stringify(caption)+']');
   const save = async(file,label)=>{
@@ -55,16 +71,11 @@ export async function checkXlsxAxisClipboard({activeDocument,call,evaluate,hit,h
     await reopenSavedOffice(file,grid);
     if (savedChecklistSamples) copyFileSync(join(project,file),join(savedChecklistSamples,label));
   };
-  let lastToken = '';
   async function copy(axis,index,range) {
     await wait(heading(axis,index),'render the target '+axis+' heading');
     await mouseClick(heading(axis,index));
     await scope(range);
-    await key('c','KeyC',67);
-    lastToken = await until(async()=>{
-      const actual = await token().catch(()=>'');
-      return actual && actual!==lastToken ? actual : undefined;
-    },'the native clipboard contains the complete axis selection');
+    await copyToken(() => key('c','KeyC',67));
     await wait(grid+' .worksheet-copy-outline[data-sheet-copy="copy"]','show the whole-axis source boundary');
   }
   await resize(1720,990);
@@ -148,10 +159,7 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   hit,resize,toggleMax,project,savedChecklistSamples,host,pressEnter,mouseClick,ui,passed,call}) {
   const ready = (selector,caption) => until(()=>evaluate('Boolean('+ui(selector)+')'),caption);
   const frame = () => evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
-  const token = () => evaluate(`navigator.clipboard.read().then(async items => {
-    const item=items.find(item=>item.types.includes(${JSON.stringify(marker)}));
-    return item ? (await item.getType(${JSON.stringify(marker)})).text() : '';
-  })`);
+  const { token, copyToken } = clipboard(evaluate,until);
   const shown = (ref,value) => until(()=>evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(String(value))),ref+' renders '+value);
   const selectAddress = async (field, ref) => {
     const [first,last] = ref.split(':');
@@ -188,19 +196,14 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   async function nativeCopy(source) {
     await select(source);
     await ready(ribbon('复制选区'),'native range Copy button appears');
-    await mouseClick(ribbon('复制选区'));
-    const next = await until(async ()=> {
-      const current = await token().catch(()=>'');
-      return current && current !== lastToken ? current : false;
-    },'clipboard receives a new trusted native range token');
-    lastToken = next;
+    lastToken = await copyToken(() => mouseClick(ribbon('复制选区')));
     await ready(grid+' .worksheet-copy-outline[data-sheet-copy="copy"]','the grid confirms the native source is registered');
   }
   async function paste(source,target,mode) {
     if (source) await nativeCopy(source);
     await select(target);
     await mouseClick(ribbon('选择性粘贴'));
-    await ready(menu(mode),'paste option '+mode+' is available');
+    await ready(menu(mode)+':enabled','paste option '+mode+' is available');
     await mouseClick(menu(mode));
   }
 
@@ -382,8 +385,10 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   const prompt = '.sheet-paste-extent[aria-label="粘贴到 B7:B9"]';
   const initialPaste = async () => {
     await evaluate('navigator.clipboard.writeText("VISIBLE-A\\nFILTERED-B\\nVISIBLE-C")');
-    await hit('open special paste',ribbon('选择性粘贴'));
-    await hit('paste the three rows into the selected logical range','[role=menuitem][aria-label="仅数值"]');
+    await mouseClick(ribbon('选择性粘贴'));
+    await ready(menu('仅数值')+':disabled','external text has no native cell values');
+    await ready(menu('只粘贴文本')+':enabled','the three clipboard rows can be pasted as text');
+    await mouseClick(menu('只粘贴文本'));
     await until(()=>evaluate(ui(prompt)+'?.textContent.includes("目标包含 1 个隐藏行")'),'paste discloses the filtered-out row');
   };
   await initialPaste();

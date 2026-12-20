@@ -27,7 +27,14 @@ export async function checkXlsxChartFormat({ openOffice, reopenSavedOffice, save
   // Fixture 88 uses xl/theme/theme1.xml accent1 #156082 and accent2 #E97132.
   async function painted(title) {
     const selector = ui(plot(title));
-    await until(() => evaluate(selector + '?.getBoundingClientRect().width >= 460'), 'paint chart ' + title);
+    await until(() => evaluate(selector + '?.dataset.valueAxisBounds'), 'paint chart ' + title);
+    // Both anchors in fixture 88 are 4572000 × 2286000 EMU before the final drag.
+    const box = await evaluate(`(() => {
+      const chart = ${selector}, rect = chart.getBoundingClientRect();
+      return {width:rect.width, height:rect.height, zoom:Number(getComputedStyle(chart.closest('.worksheet-panes')).zoom)};
+    })()`);
+    assert.ok(box.zoom > 0 && Math.abs(box.width - 480 * box.zoom) < 1 && Math.abs(box.height - 240 * box.zoom) < 1,
+      JSON.stringify({title,box}));
     return evaluate(`(() => {
       const chart = ${selector}, w = chart.width, h = chart.height;
       const bytes = chart.getContext('2d').getImageData(0,0,w,h).data;
