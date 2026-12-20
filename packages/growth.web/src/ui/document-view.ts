@@ -13990,7 +13990,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
   }
 
-  function wordBlocks(blocks: Fields[], render: WordRender, story = false, cell = false, autoCellHeight = false): HTMLElement[] {
+  function wordBlocks(blocks: Fields[], render: WordRender, story = false, cell = false, autoCellHeight = false, sectionLayout?: Fields): HTMLElement[] {
     const typography=render.typography??wordTypography;
     const compatibility = obj(obj(render.word.settings).legacyCompatibility);
     const { word, markup, printing, deferredImages, floats } = render;
@@ -14083,7 +14083,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               top: index > 0 ? borders.insideHorizontal : undefined, bottom: index < rows.length - 1 ? borders.insideHorizontal : undefined,
               left: column > span ? borders.insideVertical : undefined, right: column < widths.length ? borders.insideVertical : undefined,
             });
-            const children = wordBlocks(list(cell.blocks), render, story, true, row.heightRule==='auto' || typeof row.height!=='number');
+            const children = wordBlocks(list(cell.blocks), render, story, true, row.heightRule==='auto' || typeof row.height!=='number',
+              obj(block.wordPageLayout ?? sectionLayout ?? word.pageLayout));
             applyWordContextSpacing(list(cell.blocks).filter(block=>block.inParagraph!==true), children, true);
             wordTableCellContent(td, cell, children);
             if (!children.length) td.textContent = text(cell.text);
@@ -14129,7 +14130,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ? points(style.lineSpacing) : String(style.lineSpacing);
         paragraph.dataset.wordLineRule = text(style.lineRule || 'auto');
       }
-      const paper = obj(block.wordPageLayout ?? word.pageLayout);
+      const paper = obj(block.wordPageLayout ?? sectionLayout ?? word.pageLayout);
       const direction = text(style.textDirection ?? paper.textDirection);
       const vertical = wordVerticalParagraph(direction);
       const grid = obj(paper.grid);
@@ -14141,7 +14142,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const end=wordParagraphEnd(style,sizePt);
         if (cell>0) paragraph.style.marginInlineEnd='calc(100% - round(down, 100% - '+end+', '+cell+'pt))';
       }
-      const gridPitch = style.snapToGrid !== false && ['lines','linesAndChars','snapToChars'].includes(text(grid.type))
+      // Section line pitch and per-run character spacing have independent switches.
+      const gridPitch = (!cell || compatibility.adjustLineHeightInTable === true)
+        && style.snapToGrid !== false && ['lines','linesAndChars','snapToChars'].includes(text(grid.type))
         && style.lineRule !== 'exact' ? number(grid.linePitch) : 0;
       if (gridPitch > 0) {
         const minimum = style.lineRule === 'atLeast' ? number(style.lineSpacing) : gridPitch;
@@ -14343,7 +14346,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           span.dataset.wordRunBorder = JSON.stringify(border);
         }
         if (typeof appearance.characterSpacing === 'number') span.style.letterSpacing = points(appearance.characterSpacing);
-        if (gridPitch > 0 && appearance.snapToGrid !== false && (grid.type === 'linesAndChars'
+        if (appearance.snapToGrid !== false && (grid.type === 'linesAndChars'
           || grid.type === 'snapToChars' && /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\s]+$/u.test(text(run.text)))) {
           const adjustment = number(grid.characterSpace) / 4096;
           if (adjustment) span.style.letterSpacing = points(number(appearance.characterSpacing) + adjustment);

@@ -1832,7 +1832,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         { id: 'gutter', label: ['装订线宽度（pt）', 'Gutter width (pt)'], type: 'number', value: stringValue(sectionLayout.gutter) || '0' },
       ], values => section({ gutter: Number(values.gutter) }))),
       tools.group(['文档网格', 'Document grid'],
-        wordManuscript(tools, sectionLayout, canChangePaper, section)),
+        wordManuscript(tools, sectionLayout, canChangePaper, section,
+          numeric(object(defaultStyle?.runFormat).fontSize) || numeric(format.fontSize) || 11)),
       tools.group(['行号', 'Line numbers'], ...wordLineNumberTools(tools, surfaceSection, sectionLayout, lineNumbersEnabled, {
         suppressSelected,blanksSuppressed,
         selected:lineNumbersEnabled && paragraphId && !target.table && !target.nestedTextRange

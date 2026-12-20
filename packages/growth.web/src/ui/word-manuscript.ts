@@ -1,6 +1,7 @@
 import { numeric, object, stringValue, type Fields, type OfficeTools } from './office-ribbon.js';
 
-export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boolean, section: (props: Fields) => Fields) {
+export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boolean, section: (props: Fields) => Fields,
+  baseFontSize: number) {
   const grid = object(layout.grid), original = object(grid.manuscript);
   const orientation = stringValue(layout.orientation) || 'portrait';
   const direction = stringValue(layout.textDirection) || 'lrTb';
@@ -35,7 +36,8 @@ export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boo
     const vertical = values.direction === 'tbRl';
     return section({ orientation:values.orientation, textDirection:values.direction,
       grid:{type:'linesAndChars', linePitch:vertical ? cellWidth : cellHeight,
-        characterSpace:Math.round(((vertical ? cellHeight : cellWidth)-12)*4096),
+        // The grid stores the increment relative to the default paragraph font.
+        characterSpace:Math.round(((vertical ? cellHeight : cellWidth)-baseFontSize)*4096),
         manuscript:{ rows, columns, color:stringValue(values.color).slice(1).toUpperCase(),
           previousOrientation:original.previousOrientation??orientation, previousDirection:original.previousDirection??direction } } });
   } : undefined, 'element', (form, read) => {

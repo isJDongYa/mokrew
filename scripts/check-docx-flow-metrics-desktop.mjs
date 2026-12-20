@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {strFromU8,strToU8} from 'fflate';
 import {probe} from './check-docx-page-geometry-desktop.mjs';
 import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 
@@ -51,14 +52,20 @@ export async function checkGridPitch(context){
   const cell=(n,pr)=>'<w:tc>'+paragraph(n,block,pr)+'</w:tc>';
   const table='<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3600"/><w:gridCol w:w="3600"/></w:tblGrid><w:tr>'+
     cell('12600003','')+cell('12600004','<w:snapToGrid w:val="0"/>')+'</w:tr></w:tbl>';
-  test.prepare(xml=>xml.replace('<w:p w14:paraId="00006806">',on+off+table+'$&')
-    .replace('<w:docGrid w:type="lines" w:linePitch="360"/>','<w:docGrid w:type="linesAndChars" w:linePitch="480" w:charSpace="8192"/>'));
+  test.prepare((xml,parts)=>{
+    const settings='word/settings.xml';
+    const flags=strFromU8(parts[settings]);
+    assert.doesNotMatch(flags,/<w:adjustLineHeightInTable\b/u);
+    parts[settings]=strToU8(flags.replace('<w:compat>','<w:compat><w:adjustLineHeightInTable/>'));
+    return xml.replace('<w:p w14:paraId="00006806">',on+off+table+'$&')
+      .replace('<w:docGrid w:type="lines" w:linePitch="360"/>','<w:docGrid w:type="linesAndChars" w:linePitch="480" w:charSpace="8192"/>');
+  });
   await test.open();
   const verify=async(label,snap)=>{
     const pages=await context.until(async()=>{
       const pages=await inspect(context,linePositions);
       const first=pages.flat().find(p=>p.id==='12600001');
-      return first&&(first.advance[0]>0)===snap&&pages;
+      return first&&(first.lineHeight==='32px')===snap&&pages;
     },'published paragraph grid '+label);
     test.report('k126-'+label,pages);
     assert.ok(pages[0].some(p=>p.id==='00006801'));
@@ -72,7 +79,7 @@ export async function checkGridPitch(context){
       assert.equal(p.lines.length,3);
       const step=p.lines.slice(1).map((l,j)=>l.at-p.lines[j].at);
       assert.ok(step.every(v=>v>0&&(active?Math.abs(v-24)<.25:v<22)),JSON.stringify({p,step}));
-      assert.ok(Math.abs(p.advance[0]-(active?8/3:0))<.01);
+      assert.ok(Math.abs(p.advance[0]-8/3)<.01);
       assert.equal(p.advance[1],0);
       assert.equal(p.lines[2].last,'癸');
     }

@@ -563,6 +563,7 @@ try {
       wordTabLocation: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkLocation'],
       wordTabAccess: ['./check-docx-tab-ribbon-desktop.mjs','fixtures','checkAccess'],
       wordDefaultTemplate: ['./check-docx-default-template-desktop.mjs','fixtures','check'],
+      manuscript: ['./check-docx-grid-cells-desktop.mjs','book','manuscript'],
       envelope3: ['./check-docx-envelope-desktop.mjs','book','three'],
       envelope56: ['./check-docx-envelope-desktop.mjs','book','fiveSix'],
       envelope7: ['./check-docx-envelope-desktop.mjs','book','seven'],

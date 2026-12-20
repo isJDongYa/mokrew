@@ -294,6 +294,7 @@ function parsePageLayout(section, relationships, context) {
             left: unsignedPoints(wordAttribute(margins, 'left')) ?? DEFAULT_PAGE_LAYOUT.margins.left,
         },
         gutter: unsignedPoints(wordAttribute(margins, 'gutter')) ?? DEFAULT_PAGE_LAYOUT.gutter,
+        ...onOffProperty(directWordChild(section, 'bidi'), 'bidi'),
         ...onOffProperty(rightToLeftGutter, 'rightToLeftGutter'),
         headerDistance: unsignedPoints(wordAttribute(margins, 'header')) ?? DEFAULT_PAGE_LAYOUT.headerDistance,
         footerDistance: unsignedPoints(wordAttribute(margins, 'footer')) ?? DEFAULT_PAGE_LAYOUT.footerDistance,
