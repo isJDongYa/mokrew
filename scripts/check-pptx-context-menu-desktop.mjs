@@ -119,6 +119,13 @@ export async function checkPptxContextMenuDesktop(context) {
   })()`),'find bare slide paper close to the right and lower viewport edges');
   await open(edge,'设置背景格式');
   const flipped = await g.box(menu);
+  const placement = await evaluate(`(() => {
+    const element = ${ui(menu)};
+    return { width: element.offsetWidth, client: element.clientWidth, scroll: element.scrollWidth,
+      limit: parseFloat(element.style.maxWidth), left: element.offsetLeft, viewport: innerWidth };
+  })()`);
+  console.log('Narrow canvas menu', JSON.stringify({edge, flipped, placement}));
+  assert.ok(placement.limit >= placement.width - 1, JSON.stringify(placement));
   assert.ok(flipped.right<=edge.x+2 && flipped.bottom<=edge.y-2,JSON.stringify({edge,flipped}));
   assert.ok(flipped.left>=5 && flipped.top>=5);
   assert.equal(await evaluate('Boolean(' + ui(item('删除对象')) + ')'),false);
@@ -126,7 +133,25 @@ export async function checkPptxContextMenuDesktop(context) {
   await shot('pptx-ui-021-menu-flipped-at-two-edges');
   const paperCommands=await evaluate('Array.from('+ui(menu)+'.querySelectorAll("[aria-label]"),n=>n.getAttribute("aria-label"))');
   for (const name of ['版式','重置占位符位置','设置背景格式','网格和参考线','标尺','新建批注']) assert.ok(paperCommands.includes(name),name);
-  await mouseClick(item('新建批注'));
+  // The narrow standalone editor has less room above the pointer. Scroll the
+  // menu as a user would if the last command extends beyond its visible edge.
+  const addComment = item('新建批注');
+  const commentBox = await g.box(addComment);
+  if (commentBox.bottom > flipped.bottom) {
+    await call('Input.dispatchMouseEvent', { type:'mouseWheel',
+      x:Math.round(flipped.left + flipped.width/2), y:Math.round(flipped.top + flipped.height/2),
+      deltaX:0, deltaY:Math.ceil(commentBox.bottom - flipped.bottom + 12) });
+    await until(() => evaluate(`(() => {
+      const list = ${ui(menu)}, item = ${ui(addComment)};
+      if (!list?.scrollTop || !item) return false;
+      const box = item.getBoundingClientRect();
+      return box.bottom <= list.getBoundingClientRect().bottom &&
+        item.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+    })()`), 'scroll the narrow menu to its last command');
+    console.log('Visible menu after wheel', await evaluate(`${ui(menu)}.scrollTop`));
+    await shot('pptx-ui-021-scroll-to-comment');
+  }
+  await mouseClick(addComment);
   await g.wait('.form-popover textarea','open slide comment from the bare paper');
   await mouseClick('.form-popover button[aria-label="取消"]');
   assert.deepEqual(await pose(),before);

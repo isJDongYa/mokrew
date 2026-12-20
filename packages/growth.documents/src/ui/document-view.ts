@@ -51,7 +51,7 @@ import type { SheetWorkbench, SheetSelection } from '@mokrew/growth.document.xls
 import type { OfficeDisplay, OfficeFile, OfficeView } from '@mokrew/document/ui/office-workbench';
 
 import { readOfficeClipboard, type OfficeClipboardData, type OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
-import type { WordClipboardStyle, WordPasteTarget, createWordCopySelection, createWordNavigation } from '@mokrew/growth.document.docx/ui';
+import type { WordClipboardStyle, WordClipboardTarget as ClipboardTarget, WordQuickSelection, createWordCopySelection, createWordNavigation } from '@mokrew/growth.document.docx/ui';
 
 import { documentRefresh } from './document-refresh.js';
 import { documentInterface } from './document-interface.js';
@@ -79,7 +79,7 @@ import { slidePreviewFrame } from '@mokrew/workbench/ui/pointer-gesture';
 
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 
-import type { createSlideSearch, createSlideClipboardSelection, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextAddress, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
+import type { createSlideSearch, createSlideClipboardSelection, createSlideCanvasMenus, SlideTextRange, createSlideTextRecovery, SlideTextSource, FailedSlideText, SlideTextBoxBounds } from '@mokrew/growth.document.pptx/ui';
 
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 
@@ -135,14 +135,6 @@ type WordPaperChange = {
   canRestore: () => boolean;
   committed: (revision: number) => void;
 };
-type WordQuickSelection = {
-  range: WordHistorySelection;
-  parts: WordFormatRange[];
-  plain: string;
-  html: string;
-  anchor: () => DOMRect | undefined;
-};
-type SlideTextRange = SlideTextAddress & { start: number; end: number };
 type SlideThumbnailSelection = { ids: readonly string[]; pivot?: string; focused?: string };
 type SlideNativeSelection = { slideId: string; ids: string[]; cell?: string; cellEnd?: string; chart?: ChartElement;
   range?: SlideTextRange; thumbnails?: SlideThumbnailSelection };
@@ -597,7 +589,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let slideChartToolPopup: { dismiss: () => void; valid: () => boolean } | undefined;
   let closeSlideCrop: (() => void) | undefined;
   let slideContext: SlideContextControls | undefined;
-  let closeSlideTools: (() => void) | undefined;
   let slidePlayer: ReturnType<typeof createSlidePlayer> | undefined;
   const printPreviews = createPrintPreviews(app);
   let pdfTarget: PdfSelection = { page: pdf };
@@ -735,6 +726,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   // Do not rebind a painter with an outstanding resource request.
   let mountedSlidePages: { revision:number; astRevision?:number; pending:number; pages:HTMLElement[] } | undefined;
   let slideClipboard: ReturnType<typeof createSlideClipboardSelection>;
+  let slideMenus: ReturnType<typeof createSlideCanvasMenus> | undefined;
   let slideRecovery: ReturnType<typeof createSlideTextRecovery>;
   type PictureStore = ReturnType<typeof documentImages>;
   let pictures: PictureStore;
@@ -2461,7 +2453,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document?.format !== 'pptx' || event.button !== 0 || !event.isPrimary || !(event.target instanceof Element)
       || !event.target.closest('[data-slide-inline-editor], textarea.document-inline-input')) return;
     slideTextToolbarFrame.cancel();
-    closeSlideTools?.();
+    slideMenus?.closeTools();
     slideTextPointer = { id: event.pointerId, moves: 0 };
   }, slideTextPointerEvents);
   window.addEventListener('pointermove', event => {
@@ -2556,7 +2548,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function wordClipboardStyles(word = obj(snapshot.word)): WordClipboardStyle[] {
     return list(obj(word.styleSheet).styles).filter(item => typeof item.id === 'string' && typeof item.name === 'string') as WordClipboardStyle[];
   }
-  type ClipboardTarget = WordPasteTarget & { range?: WordHistorySelection; plain?: string };
   function wordClipboardSelection(range: WordHistorySelection | undefined = wordTarget.revisionRange &&
     { ...wordTarget.revisionRange, backward:wordTarget.backward }): ClipboardTarget | undefined {
     if (!wordEditable() || obj(snapshot.word).trackChanges === true) return;
@@ -5563,27 +5554,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     jumpToNativeSlide(active);
     restoreSlideThumbnails({ ids: selected, pivot: active, focused: active });
   }
-  function slideCanvasTextSelection(shape: HTMLElement, slideId: string, cell?: HTMLElement): SlideTextRange | undefined {
-    const selection = window.getSelection();
-    if (!selection?.rangeCount || selection.isCollapsed || !shape.dataset.slideShape) return;
-    const selected = selection.getRangeAt(0);
-    const owner = cell ?? shape.querySelector(':scope > .slide-text-box');
-    if (!owner?.contains(selected.startContainer) || !owner.contains(selected.endContainer)) return;
-    const start = slideTextOffset(shape, selected.startContainer, selected.startOffset);
-    const end = slideTextOffset(shape, selected.endContainer, selected.endOffset);
-    if (start === undefined || end === undefined || end <= start) return;
-    return { slideId, shapeId: shape.dataset.slideShape, ...(cell ? { cellId: cell.dataset.slideCell } : {}), start, end };
-  }
-  function slideTextOffset(shape: HTMLElement, node: Node, offset: number): number | undefined {
-    const run = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-slide-text-offset]');
-    if (!run || run.closest('[data-slide-shape]') !== shape) return;
-    const length = Number(run.dataset.slideTextLength);
-    if (!Number.isSafeInteger(length) || length !== run.textContent?.length) return;
-    const prefix = window.document.createRange();
-    prefix.setStart(run, 0);
-    prefix.setEnd(node, offset);
-    return Number(run.dataset.slideTextOffset) + prefix.toString().length;
-  }
   function jumpToNativeSlide(slideId: string): HTMLElement | undefined {
     const index = list(obj(snapshot.presentation).slides).findIndex(item => item.id === slideId);
     if (index < 0) return;
@@ -5667,7 +5637,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slideBrush = brush;
     if (drawing || brush) {
       slideTextToolbarFrame.cancel();
-      closeSlideTools?.();
+      slideMenus?.closeTools();
       if (surface) slideHoverReset.get(surface)?.();
     }
     if (drawing) documentRoot.dataset.slideDrawTool = drawing.kind;
@@ -5984,7 +5954,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slidePanels?.deactivate();
     stopSlidePreview();
     slideTextToolbarFrame.cancel();
-    closeSlideTools?.();
+    slideMenus?.closeTools();
     closeSlideCrop?.();
     slideFormattingPopup?.dismiss();
     slideFormattingPopup = undefined;
@@ -5992,7 +5962,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   function beginSlidePreview(kind: NonNullable<typeof editorSlidePreview>['kind'], surface: HTMLElement, animationId?: string): AbortSignal {
     stopSlidePreview();
-    closeSlideTools?.();
+    slideMenus?.closeTools();
     closeSlideCrop?.();
     slideHoverReset.get(surface)?.();
     const controller = new AbortController();
@@ -6222,10 +6192,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (disposed || document?.format !== 'pptx' || document.mode !== 'edit' || slideMasterSelection) return;
     return JSON.stringify([slidePageChoice, slideSelectionChoice, currentSlide().id, slideTextPlacement?.shape.id]);
   }
-  function sameSlideTextRange(left: SlideTextRange | undefined, right: SlideTextRange | undefined): boolean {
-    return left === right || Boolean(left && right && left.slideId === right.slideId && left.shapeId === right.shapeId
-      && left.cellId === right.cellId && left.start === right.start && left.end === right.end);
-  }
   function slideFormattingInputActive(): boolean {
     return Boolean(slideFormattingInput && window.document.activeElement === slideFormattingInput.field && slideFormattingInput.valid());
   }
@@ -6354,7 +6320,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const sameFormattingObject = () => Boolean(formattingKey && formattingKey === slideFormattingTargetKey()
       && host.isConnected && !host.closest('[hidden]'));
     let formattingRange = slideTextRange;
-    const validFormatting = () => sameFormattingObject() && sameSlideTextRange(formattingRange, slideTextRange);
+    const validFormatting = () => sameFormattingObject() && editorUI.get('pptx').sameSlideTextRange(formattingRange, slideTextRange);
     let undoFormatPreview: (() => void) | undefined;
     const paperRange = document.format === 'docx' && wordEditable() ? currentWordRange() : undefined;
     if (paperRange) wordSection = sectionAt(wordFocusElement()) ?? wordSection;
@@ -6862,7 +6828,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             context: controls => { slideContext = controls },
             crop: startSelectedSlideCrop,
             formatObject: () => {
-              closeSlideTools?.();
+              slideMenus?.closeTools();
               if (slideInspector !== 'properties' || !show('properties')) toggleSlideInspector('properties');
             },
             editText: () => {
@@ -9801,7 +9767,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const clickedId = clicked?.dataset.slideShape;
       const selection = slideNativeSelection();
       const selected = selection?.slideId === slideId && (!clickedId || selection.ids.includes(clickedId)) ? selection : undefined;
-      const canvasRange = clicked && slideCanvasTextSelection(clicked, slideId);
+      const canvasRange = clicked && editorUI.get('pptx').slideCanvasTextSelection(clicked, slideId);
       const range = canvasRange || selected?.range;
       const ids = canvasRange ? [canvasRange.shapeId] : selected?.ids.length ? selected.ids : clickedId ? [clickedId] : [];
       if (!ids.length) return;
@@ -9847,6 +9813,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return app.addConversationReferences([value]);
   }
 
+  function referenceAction(target: Element, separated = false): MenuAction | undefined {
+    const reference = documentReferenceAt(target);
+    return reference && { label: app.tr('addToConversation'), icon: 'link', separated,
+      run: () => app.act(() => addDocumentReference(reference)) };
+  }
   function revealDocumentReference(): void {
     if (!document) return;
     const value = app.takeDocumentReference(id);
@@ -10004,27 +9975,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
-  function wordSelectionDialogs(selection: WordQuickSelection) {
-    const word = obj(snapshot.word);
-    if (obj(obj(word.settings).documentProtection).enforcement === true || !selection.plain || !wordEditable()) return [];
-    const {start,end}=selection.range;
-    const paragraph=wordNodes.get(start.paragraphId);
-    if (!paragraph) return [];
-    const {aligned}=editorUI.get('docx').wordFormattingTarget(list(word.blocks),paragraph,selection.range,start.offset,end.offset);
-    const formatting=editorUI.get('docx').wordRunFormatting(selection.parts);
-    const selectedTools=wordQuickTools(selection);
-    const target={...wordView,tools:selectedTools};
-    const mac=navigator.platform.startsWith('Mac');
-    const dialogs:MenuAction[]=[];
-    if (formatting.canFormat) dialogs.push({label:local(['字体','Font']),icon:'type',shortcut:mac?'⌘D':'Ctrl+D',
-      run:()=>editorUI.get('docx').wordFontSettings(target,formatting,selection.plain,word).launcher.click()});
-    if (aligned.length && aligned.length>=selection.parts.length) dialogs.push({label:local(['段落','Paragraph']),icon:'pilcrow',
-      shortcut:mac?'⌥⌘M':'Ctrl+Alt+M',run:()=>editorUI.get('docx').wordParagraphSettings(target,aligned).click()});
-    if (formatting.canFormat && start.paragraphId===end.paragraphId && word.trackChanges!==true)
-      dialogs.push({label:local(['超链接','Hyperlink']),icon:'link',shortcut:mac?'⌘K':'Ctrl+K',run:()=>
-        editorUI.get('docx').openWordLink(selectedTools,documentRoot,word,{paragraph,start:start.offset,end:end.offset},holdWordColorTarget(),wordView.wordLinkLocation?.())});
-    return dialogs;
-  }
   function selectionPainter(selection: WordQuickSelection,persistent=false) {
     if (obj(obj(obj(snapshot.word).settings).documentProtection).enforcement === true) return;
     const part = selection.parts[0];
@@ -10165,44 +10115,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function clearWordCells(): void {
-    const range = wordTarget.cellRange;
-    const tableId = text(wordTarget.table?.id);
-    if (!range || !tableId || !wordEditable()) return;
-    const word = obj(snapshot.word);
-    if (word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true) {
-      app.alert(local(['修订或保护已开启，无法清空所选单元格。', 'Tracking or protection prevents clearing the selected cells.']));
-      return;
-    }
-    const selected = editorUI.get('docx').wordTableCells(documentRoot, tableId).filter(cell => cell.hasAttribute('data-word-cell-selected'));
-    const ids = new Set(selected.map(cell => cell.dataset.wordCell!));
-    if (!ids.has(range.startCellId) || !ids.has(range.endCellId)) return;
-    // Use the selection only to identify cells. Validate all AST paragraphs
-    // before sending a single undoable edit, including any nested tables.
-    const ranges: Fields[] = [];
-    function collect(blocks: Fields[]): boolean {
-      for (const block of blocks) {
-        if (block.type === 'table') {
-          for (const row of list(block.rows)) for (const cell of list(row.cells)) {
-            if (!collect(list(cell.blocks))) return false;
-          }
-          continue;
-        }
-        if (block.type !== 'paragraph' || !block.id || block.parentContentControlId || list(block.reviewMarkers).length) return false;
-        const value = text(block.text);
-        if (!value) continue;
-        if (!editorUI.get('docx').isWordTextEditable(list(block.runs))) return false;
-        ranges.push({ paragraphId: text(block.id), startOffset: 0, endOffset: value.length, expected: value });
-      }
-      return true;
-    }
-    for (const id of ids) {
-      const cell = wordNodes.get(id);
-      if (!cell || !collect(list(cell.blocks))) {
-        app.alert(local(['所选单元格包含不可编辑的内容，未清除任何文字。', 'The selection contains non-editable content. No text was cleared.']));
-        return;
-      }
-    }
-    if (ranges.length) command({ command: { kind: 'word.replaceFoundRanges', replacement: '', ranges, keepEmptyFormat: true } });
+    const { table, cellRange } = wordTarget;
+    if (!table || !cellRange || !wordEditable()) return;
+    const plan = editorUI.get('docx').clearWordTableSelection(documentRoot, table, cellRange, obj(snapshot.word));
+    if (plan && 'blocked' in plan) app.alert(local(plan.blocked));
+    else if (plan) command(plan);
   }
 
   function wordTableSelectionKey(event: KeyboardEvent): boolean {
@@ -10442,261 +10359,33 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const retained = range && range.start.paragraphId === range.end.paragraphId ? { start: range.start.offset, end: range.end.offset } : undefined;
     const cells = target.closest('[data-word-cell-selected]') ? wordTarget.cellRange : undefined;
     selectWord(target, retained ? undefined : window.getSelection(), retained, cells);
-    const word = obj(snapshot.word);
-    const protection = obj(obj(word.settings).documentProtection);
-    const canChange = protection.enforcement !== true;
-    const activeParts = selection?.parts ?? [];
-    const paragraph = activeParts.length === 1 ? activeParts[0]?.paragraph : undefined;
-    const canEditText = canChange || protection.edit==='readOnly' && editorUI.get('docx').wordRangeAllowed(word,activeParts)
-      || protection.edit==='trackedChanges' && !protection.formatting;
-    const clipboard = range && canEditText ? wordClipboardSelection(range) : undefined;
-    const actions: MenuAction[] = [];
-    const contentsParagraph=target.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph;
-    const contents=list(word.contentsTables);
-    const index=contents.findIndex(item=>contentsParagraph && Array.isArray(item.paragraphIds) && item.paragraphIds.includes(contentsParagraph));
-    const table=contents[index];
-    if (table) {
-      const revision=document?.revision;
-      const label=local(['目录 ','Contents '])+(index+1);
-      actions.push({label:local(['更新目录','Update contents']),icon:'refresh-cw',
-        disabled:!canChange || word.trackChanges===true || table.locked===true,
-        disabledReason:local(['受保护、修订或锁定的目录不能更新','Protected, tracked or locked contents cannot be updated']),
-        run:()=>app.form(cursor(event),[{id:'scope',label:label+' · '+local(['更新范围','Update scope']),value:'pages',options:[
-          {value:'pages',label:local(['只更新页码','Page numbers only'])},
-          {value:'all',label:local(['更新整个目录','Entire table'])},
-        ]}],async values=>{
-          if (document?.revision!==revision || !wordEditable()) throw new Error(local(['文档已更改，请重新选择目录','The document changed. Select the table again.']));
-          await applyCommand({command:await settleDocumentWordFields({kind:'word.updateHeadingContents',tableId:table.id,scope:values.scope})});
-        })});
-    }
-    const correction = clipboard && paragraph && editorUI.get('docx').wordProofingRange(text(paragraph.text), clipboard.startOffset, clipboard.endOffset);
-    if (correction && clipboard) {
-      const candidate = { ...correction, paragraphId: clipboard.paragraphId };
-      const choices = wordSpelling?.choices(candidate);
-      if (choices?.length) actions.push({ label: local(['拼写建议', 'Spelling suggestions']), icon: 'spell-check',
-        children: choices.map(replacement => ({ label: replacement, run: () => app.act(() => replaceWordSuggestion(candidate, replacement)) })),
-        run: () => {} });
-    }
-    const grammar = clipboard && wordSpelling?.grammar?.(clipboard.paragraphId, clipboard.startOffset);
-    if (grammar) actions.push({ label: local(['语法建议', 'Grammar suggestions']), icon: 'message-square-text',
-      children: [...(grammar.description ? [{ label: grammar.description, disabled: true, run: () => {} }] : []),
-        ...grammar.suggestions.map(replacement => ({ label: replacement || local(['删除重复文字', 'Remove repeated text']),
-          run: () => app.act(() => replaceWordSuggestion(grammar.candidate, replacement)) }))], run: () => {} });
-    const link = target.closest<HTMLAnchorElement>('a.office-word-link');
-    if (link) {
-      const at = cursor(event);
-      const modifier = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl';
-      if (link.hasAttribute('href')) actions.push({ label: local(['打开链接', 'Open link']), icon: 'external-link', shortcut: modifier + '+' + local(['单击', 'Click']),
-        run: () => followWordLink(link) });
-      const owner = wordBodyParagraph(link);
-      const paragraphId = owner?.dataset.paragraph;
-      const expectedHref = link.dataset.wordDirectLink;
-      if (canChange && word.trackChanges !== true && owner && paragraphId && expectedHref && link.parentNode) {
-        const offset = editorUI.get('docx').wordSourceOffset(owner, { node: link.parentNode,
-          offset: Array.prototype.indexOf.call(link.parentNode.childNodes, link) });
-        const revision = document?.revision;
-        const edit = async (href: string | null) => {
-          if (document?.revision !== revision) throw new Error(local(['链接位置已更改，请重新选择。', 'The link changed. Select it again.']));
-          const retained = editorUI.get('docx').wordParagraphSelection(paragraphId, offset, offset + (link.textContent?.length ?? 0));
-          await applyCommand({ command: { kind: 'word.setHyperlinkTarget', paragraphId, offset, expectedHref, href } },
-            undefined, { before: retained, after: retained });
-        };
-        actions.push({ label: local(['编辑链接', 'Edit link']), icon: 'link-2', run: () => app.form(at, [
-          { id: 'href', label: local(['链接地址', 'Link address']), value: expectedHref },
-        ], values => edit(values.href ?? '')) },
-        { label: local(['移除链接', 'Remove link']), icon: 'unlink', run: () => app.act(() => edit(null)) });
-      }
-    }
-    const shortcut = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+';
-    const clipboardRestriction = canChange ? local(['请选择同一正文或单元格中的连续可编辑文字', 'Select contiguous editable text in one story or cell'])
-      : local(['文档保护限制此操作', 'Document protection restricts this command']);
-    const quickClipboard = (kind:string) => {
-      const marker=element('span');
-      marker.hidden=true;
-      if (selection?.plain && clipboard && !target.closest('[data-word-cell]')) {
-        marker.dataset.wordQuickClipboard=kind;
-        queueMicrotask(()=>{
-          const entry=marker.closest('button');
-          if (entry && !entry.title) entry.title=entry.getAttribute('aria-label') ?? '';
-        });
-      }
-      return marker;
-    };
-    if (selection?.plain) actions.push({ label: app.tr('copy'), icon: 'copy', shortcut: shortcut + 'C',sample:()=>quickClipboard('copy'),
-        run: () => app.act(() => {
-          // The menu button has been removed. Restore the original editing surface
-          // before the clipboard write so a later focus change is never overwritten.
-          const inline = target.closest<HTMLElement>('.document-inline-input');
-          if (inline) inline.focus({ preventScroll: true });
-          else if (range && documentRoot.isConnected) {
-            documentRoot.focus({ preventScroll: true });
-            placeWordRange?.(range, false);
-          }
-          return copyWordText(selection.plain, selection.html,selection.range);
-        }) },
-      { label: local(['剪切', 'Cut']), icon: 'scissors', shortcut: shortcut + 'X',sample:()=>quickClipboard('cut'),
-      disabled: !clipboard, disabledReason: clipboardRestriction,
-      run: () => app.act(async () => { if (clipboard && await prepareWordQuickAction(selection)) await cutWord(clipboard, selection, range) }) });
-    const formats = clipboard && range && editorUI.get('docx').wordPasteFormats(!wordLocalPaste(range));
-    const pasteState = (kind:'plain'|'rich'|'any',compact=false) => () => {
-      const marker=compact?quickClipboard(kind):element('span');
-      marker.hidden=true;
-      void formats?.then(types=>{
-        const item=marker.closest('button');
-        if (!item?.isConnected || !types) return;
-        item.disabled=!types[kind];
-        if (kind==='rich') {
-          item.title=local(types.rich?['保留源格式粘贴','Keep source formatting']:['带格式粘贴','Paste formatted text']);
-          item.setAttribute('aria-label',item.title);
-          const caption=[...item.childNodes].find(node=>node.nodeType===Node.TEXT_NODE);
-          if (caption) caption.textContent=item.title;
-        } else if (item.disabled) {
-          item.title=local(['剪贴板中没有此处可用的内容。','No compatible clipboard data is available.']);
-          item.setAttribute('aria-description',item.title);
-        }
-      });
-      return marker;
-    };
-    if (selection) actions.push({ label: local(['粘贴', 'Paste']), icon: 'clipboard-paste', shortcut: shortcut + 'V',
-      disabled: !clipboard, disabledReason: clipboardRestriction,
-      sample:pasteState('any',true),
-      run: () => app.act(async () => { if (clipboard && await prepareWordQuickAction(selection)) await pasteWord(editorUI.get('docx').defaultWordPaste(app), undefined, clipboard, range) }) });
-    if (selection && range && clipboard) {
-      const point = new DOMRect(event.clientX,event.clientY,0,0);
-      const mac = navigator.platform.startsWith('Mac');
-      if (!wordControlParagraphs.has(clipboard.paragraphId) || wordControlParagraphs.get(clipboard.paragraphId)?.type==='rich-text') actions.push({
-        label:local(['保留源格式粘贴','Keep source formatting']),icon:'clipboard-pen',sample:pasteState('rich',true),
-        run:()=>app.act(async()=>{
-          if (!await prepareWordQuickAction(selection)) return;
-          const revision=document?.revision;
-          const data=await readOfficeClipboard('source');
-          if (revision===document?.revision && data.html && wordEditable())
-            await pasteWord('source',{plain:data.plain,html:data.html},clipboard,range);
-        })});
-      actions.push({label:local(['只粘贴文本','Paste text only']), icon:'type', shortcut:mac?'⌥⇧⌘V':'Ctrl+Shift+V',sample:pasteState('plain'),
-        run:()=>app.act(async()=>{ if (await prepareWordQuickAction(selection)) await pasteWord('plain',undefined,clipboard,range) })},
-        {label:local(['选择性粘贴','Paste special']),icon:'clipboard-list',shortcut:mac?'⌃⌘V':'Ctrl+Alt+V',sample:pasteState('any'),
-          run:()=>app.act(()=>wordPasteSpecial(documentRoot,false,selection,point))});
-    }
-    if (utterance) actions.push({label:local(['停止朗读','Stop reading']),run:stopReading});
-    if (selection?.plain && window.speechSynthesis) actions.push({
-      label:local(['朗读所选文字','Read selection aloud']),run:()=>readSelectedWord(selection.plain)});
-    if (selection && range) {
-      const selectedTools = wordQuickTools(selection);
-      actions.push(...wordSelectionDialogs(selection));
-      const paint = selection.plain && selectionPainter(selection);
-      const persistent = selection.plain && selectionPainter(selection,true);
-      if (paint && persistent) {
-        const label=local(['持续格式刷','Persistent format painter']);
-        actions.push({label:local(['格式刷','Format painter']),icon:'paintbrush',run:paint,
-          sample:()=>element('span','word-context-brush')},
-          {label,icon:'paintbrush',run:persistent,sample:()=>{
-            const badge=element('span','word-context-persistent');
-            badge.append(icon('clock'));
-            queueMicrotask(()=>{
-              const entry=badge.closest('button');
-              if (!entry) return;
-              entry.title=label;
-              entry.setAttribute('aria-pressed',String(!!wordFormatBrush?.persistent&&!wordFormatBrush.marker));
-            });
-            return badge;
-          }});
-      }
-      const formats = canEditText ? editorUI.get('docx').wordTextFormatMenu(selectedTools, activeParts) : [];
-      if (formats.length) actions.push({ label: local(['文字格式', 'Text formatting']), icon: 'type', separated: actions.length > 0,
-        children: formats, run: () => {} });
-      if (canChange || protection.edit === 'comments' || protection.edit==='trackedChanges') actions.push({ label: local(['新建批注', 'New comment']), icon: 'message-square-plus',
-        run: () => app.form(cursor(event), [{ id: 'text', label: local(['批注', 'Comment']), type: 'textarea' }], values =>
-          selectedTools.dispatch({ kind: 'word.addComment', startParagraphId: range.start.paragraphId, startOffset: range.start.offset,
-            endParagraphId: range.end.paragraphId, endOffset: range.end.offset, author: 'mokrew', text: values.text })) });
-    }
-    if (canChange && picture?.dataset.wordPicture && word.trackChanges !== true) {
-      const drawingId = picture.dataset.wordPicture;
-      actions.push({ label: local(['裁剪图片', 'Crop picture']), icon: 'crop', run: () => startWordPictureCrop(drawingId) });
-      const current=wordPictures.get(drawingId);
-      const frame=picture;
-      if(current && current.inParagraph===true){
-        const source=text(current.fallbackResourceId)||text(current.resourceId);
-        const revision=document?.revision;
-        const valid=()=>frame.isConnected && document?.revision===revision && wordTarget.picture?.drawingId===drawingId && wordEditable();
-        const copy=(cut:boolean)=>app.act(async()=>{
-          const data=await app.api<{mime:string;base64:string}>('document.resource',{...scope,resource:source},request?.signal);
-          if(!valid())return;
-          await editorUI.get('docx').copyWordPicture(current,data);
-          if(cut && valid())await applyCommand({command:{kind:'word.deleteDrawing',drawingId}});
-        });
-        const formats=editorUI.get('docx').wordPasteFormats(true);
-        actions.push(
-          {label:app.tr('copy'),icon:'copy',disabled:!source,run:()=>copy(false)},
-          {label:local(['剪切','Cut']),icon:'scissors',disabled:!source||!!current.vectorResourceId,run:()=>copy(true)},
-          {label:local(['粘贴','Paste']),icon:'clipboard-paste',sample:()=>{
-            const marker=element('span');
-            marker.hidden=true;
-            void formats.then(types=>{
-              const item=marker.closest('button');
-              if(item?.isConnected&&types)item.disabled=!types.image;
-            });
-            return marker;
-          },run:()=>app.act(async()=>{
-            const image=(await readOfficeClipboard('source')).images?.[0];
-            if(!image){app.alert(local(['剪贴板中没有可用图片。','No picture on the clipboard.']));return}
-            const data=await editorUI.get('docx').clipboardPictureData(image);
-            const suffix=image.type==='image/jpeg'?'jpg':image.type.slice(6);
-            if(valid())await applyCommand({command:{kind:'word.replaceImage',drawingId,...data,fileName:'Clipboard.'+suffix}});
-          })},
-        );
-        actions.push(
-          {label:local(['预览','Preview']),icon:'eye',run:()=>frame.querySelector<HTMLButtonElement>('[data-word-image-preview]')?.click()},
-          {label:local(['旋转','Rotate']),icon:'rotate-cw',children:editorUI.get('docx').wordPictureTurns(wordView,current),run:()=>{}},
-          {...tools.item(['删除','Delete'],{kind:'word.deleteDrawing',drawingId},'trash-2'),separated:true},
-          {label:local(['更改图片','Change picture']),icon:'image-up',run:()=>{},children:[{
-            label:local(['本地图片','Local picture']),icon:'image',run:()=>editorUI.get('docx').replaceWordPicture(wordView,frame,drawingId),
-          }]},
-          {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:editorUI.get('docx').wordPictureWrapActions(wordView,current,true),run:()=>{}},
-          {label:local(['设置对象格式…','Format object…']),icon:'settings',run:()=>{
-            if (!frame.isConnected || wordTarget.picture?.drawingId!==drawingId) return;
-            if (wordComments.open) wordComments.toggle();
-            wordObjectInspector=false;
-            if(!show('properties'))toggle('properties');
-            else {renderInspector();syncRibbon()}
-          }},
-        );
-      }
-    }
-    const path = target.closest<HTMLElement>('[data-word-path-editable]');
-    if (canChange && path && word.trackChanges !== true) {
-      actions.push({ label: local(['编辑路径点', 'Edit path points']), icon: 'waypoints', run: () => {
-        if (!path.isConnected || !wordEditable()) return;
-        selectWord(path);
-        path.dataset.wordPathEdit = '';
-        path.focus({ preventScroll: true });
-      } });
-    }
-    if (nextDrawing) actions.push({ label: local(['选择下一个重叠对象', 'Select next overlapping object']), icon: 'layers',
-      run: () => selectWordFloatingObject(nextDrawing) });
-    if (canChange && wordTarget.table && target.closest('[data-word-cell]')) {
-      const tableActions: MenuAction[] = editorUI.get('docx').wordTableContextActions(tools, wordTarget);
-      if (wordTarget.cell && wordTarget.row) {
-        const select = (scope: 'cell' | 'row' | 'column' | 'table', caption: [string, string]) =>
-          ({label:local(caption),run:()=>selectWordTablePart(scope)});
-        tableActions.push({ label:local(['选择','Select']), icon:'mouse-pointer-2', separated: true,
-          children:[select('cell',['单元格','Cell']),select('row',['行','Row']),
-            select('column',['列','Column']),select('table',['表格','Table'])], run:()=>{} });
-      }
-      actions.push(...editorUI.get('docx').wordTableContextMenu(tools,{...wordTarget},target.closest<HTMLElement>('[data-word-cell]')!,word.trackChanges===true));
-      actions.push({label:local(['全选表格','Select table']),icon:'table-2',separated:true,
-        run:()=>selectWordTablePart('table')});
-      if (wordTarget.cell && wordTarget.row) {
-        const tableTarget = {...wordTarget};
-        actions.push({label:local(['边框和底纹…','Borders and shading…']),icon:'square',disabled:word.trackChanges===true,
-          run:()=>editorUI.get('docx').openWordCellBorders(tools,tableTarget,documentRoot,tableTarget.cellRange?undefined:holdWordColorTarget())});
-        actions.push({label:local(['表格属性','Table properties']),icon:'table-properties',disabled:!canChange || word.trackChanges===true,
-          run:()=>editorUI.get('docx').tableProperties(tools,tableTarget,documentRoot,tableTarget.cellRange ? undefined : holdWordColorTarget())});
-      }
-      if (tableActions.length) actions.push({ label: local(['表格工具', 'Table tools']), icon: 'table-2', separated: actions.length > 0,
-        children: tableActions, run: () => {} });
-    }
-    return actions;
+    return editorUI.get('docx').wordContextMenu(event, target, {
+      view: wordView, root: documentRoot, word: obj(snapshot.word), current: wordTarget,
+      nodes: wordNodes, controlParagraphs: wordControlParagraphs, selection,
+      revision: () => document?.revision, editable: wordEditable, selectionTools: wordQuickTools,
+      apply: (command, retained) => applyCommand({ command }, undefined, retained && { before: retained, after: retained }),
+      updateContents: async command => applyCommand({ command: await settleDocumentWordFields(command) }),
+      text: {
+        clipboardTarget: wordClipboardSelection, localPaste: wordLocalPaste,
+        restore: range => placeWordRange?.(range, false), copy: copyWordText, cut: cutWord,
+        prepare: prepareWordQuickAction, paste: pasteWord,
+        special: (selected, point) => wordPasteSpecial(documentRoot, false, selected, point),
+        painter: selectionPainter, persistent: () => !!wordFormatBrush?.persistent && !wordFormatBrush.marker,
+        stopReading: utterance ? stopReading : undefined, read: readSelectedWord,
+        followLink: followWordLink, paragraph: wordBodyParagraph, spelling: wordSpelling, replace: replaceWordSuggestion,
+      },
+      picture: {
+        drawings: wordPictures, crop: startWordPictureCrop, select: selectWord,
+        next: nextDrawing ? () => selectWordFloatingObject(nextDrawing) : undefined,
+        resource: resource => app.api('document.resource', { ...scope, resource }, request?.signal),
+        properties() {
+          if (wordComments.open) wordComments.toggle();
+          wordObjectInspector = false;
+          if (!show('properties')) toggle('properties');
+          else { renderInspector(); syncRibbon() }
+        },
+      },
+    });
   }
 
   function wordFloatingObjectsAt(x: number, y: number): HTMLElement[] {
@@ -10904,7 +10593,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!showToolbar || range.end <= range.start) {
       slideTextToolbarFrame.cancel();
       if (slideTextPointer) slideTextPointer.show = undefined;
-      closeSlideTools?.();
+      slideMenus?.closeTools();
       return;
     }
     const show = () => {
@@ -10914,222 +10603,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (editor && focused && focused !== editor && app.popups.returnsFocusTo(focused, editor)) return;
       const selection = editor instanceof HTMLTextAreaElement ? { start: editor.selectionStart, end: editor.selectionEnd }
         : editor ? editorUI.get('pptx').slideInlineSelection(editor) : undefined;
-      if (editor && selection && selection.start === range.start && selection.end === range.end) showSlideQuickTools(surface, editor);
+      if (editor && selection && selection.start === range.start && selection.end === range.end) slideMenus?.showTools(surface, editor);
     };
     const schedule = () => slideTextToolbarFrame.schedule(show);
     // On release the range and formatting controls have already been flushed.
     // Keep the deferred path when a separate ribbon refresh is still pending.
     if (slideTextPointer) slideTextPointer.show = () => ribbonFrame ? schedule() : show();
     else schedule();
-  }
-
-  function showSlideQuickTools(surface: Element, editor?: HTMLElement): void {
-    closeSlideTools?.();
-    if (surface !== currentSlideSurface() || !request || drawingTool || slideBrush || slideMasterSelection
-      || surface.querySelector('[data-slide-cropping]')) return;
-    const toolbar = slideContext?.toolbar();
-    const nodes = [...surface.querySelectorAll<HTMLElement>('.office-active-object[data-slide-shape]')];
-    if (!toolbar || !nodes.length) return;
-    const lifetime = new AbortController();
-    let leaveTimer: number | undefined;
-    const picked = nodes.map(node => node.dataset.slideShape);
-    const placingText = Boolean(editor?.closest('[data-slide-text-placement]'));
-    const anchor = () => {
-      const selected = placingText && slideTextPlacement ? [slideTextPlacement.shape.id] : shapeIds;
-      if (surface !== currentSlideSurface() || picked.length !== selected.length
-        || selected.some(id => !picked.includes(id)) || editor && !editor.isConnected || nodes.some(node => !node.isConnected)) return;
-      const selection = editor && window.getSelection();
-      const textRect = editor && selection && selection.rangeCount && !selection.isCollapsed && editor.contains(selection.anchorNode)
-        && editor.contains(selection.focusNode) ? selection.getRangeAt(0).getBoundingClientRect() : undefined;
-      const boxes = textRect?.width && textRect.height ? [textRect] : (editor ? [editor] : nodes).map(node => node.getBoundingClientRect());
-      const viewport = documentRoot.getBoundingClientRect();
-      const left = Math.max(viewport.left, Math.min(...boxes.map(box => box.left)));
-      const right = Math.min(viewport.right, Math.max(...boxes.map(box => box.right)));
-      const top = Math.max(viewport.top, Math.min(...boxes.map(box => box.top)));
-      const bottom = Math.min(viewport.bottom, Math.max(...boxes.map(box => box.bottom)));
-      if (left >= right || top >= bottom) return;
-      if (!editor && nodes.length===1 && nodes[0]!.querySelector('[data-slide-picture-source]')) {
-        // Prefer the upper left gap, then the opposite edge. Keep labels and
-        // the rotation grip clear, including at narrow widths and high zoom.
-        const w=toolbar.scrollWidth+2,h=toolbar.scrollHeight+2;
-        const clampX=(x:number)=>Math.max(viewport.left+6,Math.min(x,viewport.right-w-6));
-        const candidates=[
-          {x:clampX(left),y:top-h-33},{x:clampX(right-w),y:top-h-33},
-          {x:clampX(left),y:bottom+10},{x:clampX(right-w),y:bottom+10},
-          {x:right+10,y:top},{x:left-w-10,y:top},
-        ];
-        const obstacles=[...surface.querySelectorAll<HTMLElement>('.slide-text-paragraph,.office-slide-rotate-handle')]
-          .filter(node=>node.getClientRects().length)
-          .map(node=>node.getBoundingClientRect());
-        const placement=candidates.find(({x,y})=>x>=viewport.left+5 && y>=viewport.top+5 &&
-          x+w<=viewport.right-5 && y+h<=viewport.bottom-5 &&
-          obstacles.every(box=>box.bottom<=y || box.top>=y+h || box.right<=x || box.left>=x+w));
-        if(placement)return {x:placement.x,y:placement.y+h+4,width:w,height:0};
-      }
-      const gap = Math.min(editor ? 3 : 29, Math.max(0, top - viewport.top));
-      return { x: left, y: top - gap, width: right - left, height: bottom - top + gap };
-    };
-    const dismiss = app.popups.toolbar(anchor, toolbar, () => {
-      lifetime.abort();
-      window.clearTimeout(leaveTimer);
-      closeSlideTools = undefined;
-    }, editor,
-      { consumeOwnerEscape: true });
-    closeSlideTools = dismiss;
-    window.addEventListener('pointermove', event => {
-      if (event.pointerType !== 'mouse' || !(event.target instanceof Element)) return;
-      const target = event.target;
-      if (toolbar.contains(target) || target.closest('#overlays') || nodes.some(node => node.contains(target))) {
-        window.clearTimeout(leaveTimer);
-        leaveTimer = undefined;
-      } else leaveTimer ??= window.setTimeout(dismiss, 260);
-    }, { signal: lifetime.signal });
-    request.signal.addEventListener('abort', dismiss, { once: true, signal: lifetime.signal });
-  }
-
-  function slideTextContext(node: HTMLElement, range: SlideTextRange, editor?: HTMLTextAreaElement | SlideInlineEditor): MenuAction[] {
-    const selected = () => {
-      const shape = editorUI.get('pptx').slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === range.shapeId)?.shape;
-      return range.cellId ? list(shape?.rows).flatMap(row => list(row.cells)).find(cell => cell.id === range.cellId) : shape;
-    };
-    const inline = !(editor instanceof HTMLTextAreaElement) ? editor : undefined;
-    const textarea = editor instanceof HTMLTextAreaElement ? editor : undefined;
-    const value = inline?.value() ?? textarea?.value ?? text(selected()?.text);
-    const replace = async (insert: string) => {
-      if (currentSlide().id !== range.slideId || range.cellId !== slideCell) return;
-      if (inline?.root.hasAttribute('data-slide-inline-editor')) {
-        inline.root.focus({ preventScroll: true });
-        inline.replace(insert, range);
-        return;
-      }
-      await pendingMutation;
-      if (document?.mode !== 'edit' || currentSlide().id !== range.slideId) return;
-      const shape = selected();
-      if (!shape || text(shape.text) !== value) return;
-      const paragraphs = list(obj(shape.textBody).paragraphs ?? shape.paragraphs);
-      const source = editorUI.get('pptx').slideEditableParagraphs(paragraphs, value);
-      const protectedRuns = editorUI.get('pptx').slideTextNeedsNativeEdit(paragraphs);
-      if (range.cellId && protectedRuns) return;
-      const updated = editorUI.get('pptx').replaceSlideText(source, range, insert, protectedRuns);
-      if (updated === source) return;
-      const change = protectedRuns ? { kind: 'presentation.setShapeTextCharacters', replacements: editorUI.get('pptx').slideCharacterEdits(source, updated) }
-        : { kind: range.cellId ? 'presentation.setTableCellText' : 'presentation.setShapeText',
-          ...(range.cellId ? { cellId: range.cellId } : {}), paragraphs: editorUI.get('pptx').slideAuthoredParagraphs(updated) };
-      await applyCommand({ command: { ...change, slideId: range.slideId, shapeId: range.shapeId } });
-    };
-    const hasText = range.end > range.start;
-    const copied = () => inline?.copy(range) ?? { plain: value.slice(range.start, range.end) };
-    const disabledReason = local(['选中文字后可用', 'Available after selecting text']);
-    const clipboard: MenuAction[] = [
-      { label: local(['复制', 'Copy']), icon: 'copy', disabled: !hasText, disabledReason, shortcut: shortcutPrefix + 'C',
-        run: () => app.act(() => editorUI.get('pptx').writeSlideClipboardText(copied())) },
-    ];
-    if (inline || textarea && !textarea.readOnly && node.contains(textarea)) {
-      clipboard.unshift({ label: local(['剪切', 'Cut']), icon: 'scissors', disabled: !hasText, disabledReason,
-        shortcut: shortcutPrefix + 'X', run: () => app.act(async () => {
-        await editorUI.get('pptx').writeSlideClipboardText(copied());
-        await replace('');
-      }) });
-      clipboard.push({ label: local(['粘贴', 'Paste']), icon: 'clipboard-paste', shortcut: shortcutPrefix + 'V', run: () => app.act(async () => {
-        if (inline) { await slideClipboard.pasteText(inline, range); return }
-        const paste = await navigator.clipboard.readText();
-        if (paste) await replace(paste.replace(/\r\n?/gu, '\n'));
-      }) });
-    }
-    return clipboard;
-  }
-
-  function openSlideContext(event: MouseEvent, target: Element): boolean {
-    if (slideMasterSelection || !target.closest('.slide-surface[data-document-page]')) return false;
-    const surface = target.closest<HTMLElement>('.slide-surface[data-document-page]')!;
-    if (surface !== currentSlideSurface()) openPage?.(Number(surface.dataset.documentPage));
-    if (surface !== currentSlideSurface()) return false;
-    const hit = target.closest<HTMLElement>('[data-slide-shape]');
-    if (target.closest('.office-slide-crop-stage')) return false;
-    const root = target.closest<HTMLElement>('[data-slide-inline-editor]');
-    const editor = target instanceof HTMLTextAreaElement && target.matches('.document-inline-input') ? target
-      : root ? slideInlineEditors.get(root) : undefined;
-    const direct = event.altKey || Boolean(editor);
-    const node = hit && (direct ? hit : hit.closest<HTMLElement>('[data-slide-shape].office-active-object') ?? editorUI.get('pptx').slideGroupTarget(hit));
-    const shapeId = node?.dataset.slideShape;
-    const item = currentSlide();
-    const slideId = text(item.id);
-    const offsets = editor instanceof HTMLTextAreaElement ? { start: editor.selectionStart, end: editor.selectionEnd } : editor?.selection();
-    const cellNode = node === hit ? target.closest<HTMLElement>('[data-slide-cell]') ?? undefined : undefined;
-    const cell = cellNode?.dataset.slideCell;
-    const cellInRange = slideCellEnd && cellNode?.hasAttribute('data-slide-cell-range');
-    const range = node && node === hit && shapeId ? offsets
-      ? { slideId, shapeId, ...(cell ? { cellId: cell } : {}), ...offsets } : slideCanvasTextSelection(node, slideId, cellNode) : undefined;
-    if (!shapeId) setSlideSelection([], surface);
-    else if (!node?.hasAttribute('data-slide-text-placement')
-      && (!shapeIds.includes(shapeId) || cell && cell !== slideCell && !cellInRange || !cell && slideCell || range && shapeIds.length !== 1)) {
-      setSlideSelection([shapeId], surface, cell);
-    }
-    if (range) { slideTextRange = range; syncRibbon() }
-    else if (slideTextRange && !editor) { slideTextRange = undefined; syncRibbon() }
-    const anchor = event.clientX || event.clientY ? cursor(event) : target.getBoundingClientRect();
-    const menu = slideContext?.menu(anchor, Boolean(range)) ?? [];
-    if (shapeId && shapeIds.length===1 && shapeIds[0]===shapeId) {
-      const media=editorUI.get('pptx').slideTargets(list(item.elements)).find(target=>target.shape.id===shapeId)?.shape;
-      if (media && (media.type==='audio' || media.type==='video')) {
-        const video=media.type==='video', resource=text(media.resourceId);
-        const extension=resource.split('.').at(-1)?.toLowerCase();
-        // Do not reuse untrusted package suffixes as a local executable filename.
-        const suffix=extension && (video ? ['mp4','webm','mov','avi','wmv','m4v'] : ['wav','mp3','m4a','ogg','wma']).includes(extension)
-          ? extension : 'bin';
-        menu.unshift({label:local(video?['另存为视频','Save video as']:['另存为音频','Save audio as']),
-          icon:'download',disabled:!resource,run:()=>app.act(async()=>{
-            if(!resource)return;
-            const revision=document?.revision;
-            const { blob } = await presentationMedia.resources.exportMedia(resource);
-            if (document?.revision !== revision) return;
-            const name=safeFilename(text(media.name),video?'video':'audio');
-            downloadFile(blob,name.toLowerCase().endsWith('.'+suffix)?name:name+'.'+suffix);
-          })});
-      }
-    }
-    if (shapeId && target.closest('canvas.office-chart') && node && shapeIds.length===1 && shapeIds[0]===shapeId) {
-      const chart = list(item.elements).find(owner=>owner.id===shapeId && owner.type==='chart');
-      const area = slideChartElement?.kind;
-      const appearance = obj(chart?.chartAppearance);
-      if (chart && appearance.plot && (area==='area' || area==='plot')) {
-        const plot = area==='plot';
-        const fill = text(appearance[area+'Color']);
-        const revision = document?.revision;
-        const change = async (color:string|null) => {
-          if (document?.revision!==revision || currentSlide().id!==slideId || shapeIds[0]!==shapeId) return;
-          await applyCommand({command:{kind:'presentation.setChartElementFill',slideId,shapeId,area,color}});
-        };
-        menu.unshift(
-          {label:local(plot?['设置绘图区格式','Format plot area']:['设置图表区格式','Format chart area']),icon:'paint-bucket',
-            run:()=>app.form(anchor,[{id:'color',label:local(plot?['绘图区填充','Plot fill']:['图表区填充','Chart fill']),
-              type:'color',value:fill||'#ffffff'}],async values=>change(values.color!))},
-          {label:local(['重设以匹配样式','Reset to match style']),icon:'rotate-ccw',disabled:!fill,run:()=>app.act(()=>change(null))});
-      }
-    }
-    if (range && node) menu.unshift(...slideTextContext(node, range, editor));
-    const reference = documentReferenceAt(target);
-    if (reference) menu.push({ label: app.tr('addToConversation'), icon: 'link', separated: !!menu.length,
-      run: () => app.act(() => addDocumentReference(reference)) });
-    if (!menu.length) return false;
-    event.preventDefault();
-    const key = slideFormattingTargetKey();
-    const selection = slideTextRange;
-    const valid = () => Boolean(key && key === slideFormattingTargetKey() && sameSlideTextRange(selection, slideTextRange)
-      && surface === currentSlideSurface() && surface.isConnected && !host.closest('[hidden]'));
-    const bind = (entries: MenuAction[]): MenuAction[] => entries.map(action => ({
-      ...action,
-      ...(action.children ? { children: bind(action.children) } : {}),
-      run: () => {
-        if (!valid()) return;
-        const target = editor instanceof HTMLTextAreaElement ? editor : editor?.root;
-        (target?.isConnected ? target : cellNode ?? node ?? surface).focus({ preventScroll: true });
-        action.run?.();
-      },
-    }));
-    const dismiss = app.popups.menu(anchor, bind(menu), { toolbar: range ? slideContext?.toolbar() : undefined });
-    slideFormattingPopup = { dismiss, valid };
-    return true;
   }
 
   function pdfSelectionOutput(label:string,node:HTMLElement,filename:string,download:()=>void,signal:AbortSignal){
@@ -11186,9 +10666,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       })},
       {label:local(['删除所选文字','Delete selected text']),icon:'eraser',run:()=>app.act(()=>apply(replacePdfClipboard(selected,'')))},
     );
-    const reference=documentReferenceAt(target);
-    if (reference) actions.push({label:app.tr('addToConversation'),icon:'link',separated:true,
-      run:()=>app.act(()=>addDocumentReference(reference))});
+    const reference = referenceAction(target, true);
+    if (reference) actions.push(reference);
     let toolbar:HTMLElement|undefined;
     if (editable && !pdfTarget.text?.ocrBlock) {
       toolbar=element('div','pdf-quick-text-format');
@@ -11225,7 +10704,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   documentRoot.addEventListener('contextmenu', event => {
     if (!(event.target instanceof Element) || event.defaultPrevented || document?.mode !== 'edit') return;
-    if (document.format === 'pptx' && openSlideContext(event, event.target)) return;
+    if (document.format === 'pptx' && slideMenus?.open(event, event.target)) return;
     if (document.format==='pdf') {
       if (openPdfTextContext(event,event.target)) return;
       const target=pdfReader?.contextWidget(event.target,event.clientX,event.clientY);
@@ -11272,7 +10751,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     if (document.format === 'docx' && event.target.closest('input,select,button,textarea:not(.document-inline-input)')) return;
     const actions = document.format === 'docx' ? wordContextActions(event, event.target) : [];
-    const reference = documentReferenceAt(event.target);
+    const reference = referenceAction(event.target, actions.length > 0);
     const source = event.target.closest<HTMLElement>('[data-word-auto-text-field]');
     const fieldId = source?.dataset.wordAutoTextField;
     const field = wordEditable() && obj(snapshot.word).trackChanges !== true && fieldId
@@ -11284,8 +10763,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     event.preventDefault();
     app.popups.menu(cursor(event), [
       ...actions,
-      ...(reference ? [{ label: app.tr('addToConversation'), icon: 'link', separated: actions.length > 0,
-        run: () => app.act(() => addDocumentReference(reference)) }] : []),
+      ...(reference ? [reference] : []),
       ...choices.map(choice => ({ label: names.get(text(choice.name)) === 1 ? text(choice.name)
         : text(choice.name) + ' · ' + (text(choice.category) || text(choice.id)),
         run: () => app.act(() => tools.dispatch({ kind: 'word.selectAutoTextFieldEntry', fieldId, entryId: choice.id })), })),
@@ -11809,7 +11287,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (primary && !(mac?event.ctrlKey:event.metaKey) && !event.shiftKey &&
           (event.altKey ? key==='KeyM' : key==='KeyD'||key==='KeyK')) {
         const selected=wordQuickSelection();
-        const dialog=selected && wordSelectionDialogs(selected).find(item=>item.shortcut?.endsWith(key.slice(-1)));
+        const dialog = selected && wordEditable() && editorUI.get('docx').wordSelectionDialogs(
+          selected, wordQuickTools(selected), wordView, obj(snapshot.word), wordNodes, documentRoot,
+        ).find(item => item.shortcut?.endsWith(key.slice(-1)));
         if (dialog) {
           event.preventDefault();
           event.stopPropagation();
@@ -12260,7 +11740,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function setSlideSelection(ids: string[], surface: Element | null, cell?: string, cellEnd?: string, chart?: ChartElement, pivot = cell): void {
     slideSearch.forget();
     slideTextToolbarFrame.cancel();
-    closeSlideTools?.();
+    slideMenus?.closeTools();
     const changed = shapeIds.length !== ids.length || ids.some((id, index) => shapeIds[index] !== id);
     if (changed || cell !== slideCell || cellEnd !== slideCellEnd || chartElementKey(chart) !== chartElementKey(slideChartElement))
       slideSelectionChoice++;
@@ -12409,7 +11889,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 slideInlineEditors.delete(td);
                 resumeSlideProjection();
                 if (!ownsRange()) return;
-                closeSlideTools?.();
+                slideMenus?.closeTools();
                 if (cancelled) slideTextRange = undefined;
                 paintSlideTextRange();
                 scheduleRibbon();
@@ -12519,7 +11999,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               if (slidesUI.slideGroupTarget(node,event.altKey)!==node || event.shiftKey || event.metaKey || event.ctrlKey) return;
               event.preventDefault();
               event.stopPropagation();
-              closeSlideTools?.();
+              slideMenus?.closeTools();
               selectSlideShape(node,undefined);
               startSelectedSlideCrop();
             });
@@ -12532,7 +12012,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               apply:command => applyCommand({ command }),
               activate() {
                 if (shapeIds.length !== 1 || !shapeIds.includes(text(shape.id))) selectSlideShape(node, undefined);
-                closeSlideTools?.();
+                slideMenus?.closeTools();
               },
             });
           }
@@ -12586,7 +12066,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (target !== node) {
               selectSlideShape(target, undefined, additive);
               if (event.detail) focusSlideShape(surface, target);
-              showSlideQuickTools(surface);
+              slideMenus?.showTools(surface);
               return;
             }
             const cell = event.target.closest<HTMLElement>('[data-slide-cell]');
@@ -12598,14 +12078,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               const caret = window.document.caretPositionFromPoint(event.clientX, event.clientY);
               const glyph = event.target.closest('[data-slide-text-offset]');
               const offset = writable.hasAttribute('data-slide-empty-text') ? 0 : caret && glyph?.contains(caret.offsetNode)
-                ? slideTextOffset(node, caret.offsetNode, caret.offset) : undefined;
+                ? slidesUI.slideTextOffset(node, caret.offsetNode, caret.offset) : undefined;
               if (offset !== undefined) {
                 editText({ start: offset, end: offset });
                 return;
               }
             }
             if (event.detail) focusSlideShape(surface, node, !additive ? cell : undefined);
-            showSlideQuickTools(surface);
+            slideMenus?.showTools(surface);
           });
           const animationMarkers = markersByShape.get(text(shape.id));
           if (animationMarkers) slidesUI.mountSlideAnimationMarkers(app, node, animationMarkers, animationId =>
@@ -12701,7 +12181,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               scheduleRibbon();
             }
             resumeSlideProjection();
-            closeSlideTools?.();
+            slideMenus?.closeTools();
             if (cancelled && slideTextRange?.slideId === slideId && slideTextRange.shapeId === shapeId) slideTextRange = undefined;
             paintSlideTextRange();
           };
@@ -12812,7 +12292,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           active: () => active() && document?.mode === 'edit' && !slideMasterSelection
             && surface === currentSlideSurface() && surface.dataset.documentRevision === String(document.revision)
             && !slideSorter?.dialog.open && !slidePlayer?.active?.dialog.open,
-          begin: () => { closeSlideTools?.(); slideHoverReset.get(surface)?.() },
+          begin: () => { slideMenus?.closeTools(); slideHoverReset.get(surface)?.() },
           commit: mutation => applyCommand({ command: mutation }),
         }));
         if (item.id === currentSlide().id && shapeIds.length > 1) paintSlideSelection(surface, shapeIds);
@@ -12820,7 +12300,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           () => shapeIds, (ids, backgroundClick) => {
             if (backgroundClick && leaveSlidePathEditing()) return;
             setSlideSelection(ids, surface);
-            showSlideQuickTools(surface);
+            slideMenus?.showTools(surface);
           },
           () => leaveSlideSelection(surface),
           (event, ids, dx, dy) => slideKeyboardNudge.move(event, surface, item, { width, height }, ids, dx, dy),
@@ -13029,6 +12509,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const previousText = text(wordTarget.paragraph?.text);
         const previousRange = { start: wordTarget.start ?? 0, end: wordTarget.end ?? previousText.length };
         const previousCells = wordTarget.cellRange;
+        const previousTableId = text(wordTarget.table?.id);
         const foldRanges = flowMode ? undefined : editorUI.get('docx').wordPaperHeadingRanges(word);
         const foldedBlocks = foldRanges && foldedPaperHeadings.size ? editorUI.get('docx').hiddenWordPaperBlocks(foldRanges, foldedPaperHeadings) : undefined;
         const initial=firstWordPass && !editable && !flowMode && wordPage===1 && !foldedBlocks;
@@ -13552,9 +13033,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const retained = nextId === paragraphId && text(wordNodes.get(paragraphId)?.text) === previousText ? previousRange : undefined;
           const picture = pictureId && documentRoot.querySelector<HTMLElement>('[data-word-picture="' + CSS.escape(pictureId) + '"]');
           const graphic = graphicId && documentRoot.querySelector<HTMLElement>('[data-word-graphic="' + CSS.escape(graphicId) + '"]');
-          const cells = previousCells && retained && wordNodes.has(previousCells.startCellId) && wordNodes.has(previousCells.endCellId)
-            ? previousCells : undefined;
-          selectWord(picture || graphic || selected || undefined, undefined, retained, cells);
+          const tableId = previousCells && nextId === paragraphId && !picture && !graphic
+            ? selected?.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable : undefined;
+          const cells = previousCells && tableId
+            ? editorUI.get('docx').retainedWordCells(previousCells, wordNodes.get(tableId), previousTableId) : undefined;
+          selectWord(picture || graphic || selected || undefined, undefined, retained ?? (cells && { start: 0, end: 0 }), cells);
           const objectFrame = picture || graphic;
           if (objectFrame && !groupedObjects.length && !wordHistorySelection && window.document.activeElement === window.document.body
             && host.isConnected && !host.closest('[hidden]')) objectFrame.focus({preventScroll:true});
@@ -13623,11 +13106,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           downloadAttachment: downloadSheetAttachment,
           pictureMenu,
           cellMenu:(anchor,cell,selection) => {
-            const reference = documentReferenceAt(cell);
             editorUI.get('xlsx').sheetCellMenu(tools,anchor,selection,{...sheetActions.protection(selection.sheet),readOnly:!editable||finalized},sheetClipboard,
-              () => editSheetCellFormat(cell,selection),sheetPalette(selection),reference ? {
-                label:app.tr('addToConversation'),icon:'link',run:() => app.act(() => addDocumentReference(reference)),
-              } : undefined,pictureMenu(selection.sheet,selection.ranges??[selection.range]),
+              () => editSheetCellFormat(cell,selection),sheetPalette(selection),referenceAction(cell),pictureMenu(selection.sheet,selection.ranges??[selection.range]),
               editable&&!finalized?sheetMenuExtras?.(cell,selection,()=>sheetView?.pickExistingText(cell)):undefined);
           },
 
@@ -14735,7 +14215,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         image: run => runSlideTask('image', run),
         render: (deck, page, work) => slideSurface(deck, page, 'print', undefined, slideCanvas(deck,page,true), undefined, work),
       });
-      slideClipboard = editorUI.get('pptx').createSlideClipboardSelection({
+      const selection = {
+        shortcutPrefix, get pendingMutation() { return pendingMutation },
         app, ribbon, currentSlide, currentSlideSurface, currentSlideInlineEditor, activeSlideCell,
         get editable() { return !disposed && document?.mode === 'edit' },
         get slide() { return slide },
@@ -14751,8 +14232,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           copy: copySlidePages, cut: cutSlidePages, paste: pasteSlidePages,
         },
         objects: {copy: copySlideObjects, cut: cutSlideObjects, paste: pasteSlideObjects},
+      } satisfies Parameters<typeof createSlideClipboardSelection>[0];
+      const presentation = editorUI.get('pptx');
+      slideClipboard = presentation.createSlideClipboardSelection(selection);
+      slideMenus = presentation.createSlideCanvasMenus(selection, {
+        documentRoot, host, textActions: slideClipboard.textActions, referenceAction,
+        get signal() { return request?.signal },
+        get context() { return slideContext },
+        get revision() { return document?.revision },
+        get chartArea() { return slideChartElement?.kind },
+        get master() { return Boolean(slideMasterSelection) },
+        get hideTools() { return Boolean(drawingTool || slideBrush) },
+        get placement() { return slideTextPlacement?.shape.id },
+        get range() { return slideTextRange },
+        set range(value) { slideTextRange = value; syncRibbon() },
+        select: setSlideSelection, selectionKey: slideFormattingTargetKey,
+        openPage: page => openPage?.(page),
+        exportMedia: resource => presentationMedia.resources.exportMedia(resource),
+        track: popup => { slideFormattingPopup = popup },
       });
-      slideRecovery = editorUI.get('pptx').createSlideTextRecovery({
+      slideRecovery = presentation.createSlideTextRecovery({
         app, id, jumpToNativeSlide, currentSlideSurface, selectSlideShape,
         textEditors: slideTextEditors, cellEditors: slideCellEditors, textBoxPlacers: slideTextBoxPlacers,
         get editable() { return !disposed && document?.mode === 'edit' },

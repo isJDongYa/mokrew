@@ -1,6 +1,8 @@
-import { Tree } from '../dist/tree/node_modules/@mokrew/growth/dist/index.js';
-import { Seed } from '../dist/tree/node_modules/@mokrew/seed/dist/index.js';
-import { receiptIssuer } from '../dist/tree/node_modules/@mokrew/trait/dist/index.js';
+import { installed } from '../scripts/document-check.mjs';
+
+const { Tree } = await installed('growth/dist/index.js');
+const { Seed } = await installed('seed/dist/index.js');
+const { receiptIssuer } = await installed('trait/dist/index.js');
 
 export function fixtureTree({ id, evidence, root, storage, revision, soil, choices }) {
   const issuer = receiptIssuer();

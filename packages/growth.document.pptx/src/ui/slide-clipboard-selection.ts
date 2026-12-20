@@ -1,17 +1,21 @@
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeGroupTrigger } from '@mokrew/document/ui/office-ribbon';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import { element } from '@mokrew/workbench/ui/elements';
+import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { readSlideClipboardText, slidePasteModes, writeSlideClipboardText, type SlidePasteMode } from './slide-clipboard-text.js';
 import { openSlidePasteOptions, readSlideClipboard, type SlideClipboardData } from './slide-clipboard.js';
-import { copySlideTextRange, replaceSlideText, slideAuthoredParagraphs, slideEditableParagraphs, slideTextNeedsNativeEdit, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
+import type { SlideTextRange } from './slide-text-drafts.js';
+import { slideTargets } from './slide-canvas-controls.js';
+import { slideCharacterEdits, copySlideTextRange, replaceSlideText, slideAuthoredParagraphs, slideEditableParagraphs, slideTextNeedsNativeEdit, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
 import { selectedSlideTable, slideTableRange, slideTableRangeCopy } from './slide-table-selection.js';
 
 type ClipboardHost = {
   app: Workbench;
   ribbon: HTMLElement;
   readonly editable: boolean;
+  readonly pendingMutation: Promise<void>;
+  shortcutPrefix: string;
   readonly slide: number;
   readonly shapes: readonly string[];
   readonly cell?: string;
@@ -219,12 +223,64 @@ export function createSlideClipboardSelection(host: ClipboardHost) {
         '[data-slide-character-control], [data-slide-clipboard-control], [data-slide-format-form], [role=tab], .office-group-trigger, .office-group-overflow')));
   }
 
+  function textActions(node: HTMLElement, range: SlideTextRange, editor?: HTMLTextAreaElement | SlideInlineEditor): MenuAction[] {
+    const selected = () => {
+      const shape = slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === range.shapeId)?.shape;
+      return range.cellId ? list(shape?.rows).flatMap(row => list(row.cells)).find(cell => cell.id === range.cellId) : shape;
+    };
+    const inline = !(editor instanceof HTMLTextAreaElement) ? editor : undefined;
+    const textarea = editor instanceof HTMLTextAreaElement ? editor : undefined;
+    const value = inline?.value() ?? textarea?.value ?? text(selected()?.text);
+    const replace = async (insert: string) => {
+      if (currentSlide().id !== range.slideId || range.cellId !== host.cell) return;
+      if (inline?.root.hasAttribute('data-slide-inline-editor')) {
+        inline.root.focus({ preventScroll: true });
+        inline.replace(insert, range);
+        return;
+      }
+      await host.pendingMutation;
+      if (!host.editable || currentSlide().id !== range.slideId || host.cell !== range.cellId) return;
+      const shape = selected();
+      if (!shape || text(shape.text) !== value) return;
+      const paragraphs = list(obj(shape.textBody).paragraphs ?? shape.paragraphs);
+      const source = slideEditableParagraphs(paragraphs, value);
+      const protectedRuns = slideTextNeedsNativeEdit(paragraphs);
+      if (range.cellId && protectedRuns) return;
+      const updated = replaceSlideText(source, range, insert, protectedRuns);
+      if (updated === source) return;
+      const change = protectedRuns ? { kind: 'presentation.setShapeTextCharacters', replacements: slideCharacterEdits(source, updated) }
+        : { kind: range.cellId ? 'presentation.setTableCellText' : 'presentation.setShapeText',
+          ...(range.cellId ? { cellId: range.cellId } : {}), paragraphs: slideAuthoredParagraphs(updated) };
+      await host.edit({ ...change, slideId: range.slideId, shapeId: range.shapeId });
+    };
+    const hasText = range.end > range.start;
+    const copied = () => inline?.copy(range) ?? { plain: value.slice(range.start, range.end) };
+    const disabledReason = local(['选中文字后可用', 'Available after selecting text']);
+    const clipboard: MenuAction[] = [
+      { label: local(['复制', 'Copy']), icon: 'copy', disabled: !hasText, disabledReason, shortcut: host.shortcutPrefix + 'C',
+        run: () => app.act(() => writeSlideClipboardText(copied())) },
+    ];
+    if (inline || textarea && !textarea.readOnly && node.contains(textarea)) {
+      clipboard.unshift({ label: local(['剪切', 'Cut']), icon: 'scissors', disabled: !hasText, disabledReason,
+        shortcut: host.shortcutPrefix + 'X', run: () => app.act(async () => {
+        await writeSlideClipboardText(copied());
+        await replace('');
+      }) });
+      clipboard.push({ label: local(['粘贴', 'Paste']), icon: 'clipboard-paste', shortcut: host.shortcutPrefix + 'V', run: () => app.act(async () => {
+        if (inline) { await pasteSlideText(inline, range); return }
+        const paste = await navigator.clipboard.readText();
+        if (paste) await replace(paste.replace(/\r\n?/gu, '\n'));
+      }) });
+    }
+    return clipboard;
+  }
+
   return {
     copy: copySlideSelection,
     cut: cutSlideSelection,
     paste: pasteSlideSelection,
     pasteOptions: slidePasteOptions,
-    pasteText: pasteSlideText,
+    textActions,
     clearCells: clearSlideTableCells,
     showChoices: showSlidePasteChoices,
     retainFocus: retainSlideInlineFocus,

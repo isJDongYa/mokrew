@@ -1,5 +1,14 @@
 import { subtotalFunctions } from '../spreadsheet/subtotalFunctions.js';
 
+// Block transfers accept the same single coordinate as the grid selection.
+// Keep the original area profiles first for callers that display them in order.
+function transferProfiles(pastes: readonly (string | undefined)[] = [undefined]) {
+  return ['area', 'cell'].flatMap(range => pastes.map(paste => [
+    'destinationCell=string', 'destinationSheetId=string', ...(paste ? ['paste=' + paste] : []),
+    'range=' + range, 'sourceSheetId=string',
+  ].join(',')));
+}
+
 // A named profile is a closed, versioned argument shape for callers that
 // need a named variant in addition to the shared command validation.
 // Each variant lists *all* non-envelope fields. Missing or extra fields,
@@ -71,11 +80,7 @@ const declarations:Readonly<Record<string,readonly [string,...string[]]>>={
   'sheet.copyCell': ['source','destinationCell=string,destinationSheetId=string,paste=all,sourceCell=string,sourceSheetId=string','destinationCell=string,destinationSheetId=string,paste=formulas,sourceCell=string,sourceSheetId=string','destinationCell=string,destinationSheetId=string,paste=values,sourceCell=string,sourceSheetId=string'],
   'sheet.copyChart': ['source','anchor=twoCell,drawingId=string,sheetId=string,sourceSheetId=string',
     'anchor=oneCell,drawingId=string,sheetId=string,sourceSheetId=string'],
-  'sheet.copyRange': ['source','destinationCell=string,destinationSheetId=string,paste=values,range=area,sourceSheetId=string',
-    'destinationCell=string,destinationSheetId=string,range=area,sourceSheetId=string',
-    'destinationCell=string,destinationSheetId=string,paste=all,range=area,sourceSheetId=string',
-    'destinationCell=string,destinationSheetId=string,paste=formats,range=area,sourceSheetId=string',
-    'destinationCell=string,destinationSheetId=string,paste=formulas,range=area,sourceSheetId=string'],
+  'sheet.copyRange': ['source', ...transferProfiles(['values', undefined, 'all', 'formats', 'formulas'])],
   'sheet.createPivotChart': ['source','anchor=oneCell,cell=string,chartType=bar,name=string,sheetId=string,title=string'],
   'sheet.createPivotTable': ['domain','columnField=number,destination=string,name=string,range=area,rowField=number,sheetId=string,sourceSheetId=string,subtotal=string,valueField=number','columnField=null,destination=string,name=string,querySource=object,range=area,rowField=number,sheetId=string,subtotal=string,valueField=number','columnField=number,destination=string,name=string,querySource=object,range=area,rowField=number,sheetId=string,subtotal=string,valueField=number','columnField=null,destination=string,name=string,range=area,rowField=number,sheetId=string,sourceSheetId=string,sourceTableId=string,subtotal=string,valueField=number','columnField=number,destination=string,name=string,range=area,rowField=number,sheetId=string,sourceSheetId=string,sourceTableId=string,subtotal=string,valueField=number','columnField=null,destination=string,name=string,range=area,rowField=number,sheetId=string,sourceSheetId=string,subtotal=string,valueField=number',
     'destination=string,name=string,range=area,rowField=number,sheetId=string,sourceSheetId=string,subtotal=string,valueField=number'],
@@ -138,7 +143,7 @@ const declarations:Readonly<Record<string,readonly [string,...string[]]>>={
   'sheet.moveColumns': ['source','before=number,count=one,sheetId=string,startColumn=number',
     'before=number,count=many,overwrite=true,sheetId=string,startColumn=number',
     'before=number,count=one,overwrite=true,sheetId=string,startColumn=number'],
-  'sheet.moveRange': ['source','destinationCell=string,destinationSheetId=string,range=area,sourceSheetId=string'],
+  'sheet.moveRange': ['source', ...transferProfiles()],
   'sheet.moveRows': ['source','before=number,count=one,sheetId=string,startRow=number',
     'before=number,count=many,overwrite=true,sheetId=string,startRow=number',
     'before=number,count=one,overwrite=true,sheetId=string,startRow=number'],

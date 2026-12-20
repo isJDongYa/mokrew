@@ -1,7 +1,7 @@
 import { installed } from './document-check.mjs';
 // Direct call evidence comes from the evaluator, never from formula spelling or cached values.
 import assert from 'node:assert/strict';
-import {registerHooks} from 'node:module';
+import {observeXlsxCalls} from './xlsx-evaluation-observer.mjs';
 import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {localFunctions,expressionFor,modes,checkMatrix,sha,formulaMatrixInput} from './xlsx-regression-contract.mjs';
@@ -17,21 +17,10 @@ for(const name of protectedFiles)
 if(privateRun)for(const name of ['参数矩阵.json','函数覆盖.tsv','回归版本.json'])
   assert.ok(!existsSync(file(name)),'use a fresh evidence directory: '+name);
 const calls=new Map();
-globalThis.observeMatrixCall=(fn,args)=>{
-  const value=fn(...args);
-  const [ast,,context]=args;
+observeXlsxCalls((ast,value,context)=>{
   calls.set(context.cell?.reference+'!'+ast.name,{count:ast.arguments.length,
     nodes:ast.arguments.map(a=>a.kind),type:value.kind,code:value.code});
-  return value;
-};
-registerHooks({load(url,context,next){
-  const loaded=next(url,context);
-  if(!url.endsWith('/spreadsheet/formulaCalculation.js'))return loaded;
-  const text=Buffer.from(loaded.source).toString();
-  assert.equal(text.split('function evaluateCall(').length,2,'missing evaluator hook');
-  return {...loaded,source:text.replace('function evaluateCall(',
-    'function evaluateCall(...args){return globalThis.observeMatrixCall(matrixCall,args)}\nfunction matrixCall(')};
-}});
+});
 const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 const {xlsxFunctionInventory:inventory}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js');
 const local=localFunctions(inventory);

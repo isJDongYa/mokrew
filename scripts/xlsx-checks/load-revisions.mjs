@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { documentCheck, installed, buildId } from '../document-check.mjs';
 // Exercise the production format entry, its agent projections and real compiled packages.
 import assert from 'node:assert/strict';
@@ -140,4 +142,7 @@ test('Reopen recalculated, copied and moved cells and verify dependent values', 
       assert.deepEqual(current,report.steps.at(-2).value);
       assert.equal(current[2].value,(417*16000+16000*16001/2)*7);
     });
+  // Read the saved XML in a separate implementation, including cells off screen.
+  execFileSync(process.env.MOKREW_XMLSCHEMA_PYTHON ?? 'python3',
+    [fileURLToPath(new URL('./verify-formula-cache.py', import.meta.url)), out, build], { stdio: 'inherit' });
 });

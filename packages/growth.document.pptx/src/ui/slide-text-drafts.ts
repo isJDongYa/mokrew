@@ -2,6 +2,7 @@ import type { SlideInlineDraft } from './slide-inline-text.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export type SlideTextAddress = { slideId: string; shapeId: string; cellId?: string };
+export type SlideTextRange = SlideTextAddress & { start: number; end: number };
 export type SlideTextBoxBounds = { x: number; y: number; width: number; height: number };
 export type FailedSlideText = { documentId: string; key: string; address: SlideTextAddress; draft: SlideInlineDraft;
   placementBounds?: SlideTextBoxBounds };

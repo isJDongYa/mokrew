@@ -1,4 +1,6 @@
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import { isWordTextEditable } from './word-format-controls.js';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export type WordCellRange = { startCellId: string; endCellId: string; gridColumn?: number; gridRowId?: string };
 export type WordTableMetrics = { rows: { rowId: string; height: number }[]; columns: number[]; autoHeights?: Record<string,number> };
@@ -82,12 +84,68 @@ export function wordTableCells(root: HTMLElement, tableId: string): HTMLTableCel
   return [...cells.values()];
 }
 
-// Pick only visible logical cells, then read their values from the AST. The
-// paper may repeat a header or split one cell across several page fragments.
-export function wordTableClipboard(root: HTMLElement, table: Fields, range: WordCellRange) {
+// Text edits change paragraph offsets without changing the selected cells.
+// Drop a range whose row or either endpoint disappeared in a structural edit.
+export function retainedWordCells(range: WordCellRange, table: Fields | undefined, previousTableId: string): WordCellRange | undefined {
+  if (!previousTableId || table?.id !== previousTableId) return;
+  const rows = records(table.rows);
+  if (range.gridRowId && !rows.some(row => row.id === range.gridRowId)) return;
+  const missing = new Set([range.startCellId, range.endCellId]);
+  for (const row of rows) {
+    for (const cell of records(row.cells)) missing.delete(stringValue(cell.id));
+    if (!missing.size) return range;
+  }
+}
+
+function selectedCellIds(root: HTMLElement, table: Fields, range: WordCellRange) {
   const ids = new Set(wordTableCells(root, stringValue(table.id))
     .filter(cell => cell.hasAttribute('data-word-cell-selected')).map(cell => cell.dataset.wordCell!));
   if (!ids.has(range.startCellId) || !ids.has(range.endCellId)) return;
+  return ids;
+}
+
+export function clearWordTableSelection(root: HTMLElement, table: Fields, range: WordCellRange, word: Fields) {
+  const ids = selectedCellIds(root, table, range);
+  if (ids) return wordCellClearPlan(word, table, ids);
+}
+
+export function wordCellClearPlan(word: Fields, table: Fields, ids: ReadonlySet<string>):
+  { blocked: Caption } | { command: Fields } | undefined {
+  if (word.trackChanges === true || object(object(word.settings).documentProtection).enforcement === true)
+    return { blocked: ['修订或保护已开启，无法清空所选单元格。', 'Tracking or protection prevents clearing the selected cells.'] };
+  const blocked: Caption = ['所选单元格包含不可编辑的内容，未清除任何文字。', 'The selection contains non-editable content. No text was cleared.'];
+  // Resolve the complete range against a single AST. A stale cell or any
+  // non-editable descendant aborts the whole operation before dispatch.
+  const remaining = new Set(ids);
+  const ranges: Fields[] = [];
+  function collect(blocks: Fields[]): boolean {
+    for (const block of blocks) {
+      if (block.type === 'table') {
+        for (const row of records(block.rows)) for (const cell of records(row.cells)) {
+          if (!collect(records(cell.blocks))) return false;
+        }
+        continue;
+      }
+      if (block.type !== 'paragraph' || !block.id || block.parentContentControlId || records(block.reviewMarkers).length) return false;
+      const value = stringValue(block.text);
+      if (!value) continue;
+      if (!isWordTextEditable(records(block.runs))) return false;
+      ranges.push({ paragraphId: stringValue(block.id), startOffset: 0, endOffset: value.length, expected: value });
+    }
+    return true;
+  }
+  for (const row of records(table.rows)) for (const cell of records(row.cells)) {
+    if (remaining.delete(stringValue(cell.id)) && !collect(records(cell.blocks))) return { blocked };
+  }
+  if (remaining.size) return { blocked };
+  if (ranges.length) return { command: { kind: 'word.replaceFoundRanges', replacement: '', ranges, keepEmptyFormat: true } };
+}
+
+// Pick only visible logical cells, then read their values from the AST. The
+// paper may repeat a header or split one cell across several page fragments.
+export function wordTableClipboard(root: HTMLElement, table: Fields, range: WordCellRange) {
+  const ids = selectedCellIds(root, table, range);
+  if (!ids) return;
   const html = document.createElement('table');
   const lines: string[][] = [];
   let simple = true;

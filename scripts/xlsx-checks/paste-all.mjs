@@ -60,3 +60,51 @@ test('XLSX-E065 paste all retains the native cell and associated range content a
 
   writeFileSync(join(output,'xlsx-78-complete-native-paste-reopened.xlsx'),saved);
 });
+
+// Named argument profiles and the ordinary UI command must describe the same edit.
+// A single address and its degenerate rectangular form are distinct protocol shapes.
+for (const [kind, paste] of [
+  ...[undefined, 'all', 'values', 'formulas', 'formats'].map(mode => ['sheet.copyRange',mode]),
+  ['sheet.moveRange',undefined],
+]) test(kind+' / '+(paste ?? 'default')+' accepts one cell through either reference shape', () => {
+  const operation = { ...copy(other, 'B2', 'B9'), kind, ...(paste ? {paste} : {}) };
+  const profile = ['destinationCell=string', 'destinationSheetId=string', ...(paste ? ['paste='+paste] : []),
+    'range=cell', 'sourceSheetId=string'].join(',');
+  const select = session => [grid(session,origin).B2,grid(session,other).B9].map(c => ({
+    value:c?.rawValue, formula:c?.formula, fill:c?.style?.backgroundColor,
+  }));
+  let expected;
+  const api = {commandVersion:1, argumentProfile:profile, requires:['argumentProfiles']};
+  for (const command of [operation, {...operation,...api},
+    {...operation, ...api, range:'B2:B2', argumentProfile:profile.replace('range=cell','range=area')}]) {
+    const session = createXlsxDocumentSession(file,bytes);
+    try {
+      const before = select(session);
+      const untouched = session.state();
+      if (command.commandVersion) {
+        for (const patch of [{range:command.range==='B2'?'B2:B2':'B2'}, {extra:true}, {destinationCell:''}]) {
+          assert.throws(() => session.apply({...command,...patch}), {code:'XLSX_INVALID_ARGUMENT'});
+          assert.deepEqual(session.state(), untouched);
+        }
+      }
+      assert.ok(session.apply(command).changed);
+      const after = select(session);
+      assert.notDeepEqual(after,before);
+      if (expected) assert.deepEqual(after,expected);
+      expected = after;
+      if (paste === 'values') assert.equal(after[1].value, '8');
+      if (paste === 'formats') assert.equal(after[1].fill?.toLowerCase(), '#ddeffc');
+      if (kind === 'sheet.copyRange' && (!paste || paste === 'formulas' || paste === 'all'))
+        assert.equal(after[1].formula, 'A9*2');
+      assert.ok(session.undo());
+      assert.deepEqual(select(session),before);
+      assert.ok(session.redo());
+      assert.deepEqual(select(session),after);
+      for (const mode of ['incremental','full']) {
+        const reopened = createXlsxDocumentSession(file,session.compile({mode}).bytes);
+        try { assert.deepEqual(select(reopened),after); }
+        finally { reopened.close(); }
+      }
+    } finally { session.close(); }
+  }
+});

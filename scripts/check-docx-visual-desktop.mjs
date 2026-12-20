@@ -21801,6 +21801,8 @@ export async function checkDocxPaperInlineObjects(context) {
     return { id: p.dataset.paragraph, before: before.toString(), after: after.toString() };
   })()`);
   const selectPicture = async () => {
+    // A read-only frame is already present while the editable projection loads.
+    await observe(picture + '[role="group"][tabindex="0"]');
     await evaluate(`document.querySelector(${JSON.stringify(picture)}).scrollIntoView({ block: 'center' })`);
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await mouseClick(picture);

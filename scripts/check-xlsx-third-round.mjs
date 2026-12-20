@@ -1,50 +1,19 @@
-import { packageFile } from './document-check.mjs';
-// Run at the root of a built checkout. No desktop or external connection is needed.
 import assert from 'node:assert/strict';
-import {writeFileSync,existsSync,mkdirSync} from 'node:fs';
-import {vectors,consistent,cases} from './xlsx-third-round-cases.mjs';
-import {readFileSync} from 'node:fs';
-import {join,resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {createRequire} from 'node:module';
-import {createHash} from 'node:crypto';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { installed } from './document-check.mjs';
+import { createXlsxDocumentSession as open, createEmptyXlsxDocumentSession as blank, xlsxPart } from './xlsx-session.mjs';
+import { vectors, consistent, cases } from './xlsx-third-round-cases.mjs';
+import { sid, set, formula, run, read, cell, val, bytes, reopen, options, saveJson, seed } from './xlsx-formula-fixture.mjs';
+
 const root=process.cwd();
-const req=createRequire(join(root,'package.json'));
-const {zipSync,unzipSync}=req('fflate');
-const toolsPath=packageFile('');
-const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
-
-const sid='workbook:sheet:1';
-const set=(cell,value,sheet=sid)=>({kind:'sheet.setCell',cell,value,sheet});
-const formula=(cell,text,sheet=sid)=>({...set(cell,null,sheet),formula:{kind:'normal',text}});
-const run=(s,...commands)=>s.apply({kind:'document.batch',commands});
-const read=(s,selector)=>s.readWorkbookView({view:'xlsx-agent-ast',selector}).xlsx;
-const cell=(s,cell,sheetId=sid)=>read(s,{scope:'cell',cell,sheetId}).cell;
-const val=(b,address,sheet)=>cell(b,address,sheet).value;
-const grid=(s,row=1,count=4,column=1,width=5,sheet=sid)=>s.readWorkbookView({view:'grid',sheet,rowStart:row,rowCount:count,columnStart:column,columnCount:width}).rows.flatMap(r=>r.cells);
-const bytes=(s,mode='incremental')=>s.compile({mode}).bytes;
-const reopen=(s,options)=>open('roundtrip.xlsx',s.serialize(),options);
-
-const options={preview:false,clock:{now:()=>new Date(2026,11,13,12)},random:()=>.5,formulaEnvironment:{locale:'zh-CN',documentPath:'check.xlsx'}};
 const output=resolve(process.argv[2]??'dist/test-results/xlsx-round-three');
 mkdirSync(output,{recursive:true});
 const write=(name,data)=>writeFileSync(join(output,name),typeof data==='string'||Buffer.isBuffer(data)?data:JSON.stringify(data,null,2)+'\n');
-const saveJson=(s,keys)=>keys.map(address=>{
-  const c=cell(s,address);
-  return {address,kind:c.valueKind,value:c.value??null,formula:c.formula?.text,issue:c.calculationIssue?.code};
-});
-function seed(){
- const book=blank('check.xlsx',options);
- const cmds=[set('A1',1),formula('E2','SEQUENCE(2,1,1)'),formula('K2','1+2'),set('M2',true),set('M3','ABC'),
-  {kind:'sheet.setRange',sheet:sid,startCell:'B2',values:[['No','Price'],[1,5],[2,7],[3,8],[4,9]]},
-  {kind:'sheet.setRange',sheet:sid,startCell:'G2',values:[[1,1,1],[2,2,3],[3,2,1],[4,3,3],[5,5,1],[6,7,3]]}];
- run(book,...cmds);
- return book;
-}
 
-const engine=await import(pathToFileURL(join(toolsPath,'growth.documents/dist/xlsx-read.js')));
-const {formulaPolicy,analyzeFormulaCompatibility}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaCompatibility.js')));
-const {xlsxFunctionInventory}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js')));
+const engine=await installed('growth.documents/dist/xlsx-read.js');
+const {formulaPolicy,analyzeFormulaCompatibility}=await xlsxPart('spreadsheet/formulaCompatibility.js');
+const {xlsxFunctionInventory}=await xlsxPart('spreadsheet/functionInventory.js');
 const ids=cases.map(x=>x[0]);
 assert.equal(new Set(ids).size,72);
 assert.deepEqual(xlsxFunctionInventory.filter(v=>formulaPolicy(v.name)).map(v=>v.name).sort(),[...ids].sort());
@@ -189,7 +158,7 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
    assert.ok(!expected.has(kind),'duplicate expected command '+kind);
    expected.set(kind,{readPolicy,routes:routes.split(','),profiles:profiles.split('|')});
  }
- const {XLSX_COMMAND_CATALOG}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/commandProtocol.js')));
+ const {XLSX_COMMAND_CATALOG}=await xlsxPart('spreadsheet/commandProtocol.js');
  const registered=new Set(XLSX_COMMAND_CATALOG.map(item=>item.kind));
  assert.equal(registered.size,XLSX_COMMAND_CATALOG.length);
  for(const kind of registered)assert.ok(expected.has(kind),'unlisted handler '+kind);
@@ -229,7 +198,7 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
  write('command-profiles.json',branches);
  // Exercise each published envelope independently of workbook-specific
  // object IDs. Live command replays exercise the domain checks separately.
- const {checkXlsxProtocol}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js')));
+ const {checkXlsxProtocol}=await xlsxPart('ast/contract.js');
  const sample=(field,tag)=>{
    if(tag==='array0')return [];
    if(tag==='array1'||tag==='arrayN') {
@@ -329,7 +298,7 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
  console.log('calculation method, normalized residual, phonetic and negative ties OK');
 }
 {
- const {forecastSeries}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaForecast.js')));
+ const {forecastSeries}=await xlsxPart('spreadsheet/formulaForecast.js');
  const base={fill:1,aggregation:1,period:0,dateSystem:'1900'};
  const times=Array.from({length:14},(_,i)=>Date.UTC(2024,1+i,0)/86400000+25569);
  const tests=[];

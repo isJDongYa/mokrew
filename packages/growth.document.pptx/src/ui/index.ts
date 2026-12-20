@@ -1,5 +1,7 @@
+export { slideCanvasTextSelection, slideTextOffset, sameSlideTextRange } from './slide-canvas-text.js';
 export { createSlideOutput } from './slide-output.js';
 export { createSlideInspector } from './slide-inspector.js';
+export { createSlideCanvasMenus } from './slide-canvas-menus.js';
 export { createSlideClipboardSelection } from './slide-clipboard-selection.js';
 export { createSlideTextRecovery, type SlideTextSource } from './slide-text-recovery.js';
 export const uiVersion = 1;
@@ -8,7 +10,7 @@ export { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image
 export { createSlidePlayer, slideDimensions, type SlideRoute, type SlideShowOptions } from './slide-player.js';
 export { default as stylesheet } from './controls.css.js';
 export { createSlideSearch } from './slide-search.js';
-export { slideDraftsFor, type FailedSlideText, type SlideTextAddress, type SlideTextBoxBounds } from './slide-text-drafts.js';
+export { slideDraftsFor, type FailedSlideText, type SlideTextAddress, type SlideTextRange, type SlideTextBoxBounds } from './slide-text-drafts.js';
 export { pictureExportNames } from '@mokrew/pptx-shared/pptx-picture-export';
 export { slideRibbonSettings } from './slide-ribbon-settings.js';
 
@@ -54,13 +56,13 @@ export { mountSlideGrid, mountSlideGuides, mountSlideKeyboardNudge, mountSlideMo
 export { mountSlideChartControls } from './slide-chart-controls.js';
 export { openSlideChartData } from './slide-chart-data.js';
 export { openSlideChartTool, type SlideChartTool } from './slide-chart-tools.js';
-export { slideClipboardInsertion, writeSlideClipboardText, type SlidePasteMode } from './slide-clipboard-text.js';
+export { slideClipboardInsertion, type SlidePasteMode } from './slide-clipboard-text.js';
 export { readSlideClipboard, writeSlideNativeClipboard, type SlideClipboardData } from './slide-clipboard.js';
 export { composeSlideComment, mountSlideCommentMarkers, slideComments, type SlideCommentTarget } from './slide-comments.js';
 export { mountSlideConnectorHandles } from './slide-connector-controls.js';
 export { mountSlideFreeform } from './slide-freeform.js';
 export { mountSlideInk, openSlideInkBrush, slideInkCommand, slideInkHit, type SlideInkBrush, type SlideStroke } from './slide-ink.js';
-export { copySlideTextRange, editSlideInline, formatSlideTextSelection, replaceSlideText, slideAuthoredParagraphs, slideCharacterEdits, slideEditableParagraphs, slideInlineSelection, slideTextNeedsNativeEdit, type SlideInlineDraft, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
+export { copySlideTextRange, editSlideInline, formatSlideTextSelection, slideAuthoredParagraphs, slideInlineSelection, type SlideInlineDraft, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
 export { openSlideContentPicker } from './slide-insert-pickers.js';
 export { clearsFinal, finalCommand, finalPresentation } from './slide-local-review.js';
 export { presentationSystemMenu } from './slide-mac-menu.js';

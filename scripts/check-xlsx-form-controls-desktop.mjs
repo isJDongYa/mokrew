@@ -19,9 +19,12 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   const submit='.form-popover button[type=submit]';
   const cell=ref=>grid+' td[data-cell='+JSON.stringify(ref)+']';
   const ready=(selector,description)=>until(()=>evaluate('Boolean('+ui(selector)+')'),description);
-  const state=(checked,disabled=false)=>until(()=>evaluate(`(() => {
+  // Read the explanation, value and geometry in the same renderer turn.
+  // The committed sheet may replace the control between separate CDP calls.
+  const state=(checked,mode='editable')=>until(()=>evaluate(`(() => {
     const control=${ui(checkbox)};
-    if (!control || control.checked!==${checked} || control.disabled!==${disabled}) return false;
+    if (!control || control.checked!==${checked} || control.disabled!==${mode!=='editable'}) return false;
+    if (${mode==='protected'} && !control.getAttribute('aria-description')?.includes('工作表保护')) return false;
     const box=control.getBoundingClientRect(), drawing=${ui(drawing)}.getBoundingClientRect(), cell=${ui(cell('B4'))}.getBoundingClientRect();
     // Client rects include both the sheet zoom and the grid's font density.
     const scale=control.currentCSSZoom;
@@ -32,7 +35,7 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
       && (control.disabled || center===control)
       && Math.abs(drawing.x-cell.x)<2 && Math.abs(drawing.y-cell.y)<2
       && control.getAttribute('aria-label')===${JSON.stringify(checkboxLabel)};
-  })()`),'paint the '+(checked?'checked':'unchecked')+' native control in cell B4');
+  })()`),'paint the '+mode+' '+(checked?'checked':'unchecked')+' native control in cell B4');
 
   await resize(1680,1000);
   await openOffice(formCheckboxFixture,grid);
@@ -89,7 +92,7 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
 
   await reopenSavedOffice(formCheckboxFixture,grid);
   await gridValue('Choice board','A4','Gate sample');
-  await state(true,true);
+  await state(true,'readonly');
   await shot('xlsx-107-native-form-control-reopened');
   await gridValue('Survey return','B4','TRUE');
   await gridValue('Survey return','C4','Accepted');
@@ -104,10 +107,9 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   await hit('open worksheet protection',tab('审阅'));
   await hit('protect the worksheet hosting the checkbox',button('保护工作表'));
   await hit('confirm worksheet protection with default permissions','.sheet-protection button[type=submit]');
-  await state(true,true);
+  await state(true,'protected');
   const blocked = async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const guarded = await blocked();
-  assert.ok(await evaluate(ui(checkbox)+'?.getAttribute("aria-description").includes("工作表保护")'));
   await mouseClick(checkbox);
   await gridValue('Survey return','B4','TRUE');
   await gridValue('Survey return','C4','Accepted');
@@ -116,12 +118,11 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   await hit('undo sheet protection',button('撤销'));
   await state(true);
   await hit('redo sheet protection',button('重做'));
-  await state(true,true);
+  await state(true,'protected');
   await saveDocument();
   await reopenSavedOffice(formCheckboxFixture,grid);
   await hit('enter editing to recheck native protection','button.document-mode[aria-label="编辑"]');
-  await state(true,true);
-  assert.ok(await evaluate(ui(checkbox)+'?.getAttribute("aria-description").includes("工作表保护")'));
+  await state(true,'protected');
   await gridValue('Survey return','C4','Accepted');
   const native = unzipSync(readFileSync(path));
   assert.match(Buffer.from(native['xl/worksheets/sheet1.xml']).toString(),/<(?:\w+:)?sheetProtection\b/u);

@@ -183,8 +183,12 @@ export class Popups {
         if (this.layers.at(-1)?.element === layer) this.close();
         return;
       }
-      const area = menuRect(rect, { width: Math.max(passive || preserveFocus ? 0 : 140, body.scrollWidth + 2),
-        height: Math.min(heightLimit, body.scrollHeight + 2) },
+      // A scrollbar reduces scrollWidth without shrinking the menu's CSS minimum.
+      // Reposition using at least the border box, independent of the entry animation.
+      const area = menuRect(rect, {
+        width: Math.max(passive || preserveFocus ? 0 : 140, body.offsetWidth, body.scrollWidth + 2),
+        height: Math.min(heightLimit, Math.max(body.offsetHeight, body.scrollHeight + 2)),
+      },
         viewport, { point: typeof anchor !== 'function' && !(anchor instanceof HTMLElement), gap: 4, padding: 6, side });
       if (wordParent) {
         wordParent.dataset.wordSubmenu = area.x < rect.x ? 'left' : 'right';

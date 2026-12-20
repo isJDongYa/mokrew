@@ -5,6 +5,7 @@ import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 // Additional independent document-service replays for synthetic test books.
 // Run with --import on the XLSX check scripts only. The same test input is
 // sent to the local API, document.command, and the prepared document_edit tool.
+import {observeXlsxCalls} from './xlsx-evaluation-observer.mjs';
 import {registerHooks} from 'node:module';
 import * as fs from 'node:fs';
 import {basename,join,extname} from 'node:path';
@@ -181,22 +182,14 @@ if(out && (script==='check-xlsx-dual-routes.mjs' || Object.values(corpus).some(e
       if(unsafeSaveFixtures.has(session))controls.push({...row,kinds:[command.kind],control:'unsafe-relationship'});
       else for(const kind of kinds)cases.set(kind,row);
     },
-    call(fn,args){
-      const value=fn(...args);
-      if(!comparing && value?.kind!=='error'){
-        const ast=args[0];
-        const key=[script,ast.name,ast.arguments.length,ast.arguments.map(a=>a.kind).join(','),value.kind].join('\t');
-        functions.set(key,(functions.get(key)??0)+1);
-      }
-      return value;
-    },
   };
+  observeXlsxCalls((ast,value)=>{
+    if (comparing || value?.kind==='error') return;
+    const key=[script,ast.name,ast.arguments.length,ast.arguments.map(a=>a.kind).join(','),value.kind].join('\t');
+    functions.set(key,(functions.get(key)??0)+1);
+  });
   registerHooks({load(url,context,next){
     const source=next(url,context);
-    if(url.endsWith('/engine/xlsxRuntime/spreadsheet/formulaCalculation.js')){
-      return {...source,source:Buffer.from(source.source).toString().replace('function evaluateCall(',
-        'function evaluateCall(...args){return globalThis.xlsxSample.call(inner,args)}\nfunction inner(')};
-    }
     if(!url.endsWith('/engine/xlsxRuntime/session.js')||source.format!=='module')return source;
     return {...source,source:Buffer.from(source.source).toString().replace('function openSession(filePath, originalBytes, options) {',
       'function openSession(filePath, originalBytes, options) { options=globalThis.xlsxSample.environment(options);')
