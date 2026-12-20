@@ -318,3 +318,97 @@ export async function mixedAlign(c) {
   }
   c.passed('T399');
 }
+
+export const lockedCanvas=['docx-75-locked-canvas-strict.docx'];
+export const customGuides=['docx-92-basin-shape-guides.docx'];
+
+export async function lockedCoordinates(c){
+  const {d,t,snapshot,reopen}=await session(c,lockedCanvas[0]);
+  const state=await snapshot('locked-initial');
+  const [canvas]=state.ast,root=canvas.group.items[0],nested=root.items[1];
+  assert.equal(canvas.drawingKind,'locked-canvas');assert.equal(canvas.access,'read-only');
+  assert.deepEqual(canvas.operations,[]);
+  assert.deepEqual(canvas.group.viewport,{x:2040000,y:916000,width:2540000,height:1270000});
+  assert.deepEqual(root.padding,{x:100000,y:200000,width:400000,height:200000});
+  assert.deepEqual(nested.padding,{x:10,y:20,width:100,height:100});
+  assert.deepEqual([nested.rotation,nested.flipH,nested.flipV],[90,true,false]);
+  const selector=paper+'[data-word-locked-canvas]';
+  const project=async step=>{
+    await d.observe(selector);
+    await d.node(selector,'n.scrollIntoView({block:"center",behavior:"instant"})');
+    await d.idle();
+    const boxes=await d.node(selector,'(()=>{const b=n.getBoundingClientRect(),box=id=>{'+
+      'const r=n.querySelector("[data-diagram-model=\\""+id+"\\"]").getBoundingClientRect();'+
+      'return [(r.x+r.width/2-b.x)/b.width,(r.y+r.height/2-b.y)/b.height,r.width/b.width,r.height/b.height]};'+
+      'return [101,103,104,105].map(box)})()');
+    // The 100x100 nested space maps into a 60x45pt rectangle, followed
+    // by reflection and a quarter turn about its centre at (120,37.5).
+    const quarterTurn=(x,y,w,h)=>{
+      const dx=(x+w/2-10-50)*.6,dy=(y+h/2-20-50)*.45;
+      return [(120-dy)/200,(37.5-dx)/100,h*.45/200,w*.6/100];
+    };
+    const expected=[
+      [.25,.25,.25,.25],
+      quarterTurn(20,40,20,40),
+      quarterTurn(70,70,30,30),
+      [0,.725,.25,.15],
+    ];
+    t.report('locked-'+step,{boxes,expected});
+    for(const [i,b] of boxes.entries())for(const [j,v] of b.entries())near(v,expected[i][j],.002);
+    await c.shot('locked-'+step);
+  };
+  await project('before');
+  await d.click(selector);
+  assert.match(await d.node(selector,'n.getAttribute("aria-description")'),/锁定/u);
+  await d.press('ArrowRight','ArrowRight',39);
+  assert.equal((await d.status()).cursor,state.cursor);
+  const id='word:para:E0000001',line=paper+'p[data-paragraph="'+id+'"]';
+  assert.equal(await d.select(line,line,0,9),'Unrelated');
+  await c.call('Input.insertText',{text:'Adjacent'});
+  const wait=async(cursor,prefix)=>{
+    await c.until(async()=>(await d.status()).cursor===cursor && await d.node(line,'n.textContent.startsWith('+JSON.stringify(prefix)+')'),prefix);
+    const current=await snapshot('locked-'+prefix+'-'+cursor);
+    assert.deepEqual(current.ast,state.ast);return current;
+  };
+  await wait(state.cursor+1,'Adjacent');
+  await d.history('撤销');await wait(state.cursor,'Unrelated');
+  await d.history('重做');const after=await wait(state.cursor+1,'Adjacent');
+  await project('edited');await reopen('locked-canvas',after);await project('cold');
+  c.passed('DR-04 locked canvas');
+}
+
+export async function customCoordinates(c){
+  const {t,d,snapshot,transaction,reopen}=await session(c,customGuides[0]);
+  const base=await snapshot('guides-source');
+  const selector=paper+'[data-word-native-shape="921"]';
+  const prove=async(label,state,neck,clock)=>{
+    const [arrow,shape,line]=state.ast;
+    assert.deepEqual([arrow.id,shape.id,line.id],['920','921','922']);
+    assert.deepEqual([arrow,line],[base.ast[0],base.ast[2]]);
+    const g=shape.geometryDetail;
+    assert.equal(g.kind,'custom');assert.equal(g.paths.length,2);
+    assert.deepEqual(g.adjustments,[{name:'neck',formula:'val '+neck},{name:'clock',formula:'val '+clock}]);
+    const gateX=2032000*neck/100000;
+    assert.deepEqual(g.handles.map(h=>[h.kind,h.x,h.y]),[['xy',gateX,571500],['polar',2032000,571500]]);
+    assert.equal(g.paths[0].d,'M 0 0 L '+gateX+' 0 Q 2032000 0 2032000 571500 L 2032000 1143000 C 1016000 1143000 0 571500 0 0 Z');
+    const known=base.ast[1].geometryDetail;
+    assert.deepEqual(g.guides,known.guides);
+    assert.deepEqual(g.paths.map(p=>p.commands),known.paths.map(p=>p.commands));
+    await d.observe(selector+' svg path');
+    await d.node(selector,'n.scrollIntoView({block:"center",behavior:"instant"})');
+    const rendered=await d.node(selector,'[...n.querySelectorAll(".word-native-shape-outline path")].map(p=>p.getAttribute("d"))');
+    assert.deepEqual(rendered,g.paths.map(p=>p.d));
+    t.report('guide-'+label,{neck,clock,gateX,rendered,handles:g.handles});
+    await c.shot('guide-'+label);
+  };
+  await prove('original',base,42000,1800000);
+  const adjust=(handle,values)=>t.edit({kind:'word.setImageProperties',drawingId:'921',shapeAdjustment:{handle,values}});
+  const moved=await transaction('neck',()=>adjust(0,{neck:61500}));
+  await prove('cartesian',moved,61500,1800000);
+  const turned=await transaction('clock',()=>adjust(1,{clock:3600000}));
+  assert.notEqual(turned.ast[1].geometryDetail.paths[1].d,moved.ast[1].geometryDetail.paths[1].d);
+  await prove('polar',turned,61500,3600000);
+  const cold=await reopen('guides',turned);
+  await prove('reopened',cold,61500,3600000);
+  c.passed('DR-04 custom geometry');
+}
