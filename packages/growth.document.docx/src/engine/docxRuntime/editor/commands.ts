@@ -477,9 +477,18 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   }
   if (isWordTableContentEdit(command)) {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before reorganizing DOCX table content');
-    if (command.kind === 'word.pasteTable') assertBodyTableInsertion(ast, command.afterParagraphId);
     const node = command.tableId ? findTable(ast.word.blocks, command.tableId) : undefined;
     if (command.tableId && !node) throw new Error(`DOCX table was not found: ${command.tableId}`);
+    if (command.kind === 'word.pasteTable') {
+      if (ast.word.settings?.documentProtection?.enforcement) throw new Error('受保护的文档无法粘贴表格。');
+      if (command.startCellId !== undefined || command.endCellId !== undefined
+          || command.tableId !== undefined && command.text !== undefined) {
+        if (!node || typeof command.startCellId !== 'string' || typeof command.text !== 'string'
+          || command.endCellId !== undefined && typeof command.endCellId !== 'string' || command.afterParagraphId !== undefined)
+          throw new Error('粘贴区域需要有效的表格和起始单元格。');
+        checkWordGridEdit(node, command);
+      } else assertBodyTableInsertion(ast, command.afterParagraphId);
+    }
     return reparseWordChange(ast, command, node?.meta.nodeId ?? ast.meta.nodeId, 'replace');
   }
   if (TABLE_GRID_EDITS.has(command.kind) || isWordTableLayoutEdit(command)) {

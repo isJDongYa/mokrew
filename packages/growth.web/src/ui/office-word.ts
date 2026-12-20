@@ -1672,8 +1672,9 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         textToTable('element'),
         tools.action(['粘贴为表格', 'Paste as table'], 'clipboard-paste', () => tools.app.act(async () => {
           const text = await navigator.clipboard.readText();
-          await tools.dispatch(insert('pasteTable', { text }));
-        }), { disabled: !!target.table || word.trackChanges === true })),
+          const range = target.cellRange ?? { startCellId: target.cell?.id };
+          await tools.dispatch(insert('pasteTable', target.table ? { text, tableId: target.table.id, ...range } : { text }));
+        }), { disabled: locked || !!target.table && !target.cellRange && !target.cell?.id })),
       tools.group(['东亚版式', 'East Asian typography'], ...typography.filter(control=>control!==phonetic)),
       homeText.group,
       tools.group(['字形', 'Glyphs'], tools.rows([glyphFill, glyphOutline], [characterSpacing])),

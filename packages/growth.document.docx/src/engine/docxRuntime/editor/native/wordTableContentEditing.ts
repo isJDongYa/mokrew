@@ -1,10 +1,11 @@
 // @ts-nocheck
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
-import { requireParagraph, requireTable, tableRows } from './wordDocumentEditor.part04.js';
+import { createReplacementRun, requireParagraph, requireTable, requireTableCellPosition, tableRows } from './wordDocumentEditor.part04.js';
 import { createParagraph, wordVisibleTextValue } from './wordDocumentEditor.part05.js';
 import { copyWordTable } from './wordTableLayoutEditing.js';
-import { createTable } from './wordDocumentEditor.part06.js';
+import { wordTableRowGrid, wordTableCellSpan } from '../../wordTableGrid.js';
+import { createTable, insertWordTableRow } from './wordDocumentEditor.part06.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { directWordChild, findParent, isWord } from './wordDocumentEditor.part09.js';
 
@@ -24,7 +25,11 @@ export function writeWordTableContentEdit(context, command) {
             throw new TypeError('Clipboard must contain tab-separated table cells');
         }
         const values = command.text.replace(/\r\n?/gu, '\n').replace(/\n$/u, '').split('\n').map(line => line.split('\t'));
-        tableDimensions(values);
+        const width = tableDimensions(values);
+        if (command.startCellId !== undefined) {
+            pasteTableIntoCells(context, command, values, width);
+            return;
+        }
         const rows = values.map(row => row.map(text => createParagraph(context, text ? [{ text }] : [])));
         insertBodyBlock(context, command.afterParagraphId, makeTable(context, rows));
         return;
@@ -126,6 +131,62 @@ export function writeWordTableContentEdit(context, command) {
         result.push(paragraphWithRuns(context, first, runs, first));
     }
     parent.children.splice(parent.children.indexOf(table), 1, ...result);
+}
+
+// A caret can grow the bottom of the table. A rectangular selection is
+// a hard boundary, even when the two corners were picked in reverse order.
+function pasteTableIntoCells(context, command, values, width) {
+    const table = requireTable(context, command.tableId);
+    const first = requireTableCellPosition(table, command.startCellId);
+    const last = command.endCellId === undefined ? first : requireTableCellPosition(table, command.endCellId);
+    const top = Math.min(first.rowIndex, last.rowIndex);
+    const left = Math.min(first.gridColumnIndex, last.gridColumnIndex);
+    if (values.some(row => row.length !== width)) throw new Error('每行的粘贴列数必须相同。');
+    if (first.cell !== last.cell && (values.length !== Math.abs(first.rowIndex - last.rowIndex) + 1
+        || width !== Math.abs(first.gridColumnIndex - last.gridColumnIndex) + 1)) {
+        throw new RangeError('粘贴数据的行列数需要与所选区域一致。');
+    }
+    const grid = child(table, 'tblGrid');
+    const columns = grid && childOoxmlElements(grid).filter(node => isWord(node, 'gridCol')).length;
+    if (!columns || left + width > columns) throw new RangeError('粘贴数据超出表格右边界。');
+    const rows = tableRows(table);
+    const growth = top + values.length - rows.length;
+    if (growth > 0 && (top + values.length > 1000 || growth * columns > 20000)) {
+        throw new RangeError('新增表格行超出允许范围。');
+    }
+    for (let owner = findParent(context.root, table); owner && owner !== context.body; owner = findParent(context.root, owner)) {
+        if (isWord(owner, 'sdt')) throw new Error('无法在内容控件中覆盖表格区域。');
+    }
+    const edits = [];
+    const plan = (row, line) => {
+        if (!table.children.includes(row) || childOoxmlElements(row).some(n => isWord(n, 'sdt') || isWord(n, 'customXml')))
+            throw new Error('无法覆盖带内容控件或自定义标记的行。');
+        const { cells, before } = wordTableRowGrid(row, columns);
+        let column = before;
+        for (const cell of cells) {
+            const start = column;
+            column += wordTableCellSpan(cell);
+            if (column <= left || start >= left + width) continue;
+            const props = child(cell, 'tcPr');
+            if (column !== start + 1 || child(props, 'vMerge') || child(props, 'hMerge'))
+                throw new Error('粘贴区域不能包含合并单元格。');
+            const blocks = childOoxmlElements(cell).filter(node => node !== props);
+            if (!blocks.length || blocks.some(p => !isWord(p, 'p') || child(p, 'hyperlink')))
+                throw new Error('无法覆盖含有嵌套表格、链接或控件的单元格。');
+            for (const block of blocks) assertPlainParagraph(block);
+            edits.push({cell, blocks, text:line[start - left]});
+        }
+        if (before > left || column < left + width) throw new Error('粘贴区域缺少单元格。');
+    };
+    for (let y = top; y < Math.min(rows.length, top + values.length); y++) plan(rows[y], values[y - top]);
+    for (let n = 0; n < growth; n++) insertWordTableRow(context, table, rows.length + n, rows.length - 1);
+    if (growth > 0) tableRows(table).slice(rows.length).forEach((row, n) => plan(row, values[rows.length + n - top]));
+    for (const {cell, blocks, text} of edits) {
+        const [first, ...removed] = blocks;
+        const run = child(first, 'r');
+        paragraphWithRuns(context, first, text || run ? [createReplacementRun(context, text, run)] : [], first);
+        if (removed.length) cell.children = cell.children.filter(node => !removed.includes(node));
+    }
 }
 
 function on(element) {
