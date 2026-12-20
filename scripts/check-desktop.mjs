@@ -221,6 +221,7 @@ try {
       coreStoryChain: ['./check-docx-core-surfaces-desktop.mjs','chainFiles','checkChain'],
       coreSpoken: ['./check-docx-core-surfaces-desktop.mjs','orderFiles','checkSpoken'],
       coreCellEdges: ['./check-docx-core-surfaces-desktop.mjs','edgeFiles','checkEdges'],
+      verticalMath: ['./check-docx-core-surfaces-desktop.mjs','chainFiles','verticalMath'],
       coreVertical: ['./check-docx-core-surfaces-desktop.mjs','chainFiles','checkVertical'],
       coreComposite: ['./check-docx-core-surfaces-desktop.mjs','compositeFiles','checkComposite'],
       coreMatrix: ['./check-docx-reference-matrix-desktop.mjs','matrixFiles','checkMatrix'],

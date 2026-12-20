@@ -561,3 +561,87 @@ export async function checkComposite(c){
     for(const k of ['x','y','right','bottom','area'])assert.ok(Math.abs(display[index][key][k]-print[index][key][k])<.012,key+' '+k);
   c.passed('DOCX-K-224');
 }
+
+// A tate-chu-yoko cluster and a fraction inside the same table paragraph.
+// Use page-relative coordinates in points at any paper/preview zoom.
+function mixedCellInk(root){
+  const p=document.querySelector(root+' .word-vertical-cell p');
+  const frame=p?.closest('.office-page'),digits=p?.querySelector('[data-word-east-vertical]');
+  const fraction=p?.querySelector('math mfrac');
+  if(!frame||!digits||!fraction)return;
+  const page=frame.getBoundingClientRect(),unit=.75*(parseFloat(frame.style.inlineSize)||frame.offsetWidth)/page.width;
+  const bounds=box=>[box.left-page.left,box.top-page.top,box.width,box.height].map(v=>Math.round(v*unit*100)/100);
+  const range=new Range(),readText=node=>{
+    const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT),result=[];
+    while(walker.nextNode()){
+      const run=walker.currentNode;
+      if(run.parentElement.closest('button,math'))continue;
+      for(let i=0;i<run.length;i++){
+        range.setStart(run,i);range.setEnd(run,i+1);
+        result.push({text:run.data[i],rect:bounds(range.getBoundingClientRect())});
+      }
+    }
+    return result;
+  };
+  return {mode:getComputedStyle(p).writingMode,digits:getComputedStyle(digits).writingMode,
+    number:digits.textContent,math:getComputedStyle(fraction).writingMode,letters:readText(p),
+    terms:[...fraction.children].map(n=>({text:n.textContent,rect:bounds(n.getBoundingClientRect())})),
+    fraction:bounds(fraction.getBoundingClientRect()),cell:bounds(p.closest('td,th').getBoundingClientRect())};
+}
+function verifyMixedCell(view,n){
+  assert.deepEqual([view.mode,view.digits,view.math],['vertical-rl','horizontal-tb','horizontal-tb']);
+  assert.equal(view.number,'12');
+  assert.equal(view.letters.map(l=>l.text).join(''),'12，水点');
+  assert.deepEqual(view.terms.map(t=>t.text),['1',n]);
+  const [one,two,comma,water,end]=view.letters.map(l=>l.rect),[num,den]=view.terms.map(t=>t.rect);
+  assert.ok(one[0]<two[0]&&Math.abs(one[1]-two[1])<.1);
+  assert.ok(two[1]<comma[1]&&comma[1]<water[1]&&water[1]<view.fraction[1]&&view.fraction[1]<end[1]);
+  assert.ok(num[1]<den[1]&&Math.abs(num[0]-den[0])<1);
+  const [x,y,w,h]=view.cell;
+  for(const [a,b,c,d] of [one,two,comma,water,num,den,end]){
+    assert.ok(c>0&&d>0&&a>=x-.2&&b>=y-.2&&a+c<=x+w+.2&&b+d<=y+h+.2);
+  }
+}
+export async function verticalMath(c){
+  const t=probe(c,chainFiles[0]),{word,history}=localDocxDriver(c);
+  const digits='<w:r><w:rPr><w:eastAsianLayout w:vert="1"/></w:rPr><w:t>12</w:t></w:r>';
+  const formula='<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>3</m:t></m:r></m:den></m:f></m:oMath>';
+  const cell=digits+'<w:r><w:t>，水</w:t></w:r>'+formula+'<w:r><w:t>点</w:t></w:r>';
+  t.prepare(xml=>xml.replace('<w:body>','<w:body><w:tbl><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="3000"/></w:trPr>'+
+    '<w:tc><w:tcPr><w:textDirection w:val="tbRlV"/></w:tcPr><w:p>'+cell+'</w:p></w:tc></w:tr></w:tbl>'));
+  await t.open();
+  const current=async()=> (await word()).blocks.find(p=>p.type==='table').rows[0].cells[0].blocks[0];
+  const state=async(tag,n)=>{
+    await c.until(()=>c.evaluate('document.querySelector(".document-body .word-vertical-cell math mfrac")?.lastElementChild?.textContent==="'+n+'"'),tag);
+    const view=await inspect(c,mixedCellInk),p=await current();
+    t.report('vertical-math-'+tag,{view,text:p.text,runs:p.runs.map(r=>[r.text,r.math?.ordinal])});
+    assert.equal(p.text,'12，水1'+n+'点');assert.equal(p.runs.filter(r=>r.math).length,1);
+    verifyMixedCell(view,n);return view;
+  };
+  const before=await state('before','3');
+  await t.edit({kind:'word.editMathSlot',paragraphId:(await current()).id,ordinal:0,path:[0,1,0,0],expected:'3',text:'7'});
+  const after=await state('after','7');
+  const selected=await c.evaluate('('+function(){
+    const span=document.querySelector('.document-body .word-vertical-cell [data-word-east-vertical]');
+    span.scrollIntoView({block:'center',behavior:'instant'});
+    const pick=new Range();pick.selectNodeContents(span);
+    const sel=getSelection();sel.removeAllRanges();sel.addRange(pick);
+    const box=pick.getBoundingClientRect();
+    const d=new DataTransfer();span.dispatchEvent(new ClipboardEvent('copy',{clipboardData:d,bubbles:true,cancelable:true}));
+    return {text:sel.toString(),copy:d.getData('text/plain'),width:box.width,height:box.height,
+      inside:[.22,.78].every(x=>span.contains(document.elementFromPoint(box.x+x*box.width,box.y+box.height/2)))};
+  }.toString()+')()');
+  t.report('vertical-math-selection',selected);
+  assert.equal(selected.text,'12');assert.equal(selected.copy,'12');
+  assert.ok(selected.width>0&&selected.height>0&&selected.inside);
+  await c.shot('vertical-formula-selection');
+  const output=await preview(c,mixedCellInk);
+  t.report('vertical-math-print',output);verifyMixedCell(output,'7');
+  const all=v=>[v.cell,v.fraction,...v.letters.map(g=>g.rect),...v.terms.map(g=>g.rect)].flat();
+  all(after).forEach((v,i)=>assert.ok(Math.abs(v-all(output)[i])<.7,'print coordinate '+i));
+  await history('撤销');assert.deepEqual(await state('undo','3'),before);
+  await history('重做');assert.deepEqual(await state('redo','7'),after);
+  await t.reopen();assert.deepEqual(await state('reopened','7'),after);
+  await c.shot('vertical-formula-reopened');
+  c.passed('FL-08');
+}
