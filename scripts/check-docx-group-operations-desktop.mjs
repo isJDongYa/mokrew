@@ -102,7 +102,7 @@ async function marquee(c,s,ids,excludeLast=false){
       right:Math.max(...boxes.map(b=>b.right))+${excludeLast?-20:8},bottom:Math.max(...boxes.map(b=>b.bottom))+8};
   })()`);
   const {x,y,right,bottom}=bounds;
-  await drag(c,d,{x,y},{x:right,y:bottom},'box-preview');
+  await drag(c,d,{x,y},{x:right,y:bottom},excludeLast?'box-partial-preview':'box-preview');
   return c.evaluate('Array.from(document.querySelectorAll("[data-word-group-selected]"),n=>n.dataset.wordGroupMember)');
 }
 async function drag(c,d,start,end,label){
