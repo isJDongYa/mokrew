@@ -39,7 +39,7 @@ import { tableFormulaGroup, wordTableStyleTab } from './word-table-settings.js';
 import { wordStyleStrip } from './word-paragraph-layout.js';
 import { isWordTextEditable, wordFormattingTarget, wordRangeAllowed, wordFontControls, wordParagraphStyleGallery, wordParagraphStyles, wordRunFormatting } from './word-format-controls.js';
 import type { OfficeView, WordSelection } from './office-workbench.js';
-import { readWordFieldProfile, saveWordFieldProfile } from './word-field-profile.js';
+import type { wordFieldProfile } from './word-field-profile.js';
 import { wordStyleControls, updateWordStyleFromSelection } from './word-style-controls.js';
 import { wordThemeTools } from './word-theme-tools.js';
 import { wordBackgroundCommands, wordBackgroundMenu } from './word-background.js';
@@ -101,7 +101,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   commentPane: ReturnType<typeof createWordComments>,
   editStory: (story: WordPageStory['story'], focusPageNumber?: boolean, onPaper?:boolean) => void, jumpRevision: (id: string, members: string[]) => void,
   { compare, protect }: { compare: () => void; protect: () => void }, equation?: { linear: boolean; address:{paragraphId:string;ordinal:number};font:string;restore:()=>void;switch: (linear: boolean) => void; latex:(anchor:HTMLElement)=>void; term:()=>Fields|undefined },
-  fieldView?: { codes: boolean; indexMarks:boolean; toggleIndex:()=>void; locateField:(id:string)=>void; toggle: () => void; refresh: (ids?: string[]) => Fields;
+  fieldView?: { profile:ReturnType<typeof wordFieldProfile>; codes: boolean; indexMarks:boolean; toggleIndex:()=>void; locateField:(id:string)=>void; toggle: () => void; refresh: (ids?: string[]) => Fields;
     chooseConcordance: (apply:(source:Fields)=>Promise<void>)=>void;
     paginateReference: (request: Fields) => Promise<Fields>; settle: (command: Fields) => Promise<Fields> },
   clipboard?: { available: boolean; copy: () => void; mode: () => WordPasteMode; cut: () => void; clear:()=>void; special:(anchor:HTMLElement, modes?:boolean)=>void; paste: (mode: WordPasteMode) => void },
@@ -1103,12 +1103,13 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     return { kind: 'word.updateField', fieldId: values.id, instruction: 'HYPERLINK ' + JSON.stringify(target) };
   } : undefined,'position');
   const fieldProfile = tools.action(['字段用户信息', 'Field user information'], 'contact-round', anchor => {
-    const current = readWordFieldProfile();
+    if(!fieldView)return;
+    const current = fieldView.profile.read();
     tools.app.form(anchor, [
       { id: 'name', label: tools.label(['姓名', 'Name']), value: current.name },
       { id: 'initials', label: tools.label(['姓名缩写', 'Initials']), value: current.initials },
       { id: 'address', label: tools.label(['通信地址', 'Mailing address']), value: current.address, type: 'textarea' },
-    ], saveWordFieldProfile);
+    ], fieldView.profile.save);
   });
   const promptFields = bodyFields.filter(field => {
     const kind = object(field.interactive).kind;

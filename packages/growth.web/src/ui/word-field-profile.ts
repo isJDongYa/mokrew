@@ -1,17 +1,36 @@
-const fieldProfileKey = 'mokrew.office.word.fieldProfile';
 type FieldProfile = { name?: string; initials?: string; address?: string };
 
 const valueLimits = { name: 256, initials: 32, address: 4096 } as const;
 
-export function readWordFieldProfile(): FieldProfile {
-  try {
-    const raw = localStorage.getItem(fieldProfileKey);
-    return raw ? validatedProfile(JSON.parse(raw)) : {};
-  } catch { return {}; }
+type File = {id:string; workspaceId?:string; path?:string; version:string};
+
+// User fields belong to one open workspace file. An unrelated file at the
+// same path (or a Save As target) must not inherit names and addresses.
+const sessions = new WeakMap<object,Map<string,FieldProfile>>();
+function key(file:File) {
+  return JSON.stringify([file.workspaceId,file.path,file.path ? undefined : file.id,file.version]);
 }
 
-export function saveWordFieldProfile(values: Record<string, string>): void {
-  localStorage.setItem(fieldProfileKey, JSON.stringify(validatedProfile(values)));
+export function wordFieldProfile(owner:object, file:File) {
+  const id=key(file);
+  return {
+    read:():FieldProfile=>({...sessions.get(owner)?.get(id)}),
+    save:(values:Record<string,string>)=>{
+      const profile=validatedProfile(values);
+      const store=sessions.get(owner) ?? new Map<string,FieldProfile>();
+      if(Object.keys(profile).length)store.set(id,profile);
+      else store.delete(id);
+      sessions.set(owner,store);
+    },
+    saved:(updated:File)=>{
+      if(file.id!==updated.id || file.path!==updated.path || file.workspaceId!==updated.workspaceId)return;
+      const store=sessions.get(owner);
+      const value=store?.get(id);
+      if(!store||!value)return;
+      store.delete(id);
+      store.set(key(updated),value);
+    },
+  };
 }
 
 function validatedProfile(value: unknown): FieldProfile {

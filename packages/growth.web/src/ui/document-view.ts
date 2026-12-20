@@ -331,7 +331,7 @@ import type { WordPageTransfer } from './word/render/word-continuation.js';
 import { wordPages, applyWordContextSpacing } from './word/render/word-pages.js';
 import { activateWordPaperControl, isWordFillControl, isFormatOnlyControl } from './word-control-design.js';
 import { createWordMailMerge, type WordMailMerge } from './word-mail-merge.js';
-import { readWordFieldProfile } from './word-field-profile.js';
+import { wordFieldProfile } from './word-field-profile.js';
 import { settleWordPagination, wordFieldPagination, type WordPaginationReport } from './word/render/word-field-pagination.js';
 import { wordPageWindow } from './word-page-window.js';
 import { wordRulers } from './word-ruler.js';
@@ -2851,6 +2851,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       app.dismissError(retryError);
       wordSaveError = undefined;
     }
+    if (source?.format === 'docx') wordFieldProfile(app,source).saved(saved);
     if (source?.format === 'docx' && document === source && saved.cursor === source.cursor && saved.path === source.path) {
       document = saved;
       controls();
@@ -3234,7 +3235,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     request: (fields, leave) => app.api('document.sheetPresence', { ...scope, ...fields, windowGroup:nativeSheetGroup() }, undefined, leave),
     view: () => document?.format === 'xlsx' && sheetView && !disposed ? {
       revision: document.revision, selection: sheetView.selectionAnchor(),
-      name: app.state?.account?.profile?.name ?? readWordFieldProfile().name,
+      name: app.state?.account?.profile?.name,
     } : undefined,
     paint: peers => sheetView?.setParticipants(peers),
     changed: remoteSheetChange,
@@ -7872,7 +7873,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     openSheetReview(app, rect?.width ? rect : anchor.getBoundingClientRect(), target, mode, {
       sheets, editable: () => document?.mode === 'edit',
       author: () => {
-        const displayName = readWordFieldProfile().name?.slice(0, 255) || 'mokrew';
+        const displayName = 'mokrew';
         return { displayName, userId: displayName, providerId: 'None' };
       },
       locate: point => sheetView?.locate(point.sheet, point.cell) === true,
@@ -8093,6 +8094,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && paperRange.start.paragraphId === paperRange.end.paragraphId && paperRange.start.offset === paperRange.end.offset;
     const wordRibbonTarget = insertionPoint ? { ...wordTarget, typingFormat: wordTyping?.paragraphId === paperRange.start.paragraphId
       && wordTyping.offset === paperRange.start.offset ? wordTyping.format : {} } : wordTarget;
+    const profile = wordFieldProfile(app,document);
     const tabs = document.format === 'docx' ? wordRibbon(view, obj(snapshot.word), wordWebEditing ? {...wordRibbonTarget, webLayout:true} : wordRibbonTarget, wordSection, wordReview, wordComments,
       openWordStory, locateWordReview, {compare:chooseWordComparison, protect:wordDetails('protection')}, selectedEquation ? {
         linear: equationModes.linear(selectedEquation),
@@ -8105,7 +8107,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         term: () => selectedTerm?.isConnected && selectedTerm.closest('[data-word-equation-ordinal][data-selected]')
           ? equationTermCommand(selectedTerm) : undefined,
       } : undefined, {
-        codes: wordFieldCodes,indexMarks:wordIndexMarks,
+        profile, codes: wordFieldCodes,indexMarks:wordIndexMarks,
         toggleIndex:()=>{wordIndexMarks=!wordIndexMarks;content()},
         locateField:id=>{
           const field=documentRoot.querySelector<HTMLElement>('[data-word-field-id="'+CSS.escape(id)+'"]');
@@ -8146,7 +8148,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         refresh: ids => ({
           kind: 'word.refreshFields',
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          userProfile: readWordFieldProfile(),
+          userProfile: profile.read(),
           ...(ids ? { fieldIds: ids } : {}),
           ...(wordPapers.length ? { pagination: wordFieldPagination(wordPapers, list(obj(snapshot.word).sections)) } : {}),
         }),
