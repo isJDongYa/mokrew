@@ -33,8 +33,20 @@ export async function checkPdfTouchDesktop({activeDocument,call,evaluate,hit,hos
   await end();
   const before=await evaluate('getSelection().toString()');
   assert.ok(before.length>=3);
-  const edge=await evaluate(`(()=>{const b=${ui(handles+'[data-edge=end]')}.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);
-  await press('touchStart',edge);await press('touchMove',points[1]);await end();
+  const handle=side=>evaluate(`(()=>{const b=${ui(handles+'[data-edge='+side+']')}.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);
+  const inspect=()=>evaluate(`(()=>{const s=getSelection();return {text:s.toString(),anchor:s.anchorOffset,focus:s.focusOffset,
+    handles:document.querySelectorAll('.pdf-touch-handle').length}})()`);
+  const initial=await inspect();
+  await press('touchStart',await handle('start'));
+  await press('touchMove',points[1]);
+  await until(async()=>{const s=await inspect();return s.handles===2 && s.anchor===initial.focus && s.focus>s.anchor && s.text.length>0},
+    'carry the start handle past the far endpoint without losing the selection');
+  await shot('pdf-touch-start-crosses-end');
+  await press('touchMove',points[0]);
+  await end();
+  await until(async()=>{const s=await inspect();return s.handles===2 && s.anchor===initial.focus && s.focus<s.anchor && s.text.length>0},
+    'move the same finger back across the fixed endpoint');
+  await press('touchStart',await handle('end'));await press('touchMove',points[1]);await end();
   await until(()=>evaluate('getSelection().toString().length>'+before.length),'extend text selection using a touch handle');
   await shot('pdf-touch-selection-handles');
   const {x,y}=await evaluate(`(()=>{const b=${ui(stage)}.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);
@@ -105,6 +117,30 @@ export async function checkPdfPenPressureDesktop({activeDocument,call,evaluate,h
   assert.equal(await status(),1);
   assert.ok(stroke.inkList[0].length>=8);
   assert.ok(stroke.inkList[0].filter((_,index)=>index%2).every(y=>y>=150),'palm touches did not write ink');
+  const square=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.pages[0].annotations
+    .find(item=>item.subtype==='Square' && item.contents==='Handoff outline');
+  const box=await square();
+  const mouse=(type,p)=>call('Input.dispatchMouseEvent',{type,...p,pointerType:'mouse',button:'left',
+    buttons:type==='mouseReleased'?0:1,clickCount:type==='mouseMoved'?0:1});
+  const [x0,y0,x1,y1]=box.rect;
+  const select=await point(x0+1,(y0+y1)/2);
+  await mouse('mousePressed',select);await mouse('mouseReleased',select);
+  await until(()=>evaluate(`${ui('.pdf-selected-annotation')}?.dataset.annotationId===${JSON.stringify(box.id)}`),
+    'release the pen capture and let a mouse select another annotation');
+  const from=await point((x0+x1)/2,(y0+y1)/2);
+  const to={x:from.x+18,y:from.y+12};
+  await mouse('mousePressed',from);await mouse('mouseMoved',to);
+  await until(()=>evaluate('Boolean('+ui('.pdf-annotation-transform[data-pdf-image-dragging]')+')'),'preview a mouse drag after pen release');
+  await mouse('mouseReleased',to);
+  await until(async()=>await status()===2 && (await square()).rect[0]>x0+5,'commit exactly one drag after lifting the pen');
+  assert.equal((await ink()).length,original.length+1);
+  const moved=(await square()).rect;
+  await shot('pdf-pen-to-mouse-handoff');
+  for (const [label,count,rect] of [['撤销',1,box.rect],['重做',2,moved],['撤销',1,box.rect]]) {
+    await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:enabled');
+    await until(async()=>await status()===count,'restore the mouse transaction on '+label);
+    assert.deepEqual((await square()).rect,rect);
+  }
   for (const [label,count] of [['撤销',0],['重做',1]]) {
     await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:enabled');
     await until(async()=> (await ink()).length===original.length+count,'restore the pen stroke on '+label);
