@@ -13,10 +13,36 @@ export function objectMatrix(value:unknown) {
     return value as [number,number,number,number,number,number];
 }
 
+type Content=ReturnType<typeof readPdfDocumentContentStreamAst>;
+
+function through(ast:Content,end:number,matrix:number[],stack:number[][]) {
+    if(ast.opaque || end<0 || end>ast.nodes.length)throw new Error('无法验证对象的上级变换。');
+    for(let i=0;i<end;i++) {
+        const node=ast.nodes[i]!;
+        if(node.operator==='q')stack.push(matrix);
+        if(node.operator==='Q'){
+            if(!stack.length)throw new Error('页面图形状态失衡。');
+            matrix=stack.pop()!;
+        }
+        if(node.operator==='cm')matrix=multiplyPdfMatrix(matrix,objectMatrix(node.operands));
+    }
+    return matrix;
+}
+
+function localDelta(matrix:number[],delta:unknown) {
+    const inverse=invertPdfMatrix(objectMatrix(matrix))!;
+    return objectMatrix(multiplyPdfMatrix(inverse,multiplyPdfMatrix(objectMatrix(delta),matrix)));
+}
+
+// A Form starts a new graphics state. Its Matrix and any cm before the
+// selected Do are both part of the parent transform of this occurrence.
+export function localFormMatrix(ast:Content,matrix:unknown,index:number,delta:unknown) {
+    return localDelta(through(ast,index,objectMatrix(matrix),[]),delta);
+}
+
 // Contents arrays concatenate programs. A cm or a saved graphics state can
 // originate in an earlier stream, including on a page with a nonzero crop.
 export function localObjectMatrix(model:Model,page:Page,target:PlacementTarget,index:number,delta:unknown) {
-    const transform=objectMatrix(delta);
     const raw=page.dict.entries.Contents;
     const sequence=model.resolve(raw);
     const streams=Array.isArray(sequence)?sequence:[raw];
@@ -26,21 +52,11 @@ export function localObjectMatrix(model:Model,page:Page,target:PlacementTarget,i
         const stream=model.resolve(ref);
         if (!isPdfStream(stream)) throw new Error('无法验证对象所在内容流。');
         const ast=readPdfDocumentContentStreamAst(model,stream,{ref});
-        if (ast.opaque) throw new Error('无法验证对象的上级变换。');
         const match=isPdfRef(ref) && ref.objectNumber===target.streamObjectNumber && ref.generationNumber===target.streamGenerationNumber &&
             (target.streamIndex===undefined || target.streamIndex===at);
-        for (const [i,node] of ast.nodes.entries()) {
-            if (match && i===index) {
-                const inverse=invertPdfMatrix(objectMatrix(matrix))!;
-                return objectMatrix(multiplyPdfMatrix(inverse,multiplyPdfMatrix(transform,matrix)));
-            }
-            if (node.operator==='q') stack.push(matrix);
-            if (node.operator==='Q') {
-                if (!stack.length) throw new Error('页面图形状态失衡。');
-                matrix=stack.pop()!;
-            }
-            if (node.operator==='cm') matrix=multiplyPdfMatrix(matrix,objectMatrix(node.operands));
-        }
+        if(match && Number.isSafeInteger(index) && index>=0 && index<ast.nodes.length)
+            return localDelta(through(ast,index,matrix,stack),delta);
+        matrix=through(ast,ast.nodes.length,matrix,stack);
     }
     throw new Error('对象所在图形状态已改变。');
 }

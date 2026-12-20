@@ -56,7 +56,11 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
     }
     const item=entry.item as Fields;
     const source=item.source as Fields|undefined;
-    if (source?.formPath) return denied('nested-form-content');
+    if (source?.formPath) {
+      if(entry.type!=='form')return denied('nested-form-content');
+      return {actions:[choice('transformFormInstance',{target:source},['pageTransform'])],
+        constraints:{occurrenceId:entry.occurrenceId,scope:'instance'}};
+    }
     try {
       if (entry.type==='image') {
         const target=item.editTarget ?? item.replacementTarget;

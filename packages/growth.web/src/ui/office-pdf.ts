@@ -272,8 +272,16 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const vectorOutline = tools.form(['设置对象边框', 'Set object outline'], 'square', [
     field('stroke', ['边框色', 'Outline color'], '#234476', 'color'),
     field('strokeWidth', ['边框宽度（pt）', 'Outline width (pt)'], '2', 'number'),
+    field('lineCap',['线端','Line cap'],'keep','text',[
+      ['keep',['保留原样','Keep existing']],['butt',['平头','Butt']],['round',['圆头','Round']],['square',['方头','Square']],
+    ]),
+    field('dash',['线型','Line pattern'],'keep','text',[
+      ['keep',['保留原样','Keep existing']],['solid',['实线','Solid']],['dashed',['虚线','Dashed']],
+    ]),
   ], vectorTarget ? values => action('setVectorOutline', {
     target: vectorTarget, strokeColor: rgb(values.stroke!), strokeWidth: Number(values.strokeWidth),
+    ...(values.lineCap==='keep'?{}:{lineCap:values.lineCap}),
+    ...(values.dash==='keep'?{}:{dash:values.dash==='dashed'?[6,3]:[]}),
   }) : undefined);
   const vectorOrder = tools.menu(['对象层次', 'Object stacking'], 'layers', vectorTarget?.vectorLayer === true ? [
     tools.item(['置于顶层', 'Bring to front'], action('orderVectorShape', { target:vectorTarget, order:'front' })),

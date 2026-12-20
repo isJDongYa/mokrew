@@ -3330,8 +3330,11 @@ export async function checkPdfLocalRectangleDesktop(ctx){
   await paperMouse(ctx,167,245,1,612,792);
   await hit('select native border',ribbon('设置对象边框')+':enabled');
   await valueOf(prop('边框宽度（pt）'),'5');await valueOf(prop('边框色'),'#167f45');
+  await valueOf(prop('线端','select'),'round');await valueOf(prop('线型','select'),'dashed');
   await submitProperty(ctx);await readyStep(ctx,2);
   const drawn=await shapes();
+  const border=drawn.at(-1).stroke;
+  assert.deepEqual([border.width,border.cap,border.dash],[5,'round',[6,3]]);
   await hit('switch to review',tab('批注'));
   await placeReview(ctx,'矩形标注');
   await paperDrag(ctx,298,286,395,224,612,792);await readyStep(ctx,3);
@@ -3365,6 +3368,7 @@ export async function checkPdfLocalRectangleDesktop(ctx){
   assert.deepEqual(readFileSync(join(project,C)),source);
   await saveCopy(ctx,C,'pdf-L073-vectors');assert.deepEqual(await annotations(ctx),comments);
   assert.equal((await shapes()).length,final.length);
+  assert.deepEqual((await shapes()).find(row=>row.stroke?.width===5)?.stroke,border);
 }
 async function dismissPageForm(ctx){
   await key(ctx,'Escape',27);

@@ -116,17 +116,27 @@ export async function exercisePdfEdit(env,spec,{fixture,sample,out,parse,save}) 
     await spec.verify(reopened,initial,{...prepare,ast,bytes});
     await spec.after?.(reopened,initial,{...prepare,ast,bytes});
     if(spec.followup) {
+      await env.edit?.();
       const {pdfChange}=await apply(await spec.followup(prepare));
+      await env.observe?.('followup');
       const updated=await snapshot();
       await spec.verifyFollowup(updated);
       await send('document.command',{id,direction:'undo'});
+      await env.observe?.('followup-undo');
       assert.deepEqual(await snapshot(),reopened);
       await send('document.command',{id,direction:'redo'});
+      await env.observe?.('followup-redo');
       assert.deepEqual(await snapshot(),updated);
-      await send('document.save',{id,revision:(await status()).revision});
-      await send('document.discard',{id});
+      if(env.publish)id=await env.publish(name);
+      else {
+        await send('document.save',{id,revision:(await status()).revision});
+        await send('document.discard',{id});
+        id=(await send('document.open',{path,editor:true})).id;
+      }
+      await env.observe?.('followup-reopened');
+      assert.equal((await status()).dirty,false);
       const file=readFileSync(path);
-      id=(await send('document.open',{path,editor:true})).id;
+      assert.deepEqual(parse(file,{repairPageTree:false}).model.objectReferences.unresolved,[]);
       const result=await snapshot();
       await spec.verifyFollowup(result);
       writeFileSync(join(out,spec.id+'-followup.pdf'),file);

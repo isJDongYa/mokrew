@@ -79,9 +79,21 @@ function normalizeAstTarget(base, staged, command) {
         const {rotationDelta,...other}=command;
         command={...other,rotation:(page.rotation+rotationDelta+360)%360};
     }
-    const target = command.target;
+    let target = command.target;
     if (!target || typeof target !== 'object' || Array.isArray(target)) return command;
     checkRevision(base, target);
+    if (command.kind==='pdf.transformFormInstance' && target.formPath!==undefined) {
+        const {formPath,...leaf}=target;
+        const calls=formPath?.calls;
+        if(!Array.isArray(calls)||!calls.length||calls.length>16||
+           [...calls,leaf].some(part=>!part?.nodeId || part.documentId!==base.documentId ||
+              part.revision!==base.revision || part.formPath!==undefined)) {
+            throw conflict('PDF 表单对象需要当前修订的完整调用路径','PDF_AST_INVALID_SELECTION');
+        }
+        // Resolve the root against the selected page. The branch editor
+        // validates each nested Do in its own stream before isolating it.
+        target={...calls[0],formPath:{calls,leaf}};
+    }
     if (target.formText!==undefined) {
         const {calls,leaf}=target.formText??{};
         if(command.kind!=='pdf.replaceText'||!target.nodeId||!Array.isArray(calls)||!calls.length||calls.length>16||

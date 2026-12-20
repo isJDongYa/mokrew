@@ -8,7 +8,7 @@ import { isolateVectorPaint, validatePdfVectorShape, vectorProgram } from './pdf
 import { pdfImageEditContext } from '../content/pdfImageCommands.js';
 import { pdfImportedImage, addPdfImageObjects } from './pdfImageReplacement.js';
 import { fitReplacement } from './pdfImagePlacementEditing.js';
-import { localObjectMatrix,objectMatrix } from '../geometry/pdfObjectMatrix.js';
+import { localFormMatrix,localObjectMatrix,objectMatrix } from '../geometry/pdfObjectMatrix.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { validateRgb } from './pdfEditingValidation.js';
 import { isolatedFormTextNodes } from './pdfPageTextEditing.js';
@@ -197,16 +197,20 @@ function replaceFormInvocation(model, context, native, replacementName) {
     commitFormProgram(model,context,native,operators);
 }
 
-export function planPdfTransformFormInstance(model,command) {
-    const context=selectedForm(model,command);
-    const native=mutation(model,context);
-    const {ast,operatorIndex:i,operation,page}=context;
-    const matrix=localObjectMatrix(model,page,command.target,i,command.pageTransform);
+function transformCall(ast,i,matrix) {
     const nodes=ast.nodes,prior=nodes[i-1];
     const isolated=nodes[i-2]?.operator==='q' && prior?.operator==='cm' && nodes[i+1]?.operator==='Q';
-    const operators=isolated ? nodes.toSpliced(i-1,1,{...prior,operands:objectMatrix(multiplyPdfMatrix(prior.operands,matrix))}) :
-        nodes.toSpliced(i,1,operator('q'),operator('cm',matrix),operation,operator('Q'));
-    commitFormProgram(model,context,native,operators);
+    return isolated ? nodes.toSpliced(i-1,1,{...prior,operands:objectMatrix(multiplyPdfMatrix(prior.operands,matrix))}) :
+        nodes.toSpliced(i,1,operator('q'),operator('cm',matrix),nodes[i],operator('Q'));
+}
+
+export function planPdfTransformFormInstance(model,command) {
+    const context=selectedForm(model,command);
+    if(command.target.formPath)return isolateFormBranch(model,context,command,command.target.formPath);
+    const native=mutation(model,context);
+    const {ast,operatorIndex:i,page}=context;
+    const matrix=localObjectMatrix(model,page,command.target,i,command.pageTransform);
+    commitFormProgram(model,context,native,transformCall(ast,i,matrix));
     return native.changes;
 }
 
@@ -283,7 +287,9 @@ export function planPdfFormTextReplacement(model,command,environmentBonds) {
 
 function isolateFormBranch(model,context,command,path,replacement,environmentBonds) {
     const {calls,leaf}=path;
-    const reject=()=>{throw new Error(replacement?'PDF 嵌套图片路径已失效或无法安全分离':'PDF 文字调用路径已失效或无法安全分离');};
+    const transform=command.kind==='pdf.transformFormInstance';
+    const reject=()=>{throw new Error(transform?'PDF 表单对象的调用路径已变化或无法安全分离':
+        replacement?'PDF 嵌套图片路径已失效或无法安全分离':'PDF 文字调用路径已失效或无法安全分离');};
     if (!Array.isArray(calls) || !calls.length || calls.length>16 || !leaf) reject();
     const outer = calls[0];
     if (outer.nodeId !== context.operation.meta?.nodeId || outer.operatorIndex !== context.operatorIndex ||
@@ -291,7 +297,7 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
         outer.streamGenerationNumber !== context.source.generationNumber || outer.formName !== context.name) reject();
     const native = mutation(model,context);
     const visited = new Set();
-    function copy(ref, depth) {
+    function copy(ref, depth,delta) {
         const call = calls[depth];
         const key = objectKey(ref.objectNumber,ref.generationNumber);
         if (visited.has(key) || call.formObjectNumber !== ref.objectNumber ||
@@ -305,7 +311,7 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
         if (!isPdfDict(resources)) reject();
         const ast = readPdfDocumentContentStreamAst(model,form,{ref});
         const last = depth+1 === calls.length;
-        if (!replacement) {
+        if (!replacement && !transform) {
             if (ast.opaque || ast.nodes.some(node=>node.operator==='W'||node.operator==='W*')) reject();
             if (last) {
                 const nodes=isolatedFormTextNodes(model,context.page,ref,ast,command,environmentBonds);
@@ -320,12 +326,25 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
         const next = last ? leaf : calls[depth+1];
         const index = next.operatorIndex;
         const node = ast.nodes[index];
-        const name = last ? leaf.imageName : next.formName;
+        const name = last && !transform ? leaf.imageName : next.formName;
         if (ast.opaque || next.streamObjectNumber !== ref.objectNumber || next.streamGenerationNumber !== ref.generationNumber
             || !Number.isSafeInteger(index) || !node || node.operator !== 'Do' || node.operandError ||
             node.meta?.nodeId !== next.nodeId || node.operands.length!==1 || pdfNameValue(node.operands[0]) !== name) reject();
         const original = xobjects.entries[name];
         if (!isPdfRef(original)) reject();
+        if (transform) {
+            delta=localFormMatrix(ast,model.resolve(form.dict.entries.Matrix)??[1,0,0,1,0,0],index,delta);
+            if(last) {
+                const part=model.resolve(original);
+                if(!isPdfStream(part) || pdfNameValue(part.dict.entries.Subtype)!=='Form' ||
+                   original.objectNumber!==leaf.formObjectNumber || original.generationNumber!==leaf.formGenerationNumber ||
+                   ['F','Ref','StructParent','StructParents','OPI'].some(k=>Object.hasOwn(part.dict.entries,k))) reject();
+                const {Length,...metadata}=form.dict.entries;
+                const clone=native.put(native.next(),pdfStream(form.data,metadata));
+                native.author(clone,transformCall(ast,index,delta),ast);
+                return clone;
+            }
+        }
         const entries = {...xobjects.entries};
         const nodes = [...ast.nodes];
         let child;
@@ -337,7 +356,7 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
                 || ['StructParent','Alternates','ImageMask','OPI','F'].some(k=>image.dict.entries[k]!==undefined)) reject();
             child = addPdfImageObjects(replacement,native.next,native.put,image,model);
         } else {
-            child=copy(original,depth+1);
+            child=copy(original,depth+1,delta);
             if (!child) return;
         }
         const prefix=last ? 'MokrewImage' : 'MokrewForm';
@@ -356,7 +375,8 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
         native.author(cloned,nodes,ast);
         return cloned;
     }
-    const isolated = copy(context.reference,0);
+    const delta=transform ? localObjectMatrix(model,context.page,command.target,context.operatorIndex,command.pageTransform) : undefined;
+    const isolated = copy(context.reference,0,delta);
     if (isolated) replaceFormInvocation(model,context,native,native.attach(isolated));
     return native.changes;
 }

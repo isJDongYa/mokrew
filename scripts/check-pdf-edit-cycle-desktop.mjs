@@ -4,12 +4,13 @@ import {pathToFileURL} from 'node:url';
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {exercisePdfEdit,resolvePdfFixture} from './pdf-edit-cycle.mjs';
 import {cases as navigation} from './pdf-navigation-cases.mjs';
+import {cases as graphics} from './pdf-graphic-cases.mjs';
 import {cases as annotations} from './pdf-review-cases.mjs';
 
 const source=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','pdf');
 const corpus=readdirSync(source);
 const fixture=id=>resolvePdfFixture(corpus,id);
-const selected=[...navigation,...annotations].filter(item=>!process.env.MOKREW_PDF_COMMAND_CASE ||
+const selected=[...navigation,...annotations,...graphics].filter(item=>!process.env.MOKREW_PDF_COMMAND_CASE ||
   process.env.MOKREW_PDF_COMMAND_CASE.split(',').includes(item.id));
 assert.ok(selected.length,'select one or more PDF edit cases');
 const copyName=spec=>spec.id+'.pdf';
@@ -40,10 +41,14 @@ export async function checkEditCycle(ctx) {
     if(index) await toggleMax(false);
     const name=copyName(spec);
     const env={send,query,
+      async edit(){
+        if(!await evaluate('!!'+ui('button.document-mode[aria-label="只读"]:not([aria-busy])')))
+          await hit('edit the file-tree copy','button.document-mode[aria-label="编辑"]');
+        await until(()=>evaluate('!!'+ui('button.document-mode[aria-label="只读"]:not([aria-busy])')),'enter edit mode');
+      },
       async open(){
         await openOffice(name,canvas);
-        await hit('edit the file-tree copy','button.document-mode[aria-label="编辑"]');
-        await until(()=>evaluate('!!'+ui('button.document-mode[aria-label="只读"]:not([aria-busy])')),'enter edit mode');
+        await env.edit();
         return {id:await activeDocument(),path:join(project,name)};
       },
       async observe(stage) {

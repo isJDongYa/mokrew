@@ -27,7 +27,7 @@ type VectorTarget = {
     end: number;
 };
 type VectorOutline = { pageNumber: number; target: VectorTarget; strokeColor: Rgb; strokeWidth: number;
-    dash?:number[];phase?:number;fillColor?:Rgb;fillRule?:'nonzero'|'evenodd' };
+    dash?:number[];phase?:number;lineCap?:'butt'|'round'|'square';fillColor?:Rgb;fillRule?:'nonzero'|'evenodd' };
 type VectorOrder = { pageNumber: number; target: VectorTarget; order: 'front' | 'back' };
 type VectorSelection = Pick<VectorOutline, 'pageNumber' | 'target'>;
 type PdfDocument = ReturnType<typeof parsePdfDocumentModel>;
@@ -185,7 +185,7 @@ function requirePageOwnedVector(model: PdfDocument, path: ReturnType<typeof sele
 export function inspectPdfVectorTarget(model: PdfDocument, command: VectorSelection) {
     const path=selectedVectorPath(model,command);
     requirePageOwnedVector(model,path);
-    const vertices=path.geometry.length<=96&&path.geometry.every(n=>['m','l','c','h'].includes(n.operator));
+    const vertices=editableVertices(path.geometry);
     try { independentVectorPath(model,command); return {independent:true,vertices} }
     catch { return {independent:false,vertices} }
 }
@@ -205,10 +205,12 @@ export function planPdfVectorOutline(model: PdfDocument, command: VectorOutline)
     validateStrokeWidth(command.strokeWidth);
     const selected = selectedVectorPath(model, command);
     const { nodes, first, last, geometry, paint } = selected;
-    const prefixSize=[5,4,3].find(size=>first>=size && nodes[last+1]?.operator==='Q' &&
-        /^q (?:rg )?RG w(?: d)?$/u.test(nodes.slice(first-size,first).map(n=>n.operator).join(' ')));
+    const prefixSize=[6,5,4,3].find(size=>first>=size && nodes[last+1]?.operator==='Q' &&
+        /^q (?:rg )?RG w(?: J)?(?: d)?$/u.test(nodes.slice(first-size,first).map(n=>n.operator).join(' ')));
     const previous=prefixSize?nodes.slice(first-prefixSize,first):[];
-    const {dash,phase=0,fillColor,fillRule}=command;
+    const {dash,phase=0,lineCap,fillColor,fillRule}=command;
+    const caps=['butt','round','square'];
+    if(lineCap!==undefined&&!caps.includes(lineCap))throw new RangeError('请指定平头、圆头或方头线端。');
     if(dash!==undefined && (!Array.isArray(dash)||dash.length>128 || dash.some(v=>!Number.isFinite(v)||v<0||v>14400)
       ||dash.length>0&&!dash.some(Boolean)) || !Number.isFinite(phase)||phase<0||phase>14400)
         throw new RangeError('无效虚线长度或起始相位。');
@@ -226,10 +228,12 @@ export function planPdfVectorOutline(model: PdfDocument, command: VectorOutline)
         if (node.operator === 'h' || node.operator === 're') open = false;
     }
     if (converted !== paint.operator && open) path.push(operation('h'));
+    const previousCap=previous.find(n=>n.operator==='J');
     const previousDash=previous.find(n=>n.operator==='d');
     const previousFill=previous.find(n=>n.operator==='rg');
     const prefix = [operation('q'),...(fillColor?[numeric(fillColor,'rg')]:previousFill?[previousFill]:[]),
       numeric(command.strokeColor, 'RG'),numeric([command.strokeWidth], 'w'),
+      ...(lineCap!==undefined?[numeric([caps.indexOf(lineCap)],'J')]:previousCap?[previousCap]:[]),
       ...(dash!==undefined?[operation('d',[dash,phase])]:previousDash?[previousDash]:[])];
     const begin=first-previous.length;
     const end=prefixSize?last+1:last;
@@ -237,7 +241,7 @@ export function planPdfVectorOutline(model: PdfDocument, command: VectorOutline)
     return replaceVectorPath(model, selected, [...nodes.slice(0, begin), ...replacement, ...nodes.slice(end + 1)]);
 }
 
-const vectorStateOperators = new Set(['q', 'Q', 'rg', 'RG', 'w', 'd', 'cm']);
+const vectorStateOperators = new Set(['q', 'Q', 'rg', 'RG', 'w', 'J', 'd', 'cm']);
 
 function independentVectorPath(model:PdfDocument,command:VectorSelection) {
     const path=selectedVectorPath(model,command);
@@ -281,6 +285,10 @@ export function inspectPdfClipImpact(model:PdfDocument,command:VectorSelection) 
     throw new Error('剪裁影响超出当前内容流，请先检查整页。');
 }
 
+function editableVertices(geometry:readonly {operator:string}[]) {
+    return geometry.length<=96 && geometry.every(node=>['m','l','c','h','re'].includes(node.operator));
+}
+
 export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection & {points:number[];expectedAffected?:string[]}) {
     const clip=command.target?.clip===true;
     const path=selectedVectorPath(model,command,clip);
@@ -291,19 +299,29 @@ export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection 
             throw new Error('请先核实剪裁影响的绘制节点 '+affected.join(', '));
     }
     const {geometry,nodes,first,last}=path;
-    if (!geometry.every((node:{operator:string})=>['m','l','c','h',...(clip?['re']:[])].includes(node.operator)) || geometry.length>96) {
+    if (!editableVertices(geometry)) {
         throw new TypeError('Only simple isolated PDF paths can edit vertices');
     }
+    // A drawn rectangle contributes four vertices to the hit geometry.
+    // Keep the compact re operator when its own corners did not move.
+    // Clip edits have a separate impact contract with native operands.
+    const expanded=(node:{operator:string})=>!clip && node.operator==='re';
     const {points}=command;
     if (!Array.isArray(points) || !points.every(point=>Number.isFinite(point) && Math.abs(point)<1e10)
-        || points.length!==geometry.reduce((total,node)=>total+node.operands.length,0)) {
+        || points.length!==geometry.reduce((total,node)=>total+(expanded(node)?8:node.operands.length),0)) {
         throw new TypeError('PDF path edits must preserve the number and type of vertices and control points');
     }
     let offset=0;
-    const replacement=geometry.map(node=>{
+    const replacement=geometry.flatMap<Operation>(node=>{
         const start=offset;
-        offset+=node.operands.length;
-        return {...node,operands:points.slice(start,offset).map(value=>Number(value.toFixed(6)))};
+        offset+=expanded(node)?8:node.operands.length;
+        const values=points.slice(start,offset).map(value=>Number(value.toFixed(6)));
+        if(!expanded(node))return [{...node,operands:values}];
+        const [x,y,w,h]=node.operands.map(Number) as [number,number,number,number];
+        const corners=[x,y,x+w,y,x+w,y+h,x,y+h];
+        if(values.every((v,i)=>Math.abs(v-corners[i]!)<1e-6))return [node];
+        return [operation('m',values.slice(0,2)),operation('l',values.slice(2,4)),
+            operation('l',values.slice(4,6)),operation('l',values.slice(6,8)),operation('h')];
     });
     return replaceVectorPath(model,path,[...nodes.slice(0,first),...replacement,...nodes.slice(clip?last-1:last)]);
 }
