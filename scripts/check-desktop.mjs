@@ -233,6 +233,7 @@ try {
       coreNoteShift: ['./check-docx-details-desktop.mjs','noteShiftFixtures','checkNoteShift'],
       coreNoteNotice: ['./check-docx-details-desktop.mjs','noteShiftFixtures','checkNoteNotice'],
       coreSearchablePdf: ['./check-docx-searchable-pdf-desktop.mjs','pdfFixtures','checkSearchablePdf'],
+      corePdfProjection: ['./check-docx-pdf-projection-desktop.mjs','paperPictureFixtures','checkProjection'],
       coreThemePrint: ['./check-docx-theme-print-desktop.mjs','paperPictureFixtures','checkDocxThemePrint'],
       coreSectionInstances: ['./check-docx-section-instances-desktop.mjs','sectionFieldFixtures','checkSectionFields'],
       corePageLimits: ['./check-docx-page-geometry-desktop.mjs','limitFixtures','checkPageLimits'],

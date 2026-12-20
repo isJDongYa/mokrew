@@ -91,7 +91,9 @@ export async function checkDocxThemePrint(context) {
       const view=document.querySelector('.document-body').getBoundingClientRect(),p=paper.getBoundingClientRect();
       const x=Math.ceil(Math.max(p.left,view.left))+4, y=Math.ceil(Math.max(p.top,view.top))+4;
       const rect=n=>{const r=n.getBoundingClientRect();return [r.x-p.x,r.y-p.y,r.width,r.height]};
-      return {theme:document.documentElement.dataset.theme,selected:node.hasAttribute('data-selected'),
+      const guide=paper.querySelector('[data-word-grid-edges]');
+      const grid=guide && getComputedStyle(guide,'::after');
+      return {grid:grid && [grid.borderColor,grid.borderStyle],theme:document.documentElement.dataset.theme,selected:node.hasAttribute('data-selected'),
         image:[image.naturalWidth,image.naturalHeight],geometry:[...paper.querySelectorAll('[data-paragraph],td,img')].map(rect),
         clip:{x,y,width:Math.floor(Math.min(p.right,view.right))-x-4,height:Math.floor(Math.min(p.bottom,view.bottom))-y-4,scale:1}};
     })()`);
@@ -104,6 +106,9 @@ export async function checkDocxThemePrint(context) {
       const style=document.createElement('style');
       style.id='docx-k223-hide-overlays';
       style.textContent='.word-paragraph-overlay{visibility:hidden!important} .document-body *{caret-color:transparent!important} .document-body ::selection{background-color:transparent!important} .document-body ::highlight(word-paper-inactive){background-color:transparent!important}';
+      // Gridlines are editing overlays like selections. Keep real cell
+      // borders visible and compare the guide colors separately.
+      style.textContent += ' .document-body [data-word-grid-edges]::after{content:none!important}';
       document.head.append(style);
       return true;
     })()`);
@@ -123,10 +128,11 @@ export async function checkDocxThemePrint(context) {
     await until(()=>visible(button),'print sheet ready');
     const previewPages=await evaluate(`[...document.querySelectorAll('.word-print-sheets .word-print-paper')].map(page=>({
       handles:page.querySelectorAll('[data-word-resize],.word-picture-handles,.word-picture-resize,[data-selected]').length,
+      guides:page.querySelectorAll('[data-word-grid-edges],[data-word-borderless]').length,
       images:page.querySelectorAll('img').length,text:page.textContent.length
     }))`);
     assert.ok(previewPages.length && previewPages.some(p=>p.images>0 && p.text>0),JSON.stringify(previewPages));
-    assert.ok(previewPages.every(p=>p.handles===0),JSON.stringify(previewPages));
+    assert.ok(previewPages.every(p=>p.handles===0 && p.guides===0),JSON.stringify(previewPages));
     await mouseClick(button);
     await until(()=>evaluate('typeof window.docxThemePdf==="string"'),'receive PDF download');
     const bytes=Buffer.from(await evaluate('window.docxThemePdf'),'base64');
@@ -156,6 +162,8 @@ export async function checkDocxThemePrint(context) {
     assert.deepEqual(report.dark.geometry,report.light.geometry);
     assert.deepEqual(report.dark.clip,report.light.clip);
     assert.notEqual(report.dark.selection,report.light.selection);
+    assert.notEqual(report.dark.grid[0],report.light.grid[0]);
+    assert.ok([report.dark, report.light].every(({grid})=>grid[1].includes('dashed')));
     assert.equal(report.dark.digest,report.light.digest);
     assert.deepEqual(report.plain,report.selected);
   } finally {

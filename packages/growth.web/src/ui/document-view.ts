@@ -12486,6 +12486,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   async function printWordDocument(merged?: Fields, mode: 'preview' | 'print' | 'pdf' | 'images' | 'manual' | 'quick' = 'preview'): Promise<void> {
     const directPrint = mode === 'print' || mode === 'manual' || mode === 'quick';
     if (printPreview?.open) return;
+    // The platform can still have marked text in the editable paper. Let
+    // the IME restore the committed DOM and enqueue any confirmed edit first.
+    if (paperInput.composing && !await paperInput.finish()) return;
     commitInput();
     await pendingMutation;
     if (disposed || document?.format !== 'docx') return;
@@ -12520,7 +12523,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     const dialog = openWordPrintPreview(app, {
       directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
-      fieldsAvailable:!merged && !hasRevisions && list(word.fields).some(f=>!f.locked),
+      fieldsAvailable:!merged && !hasRevisions && !list(obj(snapshot.wordPackage).signatures).length
+        && !obj(settings.documentProtection).enforcement && list(word.fields).some(f=>!f.locked),
       bookmarks:list(word.bookmarks), exportPdf: mode === 'pdf', exportImages: mode === 'images', manualDuplex: mode === 'manual',
       ...(mode==='pdf'?{pdfSource:{core:obj(obj(obj(snapshot.wordPackage).properties).core),
         styles:list(word.styles),blocks:list(word.blocks),bookmarks:list(word.bookmarks)}}:{}),

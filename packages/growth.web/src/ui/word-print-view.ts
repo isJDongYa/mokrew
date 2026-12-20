@@ -371,7 +371,8 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   const notes = toggle('comments', title('包含批注', 'Include comments'), false, !options.hasComments);
   const background = toggle('background', title('打印背景', 'Print background'), false);
   const hiddenText = toggle('hidden',title('包含隐藏文字','Include hidden text'),false);
-  const updateFields = toggle('fields',title('仅在输出时更新域','Update fields for output only'),false,!options.fieldsAvailable);
+  const updateFields = toggle('fields',title('仅在输出时更新域','Update fields for output only'),
+    Boolean(options.exportPdf && options.fieldsAvailable),!options.fieldsAvailable);
   const layout = element('select');
   layout.dataset.wordPrintLayout = '';
   for (const [value, label] of [

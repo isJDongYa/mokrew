@@ -7425,7 +7425,7 @@ dialog.word-diagram-editor {inline-size:min(620px,92vw);padding:20px}
 .word-picture-ratios { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; padding-block:6px }
 
 /* DOCX PDF export hosts the same physical paper projection as print preview. */
-.word-print-preview[data-word-pdf-export] {
+.word-print-preview[open][data-word-pdf-export] {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(290px,30%); grid-template-rows:auto minmax(0,1fr) auto;
   inline-size:min(1260px,96vw); block-size:min(850px,93vh);
 }
@@ -7468,7 +7468,7 @@ dialog.word-diagram-editor {inline-size:min(620px,92vw);padding:20px}
 .word-pdf-watermark[data-position=center] { transform:translate(-50%,-50%) }
 .word-pdf-watermark[data-position=bottom] { top:90%; transform:translate(-50%,-50%); font-size:22pt }
 @media (max-width:750px) {
-  .word-print-preview[data-word-pdf-export] { grid-template-columns:1fr; grid-template-rows:auto minmax(100px,1fr) auto minmax(130px,38%) }
+  .word-print-preview[open][data-word-pdf-export] { grid-template-columns:1fr; grid-template-rows:auto minmax(100px,1fr) auto minmax(130px,38%) }
   .word-print-preview[data-word-pdf-export] .word-print-settings { grid-area:4 / 1; padding:6px; flex-direction:row }
   .word-pdf-actions { flex:0 0 32% }
 }
