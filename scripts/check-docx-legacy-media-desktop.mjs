@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
@@ -70,6 +71,11 @@ export async function checkDocxLegacyMedia(context) {
   await valueOf('.form-popover textarea',addition);
   await click('.form-popover button[type=submit]');
   await waitForForm();
+  const d = localDocxDriver(context);
+  const count = async n => until(async () => (await d.word()).blocks.filter(block => block.text === addition).length === n, 'adjacent paragraph count '+n);
+  await count(1);
+  await d.history('撤销');await count(0);
+  await d.history('重做');await count(1);
   await saveDocument();
   await reopenSavedOffice(filename,paper);
   await shown(paper,addition);

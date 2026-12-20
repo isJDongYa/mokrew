@@ -41,6 +41,7 @@ const fixtures={
     "a87c042b7a22"
   ],
   "D035": ["docx-24-gantry-clearance-anchors.docx", "bd0262fa9ac9"],
+  "D051": ["docx-38-intake-typography-log.docx", "57e35981316d"],
   "D052": [
     "docx-39-west-reach-calibration-release.docx",
     "1bc40bcbcb26"
@@ -51,6 +52,8 @@ const fixtures={
   ],
   "D069": ["docx-45-pressure-trends-during-drawdown.docx","7979e6e6903c"],
   "D072": ["docx-47-bibliography-register.docx", "9a3a82329f85"],
+  "D073": ["docx-48-attachment-register.docx", "552e77b3db3b"],
+  "D076": ["docx-48-master-register.docx", "d35f1ef6580a"],
   "D082": ["docx-51-heading-contents.docx", "2eef563838e1"],
   "D083": [
     "docx-52-caption-note-register.docx",

@@ -52,11 +52,19 @@ export function wordAuxiliaryProperties(wordPackage: Fields, word: Fields, prope
     property(['附加特性', 'Additional characteristic'], join(characteristic, item.vocabulary, item.part));
   }
   for (const item of records(source.attachments)) {
-    const caption: Caption = item.targetMode === 'External' ? ['外链对象', 'Linked object']
+    const external = item.targetMode === 'External';
+    const caption: Caption = item.kind === 'audio' ? (external ? ['外链音频','Linked audio'] : ['嵌入音频','Embedded audio'])
+      : item.kind === 'video' ? (external ? ['外链视频','Linked video'] : ['嵌入视频','Embedded video'])
+      : item.kind === 'printerSettings' ? ['打印机设置','Printer settings']
+      : item.kind === 'control' ? ['嵌入控件','Embedded control']
+      : external ? ['外链对象', 'Linked object']
       : item.kind === 'package' ? ['嵌入包', 'Embedded package'] : ['嵌入对象', 'Embedded object'];
     const sourceNote = item.contentTypeSource === 'path' ? local(['按扩展名推断', 'Inferred from extension']) : '';
+    const warning = item.diagnostic === 'external-internal-part' ? local(['仅允许包内目标','Internal target required'])
+      : item.diagnostic === 'missing-target' ? local(['目标不存在','Target missing'])
+      : item.diagnostic === 'unexpected-content-type' ? local(['内容类型不匹配','Content type mismatch']) : '';
     property(caption, join(item.targetPart || item.target,
-      item.contentType || local(['内容类型未声明', 'Content type undeclared']), sourceNote, item.id));
+      item.contentType || local(['内容类型未声明', 'Content type undeclared']), sourceNote, item.id, warning));
   }
   const reason: Record<string, Caption> = {
     'missing-relationship': ['缺失外部关系', 'Missing external relationship'],

@@ -1,3 +1,4 @@
+import type { readWordAuxiliary } from '../parser/wordAuxiliary.js';
 import { docxDefinitionView, type DefinitionWord } from './definitionView.js';
 import { docxDrawingDeclarations } from './drawingDeclarations.js';
 import { SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -28,7 +29,7 @@ export type DocxPackageView = {
     parts: readonly { path: string; contentType?: string; representation: 'xml-ast' | 'deferred-resource' | 'opaque-part' }[];
   };
   xmlParts: readonly DocxXmlPart[];
-  container?: { propertyParts?:{core?:string};properties?:{core?:Record<string,string>};coreDiagnostics?:readonly unknown[];
+  container?: { auxiliary?:Pick<ReturnType<typeof readWordAuxiliary>,'attachments'>; propertyParts?:{core?:string};properties?:{core?:Record<string,string>};coreDiagnostics?:readonly unknown[];
     parts?:readonly {path:string;contentType?:string;retainedDigest?:string}[];relationshipSets:Parameters<typeof docxReferenceProblems>[1]; missingTargets?:readonly MissingDocxTarget[] };
   sourceMissingTargets?:readonly MissingDocxTarget[];
   sourceReferenceProblems?:readonly ReferenceProblem[];
@@ -97,12 +98,18 @@ export function readDocxPackageView(ast: DocxPackageView, id: string | undefined
   const pictureFields=xml&&docxPictureFields(xml,offset,limit);
   const propertyValues = xml && docxPropertyView(xml,standard.profile,part.contentType,offset,limit);
   const relationshipFields=xml&&ast.container&&docxRelationshipFields(xml,ast.container.relationshipSets,offset,limit);
+  const attachments=ast.container?.auxiliary?.attachments.filter(item=>item.sourcePart===id);
   const detail = { ...describe(part), ...docxDefinitionView(ast.word,part.path,offset,limit), ...referenceReport(ast, part.path, xml),
     ...(drawingDeclarations?{drawingDeclarations}:{}),
     ...(sharedValues?{sharedValues}:{}),
     ...(pictureFields?{pictureFields}:{}),
     ...(propertyValues ? {propertyValues}:{}),
     ...(relationshipFields?{relationshipFields}:{}),
+    ...(attachments?.length?{attachments:{
+      offset,total:attachments.length,nextOffset:offset+limit<attachments.length?offset+limit:undefined,
+      items:attachments.slice(offset,offset+limit).map(({id,kind,targetMode,targetPart,contentType,contentTypeSource,diagnostic})=>
+        ({id,kind,targetMode,targetPart,contentType:contentTypeSource==='package'?contentType:undefined,diagnostic})),
+    }}:{}),
     ...(diagnostics?.length ? { diagnostics } : {}),
     ...(ast.container?.propertyParts?.core===part.path ? {
       coreProperties:ast.container.properties?.core,coreDiagnostics:ast.container.coreDiagnostics ?? [],

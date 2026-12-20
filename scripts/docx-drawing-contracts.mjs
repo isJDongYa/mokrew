@@ -1,3 +1,4 @@
+import {sampleWav} from './docx-shared-resources.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -29,7 +30,7 @@ function fixture(family,fragment,misplaced=false){
    '<Relationship Id="music" Type="'+rel+'/audio" Target="https://example.invalid/music.wav" TargetMode="External"/>'+
    '<Relationship Id="video" Type="'+rel+'/video" Target="https://example.invalid/movie.mp4" TargetMode="External"/>'+
    '<Relationship Id="wave" Type="'+rel+'/audio" Target="media/sample.wav"/></Relationships>');
- content['word/media/sample.wav']=Buffer.from('524946462600000057415645666d74201000000001000100401f0000401f00000100080064617461020000008080','hex');
+ content['word/media/sample.wav']=sampleWav();
  content['[Content_Types].xml']=strToU8(strFromU8(content['[Content_Types].xml']).replace('</Types>','<Override PartName="/word/media/sample.wav" ContentType="audio/wav"/></Types>'));
  return pack(content);
 }

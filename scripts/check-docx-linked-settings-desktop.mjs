@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import {register,attachments,metadata,withMedia,attributes,printer,printerMime,wave,alias,movie} from './docx-shared-resources.mjs';
 import {setup} from './check-docx-region-transfer-desktop.mjs';
-import {frames,transform,letter,web,webLinks,settings,settingsLinks,chapter,description,columns,rows,xsl,
+import {links,frames,transform,letter,web,webLinks,settings,settingsLinks,chapter,description,columns,rows,xsl,
   frameDocument,transformDocument,headerDocument} from './docx-linked-settings.mjs';
 
 export const framesFiles=[frames],transformFiles=[transform],headerFiles=[letter];
-async function cycle(c,name,tag,derive,properties,targets,inspect){
+async function cycle(c,name,tag,derive,properties,targets,inspect,preserved){
   const d=await setup(c,name,tag,derive);
   const {mouseClick,evaluate,until,shot,valueOf}=c;
   const text='Check external references in '+tag+'.';
@@ -40,7 +41,7 @@ async function cycle(c,name,tag,derive,properties,targets,inspect){
   const verify=async updated=>{
     const current=await d.word();
     assert.equal(current.blocks.filter(b=>b.text===text).length,Number(updated));
-    inspect(current);
+    await inspect(current);
   };
   await verify(false);
   await show('open');
@@ -53,7 +54,7 @@ async function cycle(c,name,tag,derive,properties,targets,inspect){
   await d.back('重做',1);await verify(true);
   const surface=name===transform?'.document-body article[data-word-layout="web"]':undefined;
   const saved=await d.save(/^word\/document\.xml$/u,surface);
-  for(const p of name===frames?[web,webLinks]:[settings,settingsLinks]){
+  for(const p of preserved??(name===frames?[web,webLinks]:[settings,settingsLinks])){
     assert.ok(d.before[p],p);
     assert.deepEqual(saved[p],d.before[p],p);
   }
@@ -95,4 +96,35 @@ export async function linkedHeader(c){
     assert.equal(word.mailMergeSource.kind,'external');
   });
   c.passed('PT-18');
+}
+
+export const registerFiles=[register],mediaFiles=[attachments];
+export async function wordCharacteristics(c){
+  await cycle(c,register,'dr09-characteristics',metadata,[
+    ['附加特性','InspectionPrecision ≥ 0.1','urn:canal:inspection'],
+    ['附加特性','RegistryRevision = A48'],['附加特性','Ledger ≤ 0'],
+    ['附加特性','Minimum > 2'],['附加特性','Maximum < 9'],
+    ['子文档',chapter,'rGateChapter'],['缺失外部关系','rUnlistedChapter'],
+  ],[chapter],word=>{
+    const title=word.blocks.find(p=>p.text==='Master Canal Maintenance Register').runs[0];
+    assert.deepEqual([title.language,title.eastAsiaLanguage,title.bidiLanguage],['en-CA','zh-Hant-TW','ar-EG']);
+  },[attributes,links,'docProps/app.xml']);
+  c.passed('DR-09');
+}
+export async function retainedMedia(c){
+  await cycle(c,attachments,'dr10-objects',withMedia,[
+    ['嵌入包','word/embeddings/river-reading.xlsx','rEmbedSheet'],
+    ['外链对象','rRemoteSheet','按扩展名推断'],['嵌入对象','rOpaqueCapsule','archive-report.bin'],
+    ['打印机设置',printer,printerMime],['嵌入音频',wave,'audio/wav'],
+    ['外链视频',movie,'movie'],['嵌入视频',alias,'text/plain','内容类型不匹配'],
+  ],[movie,'example.org/river/reading.xlsx'],async word=>{
+    const item=word.blocks.find(b=>b.drawingKind==='embedded-object');
+    assert.equal(item.programId,'Word.Document.8');
+    const selector='[data-word-embedded-object="archive-capsule-preview"] img[src]';
+    await c.until(()=>c.evaluate('('+function(css){
+      const img=document.querySelector(css);
+      return img?.naturalWidth>0&&img.naturalHeight>0&&img.alt==='Archive capsule verification scan';
+    }+')('+JSON.stringify(selector)+')'),'original opaque object preview');
+  },[links,'word/embeddings/river-reading.xlsx','word/embeddings/archive-report.bin','word/media/image1.png',wave,printer,alias]);
+  c.passed('DR-10');
 }

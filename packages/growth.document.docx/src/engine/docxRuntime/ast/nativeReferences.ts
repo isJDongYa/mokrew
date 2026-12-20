@@ -20,6 +20,7 @@ const byPart = new WeakMap<DocxXmlPart,NativeIndex>();
 const wordLinks = new Map([
   ['headerReference','header'], ['footerReference','footer'], ['hyperlink','hyperlink'],
   ['altChunk','aFChunk'], ['sourceFileName','frame'], ['subDoc','subDocument'],
+  ['printerSettings','printerSettings'], ['control','control'],
   ['attachedTemplate','attachedTemplate'], ['embedRegular','font'], ['embedBold','font'],
   ['embedItalic','font'], ['embedBoldItalic','font'],
 ]);
@@ -72,7 +73,7 @@ function nativeIndex(part:DocxXmlPart) {
       }
       const required=diagram(tag.namespaceUri)&&local==='relIds'?[...diagramLinks.keys()]
         :drawing(tag.namespaceUri)&&sounds.has(local)?[local==='snd'||local==='wavAudioFile'?'embed':'link']
-        :word&&['headerReference','footerReference','attachedTemplate','subDoc'].includes(local)?['id']:[];
+        :word&&['headerReference','footerReference','attachedTemplate','subDoc','printerSettings'].includes(local)?['id']:[];
       for(const attribute of required){
         if(!node.attributes?.some(a=>a.name.localName===attribute&&(a.name.namespaceUri===ns.relationshipAttributes||a.name.namespaceUri===ns.strictRelationshipAttributes)))
           index.references.push({id:'',owner:local+'/@'+attribute,expected:relationshipKind(tag,attribute,word,parent),absent:true});
