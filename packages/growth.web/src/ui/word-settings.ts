@@ -27,6 +27,7 @@ export type Field = {
 export type Page = {
   name:Caption; fields:Field[]; initial?:boolean; footer?:boolean; submitName?:Caption; requireChanges?:boolean;
   insert?:{name:Caption; disabled?:boolean};
+  footerAction?:{name:Caption; open:(owner:HTMLButtonElement)=>void};
   submitDisabled?:(values:Values)=>boolean;
   sequence?: { current:number; count:number; previous:Caption; next:Caption; fields:(index:number)=>Field[] };
   options?: { name:Caption; pages?:(fields:Field[])=>Page[]; title?:Caption; footer?:boolean; fields:Field[]; disabled?:(values:Values)=>boolean };
@@ -258,6 +259,13 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
         refresh();
       }
       show(current);
+    }
+    const action=page.footerAction;
+    if(action){
+      const trigger=button(text(action.name),()=>action.open(trigger));
+      trigger.dataset.wordSettingsPage='';
+      trigger.setAttribute('aria-haspopup','dialog');
+      footer.prepend(trigger);
     }
     const options = page.options;
     if (options) {

@@ -1,3 +1,4 @@
+import { openWordSurfaceBorders } from './word-borders.js';
 import { wordTableSubmenu } from './word-table-menu.js';
 import { wordTableStylePaint } from './word-table-style-paint.js';
 import type { WordTablePen } from './word-table-border-panel.js';
@@ -133,13 +134,23 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
     const value=from===unit?current:unit==='auto'?0:unit==='percent'?gridWidth?percent(points):100:cm(points);
     return {specifiedWidth:String(unit!=='auto'),widthType:unit,tableWidth:String(value)};
   };
+  // Keep confirmed child edits inside the table draft until the parent commits.
+  const surface:Fields={};
+  const editBorders=(owner:HTMLButtonElement)=>{
+    const source={...table,...surface,borders:{...object(table.borders),...object(surface.borders)}};
+    openWordSurfaceBorders(tools,owner,[{id:'table',name:['表格','Table'],source,apply:patch=>{
+      if(patch.shading)surface.shading=patch.shading;
+      if(patch.borders)surface.borders={...object(object(table.directTableProperties).borders),
+        ...object(surface.borders),...object(patch.borders)};
+      return undefined;
+    }}],'table');
+  };
   openWordSettings(tools,anchor,title,[
-    { name:['表格','Table'],fields:[
+    { name:['表格','Table'],footerAction:{name:['边框和底纹…','Borders and shading…'],open:editBorders},fields:[
       {key:'alignment',title:['表格对齐','Alignment'],value:table.alignment ?? 'left',
         options:opt(['left','左对齐','Left'],['center','居中','Center'],['right','右对齐','Right'])},
       {...unit('indent',['左缩进（厘米）','Indent (cm)'],cm(numeric(table.indent))),disabled:d=>d.alignment!=='left'},
       {key:'layout',title:['布局','Layout'],value:table.layout??'autofit',options:opt(['autofit','自动调整','Autofit'],['fixed','固定列宽','Fixed'])},
-      unit('cellSpacing',['单元格间距（厘米）','Cell spacing (cm)'],cm(numeric(table.cellSpacing))),
       {...flag('specifiedWidth',['指定宽度','Specify width'],fixedWidth),
         link:d=>switchWidth(d.specifiedWidth==='true'?'point':'auto',Number(d.tableWidth))},
       {key:'widthType',title:['首选宽度单位','Width unit'],value:preferredUnit,
@@ -149,8 +160,12 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
         disabled:d=>d.widthType==='auto'},
       flag('floating',['文字环绕','Wrap text'],!!table.floatingPosition),
     ], options:{name:['表格定位','Table positioning'],fields:floating,disabled:d=>d.floating!=='true'}},
-    { name:['表格边距','Table margins'],fields:sides.map(([key,name])=>
-      unit('default-'+key,name,cm(numeric(inherited[key])))) },
+    { name:['表格选项','Table options'],footer:true,fields:[
+      ...sides.map(([key,name])=>unit('default-'+key,name,cm(numeric(inherited[key])))),
+      flag('allowSpacing',['允许调整单元格间距','Allow spacing between cells'],numeric(table.cellSpacing)>0),
+      {...unit('cellSpacing',['单元格间距（厘米）','Cell spacing (cm)'],cm(numeric(table.cellSpacing))),
+        disabled:d=>d.allowSpacing!=='true'},
+    ]},
     { name:['行','Row'],fields:[],sequence:{
       current:index,count:rows.length,previous:['上一行','Previous row'],next:['下一行','Next row'],fields:rowFields,
     }},
@@ -174,9 +189,10 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
       {key:'caption',title:['标题','Title'],value:table.caption},{key:'description',title:['说明','Description'],value:table.description},
     ]},
   ],(d,dirty)=>{
-    const t:Fields={},c:Fields={},commands:Fields[]=[];
+    const t:Fields={...surface},c:Fields={},commands:Fields[]=[];
     for (const key of ['alignment','layout','caption','description']) if (dirty.has(key)) t[key] = d[key]?.trim() || null;
-    for (const key of ['indent','cellSpacing']) if (dirty.has(key)) t[key] = pts(Number(d[key]));
+    if(dirty.has('indent'))t.indent=pts(Number(d.indent));
+    if(dirty.has('allowSpacing')||dirty.has('cellSpacing'))t.cellSpacing=d.allowSpacing==='true'?pts(Number(d.cellSpacing)):0;
     const editedSides = sides.filter(([side])=>dirty.has('default-'+side));
     if (editedSides.length) t.cellMargins = {
       ...object(object(table.directTableProperties).cellMargins),

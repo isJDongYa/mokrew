@@ -16893,7 +16893,12 @@ export async function checkDocxLocalCellInheritance(context) {
     await mouseClick(ribbon+' [data-office-tab=table]');
     await mouseClick(action('表格属性'));
     await observe(parent);
-    await mouseClick(parent+' [role=tab][aria-label=表格边距]');
+  };
+  const margins=async value=>{
+    await mouseClick(parent+' button[data-word-settings-page][aria-label=表格选项]');
+    const draft=modal+'[aria-label=表格选项]';
+    await observe(draft);await fill('default-left',value);
+    await mouseClick(draft+' button[type=submit]');await observe(parent);
   };
   const options=async()=>{
     await mouseClick(parent+' [role=tab][aria-label=单元格]');
@@ -16925,13 +16930,13 @@ export async function checkDocxLocalCellInheritance(context) {
   assert.ok(local(await word()));
   await roundtrip(w=>cells(w)[0].margins.left===start,local);
   await open();
-  await fill('default-left',.48);
+  await margins(.48);
   await submit();
   const except=w=>local(w)&&cells(w)[1].margins.left===pts(.48);
   assert.ok(except(await word()),JSON.stringify(cells(await word()).map(c=>c.margins)));
   await roundtrip(w=>local(w)&&cells(w)[1].margins.left===start,except);
   await open();
-  await fill('default-left',.57);
+  await margins(.57);
   await options();
   await disabled(false);
   await fill('inherit',true);
@@ -16948,7 +16953,7 @@ export async function checkDocxLocalCellInheritance(context) {
   assert.ok(inherited(await word(),.57));
   await roundtrip(except,w=>inherited(w,.57));
   await open();
-  await fill('default-left',.25);
+  await margins(.25);
   await submit();
   await roundtrip(w=>inherited(w,.57),w=>inherited(w,.25));
   await saveDocument();
