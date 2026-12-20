@@ -9,7 +9,6 @@ const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree', 'node_modu
 const { readDrawingShapeGeometry, resolveDrawingShapeGeometry } = await import(pathToFileURL(join(tree, 'drawing/shapeGeometry.js')));
 const { parseOoxmlXml } = await import(pathToFileURL(join(tree, 'opc/ooxml/xmlAst.js')));
 const { drawingShapePresets } = await import(pathToFileURL(join(tree, 'drawing/shapePresets.js')));
-const { upArrow } = await import(pathToFileURL(join(tree, 'drawing/upArrow.js')));
 const sha = data => createHash('sha256').update(data).digest('hex');
 const normalize = node => [node.name.namespaceUri, node.name.localName,
   node.attributes.map(attr => [attr.name.qualifiedName, attr.value]).sort(), node.children.filter(n => n.kind === 'element').map(normalize)];
@@ -45,7 +44,7 @@ for (const [version, input, expected] of [
     const { node, hash, occurrences } = entry;
     const markup = { children: [{ ...node, name: { localName: 'custGeom', namespaceUri: node.children.find(n => n.kind === 'element').name.namespaceUri } }] };
     const reference = readDrawingShapeGeometry(markup, 220, 130).source;
-    const actual = preset === 'upArrow' ? upArrow : drawingShapePresets[preset];
+    const actual = drawingShapePresets[preset];
     assert.deepEqual(actual.adjustments, reference.adjustments);
     assert.deepEqual(actual.handles, reference.handles);
     const result = { hash, occurrences, adjustments: actual.adjustments, paths: [] };

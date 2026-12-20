@@ -1200,6 +1200,9 @@ try {
       pictureCenterResize: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkCenterResize'],
       pictureRotatedHits: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkRotatedHits'],
       pictureQuickStrip: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkQuickStrip'],
+      presetArrows: ['./check-docx-preset-limits-desktop.mjs','guides','checkVerticalArrows'],
+      presetPaths: ['./check-docx-preset-limits-desktop.mjs','guides','checkCompositePaths'],
+      presetAxes: ['./check-docx-preset-limits-desktop.mjs','guides','checkPresetAxes'],
       mixedAlign: ['./check-docx-group-operations-desktop.mjs','shapes','mixedAlign'],
       nestedMove: ['./check-docx-group-operations-desktop.mjs','nested','nestedMove'],
       mixedGroup: ['./check-docx-group-operations-desktop.mjs','shapes','mixedGroup'],
@@ -1796,6 +1799,7 @@ try {
       for (const name of module[fixtureExport]) {
         copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name), join(project, name));
       }
+      if (checkExport === 'checkPresetAxes') module.prepareAxisCopies(project);
       if (checkExport === 'checkDocxTopAgent' || checkExport === 'checkDocxT417') {
         copyFileSync(join(project, module.agentOriginals[0]), join(project, module.agentCopyName));
       }

@@ -12,7 +12,6 @@ const { drawingShapeHandleAxes, resolveDrawingShapeGeometry } = await drawing('s
 const { pageFrame, childDrawingFrame, shapeDrawingFrame, convertDrawingPoint } = await drawing('drawing-frame');
 const { pptxInsertableShapePresets } = await drawing('pptx-drawing-presets');
 const { drawingShapePresets } = await drawing('shapePresets');
-const { upArrow } = await drawing('upArrow');
 const { editPptxShapeGeometry } = await import(pathToFileURL(join(tree,
   'growth.document.pptx/dist/engine/pptxRuntime/editor/shapeAdjustment.js')));
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -24,7 +23,7 @@ const snapshot = geometry => ({ paths: sample(geometry), text: geometry.textBoun
   handles: geometry.handles.map(({ x, y }) => [x, y]) });
 const evidence = { presets: {}, hitTesting: [], extremes: 0, transformedPaths: 0 };
 for (const preset of pptxInsertableShapePresets) {
-  const definition = preset === 'upArrow' ? upArrow : drawingShapePresets[preset];
+  const definition = drawingShapePresets[preset];
   const dimensions = [{ width: 220, height: 130 }, { width: 130, height: 220 }];
   const result = { extremes: [], fixedGuides: [] };
   evidence.presets[preset] = result;
