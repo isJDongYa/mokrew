@@ -63,6 +63,7 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
         const format = { ...(wordArt ? wordArtEffects(properties) : {}), ...(ruby?{ruby}:{}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
             ...(fontFamily ? { fontFamily } : {}),
             ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
+            ...(pick(properties,word,'rtl') ? {rightToLeft:explicit('rtl')} : {}),
             bold: explicit('b'), italic: explicit('i') };
         const result = [];
         let contents = '';
@@ -159,7 +160,9 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
         return parsed;
     };
     return {
-        ...(story !== undefined && sequence !== undefined && (!linked || sequence > 0) ? { story, sequence } : {}),
+        ...(story !== undefined ? {story, sequence} : {}),
+        ...(linked && (initial || story===undefined || !sequence)
+            || initial && story===undefined && prop(initial,'id')!==undefined ? {invalidLink:true} : {}),
         ...(editable && wordShapeTextNode(shape) ? { shapeLabel:true } : {}),
         paragraphs: paragraphs.map(readParagraph),
         simple: simple || Boolean(wordArtTextNode(shape)), editable, continuation: Boolean(linked),

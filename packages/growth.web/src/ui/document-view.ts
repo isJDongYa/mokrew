@@ -336,7 +336,7 @@ import { createSheetCompanion } from './sheet-companion.js';
 import type { SheetTrace } from './sheet-view.js';
 import type { Workbench } from './web.js';
 import { presentationSystemMenu } from './slide-mac-menu.js';
-import { paintWordParagraphWidth, wordDisplayedInsets, wordParagraphEnd } from './word/render/word-paragraph-width.js';
+import { paintWordParagraphWidth, paintWordRunDirection, wordDisplayedInsets, wordParagraphEnd } from './word/render/word-paragraph-width.js';
 import type { WordPageTransfer } from './word/render/word-continuation.js';
 import { wordPages, applyWordContextSpacing } from './word/render/word-pages.js';
 import { activateWordPaperControl, isWordFillControl, isFormatOnlyControl, wordTextControlOwner, wordTextControlEdit } from './word-control-design.js';
@@ -14389,6 +14389,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (block.type === 'table') {
         const table = element('table', 'grid-table');
+        if (typeof block.bidiVisual === 'boolean') table.dir = block.bidiVisual ? 'rtl' : 'ltr';
         if (typeof block.wordAltChunkPath === 'string') table.dataset.wordAltChunk = block.wordAltChunkPath;
         if (!story && typeof block.id === 'string') { table.dataset.wordTable = block.id; if (!printing) wordNodes.set(block.id, block) }
         if (text(block.caption).trim()) table.setAttribute('aria-label', text(block.caption));
@@ -14425,13 +14426,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               continue;
             }
             const td = element(header ? 'th' : 'td');
+            // The visual column order does not reverse the paragraphs inside a cell.
+            if (block.bidiVisual === true) td.dir = 'ltr';
             if (!story && typeof cell.id === 'string') { td.dataset.wordCell = cell.id; if (!printing) wordNodes.set(cell.id, cell) }
             td.dataset.wordColumn = String(column - span);
             td.colSpan = span;
             cellBorders.set(td, { cell, row });
             wordTableAppearance(td, cell, {
               top: index > 0 ? borders.insideHorizontal : undefined, bottom: index < rows.length - 1 ? borders.insideHorizontal : undefined,
-              left: column > span ? borders.insideVertical : undefined, right: column < widths.length ? borders.insideVertical : undefined,
+              left: (block.bidiVisual ? column < widths.length : column > span) ? borders.insideVertical : undefined,
+              right: (block.bidiVisual ? column > span : column < widths.length) ? borders.insideVertical : undefined,
             });
             const children = wordBlocks(list(cell.blocks), render, story, true, row.heightRule==='auto' || typeof row.height!=='number',
               obj(block.wordPageLayout ?? sectionLayout ?? word.pageLayout));
@@ -14675,12 +14679,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           appearance.strike === true, appearance.doubleStrike === true);
         if (appearance.capitalization === 'small-caps') span.style.fontVariantCaps = 'small-caps';
         if (appearance.capitalization === 'uppercase') span.style.textTransform = 'uppercase';
-        if (typeof appearance.rightToLeft === 'boolean') {
-          span.dir = appearance.rightToLeft ? 'rtl' : 'ltr';
-          // Word's run flag does not start a new embedding level.
-          const marksOnly = /^[\p{P}\p{Zs}]+$/u.test(text(run.text));
-          span.style.unicodeBidi = appearance.rightToLeft && marksOnly ? 'bidi-override' : 'normal';
-        }
+        paintWordRunDirection(span,appearance.rightToLeft,run.text);
         if (color(appearance.color)) span.style.color = color(appearance.color);
         paintWordShading(span, obj(appearance.shading));
         if (color(appearance.highlight)) {
@@ -14963,7 +14962,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (!block) return;
             const overflow = block.scrollWidth > block.clientWidth + 1 || block.scrollHeight > block.clientHeight + 1;
             frame.toggleAttribute('data-word-box-overflow', overflow);
-            if (overflow) frame.title = local(['文字溢出，请放大文本框或链接到空文本框','Text overflows. Enlarge the box or link to an empty box.']);
+            if (overflow) frame.title = [frame.dataset.wordLinkIssue,
+              local(['文字溢出，请放大文本框或链接到空文本框','Text overflows. Enlarge the box or link to an empty box.'])].filter(Boolean).join(' · ');
           });
         }
         if (legacyPicture) rendered.dataset.wordVmlImage = pictureId;

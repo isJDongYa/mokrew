@@ -69,6 +69,12 @@ function edgeBorder(source: WordTableCellBorderSource, side: Side, table: Fields
     ?? read(row.rowExceptionProperties, key, 1) ?? (perimeter ? undefined : read(table, key, 0));
 }
 
+// Keep the AST and DOM in logical order. Shared edges use physical neighbours.
+function physicalColumn(table: HTMLTableElement, cell: HTMLTableCellElement, columns: number) {
+  const start = Number(cell.dataset.wordColumn);
+  return table.dir === 'rtl' && columns ? columns - start - cell.colSpan : start;
+}
+
 function isPerimeter(node: HTMLTableCellElement, side: Side, row: number, column: number, rows: number, columns: number) {
   return side === 'top' ? row === 0 : side === 'bottom' ? row + node.rowSpan === rows
     : side === 'left' ? column === 0 : column + node.colSpan === columns;
@@ -102,7 +108,7 @@ function markWordTableGridlines(table: HTMLTableElement, cells: ReadonlyMap<HTML
   for (const [index, row] of rows.entries()) {
     for (const cell of row.cells) {
       if (!cells.has(cell)) continue;
-      const col = Number(cell.dataset.wordColumn);
+      const col = physicalColumn(table, cell, columns);
       const guides: Side[] = [];
       const owner = grid?.[index]?.get(col);
       const guide = (side: Side, outside: boolean) => {
@@ -143,7 +149,7 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
     for (const [node, owner] of sources) {
       const row = (node.parentElement as HTMLTableRowElement).rowIndex;
       for (const side of sides) {
-        const outer = isPerimeter(node, side, row, Number(node.dataset.wordColumn), table.rows.length, columns);
+        const outer = isPerimeter(node, side, row, physicalColumn(table, node, columns), table.rows.length, columns);
         const stroke = edgeBorder(owner, side, source, outer);
         if (stroke) node.style.setProperty('border-' + side, cssBorder(stroke));
       }
@@ -156,7 +162,7 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
   for (const [row, entry] of rows.entries()) for (const node of [...entry.cells]) {
     const source = sources.get(node);
     if (!source) continue;
-    const column = Number(node.dataset.wordColumn);
+    const column = physicalColumn(table, node, columns);
     if (!Number.isSafeInteger(column) || column < 0) continue;
     const owner: Owner = { node, row, column, source, edges: {} };
     for (let y = row; y < Math.min(rows.length, row + node.rowSpan); y++) {
@@ -300,7 +306,7 @@ function remainingEdge(edge: Edge): { from: number; to: number }[] {
 function partialBorder(edge: Edge, from: number, to: number, value: Border, table: Fields, rows: HTMLTableRowElement[]): void {
   const across = edge.side === 'top' || edge.side === 'bottom';
   const columns = Array.isArray(table.columnWidths) ? table.columnWidths : [];
-  const track = (at: number) => across ? numeric(columns[at]) || 1 : parseFloat(rows[at]?.style.height ?? '') || 1;
+  const track = (at: number) => across ? numeric(columns[table.bidiVisual ? columns.length - at - 1 : at]) || 1 : parseFloat(rows[at]?.style.height ?? '') || 1;
   const sum = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => track(a + i)).reduce((total, size) => total + size, 0);
   const whole = sum(edge.first, edge.last);
   const node = element('span');

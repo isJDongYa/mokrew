@@ -136,7 +136,7 @@ export function wordAdjacentTableCell(cells: HTMLTableCellElement[], rowIds: rea
   const row = rowId(active);
   if (key === 'ArrowLeft' || key === 'ArrowRight') {
     const neighbors = cells.filter(cell => rowId(cell) === row);
-    const rtl = getComputedStyle(active).direction === 'rtl';
+    const rtl = getComputedStyle(active.closest('table') ?? active).direction === 'rtl';
     return neighbors[neighbors.indexOf(active) + ((key === 'ArrowRight') !== rtl ? 1 : -1)];
   }
   const start = rowIds.indexOf(row);

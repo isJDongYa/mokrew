@@ -48,6 +48,15 @@ export function wordParagraphEnd(style:Fields,sizePt:number) {
   return style.bidi===true ? mirroredLength(start,end) : mirroredLength(end,start);
 }
 
+export function paintWordRunDirection(span:HTMLElement,rightToLeft:unknown,content:unknown) {
+  if (typeof rightToLeft!=='boolean') return;
+  span.dir=rightToLeft?'rtl':'ltr';
+  // Keep the paragraph embedding level for words and numbers. Isolate an
+  // explicit RTL punctuation run so a preceding number cannot absorb it.
+  const marksOnly=/^[\p{P}\p{Zs}]+$/u.test(text(content));
+  span.style.unicodeBidi=rightToLeft && marksOnly?'isolate-override':'normal';
+}
+
 export function paintWordParagraphWidth(paragraph:HTMLElement,style:Fields,sizePt:number,alignment:unknown,continued=false) {
   const {start,end,first}=wordParagraphInsets(style,sizePt,continued);
   if (typeof style.bidi==='boolean') paragraph.dir=style.bidi?'rtl':'ltr';

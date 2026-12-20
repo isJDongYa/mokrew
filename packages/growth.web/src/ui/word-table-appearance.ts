@@ -49,8 +49,10 @@ export function wordTableSize(table: HTMLTableElement, block: Fields, columns: r
     table.append(group);
   }
   if (typeof block.indent === 'number') table.style.marginInlineStart = points(block.indent);
+  const rtl = block.bidiVisual === true;
+  if (rtl && block.alignment !== 'left') table.style.marginInlineEnd = 'auto';
   if (block.alignment === 'center') table.style.marginInline = 'auto';
-  else if (block.alignment === 'right') table.style.marginInlineStart = 'auto';
+  else if (block.alignment === (rtl ? 'left' : 'right')) table.style.marginInlineStart = 'auto';
   else if (!fixed && !block.floatingPosition && numeric(block.indent) > 0 &&
       (width.type === 'auto' || width.type === 'percent' && numeric(width.value) <= 100)) {
     // CSS percentages use the entire containing block. AutoFit must also

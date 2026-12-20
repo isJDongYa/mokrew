@@ -1117,10 +1117,12 @@ function parseWordTablePosition(properties) {
 
 function parseTableSurface(properties) {
     const jc = wordAttribute(directWordChild(properties, 'jc'), 'val');
-    const rtl = onOffElement(directWordChild(properties, 'bidiVisual'));
+    const visual = directWordChild(properties, 'bidiVisual');
+    const rtl = onOffElement(visual);
     const alignment = jc === 'start' ? (rtl ? 'right' : 'left') : jc === 'end' ? (rtl ? 'left' : 'right') : jc;
     const layout = wordAttribute(directWordChild(properties, 'tblLayout'), 'type');
     return {
+        ...(visual ? { bidiVisual: rtl } : {}),
         ...optional('width', parseTableWidth(directWordChild(properties, 'tblW'))),
         ...(alignment === 'left' || alignment === 'center' || alignment === 'right' ? { alignment } : {}),
         ...(layout === 'fixed' ? { layout: 'fixed' } : layout === 'autofit' ? { layout: 'autofit' } : {}),
