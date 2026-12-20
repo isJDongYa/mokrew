@@ -13,26 +13,30 @@ const id=i=>'word:para:1A05000'+i;
 // ordinary 12 pt glyphs. Disable right-indent snapping to isolate line breaks.
 // 117 pt horizontal body admits four 24 pt rows. The vertical body is
 // 125 pt long and its first band can accommodate five such lines.
-function section(vertical){
-  return '<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="6800" w:h="'+(vertical?3940:3780)+'" w:orient="landscape"/>'+
-    '<w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720" w:header="200" w:footer="200" w:gutter="0"/>'+
-    '<w:cols w:num="2" w:space="360"/><w:textDirection w:val="'+(vertical?'tbRl':'lrTb')+'"/>'+
+function section(vertical,unequal){
+  const columns=unequal?
+    '<w:cols w:equalWidth="0" w:num="2"><w:col w:w="2080" w:space="360"/><w:col w:w="2920"/></w:cols>':
+    '<w:cols w:num="2" w:space="360"/>';
+  const portrait=unequal&&vertical,edge=portrait?2550:720;
+  return '<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="6800" w:h="'+(portrait?7600:vertical?3940:3780)+'" w:orient="'+(portrait?'portrait':'landscape')+'"/>'+
+    '<w:pgMar w:top="'+edge+'" w:bottom="'+edge+'" w:left="720" w:right="720" w:header="200" w:footer="200" w:gutter="0"/>'+
+    columns+'<w:textDirection w:val="'+(vertical?'tbRl':'lrTb')+'"/>'+
     '<w:docGrid w:type="linesAndChars" w:linePitch="480" w:charSpace="12288"/></w:sectPr>';
 }
-function prepare(xml){
-  const body=texts.map((text,i)=>{
-    const auto=i===2?'':' w:val="0"';
-    const latin=i===3||i===7?'Courier New':'PingFang SC';
+function prepare(xml,unequal=false){
+  const body=(unequal?layoutText:texts).map((text,i)=>{
+    const auto=!unequal&&i===2?'':' w:val="0"';
+    const latin=!unequal&&(i===3||i===7)?'Courier New':'PingFang SC';
     return '<w:p w14:paraId="'+id(i).slice(-8)+'"><w:pPr><w:keepLines/><w:suppressAutoHyphens/>'+
       '<w:kinsoku/><w:wordWrap/><w:overflowPunct w:val="0"/><w:topLinePunct w:val="0"/>'+
       '<w:adjustRightInd w:val="0"/><w:autoSpaceDE'+auto+'/><w:autoSpaceDN'+auto+'/><w:snapToGrid/>'+
       '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>'+
-      (i===3?section(false):'')+'</w:pPr><w:r><w:rPr>'+
+      (i===3?section(false,unequal):'')+'</w:pPr><w:r><w:rPr>'+
       '<w:rFonts w:ascii="'+latin+'" w:hAnsi="'+latin+'" w:eastAsia="PingFang SC"/>'+
-      '<w:snapToGrid'+(i===2?' w:val="0"':'')+'/><w:sz w:val="24"/><w:lang w:val="zh-CN" w:eastAsia="zh-CN"/>'+
+      '<w:snapToGrid'+(!unequal&&i===2?' w:val="0"':'')+'/><w:sz w:val="24"/><w:lang w:val="zh-CN" w:eastAsia="zh-CN"/>'+
       '</w:rPr><w:t>'+text+'</w:t></w:r></w:p>';
   }).join('');
-  return xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+body+section(true)+'</w:body>');
+  return xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+body+section(true,unequal)+'</w:body>');
 }
 
 function sequence(word){
@@ -71,6 +75,21 @@ function checkModel(word,n){
 }
 
 function measure(ids){
+  // Measure the same font in a separate inline formatting context. The
+  // baseline is along x in vertical writing and along y in horizontal text.
+  const sample=document.createElement('div'),glyph=document.createTextNode('水'),mark=document.createElement('span');
+  sample.style.cssText='position:fixed;visibility:hidden;left:0;top:0;white-space:pre;pointer-events:none';
+  mark.style.cssText='display:inline-block;width:0;height:0;vertical-align:baseline';
+  sample.append(glyph,mark);document.body.append(sample);
+  const ascent=(node,vertical)=>{
+    const s=getComputedStyle(node.parentElement),range=new Range();
+    sample.style.font=[s.fontStyle,s.fontWeight,s.fontSize,s.fontFamily].join(' ');
+    sample.style.writingMode=s.writingMode;
+    range.selectNodeContents(glyph);
+    const box=range.getBoundingClientRect(),point=mark.getBoundingClientRect();
+    return vertical?point.left-box.left:point.top-box.top;
+  };
+  try{
   const pages=[...document.querySelectorAll('.document-body .office-page[data-document-page]')];
   const paragraphs=ids.map(id=>{
     const nodes=document.querySelectorAll('.document-body .office-page p[data-paragraph="'+id+'"]');
@@ -78,9 +97,11 @@ function measure(ids){
     if(!column||!frame)return null;
     const scale=frame.getBoundingClientRect().width/parseFloat(frame.style.inlineSize);
     const pt=x=>Math.round(x*.75/scale*100)/100;
+    const page=frame.getBoundingClientRect();
     const style=getComputedStyle(p),vertical=style.writingMode!=='horizontal-tb';
     const bounds=p.getBoundingClientRect(),range=new Range(),lines=[];
     const walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+    let offset=0;
     for(let t=walker.nextNode();t;t=walker.nextNode()){
       for(let i=0;i<t.length;i++){
         range.setStart(t,i);range.setEnd(t,i+1);
@@ -92,7 +113,12 @@ function measure(ids){
         const line=lines.at(-1);
         // Compare baselines with the same font. The leading Latin letters
         // use a different ascent from the Han glyphs on the same line.
-        if (/\p{Script=Han}/u.test(t.data[i]))line.han??=cross;
+        if (/\p{Script=Han}/u.test(t.data[i])&&line.han===undefined){
+          line.han=cross;
+          const at=vertical?r.left-page.left:r.top-page.top;
+          line.baseline=pt(at+scale*ascent(t,vertical));
+        }
+        line.start??=offset;line.end=++offset;
         line.text+=t.data[i];line.starts.push(start);line.finish=end;
       }
     }
@@ -104,6 +130,7 @@ function measure(ids){
       lines};
   });
   return {count:pages.length,paragraphs};
+  }finally{sample.remove()}
 }
 
 function verify(view,n,base){
@@ -149,7 +176,7 @@ function verify(view,n,base){
 }
 
 export async function gridBreaks(c){
-  const t=await open(c,kinsokuFiles[0],'grid-breaks',prepare);
+  const t=await open(c,kinsokuFiles[0],'grid-breaks',xml=>prepare(xml));
   const states=[],steps=sequence(t.word);
   const inspect=async(label,n,compare=false)=>{
     const data=checkModel(await t.d.word(),n);
@@ -180,4 +207,61 @@ export async function gridBreaks(c){
   assert.match(xml,/<w:docGrid\b[^>]*w:linePitch="360"/u);
   await inspect('reopened',steps.length,true);await c.shot('grid-breaks-reopened');
   c.passed('LY-05');
+}
+
+// Companion to the equal-width case. Use short all-Han runs to separate
+// the file's column geometry from font-dependent punctuation behavior.
+const layoutText=Array.from('甲乙丙丁戊己庚辛',n=>n+'一二三四五六七八九十');
+export async function layoutEditions(c){
+  const t=await open(c,kinsokuFiles[0],'layout-editions',xml=>prepare(xml,true));
+  const beforeAfter=[];
+  const inspect=async(label,n,replay=false)=>{
+    const word=await t.d.word(),layouts=word.sections.map(s=>s.pageLayout);
+    assert.deepEqual(layouts.map(l=>[l.textDirection,l.orientation,l.width,l.height,l.margins.top,l.margins.bottom]),
+      [['lrTb','landscape',340,189,36,36],['tbRl','portrait',340,380,127.5,127.5]]);
+    for(const l of layouts){
+      assert.deepEqual([l.margins.left,l.margins.right,l.columns.count,l.columns.equalWidth],[36,36,2,false]);
+      assert.deepEqual(l.columns.items.map(v=>v.width),[104,146]);assert.equal(l.columns.items[0].spacing,18);
+      assert.deepEqual([l.grid.type,l.grid.linePitch,l.grid.characterSpace],['linesAndChars',24,12288]);
+    }
+    const ids=layoutText.map((text,i)=>{
+      const p=word.blocks.find(b=>b.id===id(i));assert.equal(p.text,text);
+      assert.equal(p.paragraphFormat.snapToGrid,true);
+      assert.equal(p.runs[0].snapToGrid,!n||i%4!==0);
+      return p.id;
+    });
+    let view;
+    try{
+      await c.until(async()=>{
+        view=await c.evaluate('('+measure+')('+q(ids)+')');
+        return view.paragraphs.every((p,i)=>p&&p.pitch===24&&p.spacing===(n&&i%4===0?0:3));
+      },label+' unequal columns and two grid levels');
+    }finally{t.log(label,{layouts,view})}
+    assert.equal(view.count,2);
+    for(const [i,p] of view.paragraphs.entries()){
+      const v=i>=4,col=i%4<2?0:1,width=col?146:104;
+      assert.deepEqual([p.fragments,p.page,p.column,p.mode],[1,v?2:1,col,v?'vertical-rl':'horizontal-tb']);
+      assert.ok(Math.abs(p.width-width)<.25);
+      assert.equal(p.lines.length,2);
+      const [a,b]=p.lines;
+      assert.ok(Math.abs((v?a.baseline-b.baseline:b.baseline-a.baseline)-24)<.25);
+      assert.equal(a.start,0);assert.equal(a.end,b.start);assert.equal(b.end,layoutText[i].length);
+      assert.equal(a.text+b.text,layoutText[i]);
+      assert.equal(a.end,v?(p.spacing?8:10):col?9:p.spacing?6:8);
+      for(const line of p.lines)assert.ok(line.finish>0&&line.finish<=(v?125:width)+.25);
+    }
+    if(replay)assert.deepEqual(view,beforeAfter[n]);
+    else beforeAfter[n]=view;
+  };
+  await inspect('before',0);await c.shot('unequal-grid-both-pages');
+  await t.edit(()=>t.test.edit({kind:'document.batch',commands:[0,4].map(i=>({kind:'word.setRunFormat',paragraphId:id(i),
+    startOffset:0,endOffset:layoutText[i].length,format:{snapToGrid:false}}))}));
+  await inspect('changed',1);await c.shot('unequal-grid-character-off');
+  await t.round((label,n)=>inspect(label,n,true));
+  const {b,changed}=await t.save();
+  assert.deepEqual(changed,['word/document.xml']);
+  const xml=strFromU8(b['word/document.xml']);
+  assert.equal(xml.match(/<w:col w:w="2080" w:space="360"\/><w:col w:w="2920"\/>/gu)?.length,2);
+  await inspect('reopened',1,true);await c.shot('unequal-grid-reopened');
+  c.passed('IS-02');
 }
