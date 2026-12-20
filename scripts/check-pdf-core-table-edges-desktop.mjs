@@ -40,6 +40,7 @@ export async function checkPdfCoreTableEdgesDesktop(ctx){
     const result=await values();
     return result.QtyField===value&&result.SignHere===null;
   };
+  await until(()=>evaluate('!!'+ui(input)+'?.offsetWidth'),'mount the real quantity widget after switching to fill mode');
   await mouseClick(input);
   await until(()=>evaluate('document.activeElement==='+ui(input)),'聚焦 QtyField');
   await call('Input.insertText',{text:'16'});

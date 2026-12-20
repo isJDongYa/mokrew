@@ -157,7 +157,13 @@ export async function checkPdfNativeScrollingDesktop({activeDocument,call,deskto
   for(const type of ['keyDown','keyUp']) await key(type,'Delete','Delete',46);
   assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor,0);
   for(const type of ['keyDown','keyUp']) await key(type,'Escape','Escape',27);
-  await until(()=>evaluate(`!${ui(list)} && document.activeElement===${ui(gallery)}`),'dismiss the popup and restore the tool button focus');
+  await until(()=>evaluate(`(()=>{
+    const button=${ui(gallery)};
+    const visible=button?.offsetWidth && !button.closest('[inert],[hidden]');
+    const trigger=${ui('.document-ribbon .office-group-trigger[aria-label="插入批注"][aria-expanded="false"]')};
+    const returned=visible?button:trigger;
+    return !${ui(list)} && returned?.offsetWidth && document.activeElement===returned;
+  })()`),'dismiss the popup and restore focus to the visible stamp button or its collapsed ribbon group');
   assert.deepEqual(await metrics(),before);
 }
 

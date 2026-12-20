@@ -219,9 +219,9 @@ export async function checkPdfVectorAppearanceDesktop(context) {
   const source = join(project, vectorAppearanceFixture);
   const original = readFileSync(source);
   const probes = vectorAppearanceProbes;
-  const outline = 'button[aria-label="设置对象边框"]:not(:disabled)';
-  const stacking = 'button[aria-label="对象层次"]:not(:disabled)';
-  const vertices = 'button[aria-label="编辑路径节点"]';
+  const outline = '.document-ribbon button[aria-label="设置对象边框"]:not(:disabled)';
+  const stacking = '.document-ribbon button[aria-label="对象层次"]:not(:disabled)';
+  const vertices = '.document-ribbon button[aria-label="编辑路径节点"]';
   const selectedSource=()=>evaluate(ui('.pdf-selection-status')+'?.dataset.pathSource');
   const persist = async phase => {
     await saveDocument();
@@ -235,7 +235,7 @@ export async function checkPdfVectorAppearanceDesktop(context) {
     return bytes;
   };
   const place = async (spec, color) => {
-    await hit('show vector placement form', 'button[aria-label="插入矢量形状"]:not(:disabled)');
+    await hit('show vector placement form', '.document-ribbon button[aria-label="插入矢量形状"]:not(:disabled)');
     await valueOf(field('形状', 'select'), spec.shape);
     await valueOf(field('绘制方式', 'select'), 'fill');
     await valueOf(field('填充色'), color);
@@ -264,7 +264,9 @@ export async function checkPdfVectorAppearanceDesktop(context) {
   assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision,beforeNodes.revision);
   await checkPixels(probes.original);
   await choose(40,89,outline);
+  await shot('pdf-outline-command');
   await hit('apply outline to the selected original path', outline);
+  await until(()=>evaluate('!!'+ui(field('边框色'))),'open the selected path outline dialog');
   await valueOf(field('边框色'), '#ff00ff');
   await valueOf(field('边框宽度（pt）'), '6');
   await submit();
