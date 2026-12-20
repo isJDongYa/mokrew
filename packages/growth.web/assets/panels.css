@@ -1718,9 +1718,9 @@
 }
 .office-slide-focus-marker { position: absolute; pointer-events: none; z-index: 7; translate: -50% -50%;
   inline-size: 24px; block-size: 24px; border: 3px solid #ff343f; border-radius: 50%; box-shadow: 0 0 0 1px #fff, 0 0 8px #c30000; }
-.office-slide-capture { inline-size: min(94vw, 1120px); max-block-size: 94vh; padding: 10px; }
-.office-slide-capture[open] { display: grid; gap: 8px; }
-.office-slide-capture::backdrop, .office-slide-ocr::backdrop { background: var(--overlay); }
+.office-capture-dialog { inline-size: min(94vw, 1120px); max-block-size: 94vh; padding: 10px; }
+.office-capture-dialog[open] { display: grid; gap: 8px; }
+.office-capture-dialog::backdrop, .office-slide-ocr::backdrop { background: var(--overlay); }
 .office-capture-header, .office-capture-tools, .office-capture-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .office-capture-header { justify-content: space-between; }
 .office-capture-actions { justify-content: end; }

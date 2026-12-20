@@ -74,7 +74,7 @@ declare global {
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
     wordPrint(settings: WordPrintSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
-    presentationCapture?(hide: boolean): Promise<Uint8Array<ArrayBuffer> | undefined>;
+    captureScreen?(hide: boolean): Promise<Uint8Array<ArrayBuffer> | undefined>;
     presentationRecording?(mode: 'show' | 'screen'): Promise<void>;
     revealWordFile?(id: string): Promise<'shown' | 'unsaved' | 'missing'>;
     presentationSavePath?(path: string, chinese: boolean): Promise<{ directory: string; name: string } | null>;

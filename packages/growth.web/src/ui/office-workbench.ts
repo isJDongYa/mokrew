@@ -36,6 +36,11 @@ export type OfficeView = {
   openWordBookmark?:(name:string)=>void;
   wordLinkLocation?:()=>{path?:string;workspace?:string};
   wordFullScreen?:()=>void;
+  wordCapture?:{
+    hidden:boolean;
+    open:(shape:import('./office-capture.js').CaptureShape,readText:boolean)=>void;
+    hide:(hidden:boolean)=>void;
+  };
   wordClip?:(target:Fields)=>void;
   pickWordColor?:import('./word-color-sample.js').WordColorSampler;
   wordPen?:ReturnType<typeof import('./word-draw-tools.js').bindWordPen>;

@@ -155,7 +155,7 @@ import type { SlideAudience } from './slide-presenter.js';
 import { mountSlideInk, openSlideInkBrush, renderSlideInk, slideInkCommand, slideInkHit } from './slide-ink.js';
 import type { SlideInkBrush } from './slide-ink.js';
 import { playSlideLaserRecording, showPens } from './slide-show-ink.js';
-import { openSlideCapture, showSlideOcr } from './slide-capture.js';
+import { openOfficeCapture, showSlideOcr } from './office-capture.js';
 import { slideReadingText, slideSpelling } from './slide-review.js';
 import { planVideo } from './slide-video-scene.js';
 import { exportSlideVideo } from './slide-video.js';
@@ -4260,6 +4260,50 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       read:resource=>app.api<{mime:string;base64:string}>('document.resource',{...scope,resource,revision},signal)});
   }
 
+  let hideForCapture=false;
+  async function captureWord(shape:import('./office-capture.js').CaptureShape,readText:boolean) {
+    if(!window.mokrew?.captureScreen || !app.localRuntime || !wordEditable() || !request ||
+        !document || !wordTarget.paragraph || wordStoryEdit || disposed)return;
+    const {id,revision}=document,signal=request.signal;
+    const range=currentWordRange(),selected=wordClipboardSelection(range);
+    const paragraphId=text(wordTarget.paragraph.id),offset=wordTarget.end??text(wordTarget.paragraph.text).length;
+    const cancel=wordFileReturn();
+    const valid=()=>{
+      if(signal.aborted||!wordEditable()||disposed||!app.localRuntime||document?.id!==id||document.revision!==revision)
+        throw new Error(local(['文稿已变化，请重新截图。','The document changed. Capture it again.']));
+    };
+    try {
+      const bytes=await window.mokrew.captureScreen(hideForCapture);
+      if(!bytes || signal.aborted){cancel();return}
+      valid();
+      await openOfficeCapture(app,{word:{shape,readText,cancel},signal,
+        source:new Blob([bytes],{type:'image/png'}),
+        save:png=>downloadOfficeAsset(png,'Screenshot.png'),
+        recognize:async(png,cancellation)=>{
+          const pngBase64=await imageBase64(png);
+          valid();
+          const result=await app.api<{content:{lines:{text:string}[]}}>('document.preview',
+            {...scope,view:'screenshot-ocr',pngBase64},cancellation,false,true);
+          valid();
+          return result.content.lines.map(line=>line.text).join('\n');
+        },
+        insertText:async value=>{
+          valid();
+          if(!selected)throw new Error(local(['请先将插入点置于正文。','Place the caret in the document first.']));
+          await pasteWord('plain',{plain:value},selected,range);
+        },
+        insert:async png=>{
+          const bitmap=await createImageBitmap(png);
+          const {width,height}=bitmap;
+          bitmap.close();
+          const scale=Math.min(.75,380/width,480/height);
+          const base64=await imageBase64(png);
+          valid();
+          await tools.dispatch({kind:'word.insertImage',paragraphId,offset,fileName:'Screenshot.png',
+            mimeType:'image/png',base64,width:width*scale,height:height*scale});
+        }});
+    }catch(error){cancel();throw error}
+  }
   function openWordImageText(mode:ImageTextMode,picture?:Fields) {
     if(document?.format!=='docx' || !app.localRuntime || !request || disposed)return;
     const {revision,id}=document,signal=request.signal;
@@ -6941,6 +6985,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       sampleWordColor(documentRoot,viewEvents.signal,tools,()=>wordEditable()&&document?.id===id&&
         document?.revision===revision&&!!documentRoot.getClientRects().length,apply,release);
     }:undefined,
+    wordCapture:app.localRuntime&&window.mokrew?.captureScreen?{
+      get hidden(){return hideForCapture},
+      hide:hidden=>{hideForCapture=hidden;syncRibbon()},
+      open:(shape,readText)=>app.act(()=>captureWord(shape,readText)),
+    }:undefined,
     wordClip:window.mokrew?.wordClip?target=>clipWordPaper(documentRoot,viewEvents.signal,tools,target):undefined,
     wordTaskPane(name) {
       const range=currentWordRange();
@@ -7877,7 +7926,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const scale = Math.min(width * .6 / bitmap.width, height * .6 / bitmap.height);
       const bounds = centered(bitmap.width * scale, bitmap.height * scale);
       bitmap.close();
-      const dataBase64 = await slideCaptureBase64(source.image);
+      const dataBase64 = await imageBase64(source.image);
       if (current()) await applyCommand({ command: { kind: 'presentation.addImage', slideId, bounds, dataBase64,
         mimeType: source.image.type, name: local(['粘贴的图片', 'Pasted image']) } });
       return;
@@ -10909,7 +10958,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
-  async function slideCaptureBase64(png: Blob): Promise<string> {
+  async function imageBase64(png: Blob): Promise<string> {
     const bytes = new Uint8Array(await png.arrayBuffer());
     let binary = '';
     for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
@@ -10918,7 +10967,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   async function recognizeSlideImage(png: Blob, signal: AbortSignal): Promise<string> {
     const language = app.language.startsWith('zh') ? ['zh-Hans', 'en-US'] : ['en-US'];
-    const result = await get({ view: 'screenshot-ocr', pngBase64: await slideCaptureBase64(png), languages: language }, signal);
+    const result = await get({ view: 'screenshot-ocr', pngBase64: await imageBase64(png), languages: language }, signal);
     return list(result.content.lines).map(line => text(line.text)).filter(Boolean).join('\n');
   }
 
@@ -10947,7 +10996,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     let source: Blob;
     if (screenSource) {
       let bytes:Uint8Array<ArrayBuffer>|undefined;
-      try { bytes = await window.mokrew?.presentationCapture?.(screenSource === 'hidden'); }
+      try { bytes = await window.mokrew?.captureScreen?.(screenSource === 'hidden'); }
       catch (error) { restore(); throw error }
       if (!bytes || signal.aborted) { restore(); return }
       source = new Blob([bytes], { type: 'image/png' });
@@ -10955,7 +11004,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await guard();
     const { width, height } = slideDimensions(deck, page);
     const name = safeFilename(slideTitle(page), 'slide') + '-capture.png';
-    await openSlideCapture(app, { signal, source, recognize: recognizeSlideImage, save: image => downloadOfficeAsset(image, name),
+    await openOfficeCapture(app, { signal, source, recognize: recognizeSlideImage, save: image => downloadOfficeAsset(image, name),
       insertText: async value => {
         await guard();
         await applyCommand({ command: { kind: 'presentation.addTextShape', slideId,
@@ -10963,7 +11012,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           paragraphs: value.split('\n').map(line => ({ runs: [{ text: line }] })) } });
       },
       insert: async (image, region) => {
-        const dataBase64 = await slideCaptureBase64(image);
+        const dataBase64 = await imageBase64(image);
         let bounds = { x: Math.round(region.x * width), y: Math.round(region.y * height),
           width: Math.max(1, Math.round(region.width * width)), height: Math.max(1, Math.round(region.height * height)) };
         if (screenSource) {

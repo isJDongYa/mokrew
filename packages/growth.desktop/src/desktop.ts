@@ -201,7 +201,7 @@ async function launch(): Promise<void> {
     recordingIntent.set(owner, { mode, expires: Date.now() + 5000 });
   });
   primary.webContents.session.setDisplayMediaRequestHandler((request, respond) => {
-    const owner = [primary, localFileWindow].find(candidate => candidate && !candidate.isDestroyed()
+    const owner = [primary, localFileWindow,...(officeWindows?.children.keys()??[])].find(candidate => candidate && !candidate.isDestroyed()
       && candidate.webContents.mainFrame === request.frame);
     const valid = () => owner && !owner.isDestroyed() && request.frame && !request.frame.detached
       && owner.webContents.mainFrame === request.frame && !request.frame.parent
@@ -277,7 +277,7 @@ async function launch(): Promise<void> {
       return {video};
     })().then(respond, () => respond(null));
   });
-  ipcMain.handle('mokrew/presentation-capture', (event,hideWindow:unknown)=>{
+  ipcMain.handle('mokrew/capture-screen', (event,hideWindow:unknown)=>{
     const owner=authorize(event);
     if (typeof hideWindow!=='boolean' || !owner.isFocused())return;
     const prior=capturing.get(owner);
@@ -290,7 +290,7 @@ async function launch(): Promise<void> {
     capturing.set(owner,capture);
     return capture.token;
   });
-  ipcMain.handle('mokrew/presentation-capture-end',(event,token:unknown)=>{
+  ipcMain.handle('mokrew/capture-screen-end',(event,token:unknown)=>{
     const owner=authorize(event);
     const capture=capturing.get(owner);
     if (!capture || token!==capture.token)return;

@@ -894,6 +894,9 @@ try {
       themeIdentity: ['./check-docx-theme-identity-desktop.mjs','book','identity'],
       reviewBalloons: ['./check-docx-review-ribbon-desktop.mjs','reviewBalloons','checkReviewBalloons'],
       diagramExtensions: ['./check-docx-diagram-extensions-desktop.mjs','book','branches'],
+      screenShapes: ['./check-docx-screen-capture-desktop.mjs','book','screenShapes'],
+      screenDenied: ['./check-docx-screen-capture-desktop.mjs','book','screenDenied'],
+      screenWords: ['./check-docx-screen-capture-desktop.mjs','book','screenWords'],
       imageText: ['./check-docx-image-text-desktop.mjs','book','imageText'],
       imageDocument: ['./check-docx-image-text-desktop.mjs','book','imageDocument'],
       localImageText: ['./check-docx-image-text-desktop.mjs','book','localImageText'],
@@ -3815,7 +3818,8 @@ try {
   // For unbundled PPTX benchmarks only. fileArguments treats absolute
   // paths after the switches as launch files unless a separator is present.
   if (uiBenchmark && !bundled && process.env.MOKREW_UI_NO_LAUNCH_FILE === '1') args.push('--');
-  const launchServices = bundled && (nativeVoiceOver || nativeIme || process.env.MOKREW_PPTX_SCENARIO==='captureDenied') && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
+  const launchServices = bundled && (nativeVoiceOver || nativeIme || process.env.MOKREW_PPTX_SCENARIO==='captureDenied'
+    || docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO==='screenDenied') && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   const desktopLaunchTime=performance.timeOrigin+performance.now();
   if (launchServices) {
     const keys = ['MOKREW_DEFAULT_WORKSPACE_DIR','MOKREW_DATA_DIR','MOKREW_RUNTIME_URL','MOKREW_RUNTIME_TOKEN','MOKREW_TEST_RUNTIME_LOCK_PORT'].filter(k=>k in environment);

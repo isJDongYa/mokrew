@@ -2147,9 +2147,9 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       tools.group(['媒体', 'Media'], insertContent('picture'), pictureSlideImport(), slideIconLibrary(tools, slideId, availableObjectBounds), svgAction(false),
         tools.action(['幻灯片截图', 'Slide screenshot'], 'scan', () => tools.app.act(() => canvas.capture()), { disabled: !slideId }),
         tools.menu(['屏幕截图', 'Screen capture'], 'monitor', [
-          { label: tools.label(['截取屏幕区域', 'Capture screen region']), disabled: !slideId || !window.mokrew?.presentationCapture,
+          { label: tools.label(['截取屏幕区域', 'Capture screen region']), disabled: !slideId || !window.mokrew?.captureScreen,
             run: () => tools.app.act(() => canvas.capture('screen')) },
-          { label: tools.label(['截屏时隐藏当前窗口', 'Hide this window while capturing']), disabled: !slideId || !window.mokrew?.presentationCapture,
+          { label: tools.label(['截屏时隐藏当前窗口', 'Hide this window while capturing']), disabled: !slideId || !window.mokrew?.captureScreen,
             run: () => tools.app.act(() => canvas.capture('hidden')) },
         ]),
         insertContent('video'), insertContent('audio'),

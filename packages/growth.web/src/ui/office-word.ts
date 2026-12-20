@@ -1,3 +1,4 @@
+import type { MenuAction } from './dom.js';
 import { wordAlignmentItems } from './word-grouping.js';
 import {wordIndexOptions,wordIndexPreview} from './word-index.js';
 import { wordCitationTool } from './word-citations.js';
@@ -155,6 +156,19 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   // to the end of the document if a cell selection has no insertion point.
   const protection = object(object(word.settings).documentProtection);
   const locked=!!protection.enforcement||word.trackChanges===true;
+  const capture=view.wordCapture;
+  const captureDisabled=locked || !paragraphId || across || !!target.textBox || !!target.table;
+  const captureModes=(readText:boolean):MenuAction[]=>capture?[false,true].map(hidden=>({
+    label:tools.label(hidden?['截屏时隐藏当前窗口','Hide this window while capturing']
+      :readText?['直接截图取字','Capture and recognize text']:['屏幕截图','Screen capture']),
+    checked:capture.hidden===hidden,checkedRole:'menuitemradio',separated:!hidden,disabled:readText&&captureDisabled,
+    run:()=>{capture.hide(hidden);if(readText)capture.open('rect',true)},
+  })):[];
+  const shapes:MenuAction[]=capture?([
+    ['rect',['矩形区域截图','Rectangle']],['ellipse',['椭圆区域截图','Ellipse']],
+    ['rounded',['圆角矩形区域截图','Rounded rectangle']],['free',['自定义区域截图','Freeform']],
+  ] as const).map(([shape,label])=>({label:tools.label(label),disabled:captureDisabled,run:()=>capture.open(shape,false)})):[];
+
   const richSelection = across && !crossesStory && permitted && !word.trackChanges && !protection.enforcement
     && !!range && from!==undefined && to!==undefined && from>=0 && to>=from
     && range.start.offset===0 && range.end.offset===stringValue(bodyBlocks[to]?.text).length
@@ -1754,7 +1768,11 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         placeTextBox?()=>placeTextBox(false,{kind:'word.insertTable',name:tools.label(['绘制表格','Draw table'])}):undefined)),
       tools.group(['插图', 'Illustrations'],split(localPicture,insertPictureOptions),
         tools.menu(['截屏','Screenshot'],'scan',[
-          {label:tools.label(['截取当前文档区域','Clip current document']),disabled:!view.wordClip||locked||!paragraphId,
+          ...shapes,
+          ...(capture?[{label:tools.label(['截图取字','Recognize screenshot text']),icon:'scan-line',
+            disabled:captureDisabled,run:()=>capture.open('rect',true)}]:[]),
+          ...captureModes(false),
+          {label:tools.label(['截取当前文档区域','Clip current document']),separated:true,disabled:!view.wordClip||locked||!paragraphId,
             run:()=>view.wordClip?.({paragraphId,offset:end})},
           {label:tools.label(['仅限当前纸面，按 Esc 取消','Current page only. Esc cancels']),disabled:true,run:()=>{}},
         ]),
@@ -2103,6 +2121,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         view.wordImageText && tools.menu(['图片转文字','Image to text'],'scan-line',[
           {label:tools.label(['提取文字','Extract text']),icon:'text',run:()=>view.wordImageText?.('text')},
           {label:tools.label(['转为文档','Create document']),icon:'file-text',run:()=>view.wordImageText?.('document')},
+          ...captureModes(true),
         ]),
         view.wordImportPdf && tools.menu(['本机转换','Local conversion'],'repeat',[
           {label:tools.label(['PDF 转可编辑文稿','Convert PDF to editable document']),icon:'file-input',run:view.wordImportPdf},

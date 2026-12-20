@@ -4,11 +4,14 @@ import type { Caption } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
 type Point = { x: number; y: number };
-export type SlideCaptureRect = { x: number; y: number; width: number; height: number };
+export type CaptureShape = 'rect' | 'ellipse' | 'rounded' | 'free';
+type CaptureRect = { x: number; y: number; width: number; height: number };
 type Mode = 'crop' | 'text' | 'arrow' | 'rectangle' | 'pen' | 'pixelate';
 type Mark = { kind: 'text'; point: Point; text: string }
   | { kind: 'arrow' | 'rectangle' | 'pixelate'; a: Point; b: Point } | { kind: 'pen'; points: Point[] };
-type CaptureOptions = { source: Blob; signal: AbortSignal; insert: (png: Blob, region: SlideCaptureRect) => Promise<void>;
+type CaptureOptions = {
+  word?: {shape:CaptureShape; readText:boolean; cancel:()=>void};
+  source: Blob; signal: AbortSignal; insert: (png: Blob, region: CaptureRect) => Promise<void>;
   insertText: (value: string) => Promise<void>; save: (png: Blob) => void; recognize: (png: Blob, signal: AbortSignal) => Promise<string> };
 
 const drawingColor = '#c92645';
@@ -21,11 +24,12 @@ const tools: { name: Mode; label: Caption; icon: string }[] = [
   { name: 'pixelate', label: ['截图像素化', 'Pixelate screenshot'], icon: 'grid-2x2' },
 ];
 
-export async function openSlideCapture(app: Workbench, options: CaptureOptions): Promise<void> {
+export async function openOfficeCapture(app: Workbench, options: CaptureOptions): Promise<void> {
   const bitmap = await createImageBitmap(options.source);
   if (options.signal.aborted) { bitmap.close(); return }
-  const dialog = element('dialog', 'office-slide-capture');
-  const name = officeLabel(app, ['幻灯片截图', 'Slide screenshot']);
+  const dialog = element('dialog', 'office-capture-dialog');
+  const name = officeLabel(app, options.word ? ['屏幕截图','Screen capture'] : ['幻灯片截图', 'Slide screenshot']);
+  let inserted = false;
   dialog.setAttribute('aria-label', name);
   const local = (caption: Caption) => officeLabel(app, caption);
   const close = () => dialog.close();
@@ -42,7 +46,7 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
   frame.append(rendered);
   const context = rendered.getContext('2d');
   if (!context) { bitmap.close(); throw new Error('Screenshot canvas is unavailable') }
-  const rect: SlideCaptureRect = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
+  const rect: CaptureRect = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
   let crop = rect;
   let mode: Mode = 'crop';
   const shape = element('select');
@@ -51,9 +55,10 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
     ['rounded', ['圆角矩形', 'Rounded rectangle']], ['free', ['自定义区域', 'Freeform']]] as const) {
     shape.add(new Option(local(caption), value));
   }
+  if(options.word)shape.value=options.word.shape;
   let outline: Point[] = [];
   let activeOutline: Point[] | undefined;
-  const boundary = (box: SlideCaptureRect, points: Point[]) => {
+  const boundary = (box: CaptureRect, points: Point[]) => {
     const path = new Path2D();
     const { x, y, width, height } = box;
     if (shape.value === 'ellipse') path.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, Math.PI * 2);
@@ -67,7 +72,7 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
   };
   const changes: Mark[] = [];
   let preview: Mark | undefined;
-  let selection: SlideCaptureRect | undefined;
+  let selection: CaptureRect | undefined;
   const text = input(local(['请输入要标注的文字', 'Enter annotation text']));
   text.setAttribute('aria-label', local(['截图标注文字', 'Screenshot annotation text']));
   text.maxLength = 250;
@@ -99,7 +104,7 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
     }
     context.restore();
     undo.disabled = !changes.length;
-    const empty = shape.value === 'free' && !outline.length;
+    const empty = options.word && crop === rect || shape.value === 'free' && !outline.length;
     insert.disabled = save.disabled = identify.disabled = empty || busy;
     status.textContent = empty ? local(['沿要截取的区域拖动鼠标', 'Trace the region to capture']) : '';
   };
@@ -113,11 +118,12 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
     control.setAttribute('aria-pressed', String(tool.name === mode));
     return control;
   });
-  const undo = button(local(['撤销截图标注', 'Undo screenshot annotation']), () => { changes.pop(); redraw() }, 'undo-2');
+  const undo = button(local(['撤销截图标注', 'Undo screenshot annotation']), () => { changes.pop(); clearText(); redraw() }, 'undo-2');
   ribbon.append(...actions, shape, undo, text);
   shape.addEventListener('change', () => {
     actions[0]!.click();
     outline = [];
+    clearText();
     redraw();
   });
 
@@ -145,15 +151,19 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
     identify.disabled = save.disabled = insert.disabled = value;
   };
   const copy = button(local(['复制结果', 'Copy result']), () => app.act(() => navigator.clipboard.writeText(ocr.value)));
-  const asText = button(local(['插入为文本框', 'Insert as text box']), () => app.act(async () => {
+  const asText = button(local(options.word ? ['插入可编辑文字','Insert editable text'] : ['插入为文本框', 'Insert as text box']), () => app.act(async () => {
     if (busy || signal.aborted || !ocr.value.trim()) return;
     lock(true);
-    try { await options.insertText(ocr.value); close() } finally { lock(false) }
+    try { await options.insertText(ocr.value); inserted=true; close() } finally { lock(false) }
   }));
   const updateText = () => {
     copy.hidden = asText.hidden = ocr.hidden;
     copy.disabled = asText.disabled = !ocr.value.trim();
   };
+  function clearText() {
+    // A transcribed crop is no longer valid after a change in pixels or mask.
+    ocr.hidden=true; ocr.value=''; updateText();
+  }
   ocr.addEventListener('input', updateText);
   updateText();
   const identify = button(local(['识别截图文字', 'Recognize screenshot text']), () => app.act(async () => {
@@ -174,13 +184,14 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
     const png = await output();
     if (!signal.aborted) options.save(png);
   }));
-  const insert = button(local(['插入当前页', 'Insert onto current slide']), () => app.act(async () => {
+  const insert = button(local(options.word ? ['插入当前文稿','Insert into document'] : ['插入当前页', 'Insert onto current slide']), () => app.act(async () => {
     lock(true);
     try {
       const selected = { x: crop.x / bitmap.width, y: crop.y / bitmap.height, width: crop.width / bitmap.width, height: crop.height / bitmap.height };
       const png = await output();
       if (signal.aborted) return;
       await options.insert(png, selected);
+      inserted=true;
       close();
     } finally { lock(false) }
   }));
@@ -195,7 +206,7 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
     if (event.button !== 0) return;
     const a = locate(event);
     if (mode === 'text') {
-      if (text.value.trim()) { changes.push({ kind: 'text', point: a, text: text.value.trim() }); redraw() }
+      if (text.value.trim()) { clearText(); changes.push({ kind: 'text', point: a, text: text.value.trim() }); redraw() }
       return;
     }
     const kind = mode;
@@ -222,26 +233,33 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
     };
     const finish = (pointer: PointerEvent) => {
       if (pointer.pointerId !== event.pointerId) return;
+      let scan=false;
       if (pointer.type === 'pointerup') {
         update(pointer);
         if (selection && selection.width > 3 && selection.height > 3 && (!activeOutline ||
           points.length >= 3 && points.some(p => Math.abs((p.x - a.x) * (points[1]!.y - a.y) - (p.y - a.y) * (points[1]!.x - a.x)) > 1))) {
+          clearText();
+          scan=options.word?.readText===true;
           crop = selection;
           outline = activeOutline ?? [];
         }
-        if (preview && Math.hypot(locate(pointer).x - a.x, locate(pointer).y - a.y) > 2) changes.push(preview);
+        if (preview && Math.hypot(locate(pointer).x - a.x, locate(pointer).y - a.y) > 2) { clearText(); changes.push(preview) }
       }
       activeOutline = undefined;
       preview = undefined;
       selection = undefined;
       drag.abort();
       redraw();
+      if(scan)identify.click();
     };
     rendered.addEventListener('pointermove', update, listener);
     rendered.addEventListener('pointerup', finish, listener);
     rendered.addEventListener('pointercancel', finish, listener);
   }, { signal });
-  dialog.addEventListener('close', () => { controller.abort(); bitmap.close(); dialog.remove() }, { once: true });
+  dialog.addEventListener('close', () => {
+    controller.abort(); bitmap.close(); dialog.remove();
+    if(!inserted&&!options.signal.aborted)options.word?.cancel();
+  }, { once: true });
   options.signal.addEventListener('abort', close, { signal });
   dialog.append(header, ribbon, frame, ocr, status, footer);
   document.body.append(dialog);
@@ -249,7 +267,7 @@ export async function openSlideCapture(app: Workbench, options: CaptureOptions):
   redraw();
 }
 
-function area(a: Point, b: Point): SlideCaptureRect {
+function area(a: Point, b: Point): CaptureRect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
 }
 

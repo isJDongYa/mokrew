@@ -59,8 +59,8 @@ contextBridge.exposeInMainWorld('mokrew', {
   wordClip: () => ipcRenderer.invoke('mokrew/word-clip'),
   saveSheetPictures: files => ipcRenderer.invoke('mokrew/save-sheet-pictures',files),
   wordPrintPdf: () => ipcRenderer.invoke('mokrew/word-print-pdf'),
-  presentationCapture: async hide => {
-    const token = await ipcRenderer.invoke('mokrew/presentation-capture',hide);
+  captureScreen: async hide => {
+    const token = await ipcRenderer.invoke('mokrew/capture-screen',hide);
     if (!token) return;
     let stream, frame, timer, image, cancelled;
     try {
@@ -82,7 +82,7 @@ contextBridge.exposeInMainWorld('mokrew', {
       clearTimeout(timer);
       frame?.close();
       stream?.getTracks().forEach(track=>track.stop());
-      cancelled = await ipcRenderer.invoke('mokrew/presentation-capture-end',token)==='cancelled';
+      cancelled = await ipcRenderer.invoke('mokrew/capture-screen-end',token)==='cancelled';
     }
     if (cancelled) return;
     if (!image)throw new Error('无法获取所选屏幕，请检查系统录屏权限或显示器连接。');
