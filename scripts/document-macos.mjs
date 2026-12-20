@@ -7,12 +7,17 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const source = name => fileURLToPath(new URL('./document-macos/' + name + '.swift', import.meta.url));
 
-export function documentProbe({ project, desktopPid }, task) {
+export function documentHelper({ project, desktopPid }, task) {
   assert.equal(process.platform, 'darwin');
   assert.ok(Number.isInteger(desktopPid) && desktopPid > 0);
   const helper = join(dirname(project), 'probe-' + task);
   execFileSync('swiftc', [source('access'), source(task), '-o', helper]);
-  return (...args) => run(helper, [String(desktopPid), ...args], { encoding: 'utf8', timeout: 25000 })
+  return helper;
+}
+
+export function documentProbe(ctx, task) {
+  const helper = documentHelper(ctx, task);
+  return (...args) => run(helper, [String(ctx.desktopPid), ...args], { encoding: 'utf8', timeout: 25000 })
     .then(result => result.stdout.trim());
 }
 

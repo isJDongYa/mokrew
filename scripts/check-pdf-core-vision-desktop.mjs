@@ -3,7 +3,7 @@ import {readFileSync,writeFileSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tool,owner} from './check-pdf-core-metrics-desktop.mjs';
 
-const truth=JSON.parse(readFileSync(new URL('./pdf-core-vision-truth.json',import.meta.url)));
+const truth=JSON.parse(readFileSync(new URL('./pdf-checks/support/vision-truth.json',import.meta.url)));
 export const pdfCoreVisionFixtures=[truth.file];
 export async function checkPdfCoreVisionDesktop(ctx){
   const {resize,hit,ui,until,evaluate,valueOf,openOffice,activeDocument,shot,host,saveDocument,reopenSavedOffice,project,savedChecklistSamples}=ctx;

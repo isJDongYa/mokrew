@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import { documentHelper } from './document-macos.mjs';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {join,posix} from 'node:path';
@@ -76,13 +77,13 @@ async function observeReopen(b,step,open){
   }
 }
 
-async function useNativePanel(b,step,filename,action){
+async function useNativePanel(b,helper,step,filename,action){
   const {context:{project,desktopPid},now,until,click,evaluate,ui,shown}=b;
   const button=picker+' .path-picker-native-save:not(:disabled)';
   await shown(button);
   assert.equal(await evaluate(ui(picker+' .path-picker-toolbar input')+'.value'),project);
   assert.equal(await evaluate(ui(nameField)+'.value'),filename);
-  const driver=spawn(process.env.MOKREW_PPTX_SAVE_PANEL_HELPER,[String(desktopPid),filename,action],{stdio:['ignore','pipe','pipe']});
+  const driver=spawn(helper,[String(desktopPid),filename,action],{stdio:['ignore','pipe','pipe']});
   const messages=[];
   let error='';
   driver.stderr.on('data',chunk=>{error+=chunk});
@@ -113,6 +114,7 @@ async function saveCopy(b){
   const {id,status,enter,select,type,commit,context:{project,valueOf,tree},run,initial,evaluate,ui,now,sha,
     shown,click,present,path,measure,until,frames}=b;
   const native=b.scenario==='nativeAs',move=b.scenario==='as'||native;
+  const helper=native ? documentHelper(b.context, 'save-panel') : undefined;
   const stem=native?'pptx-native-'+b.context.desktopPid+'-'+Date.now():'pptx-benchmark';
   const exists=stem+'-existing.pptx',name=move?stem+'-new.pptx':exists;
   const target=join(project,name),conflict=join(project,exists);
@@ -146,7 +148,7 @@ async function saveCopy(b){
   if(native){
     await valueOf(nameField,name);
     await measure('cancelNative',async step=>{
-      await useNativePanel(b,step,name,'cancel');
+      await useNativePanel(b,helper,step,name,'cancel');
       await shown(picker+' .path-picker-native-save:not(:disabled)');
       assert.equal(await evaluate(ui(nameField)+'.value'),name);
       assert.equal((await status()).dirty,true);
@@ -165,7 +167,7 @@ async function saveCopy(b){
   if(move){
     await valueOf(nameField,exists);
     await measure('conflict',async step=>{
-      if(native)await useNativePanel(b,step,exists,'conflict');
+      if(native)await useNativePanel(b,helper,step,exists,'conflict');
       else {await click(accept);step.confirmed=now()}
       const error=picker+' .path-picker-error:not([hidden])';
       await until(async()=>await present(error)||!await present(picker),'conflicting destination',6000);
@@ -185,7 +187,7 @@ async function saveCopy(b){
     }
     await valueOf(nameField,name);
     await measure('saveAs',async step=>{
-      if(native)await useNativePanel(b,step,name,'save');
+      if(native)await useNativePanel(b,helper,step,name,'save');
       else {await click(accept);step.confirmed=now()}
       const destination='.tab[data-active=true] button.title[aria-label="'+name+'"]';
       await until(async()=>{
@@ -246,7 +248,8 @@ async function saveCopy(b){
 
 async function withClipboard(b,write,paste){
   const log=b.run.clipboard=[];
-  const native=spawn(process.env.MOKREW_UI_CLIPBOARD_HELPER,[],{stdio:['pipe','pipe','inherit']});
+  const helper=documentHelper(b.context, 'slide-clipboard');
+  const native=spawn(helper,[String(b.context.desktopPid)],{stdio:['pipe','pipe','inherit']});
   const ended=once(native,'exit');
   const lines=createInterface({input:native.stdout});
   lines.on('line',entry=>log.push(entry));

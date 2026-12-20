@@ -173,7 +173,7 @@ const accept=id=>suite==='vm'?id.startsWith('VM-'):suite==='vo'?id.startsWith('V
 report.declarations=metadata.filter(o=>accept(o.id));
 for(const r of rows.filter(o=>accept(o.id))){
   try{report.rows.push(exercise(r))}
-  catch(e){report.mismatches.push([r.id,r.tag,r.label,e.message.slice(0,420),e.stack?.split('\n').find(s=>s.includes('docx-vml-matrix.mjs'))])}
+  catch(e){report.mismatches.push([r.id,r.tag,r.label,e.message.slice(0,420),e.stack?.split('\n').find(s=>s.includes(import.meta.url))])}
 }
 // o:wrapcoords is declared globally but has no ref in a concrete
 // VML host. Check the real attribute in a test-only schema import and

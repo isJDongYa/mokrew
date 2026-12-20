@@ -26,7 +26,7 @@ const assets = doc => doc.ast().source.resources.map(({partPath}) => {
   assert.ok(file.bytes.length > 0);
   return [partPath,file.mimeType,file.bytes.length,sha256(file.bytes)];
 });
-const unpack = bytes => readOoxmlArchive(bytes,{packIri:true});
+const unpack = (bytes,onPhysicalEntry) => readOoxmlArchive(bytes,{packIri:true},onPhysicalEntry);
 const hashes = archive => Object.fromEntries([...archive].map(([path,bytes]) => [path,sha256(bytes)]));
 function close(doc) {
   doc.close();
@@ -46,17 +46,21 @@ function publish(doc,source,label,mode) {
   assert.equal(doc.state().dirty,true);
   const token = doc.outputReceipt();
   const outputBytes = writeCopy(doc,join(output,source.code+'-'+label+'-'+mode+'.pptx'),mode);
+  const {changedParts,reusedCount,regeneratedCount} = doc.lastCompilation();
   assert.equal(doc.state().dirty,true);
   doc.acceptSaved(token);
   assert.equal(doc.state().dirty,false);
   assert.throws(() => doc.acceptSaved(token),/stale/u);
   const prior = source.parts ??= hashes(unpack(source.bytes));
   const archive = unpack(outputBytes), parts = hashes(archive);
-  assert.deepEqual(Object.keys(parts).sort(),Object.keys(prior).sort());
-  const changed = Object.keys(parts).filter(key => parts[key] !== prior[key]).sort();
-  assert.deepEqual([...doc.lastCompilation().changedParts].sort(),changed);
+  const names = Object.keys(parts).sort();
+  assert.deepEqual(names,Object.keys(prior).sort());
+  const changed = names.filter(key => parts[key] !== prior[key]);
+  assert.deepEqual([...changedParts].sort(),changed);
+  if (mode==='incremental') assert.equal(reusedCount+regeneratedCount,names.length);
   const digest = sha256(outputBytes);
-  report.outputs.push({code:source.code,label,mode,digest,changed,revision:token.revision});
+  report.outputs.push({code:source.code,label,mode,digest,changed,revision:token.revision,
+    parts:names.length,reusedCount,regeneratedCount});
   return {bytes:outputBytes,archive,parts,changed};
 }
 
@@ -91,6 +95,15 @@ for (const [code,count] of Object.entries(counts)) test(code+' | source bindings
       assert.equal(first.partPath,'ppt/slides/slide2.xml');
       assert.equal(slides.at(-1).partPath,'ppt/slides/slide1.xml');
       return;
+    }
+    if (code==='P085') {
+      // Two physical pieces contribute to one logical slide part.
+      const physical = [];
+      const archive = unpack(source.bytes,entry => physical.push(entry.part));
+      const container = {logical:archive.size,physical:physical.length};
+      assert.deepEqual(container,{logical:39,physical:40});
+      assert.deepEqual([...new Set(physical)].sort(),[...archive.keys()].sort());
+      source.record.container = container;
     }
     if (code==='P115') assert.equal(first.partPath,'ppt/slides/slide1.xml');
     if (['P046','P115'].includes(code)) {

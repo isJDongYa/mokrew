@@ -4,6 +4,7 @@ import {readFileSync,writeFileSync,copyFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
+import {checkPresentationWrite} from './pptx-ui-saves.mjs';
 import {commitSlideText,selectSlideText} from './check-pptx-text-input.mjs';
 
 const [scenario,key]=(process.env.MOKREW_UI_BENCH_CASE??'text:P046').split(':');
@@ -439,6 +440,14 @@ export async function checkPptxUiPerformance(context){
       run.frames={count:trace.frames.length,maxMs:Math.max(...intervals),above50:intervals.filter(v=>v>50).length};
       run.requests=trace.requests.filter(r=>['document.save','document.command'].includes(r.action));
     }
-    saveFile('result.json',run);
+    try {
+      if(run.ok) run.writeProof=checkPresentationWrite(run,trace,input,out,process.env.MOKREW_PPTX_SAVE_REFERENCE);
+    } catch(error) {
+      run.ok=false;
+      run.error=error.message;
+      throw error;
+    } finally {
+      saveFile('result.json',run);
+    }
   }
 }
