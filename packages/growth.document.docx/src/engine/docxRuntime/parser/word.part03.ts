@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { bindingChecksumNamespace } from '../wordBindingChecksum.js';
-import { officeChild, wordControlFeatures } from './wordOfficeFeatures.js';
+import { officeChild, wordControlFeatures, wordRepeatedSection } from './wordOfficeFeatures.js';
 import { commentDurableId as normalizeCommentDurableId } from '../wordDurableId.js';
 import { wordControlBinding } from '../wordControlBinding.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
@@ -724,8 +724,6 @@ function registerContentControl(element, context, sourcePartPath, location, leve
             ? ['1', 'true', 'on', 'yes'].includes(checkboxValue)
             : checked ? onOffAnyAttribute(checked, 'val') : false
         : undefined;
-    const repeatingProperties = directChildByLocalName(properties, 'repeatingSection');
-    const doNotAllowInsertDelete = directChildByLocalName(repeatingProperties, 'doNotAllowInsertDeleteSection');
     const multiline = Boolean(textProperties && onOffAttribute(textProperties, 'multiLine'));
     const control = {
         contentControlId,
@@ -783,8 +781,7 @@ function registerContentControl(element, context, sourcePartPath, location, leve
         ...(isChecked !== undefined ? { checked: isChecked } : {}),
         ...(type === 'repeating-section' ? {
             repeatingSection: {
-                ...optional('title', getOoxmlAttribute(directChildByLocalName(repeatingProperties, 'sectionTitle'), undefined, 'val')),
-                allowInsertDelete: !doNotAllowInsertDelete || !onOffAnyAttribute(doNotAllowInsertDelete, 'val'),
+                ...wordRepeatedSection(properties),
                 itemCount: content
                     ? directWordChildren(content, 'sdt').filter((item) => contentControlType(directWordChild(item, 'sdtPr')) === 'repeating-section-item').length
                     : 0,
@@ -842,7 +839,7 @@ function directChildByLocalName(parent, localName) {
 }
 
 function onOffAnyAttribute(element, localName) {
-    const value = getOoxmlAttribute(element, undefined, localName)?.toLowerCase();
+    const value = getOoxmlAttribute(element, element.name.namespaceUri, localName)?.toLowerCase();
     return value === undefined || !['0', 'false', 'off'].includes(value);
 }
 

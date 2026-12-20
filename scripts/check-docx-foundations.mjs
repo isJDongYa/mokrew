@@ -1,3 +1,4 @@
+import { editableOrderSample } from './docx-control-design-cases.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
@@ -400,7 +401,7 @@ test('DOCX-K-213 alias prefixes and two linked controls share one XML write',()=
 
 test('DOCX-K-214 insert a repeated picture item, fill only its own XML node and remove the first',()=>{
   const name='sample1-content-controls-e2e.docx';
-  const input=readFileSync(join(root,'../../__echoink_docx_e2e__',name));
+  const input=editableOrderSample(readFileSync(join(root,'../../__echoink_docx_e2e__',name)));
   const parts=unzipSync(input);
   const xml=strFromU8(parts['word/document.xml']);
   const picture=xml.match(/<w:drawing\b[^>]*>[\s\S]*?<\/w:drawing>/u)[0];

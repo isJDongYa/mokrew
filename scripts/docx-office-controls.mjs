@@ -1,3 +1,4 @@
+import { editableOrderSample } from './docx-control-design-cases.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -55,11 +56,42 @@ if(!selected||selected==='form'){
        symbols:[c.checkedState,c.uncheckedState],glyph:c.text};
    }));
  }
+ for(const locked of [false,true]){
+   // The child names belong to w15, but CT_String and CT_OnOff are WML.
+   // Foreign names in the same control must never set a title or lock.
+   const flag=Number(locked),foreign='urn:foreign';
+   const property='<z:repeatingSection><z:sectionTitle z:val="Other"/><z:doNotAllowInsertDeleteSection z:val="'+(1-flag)+'"/></z:repeatingSection>'+
+     '<w15:repeatingSection z:roundtrip="retained"><w15:sectionTitle z:val="Wrong" w:val="Gate"/>'+
+     '<w15:doNotAllowInsertDeleteSection z:val="'+(1-flag)+'" w:val="'+flag+'"/></w15:repeatingSection>';
+   const data=scene(fields('tags').replace('<w15:repeatingSection/>',property)
+     .replace('<w14:checkbox>','<w14:checkbox><w14:checked z:val="1" w14:val="0"/>')
+     .replace('<w:calendar ','<w:calendar z:custom="retain" '));
+   rows.push(roundtrip('form-ns-'+flag,data,s=>{
+     const initial=s.ast(),check=get(initial,11),section=get(initial,15);
+     assert.equal(check.checked,false);
+     assert.deepEqual(section.repeatingSection,{title:'Gate',allowInsertDelete:!locked,itemCount:1});
+     const change={kind:'word.insertRepeatingSectionItem',contentControlId:section.contentControlId,itemIndex:0,position:'after'};
+     if(locked){
+       assert.throws(()=>s.apply(change),/locked/u);assert.strictEqual(s.ast(),initial);
+     }else act(s,change);
+     act(s,{kind:'word.updateContentControl',contentControlId:check.contentControlId,checked:true});
+     return {locked,initial:false,wordProperties:'Gate'};
+   },ast=>{
+     const document=tree(ast),section=get(ast,15),check=get(ast,11);
+     assert.equal(check.checked,true);assert.equal(check.text,'☑');
+     assert.deepEqual(section.repeatingSection,{title:'Gate',allowInsertDelete:!locked,itemCount:locked?1:2});
+     assert.equal(attr(at(document,'checked',w14),'val',foreign).value,'1');
+     assert.equal(attr(at(document,'repeatingSection',w15),'roundtrip',foreign).value,'retained');
+     assert.equal(attr(at(document,'calendar',w),'custom',foreign).value,'retain');
+     assert.equal(attr(at(document,'sectionTitle',foreign),'val',foreign).value,'Other');
+     return {section:section.repeatingSection,calendar:get(ast,12).date.calendar,glyph:check.text,extension:'retained'};
+   }));
+ }
 }
 if(!selected||selected==='bound'){
  const source=readFileSync(join(process.argv[2],'__echoink_docx_e2e__','sample1-content-controls-e2e.docx'));
  const prop=(n,id)=>nodes(n,'sdtPr',w).find(c=>nodes(c,'id',w).some(a=>attr(a).value===id));
- const input=edit(source,main,root=>{
+ const input=edit(editableOrderSample(source),main,root=>{
    const section=prop(root,'8200');
    const lock=at(parsed('<w:lock xmlns:w="'+w+'" w:val="sdtLocked"/>'),'lock',w);
    section.children.splice(1,0,lock);

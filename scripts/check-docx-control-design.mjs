@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
-import { controlDesignFixtures, boundStoreId, boundPath, namedStation, enteredOperator } from './docx-control-design-cases.mjs';
+import { controlDesignFixtures, boundStoreId, boundPath, namedStation, enteredOperator, editableOrderSample } from './docx-control-design-cases.mjs';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
@@ -96,10 +96,20 @@ test('DOCX-E231 enforces real forms protection and round-trips only unlocked nat
 
 test('linked repeat insert, child fill and delete write current AST parts before compiling against untouched resources', () => {
   const name = 'sample1-content-controls-e2e.docx';
-  const input = readFileSync(join(fixtureRoot, '__echoink_docx_e2e__', name));
+  const original = readFileSync(join(fixtureRoot, '__echoink_docx_e2e__', name));
+  const untouched = open(name, original);
+  const region = untouched.ast().word.contentControls.find(item => item.id === '8200');
+  assert.deepEqual(region.repeatingSection, { allowInsertDelete: false, itemCount: 2 });
+  assert.throws(() => untouched.apply({ kind: 'word.insertRepeatingSectionItem', contentControlId: region.contentControlId,
+    itemIndex: 0, position: 'after' }), /locked/u);
+  assert.deepEqual(Buffer.from(untouched.serialize()), original);
+  untouched.close();
+
+  const input = editableOrderSample(original);
   const session = open(name, input);
   const initial = session.ast();
   const group = initial.word.contentControls.find(item => item.id === '8200');
+  assert.deepEqual(group.repeatingSection, { title: '订单', allowInsertDelete: true, itemCount: 2 });
   const orderStore = 'customXml/item1.xml';
   const changes = [orderStore, 'word/document.xml'];
   const orderValues = ast => ast.word.contentControls.filter(item => item.title === '订单标题')

@@ -1,3 +1,4 @@
+import { editableOrderSample } from './docx-control-design-cases.mjs';
 // WC-160. Compare native repeat ownership, custom XML bindings and independently decoded XML.
 import {SaxesParser} from 'saxes';
 import assert from 'node:assert/strict';
@@ -14,6 +15,7 @@ const out=resolve(process.argv[3]??'dist/test-results/docx-repeat-closure');
 const bound='sample1-content-controls-e2e.docx',plain='docx-43-east-canal-shift-register.docx';
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const read=name=>readFileSync(join(root,name===bound?'__echoink_docx_e2e__':'__echoink_document_fixtures__/docx',name));
+const editable = name => name === bound ? editableOrderSample(read(name)) : read(name);
 const fixtures=Object.fromEntries([bound,plain].map(name=>[name,sha(read(name))]));
 const log={tree:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),fixtures,edits:[],refused:[],limits:[]};
 const dir=realpathSync(mkdtempSync(join(tmpdir(),'docx-repeat-')));
@@ -48,7 +50,7 @@ const remove=(contentControlId,itemIndex)=>({kind:'word.deleteRepeatingSectionIt
 const insert=contentControlId=>({kind:'word.insertRepeatingSectionItem',contentControlId,itemIndex:0,position:'after'});
 const schema=async s=>(await s.validateSchema()).issues.map(x=>x.part+' '+x.detail);
 function seed(name){
-  const s=open(name,read(name));
+  const s=open(name,editable(name));
   try{
     const group=section(s);
     s.apply(insert(group.contentControlId));
@@ -243,7 +245,7 @@ for(const name of [bound,plain]){
   const role=name===bound?'mapped':'D067';
   const expected=name===bound?[store,main]:[main];
   for(const [label,index] of [['first',0],['middle',1],['end',2],['pair',1]]){
-    test('WC-160 '+role+' '+label,()=>exercise(role+'-'+label,label==='pair'?read(name):seed(name),async({cycle,native,reject})=>{
+    test('WC-160 '+role+' '+label,()=>exercise(role+'-'+label,label==='pair'?editable(name):seed(name),async({cycle,native,reject})=>{
       const group=section(native());
       await reject(remove(group.contentControlId,-1),/out of range/iu);
       await cycle(index,expected);
@@ -255,7 +257,7 @@ for(const name of [bound,plain]){
 }
 
 function derivative(part,change){
-  const parts=unzipSync(read(bound));
+  const parts=unzipSync(editable(bound));
   const xml=Buffer.from(parts[part]).toString(),next=change(xml);
   assert.notEqual(xml,next);
   parts[part]=Buffer.from(next);
@@ -269,7 +271,7 @@ test('WC-160 protected items, invalid roles, mismatched mappings and split ancho
     ['item lock',main,lock(8202,'sdtLocked'),1,/locked/u],
     ['child lock',main,lock(8212,'sdtContentLocked'),1,/locked/u],
     ['parent content lock',main,lock(8200,'contentLocked'),0,/locked/u],
-    ['allowInsertDelete off',main,x=>x.replace('doNotAllowInsertDeleteSection w15:val="0"','doNotAllowInsertDeleteSection w15:val="true"'),0,/locked/u],
+    ['allowInsertDelete off',main,x=>x.replace('doNotAllowInsertDeleteSection w:val="0"','doNotAllowInsertDeleteSection w:val="true"'),0,/locked/u],
     ['invalid item',main,x=>x.replace('<w15:repeatingSectionItem/>','<w:richText/>'),0,/unexpected control/u],
     ['missing XML row',store,x=>x.replace('<c:order><c:title>Book</c:title></c:order>',''),0,/exactly one XML element/u],
     ['surplus XML row',store,x=>x.replace('</c:orders>','<c:order><c:title>Extra</c:title></c:order></c:orders>'),0,/exactly one XML element/u],

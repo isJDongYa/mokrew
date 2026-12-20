@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { controlDesignFixtures, boundStoreId, boundPath, namedStation, enteredOperator } from './docx-control-design-cases.mjs';
+import { controlDesignFixtures, boundStoreId, boundPath, namedStation, enteredOperator, editableOrderSample } from './docx-control-design-cases.mjs';
 
 export { controlDesignFixtures };
 
@@ -247,6 +247,10 @@ export async function checkDocxControlDesign(context) {
   await toggleMax(false);
 
   const linkedRepeat = 'sample1-content-controls-e2e.docx';
+  const localFile = join(project, linkedRepeat);
+  const derived = editableOrderSample(readFileSync(localFile));
+  writeFileSync(localFile, derived);
+  copy('sample1-content-controls-repeat-input.docx', derived);
   await openOffice(linkedRepeat, pane);
   await expectText('Book', 'Original linked order title appears on the page');
   await expectText('Pen', 'The other linked order title appears on the page');
@@ -254,6 +258,7 @@ export async function checkDocxControlDesign(context) {
   const id = await activeDocument();
   const controlsForFile = async () => (await host.runtime.dispatch('document.preview', { id })).content.word.contentControls;
   const group = (await controlsForFile()).find(control => control.id === '8200');
+  assert.deepEqual(group.repeatingSection, { title: '订单', allowInsertDelete: true, itemCount: 2 });
   await hit('Insert a repeat item with the actual Developer ribbon', 'button[aria-label="添加重复记录"]:not(:disabled)');
   const position = '.form-popover [aria-label="在第几条记录后"]';
   await until(() => evaluate('Boolean(' + ui(position) + ')'), 'The add-record dialog opens');

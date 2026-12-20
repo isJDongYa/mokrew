@@ -119,6 +119,7 @@ try {
       ocPhoto: ['./check-docx-oc-controls-desktop.mjs','ocPhotoFixtures','ocPhoto'],
       ocBlock: ['./check-docx-oc-controls-desktop.mjs','ocBlockFixtures','ocBlock'],
       ocRepeat: ['./check-docx-oc-controls-desktop.mjs','ocRepeatFixtures','ocRepeat'],
+      ocNamespace: ['./check-docx-oc-controls-desktop.mjs','ocNamespaceFixtures','ocNamespace'],
       ocGrid: ['./check-docx-oc-controls-desktop.mjs','ocGridFixtures','ocGrid'],
       ocMetrics: ['./check-docx-oc-controls-desktop.mjs','ocMetricsFixtures','ocMetrics'],
       chart: ['./check-docx-chart-desktop.mjs', 'chartFixtures', 'checkDocxChart'],

@@ -22,6 +22,18 @@ export function controlFormattingPermission(properties: Node) {
     return wordBoolean(getOoxmlAttribute(lock,formatLock,'formattingAllowed'),namespace);
 }
 
+// CT_SdtRepeatedSection uses w15 element names with WML CT_String and
+// CT_OnOff attributes. Read the same qualified properties in the writer.
+export function wordRepeatedSection(properties: Node) {
+    const section = officeChild(properties, w15, 'repeatingSection');
+    const locked = officeChild(section, w15, 'doNotAllowInsertDeleteSection');
+    const namespace = properties?.name.namespaceUri ?? OOXML_NAMESPACE.wordprocessingml;
+    return {
+        ...defined({ title: val(officeChild(section, w15, 'sectionTitle'), namespace) }),
+        allowInsertDelete: !locked || wordBoolean(val(locked, namespace), namespace) === false,
+    };
+}
+
 export function wordControlFeatures(properties: Node, checkbox: Node) {
     if (!properties) return {};
     const appearance = val(officeChild(properties, w15, 'appearance'), w15);

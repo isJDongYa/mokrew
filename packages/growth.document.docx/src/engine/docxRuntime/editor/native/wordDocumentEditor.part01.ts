@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { bindingChecksumNamespace } from '../../wordBindingChecksum.js';
-import { controlFormattingPermission } from '../../parser/wordOfficeFeatures.js';
+import { controlFormattingPermission, wordRepeatedSection } from '../../parser/wordOfficeFeatures.js';
 import { removeControlLinks } from '../../wordControlLinks.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { wordControlBinding } from '../../wordControlBinding.js';
@@ -1738,12 +1738,7 @@ function wordRepeatingSectionItems(content) {
 }
 
 function assertRepeatingSectionItemMutationAllowed(properties) {
-    const repeating = childOoxmlElements(properties).find(({ name }) => name.localName === 'repeatingSection');
-    const lock = repeating
-        ? childOoxmlElements(repeating).find(({ name }) => name.localName === 'doNotAllowInsertDeleteSection')
-        : undefined;
-    const value = getOoxmlAttribute(lock, undefined, 'val')?.toLowerCase();
-    if (lock && (value === undefined || !['0', 'false', 'off'].includes(value))) {
+    if (!wordRepeatedSection(properties).allowInsertDelete) {
         throw new Error('DOCX repeating section is locked against item insertion and deletion');
     }
 }

@@ -11,7 +11,7 @@ const form='docx-06-content-controls.docx',release='docx-39-west-reach-calibrati
   xml='docx-76-xml-control-mapping.docx',pictures='docx-23-valve-marker-pictures.docx';
 export const ocTextFixtures=[form,release],ocDesignFixtures=[form,guard,xml],ocEntryFixtures=[form,guard],
   ocDateFixtures=[form],ocDropFixtures=[form],ocCheckFixtures=[release,guard],ocPhotoFixtures=[release,pictures],ocPhotoPromptFixtures=[...book,pictures],
-  ocBlockFixtures=[release,register],ocRepeatFixtures=[register,xml,guard],ocGridFixtures=book;
+  ocBlockFixtures=[release,register],ocRepeatFixtures=[register,xml,guard],ocNamespaceFixtures=[register],ocGridFixtures=book;
 const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
 const btn=label=>'button[aria-label="'+label+'"]';
 const popup='.form-popover form',field=label=>popup+' [aria-label="'+label+'"]';
@@ -460,6 +460,32 @@ export async function ocBlock(c){
   const saved=await t.cold('instance',read);assert.deepEqual(check(saved.w),updated);
   assert.equal(sha(saved.zip['word/glossary/document.xml']),sha(old));
   c.passed('UI-T309');
+}
+// Combine qualified WML properties with unrelated elements/attributes of
+// the same local name. Only the workspace copy is edited.
+export async function ocNamespace(c){
+  const title='Follow up assignments';
+  const shape=w=>({section:info(w,title).repeatingSection,
+    values:w.contentControls.filter(x=>x.title==='Assigned zone').map(x=>x.text)});
+  const extension='<lab:repeatingSection><lab:doNotAllowInsertDeleteSection lab:val="1"/></lab:repeatingSection>';
+  const settings='<w15:sectionTitle lab:val="Other" w:val="Assignment"/>'+
+    '<w15:doNotAllowInsertDeleteSection lab:val="1" w:val="0"/>';
+  const t=await start(c,register,'oc-namespace',source=>source
+    .replace('mc:Ignorable="w14 w15"','xmlns:lab="urn:docx-test" mc:Ignorable="w14 w15 lab"')
+    .replace('<w15:repeatingSection><w15:sectionTitle w15:val="Assignment"/>',extension+'<w15:repeatingSection>'+settings));
+  const section=info(t.word,title);
+  assert.deepEqual(shape(t.word),{section:{title:'Assignment',allowInsertDelete:true,itemCount:2},
+    values:['North intake','South intake']});
+  await t.show(node(info(t.word,'Assigned zone').contentControlId));
+  const changed=await t.submit('添加重复记录',{
+    '重复区域':section.contentControlId,'在第几条记录后':'1','新记录内容':'copy'},shape);
+  assert.deepEqual(shape(changed),{section:{title:'Assignment',allowInsertDelete:true,itemCount:3},
+    values:['North intake','North intake','South intake']});
+  const cold=await t.cold('orders',shape);
+  const stored=strFromU8(cold.zip['word/document.xml']);
+  assert.ok(stored.includes(extension));assert.ok(stored.includes(settings));
+  t.log('qualified order properties',{...shape(cold.w),extension,settings});
+  c.passed('DOCX-repeat-qualified-values');
 }
 export async function ocRepeat(c){
   const t=await start(c,register,'oc-repeat'),{d}=t;

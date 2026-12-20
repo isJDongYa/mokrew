@@ -1,3 +1,4 @@
+import { editableOrderSample } from './docx-control-design-cases.mjs';
 // RV-10. Use the normal document commands on isolated copies. Protection
 // remains in place on forms and on the read-only copies after it is enabled.
 import assert from 'node:assert/strict';
@@ -293,7 +294,7 @@ test('WC-156 distinguishes editing a bound value from removing its containing ro
 });
 
 const customer='sample1-content-controls-e2e.docx',store='customXml/item1.xml';
-const customerSource=()=>readFileSync(join(root,'__echoink_docx_e2e__',customer));
+const customerSource=()=>editableOrderSample(readFileSync(join(root,'__echoink_docx_e2e__',customer)));
 const copyFirst=s=>({kind:'word.insertRepeatingSectionItem',contentControlId:lookup(s,'8200').contentControlId,
   itemIndex:0,position:'after',copy:true});
 test('WC-159 refuses a different count of mapped elements before inserting a copied record',()=>{
