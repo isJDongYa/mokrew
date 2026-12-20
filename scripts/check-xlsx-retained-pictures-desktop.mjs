@@ -1,13 +1,14 @@
 // MOKREW_XLSX_SCENARIO=retainedPictures MOKREW_XLSX_SCENARIO_ONLY=1
-// MOKREW_XLSX_AZINC=<local AZinc.png> node scripts/check-desktop.mjs
+// Use the workbook and image from the XLSX fixture directory under MOKREW_TEST1_DIR.
 import assert from 'node:assert/strict';
 import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
-import {join,resolve} from 'node:path';
+import {join} from 'node:path';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
 import {sha} from './xlsx-function-roundtrip.mjs';
 
 const file='xlsx-04-tables-validation-review.xlsx';
-export const retainedPictureFixtures=[file];
+const picture='AZinc.png';
+export const retainedPictureFixtures=[file,picture];
 
 // Fail closed. Never invoke display capture, the system clipboard or the
 // host download picker. Real image data and worksheet operations stay intact.
@@ -40,7 +41,7 @@ export async function checkWorksheetCapture(evaluate){
 export async function checkRetainedPictures(context){
   const {openOffice,gridValue,saveDocument,reopenSavedOffice,evaluate,ui,until,hit,activeDocument,host,pressEnter,resize,
     shot,savedChecklistSamples,project,call}=context;
-  const sample=resolve(process.env.MOKREW_XLSX_AZINC??'scripts/fixtures/AZinc.png');
+  const sample=join(project,picture);
   const source=join(project,file);
   const image=readFileSync(sample);
   const grid='.worksheet-grid:not([hidden])';
@@ -173,7 +174,12 @@ export async function checkRetainedPictures(context){
     await close('取消');
     assert.deepEqual(await record('table-cancel'),before);
 
-    await pressEnter(names,'A5:F5');await wait(cell('F5')+'.worksheet-active-cell');
+    await pressEnter(names,'A5:F5');
+    // The name box anchors the range at its first cell.
+    await wait(cell('A5')+'.worksheet-active-cell');
+    const selected=await evaluate('Array.from(document.querySelectorAll('+JSON.stringify(grid+' td[aria-selected=true]')+'), t=>t.dataset.cell)');
+    assert.deepEqual(selected,['A5','B5','C5','D5','E5','F5']);
+    trace.selection=selected;
     await tab('home');await tap(command('复制选项'));await tap('[role=menuitem][aria-label="复制为图片"]');
     await close('确定');
     await until(()=>evaluate('Boolean(window.__retainedImages.clip)'),'the clipboard receives a PNG');

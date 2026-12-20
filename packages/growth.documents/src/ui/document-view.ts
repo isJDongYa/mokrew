@@ -16,7 +16,7 @@ import type {
 
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
-import type { DocxLayoutProfile } from '@mokrew/growth.document.docx/ui';
+import type { createWordPaperReports, DocxLayoutProfile } from '@mokrew/growth.document.docx/ui';
 import type { WordPositionChange } from '@mokrew/growth.document.docx/ui';
 import { sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wordSaveConflictCode, xlsxSaveConflictCode } from '@mokrew/contracts/document-version';
@@ -137,7 +137,6 @@ const unsentWordText = new WeakMap<Tab, string>();
 
 const ignoredSpellings = new WeakMap<Tab,ReturnType<typeof wordSpellingIgnores>>();
 
-let lastWordLayoutSerial = 0;
 export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const id = tab.resource!;
   const editorUI = documentInterface(host.ownerDocument);
@@ -308,76 +307,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordPrefix:{revision:number;pages:number;resume:(reason:'idle'|'jump'|'print',target?:number)=>void}|undefined;
   type ResumePapers={prefix:HTMLElement[];cursor:NonNullable<WordPageTransfer['resume']>;target?:number};
   let resumeCause:'idle'|'jump'|'print'|undefined;
-  const paperViewId=crypto.randomUUID();
-  let paperPositionsTimer = 0;
-  let paperPositionGeneration = 0;
-  // Never send DOM text to the document engine. Only publish fragment addresses
-  // after the view has settled. A new revision invalidates the prior layout.
-  function nextPaperSerial() {
-    return lastWordLayoutSerial = Math.max(lastWordLayoutSerial + 1,
-      Math.round((performance.timeOrigin + performance.now()) * 1000));
-  }
-  // Invalidate published addresses before changing a derived environment.
-  // An older in-flight measurement is ordered before this empty report.
-  function clearPaperPositions(close=false) {
-    ++paperPositionGeneration;
-    window.clearTimeout(paperPositionsTimer);
-    if (document?.format !== 'docx') return;
-    void get({view:'word-paper-positions',revision:document.revision,serial:nextPaperSerial(),viewId:paperViewId,primary:true,close,
-      environment:'pending',pages:[]}).catch(()=>{ /* A closed view needs no refresh. */ });
-  }
-  // Print and screen share addresses. Print-only selections and merged
-  // records do not refer to the active root and never publish their spans.
-  function wordPaperAddresses(papers:readonly HTMLElement[],roots:readonly ParentNode[]) {
-    return papers.map((page, i) => ({
-        label: page.dataset.pageLabel || String(i + 1),
-        sectionId: page.dataset.wordSection,
-        storyType: page.dataset.wordStoryType,
-        blank: page.hasAttribute('data-blank-section-page'),
-        metrics: editorUI.get('docx').wordPageMetrics(page),
-        width: parseFloat(page.style.inlineSize),
-        height: parseFloat(page.style.minBlockSize),
-        spans: Array.from((roots[i] ?? page).querySelectorAll<HTMLElement>('p[data-paragraph]')).filter(p =>
-          !p.closest('[data-word-story],.word-page-notes,[data-word-text-box],.word-text-box-story')).map(p => ({
-          paragraphId: p.dataset.paragraph, start: editorUI.get('docx').wordFragmentStart(p),
-          ...(p.hasAttribute('data-word-continues') ? { end: editorUI.get('docx').wordFragmentEnd(p) } : {}),
-          ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),
-        })),
-      }));
-  }
-  function wordPaperEnvironment() {
-    return [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, window.devicePixelRatio,
-      wordLayoutProfile.id, wordLayoutProfile.version, editorUI.get('docx').wordFontMetricsId(wordTypography)].join('/');
-  }
-  function schedulePaperPositions() {
-    if (disposed || document?.format !== 'docx') return;
-    const revision = document.revision;
-    const generation = ++paperPositionGeneration;
-    const pending = wordPrefix;
-    const serial = nextPaperSerial();
-    window.clearTimeout(paperPositionsTimer);
-    paperPositionsTimer = window.setTimeout(() => {
-      if (disposed || measuredDuringFontLoad || generation !== paperPositionGeneration || document?.revision !== revision
-        || paperInput.composing || !documentRoot.isConnected || wordMailMerge?.previewing) return;
-      // A virtualized page may have parked its children in a DocumentFragment.
-      // Off-screen content has the same AST addresses without forcing a mount.
-      const roots = wordWindow?.roots() ?? wordPapers;
-      const pages = wordPaperAddresses(wordPapers,roots);
-      const explicit=editorUI.get('docx').wordPaperSelection(documentRoot);
-      const selection=explicit ?? (!wordEditable() ? wordSurface.visibleTextRange() : undefined);
-      void get({ view: 'word-paper-positions', revision, serial, complete:!pending,
-        viewId:paperViewId, primary:true, profile:wordLayoutProfile.id, missingFonts:!!editorUI.get('docx').missingWordFonts(wordTypography).length,
-        environment:wordPaperEnvironment(),
-        pages, selection, glyphs:editorUI.get('docx').selectedWordFonts(documentRoot,explicit,wordTypography) }).catch(error => {
-          if (!disposed && generation === paperPositionGeneration && document?.revision === revision
-            && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
-        }).finally(()=>{
-          if (pending && wordPrefix===pending) window.requestIdleCallback(()=>pending.resume('idle'),{timeout:300});
-        });
-    }, pending ? 0 : 140);
-  }
+  let wordReports: ReturnType<typeof createWordPaperReports>;
   function updateReadingSelection() {
-    if (document?.format === 'docx' && !wordEditable()) schedulePaperPositions();
+    if (document?.format === 'docx' && !wordEditable()) wordReports.schedule();
   }
   documentRoot.addEventListener('pointerup', updateReadingSelection);
   documentRoot.addEventListener('keyup', updateReadingSelection);
@@ -2239,14 +2171,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     // Replace a provisional prefix with a fresh prefix at the same revision.
     // Do not promote it to a full layout on a font notification alone.
     if (wordPrefix) firstWordPass=true;
-    clearPaperPositions();
+    wordReports.invalidate();
     wordTypography.availability.clear();
     fontEpoch++;
     // The page identity always changes. A completed face replacement only
     // invalidates block measurements that declared the changed family.
     if(measuredDuringFontLoad)provisionalFontEpoch++;
     content();
-    schedulePaperPositions();
+    wordReports.schedule();
   };
   window.document.fonts.addEventListener('loadingdone', refreshWordFontMetrics,{signal:viewEvents.signal});
   window.addEventListener('focus',refreshWordFontMetrics,{signal:viewEvents.signal});
@@ -4336,12 +4268,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document?.format !== 'docx' || paperInput.composing || wordStoryEdit) return;
     const range = wordSurface.visibleTextRange();
     wordViewportToRestore = wordViewportAnchor();
-    clearPaperPositions();
+    wordReports.invalidate();
     wordLayoutProfile = wordLayoutProfile===editorUI.get('docx').docxLayoutProfiles.standard ? editorUI.get('docx').docxLayoutProfiles.desktop : editorUI.get('docx').docxLayoutProfiles.standard;
     controls();
     content();
     if (range) placeWordRange?.(range, true);
-    schedulePaperPositions();
+    wordReports.schedule();
   };
   const wordTone = button(local(['护眼色', 'Paper tint']), () => {
     wordPaperTone = !wordPaperTone;
@@ -7819,12 +7751,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal) =>
       editorUI.get('docx').finishWordPrint(item, signal, () => app.api<View>('document.status', scope, signal),
         revision => app.api<{content:T}>('document.preview', {...scope, view, revision, base64, plan}, signal));
-    const printViewId=paperViewId+'/print';
-    const clearPrintLayout=()=>{
-      if (disposed || merged || document?.revision!==item.revision) return;
-      void get({view:'word-paper-positions',viewId:printViewId,revision:item.revision,serial:nextPaperSerial(),
-        environment:'pending',purpose:'print',pages:[]}).catch(()=>{});
-    };
+    const printReports = wordReports.print(item.revision, !!merged);
     const dialog = editorUI.get('docx').openWordPrintPreview(app, {
       directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
       fieldsAvailable:!merged && !hasRevisions && list(word.fields).some(f=>!f.locked),
@@ -7847,18 +7774,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       read: async (markup, signal, output) => {
         const mode = markup ? 'markup' : 'final';
         const same=merged || mode===currentMode || !hasRevisions;
-        clearPrintLayout();
-        const serial=nextPaperSerial();
-        const publish=(sheets:HTMLElement[], roots:readonly ParentNode[], root:HTMLElement)=>{
-          if (!same || merged || signal.aborted || document?.revision!==item.revision || output.selection ||
-              output.updateFields || output.includeHidden || measuredDuringFontLoad) return;
-          const pages=wordPaperAddresses(sheets,roots);
-          const range=editorUI.get('docx').wordPaperSelection(documentRoot);
-          const glyphs=editorUI.get('docx').selectedWordFonts(root,range,wordTypography);
-          void get({view:'word-paper-positions',viewId:printViewId,revision:item.revision,serial,complete:true,
-            environment:wordPaperEnvironment(),purpose:'print',profile:wordLayoutProfile.id, paperOverride:!!output.paper,
-            pages,selection:range,glyphs,missingFonts:!!editorUI.get('docx').missingWordFonts(wordTypography).length}).catch(()=>{});
-        };
+        const publish = printReports.begin(signal,
+          same && !output.selection && !output.updateFields && !output.includeHidden, !!output.paper);
         if (same && !output.paper && !output.includeHidden && !output.selection && !output.updateFields &&
           !(wordEditable()&&documentRoot.querySelector('[data-word-hidden-run]'))) {
           publish(pages,stream?.roots()??pages,documentRoot);
@@ -7868,7 +7785,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return { pages, comments: list(word.comments) };
         }
         stream?.preserveFonts(signal);
-        const projection = output.updateFields ? await get({view:'word-field-layout',viewId:paperViewId+'/print',command:{kind:'word.refreshFields',
+        const projection = output.updateFields ? await get({view:'word-field-layout',viewId:printReports.viewId,command:{kind:'word.refreshFields',
           pagination:editorUI.get('docx').wordFieldPagination(pages,list(word.sections))}},signal) : same?undefined:
           await get({view:'workbench',reviewMode:mode}, signal);
         if (projection && projection.document.revision !== item.revision || document?.revision!==item.revision) {
@@ -7902,7 +7819,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       window.addEventListener(type, supersede, { capture:true, signal });
     }
     printPreviews.own(dialog, { close(current) {
-      if (current) clearPrintLayout();
+      if (current) printReports.clear();
       const restore = !signal.aborted && current;
       returnToPaper.abort();
       if (restore && !disposed && selection && item.revision===document?.revision && wordEditable()) {
@@ -8213,7 +8130,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     let failure: WordPaginationReport | undefined;
     const result = await editorUI.get('docx').settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
-        const reply = await get({ view: 'word-field-layout', viewId:paperViewId,command: candidate });
+        const reply = await get({ view: 'word-field-layout', viewId:wordReports.viewId,command: candidate });
         if (disposed || reply.document.revision !== revision || document?.revision !== revision || !wordEditable()) {
           throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
         }
@@ -9999,12 +9916,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         wordPapers = flowMode ? [] : pages;
         if (!flowMode && (loading || window.document.fonts.status==='loading')) {
           measuredDuringFontLoad=true;
-          clearPaperPositions();
+          wordReports.invalidate();
           void window.document.fonts.ready.then(()=>{
             if (!controller.signal.aborted && measuredDuringFontLoad && wordPapers===pages) refreshWordFontMetrics();
           });
         }
-        schedulePaperPositions();
+        wordReports.schedule();
         wordSurface.mountNotes(pages, word);
         const noteTarget = editorUI.get('docx').wordReadingOrder(pages, id, local, wordEditable());
         for (const region of pages.flatMap(page => [...page.querySelectorAll<HTMLElement>('[data-word-story]')])) {
@@ -11005,7 +10922,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordSpelling?.refresh();
     const paints=ribbonPaints;
     placeWordRange(wordHistorySelection, true);
-    schedulePaperPositions();
+    wordReports.schedule();
     wordHistorySelection = undefined;
     restoreWordSelection = false;
     if (ribbonPaints===paints) {
@@ -11105,6 +11022,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (format === 'docx') {
       const word = editorUI.get('docx');
       wordSurface = word.createWordSelectionSurface(documentRoot, paragraphs, wordEditable);
+      wordReports = word.createWordPaperReports({
+        root: documentRoot,
+        revision: () => !disposed && document?.format === 'docx' ? document.revision : undefined,
+        prefix: () => wordPrefix,
+        provisional: () => measuredDuringFontLoad,
+        screen: () => paperInput.composing || !documentRoot.isConnected || wordMailMerge?.previewing
+          ? undefined : { pages: wordPapers, roots: wordWindow?.roots() ?? wordPapers },
+        environment: () => ({ review: wordReview.mode, layout: wordLayout, marks: show('marks'),
+          fontEpoch, profile: wordLayoutProfile, typography: wordTypography }),
+        readingRange: () => wordEditable() ? undefined : wordSurface.visibleTextRange(),
+        send: fields => get(fields),
+      });
       wordFold = word.mountWordPropertyFold(propertiesTitle, inspector, local, () => {
         const range = currentWordRange();
         syncDisplay();
@@ -11224,7 +11153,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         get composing() { return paperInput.composing },
         get restoring() { return Boolean(switchingMode && restoreWordSelection) },
         get brush() { return wordFormatBrush },
-        wordEditable, schedulePaperPositions, paintWordPageStatus, scheduleRibbon, syncRibbon,
+        wordEditable, schedulePaperPositions: wordReports.schedule, paintWordPageStatus, scheduleRibbon, syncRibbon,
         equationAt: node => equations.address(node),
         updateCount: (selection, whole) => setWordBodyCount(wordBodyWords, selection, whole),
         placePictureTools, syncWordLanguage, refreshRulers: () => refreshWordRulers?.(),
@@ -12265,7 +12194,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
       }
       if(app.worksheetBeforeSave.get(id)===flushWorkbookZoom)app.worksheetBeforeSave.delete(id);
-      clearPaperPositions(true);
+      wordReports?.invalidate(true);
       disposed = true;
       slideFormattingPopup?.dismiss();
       slideChartDataPopup?.dismiss();
