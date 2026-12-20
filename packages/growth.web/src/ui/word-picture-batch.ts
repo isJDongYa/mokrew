@@ -1,0 +1,249 @@
+import {button,element} from './dom.js';
+import type {OfficeView} from './office-workbench.js';
+import {numeric,object,records,stringValue,type Caption,type Fields,type OfficeTools} from './office-ribbon.js';
+
+const pictureTasks={
+  compress:['图片压缩','Compress pictures'],size:['修改尺寸','Resize pictures'],
+  crop:['批量裁剪','Crop pictures'],rotate:['旋转所有图片','Rotate pictures'],
+} satisfies Record<string,Caption>;
+export type WordPictureTask=keyof typeof pictureTasks;
+export function pictureBatchMenu(view:OfficeView,locked:boolean,current=''){
+  const {tools}=view;
+  const item=(action:WordPictureTask,short:Caption,title:Caption)=>({
+    label:tools.label(current?short:title),run:()=>view.processWordPictures?.(action,current),
+  });
+  return tools.menu(current?['批量处理图片','Batch picture tools']:['图片批量处理','Batch pictures'],'images',locked?[]:[
+    item('compress',['压缩体积','Compress pictures'],['图片批量压缩','Compress pictures']),
+    item('size',['修改尺寸','Resize pictures'],['图片批量改尺寸','Resize pictures']),
+    item('crop',['裁剪','Crop'],['图片批量裁剪','Crop pictures']),
+    item('rotate',['旋转','Rotate'],pictureTasks.rotate),
+  ]);
+}
+
+type Source={base64:string;mime:string};
+type Asset=Source & {image:HTMLImageElement;bytes:number};
+type Crop={top:number;bottom:number;left:number;right:number};
+type Preview={commands:Fields[];image:string;size:string;bytes?:number};
+type Host={read:(id:string)=>Promise<Source>;valid:()=>boolean;signal:AbortSignal};
+const blank={top:0,bottom:0,left:0,right:0};
+const bytes=(data:string)=>data.length*3/4-(data.endsWith('==')?2:data.endsWith('=')?1:0);
+const cm=(value:number)=>Math.round(value*254/72)/100;
+const pct=(value:number)=>Math.round(value*1000)/1000;
+
+function bodyPictures(blocks:Fields[]):Fields[] {
+  return blocks.flatMap(item=>{
+    if(item.type==='image'&&item.drawingId)return [item];
+    if(item.type==='table')return records(item.rows).flatMap(row=>records(row.cells).flatMap(cell=>bodyPictures(records(cell.blocks))));
+    return [];
+  });
+}
+
+function cropOf(item:Fields):Crop{
+  const v=object(item.crop);
+  return {top:numeric(v.top),bottom:numeric(v.bottom),left:numeric(v.left),right:numeric(v.right)};
+}
+
+function clipped(image:HTMLImageElement,crop:Crop,scale:number){
+  const w=image.naturalWidth,h=image.naturalHeight;
+  const width=w*(100-crop.left-crop.right)/100,height=h*(100-crop.top-crop.bottom)/100;
+  const canvas=element('canvas');
+  canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(height*scale));
+  const g=canvas.getContext('2d')!;
+  g.imageSmoothingQuality='high';
+  g.drawImage(image,w*crop.left/100,h*crop.top/100,width,height,0,0,canvas.width,canvas.height);
+  return canvas;
+}
+
+function framing(image:HTMLImageElement,ratio:number,x:number,y:number):Crop{
+  const source=image.naturalWidth/image.naturalHeight;
+  const horizontal=Math.max(0,1-ratio/source),vertical=Math.max(0,1-source/ratio);
+  return {left:pct(x*horizontal),right:pct((100-x)*horizontal),top:pct(y*vertical),bottom:pct((100-y)*vertical)};
+}
+
+function resize(item:Fields,width:number,height:number,locked:boolean) {
+  const w=width*72/2.54,h=locked?w*numeric(item.height)/numeric(item.width):height*72/2.54;
+  return {width:w,height:h,lockAspect:locked};
+}
+
+export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureTask,current:string,host:Host){
+  const label=(value:Caption)=>tools.label(value);
+  const pictures=bodyPictures(records(word.blocks));
+  const dialog=element('dialog','word-settings word-picture-batch');
+  const title=label(pictureTasks[task]);
+  dialog.setAttribute('aria-label',title);dialog.dataset.task=task;
+  const form=element('form'),header=element('h2','',title);
+  const fields=element('div','word-settings-page');
+  const display=element('div','word-batch-list'),summary=element('output','word-batch-summary');
+  const error=element('div','word-settings-error');
+  const footer=element('div','word-settings-footer');
+  const apply=button(label(['应用','Apply']),()=>{},undefined,'primary');
+  apply.type='submit';apply.disabled=true;
+  footer.append(button(label(['取消','Cancel']),()=>dialog.close()),apply);
+  const add=<T extends HTMLElement>(name:Caption,input:T)=>{
+    const caption=label(name);
+    input.setAttribute('aria-label',caption);
+    const row=element('label','',caption);row.append(input);fields.append(row);
+    return input;
+  };
+  const number=(value:number,min:number,max:number,step=1)=>{
+    const field=element('input');field.type='number';
+    field.value=String(value);field.min=String(min);field.max=String(max);field.step=String(step);
+    return field;
+  };
+  const option=(initial:string,values:readonly (readonly [string,Caption])[])=>{
+    const select=element('select');
+    for(const [value,title]of values)select.add(new Option(label(title),value));
+    select.value=initial;return select;
+  };
+  const toggle=(on:boolean)=>{const field=element('input');field.type='checkbox';field.checked=on;return field};
+  const range=add(['范围','Range'],option(task==='compress'&&current?'current':'all',[
+    ['current',['当前图片','Current picture']],['all',['正文全部图片','All body pictures']],['custom',['勾选图片','Selected pictures']],
+  ]));
+  range.options[0]!.disabled=!current;
+  const fixed=object(object(word.settings).officeSettings).discardImageEditingData===true;
+  const factor=number(50,1,100),quality=number(82,1,100),discard=toggle(fixed);
+  const width=number(6,.01,352,.01),height=number(4,.01,352,.01),lock=toggle(true);
+  const ratio=option('1',[['1',['正方形','Square']],[String(4/3),['4 ∶ 3','4 ∶ 3']],[String(16/9),['16 ∶ 9','16 ∶ 9']],['0.75',['3 ∶ 4','3 ∶ 4']]]);
+  const rotation=option('90',[['90',['向右 90°','90° right']],['-90',['向左 90°','90° left']],['180',['旋转 180°','180°']]]);
+  if(task==='compress'){
+    add(['像素尺寸（%）','Resolution (%)'],factor);add(['JPEG 质量（%）','JPEG quality (%)'],quality);
+    add(['丢弃裁剪区和原始编辑数据','Discard cropped areas and editing data'],discard);discard.disabled=fixed;
+  }else if(task==='size'){
+    add(['宽度（厘米）','Width (cm)'],width);add(['高度（厘米）','Height (cm)'],height);
+    add(['锁定各图纵横比','Lock each aspect ratio'],lock);height.disabled=true;
+  }else if(task==='crop')add(['裁剪比例','Crop ratio'],ratio);
+  else add(['旋转方向','Rotation'],rotation);
+  const notice=element('p','word-batch-note');
+  const checked=(id:string)=>range.value==='all'||range.value==='current'&&current===id;
+  const cache=new Map<string,Promise<Asset>>();
+  const source=(key:string)=>{
+    if(!cache.has(key))cache.set(key,host.read(key).then(async data=>{
+      if(!['image/png','image/jpeg'].includes(data.mime))throw new Error(label(['需要 PNG 或 JPEG 图片','Use a PNG or JPEG picture']));
+      const image=new Image();image.src='data:'+data.mime+';base64,'+data.base64;await image.decode();
+      return {...data,image,bytes:bytes(data.base64)};
+    }));
+    return cache.get(key)!;
+  };
+  const rows=pictures.map((item,i)=>{
+    const id=stringValue(item.drawingId),resource=stringValue(item.resourceId);
+    const row=element('div','word-batch-item');row.dataset.source=id;
+    const check=toggle(checked(id)),thumbnail=element('img'),description=element('span');
+    const name=stringValue(item.alt||item.name)||label(['图片','Picture'])+' '+(i+1);
+    const title=element('label');title.append(check,name);
+    const details=element('div');details.append(title,description);
+    const x=number(50,0,100),y=number(50,0,100);
+    if(task==='crop'){
+      for(const [control,axis]of [[x,'X'],[y,'Y']] as const){
+        const line=element('label','',axis+' %');line.append(control);details.append(line);
+        control.setAttribute('aria-label',axis+' '+name);
+      }
+    }
+    const sources=object(item.pictureSources);
+    const mime=object(sources.preview).mimeType;
+    const blocked=!resource||item.pictureUnavailable||item.vectorResourceId||sources.linked||
+      (mime&&mime!=='image/png'&&mime!=='image/jpeg');
+    if(blocked){check.checked=false;check.disabled=x.disabled=y.disabled=true;description.textContent=label(['此图保留原样','Kept unchanged'])}
+    row.append(thumbnail,details);display.append(row);
+    return {item,id,resource,row,check,thumbnail,description,x,y};
+  });
+  const preview=(entry:typeof rows[number],asset:Asset):Preview=>{
+    const {id:drawingId,item,x,y}=entry;
+    const {image,mime}=asset;
+    const old=cropOf(item),sourceWidth=image.naturalWidth,sourceHeight=image.naturalHeight;
+    const style=(values:Fields)=>({kind:'word.setImageProperties',drawingId,...values});
+    const size=(w:number,h:number)=>cm(w)+' × '+cm(h)+' cm';
+    if(task==='compress'){
+      const canvas=clipped(image,discard.checked?old:blank,factor.valueAsNumber/100);
+      const url=canvas.toDataURL(mime,quality.valueAsNumber/100),base64=url.split(',')[1]!;
+      if(!base64)throw new Error(label(['无法生成预览','Cannot prepare preview']));
+      const length=bytes(base64);
+      const commands:Fields[]=[{kind:'word.replaceImage',drawingId,base64,mimeType:mime,
+        fileName:'image-'+drawingId+(mime==='image/png'?'.png':'.jpg'),preservePhotoSource:!discard.checked}];
+      if(discard.checked&&Object.values(old).some(Boolean))commands.push(style({crop:blank}));
+      return {commands,image:url,bytes:length,size:mime.slice(6).toUpperCase()+'  '+sourceWidth+' × '+sourceHeight+' → '+
+        canvas.width+' × '+canvas.height+' px · '+asset.bytes+' → '+length+' B'};
+    }
+    if(task==='rotate'){
+      const angle=(numeric(item.rotation)+Number(rotation.value)+360)%360;
+      return {commands:[style({rotation:angle})],image:image.src,size:numeric(item.rotation)+'° → '+angle+'°'};
+    }
+    if(task==='size'){
+      const result=resize(item,width.valueAsNumber,height.valueAsNumber,lock.checked);
+      if(result.height>10000||result.height<.01)throw new Error(label(['高度超出范围','Height is outside the allowed range']));
+      return {commands:[style(result)],image:image.src,size:size(numeric(item.width),numeric(item.height))+' → '+size(result.width,result.height)};
+    }
+    const value=Number(ratio.value),crop=framing(image,value,x.valueAsNumber,y.valueAsNumber);
+    const w=Math.min(numeric(item.width),numeric(item.height)*value),h=w/value;
+    const sample=clipped(image,crop,Math.min(1,240/Math.max(sourceWidth,sourceHeight)));
+    return {commands:[style({crop,width:w,height:h})],image:sample.toDataURL(),size:size(w,h)+' · X '+crop.left+'%  Y '+crop.top+'%'};
+  };
+  let version=0,commands:Fields[]=[],busy=false;
+  const update=async()=>{
+    const round=++version;apply.disabled=true;commands=[];error.textContent='';
+    height.disabled=lock.checked;
+    notice.textContent=task==='compress'&&discard.checked
+      ?label(['应用后只保留裁剪框内的图像。保存前可撤销。','Applying keeps the visible crop only. You can undo the change.'])
+      :label(['仅处理正文中的内嵌 PNG 和 JPEG。未勾选的图片保持原样。','Only embedded PNG and JPEG body pictures are processed. Unchecked pictures are unchanged.']);
+    const selected=rows.filter(row=>row.check.checked);
+    const stats=selected.length+' / '+rows.length+' · '+new Set(selected.map(r=>r.resource)).size+label([' 个源文件',' source files']);
+    summary.textContent=stats;
+    if(!form.checkValidity()||busy){display.setAttribute('aria-busy','false');return}
+    display.setAttribute('aria-busy','true');
+    const next:Fields[]=[];
+    let original=0,estimate=0,failed=false;
+    for(const row of rows){
+      if(round!==version||!dialog.open)return;
+      if(row.check.disabled)continue;
+      const on=row.check.checked;
+      row.row.toggleAttribute('data-checked',on);
+      row.x.disabled=row.y.disabled=!on;
+      try{
+        const asset=await source(row.resource);
+        if(round!==version||!dialog.open)return;
+        if(!on){
+          row.thumbnail.src=asset.image.src;row.thumbnail.style.transform='';
+          row.description.textContent=asset.image.naturalWidth+' × '+asset.image.naturalHeight+' px · '+asset.bytes+' B';
+          continue;
+        }
+        const result=preview(row,asset);
+        row.thumbnail.src=result.image;
+        row.thumbnail.style.transform='rotate('+numeric(result.commands[0]!.rotation??row.item.rotation)+'deg)';
+        row.thumbnail.style.aspectRatio=task==='size'?numeric(result.commands[0]!.width)+'/'+numeric(result.commands[0]!.height):'';
+        row.description.textContent=result.size;
+        original+=asset.bytes;estimate+=result.bytes??0;
+        next.push(...result.commands);
+      }catch(reason){
+        if(round!==version)return;
+        row.description.textContent=String(reason);failed||=on;
+      }
+    }
+    if(round!==version)return;
+    if(estimate)summary.textContent=stats+' · '+label(['按引用合计 ','By reference '])+original+' → '+estimate+' B';
+    if(failed)error.textContent=label(['请取消勾选无法处理的图片。','Deselect pictures that could not be processed.']);
+    display.setAttribute('aria-busy','false');commands=next;
+    apply.disabled=failed||!commands.length;
+  };
+  form.addEventListener('change',event=>{
+    if(event.target===range&&range.value!=='custom')for(const row of rows)row.check.checked=!row.check.disabled&&checked(row.id);
+    else if(rows.some(row=>event.target===row.check))range.value='custom';
+    void update();
+  });
+  form.addEventListener('input',event=>{
+    if(event.target instanceof HTMLInputElement&&event.target.type==='number')void update();
+  });
+  form.onsubmit=async event=>{
+    event.preventDefault();if(busy||apply.disabled||!commands.length)return;
+    if(!host.valid()){error.textContent=label(['文档已变化，请重新打开图片工具。','The document changed. Reopen picture tools.']);return}
+    busy=true;apply.disabled=true;
+    try{
+      await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+      dialog.close();
+    }catch(reason){busy=false;error.textContent=String(reason);apply.disabled=false}
+  };
+  form.append(header,fields,notice,display,summary,error,footer);
+  dialog.append(form);tools.app.popups.closeAll();document.body.append(dialog);
+  const close=()=>dialog.close();
+  host.signal.addEventListener('abort',close,{once:true});
+  dialog.onclose=()=>{version++;cache.clear();dialog.remove();host.signal.removeEventListener('abort',close)};
+  dialog.showModal();void update();
+}

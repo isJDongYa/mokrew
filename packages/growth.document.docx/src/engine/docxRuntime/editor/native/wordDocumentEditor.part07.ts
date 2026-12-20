@@ -1360,7 +1360,11 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
     const prefix = existing?.name.prefix || 'r';
     // Retire only the source payloads that belong to this picture. Other
     // extensions and relationships may be shared with independent drawings.
-    const vector=vectorProperties(target.blip),photo=photoProperties(target.blip);
+    // Compression may refresh only the displayed raster. A normal replacement
+    // owns new image data and must retire the old editable source as well.
+    if (command.preservePhotoSource!==undefined && typeof command.preservePhotoSource!=='boolean')
+        throw new TypeError('Invalid image editing data option');
+    const vector=vectorProperties(target.blip),photo=command.preservePhotoSource?undefined:photoProperties(target.blip);
     const original=photo?childOoxmlElements(photo,OOXML_NAMESPACE.drawing2010,'imgLayer'):[];
     const replaced = new Set([target.blip, ...original, ...(vector?[vector]:[])]
         .flatMap(node => node.attributes.filter(a => a.name.namespaceUri === namespace && ['embed', 'link'].includes(a.name.localName))

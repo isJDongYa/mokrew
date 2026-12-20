@@ -341,6 +341,7 @@ import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
 import { renderWordWatermark } from './word-watermark.js';
 import { pictureStyleTool, openWordPictureStyle } from './word-picture-style.js';
+import { wordPictureBatch } from './word-picture-batch.js';
 import { wordPictureLayers, mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
 import type { WordDrawingControls } from './word-picture.js';
 import { openWordPageNumbers, openWordPageStory, pageNumberBoundary, paperPageNumbers, wordPageStoryTarget, wordStoryTab } from './word-page-story.js';
@@ -6688,6 +6689,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     holdWordColorTarget,
     previewWordFont,
     get wordTypography() { return wordTypography },
+    processWordPictures(task,id) {
+      const word=obj(snapshot.word),revision=document?.revision,signal=request?.signal;
+      const valid=()=>!disposed&&document?.revision===revision&&wordEditable()&&!wordStoryEdit
+        &&word.trackChanges!==true&&obj(obj(word.settings).documentProtection).enforcement!==true;
+      if(!valid()||!signal||signal.aborted)return;
+      wordPictureBatch(tools,word,task,id,{signal,valid,
+        read:resource=>app.api<{mime:string;base64:string}>('document.resource',{...scope,resource,revision},signal)});
+    },
     wordPictureImage: id=>documentRoot.querySelector<HTMLImageElement>('[data-word-picture="'+CSS.escape(id)+'"] .word-picture-surface > img'),
     previewWordWrap: (drawingId, wrap) => {
       if (!wrap || !wordEditable()) { wrapPreview.clear(); return }
@@ -16774,6 +16783,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           {label:local(['预览','Preview']),icon:'eye',run:()=>frame.querySelector<HTMLButtonElement>('[data-word-image-preview]')?.click()},
           {label:local(['旋转','Rotate']),icon:'rotate-cw',children:wordPictureTurns(view,current),run:()=>{}},
           {...tools.item(['删除','Delete'],{kind:'word.deleteDrawing',drawingId},'trash-2'),separated:true},
+          {label:local(['图片压缩','Compress pictures']),icon:'minimize-2',run:()=>view.processWordPictures?.('compress',drawingId)},
           {label:local(['更改图片','Change picture']),icon:'image-up',run:()=>{},children:[{
             label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(view,frame,drawingId),
           }]},

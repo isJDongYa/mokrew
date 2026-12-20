@@ -10153,3 +10153,19 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .word-art-form [data-art-effect=reflection]::after { content:"A"; position:absolute; top:70%; color:var(--art-color); transform:scaleY(-1); mask-image:linear-gradient(transparent 72%,#0007); pointer-events:none }
 .word-art-preview { display:grid; place-items:center; background:white; border-radius:4px; overflow:hidden; padding:4px 0 16px }
 .word-art-preview > svg { max-height:86px }
+
+.word-settings.word-picture-batch { inline-size:min(730px,calc(100vw - 42px)) }
+.word-picture-batch .word-batch-note { color:var(--muted); margin:0; font-size:12px }
+.word-batch-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(305px,100%),1fr)); max-height:42vh;
+  overflow:auto; gap:8px; padding:2px; align-items:start }
+.word-batch-item { display:grid; grid-template-columns:84px minmax(0,1fr); border:1px solid var(--line);
+  border-radius:8px; gap:10px; padding:12px; align-items:center; min-height:84px }
+.word-batch-item[data-checked] { border-color:var(--focus); background:var(--selected) }
+.word-batch-item img { justify-self:center; max-width:84px; max-height:84px; object-fit:contain }
+.word-batch-item div { min-width:0; overflow-wrap:anywhere }
+.word-batch-item label { display:flex; align-items:center; gap:6px }
+.word-batch-item label:has(input[type=number]) { display:inline-flex; font-size:11px; margin-right:8px }
+.word-batch-item input[type=number] { width:55px }
+.word-batch-item span { display:block; font-size:12px; color:var(--muted); margin:5px 0; font-variant-numeric:tabular-nums }
+.word-batch-summary { font-variant-numeric:tabular-nums }
+.word-picture-batch .word-settings-error:empty { display:none }

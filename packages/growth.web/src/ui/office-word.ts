@@ -49,6 +49,7 @@ import type { WordTableBorderMode } from './word-table-border-tool.js';
 import { wordMarkKinds, wordMissingReferences, type WordMarkOptions } from './word-formatting-marks.js';
 import type { WordTablePen, WordPreviewTableBorder } from './word-table-border-panel.js';
 import {wordStyleSets} from './word-style-controls.js';
+import {pictureBatchMenu} from './word-picture-batch.js';
 import { wordPictureLayers, chooseWordPicture, wordPictureRibbon,wordPictureWrapActions,wordPictureTurns } from './word-picture.js';
 import type { WordPictureCropActions } from './word-picture.js';
 import { wordVectorIconTool } from './word-vector-icon.js';
@@ -2034,6 +2035,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         proofing && tools.action(['自动更正','AutoCorrect'],'replace',proofing.configure)),
       textTools().group,
       tools.group(['本地文档','Local document'],
+        pictureBatchMenu(view,word.trackChanges===true||protection.enforcement===true),
         view.wordExportPdf && tools.primary(tools.action(['输出为 PDF','Export PDF'],'file-down',view.wordExportPdf)),
         view.wordExportPdf && tools.menu(['输出工具','Export tools'],'folder-output',[
           {label:tools.label(['输出为 PDF','Export PDF']),icon:'file-down',run:view.wordExportPdf},

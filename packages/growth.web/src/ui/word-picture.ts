@@ -1,4 +1,5 @@
 import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
+import {pictureBatchMenu} from './word-picture-batch.js';
 import { wordSplitButton } from './word-split-button.js';
 import { wordAlignmentItems,wordGroupActions } from './word-grouping.js';
 import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js';
@@ -76,7 +77,8 @@ export function wordPictureTurns(view: OfficeView, picture: Fields) {
   return [view.tools.item(['向左旋转 90°','Rotate left 90°'],command(-90),'rotate-ccw'),
     view.tools.item(['向右旋转 90°','Rotate right 90°'],command(90),'rotate-cw'),
     view.tools.item(['水平翻转','Flip horizontally'],{kind:'word.setImageProperties',drawingId:picture.drawingId,flipH:!picture.flipH},'flip-horizontal'),
-    view.tools.item(['垂直翻转','Flip vertically'],{kind:'word.setImageProperties',drawingId:picture.drawingId,flipV:!picture.flipV},'flip-vertical')];
+    view.tools.item(['垂直翻转','Flip vertically'],{kind:'word.setImageProperties',drawingId:picture.drawingId,flipV:!picture.flipV},'flip-vertical'),
+    {label:view.tools.label(['旋转所有图片','Rotate pictures']),run:()=>view.processWordPictures?.('rotate',stringValue(picture.drawingId)),separated:true}];
 }
 
 export function wordPictureLayers(view:OfficeView,picture:Fields|undefined,peers:readonly string[],readOnly:boolean) {
@@ -250,6 +252,9 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
         { id: 'alt', label: ['图片说明', 'Image description'], type: 'textarea', value: stringValue(picture.alt) },
       ], readOnly ? undefined : values => update({ alt: values.alt ?? '' }))),
     tools.group(['大小','Size'],size,lock,resetSize,resetRotation,sizeWindow),
+    tools.group(['批量处理','Batch'],
+      tools.action(['图片压缩','Compress pictures'],'minimize-2',()=>view.processWordPictures?.('compress',drawingId),{disabled:readOnly||!!picture.vectorResourceId}),
+      pictureBatchMenu(view,readOnly,drawingId)),
     tools.group(['排列', 'Arrange'],
       tools.primary(tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false))),
       tools.menu(['旋转','Rotate'],'rotate-cw',readOnly?[]:wordPictureTurns(view,picture)),
