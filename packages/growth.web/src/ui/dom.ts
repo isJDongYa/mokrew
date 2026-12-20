@@ -258,12 +258,18 @@ export class Popups {
       wordTrigger.setAttribute('aria-expanded', 'true');
       wordTrigger.setAttribute('aria-haspopup', body.getAttribute('role') === 'menu' ? 'menu' : 'dialog');
     }
+    const hintGroup = passive && anchor instanceof HTMLElement ? anchor.closest('[data-hint-group]') : undefined;
     const update = () => {
       if (anchor instanceof HTMLElement && (!anchor.isConnected || !anchor.getClientRects().length)) {
         if (this.layers.at(-1)?.element === layer) this.close();
         return;
       }
-      const rect = typeof anchor === 'function' ? anchor() : anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
+      let rect = typeof anchor === 'function' ? anchor() : anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
+      if (hintGroup && rect) {
+        // Keep the hint aligned to its button without covering another row.
+        const bounds = hintGroup.getBoundingClientRect();
+        rect = { x: rect.x, width: rect.width, y: bounds.y, height: bounds.height };
+      }
       const view = window.visualViewport;
       let viewport = view ? { x: view.offsetLeft, y: view.offsetTop, width: view.width, height: view.height }
         : { x: 0, y: 0, width: innerWidth, height: innerHeight };
@@ -300,6 +306,7 @@ export class Popups {
     if (boundary) observer.observe(boundary);
     if (body.childElementCount === 1 && body.firstElementChild) observer.observe(body.firstElementChild);
     if (anchor instanceof HTMLElement) observer.observe(anchor);
+    if (hintGroup) observer.observe(hintGroup);
     window.addEventListener('resize', update);
     window.visualViewport?.addEventListener('resize', update);
     window.visualViewport?.addEventListener('scroll', update);

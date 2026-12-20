@@ -6,6 +6,7 @@ import {open,q,book,ribbon,sha} from './check-docx-story-paper-desktop.mjs';
 import {session as drawingSession} from './check-docx-shape-drawing-desktop.mjs';
 import {assertTestCopy} from './check-docx-t021-desktop.mjs';
 import {clickWordRibbon} from './docx-ribbon-controls.mjs';
+import {controlDriver,ocDropFixtures as hintFiles} from './check-docx-oc-controls-desktop.mjs';
 
 export {book};
 
@@ -419,4 +420,113 @@ export async function states(c){
   await v.save();await verify('cold',true);
   v.d.record('gallery-revisions',stateFiles[1],v.report);
   c.passed('UI-G009');
+}
+
+
+export {hintFiles};
+
+// Browser timestamps separate the 450 ms hover timer from the popup fade
+// and from CDP round trips. Remove the observers before editing the document.
+async function timeHints(c,t,names,tag,group){
+  const buttons=names.map(label=>ribbon+(group?' [data-word-control-set="'+group+'"]':'')+' button[aria-label="'+label+'"]');
+  await move(c,2,2);await t.idle();
+  const targets=await inspect(c,selectors=>selectors.map(s=>{
+    const b=document.querySelector(s),anchor=b.disabled?b.closest('.word-control-limit'):b;
+    const box=b.getBoundingClientRect(),x=box.x+box.width/2,y=box.y+box.height/2;
+    return {name:b.ariaLabel,disabled:b.disabled,keys:b.getAttribute('aria-keyshortcuts'),hint:anchor.dataset.hint,
+      x,y,box:box.toJSON(),hit:anchor.contains(document.elementFromPoint(x,y))};
+  }),buttons);
+  t.log(tag+' buttons',{targets});
+  for(const target of targets){
+    assert.ok(target.hit);assert.equal(target.disabled,group==='legacy');
+    if(group)assert.equal(target.keys,null);
+  }
+  if(group)assert.ok(close(targets[0].x,targets[1].x)&&targets[1].y>targets[0].y);
+  else{
+    const mac=process.platform==='darwin';
+    assert.equal(targets[0].keys,mac?'Meta+B':'Control+B');
+    assert.equal(targets[0].hint,'加粗 · '+(mac?'⌘B':'Ctrl+B'));
+  }
+  await inspect(c,buttons=>{
+    const controls=buttons.map(s=>document.querySelector(s));
+    const anchors=controls.map(b=>b.disabled?b.closest('.word-control-limit'):b);
+    const abort=new AbortController(),times=anchors.map(()=>({}));
+    for(const [i,b] of anchors.entries()){
+      b.addEventListener('pointerenter',()=>{times[i].enter=performance.now()},{signal:abort.signal});
+      b.addEventListener('pointerout',e=>{if(!b.contains(e.relatedTarget))times[i].leave=performance.now()},{capture:true,signal:abort.signal});
+    }
+    const observer=new MutationObserver(records=>{
+      const now=performance.now();
+      for(const record of records)for(const kind of ['addedNodes','removedNodes'])for(const layer of record[kind]){
+        const hint=layer.querySelector?.('.workbench-hint[role=tooltip]');
+        if(!hint)continue;
+        const i=anchors.findIndex(b=>b.dataset.hint===hint.textContent);
+        if(i<0)continue;
+        const time=times[i];
+        if(kind==='removedNodes'){time.removed=now;continue}
+        time.mounted=now;
+        Promise.all(hint.getAnimations().map(a=>a.finished)).then(()=>{time.opaque=performance.now()},()=>{});
+      }
+    });
+    observer.observe(document.body,{childList:true,subtree:true});
+    window.galleryHintTimes={times,stop(){observer.disconnect();abort.abort()}};
+    return true;
+  },buttons);
+  try{
+    for(const [i,target] of targets.entries()){
+      await move(c,target.x,target.y);
+      await c.until(()=>inspect(c,(i,text)=>!!window.galleryHintTimes.times[i].opaque&&
+        document.querySelector('.workbench-hint[role=tooltip]')?.textContent===text,i,target.hint),'tooltip '+target.name);
+      const placement=await inspect(c,(buttons,i)=>{
+        const hints=document.querySelectorAll('.workbench-hint[role=tooltip]'),h=hints[0],r=h.getBoundingClientRect();
+        const b=document.querySelector(buttons[i]),bounds=b.closest('[data-word-control-set]')??b;
+        const next=document.querySelector(buttons.at(-1)),n=next.getBoundingClientRect();
+        return {count:hints.length,text:h.textContent,rect:r.toJSON(),bounds:bounds.getBoundingClientRect().toJSON(),
+          within:r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight,
+          pointer:getComputedStyle(h).pointerEvents,clipped:h.scrollWidth>h.clientWidth||h.scrollHeight>h.clientHeight,
+          hit:(next.disabled?next.parentElement:next).contains(document.elementFromPoint(n.x+n.width/2,n.y+n.height/2))};
+      },buttons,i);
+      t.log(tag+' placement',{target,placement});
+      assert.equal(placement.count,1);assert.equal(placement.text,target.hint);assert.ok(placement.text.startsWith(target.name));
+      assert.ok(placement.within&&placement.hit&&!placement.clipped);assert.equal(placement.pointer,'none');
+      assert.ok(placement.rect.top>=placement.bounds.bottom||placement.rect.bottom<=placement.bounds.top);
+      assert.ok(close(placement.rect.left,target.box.left));
+      await t.shot(tag+'-'+i);
+    }
+    await move(c,2,2);
+    await c.until(()=>c.evaluate('!document.querySelector(".workbench-hint")&&window.galleryHintTimes.times.every(t=>t.removed)'),'tooltip hidden');
+    const times=await c.evaluate('window.galleryHintTimes.times');
+    const measurements=times.map(({enter,mounted,opaque,leave,removed},i)=>({name:names[i],delay:mounted-enter,
+      rendered:opaque-enter,hide:removed-leave,oldGoneBeforeNew:i===0||times[i-1].removed<mounted}));
+    t.log(tag+' milliseconds',{times,measurements});
+    for(const m of measurements){
+      assert.ok(m.delay>=425&&m.delay<2000&&m.rendered>=m.delay&&m.oldGoneBeforeNew,q(m));
+      assert.ok(m.hide>=0&&m.hide<100,q(m));
+    }
+    await t.shot(tag+'-left');
+  }finally{
+    await c.evaluate('window.galleryHintTimes.stop();delete window.galleryHintTimes');
+  }
+}
+
+export async function hints(c){
+  const t=await controlDriver(c,hintFiles[0],'gallery-hints'),{d}=t;
+  await t.focus();await t.press('开发工具','tools');
+  await d.observe(ribbon+' [data-office-tab="developer"][aria-selected="true"]');
+  const labels=['文本控件','下拉控件'];
+  await timeHints(c,t,labels,'developer','content');
+  await timeHints(c,t,['旧式复选框','旧式标签'],'disabled','legacy');
+  await t.press('关闭开发工具');await t.to('home');
+  await timeHints(c,t,['加粗'],'shortcut');
+  assert.deepEqual((await d.word()).blocks,t.word.blocks);assert.equal((await d.status()).cursor,0);
+  const title='站点复核',values=['待核','已核'];
+  await t.focus();await t.press('开发工具','tools');
+  const w=await t.submit(labels[1],{'标题':title,'选项（逗号分隔）':values.join(',')});
+  const check=word=>{
+    assert.equal(word.contentControls.length,t.word.contentControls.length+1);
+    const added=word.contentControls.find(item=>item.title===title);
+    assert.equal(added.type,'dropdown');assert.deepEqual(added.listItems.map(item=>item.displayText),values);
+    assert.deepEqual([added.selectedValue,added.text],['待核','待核']);
+  };
+  check(w);check((await t.cold('drop')).w);c.passed('UI-G010');
 }

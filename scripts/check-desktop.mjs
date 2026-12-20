@@ -566,6 +566,7 @@ try {
       galleryGlyphs: ['./check-docx-gallery-states-desktop.mjs','book','glyphs'],
       galleryStates: ['./check-docx-gallery-states-desktop.mjs','stateFiles','states'],
       galleryStyles: ['./check-docx-gallery-states-desktop.mjs','book','styles'],
+      galleryHints: ['./check-docx-gallery-states-desktop.mjs','hintFiles','hints'],
       gridUnits: ['./check-docx-grid-spacing-desktop.mjs','gridFiles','units'],
       gridUnitsTable: ['./check-docx-grid-spacing-desktop.mjs','gridFiles','unitsTable'],
       manuscript: ['./check-docx-grid-cells-desktop.mjs','book','manuscript'],

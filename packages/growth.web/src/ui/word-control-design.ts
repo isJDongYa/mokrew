@@ -373,6 +373,7 @@ export function renderWordControlIcons({tools}:OfficeView, controls:WordControlB
   // Disabled commands do not receive hover events. Give the hint its own
   // non-interactive anchor while leaving the actual button unavailable.
   for (const panel of [modern,embedded]) {
+    panel.dataset.hintGroup = '';
     for (const button of panel.querySelectorAll<HTMLButtonElement>('button:disabled')) {
       const anchor=element('span','word-control-limit');
       anchor.dataset.hint=button.dataset.hint;
