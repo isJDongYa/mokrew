@@ -41,6 +41,7 @@ export async function checkPdfCaretNavigationDesktop({activeDocument,call,deskto
   const cursor=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
   const native=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1,textHitGeometry:true})).content.pages[0];
   async function edit(needle,offset) {
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
     const point=await until(()=>evaluate(`(() => {
       const span=[...document.querySelectorAll(${JSON.stringify(targets)})].find(span=>span.textContent.includes(${JSON.stringify(needle)}));
       if (!span?.firstChild) return;
@@ -53,7 +54,11 @@ export async function checkPdfCaretNavigationDesktop({activeDocument,call,deskto
       await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount});
       await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount});
     }
-    await until(()=>evaluate('document.activeElement==='+ui(input)),'focus the actual native inline editor');
+    await until(()=>evaluate('document.activeElement==='+ui(input)),'focus the actual native inline editor').catch(async error=>{
+      console.log('inline click',needle,point,await evaluate('[document.activeElement?.tagName,document.elementFromPoint('+point.x+','+point.y+')?.outerHTML.slice(0,180)]'));
+      await shot('pdf-caret-focus-diagnostic');
+      throw error;
+    });
   }
   await resize(1510,930);
   await openOffice(caretFixture,canvas);

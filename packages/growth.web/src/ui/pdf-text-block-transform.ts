@@ -119,8 +119,13 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
     outlinePolygon.setAttribute('points',points);
     edge?.setAttribute('points',points);
     const w=surface.clientWidth,h=surface.clientHeight;
-    // Reserve the interior for selecting glyphs even at a small fit-to-page scale.
-    const compact=!!w && !!h && ((maxY-minY)*h<23 || (maxX-minX)*w<40);
+    const [, origin, , endTop] = corners;
+    const topToBottom = Math.hypot((corners[0]!.x - origin!.x) * w, (corners[0]!.y - origin!.y) * h);
+    const scale = topToBottom / Math.max(.001, top - bottom);
+    const fontSize = preview?.fontSize && preview.fontSize > 0 ? preview.fontSize : 12;
+    // The 8 px move edge can cover the first line of a tall multiline block
+    // when the entire page is fitted to a narrow reading pane.
+    const compact=!!w && !!h && ((maxY-minY)*h<23 || (maxX-minX)*w<40 || (!!preview && fontSize*scale<10));
     frame.toggleAttribute('data-pdf-compact-block',compact);
     const move = handles.get('move');
     const middle=(minX+maxX)/2;
@@ -170,13 +175,8 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
     if (!ghost || !preview) return;
     ghost.hidden = !draft;
     if (!draft) return;
-    const [, origin, , endTop] = corners;
     const alongX = (endTop!.x - origin!.x) * frame.clientWidth;
     const alongY = (endTop!.y - origin!.y) * frame.clientHeight;
-    const topToBottom = Math.hypot((corners[0]!.x - origin!.x) * frame.clientWidth,
-      (corners[0]!.y - origin!.y) * frame.clientHeight);
-    const scale = topToBottom / Math.max(.001, top - bottom);
-    const fontSize = preview.fontSize && preview.fontSize > 0 ? preview.fontSize : 12;
     const sx=scaleGlyphs ? (right-left)/(bounds[2]-bounds[0]) : 1;
     const sy=scaleGlyphs ? (top-bottom)/(bounds[3]-bounds[1]) : 1;
     mark(ghost, origin!);
