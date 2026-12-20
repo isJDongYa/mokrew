@@ -2823,6 +2823,7 @@ try {
       pdfLocalLayers: ['./check-pdf-local-desktop.mjs', 'pdfLocalLayersFixtures', 'checkPdfLocalLayersDesktop'],
       pdfBatchOcr: ['./check-pdf-local-desktop.mjs', 'pdfBatchOcrFixtures', 'checkPdfBatchOcrDesktop'],
       pdfRestrictedRegion: ['./check-pdf-local-desktop.mjs','pdfRegionTextFixtures','checkPdfRestrictedRegionDesktop'],
+      pdfRevisionCopy: ['./check-pdf-local-desktop.mjs','pdfRevisionFiles','checkRevisionCopy'],
       pdfPublicSamples: ['./check-pdf-local-desktop.mjs','publicSamples','checkPublicSamples'],
       pdfConfidence: ['./check-pdf-local-desktop.mjs','confidenceSamples','checkConfidence'],
       pdfRegionText: ['./check-pdf-local-desktop.mjs', 'pdfRegionTextFixtures', 'checkPdfRegionTextDesktop'],

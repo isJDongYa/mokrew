@@ -3149,28 +3149,45 @@ export class Documents {
     return { path: target, name: basename(target), size: protectedCopy.length };
   }
 
+  private async publishPdfRevision<T>(entry:DocumentEntry,request:{revision:unknown;signal:AbortSignal;checkScope:()=>void}|undefined,
+    publish:(bytes:Buffer)=>T) {
+    if(entry.pdfXrefCompanions?.length)throw new Error('此 PDF 需要配套交叉引用文件，请在该文件所在目录保存。');
+    request?.signal.throwIfAborted();
+    if(request?.revision!==undefined&&entry.revision!==request.revision)
+      throw new Error('PDF 版本已更改，请确认当前文档后重新下载。');
+    const provider=await this.engine(entry);
+    const verify=this.sessions.guard(entry,provider);
+    verify(this.get(entry.id));
+    const bytes=Buffer.from(await provider.serialize(entry.id,this.historyLength(entry)===0));
+    // Keep the binding check and publication together, including when the destination is a new file.
+    request?.signal.throwIfAborted();
+    request?.checkScope();
+    verify(this.get(entry.id));
+    return publish(bytes);
+  }
+
+  async savePdfRevision(id:string,target:string,request:{revision:unknown;signal:AbortSignal;checkScope:()=>void}){
+    const source=this.get(id);
+    if(source.format!=='pdf'||extname(target).toLowerCase()!=='.pdf'||target===source.path)
+      throw new Error('请为 PDF 副本选择另一条 .pdf 路径。');
+    if(source.revision!==request.revision)throw new Error('PDF 已修改，请重新选择要保存的修订。');
+    if(this.files.existsSync(target))throw new Error('另存目标已存在，请更换文件名。');
+    return this.publishPdfRevision(source,request,bytes=>{
+      this.files.atomicWriteNew(target,bytes);
+      return {name:basename(target),path:target,size:bytes.length,revision:source.revision};
+    });
+  }
+
   async download(id: string, context?: ToolContext,
     request?: {revision:unknown;signal:AbortSignal;checkScope:()=>void}): Promise<ReturnType<Resources['describe']>> {
     const entry = this.get(id);
-    if (entry.pdfXrefCompanions?.length) throw new Error('此 PDF 需要配套交叉引用文件，请在该文件所在目录保存。');
-    let bytes:Buffer;
-    if (entry.format==='pdf') {
-      request?.signal.throwIfAborted();
-      if (request?.revision!==undefined && entry.revision!==request.revision) {
-        throw new Error('PDF 版本已更改，请确认当前文档后重新下载。');
-      }
-      const provider=await this.engine(entry);
-      const verify=this.sessions.guard(entry,provider);
-      verify(this.get(id));
-      bytes=Buffer.from(await provider.serialize(id,this.historyLength(entry)===0));
-      // Publish only after checking both the initiating view and the AST binding.
-      request?.signal.throwIfAborted();
-      request?.checkScope();
-      verify(this.get(id));
-    } else bytes=await this.serialized(id);
-    const asset = this.resources.create(entry.name, bytes,
-      context ? this.tools.scope(context) : { workspaceId: entry.workspaceId, sessionId: entry.sessionId });
-    return this.resources.describe(asset.id);
+    const publish=(bytes:Buffer)=>{
+      const asset = this.resources.create(entry.name, bytes,
+        context ? this.tools.scope(context) : { workspaceId: entry.workspaceId, sessionId: entry.sessionId });
+      return this.resources.describe(asset.id);
+    };
+    if (entry.format==='pdf')return this.publishPdfRevision(entry,request,publish);
+    return publish(await this.serialized(id));
   }
   // A clean tab close may shed the parsed tree, never the persistent record.
   // The next preview rebuilds the same id through engine() and refreshSource().
@@ -3655,6 +3672,11 @@ export const documentOperations = {
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
+    if(args.copy==='pdf-revision'){
+      const context=owner.context(args,signal);
+      const target=owner.tools.path(context,args.path,{mode:'write',followTargetSymlink:false});
+      return owner.savePdfRevision(id,target,{revision:args.revision,signal,checkScope:()=>documentId(owner,args,signal)});
+    }
     if(args.copy==='pdf-finalized'){
       const path=owner.tools.path(owner.context(args,signal),args.path);
       return owner.savePdfFinalization(id,path,args,signal);

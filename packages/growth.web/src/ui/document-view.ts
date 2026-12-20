@@ -3939,6 +3939,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     : signature.status === 'invalid'
       ? local(['签名失效', 'Invalid signature'])
       : local(['签名状态无法验证', 'Signature status unavailable']);
+  async function newPdfCopy(){
+    await commitInput(true);
+    await pdfReader?.commitTextEdit();
+    await flushPdfFieldValue();
+    await pendingMutation;
+    const source=document,signal=request?.signal;
+    if(source?.format!=='pdf'||!signal||signal.aborted)return;
+    const label=local(['新建副本','Create a copy']);
+    const suffix=source.dirty?local(['（含未保存修改）',' including unsaved edits']):'';
+    let created='';
+    openPathPicker(app,{
+      kind:'save',title:label,accept:app.tr('save'),workspace:scope.workspace,
+      name:source.name.replace(/\.pdf$/iu,'')+'-copy.pdf',path:source.path,
+      notice:local(['从 '+source.name+' 的当前修订 '+source.revision+suffix+' 新建副本。原标签及其修改保留。',
+        'Copy '+source.name+' revision '+source.revision+suffix+'. The original tab keeps its edits.']),
+      confirm:async([path])=>{
+        const result=await app.api<{path:string}>('document.save',{...scope,path,copy:'pdf-revision',revision:source.revision},signal);
+        created=result.path;
+      },
+      accepted:()=>app.openPath(created,tab.workspaceId,undefined,tab),
+    });
+  }
   function saveCurrentAs(): void {
     app.act(async () => {
       if (document?.format === 'pptx') await flushSlideEdits();
@@ -4247,6 +4269,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         run: () => app.act(printDocument) }] : []),
       { fileCommand: 'download' as const, label: local(['下载原格式', 'Download in original format']), icon: 'download', run: () => download.click() },
       ...(item.format === 'pdf' ? [
+        { label:local(['新建副本','Create a copy']),icon:'copy',run:()=>app.act(newPdfCopy) },
         { label: local(['导出全文纯文本', 'Export full text']), icon: 'file-text', run: () => app.act(() => exportPdf('text')) },
         { label: local(['文档定稿', 'Finalize document']), icon: 'file-check', run: () => app.act(finalizePdf) },
       ] : []),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {copyFileSync,readFileSync,existsSync} from 'node:fs';
+import {copyFileSync,readFileSync,existsSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -1037,12 +1037,9 @@ export async function checkPdfLocalMarkedDesktop(ctx){
   console.log('PDF-L134',file,raw.length,'bytes, one revision, 4 absent, RIGHT SURVIVES');
   await shot('pdf-L134-reopened');
 }
-export async function checkPdfLocalCloseDesktop(ctx){
-  const {hit,call,ui,until,evaluate,project,shot,openOffice,savedChecklistSamples,valueOf}=ctx;
-  await editReady(ctx,A,1);
-  const original=readFileSync(join(project,A));
-  const text=async()=> (await read(ctx)).map(t=>t.text).join('');
-  const change=async()=>{
+async function changeLocalWord(ctx){
+    const {evaluate,ui,call,until}=ctx;
+    const text=async()=> (await read(ctx)).map(t=>t.text).join('');
     await openText(ctx,'BOLD ',1);
     const body=await evaluate(ui(input)+'.value');
     const offset=body.indexOf('BOLD');
@@ -1059,7 +1056,13 @@ export async function checkPdfLocalCloseDesktop(ctx){
     assert.ok((await text()).includes('Plain BOLD Italic'));
     await historyStep(ctx,'重做',1);
     assert.ok((await text()).includes('Plain RED Italic'));
-  };
+}
+export async function checkPdfLocalCloseDesktop(ctx){
+  const {hit,ui,until,evaluate,project,shot,openOffice,savedChecklistSamples,valueOf}=ctx;
+  await editReady(ctx,A,1);
+  const original=readFileSync(join(project,A));
+  const text=async()=> (await read(ctx)).map(t=>t.text).join('');
+  const change=()=>changeLocalWord(ctx);
   const prompt=async()=>{
     await hit('close the modified page',tabClose);
     await until(()=>evaluate(ui(closeDialog.trim())+'?.textContent.includes('+JSON.stringify(A)+')'),'identify the edited file');
@@ -5128,4 +5131,55 @@ async function checkRegionSources(ctx,amount){
       for(const f of [file,other])assert.deepEqual(readFileSync(join(project,f)),data);
     }
   }
+}
+export const pdfRevisionFiles=[A,E];
+export async function checkRevisionCopy(ctx){
+  const {activeDocument,host,hit,until,evaluate,ui,shot,valueOf,project,savedChecklistSamples}=ctx;
+  const other=join(project,'other'),out='pdf-revision-copy.pdf',stale=join(project,'stale.pdf');
+  mkdirSync(other,{recursive:true});
+  copyFileSync(join(project,E),join(other,A));
+  const original=readFileSync(join(project,A)),second=readFileSync(join(other,A));
+  await editReady(ctx,A,1);
+  const source=await activeDocument(),status=id=>host.runtime.dispatch('document.status',{id});
+  const before=await status(source);
+  await changeLocalWord(ctx);
+  const edited=await status(source);
+  assert.ok(edited.dirty&&edited.revision!==before.revision);
+  await assert.rejects(host.runtime.dispatch('document.save',{id:source,path:stale,copy:'pdf-revision',revision:before.revision}),/修订/);
+  assert.equal(existsSync(stale),false);
+  await hit('file menu','.office-file-menu');
+  await hit('copy current revision','[role=menuitem][aria-label="新建副本"]');
+  const picker='.path-picker[open] ',notice=picker+'.path-picker-notice';
+  const label=await until(()=>evaluate(ui(notice)+'?.textContent'),'copy source and revision are visible');
+  assert.ok(label.includes(A)&&label.includes('当前修订 '+edited.revision+'（含未保存修改）'),label);
+  async function save(path,name) {
+    const field=picker+'.path-picker-toolbar input';
+    await valueOf(field,path);
+    await evaluate(ui(field)+'.form.requestSubmit()');
+    await until(()=>evaluate(ui(field)+'?.value==='+JSON.stringify(path)+'&&'+ui(picker+'.path-picker-list')+'?.getAttribute("aria-busy")==="false"'),'choose destination');
+    await valueOf(picker+'.path-picker-details input',name);
+    await hit('save PDF copy',picker+'.path-picker-accept:not(:disabled)');
+  }
+  await save(other,A);
+  await until(()=>evaluate(ui(picker+'.path-picker-error:not([hidden])')+'?.textContent.includes("另存目标已存在")'),'same name conflict');
+  await shot('pdf-revision-conflict');
+  assert.deepEqual(readFileSync(join(other,A)),second);
+  await save(project,out);
+  const title=name=>'.tab button.title[aria-label='+JSON.stringify(name)+']';
+  await until(()=>evaluate('Boolean('+ui('.tab[data-active=true] '+title(out).slice(5))+'&&'+ui(title(A))+'&&'+ui(page(1))+')'),'both original and copy have a tab');
+  const copy=await activeDocument();
+  assert.notEqual(copy,source);
+  assert.equal((await status(copy)).dirty,false);
+  assert.equal((await status(source)).dirty,true);
+  assert.equal((await status(source)).revision,edited.revision);
+  await ctx.toggleMax(false);
+  await shot('pdf-revision-tabs');
+  copyFileSync(join(project,out),join(savedChecklistSamples,out));
+  await refreshFiles(ctx);
+  await ctx.reopenSavedOffice(out,page(1));
+  assert.ok((await read(ctx)).map(t=>t.text).join('').includes('Plain RED Italic'));
+  assert.deepEqual(readFileSync(join(project,A)),original);
+  assert.deepEqual(readFileSync(join(other,A)),second);
+  console.log('PDF revision copy',label,'stale rejected, independent tabs, reopened',out);
+  await shot('pdf-revision-reopen');
 }
