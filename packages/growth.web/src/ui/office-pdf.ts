@@ -1,3 +1,4 @@
+import {markPdfHelp} from './pdf-local-help.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import { element } from './dom.js';
 import { pdfTableEditor } from './pdf-table.js';
@@ -1527,5 +1528,5 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       placedImage({ rotation: numeric(imagePlacement.rotation) + 90 })), tools.command(['顺时针旋转图片', 'Rotate image right'], 'rotate-cw',
       placedImage({ rotation: numeric(imagePlacement.rotation) - 90 })), tools.command(['水平翻转图片', 'Flip image horizontally'], 'flip-horizontal',
       placedImage({ flipX: imagePlacement.flipX !== true })))), contextual: true });
-  return tabs;
+  return markPdfHelp(tools.app,tabs);
 }

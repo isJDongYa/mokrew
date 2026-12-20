@@ -307,6 +307,7 @@ import { showPdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfOcrBox, PdfOcrResult } from './pdf-ocr-panel.js';
 import { showPdfTextExport,type TextSelection } from './pdf-text-output.js';
+import {openPdfHelp} from './pdf-local-help.js';
 import { showPdfVisualErase } from './pdf-visual-erase.js';
 import { showPdfImageOutput, showPdfPageCapture } from './pdf-image-output.js';
 import { createPdfScanPanel } from './pdf-scan-panel.js';
@@ -3314,6 +3315,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (changedTarget) scheduleRibbon();
   }, { signal: viewEvents.signal });
   window.addEventListener('keydown',event=>{
+    if (event.key==='F1' && document?.format==='pdf' && host.offsetWidth && request) {
+      openPdfHelp(event,ribbon,app,request.signal);
+      return;
+    }
     if (event.key==='Escape' && !event.isComposing && host.offsetWidth && brushLabel()
       && !window.document.querySelector('dialog[open],.form-popover,.menu')) {
       event.preventDefault();
