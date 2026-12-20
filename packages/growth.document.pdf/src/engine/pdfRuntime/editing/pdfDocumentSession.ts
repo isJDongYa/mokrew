@@ -22,7 +22,7 @@ import { createPdfReplyAnnotationEntries, requiredPdfAnnotationRef, validatePdfA
 import { pdfAnnotationTimestampEntries, updatePdfAnnotationReviewMetadataEntries, validatePdfAnnotationReviewMetadataCommand } from './pdfAnnotationReviewEditing.js';
 import { existingPdfAnnotationContext as existingAnnotationContext, validateExistingPdfAnnotationUpdate,
     writablePdfAnnotationContext } from './pdfAnnotationEditingContext.js';
-import { pdfDecorationMetadata, pdfDecorationOperations, reflowPdfFolios, replacePdfDecorations, validatePdfDecoration, removePdfWatermark, selectedPdfWatermark } from './pdfPageDecorations.js';
+import { pdfDecorationMetadata, pdfDecorationOperations, reflowPdfFolios, replacePdfDecorations, validatePdfDecoration, removePdfDecoration, selectedPdfDecoration } from './pdfPageDecorations.js';
 import { buildPdfOutlineFonts } from './pdfOutlineFonts.js';
 import { isolatePdfPageOverlayState } from './pdfPageOverlayState.js';
 import { validatePdfPageLabelCommand, writePdfPageLabelRanges } from './pdfPageLabelEditing.js';
@@ -412,8 +412,8 @@ function validatePdfCommand(model, command) {
         return;
     }
     validateCurrentPageNumber(command.pageNumber, pageCount);
-    if (command.kind==='pdf.removePageWatermark') {
-        selectedPdfWatermark(model,model.getPages()[command.pageNumber-1],command);
+    if (command.kind==='pdf.removePageWatermark'||command.kind==='pdf.removePageDecoration') {
+        selectedPdfDecoration(model,model.getPages()[command.pageNumber-1],command);
         return;
     }
     if (command.kind === 'pdf.transformPageContent') return validatePdfContentTransform(command);
@@ -767,7 +767,7 @@ function planPdfMutation(model, commands, environmentBonds) {
     const pagePresentation = new Map();
     let openView;
     const pageText = new Map();
-    const watermarkDeletes = new Map();
+    const decorationDeletes = new Map();
     const pageVectors = new Map();
     const pageTextReplacements = new Map();
     const contentStreams = [];
@@ -966,8 +966,12 @@ function planPdfMutation(model, commands, environmentBonds) {
             list.push(command);
             pageVectors.set(key, list);
         }
-        else if (command.kind==='pdf.removePageWatermark') {
-            watermarkDeletes.set(pageObjectKey(virtualPages[command.pageNumber-1]),command);
+        else if (command.kind==='pdf.removePageWatermark'||command.kind==='pdf.removePageDecoration') {
+            const key=pageObjectKey(virtualPages[command.pageNumber-1]);
+            const list=decorationDeletes.get(key)??[];
+            if(list.some(item=>item.nodeId===command.nodeId))throw new Error('同一装饰不能重复移除。');
+            list.push(command);
+            decorationDeletes.set(key,list);
         }
         else if (command.kind === 'pdf.appendText') {
             const key = pageObjectKey(virtualPages[command.pageNumber - 1]);
@@ -1086,7 +1090,7 @@ function planPdfMutation(model, commands, environmentBonds) {
     let appendedTextFontRef = null;
     const pageSurfaceImages = new Map();
     const touchedPages = new Set([...annotations.keys(), ...annotationDeletes.keys(), ...pageGeometry.keys(), ...pagePresentation.keys(), ...pageTabOrders.keys(),
-        ...pageText.keys(), ...watermarkDeletes.keys(), ...pageImageReplacements, ...pageImageAdditions.keys(), ...pageImageOccurrenceEdits.keys(), ...pageSurfaces.keys(), ...pageVectors.keys()]);
+        ...pageText.keys(), ...decorationDeletes.keys(), ...pageImageReplacements, ...pageImageAdditions.keys(), ...pageImageOccurrenceEdits.keys(), ...pageSurfaces.keys(), ...pageVectors.keys()]);
     for (const page of virtualPages) {
         const pageKey = pageObjectKey(page);
         if (!rebuildPageTree && !page.blank && !page.created && !touchedPages.has(pageKey)) continue;
@@ -1237,7 +1241,7 @@ function planPdfMutation(model, commands, environmentBonds) {
         }
         const tabOrder = pageTabOrders.get(pageKey);
         if (tabOrder) writePdfTabOrder(model, entries, tabOrder);
-        if (watermarkDeletes.has(pageKey)) removePdfWatermark(model,page,entries,watermarkDeletes.get(pageKey));
+        for (const target of decorationDeletes.get(pageKey)??[]) removePdfDecoration(model,page,entries,target);
         const textAdditions = pageText.get(pageKey) ?? [];
         if(textAdditions.length||pageImageAdditions.has(pageKey)){
             if(textAdditions.length)replacePdfDecorations(model,page,entries,textAdditions);

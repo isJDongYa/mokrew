@@ -135,3 +135,40 @@ test('Watermark outlines and Unicode survive first and last page preview, histor
     save('unicode-marks',{name,source,previews,output,checked,original});
   });
 }));
+
+test('PDF-K-LOCAL-026 moving a page preserves scoped decoration replacements and same-text body runs',()=>setup(async ctx=>{
+  await ready(ctx,48,async({status,apply,view,q,restored,saveAs,name,source})=>{
+    const mark=(pageNumber,role,text)=>({operation:'appendText',pageNumber,text,fontSize:11,x:57,y:80,
+      decoration:{role,id:'edition'}});
+    const body={operation:'appendText',pageNumber:1,text:'8',fontSize:15,x:82,y:160};
+    const batch=(...edits)=>apply({operation:'batch',edits});
+    const targets=async role=>(await view('page-decorations',{role})).targets;
+    const page=async number=>(await q('page',{page:number})).decorations?.map(d=>[d.decoration.role,d.text])??[];
+    const text=async()=> (await view('workbench',{page:2})).pages[0].textItems.filter(i=>i.text==='8').map(i=>i.fontSize);
+    const remove=async role=>({operation:'removePageDecoration',role,...(await targets(role)).find(i=>i.pageNumber===2)});
+    await batch(body,mark(1,'page-number','8'),mark(1,'header','Old'),mark(1,'footer','8'),mark(2,'header','Other'));
+    await apply({operation:'movePage',pageNumber:1,position:2});
+    assert.deepEqual(await page(1),[['header','Other']]);
+    await apply(mark(2,'header','New'));
+    assert.deepEqual(await page(2),[['page-number','8'],['footer','8'],['header','New']]);
+    await restored(async()=>assert.ok((await page(2)).some(([,t])=>t==='Old')),
+      async()=>assert.ok((await page(2)).some(([,t])=>t==='New')));
+    const number=await remove('page-number'),header=await remove('header');
+    const start=await status();
+    for(const edit of [{...header,role:'footer'},{...number,nodeId:'stale'},{...header,role:'body'}])
+      await assert.rejects(apply(edit),/装饰/);
+    await assert.rejects(batch(number,number),/第 2 项.*页面装饰/);
+    assert.deepEqual(await status(),start);
+    await batch(number,header);
+    const check=async()=>{
+      assert.deepEqual(await page(1),[['header','Other']]);
+      assert.deepEqual(await page(2),[['footer','8']]);
+      assert.deepEqual((await text()).sort(),[11,15]);
+    };
+    await check();
+    await restored(async()=>assert.equal((await page(2)).length,3),check);
+    const output=await saveAs('decorations');
+    await check();
+    save('decorations',{name,source,output,number,header,kept:await page(2)});
+  });
+}));

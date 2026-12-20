@@ -108,14 +108,19 @@ export function readPdfPageDecorations(model:RecordValue,page:RecordValue) {
     });
 }
 
-type WatermarkSelection={groupId:string;nodeId:string};
+type DecorationSelection={kind:string;role?:Role;groupId:string;nodeId:string};
+function decorationRole(role:unknown):Role {
+    if(typeof role!=='string'||!Object.hasOwn(subtypes,role))throw new Error('请选择可识别的页面装饰类型。');
+    return role as Role;
+}
 
-export function pdfWatermarkTargets(model:RecordValue, signal?:AbortSignal) {
+export function pdfDecorationTargets(model:RecordValue, requested:unknown, signal?:AbortSignal) {
+    const role=decorationRole(requested);
     const targets:{pageNumber:number;groupId:string;nodeId:string;text:string}[]=[];
     const ambiguous:number[]=[];
     for(const [index,page] of model.getPages().entries()){
         signal?.throwIfAborted();
-        const marks=readPdfPageDecorations(model,page).filter(item=>item.decoration.role==='watermark');
+        const marks=readPdfPageDecorations(model,page).filter(item=>item.decoration.role===role);
         const seen=new Set<string>(),duplicates=new Set<string>();
         for(const {decoration:{id}} of marks){
             if(seen.has(id))duplicates.add(id);
@@ -175,17 +180,19 @@ export function pdfWatermarkCopyPlan(model:RecordValue,requested:unknown,spec:Re
     return {written,skipped,edits};
 }
 
-export function selectedPdfWatermark(model:RecordValue,page:RecordValue,selection:WatermarkSelection) {
-    const matches=readPdfPageDecorations(model,page).filter(item=>item.decoration.role==='watermark'
+export function selectedPdfDecoration(model:RecordValue,page:RecordValue,selection:DecorationSelection) {
+    const role=selection.kind==='pdf.removePageWatermark'?'watermark':decorationRole(selection.role);
+    const matches=readPdfPageDecorations(model,page).filter(item=>item.decoration.role===role
         &&item.decoration.id===selection.groupId);
     const target=matches[0];
     if(matches.length!==1||!target||typeof selection.nodeId!=='string'||target.nodeId!==selection.nodeId)
-        throw new Error('未找到唯一可分离的水印，请重新选择。正文、页眉和不可区分的文字不会删除。');
+        throw new Error(role==='watermark'?'未找到唯一可分离的水印，请重新选择。正文、页眉和不可区分的文字不会删除。'
+            :'未找到唯一可分离的页面装饰，请重新选择。正文和其他组不会删除。');
     return target;
 }
 
-export function removePdfWatermark(model:RecordValue,page:RecordValue,entries:RecordValue,selection:WatermarkSelection) {
-    const {ref}=selectedPdfWatermark(model,page,selection);
+export function removePdfDecoration(model:RecordValue,page:RecordValue,entries:RecordValue,selection:DecorationSelection) {
+    const {ref}=selectedPdfDecoration(model,page,selection);
     const kept=contents(model,entries.Contents).filter(item=>item?.kind!=='ref'
         ||item.objectNumber!==ref[0]||item.generationNumber!==ref[1]);
     if(kept.length)entries.Contents=kept;

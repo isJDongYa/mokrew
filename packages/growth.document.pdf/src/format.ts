@@ -1017,11 +1017,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         return { ...details, stage:'compiled-and-reopened', checks, digest:createHash('sha256').update(bytes).digest('hex'),
           size: bytes.length, base64: bytes.toString('base64') };
       }
-      if(request.view==='page-watermarks'){
+      if(request.view==='page-watermarks'||request.view==='page-decorations'){
         if(!ast||certification||legacyPageReorderOnly||access?.copy===false||access?.modify===false)
           throw new Error('当前 PDF 不允许管理水印。');
-        const {pdfWatermarkTargets}=await import('./engine/pdfRuntime/editing/pdfPageDecorations.js');
-        return pdfWatermarkTargets(ast.model,signal);
+        const {pdfDecorationTargets}=await import('./engine/pdfRuntime/editing/pdfPageDecorations.js');
+        return pdfDecorationTargets(ast.model,request.view==='page-watermarks'?'watermark':request.role,signal);
       }
       if (request.view==='page-label-draft') {
         if(!ast || certification || legacyPageReorderOnly || access?.modify===false)
@@ -1045,7 +1045,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         }
         const edit=record(request.edit,replacing ? 'PDF 图片替换' : 'PDF 页面装饰');
         const page=request.page;
-        const allowed=recognizing?['writeOcrTextLayer','writeOcrEditableBlocks']:replacing ? ['replaceImageOccurrence'] : ['appendText','setPageBackground','addImageWatermark','removePageWatermark'];
+        const allowed=recognizing?['writeOcrTextLayer','writeOcrEditableBlocks']:replacing ? ['replaceImageOccurrence'] : ['appendText','setPageBackground','addImageWatermark','removePageWatermark','removePageDecoration'];
         if (typeof page!=='number' || !Number.isSafeInteger(page) || page<1 || page>document.document.pages.length
           || !allowed.includes(String(edit.operation))) {
           throw new RangeError(replacing ? 'PDF 图片替换范围无效。' : 'PDF 页面装饰预览范围无效。');

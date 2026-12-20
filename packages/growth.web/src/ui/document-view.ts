@@ -8673,12 +8673,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             }
             return edit.operation==='setPageLabelRange' ? {...result.content,revision} : result.content;
           },
-          async watermarks(signal){
+          async decorations(role,signal){
             const revision=document?.revision;
-            const result=await get({view:'page-watermarks'},signal);
+            const result=await get({view:'page-decorations',role},signal);
             signal.throwIfAborted();
             if(result.document.revision!==revision||document?.revision!==revision)
-              throw new Error(local(['PDF 已变化，请重新选择水印。','The PDF changed. Select the watermark again.']));
+              throw new Error(local(['PDF 已变化，请重新选择页面装饰。','The PDF changed. Select the decoration again.']));
             return {...result.content,revision};
           },
           async commit(edit,revision,signal) {
@@ -8687,7 +8687,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (live.revision!==revision || document?.revision!==revision || document.mode!=='edit') {
               throw new Error(edit.operation==='setPageLabelRange'
                 ? local(['PDF 已修改，请重新预览页标签。','The PDF changed. Preview the page labels again.'])
-                : local(['PDF 已变化，请重新选择水印。','The PDF changed. Select the watermark again.']));
+                : local(['PDF 已变化，请重新选择页面装饰。','The PDF changed. Select the decoration again.']));
             }
             // applyCommand captures this revision synchronously. The session checks it again at dispatch.
             await applyCommand({edit});

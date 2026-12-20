@@ -393,6 +393,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         : pageBoundsFields),
       field('group',['组名（同组替换）','Group (replace same group)'],kind),
       field('parity',['应用到','Apply to'],'all'),
+      ...(kind==='header'||kind==='footer'?[field('alignment',['对齐方式','Alignment'],'left','text',[
+        ['left',['左对齐','Left']],['center',['居中','Center']],['right',['右对齐','Right']]])]:[]),
       ...(kind==='page-number'?[field('numbering',['全册编号策略','Whole document numbering'],'sequence')]:[]),
       field('text', numbered ? ['前缀', 'Prefix'] : ['文字', 'Text']),
       ...(numbered ? [field('number', ['从此编号开始', 'Start at number'], '1', 'number')] : []),
@@ -404,23 +406,25 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       field('angle',['旋转角度','Rotation (degrees)'],kind==='watermark'?'28':'0','number'),
       field('opacity',['不透明度（%）','Opacity (%)'],'100','number'),
     ], values => pdfDecorationCommands(snapshot, kind, { first: Number(values.first), last: Number(values.last),
-      group:values.group,parity:values.parity,numbering:values.numbering,
+      group:values.group,parity:values.parity,numbering:values.numbering,alignment:values.alignment,
       text: values.text ?? '', number: Number(values.number), digits: Number(values.digits), fontSize: Number(values.size),
       color: rgb(values.color ?? '#222222'),offsetX:Number(values.offsetX),offsetY:Number(values.offsetY),
       angle:Number(values.angle),opacity:Number(values.opacity)/100 }));
   };
-  const removeWatermark=tools.action(['删除水印','Remove watermark'],'eraser',anchor=>{
+  const removeDecoration=(role:PdfDecoration,caption:Caption)=>tools.action(caption,'eraser',anchor=>{
+    const watermark=role==='watermark';
     const preview=review?.previewDecoration;
     if(!preview)return;
     const bounds=anchor.getBoundingClientRect();
     tools.app.popups.close();
     tools.app.act(async()=>{
-      const result=await preview.watermarks(preview.signal);
+      const result=await preview.decorations(role,preview.signal);
       if(preview.signal.aborted)return;
       const targets=records(result.targets);
       if(!targets.length){
-        tools.app.alert(tools.label(['未找到可独立删除的水印。正文、页眉和不可区分的内容均会保留。',
-          'No separate watermark was found. Text, headers and unrecognized content are preserved.']));
+        tools.app.alert(tools.label(watermark?['未找到可独立删除的水印。正文、页眉和不可区分的内容均会保留。',
+          'No separate watermark was found. Text, headers and unrecognized content are preserved.']
+          :['未找到该类型的独立页面装饰。','No separate decorations of this type were found.']));
         return;
       }
       const groups=new Map<string,Fields[]>();
@@ -435,7 +439,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       });
       const first=targets.find(item=>item.pageNumber===pageNumber)??targets[0]!;
       showPdfDecorationForm(tools,bounds,[
-        field('group',['选择水印组','Watermark group'],stringValue(first.groupId),'text',choices),
+        field('group',watermark?['选择水印组','Watermark group']:['选择装饰组','Decoration group'],stringValue(first.groupId),'text',choices),
         field('first',['起始页','First page'],'1','number'),field('last',['结束页','Last page'],String(total),'number'),
         field('parity',['应用到','Apply to'],'all'),
       ],values=>{
@@ -445,16 +449,18 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         const edits=(groups.get(values.group??'')??[]).flatMap(({pageNumber,groupId,nodeId})=>{
           const n=numeric(pageNumber);
           return n<from||n>to||values.parity!=='all'&&n%2!==Number(values.parity==='odd')
-            ? []:[{operation:'removePageWatermark',pageNumber,groupId,nodeId}];
+            ? []:[{operation:watermark?'removePageWatermark':'removePageDecoration',role,pageNumber,groupId,nodeId}];
         });
-        if(!edits.length)throw new Error(tools.label(['选中的页内无可分离水印。','No separate watermark in this range.']));
+        if(!edits.length)throw new Error(tools.label(watermark?['选中的页内无可分离水印。','No separate watermark in this range.']:['所选页内没有此装饰。','No such decoration on the selected pages.']));
         return {operation:'batch',edits};
       },preview.inspect,{page:numeric(first.pageNumber),total,signal:preview.signal,automatic:true,
-        note:tools.label(['只移除选中组的独立水印，正文、页眉和不可区分的内容会保留。',
-          'Remove only the selected separate watermark. Text, headers and ambiguous content are preserved.']),
+        note:tools.label(watermark?['只移除选中组的独立水印，正文、页眉和不可区分的内容会保留。',
+          'Remove only the selected separate watermark. Text, headers and ambiguous content are preserved.']
+          :['仅移除选中组的页面装饰，保留正文、逻辑页标签和其他装饰。','Remove only the selected decoration group. Body text, page labels and other decorations are preserved.']),
         commit:edit=>preview.commit(edit,numeric(result.revision),preview.signal)});
     });
   },{disabled:!review?.previewDecoration});
+  const removeWatermark=removeDecoration('watermark',['删除水印','Remove watermark']);
   const surfaceImage = (watermark: boolean) => {
     const caption: Caption = watermark ? ['图片水印', 'Image watermark'] : ['背景图片', 'Background image'];
     return tools.action(caption, watermark ? 'stamp' : 'image', anchor => {
@@ -1242,6 +1248,11 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       ], [
         decoration('bates', ['插入 Bates 编号', 'Insert Bates numbering'], 'list-ordered'),
         decoration('watermark', ['添加文字水印', 'Add text watermark'], 'stamp'),
+      ])),
+      tools.group(['移除页面文字','Remove page decorations'],tools.rows([
+        removeDecoration('header',['删除页眉','Remove header']),removeDecoration('footer',['删除页脚','Remove footer']),
+      ],[
+        removeDecoration('page-number',['删除页面编号','Remove page numbers']),removeDecoration('bates',['删除 Bates 编号','Remove Bates numbering']),
       ])),
       tools.group(['背景与水印', 'Background and watermark'], tools.rows([
         decorateForm(['背景颜色', 'Background color'], 'paint-bucket', [...pageBoundsFields, field('color', ['颜色', 'Color'], '#ffffff', 'color')],

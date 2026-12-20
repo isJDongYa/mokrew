@@ -82,7 +82,7 @@ export type PdfReviewTools = {
   previewDecoration?: {
     inspect: PdfDecorationPreview;
     signal: AbortSignal;
-    watermarks(signal:AbortSignal):Promise<Fields>;
+    decorations(role:string,signal:AbortSignal):Promise<Fields>;
     commit(edit: Fields, revision: number, signal: AbortSignal): Promise<void>;
   };
   textBlockActions?: { style:(selection:PdfSelection,style:Fields)=>Promise<void>; remove:(anchor:HTMLElement,selection:PdfSelection)=>void };

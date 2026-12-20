@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {press} from './check-pdf-workbench-boundaries-desktop.mjs';
 
 const fixture = 'pdf-48-canal-issue-copy-page-decoration.pdf';
 export const pdfStationeryFixtures = [fixture];
@@ -53,6 +54,8 @@ export async function checkPdfStationeryDesktop(context) {
     await until(() => evaluate('Boolean(' + ui(paper(page)) + ')'), 'render the edited stationery on page ' + page);
   };
   const property = async (row, index) => {
+    const revision=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.astRevision.revision;
+    await until(()=>evaluate(ui('.pdf-stage[data-page="1"] .pdf-surface')+'?.dataset.pdfRevision==="'+revision+'"'),'refresh the previous page edit');
     await openTool(row[0]);
     for (const [name, value] of [['起始页', row[1][0]], ['结束页', row[1][1]], [row[5] !== undefined ? '前缀' : '文字', row[2]],
       ['颜色', row[3]], ...(row[5] !== undefined ? [['从此编号开始', row[5]]] : []), ...(row[6] !== undefined ? [['最少位数', row[6]]] : []),
@@ -68,7 +71,7 @@ export async function checkPdfStationeryDesktop(context) {
     assert.equal((await status()).cursor,before);
     assert.equal(await present(row[1][1],row[4][row[1][1]-1]),false);
     if (index===4) await shot('pdf-native-watermark-layout-preview');
-    await evaluate(ui('.form-popover form') + '.requestSubmit()');
+    await press(context,'.pdf-decoration-form '+button('应用')+':enabled');
     await waitForForm();
     await until(() => present(row[1][0], row[5] !== undefined ? row[4][row[1][0] - 1] : row[2]), 'apply native range transaction ' + index);
   };
@@ -77,6 +80,7 @@ export async function checkPdfStationeryDesktop(context) {
   const alias = 'Native Courier resource alias keeps its original glyphs';
   const before = item(await projected(1), alias);
   assert.ok(before);
+  await hit('fit the first sheet before authoring stationery',button('适应整页'));
   await hit('enter the native PDF editor', mode('编辑'));
   await editTab('页面');
   for (const [index, row] of rows.entries()) await property(row, index);
@@ -94,6 +98,7 @@ export async function checkPdfStationeryDesktop(context) {
   assert.ok(existingAlias && edits.includes(existingAlias),'preserve the actual native alias and its indirect font');
   assert.match(edits, /\/MokrewHelvetica2 \d+ 0 R/);
   await reopenSavedOffice(fixture, 'canvas.pdf-page');
+  await hit('view the color samples at actual size','.pdf-zoom-status');
   for (const number of [1, 2, 3]) {
     const underlying = await projected(number);
     await goto(number);
@@ -130,7 +135,7 @@ export async function checkPdfStationeryDesktop(context) {
     await hit('inspect the selected odd page','.pdf-decoration-form '+button('预览实际页面'));
     await until(()=>evaluate('Boolean('+ui('.pdf-decoration-form .pdf-decoration-draft:not([hidden])')+'?.naturalWidth)'),'render the changed group');
     await shot('pdf-k150-odd-watermark-group');
-    await evaluate(ui('.pdf-decoration-form form')+'.requestSubmit()');
+    await press(context,'.pdf-decoration-form '+button('应用')+':enabled');
     await waitForForm();
     const odd=async()=>await present(1,'ODD REVIEW')&&!await present(1,'REVIEW COPY')&&
       await present(2,'REVIEW COPY')&&!await present(2,'ODD REVIEW')&&await present(3,'ODD REVIEW');

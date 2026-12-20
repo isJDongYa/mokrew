@@ -8,7 +8,7 @@ export type PdfDecorationPreview = (edit:Fields,page:number,signal:AbortSignal)=
 export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, options: {
   first: number; last: number; text: string; number: number; digits: number; fontSize: number; color: number[];
   offsetX?:number; offsetY?:number; angle?:number; opacity?:number;
-  group?:string; parity?:string; numbering?:string;
+  group?:string; parity?:string; numbering?:string; alignment?:string;
 }): Fields {
   const sizes = records(snapshot.pageSizes);
   const { first, last, text, number, digits, fontSize, color } = options;
@@ -36,9 +36,13 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
   const parity=options.parity??'all';
   if(!/^[A-Za-z0-9_-]{1,48}$/u.test(id))throw new Error('Use 1–48 letters, digits, underscores or hyphens for a group name');
   const sequence=kind==='page-number'&&first===1&&last===sizes.length&&parity==='all'&&options.numbering!=='fixed';
+  const furniture=kind==='header'||kind==='footer';
+  const alignment=options.alignment??'left';
+  if(furniture && !['left','right','center'].includes(alignment))throw new Error('Invalid header or footer alignment');
   const commands = sizes.slice(first - 1, last).flatMap((page, index) => {
     if(parity!=='all'&&(first+index)%2!==Number(parity==='odd'))return [];
-    const value = numbered ? text + String(number + index).padStart(kind === 'bates' ? digits : 0, '0') : text;
+    const value = numbered ? text + String(number + index).padStart(kind === 'bates' ? digits : 0, '0')
+      : furniture ? text.replace(/\{(page|pages)\}/gu,(_,name)=>String(name==='page'?first+index:sizes.length)) : text;
     const rotation = numeric(page.rotation);
     const unit = numeric(page.userUnit) || 1;
     const crop = page.cropBox;
@@ -48,7 +52,8 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     const length = measure?.measureText(value).width ?? value.length * fontSize * .55;
     const radians=angle*Math.PI/180;
     const vx=length*Math.cos(radians),vy=length*Math.sin(radians);
-    const inline=offsetX+(kind==='watermark' ? (width-vx)/2 : numbered ? width-24-length : 24);
+    const inline=offsetX+(kind==='watermark' || furniture&&alignment==='center' ? (width-vx)/2
+      : numbered||furniture&&alignment==='right' ? width-24-vx : 24);
     const block=offsetY+(kind==='watermark' ? (height+vy)/2 : kind==='header' ? 24+fontSize : height-(kind==='bates'?44:24));
     if ([inline,inline+vx].some(position=>position<0 || position>width)
       || [block,block-vy].some(position=>position<fontSize || position>height)) {
@@ -114,6 +119,10 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
   const actions=element('div','pdf-decoration-actions');
   actions.append(field(pageLabel,page),preview,confirm);
   if(options.note)form.append(element('p','muted',options.note));
+  if(inputs.some(({id})=>id==='alignment'))form.append(element('p','muted',label([
+    '文字中可用 {page} 表示当前页，{pages} 表示文档总页数。同名组只更新所选页。',
+    'Use {page} for the current page and {pages} for the document total. A matching group updates only the selected pages.',
+  ])));
   form.append(settings,actions,status,paper);
   panel.append(form);
   let active:AbortController|undefined;
@@ -150,6 +159,7 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
         const under=edit.operation==='setPageBackground';
         status.textContent=caption+' · '+(edit.operation==='removePageWatermark'
           ? label(['移除选中水印后','After removing the selected watermark'])
+          : edit.operation==='removePageDecoration'?label(['移除选中页面装饰后','After removing the selected page decoration'])
           : under?label(['正文下方','Below page content']):label(['正文上方','Above page content']))
           +(edit.operation==='appendText' ? ' · '+String(edit.rotationDegrees??0)+'° · '+label(['不改变页标签','Page labels unchanged']) : '');
       } catch(error) {
@@ -198,7 +208,10 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
     });
   });
   function close():void { remove() }
-  const remove=tools.app.popups.open(anchor,panel,true,false,'bottom',()=>{
+  // Loading the real page preview resizes the popup. Its ribbon group
+  // can collapse at this point, invalidating the original button.
+  const location=anchor instanceof HTMLElement?anchor.getBoundingClientRect():anchor;
+  const remove=tools.app.popups.open(location,panel,true,false,'bottom',()=>{
     dispose();
     options.signal.removeEventListener('abort',close);
   });
