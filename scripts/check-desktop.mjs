@@ -871,6 +871,8 @@ try {
       qsDate: ['./check-docx-review-controls-desktop.mjs','dateFiles','qsDate'],
       qsRepeat: ['./check-docx-review-controls-desktop.mjs','repeatFiles','qsRepeat'],
       mergeWorkbook: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeWorkbook'],
+      macroLimits: ['./check-docx-package-limits-desktop.mjs','macroFiles','macroLimits'],
+      signedLimits: ['./check-docx-package-limits-desktop.mjs','signedFiles','signedLimits'],
       mergeEnvelope: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeEnvelope'],
       mergeDirectory: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeDirectory'],
       mergeOutput: ['./check-docx-mail-merge-navigation-desktop.mjs','stations','mergeOutput'],
