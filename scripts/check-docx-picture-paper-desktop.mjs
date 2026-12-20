@@ -1,3 +1,4 @@
+import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
 import {probe} from './check-docx-page-geometry-desktop.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -627,19 +628,35 @@ export async function checkInsert(context){
   const d=await open(context,8),{file,png}=prepareLocalPicture(context,8);
   const original=get(d.original),caption=d.original.blocks.find(b=>b.text?.includes('图 1')&&b.type==='paragraph');
   await d.selected();await d.clickGlyph(para(caption),1);
+  const key=process.env.MOKREW_DOCX_SCENARIO,native=key==='nativeInsertPicture';
+  const previous=await d.cursor(),depth=(await d.status()).cursor;
+  assert.equal(previous.id,caption.id);assert.equal(previous.offset,1);
   const route=async()=>{
-    await d.click(tab('insert'));await d.tool('图片');await d.observe(d.picker);
+    if(native)await runNativeMenu(context,key,invoke=>invoke('图片','本地图片…'));
+    else{await d.click(tab('insert'));await d.tool('图片')}
+    await d.observe(d.picker);
   };
   await route();await d.key('Escape');await d.gone(d.picker);assert.equal(signature(await d.word()),signature(d.original));
+  assert.equal((await d.status()).cursor,depth);
   await context.shot('o089-cancel');await route();
   let id;await d.pass('o089-insert',()=>d.pick(file),(p,w)=>{
     assert.deepEqual(shape(p),shape(original));
     const images=w.blocks.filter(b=>b.type==='image');assert.equal(images.length,2);
     id=images.find(i=>i.drawingId!=='1').drawingId;assert.notEqual(get(w,id).resourceId,p.resourceId);
   });
-  await d.selected(String(id));await d.read('o089-new',id);await d.selected();await d.read('o089-original');
+  const inserted=await d.word(),bytes=Buffer.from(png),w=bytes.readUInt32BE(16),h=bytes.readUInt32BE(20);
+  const src=probe(context,files[8][0]),read=async()=>(await src.read({scope:'drawings',id:String(id)})).item;
+  const ast=await read();assert.equal(parentOf(inserted,id),previous.id);
+  close(ast.width/ast.height,w/h,.001);
+  const runs=inserted.blocks.find(p=>p.id===previous.id).runs;
+  const position=runs.findIndex(r=>r.image?.drawingId===String(id));assert.ok(position>=0);
+  const prefix=runs.slice(0,position).map(r=>r.text??'').join('');
+  assert.equal(prefix,caption.text.slice(0,previous.offset));
+  await d.selected(String(id));await d.observe(resize(1,1,id));
+  d.note('o089-placement',{w,h,previous,prefix,ast});
+  await d.read('o089-new',id);await d.selected();await d.read('o089-original');
   const zip=await d.save('o089',id);assert.deepEqual(zip[get(await d.word(),id).resourceId],png);
-  context.passed('UI-O089');
+  assert.deepEqual(await read(),ast);context.passed(native?'UI-N196':'UI-O089');
 }
 
 export async function checkTransfer(context){

@@ -2746,6 +2746,8 @@
 .word-diagram-shape { position: absolute; inset: 0; box-sizing: border-box }
 .word-diagram-picture { display: block; inline-size: 100%; block-size: 100%; }
 .word-shape-group { overflow: visible; }
+.document-body [data-word-canvas][data-word-group-member] { outline: 1px dashed var(--muted); outline-offset: 1px; }
+.document-body[data-word-place-text-box="word.insertShape"] [data-word-canvas] { cursor: crosshair; }
 .word-diagram-label {
   position: absolute; display: flex; flex-direction: column; justify-content: center; overflow: hidden;
   white-space: pre-line; line-height: 1.15;

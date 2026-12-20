@@ -207,6 +207,7 @@ func run() throws {
             "格式菜单": ["项目符号和编号…","文字方向…","更改大小写…","分栏…","边框和底纹…","字体…","段落…","制表位…","首字下沉…","样式和格式…"],
             "插入菜单": ["日期和时间…","域…","公式","LaTeX 公式…","符号…","批注","编号","文件…","图表…","对象…","书签…","超链接…"],
             "引用": ["dismiss","脚注和尾注…","题注…","交叉引用…","目录…","索引…"],
+            "图片": ["dismiss","本地图片…","插入画布…","艺术字"],
             "文本框": ["dismiss","横向","竖向"],
             "页眉横线": ["dismiss"],
             "页眉横线颜色": ["dismiss", "更多颜色"],
@@ -264,7 +265,7 @@ func run() throws {
             } else if pair[0] == "格式菜单" {
                 guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
                 try pressMenu(["格式",pair[1]],app:app)
-            } else if ["插入菜单","引用","文本框"].contains(pair[0]) {
+            } else if ["插入菜单","引用","文本框","图片"].contains(pair[0]) {
                 guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
                 let path = pair[0] == "插入菜单" ? ["插入"] : ["插入",pair[0]]
                 if pair[1] == "dismiss" { try pressMenu(path, app:app, cancel:true) }

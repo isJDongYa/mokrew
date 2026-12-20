@@ -154,7 +154,7 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
   if (viewport.width > 0 && viewport.height > 0) {
     const items=records(group.items);
     const layers=surfaces(items,viewport,viewport.width,picture);
-    if (group.kind==='shape-group' && layers.length===1 && items[0]?.kind==='group') {
+    if ((group.kind==='shape-group'||group.kind==='word-canvas') && layers.length===1 && items[0]?.kind==='group') {
       function markMembers(parent:HTMLElement,group:Fields,path:string[]) {
         groupViewport.set(parent,bounds(object(group.padding)));
         const members=records(group.items);

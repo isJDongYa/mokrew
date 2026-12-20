@@ -86,7 +86,7 @@ export function wordCanGroup(drawing: Fields): boolean {
   if (drawing.compatibilityMode === 'vml' || drawing.placement !== 'floating' || !drawing.drawingId) return false;
   const objectKind = drawing.drawingKind;
   if (!(objectKind === 'shape' && object(drawing.geometryDetail).kind
-      || objectKind === 'shape-group' || drawing.type === 'image' && drawing.resourceId)) return false;
+      || objectKind === 'shape-group' || objectKind === 'word-canvas' || drawing.type === 'image' && drawing.resourceId)) return false;
   const anchor = object(drawing.anchor);
   const axes = [object(anchor.horizontal),object(anchor.vertical)];
   const supported = axes.every(axis=>['page','margin'].includes(stringValue(axis.relativeFrom))) ||
@@ -145,7 +145,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
   function showOutline(): void {
     if (children.size || [...selected].some(n=>n.hasAttribute('data-word-group-inline'))) {outline.remove();return}
     const visible = [...selected].filter(node => node.isConnected);
-    if (visible.length < 2 && visible[0]?.dataset.wordGroupKind !== 'shape-group') { outline.remove(); return }
+    if (visible.length < 2 && !visible[0]?.matches('[data-word-group-kind=shape-group],[data-word-canvas]')) { outline.remove(); return }
     const boxes = visible.map(node => node.getBoundingClientRect());
     const left = Math.min(...boxes.map(box => box.left)), top = Math.min(...boxes.map(box => box.top));
     const right = Math.max(...boxes.map(box => box.right)), bottom = Math.max(...boxes.map(box => box.bottom));
@@ -295,7 +295,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       // handler return the caret to its paragraph in the same keystroke.
       if (!boxActive() && selected.size===1 && !children.size) {
         const [picture]=selected;
-        if (picture?.matches('[data-word-picture][data-selected][data-word-floating-anchor]:not([data-word-cropping])')
+        if (picture?.matches(':is([data-word-picture],[data-word-canvas])[data-selected][data-word-floating-anchor]:not([data-word-cropping])')
             && (event.target===picture || event.target===root) && !event.defaultPrevented
             && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
           clear(false);
@@ -520,7 +520,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
         return [{kind:'word.setImageProperties',drawingId:item.id,width:width*.75,height:height*.75}];
       }));
     };
-    const turn=(by:number)=>positioned.length && positioned.length===active.length ? {kind:'document.batch',commands:positioned.map(item=>({
+    const turn=(by:number)=>positioned.length && positioned.length===active.length && !active.some(node=>node.hasAttribute('data-word-canvas')) ? {kind:'document.batch',commands:positioned.map(item=>({
       kind:'word.setImageProperties',drawingId:item.id,rotation:((item.rotation*180/Math.PI+by)%360+360)%360,
     }))}:undefined;
     return {aligned,turn,matchSize,reference,setReference(value:AlignmentReference) {
@@ -534,7 +534,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     const active = editable() && !children.size ? [...selected].filter(node=>root.contains(node) && !node.hasAttribute('data-word-group-inline')) : [];
     const ids = active.map(node=>node.dataset.wordGroupMember!);
     return { ...arrangement(active), count:ids.length,
-      group:ids.length>1?{kind:'word.groupShapes',drawingIds:ids}:undefined,
+      group:ids.length>1&&!active.some(node=>node.hasAttribute('data-word-canvas'))?{kind:'word.groupShapes',drawingIds:ids}:undefined,
       ungroup:ids.length===1 && active[0]?.dataset.wordGroupKind==='shape-group'
         ? {kind:'word.ungroupShapes',drawingId:ids[0]} : undefined };
   }

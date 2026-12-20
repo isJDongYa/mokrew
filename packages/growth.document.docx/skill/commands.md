@@ -7,7 +7,7 @@
 - **分页与分节**　insertHardBreak deleteHardBreak insertPageBreak setParagraphColumnBreak insertSectionBreak deleteSectionBreak deleteSection setSectionLayout setSectionLineNumbers setSectionPageBorders setPageBackground setLastRenderedPageBreaks insertCoverPage
 - **表格结构**　insertTable insertTableRow deleteTableRow insertTableColumn deleteTableColumn deleteLastTableBand deleteTable mergeTableCells splitTableCell splitTable reshapeTable reorderTableBand sortTableRows moveTable pasteTable convertTextToTable convertTableToText
 - **表格布局**　setTableProperties setTableRowProperties setTableCellProperties setTableBorderEdge setTableOuterBorders patchTableCellBorders autoFitTable resizeTable resizeTableColumn distributeTableRows distributeTableColumns positionTable
-- **图像和图形**　insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers
+- **图像和图形**　insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertCanvas insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers
 - **文本框**　insertTextBox editTextBoxParagraph setTextBoxText setTextBoxDirection linkTextBoxes
 - **图表和图解**　insertChart updateChart updateDiagram changeDiagramLevel insertDiagramNode deleteDiagramNode refreshDiagramDrawing insertDiagram editLocalDiagram
 - **公式、墨迹和附件**　insertMath updateMath deleteMath editMathSlot writeMathLinear moveMath setMathFont toggleMathNumber insertInk updateInk insertFileAttachment replaceFileAttachment setEmbeddedObjectPreview
@@ -22,3 +22,5 @@
 - **本地合并**　setMailMergeSource setMailMergeMappings setMailMergeRecipientIncluded setGreetingFallback
 
 比较合并使用服务命令 `word.mergeComparison`，需要授权的当前比较结果。多项操作用 `document.batch`。`document.removeDigitalSignatures` 只有明确授权移除签名时才可使用。不要自行提交派生写入计划。
+
+用 `word.insertCanvas` 在 `afterParagraphId` 后插入绘图画布。传给 `word.insertShape` 的 `canvasId` 取自画布的 `drawingId`。画布内的 `horizontalOffset` 和 `verticalOffset` 从画布左上角起按磅计算。移动整块画布用 `word.setImageProperties`，移动其中的图形用 `word.transformGroupMembers`，后者的位移单位为 EMU。

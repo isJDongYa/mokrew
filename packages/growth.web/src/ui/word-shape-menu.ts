@@ -262,6 +262,10 @@ function preview(preset: string, gallery: boolean, tail=false) {
   return host;
 }
 
+export const wordCanvasDrawing=(tools:OfficeTools)=>({
+  kind:'word.insertCanvas',name:tools.label(['绘图画布','Drawing canvas']),width:300,height:180,
+});
+
 export function wordShapeMenu(tools: OfficeTools, place: (geometry: string, name: string, tailEnd?: string) => void): MenuAction[] {
   const item = ([geometry, zh, en]: Shape, gallery: boolean): MenuAction => {
     const label = tools.label([zh, en]);

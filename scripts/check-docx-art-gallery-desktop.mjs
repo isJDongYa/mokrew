@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
+import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
 import {session,book} from './check-docx-shape-drawing-desktop.mjs';
 
 export {book};
@@ -119,8 +120,15 @@ async function open(c,key,source){
 
 export async function artGallery(c){
   const {d,note,state,change,insert,pick,input,preview,submit,edit,confirm,reopen}=await open(c,'art-gallery',book[0]);
+  const key=process.env.MOKREW_DOCX_SCENARIO;
+  const native=key==='nativeInsertArt';
+  const route=async()=>{
+    if(native)await runNativeMenu(c,key,invoke=>invoke('图片','艺术字'));
+    else await insert();
+    await d.observe(panel+' .word-art-swatch');
+  };
   const before=await state(),depth=(await d.status()).cursor;
-  await insert();
+  await route();
   const grid=await d.node(panel+' .word-art-presets','[...n.children].map(b=>[b.title,b.offsetLeft,b.offsetTop])');
   note('preset-grid',{grid});
   assert.equal(grid.length,20);assert.equal(new Set(grid.map(v=>v[2])).size,2);assert.equal(new Set(grid.map(v=>v[1])).size,10);
@@ -140,10 +148,10 @@ export async function artGallery(c){
     ['reflection','#187168','textWave1','交接'],
   ];
   const wanted=[];
-  for(const [effect,color,preset,text] of cases){
+  for(const [effect,color,preset,text] of native?cases.slice(0,1):cases){
     const previous=await state();
     const inserted=await change('insert-'+effect,async()=>{
-      await insert();await pick(effect,color);await input('艺术字正文',text);
+      await route();await pick(effect,color);await input('艺术字正文',text);
       await d.change(control('形态'),preset);
       await preview(panel+' .word-art-preview',text,color,effect,effect+'-preview');
       await c.shot('art-gallery-preview-'+effect);await submit();
@@ -162,7 +170,7 @@ export async function artGallery(c){
   }
   const cold=await reopen();
   for(const [id,text,preset,color,effect] of wanted)await confirm(cold.find(x=>x.id===id),text,preset,color,effect,'reopened-'+effect);
-  c.passed('UI-I100','UI-I101');
+  if(native)c.passed('UI-N198');else c.passed('UI-I100','UI-I101');
 }
 
 export async function artPlacement(c){

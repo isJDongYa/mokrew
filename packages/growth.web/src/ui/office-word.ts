@@ -6,7 +6,7 @@ import { pageDirectionMenu } from './word-direction.js';
 import { stopWordProtection, wordRestrictionInfo } from './word-edit-restrictions.js';
 import { wordCoverGallery } from './word-cover-gallery.js';
 import { wordSplitButton as split } from './word-split-button.js';
-import { wordShapeMenu } from './word-shape-menu.js';
+import { wordCanvasDrawing, wordShapeMenu } from './word-shape-menu.js';
 import { wordLogicalRevisions, wordRevisionAuthors, wordRevisionMembers, wordRevisionsInScope } from '@mokrew/document/docx/revision-selection';
 import { lastWordFormat, wordHighlightInk } from './word-format-controls.js';
 import { bookmarkControls } from './word-bookmark-controls.js';
@@ -86,8 +86,14 @@ const tabLeaderOptions: OfficeOption[] = [
 
 function drawingPlacementTools(view:OfficeView, place:(vertical?:boolean,object?:Fields,repeat?:boolean)=>void, disabled:boolean) {
   const {tools} = view;
-  const shapes=(repeat:boolean)=>disabled?[]:wordShapeMenu(tools,
-    (geometry,name,tailEnd)=>place(false,{kind:'word.insertShape',geometry,name,...(tailEnd?{tailEnd}:{})},repeat));
+  const shapes=(repeat:boolean)=>{
+    if (disabled) return [];
+    const options=wordShapeMenu(tools,
+      (geometry,name,tailEnd)=>place(false,{kind:'word.insertShape',geometry,name,...(tailEnd?{tailEnd}:{})},repeat));
+    if (!repeat) options.push({label:tools.label(['新建绘图画布','New drawing canvas']),icon:'frame',separated:true,
+      run:()=>place(false,wordCanvasDrawing(tools))});
+    return options;
+  };
   return tools.group(['纸面绘制','Draw on page'],
     // Closing the overflow group can remove its trigger on the next reflow.
     // Keep this menu at the original click position while the ribbon settles.

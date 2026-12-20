@@ -12,7 +12,7 @@ const families={
   '分页与分节': 'insertHardBreak deleteHardBreak insertPageBreak setParagraphColumnBreak insertSectionBreak deleteSectionBreak deleteSection setSectionLayout setSectionLineNumbers setSectionPageBorders setPageBackground setLastRenderedPageBreaks insertCoverPage',
   '表格结构': 'insertTable insertTableRow deleteTableRow insertTableColumn deleteTableColumn deleteLastTableBand deleteTable mergeTableCells splitTableCell splitTable reshapeTable reorderTableBand sortTableRows moveTable pasteTable convertTextToTable convertTableToText',
   '表格布局': 'setTableProperties setTableRowProperties setTableCellProperties setTableBorderEdge setTableOuterBorders patchTableCellBorders autoFitTable resizeTable resizeTableColumn distributeTableRows distributeTableColumns positionTable',
-  '图像和图形': 'insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers',
+  '图像和图形': 'insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertCanvas insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers',
   '文本框': 'insertTextBox editTextBoxParagraph setTextBoxText setTextBoxDirection linkTextBoxes',
   '图表和图解': 'insertChart updateChart updateDiagram changeDiagramLevel insertDiagramNode deleteDiagramNode refreshDiagramDrawing insertDiagram editLocalDiagram',
   '公式、墨迹和附件': 'insertMath updateMath deleteMath editMathSlot writeMathLinear moveMath setMathFont toggleMathNumber insertInk updateInk insertFileAttachment replaceFileAttachment setEmbeddedObjectPreview',
@@ -44,6 +44,7 @@ const prepared = new Set([
   'refreshDatabaseField', 'refreshLinkedField', 'setMailMergeRecipientIncluded', 'fillLegacyFormField', 'setGreetingFallback',
 ].map(kind=>'word.'+kind));
 const requirements = {
+  'word.insertCanvas': 'Editable body insertion point, tracking and protection off',
   'word.insertDiagram': 'Editable body insertion point, 2–18 valid nodes, supported layout, tracking and protection off',
   'word.editLocalDiagram': 'Existing local drawing ID and matching layout, 2–18 valid nodes, tracking and protection off',
   'word.deleteTable': 'Standalone body table with matching row and cell, no nested objects, fields, crossing ranges, tracking or protection',

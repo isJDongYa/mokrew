@@ -262,6 +262,7 @@ import { bindDiagramNodes, clearDiagramNode, renderWordDiagram, renderWordShapeG
 import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { alignRuby } from './word-phonetic.js';
 import { renderWordShape, wordShapePreview } from './word-shape-geometry.js';
+import { wordCanvasDrawing } from './word-shape-menu.js';
 import { wordAlignmentItems, wordCanGroup, wordGroupItems, wordGroupSelection } from './word-grouping.js';
 import { renderWordTextBox, wordTextBoxFlows, emptyWordBoxFlows } from './word-text-box.js';
 import { exportSheetPrintPdf, exportSheetSelectionImage, officeArchive, printOfficePages } from './office-print.js';
@@ -2211,7 +2212,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           window.getSelection()?.removeAllRanges();
           selectWord(frame);
           frame.focus({preventScroll:true});
-          if (frame.hasAttribute('data-word-group-member') && mutation.kind==='word.insertShape') grouping.choose(frame,false);
+          if (frame.hasAttribute('data-word-group-member') && ['word.insertShape','word.insertCanvas'].includes(text(mutation.kind))) grouping.choose(frame,false);
           else {
             flushWordRibbon();
             officeRibbon.activate(frame.hasAttribute('data-word-picture') ? 'picture' : 'word-text-box');
@@ -4597,6 +4598,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       nativeInsert(['特殊符号','Symbol'],['符号…','Symbol…']);
       nativeInsert(['批注','Comment'],['批注','Comment']);
       nativeInsert(['插入文件内容','Insert text from file'],['文件…','File…']);
+      const pictures:Caption=['图片','Picture'];
+      nativeInsert(pictures,['本地图片…','Local picture…'],pictures);
+      const shapes=commands.find(item=>item.section===insert && item.label===local(['插入形状','Insert shape']));
+      if (shapes) entries.push({section:insert,group:local(pictures),label:local(['插入画布…','Insert canvas…']),
+        disabled:shapes.disabled,run:()=>placeWordTextBox(false,wordCanvasDrawing(tools))});
+      nativeInsert(['插入艺术字','Insert WordArt'],['艺术字','WordArt'],pictures);
       nativeInsert(['插入图表','Insert chart'],['图表…','Chart…']);
       nativeInsert(['插入对象','Insert object'],['对象…','Object…']);
       nativeInsert(['书签','Bookmark'],['书签…','Bookmark…']);
@@ -9467,7 +9474,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       grouped: grouping.ids(),
       children:item=>{
         const parent=frame(item.id);
-        if (!parent?.matches('[data-word-group-kind="shape-group"]')) return [];
+        if (!parent?.matches('[data-word-group-kind="shape-group"],[data-word-canvas]')) return [];
         return [...parent.querySelectorAll<HTMLElement>('[data-word-group-child]')].map(child=>({
           id:child.dataset.wordGroupChild!,name:child.dataset.wordGroupLabel!,selected:child.hasAttribute('data-word-child-selected'),
         }));
@@ -14409,7 +14416,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           });
         }
         if (legacyPicture) rendered.dataset.wordVmlImage = pictureId;
-        const inlineGroup=image.placement==='inline' && image.drawingId && obj(image.group).kind==='shape-group';
+        const inlineGroup=image.placement==='inline' && image.drawingId && ['shape-group','word-canvas'].includes(text(obj(image.group).kind));
         if (!story && !printing && wordEditable() && word.trackChanges !== true
           && obj(obj(word.settings).documentProtection).enforcement !== true && (wordCanGroup(image) || inlineGroup)) {
           if (inlineGroup) rendered.dataset.wordGroupInline='';
@@ -14541,7 +14548,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         // sides. Only the surrounding paragraph participates in paper input.
         if (ordinary || sourceParagraph.revision === undefined && (
           paragraph.querySelector(':scope > [data-word-equation-ordinal]') ||
-          list(sourceParagraph.runs).some(run => text(run.text) && isWordTextEditable([run])))) {
+          list(sourceParagraph.runs).some(run => text(run.text) && isWordTextEditable([run]) || obj(run.image).drawingKind==='word-canvas'))) {
           paragraph.dataset.wordPaperText = '';
         }
         // Keep Blink's editing host focused from the first key. A nested tab stop
@@ -15133,13 +15140,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     documentRoot.addEventListener('pointerdown', start => {
       if (start.button !== 0 || !(start.target instanceof Element)) return;
       const page = start.target.closest<HTMLElement>('.office-page');
+      const canvas = drawing?.kind==='word.insertShape' ?
+        start.target.closest<HTMLElement>('[data-word-canvas][data-word-group-member]') : null;
       const owner = page && (wordAnchorParagraphAt(start.clientX, start.clientY) ?? page.querySelector<HTMLElement>('p[data-paragraph]'));
       const afterParagraphId = owner?.dataset.paragraph;
-      if (!page || !afterParagraphId || owner?.closest('table')) return;
+      if (!page || !afterParagraphId || !canvas && owner?.closest('table')) return;
       start.preventDefault();
       start.stopImmediatePropagation();
-      const bounds = page.getBoundingClientRect();
-      const factor = .75 * page.offsetWidth / bounds.width;
+      const bounds = (canvas??page).getBoundingClientRect();
+      const factor = .75 * page.offsetWidth / page.getBoundingClientRect().width;
       let placed = false;
       let captureLost = 0;
       const picture = drawing?.kind==='word.insertImage';
@@ -15148,8 +15157,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         // to the release page, in that page's own scaled coordinate space.
         const over=picture && page.ownerDocument.elementFromPoint(x,y)?.closest<HTMLElement>('.office-page');
         const paper=over && documentRoot.contains(over) ? over : page;
-        const region=paper.getBoundingClientRect();
-        const scale=.75 * paper.offsetWidth / region.width;
+        const region=(canvas??paper).getBoundingClientRect();
+        const scale=canvas?factor:.75 * paper.offsetWidth / region.width;
         const clampX=(n:number)=>Math.max(region.left,Math.min(region.right,n));
         const clampY=(n:number)=>Math.max(region.top,Math.min(region.bottom,n));
         const originX=clampX(start.clientX),originY=clampY(start.clientY);
@@ -15219,16 +15228,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         const anchor=target.paper===page ? owner : wordAnchorParagraphAt(event.clientX,event.clientY)
           ?? target.paper.querySelector<HTMLElement>('p[data-paragraph]');
-        if(!anchor?.dataset.paragraph || !target.paper.contains(anchor) || anchor.closest('table'))return;
-        const address=picture ? {paragraphId:anchor.dataset.paragraph,offset:wordFragmentStart(anchor)} : {afterParagraphId};
+        if(!anchor?.dataset.paragraph || !target.paper.contains(anchor) || !canvas && anchor.closest('table'))return;
+        const canvasId=canvas?.dataset.wordGroupMember;
+        const address=canvasId ? {canvasId} : picture ? {paragraphId:anchor.dataset.paragraph,offset:wordFragmentStart(anchor)} : {afterParagraphId};
         app.act(async()=>{
-          await applyCommand({ editInsertedTextBox: !drawing, selectPlacedDrawing:!!drawing&&!repeat, command: {
+          await applyCommand({ editInsertedTextBox: !drawing, selectPlacedDrawing:!!drawing&&!repeat&&!canvasId, command: {
           ...(drawing ?? {kind:'word.insertTextBox',direction:vertical?'eaVert':'horz'}),
           ...address,...target.direction,placement:'floating',
           horizontalOffset: Math.max(0, (target.left - target.region.left) * target.scale),
           verticalOffset: Math.max(0, (target.top - target.region.top) * target.scale),
           width: Math.min(1200, target.width * target.scale), height: Math.min(1200, target.height * target.scale),
           } });
+          if(canvasId && !repeat && !disposed && wordEditable()){
+            const frame=documentRoot.querySelector<HTMLElement>('[data-word-canvas][data-word-group-member="'+CSS.escape(canvasId)+'"]');
+            if(frame){
+              selectWord(frame);
+              const child=[...frame.querySelectorAll<HTMLElement>('[data-word-group-child]')].at(-1);
+              if(child)grouping.chooseChild(frame,child.dataset.wordGroupChild!,false);
+            }
+          }
           if(repeat && !disposed && wordEditable() && !wordBoxTool)placeWordTextBox(vertical,drawing,true);
         });
       }, { signal, capture: true });
@@ -18207,7 +18225,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (event.key === 'Escape') return placeWordRange?.(wordParagraphSelection(anchor, 0, 0), true) ?? false;
     if (documentRoot.hasAttribute('data-word-floating-moving')
-      || !object.matches(':is([data-word-picture],[data-word-native-shape],[data-word-text-box]):not([data-word-connector])')) return false;
+      || !object.matches(':is([data-word-picture],[data-word-native-shape],[data-word-text-box],[data-word-canvas]):not([data-word-connector])')) return false;
     const word = obj(snapshot.word);
     if (word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true) return false;
     const position = wordFloatingPlacement(object);

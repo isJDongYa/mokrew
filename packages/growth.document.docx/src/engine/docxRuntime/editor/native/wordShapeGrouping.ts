@@ -280,7 +280,10 @@ function editMembers(context:Context,drawings:Xml[],command:Command) {
     const anchor=children(drawing).find(item=>placement.has(item.name.namespaceUri)&&['anchor','inline'].includes(item.name.localName));
     if(!anchor||boolean(attr(anchor,'locked'))||attr(child(anchor,'docPr'),'id')!==command.drawingId)return [];
     const data=child(child(anchor,'graphic'),'graphicData');
-    return data?children(data).filter(n=>n.name.namespaceUri===wpg&&n.name.localName==='wgp'):[];
+    if (!data) return [];
+    const elements=children(data);
+    return elements.filter(n=>n.name.namespaceUri===wpg&&n.name.localName==='wgp' ||
+      n.name.namespaceUri===ns.wordprocessingCanvas&&n.name.localName==='wpc'&&elements.length===1&&attr(data,'uri')===ns.wordprocessingCanvas);
   });
   const path=command.parentIds??[];
   if(targets.length!==1||!Array.isArray(path)||path.length>64||path.some(id=>!nativeId(id)))
@@ -290,7 +293,7 @@ function editMembers(context:Context,drawings:Xml[],command:Command) {
     const locks=child(scope,'cNvGrpSpPr');
     if(locks)checkDrawingLocks(locks,['noSelect',command.operation?.endsWith('clockwise')?'noRot':'noMove']);
     if(id===undefined)break;
-    const nested=groupParts(scope).filter(p=>p.name.namespaceUri===wpg&&p.name.localName==='grpSp'&&attr(leafIdentity(p),'id')===id);
+    const nested=groupParts(scope).filter(p=>p.name.namespaceUri===wpg&&p.name.localName===(scope.name.namespaceUri===ns.wordprocessingCanvas?'wgp':'grpSp')&&attr(leafIdentity(p),'id')===id);
     if(nested.length!==1)throw new Error('组内父对象已更改，请重新选择');
     scope=nested[0]!;
   }

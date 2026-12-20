@@ -408,6 +408,7 @@ function describeObject(object: Fields, location: Location, equation: boolean) {
     'text-box': ['word.updateDrawing', ...(box?.simple ? ['word.setTextBoxText'] : []),
       ...(box?.editable ? ['word.editTextBoxParagraph'] : []),
       ...(box && !box.wordArtPreset && !box.continuation ? ['word.setTextBoxDirection','word.linkTextBoxes'] : [])],
+    'word-canvas': (object.anchor as Fields|undefined)?.locked ? [] : ['word.insertShape','word.setImageProperties','word.transformGroupMembers'],
     'shape-group': (object.group as Fields | undefined)?.kind==='shape-group'
       ? ['word.transformGroupMembers',...(object.placement==='floating'?['word.ungroupShapes']:[])] : [],
     shape: object.shapeVisibility || object.geometryDetail ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],

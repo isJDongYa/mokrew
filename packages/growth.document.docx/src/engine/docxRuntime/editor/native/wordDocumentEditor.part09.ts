@@ -205,6 +205,9 @@ function patchDrawingExtent(placement, width, height) {
     if (height !== undefined)
         setOoxmlAttribute(extent, ooxmlName('', 'cy', ''), String(pointsToEmu(height)));
     const graphicData = descendantElementsByLocalName(placement, 'graphicData')[0];
+    // Word canvases clip their local coordinates. Their extent does not
+    // transform the shape extents inside the container.
+    if (graphicData && childOoxmlElements(graphicData,OOXML_NAMESPACE.wordprocessingCanvas,'wpc').length) return;
     const group = graphicData && childOoxmlElements(graphicData).find(node => node.name.localName === 'wgp');
     const groupTransform = group && childOoxmlElements(group)
         .find(node => node.name.localName === 'grpSpPr');

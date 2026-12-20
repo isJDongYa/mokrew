@@ -5,12 +5,13 @@ import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName,
   parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { drawingGeometry, wordDrawingFrame } from './wordDrawingFrame.js';
 import { wordNodes } from './wordNodes.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { wordArtPreset, wordArtPresets, wordArtTextNode, wordShapeTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
-import { escapeXml, randomWordId, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
+import { escapeXml, randomWordId, requireWordDrawing, findParent, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange, patchRunProperties } from './runFormatting.js';
@@ -21,11 +22,11 @@ const attribute = (node, name) => getOoxmlAttribute(node, undefined, name);
 const shapeChild = (node, name) => node && childOoxmlElements(node, shapeNamespace, name)[0];
 
 export function isWordTextBoxCommand(command) {
-    return ['word.insertShape','word.insertTextBox', 'word.insertWordArt', 'word.setTextBoxText', 'word.editTextBoxParagraph', 'word.linkTextBoxes', 'word.setTextBoxDirection'].includes(command.kind);
+    return ['word.insertCanvas','word.insertShape','word.insertTextBox', 'word.insertWordArt', 'word.setTextBoxText', 'word.editTextBoxParagraph', 'word.linkTextBoxes', 'word.setTextBoxDirection'].includes(command.kind);
 }
 
 export function writeWordTextBoxCommand(context, command) {
-    if (command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') return insertTextBox(context, command);
+    if (command.kind === 'word.insertCanvas' || command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') return insertTextBox(context, command);
     const box = requireTextBox(context, command.drawingId);
     if (command.kind === 'word.setTextBoxDirection') {
         const body = shapeChild(box,'bodyPr');
@@ -223,11 +224,39 @@ export function setWordShapeText(context, shape, value) {
     setOoxmlAttribute(body,property('vert'),'horz');
 }
 
+// The canvas uses local, unscaled EMUs. Resolve a single, active direct
+// canvas, never a nested graphic in an unrelated anchor or fallback branch.
+function insertCanvasMember(context, command, a, wp, shape, cx, cy) {
+    const anchor = requireWordDrawing(context, command.canvasId, 'wpc');
+    const drawing = findParent(context.root, anchor);
+    const graphic = childOoxmlElements(anchor, a, 'graphic')[0];
+    const data = graphic && childOoxmlElements(graphic, a, 'graphicData')[0];
+    const canvas = data && childOoxmlElements(data, OOXML_NAMESPACE.wordprocessingCanvas, 'wpc')[0];
+    const extent = childOoxmlElements(anchor, wp, 'extent')[0];
+    if (!canvas || !extent || childOoxmlElements(data).length !== 1 ||
+        attribute(data, 'uri') !== OOXML_NAMESPACE.wordprocessingCanvas || anchor.name.namespaceUri !== wp ||
+        !['anchor', 'inline'].includes(anchor.name.localName) || ['1','true','on'].includes(attribute(anchor,'locked')) ||
+        drawing?.name.localName !== 'drawing' || !activeWordElements(context).has(drawing)) throw new Error('请选择可编辑的绘图画布');
+    const {horizontalOffset, verticalOffset} = command;
+    const x = Math.round(horizontalOffset * 12700), y = Math.round(verticalOffset * 12700);
+    if (![horizontalOffset,verticalOffset].every(n => Number.isFinite(n) && n >= 0) ||
+        !(x + cx <= Number(attribute(extent,'cx')) && y + cy <= Number(attribute(extent,'cy'))))
+        throw new RangeError('请在画布范围内绘制图形');
+    const off = findOoxmlElements(shape,a,'off')[0];
+    setOoxmlAttribute(off,property('x'),String(x));
+    setOoxmlAttribute(off,property('y'),String(y));
+    const end = childOoxmlElements(canvas, OOXML_NAMESPACE.wordprocessingCanvas, 'extLst')[0];
+    canvas.children.splice(end ? canvas.children.indexOf(end) : canvas.children.length, 0, shape);
+}
+
 function insertTextBox(context, command) {
     const strict = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
     const wp = strict ? OOXML_NAMESPACE.strictWordprocessingDrawing : OOXML_NAMESPACE.wordprocessingDrawing;
     const a = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+    const canvas = command.kind === 'word.insertCanvas';
     const shape = command.kind === 'word.insertShape';
+    const member = command.canvasId !== undefined;
+    if (member && !shape) throw new TypeError('画布仅支持插入图形');
     const geometry = shape ? command.geometry : 'rect';
     if (typeof geometry !== 'string' || !hasDrawingShapePreset(geometry))
         throw new TypeError('Unsupported drawing geometry');
@@ -236,10 +265,11 @@ function insertTextBox(context, command) {
     const color = art ? String(command.color ?? '125A7C').replace(/^#/u, '') : '';
     if (art && !/^[0-9a-f]{6}$/iu.test(color)) throw new TypeError('Enter a hex WordArt color');
     const taken = new Set(descendantElementsByLocalName(context.root, 'docPr').map(node => attribute(node, 'id')));
+    if (member) for (const item of descendantElementsByLocalName(context.root,'cNvPr')) taken.add(attribute(item,'id'));
     const id = nextNumericId(taken, 1);
-    const title = command.name ?? (art ? 'WordArt ' : shape ? 'Shape ' : 'Text Box ') + id;
+    const title = command.name ?? (canvas ? 'Canvas ' : art ? 'WordArt ' : shape ? 'Shape ' : 'Text Box ') + id;
     if (typeof title !== 'string' || title.length > 255 || /[\u0000-\u001f]/u.test(title)) throw new Error('Enter a valid text-box name');
-    const width = Number(command.width ?? (art ? 280 : 252)), height = Number(command.height ?? 90);
+    const width = Number(command.width ?? (canvas ? 300 : art ? 280 : 252)), height = Number(command.height ?? (canvas ? 180 : 90));
     const line = shape && isDrawingLinePreset(geometry);
     const minimum = line ? .1 : 24;
     if (!(width >= minimum && width <= 1200 && height >= minimum && height <= 1200))
@@ -250,7 +280,20 @@ function insertTextBox(context, command) {
         throw new TypeError('请选择线条及有效的翻转方向');
     const cx = Math.round(width * 12_700), cy = Math.round(height * 12_700);
     const effects=art && command.effect!==undefined ? wordArtEffects(command.effect,'#'+color) : undefined;
-    const { node, declarations } = wordNodes({w:context.wordNamespace, wp, a, wsh:shapeNamespace, mc:OOXML_NAMESPACE.markupCompatibility});
+    const { node, declarations } = wordNodes({w:context.wordNamespace, wp, a, mc:OOXML_NAMESPACE.markupCompatibility,
+        ...(canvas ? {wpc:OOXML_NAMESPACE.wordprocessingCanvas} : {wsh:shapeNamespace})});
+    const place = (content, uri, prefix) => {
+        const frame = wordDrawingFrame(node, command, cx, cy, [
+            node('wp:docPr',{id,name:title}),node('a:graphic',{},[node('a:graphicData',{uri},[content])]),
+        ]);
+        const paragraph = node('w:p',{...declarations,'mc:Ignorable':prefix},[node('w:r',{},[node('w:drawing',{},[frame])])]);
+        setOoxmlAttribute(paragraph,ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),randomWordId());
+        return paragraph;
+    };
+    if (canvas) {
+        insertBodyBlock(context, command.afterParagraphId, place(node('wpc:wpc'),OOXML_NAMESPACE.wordprocessingCanvas,'wpc'));
+        return;
+    }
     const fill = (color, shade = false) => node('a:solidFill', {}, [
         node(shape ? 'a:schemeClr' : 'a:srgbClr', { val:color }, shade ? [node('a:shade', { val:65000 })] : []),
     ]);
@@ -275,17 +318,16 @@ function insertTextBox(context, command) {
     }
     const drawing = drawingGeometry(node,cx,cy,geometry);
     for (const flag of ['flipH','flipV']) if (command[flag]) setOoxmlAttribute(drawing[0],property(flag),'1');
-    const wsp = node('wsh:wsp',{},[
+    const wsp = node('wsh:wsp',member ? {'xmlns:wsh':shapeNamespace,'xmlns:a':a} : {},[
+        ...(member ? [node('wsh:cNvPr',{id,name:title})] : []),
         node('wsh:cNvSpPr',shape ? {} : {txBox:1}),
         node('wsh:spPr',{},[...drawing, ...surface]),
         ...(shape ? [] : [node('wsh:txbx',{},[node('w:txbxContent')])]),
         node('wsh:bodyPr',{vert:!art && command.direction === 'eaVert' ? 'eaVert' : 'horz', ...body},
             [...(art ? [node('a:prstTxWarp',{prst:command.preset},[node('a:avLst')])] : []), node('a:noAutofit')]),
     ]);
-    const frame = wordDrawingFrame(node, command, cx, cy, [
-        node('wp:docPr',{id,name:title}),node('a:graphic',{},[node('a:graphicData',{uri:shapeNamespace},[wsp])]),
-    ]);
-    const paragraph = node('w:p',{...declarations,'mc:Ignorable':'wsh'},[node('w:r',{},[node('w:drawing',{},[frame])])]);
+    if (member) return insertCanvasMember(context,command,a,wp,wsp,cx,cy);
+    const paragraph = place(wsp,shapeNamespace,'wsh');
     if (!shape) findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent')[0].children = art
         ? [createParagraph(context, [{ text: validatedWordArtText(command.text), bold: true, fontSize: 28, fontFamily: 'Arial', color }], { alignment: 'center' })]
         : storyParagraphs(context, command.text ?? '');
@@ -293,8 +335,5 @@ function insertTextBox(context, command) {
         const runProperties = findOoxmlElements(paragraph,context.wordNamespace,'rPr')[0];
         patchRunProperties(context,runProperties,effects);
     }
-    // This paragraph is new, and may precede an existing paragraph whose
-    // persisted synthetic id is the same as this insertion index.
-    setOoxmlAttribute(paragraph,ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),randomWordId());
     insertBodyBlock(context, command.afterParagraphId, paragraph);
 }

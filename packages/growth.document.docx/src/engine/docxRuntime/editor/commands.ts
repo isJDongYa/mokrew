@@ -138,7 +138,14 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   }
   if (isWordTextBoxCommand(command)) {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX text boxes');
-    if (command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') {
+    if (command.kind === 'word.insertCanvas' || command.canvasId !== undefined) {
+      if (ast.word.settings?.documentProtection?.enforcement) throw new Error('受保护的文档不允许编辑画布');
+      if (command.canvasId !== undefined) {
+        if (command.kind!=='word.insertShape'||typeof command.canvasId!=='string'||!command.canvasId) throw new Error('请选择画布及要添加的图形');
+        return reparseWordChange(ast, command, `docx:drawing:${command.canvasId}`, 'replace');
+      }
+    }
+    if (command.kind === 'word.insertCanvas' || command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') {
       assertBodyTableInsertion(ast, command.afterParagraphId);
       return reparseWordChange(ast, command, ast.meta.nodeId, 'insert');
     }

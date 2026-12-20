@@ -1464,7 +1464,13 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (!placement || (placement.name.localName !== 'inline' && placement.name.localName !== 'anchor')) {
         throw new Error(`DOCX image placement is invalid: ${command.drawingId}`);
     }
-    const standalone = descendantElementsByLocalName(placement, 'graphicData')[0]?.children
+    const data = descendantElementsByLocalName(placement, 'graphicData')[0];
+    if (data && childOoxmlElements(data,OOXML_NAMESPACE.wordprocessingCanvas,'wpc').length) {
+        if (['1','true','on'].includes(getOoxmlAttribute(placement,undefined,'locked'))) throw new Error('画布已锁定');
+        if (['rotation','flipH','flipV','crop','cropShape','pictureStyle','shapeAdjustment','shapePathPoint','shapeVisibility',
+             'shapeFill','shapeText','shapeOutline'].some(key => command[key]!==undefined)) throw new Error('请先选择画布中的单个图形');
+    }
+    const standalone = data?.children
         .find(node => node.kind === 'element' && ['wsp', 'sp'].includes(node.name.localName));
     const operations=[];
     if(command.width!==undefined||command.height!==undefined)operations.push('noResize');
