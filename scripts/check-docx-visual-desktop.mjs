@@ -18540,8 +18540,8 @@ export async function checkDocxLocalEquationCaption(context) {
   await mouseClick(action('LaTeX 输入'));
   await observe(modal);
   await fill('tex','\\frac{x}{');
-  await mouseClick(modal+' button[type=submit]');
-  await until(()=>evaluate('!!document.querySelector(".word-settings-error")?.textContent'),'keep invalid LaTeX draft');
+  await observe(modal+' button[type=submit]:disabled');
+  await until(()=>evaluate('document.querySelector(".word-settings-preview")?.textContent.includes("成对花括号")'),'keep invalid LaTeX draft');
   assert.ok(fraction(await word()));
   await fill('tex','\\frac{x}{4}');
   await submit();

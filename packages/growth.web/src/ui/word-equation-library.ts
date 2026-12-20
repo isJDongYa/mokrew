@@ -1,4 +1,4 @@
-import {button,element} from './dom.js';
+import {button,element,type MenuAction} from './dom.js';
 import type {Caption,Fields,OfficeTools} from './office-ribbon.js';
 
 type Term=string|Fields;
@@ -29,11 +29,14 @@ const blankMatrix=(m:number,n:number,ones?:string)=>matrix(Array.from({length:m}
   Array.from({length:n},(_,j)=>ones===undefined?'':i===j?'1':ones)));
 const pair=(chars:string)=>tile(chars,chars[0]+'□'+chars[1],fence(chars[0]!,chars[1]!));
 const reaction=seq('2',sub('H','2'),'+',sub('O','2'),'→','2',sub('H','2'),'O');
+export const pythagorean=seq(pow('a','2'),'+',pow('b','2'),'=',pow('c','2'));
+export const unitCircle=seq(pow('x','2'),'+',pow('y','2'),'=1');
 const formulas:Record<string,Group[]>={
   常用公式:[
-    ['数学公式',[tile('勾股定理','a²+b²=c²',seq(pow('a','2'),'+',pow('b','2'),'=',pow('c','2'))),
+    ['数学公式',[tile('差的平方','(xᵢ−yᵢ)²',pow(fence('(',')',seq(sub('x','i'),'−',sub('y','i'))),'2')),
+      tile('勾股定理','a²+b²=c²',pythagorean),tile('单位圆','x²+y²=1',unitCircle),
       tile('圆的面积','A=πr²',seq('A=π',pow('r','2')))]],
-    ['物理公式',[tile('匀加速度','v₀+at (m·s⁻¹)',seq('v=',sub('v','0'),'+at (m·',pow('s','−1'),')')),
+    ['物理公式',[tile('匀加速度','v=v₀+at (m·s⁻¹)',seq('v=',sub('v','0'),'+at (m·',pow('s','−1'),')')),
       tile('质能方程','E=mc²',seq('E=m',pow('c','2')))]],
     ['化学公式',[tile('水的合成','2H₂+O₂→2H₂O',reaction)]],
   ],
@@ -105,6 +108,32 @@ const symbols:Record<string,string>={
   手写体:'𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵𝒶𝒷𝒸𝒹ℯ𝒻𝓰𝒽𝒾𝒿𝓀𝓁𝓂𝓃ℴ𝓅𝓆𝓇𝓈𝓉𝓊𝓋𝓌𝓍𝓎𝓏',
   几何学:'∠∡∢⊾∟∥⊥△▽□◇○⌒≅∼∝',
 };
+export function wordEquationRecipes(tools:OfficeTools,at:Fields,slot?:Fields):MenuAction[] {
+  const items=formulas.常用公式!;
+  const templates=items.flatMap(([,tiles])=>tiles);
+  const storage='mokrew.docx.math.favorites.v1';
+  let saved:unknown=[];
+  try{saved=JSON.parse(localStorage.getItem(storage)??'[]')}catch{/* corrupt optional preference */}
+  const favorites=new Set(templates.filter(t=>Array.isArray(saved)&&saved.includes(t.name)).map(t=>t.name));
+  const option=(t:Tile)=>({
+    label:t.name,shortcut:t.view,run:()=>tools.app.act(()=>tools.dispatch(slot?
+      {...slot,expression:t.value}:{kind:'word.insertMath',...at,expression:t.value})),
+  });
+  return [
+    ...items.map(([label,tiles])=>({label,run:()=>{},children:tiles.map(option)})),
+    {label:tools.label(['我的收藏','Favorites']),icon:'star',run:()=>{},separated:true,
+      children:favorites.size?templates.filter(t=>favorites.has(t.name)).map(option):
+        [{label:tools.label(['暂无收藏','No favorites yet']),disabled:true,run:()=>{}}]},
+    {label:tools.label(['管理收藏','Manage favorites']),run:()=>{},children:templates.map(t=>({
+      label:t.name,checked:favorites.has(t.name),checkbox:true,run:()=>{
+        if(favorites.has(t.name))favorites.delete(t.name);else favorites.add(t.name);
+        try{localStorage.setItem(storage,JSON.stringify([...favorites]))}
+        catch{tools.app.alert(tools.label(['无法保存公式收藏','Could not save equation favorites']))}
+      },
+    }))},
+  ];
+}
+
 type Target=()=>Fields|undefined;
 export function equationLibrary(tools:OfficeTools,at:Fields,enabled:boolean,target:Target) {
   const panel=(name:string,items:Group[],glyphs=false)=>{
@@ -112,28 +141,7 @@ export function equationLibrary(tools:OfficeTools,at:Fields,enabled:boolean,targ
     const control=tools.action(caption,'chevron-down',anchor=>{
       const slot=target();
       if(name==='常用公式'){
-        const templates=items.flatMap(([,tiles])=>tiles);
-        const storage='mokrew.docx.math.favorites.v1';
-        let saved:unknown=[];
-        try{saved=JSON.parse(localStorage.getItem(storage)??'[]')}catch{/* corrupt optional preference */}
-        const favorites=new Set(templates.filter(t=>Array.isArray(saved)&&saved.includes(t.name)).map(t=>t.name));
-        const option=(t:Tile)=>({
-          label:t.name,shortcut:t.view,run:()=>tools.app.act(()=>tools.dispatch(slot?
-            {...slot,expression:t.value}:{kind:'word.insertMath',...at,expression:t.value})),
-        });
-        tools.app.popups.menu(anchor.getBoundingClientRect(),[
-          ...items.map(([label,tiles])=>({label,run:()=>{},children:tiles.map(option)})),
-          {label:tools.label(['我的收藏','Favorites']),icon:'star',run:()=>{},separated:true,
-            children:favorites.size?templates.filter(t=>favorites.has(t.name)).map(option):
-              [{label:tools.label(['暂无收藏','No favorites yet']),disabled:true,run:()=>{}}]},
-          {label:tools.label(['管理收藏','Manage favorites']),run:()=>{},children:templates.map(t=>({
-            label:t.name,checked:favorites.has(t.name),checkbox:true,run:()=>{
-              if(favorites.has(t.name))favorites.delete(t.name);else favorites.add(t.name);
-              try{localStorage.setItem(storage,JSON.stringify([...favorites]))}
-              catch{tools.app.alert(tools.label(['无法保存公式收藏','Could not save equation favorites']))}
-            },
-          }))},
-        ]);
+        tools.app.popups.menu(anchor.getBoundingClientRect(),wordEquationRecipes(tools,at,slot));
         return;
       }
       const menu=element('div','menu word-math-menu');

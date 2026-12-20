@@ -3220,7 +3220,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     // The page identity always changes. A completed face replacement only
     // invalidates block measurements that declared the changed family.
     if(measuredDuringFontLoad)provisionalFontEpoch++;
+    const active=window.document.activeElement;
+    const equation=active && documentRoot.contains(active) ? wordEquationAddress(active) : undefined;
+    const path=active?.getAttribute('data-word-math-slot');
+    const draft=active instanceof HTMLInputElement && active.matches('.word-equation-linear') ? active : undefined;
     content();
+    if (equation && (path || draft || active?.hasAttribute('data-word-equation-ordinal'))) {
+      const frame=locateWordEquation(equation);
+      if (path) frame?.querySelector<MathMLElement>('[data-word-math-slot="'+CSS.escape(path)+'"]')?.focus({preventScroll:true});
+      else if (draft) {
+        const input=frame?.querySelector('input');
+        input?.focus({preventScroll:true});
+        input?.setSelectionRange(draft.selectionStart,draft.selectionEnd,draft.selectionDirection??undefined);
+      } else frame?.focus({preventScroll:true});
+    }
     schedulePaperPositions();
   };
   window.document.fonts.addEventListener('loadingdone', refreshWordFontMetrics,{signal:viewEvents.signal});
@@ -4578,6 +4591,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       };
       nativeInsert(['日期和时间','Date and time'],['日期和时间…','Date and time…']);
       nativeInsert(['域','Field'],['域…','Field…']);
+      nativeInsert(['分式','Fraction'],['公式','Equation']);
+      nativeInsert(['插入LaTeX','Insert LaTeX'],['LaTeX 公式…','LaTeX equation…']);
+      nativeInsert(['公式','Equation'],['线性公式…','Linear equation…']);
       nativeInsert(['特殊符号','Symbol'],['符号…','Symbol…']);
       nativeInsert(['批注','Comment'],['批注','Comment']);
       nativeInsert(['插入文件内容','Insert text from file'],['文件…','File…']);
@@ -14521,7 +14537,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         style.topLinePunctuation===true,style.kinsoku===false);
       if (!printing && !story && wordEditable() && typeof block.id === 'string') {
         const ordinary = isWordTextEditable(list(sourceParagraph.runs));
-        if (ordinary || sourceParagraph.revision === undefined && list(sourceParagraph.runs).some(run => text(run.text) && isWordTextEditable([run]))) {
+        // A standalone editable equation still has insertion points on both
+        // sides. Only the surrounding paragraph participates in paper input.
+        if (ordinary || sourceParagraph.revision === undefined && (
+          paragraph.querySelector(':scope > [data-word-equation-ordinal]') ||
+          list(sourceParagraph.runs).some(run => text(run.text) && isWordTextEditable([run])))) {
           paragraph.dataset.wordPaperText = '';
         }
         // Keep Blink's editing host focused from the first key. A nested tab stop
@@ -18621,10 +18641,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }
     }
-    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLElement && event.target.matches('.word-equation-linear')) {
+    if (['Enter','Escape'].includes(event.key) && !event.isComposing && event.target instanceof HTMLElement && event.target.matches('.word-equation-linear')) {
       event.preventDefault();
       const address = wordEquationAddress(event.target);
-      app.act(() => switchWordEquationView(false, address));
+      if (!address) return;
+      if (event.key === 'Escape') {
+        equationModes.discard(address);
+        content();
+        revealWordEquation(address,true);
+      } else app.act(() => switchWordEquationView(false, address));
       return;
     }
     if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLElement && event.target.hasAttribute('data-word-equation-ordinal')) {

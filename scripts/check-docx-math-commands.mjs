@@ -83,6 +83,18 @@ const insert=(s,id,expression)=>{
   const paragraph=s.ast().word.blocks.find(a=>a.id===id);
   return {kind:'word.insertMath',paragraphId:id,offset:paragraph.text.length,expression};
 };
+await trial('UI-I110','D046','unicode-input',source.D046,s=>{
+  const id=p(33000008);
+  const write=text=>insert(s,id,{kind:'unicodeMath',text});
+  for(const value of ['','(x+y','x/(']) deny(s,'UI-I110',write(value));
+  return {command:write('x^2+y^2'),verify(now){
+    const target=find(now,id);
+    assert.equal(target.ast.children.filter(node=>node.name==='sSup').length,2);
+    assert.equal(target.text,'x2+y2');
+    assert.equal(eqs(now).length,8);
+    return describe(target);
+  }};
+});
 const nested={kind:'fraction',numerator:{kind:'radical',degree:'3',radicand:'甲'},denominator:'乙'};
 const nestedData=await trial('WC-094','D046','nested',source.D046,s=>{
   const id=p(33000008);

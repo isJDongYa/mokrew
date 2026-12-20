@@ -189,7 +189,7 @@ export async function checkLocalMenus(context) {
         assert.equal(await evaluate('getSelection().toString()'),'观测站运行手册');
         await d.clickGlyph(first,2);
         await tab('insert');await open('插入公式选项');
-        await probe('math',menu,['插入公式','公式结构库','线性输入']);await esc();
+        await probe('math',menu,['插入公式','插入LaTeX','公式结构库','线性输入','数学公式','物理公式','化学公式','我的收藏','管理收藏']);await esc();
         await tab('review');
         await probe('review',ribbon+' [data-office-command]',['拼写检查']);
       } else {

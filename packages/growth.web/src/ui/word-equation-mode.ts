@@ -15,6 +15,7 @@ export function wordEquationModes(label: string) {
   });
   return {
     get changed() { return [...drafts.values()].some(draft=>draft.value!==draft.original) },
+    discard: (address: WordEquationAddress) => drafts.delete(keyOf(address)),
     linear: (address: WordEquationAddress) => drafts.has(keyOf(address)),
     showLinear(address: WordEquationAddress, original: string): void {
       if (!draftOf(address)) drafts.set(keyOf(address), { address, original, value: original });

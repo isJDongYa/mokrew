@@ -31,8 +31,8 @@ import { wordSizeLimit } from './word-font-combo.js';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
 import { wordFontSettings, wordParagraphSettings } from './word-format-settings.js';
 import { sourceTools,wordContentsDialog,wordCrossReference,wordCaptionDialog } from './word-reference-tools.js';
-import { equationLibrary } from './word-equation-library.js';
-import { wordMathGallery, wordMathSymbols } from './word-equation-tools.js';
+import { equationLibrary, wordEquationRecipes } from './word-equation-library.js';
+import { wordLatexForm, wordMathGallery, wordMathSymbols } from './word-equation-tools.js';
 import { openWordListDialog, wordListGallery } from './word-list-tools.js';
 import { wordPageControls, wordPaperSizes } from './word-page-settings.js';
 import { tableFormulaGroup, wordTableStyleTab } from './word-table-settings.js';
@@ -216,10 +216,13 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const equationGallery=wordMathGallery(tools,at,canInsertEquation);
   const equationField=tools.form(['公式', 'Equation'], 'sigma', [textField(['数学表达式', 'Math expression'])], canInsertEquation
     ? values => ({ ...at, kind: 'word.insertMath', expression: { kind: 'text', text: values.text } }) : undefined);
-  const insertEquation=split(equationField,tools.menu(['插入公式选项','Insert equation options'],'chevron-down',canInsertEquation?[
+  const insertLatex=tools.action(['插入LaTeX','Insert LaTeX'],'sigma',anchor=>wordLatexForm(tools,anchor,at),{disabled:!canInsertEquation});
+  const insertEquation=split(equationField,tools.menu(['插入公式选项','Insert equation options'],'chevron-down',canInsertEquation?()=>[
     {label:tools.label(['插入公式','Insert equation']),icon:'sigma',run:()=>insertFraction.click()},
+    {label:tools.label(['插入LaTeX','Insert LaTeX']),icon:'sigma',run:()=>insertLatex.click()},
     {label:tools.label(['公式结构库','Equation structures']),icon:'grid-3x3',run:()=>equationGallery.click()},
     {label:tools.label(['线性输入','Linear input']),icon:'rows-3',run:()=>equationField.click()},
+    ...wordEquationRecipes(tools,at),
   ]:[],true,'position'));
   const blankPage = (blankOrientation:string) => paragraphId && !target.table && !word.trackChanges && !protection.enforcement ?
     {kind:'word.insertSectionBreak',...at,sectionStart:'nextPage',blankOrientation} : undefined;
@@ -1755,7 +1758,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
           ? values => ({ kind: 'word.insertBookmark', ...selected, name: values.text }) : undefined,
           'position', bookmarkControls(tools,word,view.openWordBookmark))),
       tools.group(['排版', 'Typography'], dropCap),
-      tools.group(['符号与域', 'Symbols and fields'], insertEquation, insertFraction, equationGallery,
+      tools.group(['符号与域', 'Symbols and fields'], insertEquation, insertFraction, insertLatex, equationGallery,
       ...wordInsertTools(tools,at,!paragraphId||locked,()=>fieldView?.refresh().pagination,word,
         !target.table&&!target.textBox&&!paragraph?.parentContentControlId)),
       ...(placeTextBox ? [drawingPlacementTools(view,placeTextBox,Boolean(word.trackChanges || target.table || protection.enforcement))] : []),

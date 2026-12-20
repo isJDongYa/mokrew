@@ -7,6 +7,7 @@ import { parseWordFieldInstruction } from '@mokrew/document/docx/field-syntax';
 import { readWordInteractiveField } from '../../wordInteractiveFields.js';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
+import { createOfficeMath } from '@mokrew/document/opc/ooxml/office-math';
 import { replaceWordMathLinear } from '../../wordMathLinear.js';
 import { hasWordMathRevision, isEmptyMathArgument, isWordMathRoot, wordMathRoots } from '../../wordMathStructure.js';
 import * as path from 'node:path';
@@ -901,6 +902,7 @@ function enumerateWordMathTargets(context) {
 function createWordMathExpression(context, expression, depth = 0) {
     if (depth > 32) throw new RangeError('DOCX equation nesting exceeds 32 levels');
     if (!depth) ensureNamespace(context.root, 'm', wordMathNamespace(context));
+    if (expression.kind === 'unicodeMath') return createOfficeMath(wordMathNamespace(context), expression.text);
     const argument = (value, label) => value && typeof value === 'object' && !Array.isArray(value)
         ? createWordMathExpression(context, value, depth + 1).children
         : [mathTextRun(context, validatedMathText(value, label))];
