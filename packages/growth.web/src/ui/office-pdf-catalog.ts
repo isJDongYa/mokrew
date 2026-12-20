@@ -473,8 +473,28 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
     playerSurface = panel;
     return surface;
   }
+  // Opening the inspector never starts media. Revoking permission also releases an already selected stream.
+  let playbackAllowed: HTMLInputElement | undefined;
+  function mediaPermission() {
+    if (playbackAllowed) return playbackAllowed;
+    const label = element('label', 'pdf-media-preferences');
+    const option = element('input');
+    const caption = local('本次允许播放嵌入的音视频', 'Allow embedded audio and video in this window');
+    option.type = 'checkbox';
+    option.checked = true;
+    option.setAttribute('aria-label', caption);
+    option.addEventListener('change', () => {
+      if (!option.checked && player) resetPlayback();
+      for (const control of body.querySelectorAll<HTMLButtonElement>('button[data-pdf-media-name]')) control.disabled = !option.checked;
+      notice.textContent = option.checked ? '' : local('已禁止播放，仍可查看媒体信息。', 'Playback disabled. Media details remain available.');
+    });
+    label.append(option,document.createTextNode(caption));
+    body.prepend(label);
+    playbackAllowed = option;
+    return option;
+  }
   function prepareMedia(asset: Fields, slot: HTMLElement) {
-    if (!readMedia) return;
+    if (!readMedia || !playbackAllowed?.checked) return;
     resetPlayback();
     const controller = new AbortController();
     playback = controller;
@@ -572,6 +592,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
       if (readMedia && object(asset.playback).resourceId && !object(asset.range).empty) {
         const control = button(local('播放', 'Play') + ' · ' + (filename || kind), () => prepareMedia(asset, row), 'play');
         control.dataset.pdfMediaName = filename || kind;
+        control.disabled = !mediaPermission().checked;
         row.append(control);
       }
       if (readModel && typeof asset.ref==='string' && (['glTF','STEP'].includes(kind)
