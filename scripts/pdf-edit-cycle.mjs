@@ -54,10 +54,11 @@ export async function exercisePdfEdit(env,spec,{fixture,sample,out,parse,save}) 
   const step=(edit,revision)=>send('document.pdfEdit',{id,edit,revision});
   const apply=async edit=>step(edit,(await status()).revision);
   const snapshot=()=>capture(query,spec,prepare);
-  const view=async(page=1)=>(await send('document.preview',{id,page,view:'workbench'})).content;
+  const preview=async request=>(await send('document.preview',{id,...request})).content;
+  const view=(page=1)=>preview({page,view:'workbench'});
   const resource=async resource=>Buffer.from((await send('document.resource',
     {id,resource,revision:(await status()).revision})).base64,'base64');
-  const prepare={query,apply,env,status,path,sample,view,resource};
+  const prepare={query,apply,env,status,path,sample,view,resource,preview};
   try {
     await spec.prepare?.(prepare);
     await env.observe?.('initial');

@@ -135,9 +135,18 @@ const checks=[
       assert.ok(n.rect[0]<=60 && n.rect[2]>=200 && n.rect[1]<100 && n.rect[3]>100);
       assert.deepEqual(obj.C,color);
     }},
-  {id:'028',file:74,prepare:add(stamp),edit:change('Stamp',{stampName:'Draft',color}),async verify(a,b,{query}){
+  {id:'028',file:74,async prepare({apply}) {
+    await apply(stamp);await apply({operation:'duplicatePage',pageNumber:1,position:2});
+  },async capture(query) {
+    const source=async page=>(await query('annotations',{page})).items.find(row=>row.annotation.subtype==='Stamp').annotation;
+    return {firstAP:(await entry(query,await source(1))).AP,secondAP:(await entry(query,await source(2))).AP};
+  },edit:change('Stamp',{stampName:'Draft',color}),async verify(a,b,{query}){
     const n=find(a,'Stamp'),obj=await entry(query,n);
     assert.equal(obj.Name.value,'Draft');assert.deepEqual(obj.C,color);
+    assert.deepEqual(b.firstAP,b.secondAP);
+    assert.notDeepEqual(a.firstAP,a.secondAP);
+    assert.deepEqual(a.secondAP,b.secondAP);
+    assert.deepEqual(a.pages[1].notes,b.pages[1].notes);
     assert.deepEqual(notes(a).filter(n=>n.subtype!=='Stamp'),notes(b).filter(n=>n.subtype!=='Stamp'));
   }},
   {id:'030',prepare:add(cmd('addTextMarkupAnnotation',{markupType:'Highlight',quadPoints:quad,opacity:.55})),
@@ -148,7 +157,12 @@ const checks=[
     }},
 ];
 export const cases=checks.map(({id,verify,...spec})=>({id:'KM2-'+id,file:18,...spec,async verify(a,b,ctx){
-  assert.deepEqual(a.pages.map(p=>p.operations),b.pages.map(p=>p.operations));
-  assert.deepEqual(a.pages.slice(1),b.pages.slice(1));
+  // Reparse assigns fresh content-node epochs to a newly duplicated page.
+  // Compare its stream reference, operator order and every operand digest.
+  const comparable=page=>!ctx.bytes || id!=='028' ? page : {...page,
+    operations:page.operations.map(stream=>({...stream,ops:stream.ops.map(([node,...rest])=>
+      [node.replace(/:(\d+):op:/u,':op:'),...rest])}))};
+  assert.deepEqual(a.pages.map(p=>comparable(p).operations),b.pages.map(p=>comparable(p).operations));
+  assert.deepEqual(a.pages.slice(1).map(comparable),b.pages.slice(1).map(comparable));
   await verify(a,b,ctx);
 }}));

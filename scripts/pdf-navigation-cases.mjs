@@ -38,7 +38,36 @@ const captureReader=async(_,ctx)=>{
   const {openDestination,viewerPreferences}=await ctx.view();
   return {openDestination,viewerPreferences};
 };
+const plan=async(ctx,title)=>(await ctx.preview({view:'contents-plan',title,position:1,language:'zh'})).edit;
+const sheetLinks=s=>s.pages.flatMap((p,i)=>p.notes.filter(n=>n.subtype==='Link').map(n=>[i+1,n.destination?.pageNumber]));
 export const cases=[
+  {id:'KM1-012',file:9,capture:captureOutline,edit:{operation:'batch',
+    edits:[5,3,1].map(first=>({operation:'stitchPages',pageNumbers:[first,first+1],direction:'horizontal'}))},
+    verify(a,b) {
+      assert.equal(a.pages.length,3);
+      assert.deepEqual(a.pages.map(p=>p.label),[0,2,4].map(i=>b.pages[i].label));
+      assert.deepEqual(sheetLinks(a),sheetLinks(b).map(link=>link.map(n=>Math.ceil(n/2))));
+      assert.equal(a.outline[0].pageNumber,Math.ceil(b.outline[0].pageNumber/2));
+      for(let i=0;i<3;i++){
+        const left=b.pages[2*i],right=b.pages[2*i+1];
+        assert.equal(a.pages[i].width,left.width+right.width);
+        assert.equal(a.pages[i].height,Math.max(left.height,right.height));
+      }
+    }},
+  {id:'KM1-034',file:91,capture:captureOutline,async prepare(ctx){
+    await ctx.apply(await plan(ctx,'Original contents'));
+    // Remove the old two-page index only. Replan against the surviving tree.
+    await ctx.apply({operation:'keepPages',pageNumbers:[3,4,5,6]});
+  },edit:(_,ctx)=>plan(ctx,'巡检目录'),verify(a,b){
+    assert.equal(a.pages.length,b.pages.length+2);
+    assert.ok(a.pages[0].words.join('').includes('巡检目录'));
+    assert.equal(a.pages[0].notes.length,27);
+    assert.equal(a.pages[1].notes.length,8);
+    const link=a.pages[1].notes.find(n=>n.destination?.name==='Calibration target');
+    assert.equal(link.destination.pageNumber,6);
+    assert.ok(a.pages[5].words.join('').includes('Calibration room'));
+  }},
+
   {id:'KM1-005',file:'K095',capture:captureText,
     edit:async(_,ctx)=>({operation:'setTextBlockGeometry',pageNumber:1,target:await target(ctx.query,'AA B'),dx:12,dy:-9}),
     verify(a,b){

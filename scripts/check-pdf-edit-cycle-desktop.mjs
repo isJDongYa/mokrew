@@ -4,13 +4,14 @@ import {pathToFileURL} from 'node:url';
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {exercisePdfEdit,resolvePdfFixture} from './pdf-edit-cycle.mjs';
 import {cases as navigation} from './pdf-navigation-cases.mjs';
+import {cases as actions} from './pdf-field-action-cases.mjs';
 import {cases as graphics} from './pdf-graphic-cases.mjs';
 import {cases as annotations} from './pdf-review-cases.mjs';
 
 const source=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','pdf');
 const corpus=readdirSync(source);
 const fixture=id=>resolvePdfFixture(corpus,id);
-const selected=[...navigation,...annotations,...graphics].filter(item=>!process.env.MOKREW_PDF_COMMAND_CASE ||
+const selected=[...navigation,...annotations,...graphics,...actions].filter(item=>!process.env.MOKREW_PDF_COMMAND_CASE ||
   process.env.MOKREW_PDF_COMMAND_CASE.split(',').includes(item.id));
 assert.ok(selected.length,'select one or more PDF edit cases');
 const copyName=spec=>spec.id+'.pdf';
@@ -61,6 +62,27 @@ export async function checkEditCycle(ctx) {
         return activeDocument();
       }};
     await exercisePdfEdit(env,spec,{fixture,sample,out,parse,save});
+    if(spec.id==='KM4-026'||spec.id==='KM1-031'){
+      const id=await activeDocument();
+      if((await send('document.status',{id})).mode==='edit')
+        await hit('read the saved destination','button.document-mode[aria-label="只读"]');
+      if(spec.id==='KM1-031'){
+        await hit('display the updated outline','.document-reading-controls button[aria-label="书签导航"]');
+        const row=title=>'.office-nav:not([hidden]) .pdf-bookmark-row[aria-label="'+title+'"]';
+        await until(()=>evaluate('!!'+ui(row('Root'))),'render the original root row');
+        if(!await evaluate(ui(row('Root'))+'?.getAttribute("aria-expanded")==="true"')){
+          await evaluate(ui(row('Root'))+'.focus()');
+          for(const type of ['keyDown','keyUp'])await ctx.call('Input.dispatchKeyEvent',
+            {type,key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+        }
+        await hit('follow the updated bookmark',row('Updated'));
+      } else {
+        await until(()=>evaluate(ui('.pdf-zoom-status')+'?.textContent==="160%"'),'honor the opening zoom');
+      }
+      await until(()=>evaluate(ui('.pdf-page-status')+'?.textContent.startsWith("3 /")'),'arrive at the saved page 3 target');
+      await shot('pdf-'+spec.id+'-landing-page');
+      assert.equal((await send('document.status',{id})).dirty,false);
+    }
     console.log('Verified',spec.id,fixture(spec.file),name);
   }
 }

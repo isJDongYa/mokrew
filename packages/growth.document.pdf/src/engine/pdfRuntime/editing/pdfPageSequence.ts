@@ -212,10 +212,13 @@ export function describePageReferences(model, page, incoming=[]) {
 // An incremental update can replace an indirect outline action with a new
 // destination. The old action still appears in xref but no longer owns a page.
 // Follow incoming edges through shared objects and cycles to any trailer entry.
-function hasLiveSource(model, key) {
+function hasLiveSource(model, key, detaching = undefined) {
     if (key == null || !isPdfRef(model.trailer.entries.Root)) return true;
     const sources = new Set([key]);
     for (const source of sources) {
+        // A page owns its annotations, whose /P points back to that same
+        // page. Only owners reachable without that page survive detachment.
+        if(source===detaching)continue;
         for (const {fromKey} of model.objectReferences.incoming.get(source) ?? []) {
             if (fromKey == null) return true;
             sources.add(fromKey);
@@ -232,7 +235,7 @@ export function assertPageCanBeDetached(model, pageTree, page) {
     const arrayRef=pageTree.nodes.get(parentKey)?.kidsRef;
     const owner=arrayRef ? refKey(arrayRef) : parentKey;
     const externalReferences = (model.objectReferences.incoming.get(key) ?? []).filter(edge=>edge.fromKey!==owner &&
-        !(model.catalog.entries.StructTreeRoot && isTagPageEdge(model,edge)) && hasLiveSource(model,edge.fromKey));
+        !(model.catalog.entries.StructTreeRoot && isTagPageEdge(model,edge)) && hasLiveSource(model,edge.fromKey,key));
     if (externalReferences.length > 0) {
         const references=describePageReferences(model,page,externalReferences);
         const shown=references.slice(0,12).map(item=>item.label.replace(/[\x00-\x1f]/gu,' ').slice(0,100)).join('，');
