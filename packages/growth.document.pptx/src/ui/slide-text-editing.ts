@@ -9,7 +9,8 @@ import type { createSlideSelection, SlideNativeSelection } from './slide-selecti
 import { mountSlideTableRange, paintSlideTableRange, slideTableRange } from './slide-table-selection.js';
 import { mountSlideTableResize } from './slide-table-resize.js';
 import type { createSlideDrawingTools } from './slide-drawing-tools.js';
-import type { FailedSlideText, SlideTextBoxBounds, SlideTextRange } from './slide-text-drafts.js';
+import type { FailedSlideText, SlideTextBoxBounds } from './slide-text-drafts.js';
+import { mountSlideRangeTools, type SlideRangeHost } from './slide-range-tools.js';
 import { confirmSlideTextFit } from './slide-text-fit-confirm.js';
 import type { createSlideTextRecovery, SlideTextSource } from './slide-text-recovery.js';
 
@@ -27,7 +28,7 @@ type Canvas = Pick<Parameters<typeof createSlideClipboardSelection>[0],
   'app' | 'editable' | 'pendingMutation' | 'currentSlide' | 'currentSlideSurface' | 'shapes' | 'cell' | 'cellEnd' |
   'cellEditors' | 'inlineEditors' | 'activeSlideCell' | 'currentSlideInlineEditor'>;
 
-type Host = {
+type Host = SlideRangeHost & {
   clipboard: Pick<ReturnType<typeof createSlideClipboardSelection>, 'retainFocus' | 'showChoices' | 'clearCells'>;
   focus: Pick<ReturnType<typeof createSlideSelection>, 'restore' | 'paintText'>;
   recovery: Pick<ReturnType<typeof createSlideTextRecovery>, 'options' | 'forget'>;
@@ -39,14 +40,10 @@ type Host = {
   readonly signal?: AbortSignal;
   readonly pageChoice: number;
   readonly selectionChoice: number;
-  range: SlideTextRange | undefined;
   placement: SlideTextPlacement | undefined;
-  selectText(surface: HTMLElement, range: SlideTextRange, find: () => HTMLElement | null, show?: boolean): void;
   selectShape(node: HTMLElement, cell: string | undefined): void;
   select(ids: string[], surface: Element, cell?: string, end?: string): void;
   resume(): void;
-  closeTools(): void;
-  scheduleRibbon(): void;
   preview(fields: Fields, signal: AbortSignal): Promise<{ document: { revision: number }; content: Fields }>;
   apply(edit: Fields & { command: Fields; slideTextSource?: SlideTextSource; slidePlacementBefore?: SlideNativeSelection }): Promise<void>;
 };
@@ -58,6 +55,7 @@ type PageText = Pick<SceneBindings, 'cell' | 'table'> & {
 export function createSlideTextEditing(canvas: Canvas, host: Host) {
   const { app, currentSlide, currentSlideSurface, currentSlideInlineEditor, activeSlideCell } = canvas;
   const { clipboard, focus, recovery } = host;
+  const rangeTools = mountSlideRangeTools(canvas, host);
   let fitTarget: Fields | undefined;
   let review: { slideId: string; shapeId: string; revision: number } | undefined;
 
@@ -123,7 +121,7 @@ export function createSlideTextEditing(canvas: Canvas, host: Host) {
                 const command = change(paragraphs);
                 if (command) await host.apply({ slideTextSource, command });
               }),
-              select: (range, showToolbar) => host.selectText(surface, { ...address, ...range },
+              select: (range, showToolbar) => rangeTools.select(surface, { ...address, ...range },
                 () => td.matches('[data-slide-inline-editor]') ? td : null, showToolbar),
               retainFocus: target => clipboard.retainFocus(target, td),
               pasteChoices: (mode, change) => clipboard.showChoices(td, mode, change),
@@ -146,7 +144,7 @@ export function createSlideTextEditing(canvas: Canvas, host: Host) {
                 canvas.inlineEditors.delete(td);
                 host.resume();
                 if (!ownsRange()) return;
-                host.closeTools();
+                rangeTools.dismiss();
                 if (cancelled) host.range = undefined;
                 focus.paintText();
                 host.scheduleRibbon();
@@ -223,7 +221,7 @@ export function createSlideTextEditing(canvas: Canvas, host: Host) {
             const command = textCommand(edited, slideId, shapeId);
             if (command) await submitText(command, slideId, shapeId, slideTextSource);
           };
-          const select = ({ start, end }: { start: number; end: number }, showToolbar = true) => host.selectText(surface,
+          const select = ({ start, end }: { start: number; end: number }, showToolbar = true) => rangeTools.select(surface,
             { slideId, shapeId, start, end }, () => node.querySelector<HTMLElement>('[data-slide-inline-editor], .document-inline-input'), showToolbar);
           const close = (cancelled: boolean) => {
             canvas.inlineEditors.delete(textBox);
@@ -243,7 +241,7 @@ export function createSlideTextEditing(canvas: Canvas, host: Host) {
               host.scheduleRibbon();
             }
             host.resume();
-            host.closeTools();
+            rangeTools.dismiss();
             if (cancelled && host.range?.slideId === slideId && host.range.shapeId === shapeId) host.range = undefined;
             focus.paintText();
           };
@@ -298,7 +296,7 @@ export function createSlideTextEditing(canvas: Canvas, host: Host) {
   }
 
   return {
-    page, reviewing, toggleFit,
+    page, reviewing, toggleFit, dismissTools: rangeTools.dismiss,
     request(view: unknown) {
       return fitTarget && ['workbench', 'presentation-frame-text', 'presentation-frame-resize'].includes(String(view))
         ? { target: fitTarget } : {};

@@ -5,7 +5,7 @@ import type { Fields } from '@mokrew/contracts/field-values';
 import { suppressSlideGestureClick } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { slideGestureReadout } from './slide-canvas-coordinates.js';
-import { slidePreviewFrame } from '@mokrew/workbench/ui/pointer-gesture';
+import { previewFrame } from '@mokrew/workbench/ui/pointer-gesture';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export type TablePen = { color: string; width: number; dash: string };
@@ -55,7 +55,7 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
   node.dataset.slideTableTool = tool.kind;
   node.append(layer);
   const readout = slideGestureReadout(surface);
-  const frames = slidePreviewFrame(lifetime.signal);
+  const frames = previewFrame(lifetime.signal);
   let drawing = false;
   let pending = false;
 

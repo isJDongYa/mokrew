@@ -1,7 +1,7 @@
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { slideSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
+import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { slideGroupTarget } from './slide-canvas-controls.js';
@@ -145,6 +145,6 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
     if (!signal.aborted && anchor.isConnected && isCurrent() && panel.contains(window.document.activeElement))
       anchor.focus({ preventScroll: true });
   });
-  surface.addEventListener(slideSurfaceDeactivated, close, { once: true, signal: lifetime.signal });
+  surface.addEventListener(pointerSurfaceDeactivated, close, { once: true, signal: lifetime.signal });
   signal.addEventListener('abort', close, { once: true, signal: lifetime.signal });
 }

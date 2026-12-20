@@ -63,7 +63,7 @@ export { openSlideChartData } from './slide-chart-data.js';
 export { openSlideChartTool, type SlideChartTool } from './slide-chart-tools.js';
 export { composeSlideComment, mountSlideCommentMarkers, slideComments, type SlideCommentTarget } from './slide-comments.js';
 export { type SlideInkBrush, type SlideStroke } from './slide-ink.js';
-export { copySlideTextRange, formatSlideTextSelection, slideInlineSelection, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
+export { copySlideTextRange, formatSlideTextSelection, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
 export { openSlideContentPicker } from './slide-insert-pickers.js';
 export { clearsFinal, finalCommand, finalPresentation } from './slide-local-review.js';
 export { presentationSystemMenu } from './slide-mac-menu.js';

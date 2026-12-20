@@ -73,9 +73,7 @@ import type {
   mountSlideNotesPane,
 } from '@mokrew/growth.document.pptx/ui';
 
-import { slideSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
-
-import { slidePreviewFrame } from '@mokrew/workbench/ui/pointer-gesture';
+import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 
@@ -2285,46 +2283,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let notesPane: ReturnType<typeof mountSlideNotesPane>;
   notes.addEventListener('input', syncSlideDraftStatus, { signal: viewEvents.signal });
   let slideKeyboardNudge: ReturnType<typeof mountSlideKeyboardNudge>;
-  const slideTextToolbarFrame = slidePreviewFrame(viewEvents.signal);
-  const slideRangeFrame = slidePreviewFrame(viewEvents.signal);
-  let slideTextPointer: { id: number; moves: number; show?: () => void; refreshRibbon?: boolean } | undefined;
-  const slideTextPointerEvents = { capture: true, signal: viewEvents.signal };
-  function flushSlideRangeControls(): void {
-    if (!slideTextPointer?.refreshRibbon) return;
-    slideRangeFrame.cancel();
-    slideTextPointer.refreshRibbon = false;
-    if (!disposed && document?.format === 'pptx' && document.mode === 'edit') syncRibbon();
-  }
-  function finishSlideTextPointer(openTools = false): void {
-    // A fast release may precede the last queued selectionchange. Update the
-    // editor's own range now so both the ribbon and popup use the final offsets.
-    const focus = window.document.activeElement;
-    if (openTools && focus instanceof HTMLElement) slideInlineEditors.get(focus)?.syncSelection();
-    flushSlideRangeControls();
-    const pending = slideTextPointer;
-    slideTextPointer = undefined;
-    if (openTools) pending?.show?.();
-  }
-  documentRoot.addEventListener('pointerdown', event => {
-    if (document?.format !== 'pptx' || event.button !== 0 || !event.isPrimary || !(event.target instanceof Element)
-      || !event.target.closest('[data-slide-inline-editor], textarea.document-inline-input')) return;
-    slideTextToolbarFrame.cancel();
-    slideMenus?.closeTools();
-    slideTextPointer = { id: event.pointerId, moves: 0 };
-  }, slideTextPointerEvents);
-  window.addEventListener('pointermove', event => {
-    if (slideTextPointer?.id === event.pointerId) slideTextPointer.moves++;
-  }, slideTextPointerEvents);
-  window.addEventListener('pointerup', event => {
-    if (slideTextPointer?.id !== event.pointerId) return;
-    finishSlideTextPointer(true);
-  }, slideTextPointerEvents);
-  window.addEventListener('pointercancel', event => {
-    if (slideTextPointer?.id === event.pointerId) finishSlideTextPointer();
-  }, slideTextPointerEvents);
-  window.addEventListener('blur', () => finishSlideTextPointer(), { signal: viewEvents.signal });
-  // Shortcuts can be invoked while the pointer is still down.
-  window.addEventListener('keydown', flushSlideRangeControls, slideTextPointerEvents);
   window.addEventListener('keydown',event=>{
     if (event.key==='Escape' && !event.isComposing && host.offsetWidth && brushLabel()
       && !window.document.querySelector('dialog[open],.form-popover,.menu')) {
@@ -5344,11 +5302,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slideSearch?.clear();
     slideTools.stopTable();
     slideGeometry?.clear();
-    surface?.dispatchEvent(new Event(slideSurfaceDeactivated));
+    surface?.dispatchEvent(new Event(pointerSurfaceDeactivated));
     slidePanels?.deactivate();
     stopSlidePreview();
-    slideTextToolbarFrame.cancel();
-    slideMenus?.closeTools();
+    slideTextEditing?.dismissTools();
     closeSlideCrop?.();
     slideFormattingPopup?.dismiss();
     slideFormattingPopup = undefined;
@@ -9183,49 +9140,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     app.act(watch);
   }
 
-  function selectSlideTextRange(surface: HTMLElement, range: SlideTextRange, findEditor: () => HTMLElement | null, showToolbar = true): void {
-    slideTextRange = range;
-    CSS.highlights?.delete('office-slide-selection');
-    // The editor's native selection and our offsets stay live during a drag.
-    // Refresh after one frame without movement, or immediately on release.
-    if (slideTextPointer && range.end > range.start && !slideFormattingPopup && !slideFormattingInput) {
-      slideTextPointer.refreshRibbon = true;
-      // Mouse moves may arrive before the animation frame, but the browser
-      // can report the new selection only after it. Skip that stale redraw.
-      const moves = slideTextPointer.moves;
-      slideRangeFrame.schedule(() => {
-        if (slideTextPointer?.moves === moves) flushSlideRangeControls();
-        else if (slideTextPointer?.refreshRibbon) slideRangeFrame.schedule(flushSlideRangeControls);
-      });
-    } else {
-      if (slideTextPointer) {
-        slideRangeFrame.cancel();
-        slideTextPointer.refreshRibbon = false;
-      }
-      scheduleRibbon();
-    }
-    if (!showToolbar || range.end <= range.start) {
-      slideTextToolbarFrame.cancel();
-      if (slideTextPointer) slideTextPointer.show = undefined;
-      slideMenus?.closeTools();
-      return;
-    }
-    const show = () => {
-      if (slideTextRange !== range || surface !== currentSlideSurface() || slideFormattingInputActive()) return;
-      const editor = findEditor();
-      const focused = window.document.activeElement;
-      if (editor && focused && focused !== editor && app.popups.returnsFocusTo(focused, editor)) return;
-      const selection = editor instanceof HTMLTextAreaElement ? { start: editor.selectionStart, end: editor.selectionEnd }
-        : editor ? editorUI.get('pptx').slideInlineSelection(editor) : undefined;
-      if (editor && selection && selection.start === range.start && selection.end === range.end) slideMenus?.showTools(surface, editor);
-    };
-    const schedule = () => slideTextToolbarFrame.schedule(show);
-    // On release the range and formatting controls have already been flushed.
-    // Keep the deferred path when a separate ribbon refresh is still pending.
-    if (slideTextPointer) slideTextPointer.show = () => ribbonFrame ? schedule() : show();
-    else schedule();
-  }
-
   function openFieldProperties():void {
     if(document?.format!=='pdf'||document.mode!=='edit'||!request||!pdfTarget.field||pdfFilling)return;
     const revision=document.revision,selection=pdfTarget;
@@ -9906,6 +9820,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const sheets = () => list(obj(snapshot.workbook).sheets);
   function slideCanvas(base: Fields, item: Fields, deferBackground = false, slidesUI = editorUI.get('pptx')): HTMLDivElement {
     const surface = element('div', 'slide-surface');
+    surface.dataset.pointerSurface = '';
     if (typeof item.id === 'string') surface.dataset.slideId = item.id;
     if (item.hidden) { surface.dataset.hiddenSlide = ''; surface.setAttribute('aria-label', app.tr('slideHidden')) }
     const { width, height } = slidesUI.slideDimensions(base, item);
@@ -9999,8 +9914,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   function setSlideSelection(ids: string[], surface: Element | null, cell?: string, cellEnd?: string, chart?: ChartElement, pivot = cell): void {
     slideSearch.forget();
-    slideTextToolbarFrame.cancel();
-    slideMenus?.closeTools();
+    slideTextEditing?.dismissTools();
     const changed = shapeIds.length !== ids.length || ids.some((id, index) => shapeIds[index] !== id);
     if (changed || cell !== slideCell || cellEnd !== slideCellEnd || chartElementKey(chart) !== chartElementKey(slideChartElement))
       slideSelectionChoice++;
@@ -12176,8 +12090,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         get pageChoice() { return slidePageChoice },
         get selectionChoice() { return slideSelectionChoice },
         dismiss(surface) {
-          slideTextToolbarFrame.cancel();
-          slideMenus?.closeTools();
+          slideTextEditing?.dismissTools();
           if (surface) slideHoverReset.get(surface)?.();
         },
       });
@@ -12254,8 +12167,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         set range(value) { slideTextRange = value },
         get placement() { return slideTextPlacement },
         set placement(value) { slideTextPlacement = value },
-        selectText: selectSlideTextRange, selectShape: selectSlideShape, select: setSlideSelection,
-        resume: resumeSlideProjection, closeTools: () => slideMenus?.closeTools(), scheduleRibbon,
+        documentRoot, lifetime: viewEvents.signal, menus: slideMenus,
+        scheduleRibbon, syncRibbon, formattingInputActive: slideFormattingInputActive,
+        get formatting() { return Boolean(slideFormattingPopup || slideFormattingInput) },
+        get ribbonPending() { return Boolean(ribbonFrame) },
+        selectShape: selectSlideShape, select: setSlideSelection, resume: resumeSlideProjection,
         preview: get, apply: applyCommand,
       });
       officeRibbon.attachSlides(presentation.slideRibbonSettings);

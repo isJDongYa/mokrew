@@ -1,7 +1,7 @@
 import { element, button, icon } from '@mokrew/workbench/ui/elements';
 import { object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { slideSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
+import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { createSlideResources, type SlideAssetScope, type SlideResources } from './slide-resources.js';
@@ -195,7 +195,7 @@ export function createPresentationMedia(host: PresentationMediaHost) {
         const activation = owner ? new AbortController() : undefined;
         const lifetime = activation ? AbortSignal.any([mounted, activation.signal]) : mounted;
         if (editorControls) editorActivation = activation;
-        owner?.addEventListener(slideSurfaceDeactivated, () => {
+        owner?.addEventListener(pointerSurfaceDeactivated, () => {
           activation?.abort();
           restorePoster();
         }, { once: true, signal: lifetime });

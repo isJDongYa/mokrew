@@ -1,6 +1,6 @@
-export const slideSurfaceDeactivated = 'slide-surface-deactivated';
+export const pointerSurfaceDeactivated = 'pointer-surface-deactivated';
 
-export function slidePreviewFrame(signal: AbortSignal) {
+export function previewFrame(signal: AbortSignal) {
   let frame: number | undefined;
   let paint: (() => void) | undefined;
   function cancel(): void {
@@ -25,15 +25,15 @@ export function slidePreviewFrame(signal: AbortSignal) {
   };
 }
 
-export type SlidePreview = (paint: () => void) => void;
+export type PointerPreview = (paint: () => void) => void;
 
-export function trackPointer(start: PointerEvent, signal: AbortSignal, move: (event: PointerEvent, preview: SlidePreview) => void,
+export function trackPointer(start: PointerEvent, signal: AbortSignal, move: (event: PointerEvent, preview: PointerPreview) => void,
   finish: (event: PointerEvent | undefined) => void, escape?: () => void,
-  modifierChange?: (event: KeyboardEvent, preview: SlidePreview) => void): (() => void) | undefined {
+  modifierChange?: (event: KeyboardEvent, preview: PointerPreview) => void): (() => void) | undefined {
   if (signal.aborted) return;
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };
-  const preview = slidePreviewFrame(controller.signal);
+  const preview = previewFrame(controller.signal);
   const target = start.currentTarget instanceof Element ? start.currentTarget : undefined;
   const owner = start.view ?? target?.ownerDocument.defaultView ?? window;
   function stop(event?: PointerEvent): void {
@@ -62,8 +62,8 @@ export function trackPointer(start: PointerEvent, signal: AbortSignal, move: (ev
     escape?.();
   }, options);
   if (modifierChange) owner.addEventListener('keyup', event => modifierChange(event, preview.schedule), options);
-  const surface = target?.closest('.slide-surface') ?? target?.querySelector(':scope > .slide-surface');
-  surface?.addEventListener(slideSurfaceDeactivated, () => stop(), { once: true, signal: controller.signal });
+  const surface = target?.closest('[data-pointer-surface]') ?? target?.querySelector(':scope > [data-pointer-surface]');
+  surface?.addEventListener(pointerSurfaceDeactivated, () => stop(), { once: true, signal: controller.signal });
   signal.addEventListener('abort', () => stop(), { once: true, signal: controller.signal });
   return stop;
 }

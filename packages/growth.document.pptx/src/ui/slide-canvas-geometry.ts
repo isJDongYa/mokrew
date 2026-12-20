@@ -4,9 +4,9 @@ import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideGroupTarget, slideSelectionRoots, slideShapeBounds, slideTargets, suppressSlideGestureClick } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import type { SlidePreview } from '@mokrew/workbench/ui/pointer-gesture';
+import type { PointerPreview } from '@mokrew/workbench/ui/pointer-gesture';
 import { slideEdgeScroll, slideGestureReadout, slidePointerCoordinates } from './slide-canvas-coordinates.js';
-import { slidePreviewFrame } from '@mokrew/workbench/ui/pointer-gesture';
+import { previewFrame } from '@mokrew/workbench/ui/pointer-gesture';
 import { isSlideLineShape, previewFollowingSlideConnectors } from './slide-connector-controls.js';
 import { perpendicular, slideMoveSnapping, spacingBand } from './slide-move-snap.js';
 import type { MoveAxis, MoveEdges } from './slide-move-snap.js';
@@ -44,7 +44,7 @@ export function mountSlideKeyboardNudge(signal: AbortSignal, commit: Command) {
   type Projection = { surface: HTMLElement; size: Size; moving: Set<HTMLElement> };
   type Nudge = { slideId: unknown; ids: string[]; keys: Set<string>; dx: number; dy: number; projection?: Projection };
   let nudge: Nudge | undefined;
-  const frame = slidePreviewFrame(signal);
+  const frame = previewFrame(signal);
   const listeners = { capture: true, signal };
   const clear = (projection: Projection | undefined) => {
     if (!projection) return;
@@ -286,7 +286,7 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
       };
       const positions = { x: ['left', 'width'], y: ['top', 'height'] } as const;
       const percent = (value: number, axis: MoveAxis) => value / limits[axis] * 100 + '%';
-      function paint(event: MovePointer, preview: SlidePreview, planned?: ReturnType<typeof displacement>): void {
+      function paint(event: MovePointer, preview: PointerPreview, planned?: ReturnType<typeof displacement>): void {
         if (!valid()) { cancel?.(); return }
         const scrolled = scroll?.(event);
         const copying = event.ctrlKey;
@@ -374,7 +374,7 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
         geometryChanged();
       }
       return {
-        move(event: MovePointer, preview: SlidePreview) {
+        move(event: MovePointer, preview: PointerPreview) {
           const planned = displacement(event);
           preview(() => paint(event, preview, planned));
         },

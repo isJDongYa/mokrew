@@ -1,4 +1,4 @@
-import { slidePreviewFrame, slideSurfaceDeactivated, trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
+import { previewFrame, pointerSurfaceDeactivated, trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/pptx-shared/drawing-line';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -155,7 +155,7 @@ export function slideGroupTarget(node: HTMLElement, individual = false): HTMLEle
 export function mountSlideCanvasHover(paper: HTMLElement, signal: AbortSignal, active: () => boolean): () => void {
   let hovered: HTMLElement | undefined;
   let pressed: number | undefined;
-  const preview = slidePreviewFrame(signal);
+  const preview = previewFrame(signal);
   const paint = (next?: HTMLElement) => {
     if (next === hovered) return;
     hovered?.removeAttribute('data-slide-hover');
@@ -270,7 +270,7 @@ export function mountSlideCanvasTouch(paper: HTMLElement, signal: AbortSignal, a
       event.stopImmediatePropagation();
     }
   }, captured);
-  paper.addEventListener(slideSurfaceDeactivated, clear, { signal });
+  paper.addEventListener(pointerSurfaceDeactivated, clear, { signal });
   signal.addEventListener('abort', clear, { once: true });
 }
 

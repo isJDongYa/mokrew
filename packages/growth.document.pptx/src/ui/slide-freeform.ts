@@ -1,5 +1,5 @@
 import { snapDrawingLineEndpoint } from '@mokrew/pptx-shared/drawing-line';
-import { slideSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
+import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 
 type Point = { x: number; y: number };
 type Segment = { kind: 'moveTo' | 'lnTo' | 'cubicBezTo'; points: Point[] };
@@ -134,7 +134,7 @@ export function mountSlideFreeform(surface: HTMLElement, size: { width: number; 
     if (event.detail >= 2 && points.length >= 2) complete(tool, false);
     else draw(tool, input.radius);
   }, events);
-  surface.addEventListener(slideSurfaceDeactivated, reset, { signal });
+  surface.addEventListener(pointerSurfaceDeactivated, reset, { signal });
   signal.addEventListener('abort', reset, { once: true });
   return { removeLast, reset };
 }

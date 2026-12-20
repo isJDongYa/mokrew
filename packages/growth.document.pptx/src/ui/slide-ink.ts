@@ -2,7 +2,7 @@ import { button, element, field } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import { slidePreviewFrame } from '@mokrew/workbench/ui/pointer-gesture';
+import { previewFrame } from '@mokrew/workbench/ui/pointer-gesture';
 import { renderWordInk } from '@mokrew/document/ui/word-ink';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -135,7 +135,7 @@ export function mountSlideInk(surface: HTMLElement, size: Size, signal: AbortSig
     return { x: ratio(pointer.clientX - rect.left, rect.width), y: ratio(pointer.clientY - rect.top, rect.height) };
   };
   let cancelStroke: (() => void) | undefined;
-  const markerFrame = slidePreviewFrame(signal);
+  const markerFrame = previewFrame(signal);
   surface.addEventListener('pointermove', event => {
     if (options.tool() !== 'focus') { markerFrame.cancel(); marker.hidden = true; return }
     markerFrame.schedule(() => {

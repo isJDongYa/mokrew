@@ -1,7 +1,7 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { slideSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
+import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 
 export type PageMode = 'continuous' | 'single';
 
@@ -249,13 +249,13 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
       pinch = undefined;
       const touches = [...event.touches];
       const target = touches[0]?.target;
-      const surface = target instanceof Element ? target.closest('.slide-surface') : undefined;
+      const surface = target instanceof Element ? target.closest('[data-pointer-surface]') : undefined;
       if (!surface || touches.some(touch => !(touch.target instanceof Element) || !surface.contains(touch.target)
         || touch.target.closest('input, textarea, button, select, [contenteditable="true"]'))) return;
       pinch = measure(event.touches);
       if (!pinch) return;
       event.preventDefault();
-      surface.dispatchEvent(new Event(slideSurfaceDeactivated));
+      surface.dispatchEvent(new Event(pointerSurfaceDeactivated));
     }, { signal, passive: false });
     viewport.addEventListener('touchmove', event => {
       if (!pinch) return;
