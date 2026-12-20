@@ -2913,6 +2913,7 @@ try {
       pdfPhysicalScreens: ['./check-pdf-viewport-desktop.mjs','pdfViewportFixtures','checkPdfScreensDesktop'],
       pdfNativeScrolling: ['./check-pdf-viewport-desktop.mjs', 'pdfViewportFixtures', 'checkPdfNativeScrollingDesktop'],
       pdfCompactDock: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfCompactDockDesktop'],
+      pdfPageCapture: ['./check-pdf-page-capture-desktop.mjs','pdfPageCaptureFixtures','checkPdfPageCaptureDesktop'],
       pdfEditCycle: ['./check-pdf-edit-cycle-desktop.mjs','editFixtures','checkEditCycle'],
       pdfPageReorder: ['./check-pdf-page-reorder-desktop.mjs', 'pdfPageReorderFixtures', 'checkPdfPageReorderDesktop'],
       pdfPageRotation: ['./check-pdf-page-rotation-desktop.mjs', 'pdfPageRotationFixtures', 'checkPdfPageRotationDesktop'],

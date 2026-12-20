@@ -133,3 +133,59 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
   dialog.showModal();
   void run();
 }
+
+export function showPdfPageCapture(app:Workbench,page:number,lifetime:AbortSignal,
+  render:(signal:AbortSignal)=>Promise<ScanExport>,save:(data:Blob,name:string)=>void) {
+  const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
+  const dialog=element('dialog','pdf-scan-preview pdf-image-output pdf-page-capture');
+  const title=local('页面截图','Capture page region');
+  dialog.setAttribute('aria-label',title);
+  const header=element('header');
+  header.append(element('strong','',title+' · '+page),button(local('关闭','Close'),()=>dialog.close(),'x'));
+  const preview=element('img'),box=element('figure');
+  preview.alt=local('选区预览','Selected area');
+  preview.hidden=true;
+  const caption=element('figcaption','muted');
+  box.append(preview,caption);
+  const status=element('span','muted',local('正在渲染…','Rendering…'));
+  status.setAttribute('role','status');
+  const controller=new AbortController();
+  const signal=AbortSignal.any([lifetime,controller.signal]);
+  let image:Blob|undefined,name='';
+  const copy=textButton(local('复制图片','Copy image'),()=>app.act(async()=>{
+    if(!image || signal.aborted)return;
+    await navigator.clipboard.write([new ClipboardItem({'image/png':image})]);
+    status.textContent=local('已复制','Copied');
+  }),'copy');
+  const download=textButton(local('保存图片','Save image'),()=>{
+    if(!image || signal.aborted)return;
+    save(image,name);
+    dialog.close();
+  },'download');
+  copy.disabled=download.disabled=true;
+  const footer=element('footer');
+  footer.append(status,copy,download);
+  dialog.append(header,box,footer);
+  function close() {
+    controller.abort();
+    lifetime.removeEventListener('abort',close);
+    dialog.remove();
+  }
+  lifetime.addEventListener('abort',close,{once:true});
+  dialog.addEventListener('close',close,{once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+  void render(signal).then(async file=>{
+    signal.throwIfAborted();
+    if(file.mimeType!=='image/png')throw new Error(local('无法生成页面截图。','Unable to render this region.'));
+    preview.src='data:image/png;base64,'+file.base64;
+    await preview.decode();
+    signal.throwIfAborted();
+    image=new Blob([Uint8Array.from(atob(file.base64),c=>c.charCodeAt(0))],{type:'image/png'});
+    name=file.name;
+    preview.hidden=false;
+    caption.textContent=preview.naturalWidth+' × '+preview.naturalHeight+' px';
+    status.textContent='PNG · 144 dpi';
+    copy.disabled=download.disabled=false;
+  }).catch(error=>{if(!signal.aborted)status.textContent=error instanceof Error?error.message:String(error)});
+}

@@ -100,6 +100,7 @@ type Options = {
   draftChanged?: (dirty: boolean) => void;
   resetFieldAction?: (fieldName: string, widgetId: string) => void;
   offerOcr?:(region:boolean)=>void;
+  capturePage?:()=>void;
   fillField?: (fieldName: string, value: string | string[] | null, selectedIndexes?: number[]) => Promise<void>;
   openSignatures?: () => void;
   annotateReading?: (edits:Fields[])=>void;
@@ -506,6 +507,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   }
   describeRotation();
   zoomTools.append(hand, rotateLeft, rotateRight);
+  if(options.capturePage)zoomTools.append(button(local(['页面截图','Capture page region']),options.capturePage,'scan'));
   toolbar.append(pager.bar);
   if (!options.editing) {
     const count = list(snapshot.annotationIndex).filter(item => item.subtype === 'Redact').length;
@@ -4279,6 +4281,34 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     drawAnnotation,
     showAnnotation,
     showOcrRegion, clearOcrRegion,
+    selectPageCapture:(pick:(page:number,crop:number[],turn:number)=>void)=>{
+      if(!options.capturePage)return;
+      if(viewport.dataset.pdfDrawing==='capture-area'){drawAnnotation.cancel();return}
+      const pan=viewport.hasAttribute('data-pdf-pan')&&!temporaryHand;
+      if(viewport.hasAttribute('data-pdf-pan'))setHand(false);
+      const focus=document.activeElement;
+      const selection=window.getSelection();
+      const saved=selection?.rangeCount && viewport.contains(selection.anchorNode)
+        ? selection.getRangeAt(0).cloneRange() : undefined;
+      drawAnnotation('capture-area',({page,points})=>{
+        const slot=slots[page-1],first=points[0],last=points.at(-1);
+        if(!slot||!first||!last)return;
+        // Crop in the page's own unturned raster. The display quarter turn
+        // is applied by the output renderer only after the crop.
+        const a=onPaper(slot,first.x,first.y),b=onPaper(slot,last.x,last.y);
+        const crop=[Math.min(a.x,b.x)*slot.width,Math.min(a.y,b.y)*slot.height,
+          (1-Math.max(a.x,b.x))*slot.width,(1-Math.max(a.y,b.y))*slot.height];
+        pick(page,crop.map(n=>Math.max(0,n)),viewRotation);
+      },undefined,()=>{
+        if(signal.aborted)return;
+        if(pan)setHand(true);
+        if(focus instanceof HTMLElement && focus.isConnected)focus.focus({preventScroll:true});
+        if(selection && saved && saved.startContainer.isConnected && saved.endContainer.isConnected) {
+          selection.removeAllRanges();
+          selection.addRange(saved);
+        }
+      },undefined,['框选页面截图','Draw a page capture rectangle']);
+    },
     selectOcrRegion:(pick:(page:number,bounds:PdfPickBox)=>void)=>{
       if(viewport.hasAttribute('data-pdf-pan'))setHand(false);
       clearOcrRegion();

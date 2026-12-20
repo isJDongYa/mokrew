@@ -306,7 +306,7 @@ import { createPdfOcrPanel, pdfPageRange, showPdfRegionText } from './pdf-ocr-pa
 import { showPdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfOcrBox, PdfOcrResult } from './pdf-ocr-panel.js';
-import { showPdfImageOutput } from './pdf-image-output.js';
+import { showPdfImageOutput, showPdfPageCapture } from './pdf-image-output.js';
 import { createPdfScanPanel } from './pdf-scan-panel.js';
 import type { ScanExport, ScanPrepared, ScanPreview } from './pdf-scan-panel.js';
 import { openPdfComparison } from './pdf-compare-dialog.js';
@@ -8927,6 +8927,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         signatures: inspectPdfSignatures,
         protection: protectPdf,
         openOcr: () => showPdfInspector('ocr'),
+        capturePage:obj(snapshot.pdfAccess).copy===false?undefined:capturePdfPage,
         regionText:obj(snapshot.pdfAccess).copy===false?undefined:()=>{
           const reader=pdfReader,signal=request?.signal,revision=document?.revision;
           if(!reader||!signal||revision===undefined)return;
@@ -12061,16 +12062,29 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     lastMatch = undefined;
     lastQuery = lastFoundText = '';
   }
-  function openPdfImageOutput(pages:number[],template='{name}-{page}') {
-    if (!request || !document) return;
-    const {revision,id}=document;
-    showPdfImageOutput(app,pages,number(snapshot.pageCount),request.signal,async (options,signal)=>{
+  function pdfPageRenderer(template:string) {
+    const owner=document!;
+    const {revision,id}=owner;
+    return async (options:Fields,signal:AbortSignal)=>{
       const result=await get({view:'scan-export',mode:'page',template,...options},signal);
       if (id!==document?.id || revision!==result.document.revision || revision!==document.revision) {
         throw new Error(local(['PDF 已修改，请重新打开导出窗口。','The PDF changed. Reopen the export dialog.']));
       }
       return result.content as ScanExport;
-    },downloadOfficeAsset);
+    };
+  }
+  function capturePdfPage():void {
+    if(!request || !document || obj(snapshot.pdfAccess).copy===false)return;
+    const {signal}=request,render=pdfPageRenderer('{name}-{page}-region');
+    pdfReader?.selectPageCapture((page,crop,turn)=>{
+      if(!signal.aborted)showPdfPageCapture(app,page,signal,
+        live=>render({pageNumbers:[page],dpi:144,crop,turn,imageFormat:'png',printComments:true,printForms:true},live),
+        downloadOfficeAsset);
+    });
+  }
+  function openPdfImageOutput(pages:number[],template='{name}-{page}') {
+    if (!request || !document) return;
+    showPdfImageOutput(app,pages,number(snapshot.pageCount),request.signal,pdfPageRenderer(template),downloadOfficeAsset);
   }
   async function flushPdfFieldValue():Promise<void>{
     const owner=document?.id;
@@ -21727,6 +21741,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           },
           textOnly:()=>pdfTextOnly,
           navigation: navContent,
+          capturePage:obj(snapshot.pdfAccess).copy===false?undefined:capturePdfPage,
           offerOcr:editable&&obj(snapshot.pdfAccess).copy!==false?(region:boolean)=>{
             showPdfInspector('ocr');
             if(region)pdfOcr?.selectRegion();

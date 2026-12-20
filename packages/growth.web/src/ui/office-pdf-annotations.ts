@@ -95,6 +95,7 @@ export type PdfReviewTools = {
   protection: () => Promise<void>;
   openOcr: () => void;
   regionText?: () => void;
+  capturePage?: () => void;
   editOcr: (page: number, blockRef: string, text: string) => Promise<Fields>;
   openScan: () => void;
   compare: () => void;

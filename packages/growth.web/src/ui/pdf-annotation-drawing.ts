@@ -1,5 +1,5 @@
 export type PdfDrawingMode = 'ink' | 'line' | 'arrow' | 'distance' | 'area' | 'perimeter' | 'redaction-area' | 'redaction-move' | 'zoom-area' | 'text-area'
-  | 'ocr-area' | 'crop-area' | 'widget-area' | 'link-area' | 'annotation-point' | 'annotation-area' | 'annotation-batch' | 'image-point' | 'polygon' | 'cloud';
+  | 'ocr-area' | 'capture-area' | 'crop-area' | 'widget-area' | 'link-area' | 'annotation-point' | 'annotation-area' | 'annotation-batch' | 'image-point' | 'polygon' | 'cloud';
 type Point = { x: number; y: number; pressure?:number };
 export type PdfDrawing = { page: number; points: Point[] };
 type Box = [number, number, number, number];
@@ -113,7 +113,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     const mode = work!.mode;
     let shape=mode==='ink' ? smoothInk(points) : closing && points.length>2 ? [...points,points[0]!] : points;
     const first = points[0], last = points.at(-1);
-    const rectangle = ['redaction-area','redaction-move','zoom-area','ocr-area','text-area','crop-area','widget-area','link-area','annotation-area','annotation-batch'].includes(mode);
+    const rectangle = ['redaction-area','redaction-move','zoom-area','ocr-area','capture-area','text-area','crop-area','widget-area','link-area','annotation-area','annotation-batch'].includes(mode);
     if (rectangle && first && last) {
       const box = work?.selection?.rect;
       const dx = last.x - first.x, dy = last.y - first.y;
@@ -223,7 +223,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     if (closedPolygon(current.mode)) {
       if (pdfMeasuredPath(current.points,1).area<.005) { hint.textContent=labels.invalid; return }
     }
-    if (current.mode === 'redaction-area' || current.mode === 'zoom-area' || current.mode === 'ocr-area' || current.mode === 'crop-area') {
+    if (current.mode === 'redaction-area' || current.mode === 'zoom-area' || current.mode === 'ocr-area' || current.mode === 'capture-area' || current.mode === 'crop-area') {
       const [first, last] = current.points;
       if (!first || !last || Math.abs(last.x - first.x) < 1 || Math.abs(last.y - first.y) < 1) return cancel();
     }
@@ -273,7 +273,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
   function dragPoint(target:Target,event:PointerEvent) {
     // Fit-page can run between pointermove and pointerup as the protection
     // toolbar changes height. Keep the mark on the original paper coordinates.
-    if (work?.target && (work.mode==='redaction-area' || work.mode==='redaction-move' || work.preview?.resizable)) {
+    if (work?.target && (work.mode==='redaction-area' || work.mode==='redaction-move' || work.mode==='capture-area' || work.preview?.resizable)) {
       return work.target.fromClient(event);
     }
     return work?.calibration && event.altKey && target.snap ? target.snap(target.point) : target.point;
@@ -290,7 +290,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
       else work.preview.clear();
     }
     if (!work?.target || !multiPoint(work.mode) && work.pointer !== event.pointerId) return;
-    const target = locate(event);
+    const target = work.mode==='capture-area' ? work.target : locate(event);
     if (!target || target.page !== work.target.page) return;
     stop(event);
     if (work.origin && !work.dragging) {
@@ -318,7 +318,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     if (!work) return;
     stop(event);
     if (multiPoint(work.mode) || work.pointer !== event.pointerId) return;
-    const target = locate(event);
+    const target = work.mode==='capture-area' ? work.target : locate(event);
     const moved = work.origin && Math.hypot(event.clientX - work.origin.x, event.clientY - work.origin.y) >= 4;
     if (work.preview?.resizable && (!target || target.page!==work.target?.page)) return cancel();
     if ((work.dragging || moved) && target && target.page === work.target?.page) {

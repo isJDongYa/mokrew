@@ -1279,6 +1279,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.group(['扫描件', 'Scanned pages'], tools.action(['扫描识别', 'Recognize scan'], 'scan-text',
         () => review?.openOcr(), { disabled: !review }),
       tools.action(['批量识别文字','Batch text recognition'],'files',()=>review?.batchOutput?.('ocr'),{disabled:!review?.batchOutput}),
+      tools.action(['页面截图','Capture page region'],'scan',()=>review?.capturePage?.(),{disabled:!review?.capturePage}),
       tools.action(['区域取字','Extract region text'],'text-select',()=>review?.regionText?.(),{disabled:!review?.regionText}),
       tools.action(['扫描校正', 'Correct scan'], 'scan', () => review?.openScan(), { disabled: !review }),
       tools.action(['导出所选页面文字', 'Export text from selected pages'], 'download',
