@@ -83,6 +83,13 @@ export async function projectPdfPageSource(input:unknown,drawing:CanvasEnvironme
   const content=files.map(f=>{
     const file=record(f,'来源页');
     if(typeof file.base64!=='string'||(size+=file.base64.length)>80*1024*1024)throw new RangeError('来源页内容过大。');
+    const {width,height}=file;
+    if(source.kind==='office'){
+      if(typeof width!=='number'||!Number.isFinite(width)||width<1||width>14400||
+         typeof height!=='number'||!Number.isFinite(height)||height<1||height>14400)
+        throw new Error('打印投影的页面尺寸无效。');
+      return {name,bytes:Buffer.from(file.base64,'base64'),paper:{width,height}};
+    }
     return {name,bytes:Buffer.from(file.base64,'base64')};
   });
   signal.throwIfAborted();
@@ -90,7 +97,7 @@ export async function projectPdfPageSource(input:unknown,drawing:CanvasEnvironme
   if(txt ? !/\.txt$/iu.test(name)||content.length!==1||size>1_400_000 : source.kind!=='image'&&source.kind!=='office')
     throw new Error('请选择 UTF-8 文本、受支持的图片或 Office 打印页。');
   const ast=txt?textPages(content[0]!.bytes,environment,signal):
-    await createScanPdfAst(drawing,content,name,{paper:'image',orientation:'auto',margin:0,dpi:source.kind==='office'?144:96},signal);
+    await createScanPdfAst(drawing,content,name,{paper:'image',orientation:'auto',margin:0,dpi:96},signal);
   signal.throwIfAborted();
   const bytes=compilePdfDocumentAst(ast,{mode:'full'});
   const checked=parsePdfDocumentAst(bytes);

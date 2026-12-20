@@ -55,7 +55,7 @@ export type PdfReviewTools = {
   selectedPages?:()=>number[];
   pageSample?:(page:number,cancel:AbortSignal)=>Promise<HTMLCanvasElement|undefined>|undefined;
   reversePages?:(anchor:HTMLElement)=>void;
-  sourcePages?: (files:OfficeFile[],after:number,preview:(sources:PdfPageImportSource[])=>void)=>void;
+  sourcePages?: (files:OfficeFile[],after:number,preview:(sources:PdfPageImportSource[])=>void,batch?:boolean)=>void;
   previewPageImport?: (sources:PdfPageImportSource[],add?:(receive:(next:PdfPageImportSource[])=>void)=>void)=>void;
   markupText?: (kind:PdfTextMarkup) => void;
   markupMode?: () => PdfTextMarkup | undefined;

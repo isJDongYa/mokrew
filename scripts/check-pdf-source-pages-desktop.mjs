@@ -71,7 +71,7 @@ export async function checkSourcePages(ctx) {
   const source=readFileSync(join(project,E));
   await editReady(ctx,E,2);
   const preview=async(page=1)=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page})).content;
-  const base=await preview();
+  const base=await preview(),before=await inventory(ctx);
   assert.equal(base.pageCount,6);
   await chooseSources(ctx,[landscape,portrait]);
   const ready=dialog+action('预览插入结果')+':enabled';
@@ -97,7 +97,9 @@ export async function checkSourcePages(ctx) {
   await historyStep(ctx,'撤销',0);
   assert.deepEqual((await preview()).outline,base.outline);
   assert.equal((await preview()).pageCount,6);
+  assert.deepEqual(await inventory(ctx),before);
   await historyStep(ctx,'重做',1);await checkPictures(8);
+  const afterImages=await inventory(ctx);
   await chooseSources(ctx,[text,missing]);
   await until(()=>evaluate(ui(dialog)+'.innerText.includes("字体")&&'+ui(dialog)+'.innerText.includes("10FFFD")'),'missing local glyph explanation',30000)
     .catch(async e=>{console.log('text queue',await evaluate(ui(dialog)+'.innerText'));throw e});
@@ -113,6 +115,7 @@ export async function checkSourcePages(ctx) {
     assert.deepEqual(rows,readFileSync(join(project,text),'utf8').trim().split(/\r?\n/u));
   };
   await readable();await historyStep(ctx,'撤销',1);await checkPictures(8);
+  assert.deepEqual(await inventory(ctx),afterImages);
   await historyStep(ctx,'重做',2);await readable();
   assert.deepEqual(readFileSync(join(project,E)),source);
   await saveDocument();await reopenSavedOffice(E,'canvas.pdf-page');
@@ -131,4 +134,15 @@ for i,p in enumerate(pymupdf.open(sys.argv[1])):
   print(text)
   assert '校准复核结果' in text
 `,saved],{encoding:'utf8'}));
+}
+
+export async function inventory(ctx) {
+  const id=await ctx.activeDocument(),get=fields=>ctx.host.runtime.dispatch('document.preview',{id,...fields});
+  const {content:tree}=await get({view:'pdf-agent-ast',selector:{scope:'overview'}});
+  const {content:cleanup}=await get({view:'resource-cleanup-options'});
+  const {pageCount,objectCount,diagnosticCount}=tree;
+  assert.ok(objectCount>0&&pageCount>0&&Number.isSafeInteger(diagnosticCount));
+  const result={pageCount,objectCount,diagnosticCount,cleanup};
+  console.log('active AST and unused resources',result);
+  return result;
 }

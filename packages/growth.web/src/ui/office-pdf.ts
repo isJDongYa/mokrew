@@ -904,10 +904,16 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const insertSourcePages=tools.action(insertSources,'file-input',anchor=>{
     if(!review?.previewPageImport)return;
     const preview=review.previewPageImport;
-    view.files(insertSources,['png','jpg','jpeg','webp','txt'],async files=>{
+    view.files(insertSources,['png','jpg','jpeg','webp','txt','docx','xlsx','pptx'],async files=>{
       review.sourcePages?.(files,pageNumber,preview);
     },anchor);
   },{disabled:!review?.sourcePages||!review.previewPageImport});
+  const toPdf:Caption=['批量转为 PDF','Batch export to PDF'];
+  const batchToPdf=tools.action(toPdf,'files',anchor=>{
+    if(!review?.previewPageImport)return;
+    const preview=review.previewPageImport;
+    view.files(toPdf,['docx','xlsx','pptx'],async files=>review.sourcePages?.(files,pageNumber,preview,true),anchor);
+  },{disabled:!review?.sourcePages});
   const mergePdf: Caption = ['合并 PDF 文件', 'Merge PDF files'];
   const chooseMergeFiles=(receive:(next:import('./pdf-page-import-preview.js').PdfPageImportSource[])=>void)=>
     view.files(mergePdf,['pdf'],async sources=>{
@@ -1486,7 +1492,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           ] as const)guide.append(element('p','',tools.label(entry)));
           tools.app.popups.menu(anchor,[{label:tools.app.tr('cancel'),run:()=>anchor.focus()}],{toolbar:guide});
         }))),
-    tools.tab('convert', ['转换', 'Convert'], tools.group(['创建 PDF', 'Create PDF'],
+    tools.tab('convert', ['转换', 'Convert'], tools.group(['创建 PDF', 'Create PDF'],batchToPdf,
       tools.action(['图像转 PDF', 'Images to PDF'], 'file-image', () => review?.composeScan(), { disabled: !review }),
       tools.action(['转为扫描版 PDF','Convert to scanned PDF'],'scan',()=>review?.scanCopy?.(),{disabled:!review?.scanCopy})),
     tools.group(['输出', 'Export'],

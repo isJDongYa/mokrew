@@ -303,6 +303,7 @@ import type { PdfReviewDisplay } from './pdf-review-panel.js';
 import { showPdfBatchOutput, pdfRangeCaption } from './pdf-batch-output.js';
 import { showPdfFinalization } from './pdf-finalization.js';
 import { createPdfOcrPanel, pdfPageRange, showPdfRegionText } from './pdf-ocr-panel.js';
+import {projectOfficePages} from './pdf-office-source.js';
 import {showPdfPageSources} from './pdf-page-sources.js';
 import { showPdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfPageImportPreview } from './pdf-page-import-preview.js';
@@ -8637,15 +8638,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         selectedPages:()=>pdfOrganizing?selectedPdfPages():[],
         pageSample:(page,signal)=>pdfReader?.pageSample(page,signal),
         reversePages:obj(snapshot.pdfAccess).assemble!==false ? reversePdfPages : undefined,
-        sourcePages:obj(snapshot.pdfAccess).assemble===false ? undefined : (files,after,preview)=>{
+        sourcePages:obj(snapshot.pdfAccess).assemble===false ? undefined : (files,after,preview,batch)=>{
           if (!request || !document) return;
           const revision=document.revision;
-          showPdfPageSources(app,{files,after,preview,total:number(snapshot.pageCount),signal:request.signal,
+          showPdfPageSources(app,{files,after,preview,download:batch?downloadOfficeAsset:undefined,total:number(snapshot.pageCount),signal:request.signal,
             prepare:async(file,signal)=>{
               const kind=/\.txt$/iu.test(file.name)?'text':'image';
-              const {content,document:current}=await get({view:'page-source-copy',input:{name:file.name,kind,files:[{base64:file.base64}]}},signal);
+              const office=/\.(?:docx|xlsx|pptx)$/iu.test(file.name)
+                ? await projectOfficePages(app,scope,file,Boolean(tab.localFile),(word,host)=>renderWordPapers(word,host,false,true,true),signal)
+                : undefined;
+              const input=office?.input??{name:file.name,kind,files:[{base64:file.base64}]};
+              const {content,document:current}=await get({view:'page-source-copy',input},signal);
               if(current.revision!==revision)throw new Error(local(['PDF 已变化，请重新开始。','The PDF has changed. Start again.']));
-              return {name:file.name,pages:number(content.pages),dataBase64:text(content.dataBase64)};
+              return {name:file.name,pages:number(content.pages),dataBase64:text(content.dataBase64),details:office?.details};
             }});
         },
         previewPageImport:(sources,add)=>{

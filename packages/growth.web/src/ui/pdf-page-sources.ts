@@ -11,13 +11,15 @@ type Options={
   after:number;total:number;files:OfficeFile[];signal:AbortSignal;
   prepare:(file:OfficeFile,signal:AbortSignal)=>Promise<PreparedPdfSource>;
   preview:(sources:PdfPageImportSource[])=>void;
+  download?:(data:Blob,name:string)=>void;
 };
 
 export function showPdfPageSources(app:Workbench,options:Options) {
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   if(options.files.length>16)throw new Error(local('每批最多 16 份文件。','Choose at most 16 files.'));
   const dialog=element('dialog','pdf-scan-preview pdf-page-sources');
-  const title=local('从文件插入页面','Insert pages from files');
+  const batch=!!options.download;
+  const title=batch?local('批量转为 PDF','Batch export to PDF'):local('从文件插入页面','Insert pages from files');
   dialog.setAttribute('aria-label',title);
   const header=element('header');
   const cancel=new AbortController();
@@ -33,7 +35,22 @@ export function showPdfPageSources(app:Workbench,options:Options) {
   const status=element('p','muted');
   status.setAttribute('role','status');
   const footer=element('footer');
-  const next=textButton(local('预览插入结果','Preview insertion'),()=>app.act(async()=>{
+  const next=textButton(batch?local('下载生成的 PDF','Download PDFs'):local('预览插入结果','Preview insertion'),()=>app.act(async()=>{
+    if(options.download){
+      const names=new Set<string>();
+      for(const entry of entries){
+        if(!entry.content)continue;
+        const stem=entry.file.name.replace(/\.[^.]+$/u,'');
+        let name=stem+'.pdf';
+        for(let n=2;names.has(name.toLowerCase());n++)name=stem+' ('+n+').pdf';
+        names.add(name.toLowerCase());
+        const bytes=Uint8Array.from(atob(entry.content.dataBase64),c=>c.charCodeAt(0));
+        options.download(new Blob([bytes],{type:'application/pdf'}),name);
+        entry.report.textContent=entry.content.pages+local(' 页 · 已请求下载 ',' pages · Requested ')+name;
+      }
+      status.textContent=local('已请求下载 ','Requested downloads ')+names.size+' / '+entries.length;
+      return;
+    }
     let position=Number(after.value)+1;
     if(!after.value||!Number.isInteger(position)||position<1||position>options.total+1){
       status.textContent=local('请输入有效的插入位置。','Enter a valid insertion position.');
@@ -61,7 +78,11 @@ export function showPdfPageSources(app:Workbench,options:Options) {
   }),'eye');
   next.disabled=true;
   footer.append(textButton(local('取消','Cancel'),close,'x'),next);
-  body.append(field(where,after),element('p','muted',local('按列表和所填页码的顺序导入。图片保留方向，UTF-8 文本使用本机可用字体。','Insert in list and page order. Image orientation is retained. UTF-8 text uses local fonts.')),list,status);
+  if(!batch)body.append(field(where,after),element('p','muted',local('按列表和所填页码的顺序导入。图片保留方向，UTF-8 文本使用本机可用字体。','Insert in list and page order. Image orientation is retained. UTF-8 text uses local fonts.')));
+  if(options.files.some(f=>/\.(?:docx|xlsx|pptx)$/iu.test(f.name)))body.append(element('p','muted',local(
+    'Office 来源按打印版式生成静态图片页，不保留可编辑文字、表格或动画。每份最多 64 页。',
+    'Office print pages are static images. Text, tables and animations are not editable. Up to 64 pages per file.')));
+  body.append(list,status);
   function sync(){
     for(const [i,entry] of entries.entries()){
       list.append(entry.node);
@@ -69,7 +90,7 @@ export function showPdfPageSources(app:Workbench,options:Options) {
       up!.disabled=i===0;
       down!.disabled=i===entries.length-1;
     }
-    next.disabled=!entries.length||entries.some(entry=>!entry.content);
+    next.disabled=batch?!entries.some(entry=>entry.content):!entries.length||entries.some(entry=>!entry.content);
   }
   for(const file of options.files){
     const node=element('li');
@@ -89,7 +110,9 @@ export function showPdfPageSources(app:Workbench,options:Options) {
     buttons.append(label,button(local('上移','Move up')+' · '+file.name,()=>move(-1),'arrow-up'),
       button(local('下移','Move down')+' · '+file.name,()=>move(1),'arrow-down'),
       button(local('移除','Remove')+' · '+file.name,()=>move(0),'x'));
-    node.append(buttons,field(local('来源页码','Source pages'),pages),report);
+    node.append(buttons);
+    if(!batch)node.append(field(local('来源页码','Source pages'),pages));
+    node.append(report);
     entries.push(entry);
   }
   sync();
