@@ -51,6 +51,7 @@ async function compress(c,tools){
   const initial=readdirSync(project).sort();
   const read=(s,k='textContent')=>c.evaluate(c.ui(s)+'?.'+k);
   const has=s=>c.evaluate('!!'+c.ui(s));
+  let visits=0;
   const shot=step=>c.shot(key+'-'+step);
   const outputPath=async()=>{
     await d.click(apply);
@@ -79,7 +80,7 @@ async function compress(c,tools){
       await d.click(menu);
       const items=await c.evaluate('Array.from(document.querySelectorAll(".word-file-commands [role=menuitem]"),n=>n.ariaLabel)');
       assert.ok(items.indexOf('备份与恢复')>=0);assert.equal(items.indexOf('文件压缩'),items.indexOf('备份与恢复')+1);
-      await shot('entry');await d.click('.word-file-commands [aria-label="文件压缩"]');
+      await shot('entry-'+(++visits));await d.click('.word-file-commands [aria-label="文件压缩"]');
     }
     const state=await ready();
     assert.equal(state.method,'pictures');assert.equal(state.percent,50);
