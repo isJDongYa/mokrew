@@ -8,6 +8,7 @@ import type { Resources } from '@mokrew/growth.resources/resources';
 import { optionalString, string } from '@mokrew/contracts/schema';
 import { tool } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
+import type { FileChanges } from './file-changes.js';
 import { workspaceSearch, workspaceReplace } from './workspace-search.js';
 
 const text = { type: 'string' };
@@ -45,6 +46,7 @@ function readText(path: string, bytes: Buffer, encoding?: string): ReturnType<ty
 export class FileTools {
   constructor(directory: string, tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'prepare' | 'scope'>,
     files: FileEnvironment, resources: Pick<Resources, 'create' | 'prepareRead' | 'get' | 'bytes'>,
+    changes: Pick<FileChanges, 'trackSearch'>,
     moved: (from: string, to: string, project: (path?: string) => string | undefined) => void) {
     const reader = new TextFileReader(files, checkTextFormat);
     tools.register(tool('file_list', '按稳定顺序列出本地目录的直接子项。通过 nextCursor 续读。', {
@@ -192,7 +194,9 @@ export class FileTools {
         const expected = optionalString(args.cursor, '分页游标');
         const priorVersion = expected && Buffer.from(expected, 'base64url').toString('utf8').split(':')[0];
         const offset = priorVersion ? listOffset(expected, priorVersion) : 0;
-        const report = workspaceSearch(files, directory, root, query, args, offset + limit, context.signal);
+        const tracking = changes.trackSearch(root);
+        const report = workspaceSearch(files, directory, root, query, args, offset + limit, context.signal, tracking?.visit);
+        tracking?.finish();
         listOffset(args.cursor, report.value.version);
         const hits = report.value.hits.slice(offset);
         const nextCursor = listCursor(report.value.version, offset + hits.length, report.value.rows);

@@ -13,13 +13,19 @@ export function start(wiring: Wiring, { store }: StorageContext): FileChanges {
   const files = wiring.use({ ...file, operations: [...file.operations, 'atomicWriteNew', 'lstatSync', 'trashItem', 'watch'] });
   const tools = wiring.use(toolkit);
   installMediaTools(tools, files, attachments, wiring.use(processPipe), store.directory);
-  new FileTools(store.directory, tools, files, attachments,
-    (from, to, project) => store.write(next => {
-      attachments.movedIn(next, from, to, project);
-      workspaces.movePathsIn(next, project);
-      documents.movePathsIn(next, project);
-    }));
-  return new FileChanges(files, store.directory, store.paths.skills, store.paths.templates);
+  const changes = new FileChanges(files, store.directory, store.paths.skills, store.paths.templates);
+  try {
+    new FileTools(store.directory, tools, files, attachments, changes,
+      (from, to, project) => store.write(next => {
+        attachments.movedIn(next, from, to, project);
+        workspaces.movePathsIn(next, project);
+        documents.movePathsIn(next, project);
+      }));
+    return changes;
+  } catch (error) {
+    changes.close();
+    throw error;
+  }
 }
 
 export function release(changes: FileChanges): void { changes.close() }

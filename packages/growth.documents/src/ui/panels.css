@@ -31,6 +31,13 @@
 .office-file-menu .icon { inline-size: 11px; block-size: 11px; color: var(--muted) }
 .office-quick-actions { display: flex; flex: none; align-items: center; padding-inline: 4px; box-shadow: inset 1px 0 var(--line), inset -1px 0 var(--line) }
 .document-ribbon-tabs, .office-ribbon-groups { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; scrollbar-width: none }
+@container dock (max-width: 700px) {
+  :is([data-word-ribbon], .office-slide-head) .office-quick-actions {
+    flex-shrink: 1; min-inline-size: 0; overflow-x: auto; scrollbar-width: none;
+  }
+  :is([data-word-ribbon], .office-slide-head) .office-quick-actions > button { flex: none }
+  :is([data-word-ribbon], .office-slide-head) .document-ribbon-tabs { flex: 1 0 8em }
+}
 .office-tab-track, .office-group-track { display: flex; position: relative; inline-size: max-content; block-size: 100% }
 .office-tab-track > [inert], .office-group-slot[inert] { visibility: hidden }
 .document-ribbon-tab {

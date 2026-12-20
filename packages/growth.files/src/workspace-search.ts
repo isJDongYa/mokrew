@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, join, relative, sep } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
@@ -43,7 +44,8 @@ interface SearchSnapshot {
 }
 
 export function workspaceSearch(files: FileEnvironment, directory: string, root: string, query: string,
-  filters: Record<string, unknown>, limit: number, signal: AbortSignal): SearchSnapshot {
+  filters: Record<string, unknown>, limit: number, signal: AbortSignal,
+  visitDirectory?: (path: string, info: Stats) => void): SearchSnapshot {
   if (/[\r\n]/.test(query)) throw new Error('工作区搜索仅支持单行文字');
   const include = typeof filters.include === 'string' ? filters.include.trim() : '';
   const exclude = typeof filters.exclude === 'string' ? filters.exclude.trim() : '';
@@ -79,6 +81,7 @@ export function workspaceSearch(files: FileEnvironment, directory: string, root:
       }
     }
     if (info.isDirectory()) {
+      visitDirectory?.(path, info);
       const entries = files.readdirSync(path, { withFileTypes: true })
         .filter(entry => (entry.isDirectory() || entry.isFile()) && !entry.name.startsWith('.'))
         .sort((a, b) => a.name < b.name ? 1 : a.name > b.name ? -1 : 0);

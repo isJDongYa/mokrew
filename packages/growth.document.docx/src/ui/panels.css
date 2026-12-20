@@ -1830,8 +1830,7 @@ p[data-word-vertical-flow] { margin-inline: 0; margin-inline-start: auto; white-
 @container dock (max-width: 700px) {
   [data-word-ribbon] .office-ribbon-head { padding-inline:0 }
   [data-word-ribbon] .office-file-menu { padding-inline:5px }
-  [data-word-ribbon] .office-quick-actions { padding-inline:2px; flex-shrink:1 }
-  [data-word-ribbon] .document-ribbon-tabs { flex:1 0 8em }
+  [data-word-ribbon] .office-quick-actions { padding-inline:2px }
   [data-word-ribbon] .office-pinned-actions { max-width:12cqw }
   [data-word-ribbon] .office-quick-actions .word-quick-extra { display:none }
   [data-word-ribbon] .document-ribbon-tab { padding-inline:8px }

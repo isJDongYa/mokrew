@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import { fileObservationKey } from '@mokrew/contracts/file-observation';
@@ -10,11 +11,13 @@ interface WatchGroup {
   directory: string;
   recursive: boolean;
   identity: string;
+  search?: { directories: [string, string][]; cursor: number };
   handle?: ReturnType<FileSystem['watch']>;
   paths: Map<string, WatchedPath>;
 }
 interface Lease { expires: number; paths: Map<string, WatchedPath> }
 
+const directoryStamp = (info: Stats): string => [info.dev, info.ino, info.mtimeMs, info.ctimeMs].join(':');
 const leaseMs = 90_000;
 const canonicalCase = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path;
 
@@ -68,6 +71,20 @@ export class FileChanges {
     if (next.size) this.clients.set(client, { expires: Date.now() + leaseMs, paths: next });
     else this.clients.delete(client);
     return this.snapshot(client);
+  }
+
+  // Reuse the directories already traversed by a successful search. The root
+  // stamp alone misses renames inside subfolders when recursive events coalesce.
+  trackSearch(root: string) {
+    const group = this.groups.get(watchKey(root, true));
+    if (!group || this.protected(root)) return;
+    const directories: [string, string][] = [];
+    return {
+      visit: (path: string, info: Stats) => {
+        if (path !== root && !this.protected(path)) directories.push([path, directoryStamp(info)]);
+      },
+      finish: () => { group.search = directories.length ? { directories, cursor: 0 } : undefined },
+    };
   }
 
   snapshot(client?: unknown): FileRevisions {
@@ -183,14 +200,30 @@ export class FileChanges {
     return changed;
   }
 
+  private searchChanged(group: WatchGroup): boolean {
+    const search = group.search;
+    if (!search) return false;
+    const { directories } = search;
+    // Bound the synchronous probes per tick, including on large workspaces.
+    const count = Math.min(32, directories.length);
+    for (let i = 0; i < count; i++) {
+      const [path, stamp] = directories[search.cursor]!;
+      search.cursor = (search.cursor + 1) % directories.length;
+      try {
+        if (this.files.realpathSync(path) !== path || directoryStamp(this.files.statSync(path)) !== stamp) return true;
+      } catch { return true }
+    }
+    return false;
+  }
+
   private reconcile(): void {
     const now = Date.now();
     for (const [client, lease] of this.clients) if (lease.expires <= now) this.drop(client, lease);
     for (const group of this.groups.values()) {
-      const replaced = this.arm(group);
+      const changed = this.arm(group) || this.searchChanged(group);
       for (const path of group.paths.values()) {
         const stamp = this.stamp(path.resolved);
-        if (replaced || stamp !== path.stamp || !group.handle && group.identity && path.kind === 'tree') this.invalidate(path);
+        if (changed || stamp !== path.stamp || !group.handle && group.identity && path.kind === 'tree') this.invalidate(path);
         path.stamp = stamp;
       }
     }
@@ -215,6 +248,7 @@ export class FileChanges {
       if (!this.dirty.size) return;
       const version = ++this.version;
       for (const changed of this.dirty) {
+        changed.group.search = undefined;
         changed.version = version;
         changed.stamp = this.stamp(changed.resolved);
       }
