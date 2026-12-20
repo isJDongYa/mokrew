@@ -15037,6 +15037,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           height: (number(drawing?.height) || (vertical?180:64)) / factor,
         };
         controller.abort();
+        if(drawing?.kind==='word.insertTable'){
+          if(!placed||!owner)return;
+          const firstParagraphId=newWordParagraphId();
+          const columnWidth=Math.min(1584,target.width*factor);
+          const rowHeight=Math.min(1584,target.height*factor);
+          const indent=Math.max(0,(target.left-owner.getBoundingClientRect().left)*factor);
+          app.act(async()=>{
+            await applyCommand({command:{kind:'word.insertTable',rows:1,columns:1,afterParagraphId,firstParagraphId,
+              tableSizing:'fixed',columnWidth,rowHeight,indent}},undefined,{after:wordParagraphSelection(firstParagraphId,0,0)});
+            if(disposed||!wordEditable()||wordTarget.paragraph?.id!==firstParagraphId)return;
+            officeRibbon.activate('table');
+            setWordTableBorderMode('draw');
+          });
+          return;
+        }
         app.act(() => applyCommand({ editInsertedTextBox: !drawing, selectPlacedDrawing:!!drawing, command: {
           ...(drawing ?? {kind:'word.insertTextBox',direction:vertical?'eaVert':'horz'}),
           afterParagraphId, placement:'floating',

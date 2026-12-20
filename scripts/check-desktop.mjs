@@ -925,6 +925,7 @@ try {
       namedPane: ['./check-docx-home-lists-desktop.mjs','named','namedPane'],
       namedUpdate: ['./check-docx-home-lists-desktop.mjs','named','namedUpdate'],
       boxPaperMulti: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkMulti'],
+      tableDraw: ['./check-docx-insert-designs-desktop.mjs','book','tableDraw'],
       tableDesign: ['./check-docx-insert-designs-desktop.mjs','book','tableDesign'],
       tableTheme: ['./check-docx-insert-designs-desktop.mjs','book','tableTheme'],
       tableContent: ['./check-docx-insert-designs-desktop.mjs','book','tableContent'],

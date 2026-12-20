@@ -156,3 +156,89 @@ async function sample(c,mode){
 export const tableDesign=c=>sample(c,'design');
 export const tableTheme=c=>sample(c,'theme');
 export const tableContent=c=>sample(c,'content');
+
+export async function tableDraw(c){
+  const name=book[0],t=probe(c,name),events=[];
+  const evaluate=expr=>c.evaluate(expr==='new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))'
+    ?'Promise.race(['+expr+',new Promise(r=>setTimeout(r,180))])':expr);
+  const d=pictures({...c,evaluate});
+  copyFileSync(join(c.project,name),join(c.savedChecklistSamples,'input-'+name));
+  const note=(label,data)=>{
+    console.log(label,JSON.stringify(data).slice(0,200));
+    events.push({label,...data});t.report('table-draw',{events,name});
+  };
+  const pointer=async(type,p)=>{
+    await c.call('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1,buttons:type==='mouseReleased'?0:1});
+    await d.idle();
+  };
+  const wait=n=>c.until(async()=>(await d.status()).cursor===n,'table draw history depth '+n);
+  const body=async()=>(await t.read({scope:'body',limit:100})).items;
+  const esc=async()=>{await d.press('Escape','Escape',27);await d.idle()};
+  await t.open();
+  const initial=await body(),p=initial[0],startDepth=(await d.status()).cursor;
+  const show=async()=>{
+    await d.clickGlyph(para(p.id),2);await d.idle();
+    await d.click('.document-ribbon:not([hidden]) [data-office-tab="insert"]');
+    await d.tool('表格');await d.observe(panel+action('绘制表格'));
+    await d.click(panel+action('绘制表格'));
+    await d.observe('[data-word-place-text-box="word.insertTable"]');
+  };
+  const point=await d.node(para(p.id),'({x:n.getBoundingClientRect().x+14,y:n.getBoundingClientRect().y+5})');
+  const end={x:point.x+420,y:point.y+100};
+  await show();
+  await pointer('mousePressed',point);await pointer('mouseMoved',end);
+  await d.observe('.word-text-box-placement');
+  await c.shot('draw-table-cancel');
+  await esc();await pointer('mouseReleased',end);
+  await wait(startDepth);assert.deepEqual(await body(),initial);
+  await show();await pointer('mousePressed',point);await pointer('mouseMoved',end);
+  await d.observe('.word-text-box-placement');await c.shot('draw-table-outer');
+  await pointer('mouseReleased',end);await wait(startDepth+1);
+  const at=await body();note('placed',{point,end,at});
+  const inserted=at[1];assert.equal(inserted.type,'table');
+  const grid=async label=>{
+    const {nodeRef,...view}=await t.read({scope:'table',id:inserted.id,limit:10});
+    note(label,{table:view.table,items:view.items});
+    return view;
+  };
+  const state=await grid('single');
+  assert.equal(state.items.length,1);assert.equal(state.items[0].cells.length,1);
+  assert.deepEqual(state.table.columnWidths,[315]);
+  const cell=state.items[0].cells[0];
+  const frame=para(cell.firstBlock.id);
+  await d.observe('[data-word-table-border-tool="draw"]');
+  await d.observe(frame);
+  const box=await d.node(frame,'n.closest("td,th").getBoundingClientRect().toJSON()');
+  note('single-bounds',{box});assert.ok(Math.abs(box.width-420)<3&&Math.abs(box.height-100)<3);
+  const top={x:box.left+.4*box.width,y:box.top+1},bottom={x:top.x,y:box.bottom-1};
+  await pointer('mousePressed',top);await pointer('mouseMoved',{x:top.x,y:top.y+33});
+  await d.observe('[data-word-table-border-preview="split"]');
+  await pointer('mouseReleased',{x:top.x,y:top.y+33});
+  await wait(startDepth+1);assert.deepEqual(await grid('short'),state);
+  await pointer('mousePressed',top);await pointer('mouseMoved',bottom);
+  await d.observe('[data-word-table-border-preview="split"]');
+  await c.shot('draw-table-divider');
+  await pointer('mouseReleased',bottom);await wait(startDepth+2);
+  await esc();assert.equal(await d.node('[data-word-table-border-tool]','!!n'),false);
+  const divided=await grid('divided');
+  const widths=divided.table.columnWidths;
+  assert.equal(widths.length,2);assert.ok(Math.abs(widths[0]-126)<1&&Math.abs(widths[1]-189)<1);
+  await d.history('撤销');await wait(startDepth+1);assert.deepEqual(await grid('undo-divider'),state);
+  await d.history('重做');await wait(startDepth+2);assert.deepEqual(await grid('redo-divider'),divided);
+  for(const [i,name] of ['西岸','东岸'].entries()){
+    await d.click(para(divided.items[0].cells[i].firstBlock.id));
+    await d.typing(name);await wait(startDepth+3+i);
+  }
+  const edited=await grid('typed');
+  assert.deepEqual(edited.items[0].cells.map(c=>c.firstBlock.preview),['西岸','东岸']);
+  await c.shot('draw-table-typed');
+  const start=await d.clickGlyph(para(p.id),0),stop=await d.clickGlyph(para(p.id),4);
+  await pointer('mousePressed',start);await pointer('mouseMoved',stop);await pointer('mouseReleased',stop);
+  const selection=await c.evaluate('getSelection().toString()');
+  note('exit-selection',{selection});assert.equal(selection,p.preview.slice(0,4));
+  await c.shot('draw-table-exit');
+  await t.reopen();
+  assert.deepEqual(await grid('reopened'),edited);
+  await c.shot('draw-table-reopened');
+  c.passed('UI-I020');
+}

@@ -97,7 +97,7 @@ function convertTableButton(tools:OfficeTools,table:Fields|undefined,anchor:'pos
 }
 
 export function wordInsertTablePicker(tools: OfficeTools, plan: ((rows: number, columns: number) => Fields) | undefined,
-  textToTable: () => HTMLButtonElement,palette:Fields,table?:Fields) {
+  textToTable: () => HTMLButtonElement,palette:Fields,table?:Fields,draw?:()=>void) {
   const trigger = tools.action(['表格', 'Table'], 'table-2', anchor => {
     if (!plan&&!table) return;
     const panel = element('div', 'menu word-table-picker');
@@ -223,6 +223,7 @@ export function wordInsertTablePicker(tools: OfficeTools, plan: ((rows: number, 
     for(const item of [convert,toText])item.classList.add('word-table-picker-more');
     panel.append(caption, grid, more);
     if(plan)panel.append(insertTableGallery(tools,palette,insert));
+    if(plan&&draw)panel.append(button(tools.label(['绘制表格','Draw table']),draw,undefined,'word-table-picker-more'));
     panel.append(convert,toText);
     tools.app.popups.open(anchor.getBoundingClientRect(), panel);
     clearPreview();

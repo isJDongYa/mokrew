@@ -24,7 +24,7 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
   const layer = element('div', 'word-table-border-preview');
   const ink = () => options.pen.border ?? { style:'single', color:'#405A73', size:.75 };
   layer.setAttribute('aria-hidden', 'true');
-  let gesture: { pointer: number; table: string; edges: Map<string, Edge> } | undefined;
+  let gesture: { pointer: number; table: string; edges: Map<string, Edge>; origin: Edge; x: number; movedAway?:boolean } | undefined;
   let frame = 0;
   let latest: PointerEvent | undefined;
 
@@ -56,9 +56,31 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
     return { cell, peer, tableId, side, box };
   }
 
+  function divider(event:PointerEvent){
+    if(!gesture||options.mode()!=='draw')return;
+    const {origin:{cell,side,box},x}=gesture;
+    if(side.vertical||cell.colSpan>1||cell.rowSpan>1||x<box.left+12||x>box.right-12)return;
+    // A drag along a border continues to paint existing edges.
+    if(Math.abs(event.clientX-x)>8)gesture.movedAway=true;
+    if(gesture.movedAway)return;
+    const depth=side.edge==='top'?event.clientY-box.top:box.bottom-event.clientY;
+    if(depth<8||depth>box.height+8)return;
+    return {x,box,ratio:(x-box.left)/box.width,complete:depth>=box.height-5};
+  }
+
   function show(event: PointerEvent): void {
     const mode = options.mode();
     if (!mode) return;
+    const split=divider(event);
+    if(split){
+      const line=element('span');
+      Object.assign(line.style,{left:split.x+'px',top:split.box.top+'px',width:'0',height:split.box.height+'px',
+        borderLeft:(split.complete?'2px solid ':'1px dashed ')+ink().color});
+      layer.replaceChildren(line);
+      layer.dataset.wordTableBorderPreview='split';
+      root.append(layer);
+      return;
+    }
     const edge = hit(event);
     root.toggleAttribute('data-word-table-border-hit', Boolean(edge));
     if (edge && gesture) gesture.edges.set(edge.cell.dataset.wordCell + ':' + edge.side.edge, edge);
@@ -114,7 +136,7 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    gesture = { pointer: event.pointerId, table: edge.tableId, edges: new Map() };
+    gesture = { pointer: event.pointerId, table: edge.tableId, edges: new Map(),origin:edge,x:event.clientX };
     root.setPointerCapture(event.pointerId);
     show(event);
   }, { signal, capture: true });
@@ -123,6 +145,13 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
     if (!mode || event.button !== 0) return;
     event.stopImmediatePropagation();
     if (gesture?.pointer !== event.pointerId) return;
+    const split=divider(event);
+    if(split){
+      const cellId=gesture.origin.cell.dataset.wordCell,tableId=gesture.table;
+      clear();
+      if(split.complete&&cellId)options.commit({kind:'word.splitTableCell',tableId,cellId,columns:2,rows:1,columnRatio:split.ratio});
+      return;
+    }
     show(event);
     const changes = new Map<string, Patch>();
     const property = mode === 'erase' ? { style: 'nil' } : ink();
