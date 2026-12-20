@@ -355,6 +355,66 @@ test('DOCX-K-012 close re-entrantly during query or media read and reopen withou
   }
 });
 
+test('SV-14 closing the source during a field update, layout or save leaves an independent copy live',async()=>{
+  const field={kind:'word.refreshFields'};
+  const sample=()=>archive('23',xml=>xml.replace('<w:body>','<w:body><w:p>'+
+    '<w:fldSimple w:instr="QUOTE &quot;Visible&quot;" w:dirty="1"><w:r><w:t>OLD</w:t></w:r></w:fldSimple></w:p>'));
+  const peer=sample(),events=channel('mokrew.docx.engine');
+  const baseline=peer.ast(),state=peer.state(),entry=q(peer,'resources').items[0];
+  const digest=sha(peer.readPreviewResource(entry.path,entry.nodeRef).bytes);
+  const check=()=>{
+    assert.strictEqual(peer.ast(),baseline);
+    assert.deepEqual(peer.state(),state);
+    assert.equal(sha(peer.readPreviewResource(entry.path,entry.nodeRef).bytes),digest);
+    assert.equal(peer.ast().word.fields[0].result,'OLD');
+  };
+  const results=[];
+  try{
+    for(const stage of ['command-start','command-changed','compile-archive','encode-xml']){
+      const d=sample(),stages=[];
+      const saving=['compile-archive','encode-xml'].includes(stage);
+      if(saving){
+        assert.ok(d.apply(field).changed);
+        assert.equal(d.ast().word.fields[0].result,'Visible');
+      }
+      const observe=e=>{
+        stages.push(e.stage);
+        if(e.stage===stage)d.close();
+      };
+      events.subscribe(observe);
+      try{
+        assert.throws(()=>saving?d.serializeForSave():d.apply(field),{code:'docx-closed'});
+        assert.ok(stages.includes(stage),stage);
+        assert.ok(!stages.includes('publish'));
+        assert.throws(()=>d.state(),{code:'docx-closed'});
+        results.push({stage,stages});
+      }finally{events.unsubscribe(observe);d.close()}
+      check();
+    }
+    const d=sample();
+    const requests=['paper','paper/print'].map(viewId=>d.scheduleWordFieldLayout(field,undefined,undefined,viewId));
+    await new Promise(resolve=>setImmediate(resolve));
+    const before=d.layoutStatus();
+    assert.deepEqual(before,{started:2,cancelled:0,projected:2,published:0,pending:2});
+    d.close();
+    for(const request of requests)await assert.rejects(request,{code:'docx-closed'});
+    const after=d.layoutStatus();
+    assert.deepEqual(after,{started:2,cancelled:2,projected:2,published:0,pending:0});
+    check();
+    const plan=peer.plan(field);
+    assert.equal(plan.ast().word.fields[0].result,'Visible');
+    assert.ok(plan.confirm().changed);
+    const bytes=peer.save();
+    const cold=open(file('23'),bytes);
+    try{
+      assert.equal(cold.ast().word.fields[0].result,'Visible');
+      assert.equal(sha(cold.readPreviewResource(entry.path).bytes),digest);
+      assert.throws(()=>cold.readPreviewResource(entry.path,entry.nodeRef),{code:'docx-reference-mismatch'});
+    }finally{cold.close()}
+    write('sv14-close.json',{results,before,after,peer:sha(bytes),media:digest});
+  }finally{peer.close()}
+});
+
 test('DOCX-K-031 comment text resumes at a whole grapheme boundary, with a cursor specific to the text',()=>{
   const s=sample('04'),text='👩‍💻e\u0301甲'.repeat(600);
   s.apply({kind:'word.addComment',startParagraphId:p4,endParagraphId:p4,startOffset:1,endOffset:3,text,author:'A',date:'2026-12-13T09:00:00Z'});

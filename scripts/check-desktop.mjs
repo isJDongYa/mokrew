@@ -218,6 +218,8 @@ try {
       coreJobReview: ['./check-docx-jobs-desktop.mjs','reviewFiles','checkReview'],
       coreJobDevice: ['./check-docx-jobs-desktop.mjs','deviceFiles','checkDevice'],
       coreTransfer: ['./check-docx-core-surfaces-desktop.mjs','clipFiles','checkTransfer'],
+      inspectionCopies: ['./check-docx-inspection-copies-desktop.mjs','files','copies'],
+      sessionClose: ['./check-docx-session-close-desktop.mjs','files','closeSession'],
       coreStoryChain: ['./check-docx-core-surfaces-desktop.mjs','chainFiles','checkChain'],
       coreSpoken: ['./check-docx-core-surfaces-desktop.mjs','orderFiles','checkSpoken'],
       coreCellEdges: ['./check-docx-core-surfaces-desktop.mjs','edgeFiles','checkEdges'],

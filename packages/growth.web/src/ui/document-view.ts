@@ -4414,7 +4414,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           commitInput();
           await pendingMutation;
           if (document && request) openWordDocumentInspection(app, scope, document.name, request.signal, wordReview.caption,
-            wordEditable() ? native => applyCommand({ command: native }) : undefined);
+            wordEditable() ? native => applyCommand({ command: native }) : undefined,
+            document.path && /\.docx$/iu.test(document.name) ? {path:document.path,revision:document.revision} : undefined);
         }),
       }, {
         label: local(['自定义属性', 'Custom properties']), icon: 'list-plus', disabled: !wordEditable(),

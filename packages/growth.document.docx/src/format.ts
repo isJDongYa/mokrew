@@ -18,6 +18,8 @@ import type { DocxReadAst } from './engine/docxRuntime/ast/agentView.js';
 type Word = Parameters<typeof compareWordDocuments>[0];
 type WordSession = Omit<NativeSession, 'ast'> & {
   ast(): DocxReadAst;
+  inspectionScope():object;
+  publishInspectionCopy(mode:unknown,publish:unknown,signal?:AbortSignal):void;
   reviewAst(mode: unknown): DocxReadAst;
   validateSchema(signal?: AbortSignal, partPath?: string): Promise<unknown>;
   inspectSourceAttributes(request: Record<string, unknown>, signal?: AbortSignal): WordSourceAttributes;
@@ -147,7 +149,14 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
         if (!native) throw new Error('Word 文档没有可读取的引用域');
         return (native as WordSession).previewReferencedWord(request);
       }
-      if (request.view === 'word-document-inspection') return inspectWordDocument(native?.preview?.());
+      if (request.view === 'word-document-inspection') return {
+        ...inspectWordDocument(native?.preview?.()), scope:(native as WordSession|undefined)?.inspectionScope(),
+      };
+      if (request.view === 'word-inspection-copy') {
+        if (!native || source.password!==undefined || typeof request.publish!=='function')
+          throw new Error('请先选择未加密的本地 DOCX 文档和独立的副本路径。');
+        return (native as WordSession).publishInspectionCopy(request.mode,request.publish,signal);
+      }
       const reviewMode = request.reviewMode;
       const compared = () => (native?.preview?.({ resourceUrlBuilder: resourceUrl, reviewMode: 'final' }) as { word?: Word } | undefined)?.word;
       if (request.view === 'compare-docx-source') {

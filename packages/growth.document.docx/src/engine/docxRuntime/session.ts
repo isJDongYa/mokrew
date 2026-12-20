@@ -3,6 +3,7 @@
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { createBlankDocxAst } from '../../blank.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
+import { inspectionScope, cleanInspectionParts, checkInspectionCopy } from './editor/inspectionCopy.js';
 import { layoutConversion } from './editor/layoutCopy.js';
 import { closedDocxView, docxPaginationVersion, retireDocxLayouts } from './ast/layout.js';
 import { readDocxAgentOverview, readDocxAgentView } from './ast/agentView.js';
@@ -755,6 +756,44 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       if (!chosen) throw new Error('请选择当前 Word 文档中的 XML 部件');
       const xml = documentAst.xmlParts.find(part => part.path === chosen.path) ?? readDocxXmlPart(chosen.path, sourceEntries);
       return sourceAttributes(xml, sessionId + '/' + revision, chosen, working, request, signal);
+    },
+    inspectionScope() {
+      requireOpen();
+      return inspectionScope(documentAst);
+    },
+    publishInspectionCopy(mode,publish,signal) {
+      const active=activeSignal(signal);
+      active.throwIfAborted();
+      const source=documentAst,{container,word}=source;
+      const clean=mode==='clean';
+      if(typeof publish!=='function'||(!clean&&mode!=='reviewers'))throw new Error('请选择另存的检查范围。');
+      const final=container.properties?.custom?.some(item=>item.name?.toLowerCase()==='_markasfinal' &&
+        ['true','1'].includes(String(item.value).toLowerCase()));
+      if(encryptedSource||final||container.identity!=='document'||container.signatureInspection.signatures.length||
+          word.settings?.documentProtection?.enforcement||word.contentControls?.some(c=>c.lock&&c.lock!=='unlocked')||
+          container.parts.some(p=>/vbaProject|vbaData|activeX\//iu.test(p.path)||/vbaProject/iu.test(p.contentType)))
+        throw new Error('请选择未加密、未签名、未受保护且不含宏的 DOCX 文档。');
+      // Run the native revision/identity edits without committing a plan or
+      // moving the live undo cursor. The copy sees unsaved source edits.
+      const ids=word.revisions.filter(r=>r.type!=='move-to'||!r.pairedRevisionId).map(r=>r.id);
+      const candidate=clean
+        ? (ids.length?execute({kind:'word.resolveRevisions',scope:{ids},resolution:'accept'},active).working:snapshot())
+        : execute({kind:'word.anonymizeReviewers',confirm:true},active).working;
+      let {ast,sourceEntries:entries}=candidate;
+      if(clean){
+        const edited=cleanInspectionParts(ast,entries,active);
+        entries=edited.entries;
+        ast=parseDocxDocumentAst(entries,filePath,edited.parts,ast.sourceMissingTargets,ast.embeddedWorkbooks,
+          ast.sourceReferenceProblems,active);
+      }
+      active.throwIfAborted();
+      const bytes=compileDocxArchive(ast,entries);
+      const cold=createDocxDocumentSession(filePath,bytes,{signal:active,archiveLimits:options.archiveLimits});
+      try{checkInspectionCopy(source,cold.ast(),clean)}
+      finally{cold.close()}
+      active.throwIfAborted();
+      if(source!==documentAst)throw new Error('文档已更改，请重新检查。');
+      publish(bytes);
     },
     compressCopy({pictures,whole,discard,publish},signal) {
       requireOpen();
