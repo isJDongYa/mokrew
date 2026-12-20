@@ -5469,3 +5469,33 @@ export async function checkInsertReview(ctx){
   assert.equal(await cursor(ctx),0);
   await shot('pdf-insert-annotation-escape');
 }
+
+export async function checkIncreaseLimit(ctx){
+  const {hit,evaluate,ui,shot,until}=ctx;
+  await editReady(ctx,A,1);
+  const state=async()=>(await textItems(ctx)).map(({text,x,y,width,fontSize})=>[text,x,y,width,fontSize]);
+  const original=await state();
+  await dragLine(ctx,1,'BOLD');
+  const step=async n=>{
+    await until(()=>evaluate(ui(styleSize)+'?.getAttribute("aria-description")==="'+(22+n)+'"'),'ready for next size increment');
+    await hit('grow selected glyphs',ribbon('增大字号 1 pt')+':enabled');
+    await until(async()=>await cursor(ctx)===n||await evaluate('/相邻文字/.test(document.querySelector("#notice").textContent)'),'font step or collision report');
+    const items=await state();
+    console.log('increase',n,items.filter(v=>v[0].startsWith('B')||v[0]==='Italic'));
+    await waitPage(ctx);
+    return items;
+  };
+  const first=await step(1);
+  assert.equal(first.find(v=>v[0]==='BOLD')[4],24);
+  await step(2);
+  await step(3);
+  await until(()=>evaluate('/相邻文字/.test(document.querySelector("#notice").textContent)'),'explain insufficient space near the original glyphs');
+  await shot('pdf-oversize-recover');
+  const count=await cursor(ctx);
+  assert.equal(count,2);
+  const stable=await state();
+  assert.deepEqual(stable.find(v=>v[0]==='Italic'),original.find(v=>v[0]==='Italic'));
+  await historyStep(ctx,'撤销',1);assert.deepEqual(await state(),first);
+  await historyStep(ctx,'重做',2);assert.deepEqual(await state(),stable);
+  await saveCopy(ctx,A,'pdf-size-boundary');assert.deepEqual(await state(),stable);
+}

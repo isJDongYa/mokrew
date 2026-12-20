@@ -6,7 +6,7 @@ import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
 import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
-import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
+import { invertPdfMatrix, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfDictFromValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfName, isPdfRef, objectKey } from '../syntax/pdfValues.js';
 import { assertPageOwnedContentStream, encodePdfTextForFont, pageContentSources, validatePdfReplaceTextCommand } from './pdfPageTextEditing.js';
@@ -21,6 +21,7 @@ type Ref = ReturnType<typeof pdfRef>;
 type Font = ReturnType<typeof createPdfFontDefinition>;
 type OperationDraft = Parameters<typeof replacePdfContentStreamAstNodes>[1][number];
 type NativeRun = {
+  ctm: number[];
   textMatrix: number[];
   textLineMatrix: number[];
   textState: { fontName:string; fontSize:number; charSpacing:number; wordSpacing:number; horizontalScale:number; textRise:number; renderingMode:number; leading:number };
@@ -74,6 +75,46 @@ function shapedGroup(nodes:readonly OperationDraft[],start:number,operation:numb
   return {...shape,text,matrix:matrix as number[],end:close+1};
 }
 
+// Changes of size and tracking preserve every unselected glyph origin. Compare
+// painted runs in the selected text's local basis, including rotated baselines.
+function checkInlineClearance(run:NativeRun,others:NativeRun[],before:number,after:number,suffix:string,
+  font:Font,codes:string,size:number,spacing:number) {
+  const {textState:state}=run;
+  const direction=Math.sign(state.horizontalScale);
+  const measured=decodeAndMeasurePdfText(codes,font,{...state,fontSize:size,charSpacing:spacing});
+  let edge=0,advance=0;
+  for (const glyph of measured.glyphs) {
+    if (spacing<state.charSpacing && glyph.width*direction>0 && glyph.advance*direction<=0)
+      throw new RangeError('字符间距过密，字形将停止前进或反向排列。请增大字符间距。');
+    if (glyph.text.trim()) edge=Math.max(edge,advance+direction*glyph.width);
+    advance+=direction*glyph.advance;
+  }
+  const original=direction*(after-before);
+  if (edge<=original+.01) return;
+  const inverse=invertPdfMatrix(multiplyPdfMatrix(run.ctm,run.textMatrix) as [number,number,number,number,number,number]);
+  if (!inverse) throw new Error('无法核对当前文字行的方向。');
+  let limit=Infinity;
+  const check=(glyphs:NativeRun['decoded']['glyphs'],offset:number,scale:number)=>{
+    for (const glyph of glyphs) {
+      if (glyph.text.trim()) {
+        const start=(offset-before)*direction;
+        if (start>=original-.01) limit=Math.min(limit,start);
+        break;
+      }
+      offset+=scale*glyph.advance;
+    }
+  };
+  if (suffix) check(decodeAndMeasurePdfText(suffix,run.font,state).glyphs,after,1);
+  for (const next of others) {
+    if (next===run) continue;
+    const [a,b,,d,x,y]=multiplyPdfMatrix(inverse,multiplyPdfMatrix(next.ctm,next.textMatrix));
+    if (Math.abs(b)>.001*Math.abs(a) || Math.abs(y+d*next.textState.textRise-state.textRise)>.1*state.fontSize) continue;
+    check(next.decoded.glyphs,x,a);
+  }
+  if (edge>limit+.01) throw Object.assign(new RangeError('字号或字距会覆盖相邻文字。可用 '+Number(limit.toFixed(2))+
+    '，需要 '+Number(edge.toFixed(2))+' 个文字单位。请减小字号或字距。'),{code:'PDF_TEXT_COLLISION'});
+}
+
 export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layout'|'style'|'replacement') {
   validatePdfReplaceTextCommand({...command,text:''});
   const replacing=command.kind==='pdf.replaceTextWithFont';
@@ -121,6 +162,8 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
 
   const document=createParsedPdfDocumentFromModel(model);
   let run:NativeRun|undefined;
+  const neighbours:NativeRun[]=[];
+  const checkSpacing=style.size!==undefined || style.spacing!==undefined;
   let pathOpen=false;
   let hasTextClip=false;
   let measuredAdvance=0;
@@ -133,6 +176,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
       }
     },
     text(candidate:NativeRun & {stream?:Ref;operatorIndex:number;textOperandIndex:number}) {
+      if (checkSpacing && !candidate.decoded.vertical && ![3,7].includes(candidate.textState.renderingMode)) neighbours.push(candidate);
       const ref=candidate.stream;
       if (!ref || objectKey(ref.objectNumber,ref.generationNumber)!==key) return;
       if (candidate.operatorIndex>start && candidate.operatorIndex<groupEnd && candidate.textState.renderingMode>=4) hasTextClip=true;
@@ -315,6 +359,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   const size=style.size ?? textState.fontSize;
   const rise=style.risePoints ?? (style.rise==='super' ? size*.36 : style.rise==='sub' ? -size*.24 : style.rise==='normal' ? 0 : textState.textRise);
   const spacing=style.spacing ?? textState.charSpacing;
+  if (checkSpacing) checkInlineClearance(run,neighbours,before,after,bytes(2),font,selected,size,spacing);
   const recordStyle=!reflowing && !replacing;
   const reuseWrapper=recordStyle && authored && command.start===0 && command.end===decoded.text.length;
   const underline=style.underline ?? (reuseWrapper && tags?.Underline===true);
