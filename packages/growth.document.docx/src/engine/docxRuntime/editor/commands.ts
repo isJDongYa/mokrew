@@ -31,9 +31,9 @@ import { planSourceChange } from './native/wordBibliographyEditing.js';
 import { isWordBibliographyStyle } from '../wordBibliography.js';
 import { bibliographyInstruction, citationInstruction, evaluateWordBibliography, wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { wordHeadingContentsOptions, wordContentsLevel } from '../wordContentsGroups.js';
-import { readWordReferenceEntry,nativeIndexEntryInstruction } from '../wordReferenceEntries.js';
+import { readWordReferenceEntry,nativeIndexEntryInstruction,wordIndexInstruction } from '@mokrew/document/docx/reference-entries';
 import { readWordInteractiveField, validatedWordFieldAnswer, wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
-import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/document/docx/field-syntax';
 import { greetingWithFallback } from '../wordMailMergeRules.js';
 import { defaultWordMergeMappings, readWordMergeInput, wordMailMergeMappings } from '../wordMailMergeSource.js';
 import { evaluateLegacyFormExit, evaluateWordFieldResults, evaluateWordReferenceField, validFormText } from '../wordFieldEvaluation.js';
@@ -688,12 +688,8 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
         command.sortBy!==undefined&&!['pinyin','stroke'].includes(command.sortBy))) throw new Error('Invalid DOCX index settings');
     const matching=marker?[]:ast.word.fields.filter(field=>field.referenceEntry?.kind==='index' &&
       field.sourcePartPath===ast.container.documentPart && field.referenceEntry.identifier.toLowerCase()===(type||'i').toLowerCase());
-    const sortCode=command.sortBy==='pinyin'?'2052':command.sortBy==='stroke' &&
-      matching.some(field=>field.referenceEntry.entry.some(item=>/\p{Script=Han}/u.test(item)))?'133124':'';
-    const instruction = marker ? nativeIndexEntryInstruction(command.entry, command.subentry, type, command.crossReference)
-      : 'INDEX' + (type ? ' \\f ' + JSON.stringify(type) : '') + (command.runIn === true ? ' \\r' : '')
-        + (columns>1?' \\c "'+columns+'"':'')+(sortCode?' \\z "'+sortCode+'"':'')
-        + (command.rightAlign===true && command.runIn!==true?' \\e "\t"':'');
+    const instruction=marker ? nativeIndexEntryInstruction(command.entry, command.subentry, type, command.crossReference)
+      : wordIndexInstruction({...command,identifier:type},matching.some(field=>field.referenceEntry.entry.some(item=>/\p{Script=Han}/u.test(item))));
     // An empty index is still an editable INDEX field. A later update can
     // populate it after the first XE marker has been added.
     const empty = !matching.length;

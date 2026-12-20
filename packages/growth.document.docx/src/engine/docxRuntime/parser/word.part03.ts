@@ -10,10 +10,10 @@ import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classif
 import { wordMergeField } from '../wordMailMergeRules.js';
 import { readWordInteractiveField } from '../wordInteractiveFields.js';
 import { readWordFieldDirective } from '../wordFieldDirectives.js';
-import { readWordReferenceEntry } from '../wordReferenceEntries.js';
+import { readWordReferenceEntry } from '@mokrew/document/docx/reference-entries';
 import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { scanWordParagraphFields, wordCachedFieldText, wordFieldText, wordFieldValue } from '../wordFieldNodes.js';
-import { hyperlinkFieldMetadata } from '../wordFieldSyntax.js';
+import { hyperlinkFieldMetadata } from '@mokrew/document/docx/field-syntax';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
 import { parseWordDocumentSettings, parseWordFontTable, parseWordNoteNumbering, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';
 import { parseWordExtensions } from './wordExtension.js';

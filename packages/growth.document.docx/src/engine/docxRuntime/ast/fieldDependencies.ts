@@ -1,6 +1,6 @@
 import { evaluateWordFormula, type WordFormulaSyntax,type FormulaDetails,type FormulaCell } from '@mokrew/document/docx/table-formula';
 import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
-import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/document/docx/field-syntax';
 
 type Field = {
   id: string; instruction?: string; result?: string; locked?: boolean; dirty?: boolean; preserveReason?:FieldProblem;

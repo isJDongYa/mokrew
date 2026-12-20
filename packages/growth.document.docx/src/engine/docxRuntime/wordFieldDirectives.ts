@@ -1,4 +1,4 @@
-import { parseWordFieldInstruction, wordFieldSwitchName, wordFieldTokens } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction, wordFieldSwitchName, wordFieldTokens } from '@mokrew/document/docx/field-syntax';
 
 type PrintOperand =
   | { kind: 'printer-control'; value: string }

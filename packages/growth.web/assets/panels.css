@@ -5077,6 +5077,16 @@ button.worksheet-pivot-group { z-index: 2; inline-size: 14px; block-size: 14px; 
   gap: 4px; padding: 5px; text-align: start; border: 0; border-radius: 0; background: transparent;
 }
 .word-find-hit:hover, .word-find-hit[aria-selected="true"] { background: var(--accent-fill) }
+.word-index-columns { display: block; column-gap: 18pt; column-fill: balance; orphans: 1; widows: 1; white-space: pre-wrap; text-indent: 0 }
+.word-index-preview {
+  padding: 8px; min-inline-size: 200px; max-block-size: 164px; overflow: auto;
+  border: 1px solid var(--border); background: var(--raised); column-gap: 12px; white-space: pre-wrap;
+}
+.word-index-line { display: flex; align-items: baseline; break-inside: avoid; overflow-wrap: anywhere }
+.word-index-line > span { flex: 1; margin-inline: 3px }
+.word-index-line > span[data-leader=dot] { border-block-end: 1px dotted }
+.word-index-line > span[data-leader=hyphen] { border-block-end: 1px dashed }
+.word-index-line > span[data-leader=underscore] { border-block-end: 1px solid }
 .word-find-hit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .word-find-hit small { flex: none; color: var(--secondary) }
 .office-color[data-word-mixed-color] { --office-swatch: repeating-linear-gradient(135deg,var(--muted) 0 2px,var(--raised) 2px 4px) !important }

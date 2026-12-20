@@ -171,6 +171,14 @@
       "types": "./src/docx/pagination.ts",
       "default": "./dist/docx/pagination.js"
     },
+    "./docx/field-syntax": {
+      "types": "./src/docx/field-syntax.ts",
+      "default": "./dist/docx/field-syntax.js"
+    },
+    "./docx/reference-entries": {
+      "types": "./src/docx/reference-entries.ts",
+      "default": "./dist/docx/reference-entries.js"
+    },
     "./docx/reference-number": {
       "types": "./src/docx/reference-number.ts",
       "default": "./dist/docx/reference-number.js"

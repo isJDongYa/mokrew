@@ -1,4 +1,4 @@
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from './field-syntax.js';
 
 type Instruction = NonNullable<ReturnType<typeof parseWordFieldInstruction>>;
 type EntryLayout = { bold?: boolean; italic?: boolean; bookmark?: string };
@@ -95,6 +95,22 @@ export function nativeIndexEntryInstruction(entry: unknown, subentry: unknown, i
   return 'XE ' + JSON.stringify(entryText)
     + (type ? ' \\f ' + JSON.stringify(type) : '')
     + (reference ? ' \\t ' + JSON.stringify(reference) : '');
+}
+
+export function wordIndexInstruction(settings:{
+  identifier?:string;columns?:number;sortBy?:string;rightAlign?:boolean;runIn?:boolean;
+},hasChinese:boolean) {
+  const type=settings.identifier?.trim(),columns=settings.columns??1;
+  const code=settings.sortBy==='pinyin'?'2052':settings.sortBy==='stroke'&&hasChinese?'133124':'';
+  return 'INDEX' + (type ? ' \\f ' + JSON.stringify(type) : '') + (settings.runIn ? ' \\r' : '')
+    + (columns>1?' \\c "'+columns+'"':'')+(code?' \\z "'+code+'"':'')
+    + (settings.rightAlign && !settings.runIn?' \\e "\t"':'');
+}
+
+export function wordIndexColumns(instruction:string) {
+  if(!/^\s*INDEX\s/iu.test(instruction))return 1;
+  const parsed=parseWordFieldInstruction(instruction,['b','c','e','f','g','h','k','l','p','z']);
+  return parsed ? smallPositiveInteger(value(parsed,'c'),4)??1 : 1;
 }
 
 export function wordReferenceFieldResult(instruction: string, options: ReferenceOptions): string | undefined {

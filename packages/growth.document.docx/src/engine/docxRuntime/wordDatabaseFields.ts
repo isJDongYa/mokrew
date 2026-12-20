@@ -1,6 +1,6 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { localFieldSource } from './wordLinkedFields.js';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/document/docx/field-syntax';
 import { readWordMergeInput } from './wordMailMergeSource.js';
 import { wordFieldText, wordFieldValue, type WordFieldElement } from './wordFieldNodes.js';
 

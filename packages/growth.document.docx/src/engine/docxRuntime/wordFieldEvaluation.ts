@@ -8,11 +8,11 @@ import { readWordInteractiveField } from './wordInteractiveFields.js';
 import { createWordMailMergeCursor, wordMergeOpcodes, wordMergeSwitches, type WordMergeRequest } from './wordMailMergeRules.js';
 import type { WordMailMergeSource } from './wordMailMergeSource.js';
 import { createWordListFieldCounter, type FieldNumbering } from './wordListFields.js';
-import { readWordReferenceEntry, wordReferenceFieldResult } from './wordReferenceEntries.js';
+import { readWordReferenceEntry, wordReferenceFieldResult } from '@mokrew/document/docx/reference-entries';
 import type { WordBibliography } from './wordBibliography.js';
 import { evaluateWordBibliography } from './wordBibliographyFields.js';
 import { bookmarkFragments, fieldDependencies, type FieldProblem } from './ast/fieldDependencies.js';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/document/docx/field-syntax';
 
 type FieldRecord = {
   id: string; sourcePartPath: string; paragraphId: string; ordinal: number;

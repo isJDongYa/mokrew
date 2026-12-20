@@ -86,6 +86,8 @@ import {clipWordPaper} from './word-picture.js';
 import {paintGlyphEffects,wordFontSettings,wordParagraphSettings} from './word-format-settings.js';
 import {openWordLink} from './word-link-dialog.js';
 import {wordPictureCaptionDialog} from './word-reference-tools.js';
+import {columnizeWordIndexes} from './word-index.js';
+import {wordIndexColumns} from '@mokrew/document/docx/reference-entries';
 import { preserveWordSettings } from './word-settings.js';
 import { bindWordPen } from './word-draw-tools.js';
 import { renderWordInk } from './word-ink.js';
@@ -13967,6 +13969,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         paragraph.style.setProperty('hanging-punctuation','none');
       prepareWordParagraphSurface(paragraph, style);
       const runs = list(block.runs);
+      let indexColumns:Map<string,number>|undefined;
       const combinedRuns:WordCombinedRun[]=[];
       const parentControl = !story && block.parentContentControlId
         ? list(word.contentControls).find(control => control.contentControlId === block.parentContentControlId) : undefined;
@@ -14023,6 +14026,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         if (typeof run.fieldId === 'string') {
           span.dataset.wordFieldId = run.fieldId;
+          if(!fieldCodeVisible && !run.fieldContinuation && /^INDEX\s/iu.test(instruction)){
+            const count=wordIndexColumns(instruction);
+            if(count>1)(indexColumns??=new Map()).set(run.fieldId,count);
+          }
           if (!printing && /^MERGEFIELD(?:\s|$)/iu.test(instruction.trimStart())) span.dataset.wordMergeField = '';
           if (!printing && !fieldCodeVisible && instruction.trimStart().startsWith('=') && run.text === '#DIV/0!') {
             span.title = local(['公式的除数不能为零', 'Cannot divide by zero']);
@@ -14457,6 +14464,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }
       if (combinedRuns.length) paintWordCombinedRuns(combinedRuns);
+      if (indexColumns) columnizeWordIndexes(paragraph,indexColumns);
       if (!runs.length) paragraph.textContent = text(block.text);
       if (typeof style.autoSpaceEastAsianLatin === 'boolean' || typeof style.autoSpaceEastAsianNumber === 'boolean') {
         paintWordAutospace(paragraph,style.autoSpaceEastAsianLatin===true,style.autoSpaceEastAsianNumber===true);

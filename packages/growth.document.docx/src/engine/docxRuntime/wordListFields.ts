@@ -1,5 +1,5 @@
 import { formatListCounter } from './parser/word.part04.js';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/document/docx/field-syntax';
 
 type ListLevel = {
   index: number; start: number; format: string; levelText: string; customFormat?: string; legal?: boolean;

@@ -54,9 +54,12 @@ export async function checkReferenceMenu(c){
       {type,...p,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1,modifiers:link?(process.platform==='darwin'?4:2):0});
     await d.idle();
   };
-  const id=['Notes','Caption','Cross','Contents','Index'].indexOf(key.slice('nativeInsertRef'.length));
-  await runNativeMenu(c,key,async(press,rows)=>{
+  const ribbon=key==='ribbonIndex';
+  const id=ribbon?4:['Notes','Caption','Cross','Contents','Index'].indexOf(key.slice('nativeInsertRef'.length));
+  const verify=async(press,rows)=>{
+
     const invoke=async n=>{
+      if(ribbon)return d.command('插入索引');
       await press('引用',references[n]);
       assert.deepEqual(rows('引用').filter(row=>row.visible).map(row=>row.route.at(-1)),references);
       if(n!==4)await d.observe(modal);
@@ -162,6 +165,54 @@ export async function checkReferenceMenu(c){
       await d.node(para(line.id),'n.scrollIntoView({block:"center",behavior:"instant"})');
       await d.idle();await c.shot('caption-cold');
     }
-  });
-  c.passed('UI-N'+(190+id));
+    else if(id===4){
+      const sources=[original.body[3],original.body[19]];
+      const form='.form-popover form',submit=form+' button[type=submit]';
+      const control=name=>form+' [aria-label="'+name+'"]';
+      const insertPreview=form+' .word-index-preview';
+      const openIndex=async()=>{
+        await point(original.body[1],original.body[1].length);
+        await invoke(4);await d.observe(insertPreview);
+      };
+      const entries=()=>d.node(insertPreview,'Array.from(n.children,row=>row.textContent)');
+      await openIndex();assert.deepEqual(await entries(),[]);await c.shot('index-empty');await escape();
+      for(const [i,source]of sources.entries()){
+        await change('marker-'+i,async()=>{
+          await point(source);
+          assert.equal(await d.select(para(source.id),para(source.id),0,source.length),source.preview);
+          await d.idle();await d.command('标记索引条目');await d.observe(control('主条目'));
+          assert.equal(await d.node(control('主条目'),'n.value'),source.preview);
+          await d.click(submit);
+        });
+      }
+      const pages=await t.pages('marked');
+      const expected=sources.map(p=>({text:p.preview,label:pages.find(page=>page.items.some(i=>i.paragraphId===p.id)).label}))
+        .sort((a,b)=>a.text.localeCompare(b.text,'zh-CN-u-co-stroke'));
+      await openIndex();await d.change(control('栏数'),'2');await d.change(control('排序依据'),'stroke');
+      const actual=await entries();note('index-preview',{expected,actual});
+      assert.deepEqual(actual,expected.map(p=>p.text+', '+p.label));
+      assert.equal(await d.node(insertPreview,'n.style.columnCount'),'2');
+      await c.shot('index-preview');await change('insert-index',()=>d.click(submit));
+      const value=current.fields.find(f=>/^INDEX/u.test(f.instruction));
+      assert.ok(value.instruction.includes('\\c "2"'));
+      assert.deepEqual(value.result.split('\n'),actual);
+      await reopen();
+      const group=para(value.paragraphId)+' .word-index-columns';
+      await d.observe(group);await d.node(group,'n.scrollIntoView({block:"center",behavior:"instant"})');
+      const geometry=await d.node(group,`(()=>{
+        const range=document.createRange(),walker=document.createTreeWalker(n,NodeFilter.SHOW_TEXT);
+        const positions=[];
+        while(walker.nextNode()){
+          const text=walker.currentNode;if(!text.data.trim())continue;
+          range.selectNodeContents(text);positions.push({text:text.data,x:range.getBoundingClientRect().left});
+        }
+        return {count:getComputedStyle(n).columnCount,width:n.getBoundingClientRect().width,positions,html:n.innerHTML.slice(0,900)};
+      })()`);
+      note('index-columns',geometry);assert.equal(geometry.count,'2');
+      assert.ok(geometry.positions.at(-1).x-geometry.positions[0].x>geometry.width*.45);
+      await c.shot('index-reopened');
+    }
+  };
+  if(ribbon)await verify();else await runNativeMenu(c,key,verify);
+  c.passed(ribbon?'UI-T228-columns':'UI-N'+(190+id));
 }

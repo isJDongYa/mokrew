@@ -1,5 +1,5 @@
 import { extname } from 'node:path';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/document/docx/field-syntax';
 
 type LinkedField = {
   source: string;

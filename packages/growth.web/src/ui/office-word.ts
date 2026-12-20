@@ -1,4 +1,5 @@
 import { wordAlignmentItems } from './word-grouping.js';
+import {wordIndexOptions,wordIndexPreview} from './word-index.js';
 import { wordCitationTool } from './word-citations.js';
 import { wordLegacyFormTool } from './word-legacy-fields.js';
 import { pageDirectionMenu } from './word-direction.js';
@@ -1057,9 +1058,9 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       { id:'leader',label:['前导符','Tab leader'],options:[['dot',['……','……']],['none',['无','None']],['hyphen',['----','----']],['underscore',['____','____']]] },
       { id:'identifier',label:['条目类别','Entry type'],value:'' },
     ], indexEditable && fieldView && !protection.enforcement ? values => {
-      const runIn=values.layout==='runIn',rightAlign=!runIn && values.right==='true',columns=Number(values.columns);
-      const insert={...at,kind:'word.insertIndex',identifier:values.identifier,runIn,columns,rightAlign,
-        sortBy:values.sortBy,pagination:fieldView.refresh().pagination};
+      const options=wordIndexOptions(values);
+      const {columns,rightAlign}=options;
+      const insert={...at,kind:'word.insertIndex',...options,pagination:fieldView.refresh().pagination};
       if(!rightAlign)return insert;
       const margins=object(sectionLayout.margins);
       const width=(numeric(sectionLayout.width)||612)-numeric(margins.left)-numeric(margins.right)-numeric(sectionLayout.gutter);
@@ -1071,15 +1072,17 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       const [layout,,,leader]=form.querySelectorAll('select');
       const right=form.querySelector('input')!;
       const auto=button(tools.label(['自动标记…','AutoMark…']),()=>autoMarkIndex(read().identifier?.trim()??''),undefined,'flat-button');
-      form.querySelector('button[type=submit]')?.before(auto);
+      const preview=wordIndexPreview(tools,word,object(fieldView?.refresh().pagination));
+      form.querySelector('button[type=submit]')?.before(preview.node,auto);
       right.type='checkbox';
       const sync=()=>{
         right.disabled=read().layout==='runIn';
         right.value=String(right.checked&&!right.disabled);
         leader!.disabled=right.value!=='true';
+        preview.update(read());
       };
-      layout!.addEventListener('change',sync);
-      right.addEventListener('change',sync);
+      form.addEventListener('input',sync);
+      form.addEventListener('change',sync);
       sync();
       return undefined;
     }),

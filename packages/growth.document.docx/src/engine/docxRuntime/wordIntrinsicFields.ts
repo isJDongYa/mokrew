@@ -1,5 +1,5 @@
 import { wordResultSwitch } from '@mokrew/document/docx/table-formula';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/document/docx/field-syntax';
 
 type Field = {
   id: string; instruction: string; paragraphId:string; sourcePartPath:string;
