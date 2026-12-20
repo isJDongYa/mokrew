@@ -414,6 +414,7 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[],
   const checks:[string,Caption][] = [
     ['widowControl',['孤行控制','Widow / orphan control']],['keepWithNext',['与下段同页','Keep with next']],
     ['keepLines',['段中不分页','Keep lines together']],['pageBreakBefore',['段前分页','Page break before']],
+    ['suppressAutoHyphens',['取消自动断字','Suppress automatic hyphenation']],
     ['kinsoku',['按中文习惯控制首尾字符','East Asian line breaks']],['wordWrap',['允许西文单词中间换行','Wrap Latin words']],
     ['overflowPunctuation',['允许标点溢出边界','Hanging punctuation']],['topLinePunctuation',['行首标点压缩','Compress leading punctuation']],
     ['autoSpaceEastAsianLatin',['自动调整中文与西文间距','Space Latin and Chinese']],['autoSpaceEastAsianNumber',['自动调整中文与数字间距','Space numbers and Chinese']],

@@ -1390,6 +1390,8 @@ try {
       topSplitKeyboard: ['./check-docx-top-desktop.mjs','localWordFixtures','checkDocxTopSplitKeyboard'],
       ...Object.fromEntries(['initialRestore','initialMargin'].map(name=>[name,
         ['./check-docx-drop-cap-desktop.mjs','samples','dropVariants']])),
+      cjkBoundary: ['./check-docx-text-breaks-desktop.mjs','kinsokuFiles','checkCjkBoundary'],
+      latinWords: ['./check-docx-text-breaks-desktop.mjs','bidirectionalFiles','checkLatinWords'],
       mixedDirections: ['./check-docx-paragraph-directions-desktop.mjs','mixed','mixedDirections'],
       webNavigation: ['./check-docx-tools-views-desktop.mjs','book','webNavigation'],
       ...Object.fromEntries(['toolsMixed','toolsEast'].map(name=>[name,

@@ -11,7 +11,7 @@ import { paintWordPageMargins } from './word-page-margins.js';
 import { fitWordFootnote, measureWordFootnoteStart } from './word-footnotes.js';
 import { planWordParagraphSplit } from './word-paragraph-flow.js';
 import { paintWordParagraphBorders } from './word-paragraph-surface.js';
-import { captureWordTabs, layoutWordTabs, paintWordTabBars, restoreWordTabs } from './word-tabs.js';
+import { captureWordInlineStyles, layoutWordTabs, paintWordTabBars, restoreWordInlineStyles } from './word-tabs.js';
 import { expandWordTableMerges, measureWordTableContinuation, planWordTableRowSplit, wordTableFragment, wordTableGeometry, wordTableStartHeight } from './word-table-pagination.js';
 import { floatingWordPlacements, paintFloatingWordObjects } from './word-floating-layout.js';
 import type { WordFloatingFrame, WordFloatingPlacement } from './word-floating-layout.js';
@@ -660,7 +660,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           layoutWordTabs(node);
           const rows = node instanceof HTMLTableElement ? [...node.rows] : [];
           const heights = rows.map(row => row.getBoundingClientRect().height);
-          return { ...blockSize(node), tabs: captureWordTabs(node), rowTabs: rows.map(captureWordTabs),
+          return { ...blockSize(node), inlineStyles: captureWordInlineStyles(node), rowStyles: rows.map(captureWordInlineStyles),
             rows: heights,
             ...(rows.length ? { tableStart: wordTableStartHeight(rows, heights) } : {}),
             tableGeometry: node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined };
@@ -874,7 +874,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       let split = index===start?.next.block && start.next.offset>wordFragmentStart(node);
       if(split && start)continueParagraph(node,start.next.offset);
       for (;;) {
-        if (!split) restoreWordTabs(node, measure(index).tabs);
+        if (!split) restoreWordInlineStyles(node, measure(index).inlineStyles);
         const measuredSize = split ? measureParagraph(node) : measure(index);
         if (measuredSize.equationOverflow) {
           const {available,required}=measuredSize.equationOverflow;
@@ -981,7 +981,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         const old = independent && checkpoint('p/'+identities![index], independent, false);
         if (old) {
           for (const kind of old.advances) advance(kind);
-          restoreWordTabs(node,measure(index).tabs);
+          restoreWordInlineStyles(node,measure(index).inlineStyles);
           body.append(node);
           used=old.used;
           trailingMargin=old.trailing;
@@ -1016,7 +1016,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         if (remeasured.has(index)) pass?.replan(pages.length);
         if (used + height + noteHeight + page.reserved > capacity + .05)
           decision('block-overflow',node,height+noteHeight);
-        restoreWordTabs(node, measurement.tabs);
+        restoreWordInlineStyles(node, measurement.inlineStyles);
         body.append(node);
         used += height;
         trailingMargin = measurement.after;
@@ -1037,7 +1037,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         if (repeatHeader) for (let header = 0; header < repeat; header++) {
           const clone = rows[header]!.cloneNode(true) as HTMLTableRowElement;
           clone.dataset.wordRepeatedHeader = '';
-          restoreWordTabs(clone, measure(index).rowTabs[header] ?? []);
+          restoreWordInlineStyles(clone, measure(index).rowStyles[header] ?? []);
           for (const marker of clone.querySelectorAll<HTMLElement>('[data-word-note-ref][id]')) marker.removeAttribute('id');
           table.append(clone);
           used += measure(index).rows[header]!;
@@ -1077,7 +1077,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           for(const kind of old.advances) {advance(kind);table=undefined}
           const fragment=openTable(!table && rowIndex>=repeat);
           for(let row=rowIndex;row<end;row++) {
-            restoreWordTabs(rows[row]!,measure(index).rowTabs[row]??[]);
+            restoreWordInlineStyles(rows[row]!,measure(index).rowStyles[row]??[]);
             fragment.append(rows[row]!);
           }
           used=old.used;
@@ -1132,7 +1132,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             if (split && fits(headerPrefix + split.height, noteSpace(partNotes, headerPrefix + split.height))) {
               const fragment = openTable(repeatHeader);
               if (!continued) for (const [position, header] of group.slice(0, -1).entries()) {
-                restoreWordTabs(header, measure(index).rowTabs[rowIndex + position] ?? []);
+                restoreWordInlineStyles(header, measure(index).rowStyles[rowIndex + position] ?? []);
                 fragment.append(header);
               }
               decision(last.dataset.wordCanSplit === 'false' ? 'cant-split-relaxed' : 'row-split',last,total);
@@ -1154,7 +1154,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           if (mustBreak) decision('row-overflow',last,total+repeated);
           const fragment = openTable(repeatHeader);
           for (const [relative, row] of group.entries()) {
-            if (!continued) restoreWordTabs(row, measure(index).rowTabs[rowIndex + relative] ?? []);
+            if (!continued) restoreWordInlineStyles(row, measure(index).rowStyles[rowIndex + relative] ?? []);
             fragment.append(row);
           }
           if (continued) layoutWordTabs(fragment);
@@ -1217,7 +1217,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         const fit=balanceDocxColumns(sizes,capacity);
         if(fit){
           for(const [i,part] of fit.entries())for(let j=part.start;j<part.end;j++){
-            restoreWordTabs(tail[j]!.node,sizes[i]![j]!.tabs);
+            restoreWordInlineStyles(tail[j]!.node,sizes[i]![j]!.inlineStyles);
             containers[i]!.append(tail[j]!.node);
           }
           tallest=Math.max(...fit.map(p=>p.height));

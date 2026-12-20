@@ -366,7 +366,7 @@ import { equationHandles,wordLatexForm } from './word-equation-tools.js';
 import { wordEquationModes } from './word-equation-mode.js';
 import type { WordEquationAddress } from './word-equation-mode.js';
 import { selectedWordFonts } from './word/render/word-selected-fonts.js';
-import { wordTableIdeographicLine, wordFontMetricsId, missingWordFonts, wordFontReplacement, paintWordAutospace, paintWordEmphasis, paintWordHangingPunctuation, paintWordRunFonts, readWordTypography, wordFontFamily } from './word-typography.js';
+import { wordTableIdeographicLine, wordFontMetricsId, missingWordFonts, wordFontReplacement, paintWordAutospace, paintWordEmphasis, paintWordPunctuation, paintWordRunFonts, readWordTypography, wordFontFamily } from './word-typography.js';
 import type { WordTypography } from './word-typography.js';
 import { paintSlideTypeface, readSlideTypography } from './slide-typography.js';
 import type { SlideTypography } from './slide-typography.js';
@@ -14493,8 +14493,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (combinedRuns.length) paintWordCombinedRuns(combinedRuns);
       if (indexColumns) columnizeWordIndexes(paragraph,indexColumns);
       if (!runs.length) paragraph.textContent = text(block.text);
-      if (typeof style.autoSpaceEastAsianLatin === 'boolean' || typeof style.autoSpaceEastAsianNumber === 'boolean') {
-        paintWordAutospace(paragraph,style.autoSpaceEastAsianLatin===true,style.autoSpaceEastAsianNumber===true);
+      if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text(block.text))
+        && /[\p{Script=Latin}0-9]/u.test(text(block.text))) {
+        paintWordAutospace(paragraph,style.autoSpaceEastAsianLatin!==false,style.autoSpaceEastAsianNumber!==false);
       }
       if (!printing && blockWidget && !runs.length) {
         const empty=element('span','',local(['请选择','Choose']));
@@ -14514,7 +14515,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!story && typeof block.id === 'string') { paragraph.dataset.paragraph = block.id; if (!printing) wordNodes.set(block.id, sourceParagraph) }
       if (start) paragraph.dataset.wordFragmentStart = String(start);
       prepareWordTabs(paragraph, style, word);
-      if (style.overflowPunctuation === true) paintWordHangingPunctuation(paragraph);
+      paintWordPunctuation(paragraph,style.overflowPunctuation===true ||
+        style.overflowPunctuation===undefined && !compatibility.doNotWrapTextWithPunct,
+        style.topLinePunctuation===true,style.kinsoku===false);
       if (!printing && !story && wordEditable() && typeof block.id === 'string') {
         const ordinary = isWordTextEditable(list(sourceParagraph.runs));
         if (ordinary || sourceParagraph.revision === undefined && list(sourceParagraph.runs).some(run => text(run.text) && isWordTextEditable([run]))) {

@@ -170,3 +170,26 @@ export function paintWordDropCaps(nodes: readonly HTMLElement[]): Set<HTMLElemen
   }
   return attached;
 }
+
+// Some fonts provide no half-width punctuation features. Measure the shaped
+// advance first so a font that already trimmed the mark is never trimmed twice.
+export function trimWordLineStarts(marks:HTMLElement[]) {
+  for (const mark of marks) mark.style.removeProperty('margin-inline-start');
+  const before=new Range();
+  for (const mark of marks) {
+    const paragraph=mark.closest('p');
+    if (!paragraph) continue;
+    const rect=mark.getBoundingClientRect();
+    const vertical=getComputedStyle(paragraph).writingMode!=='horizontal-tb';
+    const page=mark.closest<HTMLElement>('.office-page');
+    const scale=page?.offsetWidth?page.getBoundingClientRect().width/page.offsetWidth:1;
+    const em=parseFloat(getComputedStyle(mark).fontSize)*scale;
+    if ((vertical?rect.height:rect.width)<em*.75) continue;
+    before.selectNodeContents(paragraph);
+    before.setEndBefore(mark);
+    const boxes=before.getClientRects(),last=boxes[boxes.length-1];
+    if (!last || (vertical ? last.left>=rect.right || last.right<=rect.left : last.bottom<=rect.top)) {
+      mark.style.marginInlineStart='-.5ic';
+    }
+  }
+}

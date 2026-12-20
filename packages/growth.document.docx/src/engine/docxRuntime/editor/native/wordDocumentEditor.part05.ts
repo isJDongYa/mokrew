@@ -361,7 +361,8 @@ function patchParagraphFormat(context, paragraph, format) {
     patchValChild(context, properties, 'textAlignment', format.textAlignment);
     patchToggleChild(context, properties, 'suppressLineNumbers', format.suppressLineNumbers);
     patchToggleChild(context, properties, 'kinsoku', format.kinsoku);
-    patchToggleChild(context, properties, 'wordWrap', format.wordWrap);
+    patchToggleChild(context, properties, 'suppressAutoHyphens', format.suppressAutoHyphens);
+    patchToggleChild(context, properties, 'wordWrap', format.wordWrap == null ? format.wordWrap : !format.wordWrap);
     patchToggleChild(context, properties, 'overflowPunct', format.overflowPunctuation);
     patchToggleChild(context, properties, 'topLinePunct', format.topLinePunctuation);
     patchToggleChild(context, properties, 'autoSpaceDE', format.autoSpaceEastAsianLatin);

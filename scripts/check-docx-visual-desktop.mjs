@@ -12164,10 +12164,15 @@ export async function checkDocxLocalCjk(context) {
   const inserted=w=>w.blocks[1].text===probe+authored;
   await until(async()=>inserted(await word()),'insert adjacent Latin and digit boundaries in fixture copy');
   await roundtrip(w=>w.blocks[1].text===authored,inserted);
+  const keys=['autoSpaceEastAsianLatin','autoSpaceEastAsianNumber','wordWrap'];
+  await clickGlyph(paragraph,4);
+  await mouseClick(action('段落设置'));
+  // Missing DE and DN both imply automatic spacing. Start with both explicitly off.
+  for(const key of keys.slice(0,2))await fill(key,false);
+  await submit();
   const original=await word();
   await clickGlyph(paragraph,4);
   await mouseClick(action('段落设置'));
-  const keys=['autoSpaceEastAsianLatin','autoSpaceEastAsianNumber','wordWrap'];
   const probeWidth=()=>evaluate(`(()=>{
     const p=document.querySelector(${JSON.stringify(paragraph)});
     const tree=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);

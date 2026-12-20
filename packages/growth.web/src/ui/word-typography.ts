@@ -43,31 +43,36 @@ export function officeFontList(names: readonly string[]): string {
     .map(name => generics.has(name) ? name : JSON.stringify(name)).join(', ');
 }
 
-// Chromium ignores hanging-punctuation. Keep each mark as one selectable
-// character. Its advance is supplied by a generated ideographic space that
-// can hang past the line end without inserting a space in the document.
-export function paintWordHangingPunctuation(paragraph: HTMLElement) {
-  if (CSS.supports('hanging-punctuation','allow-end')) {
+// Preserve each source sign. A generated ideographic space supplies the advance
+// for hanging punctuation. WBR relaxes the break without splitting Latin words.
+export function paintWordPunctuation(paragraph:HTMLElement, hang:boolean, trim:boolean, loose:boolean) {
+  if (hang && CSS.supports('hanging-punctuation','allow-end')) {
     paragraph.style.setProperty('hanging-punctuation','allow-end');
-    return;
+    hang=false;
   }
-  const walker = document.createTreeWalker(paragraph,NodeFilter.SHOW_TEXT);
+  const signs=/([、。，．）】」』》〉〕（【「『《〈〔])/u;
+  if (!(hang||trim||loose) || !signs.test(paragraph.textContent??'')) return;
+  const walker=document.createTreeWalker(paragraph,NodeFilter.SHOW_TEXT);
   const sources:Text[]=[];
   while (walker.nextNode()) {
     const node=walker.currentNode as Text;
-    if (/[、。，．]/u.test(node.data)
+    if (signs.test(node.data)
       && !node.parentElement?.closest('button,rt,ruby,math,[hidden],[aria-hidden="true"],[data-word-inline-length]')) sources.push(node);
   }
   for (const node of sources) {
     const fragment=document.createDocumentFragment();
-    for (const part of node.data.split(/([、。，．])/u)) {
+    for (const part of node.data.split(signs)) {
       if (!part) continue;
-      if (part.length===1 && /[、。，．]/u.test(part)) {
+      if (!signs.test(part)) {fragment.append(part);continue}
+      const opening='（【「『《〈〔'.includes(part);
+      if (loose && !opening && !hang) fragment.append(document.createElement('wbr'));
+      if (opening ? trim : hang) {
         const mark=document.createElement('span');
-        mark.className='word-hanging-punctuation';
+        mark.className=opening?'word-leading-punctuation':'word-hanging-punctuation';
         mark.textContent=part;
         fragment.append(mark);
       } else fragment.append(part);
+      if (loose && opening) fragment.append(document.createElement('wbr'));
     }
     node.replaceWith(fragment);
   }

@@ -1100,6 +1100,8 @@ function parseParagraphProperties(node) {
     const lineUnits = pointsSpacing ? undefined : wordDecimal(line);
     const lineSpacing = pointsSpacing ? points(line) : lineUnits === undefined ? undefined : lineUnits / 240;
     const textDirectionValue = wordAttribute(directWordChild(node, 'textDirection') ?? directWordChild(node, 'textFlow'), 'val');
+    // §17.3.1.45 defines w:wordWrap=off as permission to split a Latin word.
+    const keepWords = onOffValue(directWordChild(node, 'wordWrap'));
     const frame = directWordChild(node, 'framePr');
     const drop = wordAttribute(frame, 'dropCap');
     const dropCap = ['drop','margin'].includes(drop) ? {
@@ -1154,7 +1156,7 @@ function parseParagraphProperties(node) {
         ...(collapsed ? { collapsed: collapsedValue === undefined || !['0', 'false', 'off'].includes(collapsedValue.toLowerCase()) } : {}),
         ...optional('textAlignment', wordAttribute(directWordChild(node, 'textAlignment'), 'val')),
         ...onOffProperty(directWordChild(node, 'kinsoku'), 'kinsoku'),
-        ...onOffProperty(directWordChild(node, 'wordWrap'), 'wordWrap'),
+        ...optional('wordWrap', keepWords === undefined ? undefined : !keepWords),
         ...onOffProperty(directWordChild(node, 'overflowPunct'), 'overflowPunctuation'),
         ...onOffProperty(directWordChild(node, 'topLinePunct'), 'topLinePunctuation'),
         ...onOffProperty(directWordChild(node, 'autoSpaceDE'), 'autoSpaceEastAsianLatin'),

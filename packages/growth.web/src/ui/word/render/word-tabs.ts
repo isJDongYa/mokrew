@@ -1,11 +1,11 @@
-import { measureScaledWordText } from './word-typography-layout.js';
+import { measureScaledWordText, trimWordLineStarts } from './word-typography-layout.js';
 import { numeric, object, records } from '../../office-ribbon.js';
 import type { Fields } from '../../office-ribbon.js';
 
 type Stop = { position: number; alignment: string; leader?: string };
 type TabLayout = { stops: Stop[]; distance: number; separator: string };
 type TextSlice = { source: Text; value: string };
-type TabState = { css: string; leader: string };
+type InlineStyle = { css: string; leader?: string };
 const pt = (value: number) => value * 4 / 3;
 const tabsIn = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-word-tab]')];
 
@@ -50,15 +50,17 @@ export function prepareWordTabs(paragraph: HTMLElement, format: Fields, settings
 
 export function layoutWordTabs(root: HTMLElement): void {
   // One scan per layout pass, including when there are no special runs.
-  const scaled: HTMLElement[] = [], fields: HTMLElement[] = [];
+  const scaled: HTMLElement[] = [], fields: HTMLElement[] = [], leading: HTMLElement[] = [];
   const paragraphs: HTMLElement[] = root.hasAttribute('data-word-tab-layout') ? [root] : [];
-  for (const item of root.querySelectorAll<HTMLElement>('[data-word-scale],[data-word-advance-x],[data-word-tab-layout]')) {
+  for (const item of root.querySelectorAll<HTMLElement>('[data-word-scale],[data-word-advance-x],[data-word-tab-layout],.word-leading-punctuation')) {
+    if (item.classList.contains('word-leading-punctuation')) leading.push(item);
     if (item.hasAttribute('data-word-scale')) scaled.push(item);
     if (item.hasAttribute('data-word-advance-x')) fields.push(item);
     if (item.hasAttribute('data-word-tab-layout')) paragraphs.push(item);
   }
   if (scaled.length) measureScaledWordText(scaled);
   if (fields.length) layoutWordAdvancePositions(fields);
+  if (leading.length) trimWordLineStarts(leading);
   for (const paragraph of paragraphs) {
     const layout = JSON.parse(paragraph.dataset.wordTabLayout!) as TabLayout;
     const tabs = tabsIn(paragraph);
@@ -176,16 +178,22 @@ function paintLeader(tab: HTMLElement, leader?: string): void {
   }
 }
 
-export function captureWordTabs(root: HTMLElement): TabState[] {
-  return tabsIn(root).map(tab => ({ css: tab.style.cssText, leader: tab.dataset.wordTabLeader ?? 'none' }));
+// The reflow cache retains physical line advances. Reapply the corresponding
+// inline styles when the same paragraph is rendered into a fresh DOM tree.
+const measuredSpans=(root:HTMLElement)=>
+  [...root.querySelectorAll<HTMLElement>('[data-word-tab],.word-leading-punctuation')];
+
+export function captureWordInlineStyles(root:HTMLElement):InlineStyle[] {
+  return measuredSpans(root).map(span=>({css:span.style.cssText,leader:span.dataset.wordTabLeader}));
 }
 
-export function restoreWordTabs(root: HTMLElement, styles: readonly TabState[]): void {
+export function restoreWordInlineStyles(root:HTMLElement, styles:readonly InlineStyle[]):void {
   if (!styles.length) return;
-  for (const [index, tab] of tabsIn(root).entries()) {
-    if (!styles[index]) continue;
-    tab.style.cssText = styles[index]!.css;
-    tab.dataset.wordTabLeader = styles[index]!.leader;
+  for (const [index,span] of measuredSpans(root).entries()) {
+    const style=styles[index];
+    if (!style) continue;
+    span.style.cssText=style.css;
+    if (style.leader!==undefined) span.dataset.wordTabLeader=style.leader;
   }
 }
 
