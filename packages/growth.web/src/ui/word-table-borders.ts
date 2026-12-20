@@ -59,12 +59,19 @@ function winner(first: Border | undefined, second: Border | undefined): Border |
   return first;
 }
 
-function edgeBorder(source: WordTableCellBorderSource, side: Side, table: Fields): Border | undefined {
+function edgeBorder(source: WordTableCellBorderSource, side: Side, table: Fields, perimeter = false): Border | undefined {
   const { cell, row } = side === 'bottom' ? source.last ?? source : source;
-  const inside = side === 'top' || side === 'bottom' ? 'insideHorizontal' : 'insideVertical';
-  const read = (from: unknown, key: string, level: number) => border(object(object(from).borders)[key], level);
+  const key = perimeter ? side : side === 'top' || side === 'bottom' ? 'insideHorizontal' : 'insideVertical';
+  const read = (from: unknown, name: string, level: number) => border(object(object(from).borders)[name], level);
+  // MS-OI29500 §2.1.169. A direct none can reveal a conditional style,
+  // unlike nil. The table paints its own perimeter outside spaced cells.
   return read(cell, side, 2) ?? border(object(cell.tableStyleBorders)[side], 2)
-    ?? read(row.rowExceptionProperties, inside, 1) ?? read(table, inside, 0);
+    ?? read(row.rowExceptionProperties, key, 1) ?? (perimeter ? undefined : read(table, key, 0));
+}
+
+function isPerimeter(node: HTMLTableCellElement, side: Side, row: number, column: number, rows: number, columns: number) {
+  return side === 'top' ? row === 0 : side === 'bottom' ? row + node.rowSpan === rows
+    : side === 'left' ? column === 0 : column + node.colSpan === columns;
 }
 
 function cssBorder(border: Border): string {
@@ -131,6 +138,16 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
   if (!sources.size) return;
   const columns = Array.isArray(source.columnWidths) ? source.columnWidths.length : 0;
   if (numeric(source.cellSpacing) > 0) {
+    // Resolve both sides independently. There is no collapsed shared edge
+    // across the gap, but the same style and row exceptions still apply.
+    for (const [node, owner] of sources) {
+      const row = (node.parentElement as HTMLTableRowElement).rowIndex;
+      for (const side of sides) {
+        const outer = isPerimeter(node, side, row, Number(node.dataset.wordColumn), table.rows.length, columns);
+        const stroke = edgeBorder(owner, side, source, outer);
+        if (stroke) node.style.setProperty('border-' + side, cssBorder(stroke));
+      }
+    }
     if (editing) markWordTableGridlines(table, sources, columns);
     return;
   }
@@ -195,11 +212,8 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
         continue;
       }
       if(edge?.segments.length&&!edge.uniform)continue;
-      const perimeter = side === 'top' ? y === 0 : side === 'bottom' ? y + owner.node.rowSpan === rows.length
-        : side === 'left' ? x === 0 : x + owner.node.colSpan === columns;
-      const { cell, row: rowSource } = side === 'bottom' ? owner.source.last ?? owner.source : owner.source;
-      const outer = perimeter ? border(object(cell.borders)[side], 2)
-        ?? border(object(object(rowSource.rowExceptionProperties).borders)[side], 1) : undefined;
+      const perimeter = isPerimeter(owner.node, side, y, x, rows.length, columns);
+      const outer = perimeter ? edgeBorder(owner.source, side, source, true) : undefined;
       if (outer) owner.node.style.setProperty('border-' + side, cssBorder(outer));
       const stroke = perimeter ? outer : edge?.segments[0]?.border ?? edgeBorder(owner.source, side, source);
       if(!stroke)continue;
