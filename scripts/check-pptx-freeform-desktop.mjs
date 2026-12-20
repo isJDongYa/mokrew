@@ -11,7 +11,7 @@ export const pptxFreeformFixtures = [fixture];
 export async function checkPptxFreeformDesktop(context) {
   const { call, evaluate, hit, mouseClick, mousePoint, passed, project, reopenSavedOffice, resize, saveDocument, savedChecklistSamples,
     shot, ui, until } = context;
-  const { deck, edit, open, history, mouse, status, tab, tool, wait, nextFrame, box } = pptxGuideDesktopDriver(context);
+  const { deck, edit, open, history, mouse, status, tab, tool, wait, nextFrame, box, painted } = pptxGuideDesktopDriver(context);
   const paper = '.office-center .document-body .slide-surface[data-document-page="2"]:not([hidden])';
   const overlay = paper + ' .office-slide-freeform-preview';
   const native = async () => (await deck()).slides[1];
@@ -85,6 +85,7 @@ export async function checkPptxFreeformDesktop(context) {
   await click(first);
   const polygon = await until(() => added('自由路径'), 'write the closed native custom path');
   await clear();
+  await painted(paper);
   assert.equal((await status()).cursor, original.cursor + 1);
   const edges = polygon.geometry.source.paths[0].commands;
   assert.deepEqual(edges.map(part => part.kind), ['moveTo','lnTo','lnTo','close']);
@@ -104,6 +105,7 @@ export async function checkPptxFreeformDesktop(context) {
   await click(d, 2);
   const curve = await until(() => added('曲线'), 'write the real open Bézier curve on double-click');
   await clear();
+  await painted(paper);
   assert.equal((await status()).cursor, original.cursor + 2);
   const nativeCurve = curve.geometry.source.paths[0].commands;
   assert.deepEqual(nativeCurve.map(part => part.kind), ['moveTo','cubicBezTo','cubicBezTo','cubicBezTo']);
@@ -111,10 +113,12 @@ export async function checkPptxFreeformDesktop(context) {
   for (const shape of [curve,polygon]) {
     await history('撤销');
     await until(async () => !(await native()).elements.some(item => item.id === shape.id), 'undo this native path once');
+    await painted(paper);
   }
   for (const shape of [polygon,curve]) {
     await history('重做');
     await until(async () => (await native()).elements.some(item => item.id === shape.id), 'redo this same native path once');
+    await painted(paper);
   }
   await chooseTool('freeform');
   const corners = await Promise.all([[.55,.25], [.82,.25], [.78,.52], [.60,.49]].map(([x,y]) => position(x,y)));
@@ -122,6 +126,7 @@ export async function checkPptxFreeformDesktop(context) {
   const crossShape = await until(async () => (await native()).elements.find(item => !ids.has(item.id)
     && item.id !== polygon.id && item.name === '自由路径'), 'place a closed freeform for the self-intersection check');
   await clear();
+  await painted(paper);
   await tab('绘图工具');
   await openSlidePathPointTool(context);
   const target = paper + ' [data-slide-shape="' + crossShape.id + '"]';
@@ -147,8 +152,10 @@ export async function checkPptxFreeformDesktop(context) {
   assert.equal(await evaluate(`${ui(drawingPath)}.getAttribute('d')`), crossing);
   await history('撤销');
   await until(async () => JSON.stringify(await findContour()) === JSON.stringify(crossShape.geometry.source.paths[0].commands), 'undo the native crossing');
+  await painted(paper);
   await history('重做');
   await until(async () => JSON.stringify(await findContour()) === JSON.stringify(crossed), 'redo the native crossing');
+  await painted(paper);
   await saveDocument();
   const file = join(project, fixture);
   const [oldZip, saved] = [source,readFileSync(file)].map(bytes=>unzipSync(bytes));

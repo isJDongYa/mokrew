@@ -34,15 +34,15 @@ export function pptxGuideDesktopDriver(context) {
   const tab = label => hit('open ' + label + ' ribbon', ribbon + ` [role=tab][aria-label=${JSON.stringify(label)}]`);
   const tool = label => hit(label, ribbon + ' ' + button(label));
   const history = label => hit(label + ' one native mutation', '.office-quick-actions ' + button(label) + ':not(:disabled)');
-  const painted = async () => {
+  const painted = async (target = paper) => {
     const revision = String((await status()).revision);
-    await until(() => evaluate(`${ui(paper)}?.dataset.documentRevision === ${JSON.stringify(revision)}`), 'paint the committed revision');
+    await until(() => evaluate(`${ui(target)}?.dataset.documentRevision === ${JSON.stringify(revision)}`), 'paint the committed revision');
     await nextFrame();
   };
   const edit = async () => {
     if (await existing(button('编辑') + '.document-mode')) await hit('enter editable view', button('编辑') + '.document-mode');
     await wait(button('只读') + '.document-mode:not([aria-busy])', 'finish entering the native editor');
-    await painted();
+    await painted('.office-center .document-body .slide-surface[data-document-page][data-slide-animation-current]:not([hidden])');
   };
   const open = async name => {
     await openOffice(name, paper);

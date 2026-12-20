@@ -8,7 +8,7 @@ import type { SceneBindings } from './slide-scene.js';
 import type { createSlideSelection, SlideNativeSelection } from './slide-selection.js';
 import { mountSlideTableRange, paintSlideTableRange, slideTableRange } from './slide-table-selection.js';
 import { mountSlideTableResize } from './slide-table-resize.js';
-import { mountSlideTableTool, type SlideTableTool } from './slide-table-tools.js';
+import type { createSlideDrawingTools } from './slide-drawing-tools.js';
 import type { FailedSlideText, SlideTextBoxBounds, SlideTextRange } from './slide-text-drafts.js';
 import { confirmSlideTextFit } from './slide-text-fit-confirm.js';
 import type { createSlideTextRecovery, SlideTextSource } from './slide-text-recovery.js';
@@ -34,9 +34,7 @@ type Host = {
   textEditors: Canvas['cellEditors'];
   previews: WeakMap<HTMLElement, { paragraphs: Fields[]; inheritedFormat?: Fields; render(paragraphs: Fields[]): void }>;
   cellFormats: WeakMap<HTMLElement, Fields>;
-  tableTools: WeakMap<HTMLElement, (tool: SlideTableTool) => () => void>;
-  readonly tableTool?: { slideId: unknown; shapeId: string; tool: SlideTableTool };
-  readonly drawing: boolean;
+  tools: Pick<ReturnType<typeof createSlideDrawingTools>, 'active' | 'bindTable'>;
   readonly revision?: number;
   readonly signal?: AbortSignal;
   readonly pageChoice: number;
@@ -46,8 +44,6 @@ type Host = {
   selectText(surface: HTMLElement, range: SlideTextRange, find: () => HTMLElement | null, show?: boolean): void;
   selectShape(node: HTMLElement, cell: string | undefined): void;
   select(ids: string[], surface: Element, cell?: string, end?: string): void;
-  activateOverlay(close: () => void): void;
-  stopTableTool(): void;
   resume(): void;
   closeTools(): void;
   scheduleRibbon(): void;
@@ -165,7 +161,7 @@ export function createSlideTextEditing(canvas: Canvas, host: Host) {
           });
           td.addEventListener('keydown', event => {
             if (event.target !== td || td.hasAttribute('data-slide-inline-editor') || event.isComposing
-              || item.id !== currentSlide().id || host.drawing) return;
+              || item.id !== currentSlide().id || host.tools.active) return;
             if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
               const cells = table.querySelectorAll<HTMLElement>('[data-slide-cell]');
               const first = cells[0], last = cells[cells.length - 1];
@@ -188,19 +184,15 @@ export function createSlideTextEditing(canvas: Canvas, host: Host) {
           paintSlideTableRange(table, slideTableRange(shape, canvas.cell, canvas.cellEnd));
         if (!editingSignal || !tableTools) return;
         mountSlideTableRange(table, shape, editingSignal,
-          event => item.id === currentSlide().id && !host.drawing && !currentSlideInlineEditor()
+          event => item.id === currentSlide().id && !host.tools.active && !currentSlideInlineEditor()
             && slideGroupTarget(node, event.altKey) === node, (anchor, end) => {
             if (item.id !== currentSlide().id) return;
             host.select([text(shape.id)], surface, anchor, end);
             activeSlideCell()?.focus({ preventScroll: true });
           });
-        const mount = (tool: SlideTableTool) => mountSlideTableTool(app, node, surface, item, shape, tool, editingSignal, host.stopTableTool, mutation => host.apply({ command: mutation }));
-        host.tableTools.set(node, mount);
-        const activeTool = host.tableTool;
-        if (activeTool && activeTool.slideId === item.id && activeTool.shapeId === shape.id)
-          host.activateOverlay(mount(activeTool.tool));
+        host.tools.bindTable(node, surface, item, shape, editingSignal);
         mountSlideTableResize(app, node, table, surface, item, shape, editingSignal,
-          () => item.id !== currentSlide().id || Boolean(host.drawing || currentSlideInlineEditor()), () => {
+          () => item.id !== currentSlide().id || Boolean(host.tools.active || currentSlideInlineEditor()), () => {
             if (item.id === currentSlide().id && !canvas.shapes.includes(text(shape.id))) host.select([text(shape.id)], surface);
           }, resize, mutation => host.apply({ command: mutation }));
       },
@@ -290,7 +282,7 @@ export function createSlideTextEditing(canvas: Canvas, host: Host) {
               edit();
             });
             node.addEventListener('keydown', event => {
-              if (event.target !== node || event.isComposing || host.drawing) return;
+              if (event.target !== node || event.isComposing || host.tools.active) return;
               const startsTyping = !protectedText && !shapeText && !event.ctrlKey && !event.metaKey && !event.altKey
                 && Array.from(event.key).length === 1;
               if (event.key !== 'F2' && event.key !== 'Enter' && !startsTyping) return;
