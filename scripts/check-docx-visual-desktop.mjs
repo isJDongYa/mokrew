@@ -3094,8 +3094,6 @@ export async function checkDocxPaperTableHandles(context) {
   const follows = () => evaluate(`Boolean(document.querySelector(${JSON.stringify(table)}).compareDocumentPosition(
     document.querySelector(${JSON.stringify(neighbor)})) & Node.DOCUMENT_POSITION_FOLLOWING)`);
   await evaluate(`document.querySelector(${JSON.stringify(anchor)}).scrollIntoView({ block: 'center' })`);
-  const moveOrigin = await mousePoint(move);
-  const destination = await point(anchor, 42);
   const beforeMove = (await status()).cursor;
   await evaluate(`(() => {
     window.docxTableEvents = [];
@@ -3104,6 +3102,14 @@ export async function checkDocxPaperTableHandles(context) {
         drop: document.querySelector('[data-word-table-drop]')?.textContent, pointer: event.pointerId });
     }, true);
   })()`);
+  // The floating grip is repositioned by the scroll event after scrollIntoView.
+  await until(() => evaluate(`(() => {
+    const grip = document.querySelector(${JSON.stringify(move)})?.getBoundingClientRect();
+    const grid = document.querySelector(${JSON.stringify(table)}).getBoundingClientRect();
+    return grip && Math.abs(grip.right - grid.left) < grip.width && Math.abs(grip.bottom - grid.top) < grip.height;
+  })()`), 'the move handle follows the scrolled table to its top left corner');
+  const destination = await point(anchor, 42);
+  const moveOrigin = await mousePoint(move);
   await mouse('mousePressed', moveOrigin, 1);
   await mouse('mouseMoved', destination, 1);
   await observe(anchor + '[data-word-table-drop]');
@@ -4871,7 +4877,8 @@ export async function checkDocxPaperCellEditing(context) {
   await expect(blankP, '');
   const location = await positions(blankCell);
   await pointer('mouseMoved', location.edge, location.y, 0);
-  assert.equal(await evaluate('document.querySelector(".document-body").dataset.wordTableEdge'), 'column');
+  await until(() => evaluate(`document.querySelector('.document-body').dataset.wordTableEdge === 'column'`),
+    'hovering the edge of the new cell offers a column resize');
   await click(location.select, location.y);
   await observe(blankCell + '[data-word-cell-selected]');
   assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(chosen)}).length`), 1);

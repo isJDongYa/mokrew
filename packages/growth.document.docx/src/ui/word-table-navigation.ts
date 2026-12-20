@@ -1,0 +1,130 @@
+import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { Workbench } from '@mokrew/growth.web/ui/web';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { WordHistorySelection } from './word-paper-input.js';
+import { wordParagraphSelection } from './word-paragraphs.js';
+import type { TargetHost, wordSelectionTarget } from './word-selection-target.js';
+import type { WordPreviewTableBorder, WordTablePen } from './word-table-border-panel.js';
+import { clearWordTableSelection, wordAdjacentTableCell, wordCellParagraph, wordCellRange, wordTableCells } from './word-table-selection.js';
+import { wordTableSelectionToolbar } from './word-table-tools.js';
+
+export type TableNavigationHost = Pick<TargetHost, 'documentRoot' | 'model' | 'wordTarget' | 'wordEditable' | 'surface'> & {
+  app: Workbench;
+  local(caption: Caption): string;
+  tools: OfficeTools;
+  pen: WordTablePen;
+  readonly borderPreview: WordPreviewTableBorder;
+  place(range: WordHistorySelection, reveal: boolean): boolean | undefined;
+  command(plan: Fields): void;
+  formatBar?: () => void;
+};
+
+export function wordTableNavigation(host: TableNavigationHost, selection: ReturnType<typeof wordSelectionTarget>) {
+  const { documentRoot, app, local, tools, wordTarget, wordEditable, surface: wordSurface, command } = host;
+  function showWordTableSelectionTools(): void {
+    host.formatBar?.();
+    const word = host.model;
+    if (!wordEditable() || word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true) return;
+    const toolbar = wordTableSelectionToolbar(tools, wordTarget, word, host.borderPreview, host.pen);
+    if (!toolbar) return;
+    const anchor = () => {
+      const first = [...documentRoot.querySelectorAll<HTMLElement>('[data-word-cell-selected]')]
+        .find(cell => wordSurface.visibleAnchor(cell.getBoundingClientRect()));
+      const bounds = first?.getBoundingClientRect();
+      return bounds && wordSurface.visibleAnchor(new DOMRect(bounds.left + 12, bounds.top - 22, Math.max(4, bounds.width - 24), bounds.height + 44));
+    };
+    if (!anchor()) return;
+    host.formatBar = app.popups.toolbar(anchor, toolbar,
+      () => { host.formatBar = undefined }, undefined, documentRoot);
+  }
+
+  function selectWordTablePart(scope: 'cell' | 'row' | 'column' | 'table'): void {
+    if (!wordEditable() || !wordTarget.table || !wordTarget.cell) return;
+    const cells = wordTableCells(documentRoot, text(wordTarget.table.id));
+    const cell = cells.find(node => node.dataset.wordCell === wordTarget.cell?.id);
+    if (!cell) return;
+    const column = Number(cell.dataset.wordColumn);
+    const row = cell.closest('[data-word-row]')?.getAttribute('data-word-row');
+    const selected = cells.filter(node => {
+      if (scope === 'cell') return node === cell;
+      if (scope === 'row') return node.closest('[data-word-row]')?.getAttribute('data-word-row') === row;
+      const left = Number(node.dataset.wordColumn);
+      return scope === 'table' || left <= column && column < left + node.colSpan;
+    });
+    const range = wordCellRange(selected[0], selected.at(-1), true);
+    if (range) {
+      selection.selectWordCells(cell, scope === 'column' ? { ...range, gridColumn: column }
+        : scope === 'row' && row ? { ...range, gridRowId: row } : range);
+      showWordTableSelectionTools();
+    }
+  }
+
+  function enterWordTableCell(cell: HTMLTableCellElement): void {
+    const paragraph = wordCellParagraph(cell);
+    if (paragraph?.dataset.paragraph && host.place(wordParagraphSelection(paragraph.dataset.paragraph, 0, 0), true)) return;
+    const target = paragraph ?? cell;
+    selection.selectWord(target);
+    if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest' });
+  }
+
+  function clearWordCells(): void {
+    const { table, cellRange } = wordTarget;
+    if (!table || !cellRange || !wordEditable()) return;
+    const plan = clearWordTableSelection(documentRoot, table, cellRange, host.model);
+    if (plan && 'blocked' in plan) app.alert(local(plan.blocked));
+    else if (plan) command(plan);
+  }
+
+  function wordTableSelectionKey(event: KeyboardEvent): boolean {
+    const range = wordTarget.cellRange;
+    const tableId = text(wordTarget.table?.id);
+    if (!range || !tableId || !wordEditable() || event.target !== documentRoot || event.metaKey || event.ctrlKey || event.altKey) return false;
+    const key = event.key;
+    const arrow = key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown';
+    if (!arrow && key !== 'Tab' && (event.shiftKey || !['Enter', 'Escape', 'Delete', 'Backspace'].includes(key))) return false;
+    const cells = wordTableCells(documentRoot, tableId);
+    const start = cells.find(cell => cell.dataset.wordCell === range.startCellId);
+    const end = cells.find(cell => cell.dataset.wordCell === range.endCellId);
+    if (!start || !end) return false;
+    if (key === 'Escape' && host.formatBar) {
+      host.formatBar();
+      return true;
+    }
+    if (key === 'Delete' || key === 'Backspace') {
+      if (!event.repeat) clearWordCells();
+      return true;
+    }
+    if (key === 'Enter' || key === 'Escape') {
+      host.formatBar?.();
+      enterWordTableCell(start);
+      return true;
+    }
+    if (key === 'Tab') {
+      const direction = event.shiftKey ? -1 : 1;
+      const anchor = event.shiftKey ? start : end;
+      host.formatBar?.();
+      enterWordTableCell(cells[cells.indexOf(anchor) + direction] ?? anchor);
+      return true;
+    }
+    if (arrow) {
+      const rows = list(wordTarget.table?.rows).map(row => text(row.id));
+      const next = wordAdjacentTableCell(cells, rows, end, key);
+      if (!next) return true;
+      host.formatBar?.();
+      if (event.shiftKey) {
+        const extended = wordCellRange(start, next, true);
+        if (extended) {
+          selection.selectWordCells(next, extended);
+          next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          showWordTableSelectionTools();
+        }
+      } else enterWordTableCell(next);
+    }
+    return true;
+  }
+
+  return { showWordTableSelectionTools, selectWordTablePart, clearWordCells, wordTableSelectionKey };
+}

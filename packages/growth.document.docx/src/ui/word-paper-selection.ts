@@ -1,5 +1,5 @@
-import { stringValue as text, type Fields } from '@mokrew/contracts/field-values';
-import type { Workbench } from '@mokrew/growth.web/ui/web';
+import { stringValue as text } from '@mokrew/contracts/field-values';
+import { wordFormatPreview, type FormatPreviewHost } from './word-format-preview.js';
 import type { WordQuickSelection } from './word-context-menu.js';
 import { wordRangeAllowed, wordRunFormatting } from './word-format-controls.js';
 import { wordPaintFormat, type WordFormatSample } from './word-format-painter.js';
@@ -8,10 +8,11 @@ import { wordPaperSelection, type WordHistorySelection } from './word-paper-inpu
 import { wordFragmentEnd, wordFragmentStart, wordSourceOffset } from './word/render/word-paragraph-flow.js';
 import { wordSelectionTarget, type TargetHost } from './word-selection-target.js';
 import { paintWordCellRange, wordCell, wordCellRange } from './word-table-selection.js';
+import { wordTableNavigation, type TableNavigationHost } from './word-table-navigation.js';
+import { mountWordTextDrop, type TextDropHost } from './word-text-drop.js';
 import type { WordSelection } from './word-workbench.js';
 
-type SelectionHost = TargetHost & {
-  app: Workbench;
+type SelectionHost = TargetHost & FormatPreviewHost & TableNavigationHost & TextDropHost & {
   wordCarets: WeakMap<HTMLElement, number>;
   readonly story: boolean;
   readonly composing: boolean;
@@ -19,26 +20,23 @@ type SelectionHost = TargetHost & {
   readonly brush?: WordFormatSample & { persistent: boolean; marker?: boolean };
   beginPointer(story: boolean, element: Element): void;
   rememberMode(revision: number, range: WordHistorySelection): void;
-  place(range: WordHistorySelection, reveal: boolean): void;
   prepareWordQuickAction(selection: WordQuickSelection): Promise<boolean>;
-  applyBrush(command: Fields, before: WordHistorySelection, after: WordHistorySelection): Promise<void>;
   stopBrush(): void;
   activate(tab: 'equation' | 'picture'): void;
   syncRibbon(): void;
-  flushWordRibbon(): void;
-  showWordTableSelectionTools(): void;
   showWordFormatBar(event?: MouseEvent): void;
-  closeWordFormatBar(): void;
 };
 
 export function mountWordPaperSelection(host: SelectionHost) {
   const { documentRoot, signal, app, wordTarget, wordEditable, wordCarets, surface: wordSurface,
-    prepareWordQuickAction, syncRibbon, flushWordRibbon, scheduleRibbon, showWordTableSelectionTools,
-    showWordFormatBar, closeWordFormatBar } = host;
+    prepareWordQuickAction, syncRibbon, flushWordRibbon, scheduleRibbon, showWordFormatBar } = host;
   const paper = documentRoot.ownerDocument;
   const view = paper.defaultView;
   if (!view) throw new Error('Word selection requires a mounted document');
-  const { selectWord, selectWordCells, selectedCellText } = wordSelectionTarget(host);
+  const selection = wordSelectionTarget(host);
+  const { selectWord, selectWordCells } = selection;
+  const table = wordTableNavigation(host, selection);
+  const preview = wordFormatPreview(host);
   let wordInactiveHighlight: Highlight | undefined;
 
   function wordInputTarget(target: EventTarget | null): HTMLElement | undefined {
@@ -176,7 +174,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
       wordPointerCell = undefined;
       const selection = paper.getSelection();
       if (blank && !page) {
-        closeWordFormatBar?.();
+        host.formatBar?.();
         clearWordInactiveSelection();
         if (host.focus.equation || wordTarget.picture || wordTarget.chart || wordTarget.diagram || wordTarget.shape || wordTarget.textBox || wordTarget.cellRange) {
           host.focus.equation = undefined;
@@ -209,7 +207,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
         if (last) {
           selectWordCells(last, cells);
           flushWordRibbon();
-          showWordTableSelectionTools();
+          table.showWordTableSelectionTools();
           return;
         }
       }
@@ -239,7 +237,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
           if (!brush.persistent) host.stopBrush();
           app.act(async () => {
             if (await prepareWordQuickAction(selected)) {
-              await host.applyBrush(native, selected.range, after);
+              await host.applySelection(native, selected.range, after);
             }
           });
           return;
@@ -284,7 +282,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
       const selection = paper.getSelection();
       selectWord(event.target === documentRoot ? wordSurface.bodyParagraph(selection?.focusNode ?? null) : event.target, selection);
       if (event.shiftKey || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') showWordFormatBar();
-      else closeWordFormatBar?.();
+      else host.formatBar?.();
     }
   }, { signal });
   // On mouseup inside a backward multi-paragraph selection Chromium may still
@@ -320,7 +318,9 @@ export function mountWordPaperSelection(host: SelectionHost) {
   signal.addEventListener('abort', clearWordInactiveSelection, { once: true });
 
   return {
-    selectWord, selectWordCells, selectedCellText, wordInputTarget, wordFloatingObjectsAt,
+    ...selection, table, preview,
+    mountTextDrag: (signal: AbortSignal) => mountWordTextDrop(host, signal),
+    wordInputTarget, wordFloatingObjectsAt,
     nextWordFloatingObject, selectWordFloatingObject, clearWordInactiveSelection,
   };
 }
