@@ -11465,13 +11465,29 @@ try {
       await until(() => evaluate('Boolean(' + pickerAddress + ')'), 'initial signing identity picker opens');
       await evaluate(`${pickerButton('关闭')}.click()`);
       await until(() => evaluate('!' + pathPicker), 'the unused picker closes');
+      const identities=()=>host.runtime.dispatch('document.pdfSigningCertificates',{workspace:workspace.id});
+      assert.deepEqual(await identities(),[]);
+      await assert.rejects(host.runtime.dispatch('document.pdfSigningImport',{workspace:workspace.id,
+        path:join(project,'rsa-test-identity.p12'),password:'incorrect-fixture-passphrase'}),/密码|身份|PKCS|password/iu);
+      assert.deepEqual(await identities(),[]);
       await importIdentity('rsa-test-identity.p12', 'fixture-30-only');
+      const [rsa]=await identities();
+      assert.ok(rsa.id&&rsa.fingerprint);
+      await importIdentity('rsa-test-identity.p12', 'fixture-30-only');
+      assert.deepEqual(await identities(),[rsa]);
       await importIdentity('ec-test-identity.p12', 'fixture-31-only');
+      const registry=await identities();
+      assert.equal(registry.length,2);
+      for(const key of ['id','fingerprint'])assert.equal(new Set(registry.map(row=>row[key])).size,2);
+      for(const identity of registry)assert.deepEqual(Object.keys(identity).sort(),
+        ['algorithm','fingerprint','id','issuer','label','subject','validFrom','validUntil'].sort());
       await selectLabel(field('select','已导入的证书'), 'Echo Ink Secondary Fixture Signer');
       await setField(field('input','证书名称'), 'Electrical commissioning EC');
       await hit('rename selected EC identity', signing + ' ' + action('保存证书名称'));
       await until(() => evaluate(`[...${ui(field('select','已导入的证书'))}.options].some(item => item.label === 'Electrical commissioning EC')`),
         'certificate public metadata updates');
+      const renamed=await identities();
+      assert.deepEqual(renamed,[rsa,{...registry[1],label:'Electrical commissioning EC'}]);
       await shot('checklist-pdf-31-certificate-manager');
       await hit('switch to signing setup', signing + ' ' + action('签名设置'));
       await selectLabel(field('select','签名证书'), 'Echo Ink Fixture Signer');
@@ -11529,6 +11545,11 @@ try {
       await hit('request local identity removal', signing + ' ' + action('移除证书'));
       await hit('commit local identity removal', signing + ' ' + action('确认移除'));
       await until(() => evaluate(`${ui(field('select','已导入的证书'))}.options.length === 1`), 'registry removes only selected identity');
+      assert.deepEqual(await identities(),[rsa]);
+      assert.deepEqual(readFileSync(join(project,signedName)),certified);
+      assert.deepEqual(readFileSync(join(project,cosignedName)),joined);
+      assert.deepEqual(readFileSync(join(project,name)),base);
+      console.log('Verified isolated import failure, duplicate import, two public fingerprints, rename and independent removal');
       await hit('close signing tools', signing + ' ' + action('关闭'));
       if (process.env.MOKREW_CHECKLIST_SAVED) {
         writeFileSync(join(process.env.MOKREW_CHECKLIST_SAVED, signedName), certified);
