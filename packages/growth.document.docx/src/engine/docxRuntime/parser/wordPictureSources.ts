@@ -1,0 +1,106 @@
+import {crc32} from 'node:zlib';
+import {OOXML_NAMESPACE, childOoxmlElements} from '@mokrew/document/opc/ooxml/index';
+import {drawingExtension,officeChild} from './wordOfficeFeatures.js';
+import {internalDocxTarget} from '../opc/internalTarget.js';
+import {isWordSvgImage,isWordSvgResource,wordSvgExtension,wordSvgMime} from '../wordVectorIcon.js';
+import type {NativeElement as Node} from '../editor/native/wordNodes.js';
+type Relation={type:string;target:string;targetMode?:string};
+type Package={
+  hasPart:(path:string)=>boolean;
+  partTypes?:ReadonlyMap<string,string>;
+  readText:(path:string)=>string|undefined;
+  pictureBytes?:(path:string)=>Uint8Array|undefined;
+};
+type Source={
+  relationshipId?:string;
+  externalTarget?:string;
+  partPath?:string;
+  mimeType?:string;
+  issue?:string;
+  width?:number;
+  height?:number;
+};
+
+const photoExtension='BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B';
+export const vectorProperties=(blip:Node)=>drawingExtension(blip,wordSvgExtension,OOXML_NAMESPACE.drawingSvg,'svgBlip');
+export const photoProperties=(blip:Node)=>drawingExtension(blip,photoExtension,OOXML_NAMESPACE.drawing2010,'imgProps');
+const reference=(node:Node,kind:string)=>node?.attributes.find(({name})=>name.localName===kind&&
+  (name.namespaceUri===OOXML_NAMESPACE.relationshipAttributes||name.namespaceUri===OOXML_NAMESPACE.strictRelationshipAttributes))?.value;
+
+// Validate lengths and checksums without expanding compressed image data.
+// A failed preview never hides the associated text, vector, or original.
+const pngCache=new WeakMap<Uint8Array,Source>();
+function pngInfo(bytes:Uint8Array):Source {
+  const cached=pngCache.get(bytes);
+  if (cached) return cached;
+  const result:Source={issue:'invalid-png'};
+  pngCache.set(bytes,result);
+  if (bytes.length<45) return result;
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+  if (view.getUint32(0)!==0x89504E47||view.getUint32(4)!==0x0D0A1A0A||view.getUint32(8)!==13||
+    view.getUint32(12)!==0x49484452||!view.getUint32(16)||!view.getUint32(20)) return result;
+  let pixels=false;
+  for(let offset=8;offset+12<=bytes.length;){
+    const count=view.getUint32(offset),kind=view.getUint32(offset+4),end=offset+count+8;
+    if(end+4>bytes.length||crc32(bytes.subarray(offset+4,end))!==view.getUint32(end))return result;
+    if(kind===0x49444154&&count) pixels=true;
+    if(kind===0x49454E44){
+      if(pixels&&!count){
+        delete result.issue;
+        result.width=view.getUint32(16);
+        result.height=view.getUint32(20);
+      }
+      return result;
+    }
+    offset=end+4;
+  }
+  return result;
+}
+
+function source(pkg:Package,relationships:ReadonlyMap<string,Relation>,relationshipId:string|undefined,vector=false):Source {
+  const relation=relationshipId&&relationships.get(relationshipId);
+  if(!relation)return {relationshipId,issue:'missing-relationship'};
+  if(!relation.type.endsWith('/image'))return {relationshipId,issue:'wrong-relationship'};
+  const partPath=internalDocxTarget(relation);
+  if(!partPath)return {relationshipId,externalTarget:relation.target};
+  if(!pkg.hasPart(partPath))return {relationshipId,partPath,issue:'missing-part'};
+  const mimeType=pkg.partTypes?.get(partPath)?.split(';')[0]?.trim().toLowerCase();
+  const info={relationshipId,partPath,mimeType};
+  if(mimeType&&(!mimeType.startsWith('image/')||(vector&&mimeType!==wordSvgMime)))return {...info,issue:'wrong-content-type'};
+  const bytes=pkg.pictureBytes?.(partPath);
+  if(vector||mimeType===wordSvgMime){
+    const valid=bytes?isWordSvgResource(bytes):isWordSvgImage(pkg.readText(partPath)??'');
+    return valid?info:{...info,issue:'invalid-svg'};
+  }
+  if(bytes&&mimeType==='image/png')return {...info,...pngInfo(bytes)};
+  if(bytes&&(!bytes.length||(mimeType==='image/jpeg'&&(bytes.length<4||bytes[0]!==255||bytes[1]!==216))||
+      (mimeType==='image/gif'&&(bytes.length<13||bytes[0]!==71||bytes[1]!==73||bytes[2]!==70))))
+    return {...info,issue:'invalid-image'};
+  return info;
+}
+
+export function pictureSources(blip:Node,pkg:Package,relationships:ReadonlyMap<string,Relation>,addResource:(path:string)=>string) {
+  const embed=reference(blip,'embed'),link=reference(blip,'link');
+  const preview=embed||!link?source(pkg,relationships,embed):undefined;
+  const linked=link?source(pkg,relationships,link):undefined;
+  const extension=vectorProperties(blip);
+  const vector=extension?source(pkg,relationships,reference(extension,'embed'),true):undefined;
+  const photo=photoProperties(blip);
+  const layer=officeChild(photo,OOXML_NAMESPACE.drawing2010,'imgLayer');
+  const original=photo?source(pkg,relationships,reference(layer,'embed')):undefined;
+  const effects=layer?childOoxmlElements(layer,OOXML_NAMESPACE.drawing2010,'imgEffect').flatMap((effect:Node)=>
+    childOoxmlElements(effect,OOXML_NAMESPACE.drawing2010,undefined).map((entry:Node)=>entry.name.localName)):undefined;
+  const usable=(item?:Source)=>item?.partPath&&!item.issue?item:undefined;
+  const raster=usable(preview)??usable(linked),best=usable(vector)??raster;
+  if(original?.partPath&&!original.issue)addResource(original.partPath);
+  const main=best??preview??linked;
+  const details={preview,linked,vector,original,effects};
+  return {
+    resourceId:best?.partPath?addResource(best.partPath):'',
+    relationshipId:main?.relationshipId,
+    ...(best===vector&&vector?.partPath?{vectorResourceId:vector.partPath,vectorPartPath:vector.partPath,
+      fallbackResourceId:raster?.partPath?addResource(raster.partPath):''}:{}),
+    pictureSources:details,
+    ...(!best?{pictureUnavailable:main?.issue??'linked-image'}:{}),
+  };
+}

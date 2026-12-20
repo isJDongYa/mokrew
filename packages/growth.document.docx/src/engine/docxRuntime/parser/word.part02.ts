@@ -2,14 +2,14 @@
 import { extendedSymbol } from '../wordExtendedSymbol.js';
 import { activeDrawingBlips, shapeVisibility } from '../wordHiddenAppearance.js';
 import { retainedDrawingCommands } from './wordDrawingCommands.js';
-import { decorativeDrawing, pictureResolution, drawingExtension } from './wordOfficeFeatures.js';
+import { decorativeDrawing, pictureResolution } from './wordOfficeFeatures.js';
 import { wordVmlImage } from './wordVmlImage.js';
 import { diagramReference } from '../wordDiagramOptions.js';
 import { chartExRoot } from './wordChartEx.js';
 import { chartExNamespace, wordChartReferenceIssue } from '../wordChartDrawing.js';
 import { shapeStyleReferences } from './wordThemeFormats.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
-import { isWordSvgImage, wordSvgExtension } from '../wordVectorIcon.js';
+import { pictureSources } from './wordPictureSources.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part02.mjs
 import { parseInkMl, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber } from '@mokrew/document/opc/ooxml/ink-ml';
 import { parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
@@ -579,29 +579,16 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         });
     }
     for (const blip of activeDrawingBlips(run)) {
-        const relationshipId = relationshipAttribute(blip, 'embed') ?? relationshipAttribute(blip, 'link');
-        const target = relationshipId ? internalDocxTarget(relationships.get(relationshipId)) : undefined;
-        const fallbackResourceId = target ? context.addResource(target) : '';
-        const svg = drawingExtension(blip,wordSvgExtension,OOXML_NAMESPACE.drawingSvg,'svgBlip');
-        const svgId = relationshipAttribute(svg, 'embed');
-        const relation = svgId ? relationships.get(svgId) : undefined;
-        const svgTarget = internalDocxTarget(relation);
-        const svgPath = svgTarget && relation.type.endsWith('/image') && context.pkg.hasPart(svgTarget) ? svgTarget : undefined;
-        const valid = svgPath && (context.pkg.isSvgPart?.(svgPath) ?? isWordSvgImage(context.pkg.readText(svgPath) ?? ''));
-        const vectorResourceId = valid ? context.addResource(svgPath) : '';
-        const resourceId = vectorResourceId || fallbackResourceId;
-        if (!resourceId)
-            continue;
         const primary = picture?.blip === blip ? picture : undefined;
+        const sources = pictureSources(blip, context.pkg, relationships, context.addResource);
+        if (!sources.resourceId && !primary) continue;
         const primaryTransform = primary && descendantsByLocalName(primary.picture,'xfrm')[0];
         const crop = primary && readWordPictureCrop(primary.fill);
         const pictureProperties = primary && descendantsByLocalName(primary.picture, 'cNvPr')[0];
         output.push({
             type: 'image',
-            resourceId,
+            ...sources,
             ...pictureResolution(blip, primary?.fill, context.defaultDpi),
-            ...optional('relationshipId', vectorResourceId ? svgId : relationshipId),
-            ...(vectorResourceId ? { vectorResourceId, vectorPartPath: svgPath, fallbackResourceId } : {}),
             placement,
             ...optional('drawingId', drawingId),
             ...visibility,

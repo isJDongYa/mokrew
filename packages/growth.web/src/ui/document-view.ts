@@ -14214,8 +14214,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 ? wordDrawingControls(image, graphicId, float, true) : undefined,
             } : undefined)
           : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']), !story && !printing && wordEditable())
-          : resource && image.inParagraph === true
-          ? renderWordPicture(image, picture(resource, undefined, undefined, text(image.fallbackResourceId)),
+          : (resource || image.pictureUnavailable) && image.inParagraph === true
+          ? renderWordPicture(image, resource ? picture(resource, undefined, undefined, text(image.fallbackResourceId)) : element('img'),
             canEditPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
             ...wordDrawingControls(image, pictureId, float),
             ratio: () => image.lockAspect===true,
@@ -14288,6 +14288,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           rendered.tabIndex = 0;
         }
         if (pictureId && !legacyPicture) {
+          if (image.pictureUnavailable) {
+            const message=image.pictureUnavailable==='linked-image'?local(['外部图片未加载','External picture not loaded']):
+              local(['图片资源缺失或损坏','Missing or damaged picture']);
+            const surface=rendered.querySelector<HTMLElement>('.word-picture-surface');
+            surface?.replaceChildren(element('span','word-picture-unavailable',message));
+            rendered.dataset.wordPictureIssue=text(image.pictureUnavailable);
+            rendered.setAttribute('aria-description',message);
+            rendered.title=message;
+          }
           rendered.dataset.wordPicture = pictureId;
           if (canEditPicture) wordPictures.set(pictureId, image);
         }
@@ -14328,7 +14337,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (runChanges.length > (text(revision.id) ? 0 : 1)) {
           appendReview(paragraph, runChanges.slice(text(revision.id) ? 0 : 1), true);
         }
-        if (graphic || legacyShape || resource || math || span.dataset.wordPageField) rendered.dataset.wordInlineLength = String(text(run.text).length);
+        if (graphic || legacyShape || resource || image.pictureUnavailable || math || span.dataset.wordPageField) rendered.dataset.wordInlineLength = String(text(run.text).length);
         const href = fieldCodeVisible ? '' : text(run.href);
         const external = officeLinkTarget(href);
         const relativeFile=/^\.\.?\//u.test(href);

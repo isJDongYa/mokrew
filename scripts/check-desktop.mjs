@@ -1195,6 +1195,8 @@ try {
       pictureDepth: ['./check-docx-picture-effects-desktop.mjs','fixtures','pictureDepth'],
       pictureReflection: ['./check-docx-picture-effects-desktop.mjs','fixtures','pictureReflection'],
       pictureAlpha: ['./check-docx-picture-effects-desktop.mjs','fixtures','pictureAlpha'],
+      pictureSources: ['./check-docx-picture-sources-desktop.mjs','fixtures','pictureSources'],
+      pictureRepair: ['./check-docx-picture-sources-desktop.mjs','fixtures','pictureRepair'],
       pictureReferences: ['./check-docx-picture-arrange-desktop.mjs','fixtures','checkPictureReferences'],
       pictureSizes: ['./check-docx-picture-arrange-desktop.mjs','fixtures','checkPictureSizes'],
       pictureStacks: ['./check-docx-picture-arrange-desktop.mjs','fixtures','checkPictureLayers'],

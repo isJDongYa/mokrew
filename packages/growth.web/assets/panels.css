@@ -2749,6 +2749,10 @@
 .office-workspace[data-editable="true"] .word-picture[data-word-picture]:not([data-selected]):hover > .word-picture-surface {
   outline: 1px dashed var(--word-object-stroke);
 }
+.word-picture-unavailable {
+  display: grid; place-items: center; inline-size: 100%; block-size: 100%; box-sizing: border-box;
+  border: 1px dashed #875c3c; color: #74482a; background-color: #fbf6ef; font-size: 10pt;
+}
 .word-picture-handles { position: absolute; display: none; inset: 0; z-index: 2; pointer-events: none }
 :is(.word-picture, .word-native-vector)[data-selected] > .word-picture-handles { display: block }
 .word-picture-resize {

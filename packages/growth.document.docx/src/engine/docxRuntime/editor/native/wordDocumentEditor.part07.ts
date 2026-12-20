@@ -22,6 +22,7 @@ import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribu
 import { resolveOoxmlInternalRelationshipTarget } from '@mokrew/document/opc/ooxml/packageModel';
 import { createOoxmlPartLookup, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
+import { photoProperties, vectorProperties } from '../../parser/wordPictureSources.js';
 import { wordPicturePart, writeWordPictureCrop, writeWordPictureGeometry, writeWordPictureStyle } from '../../wordPictures.js';
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
@@ -1337,18 +1338,26 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
     const namespace = wordRelationshipNamespace(context);
     const existing = target.blip.attributes.find(item => item.name.namespaceUri === namespace && ['embed', 'link'].includes(item.name.localName));
     const prefix = existing?.name.prefix || 'r';
-    const replaced = new Set([target.blip, ...descendantElementsByLocalName(target.blip, 'svgBlip')]
+    // Retire only the source payloads that belong to this picture. Other
+    // extensions and relationships may be shared with independent drawings.
+    const vector=vectorProperties(target.blip),photo=photoProperties(target.blip);
+    const original=photo?childOoxmlElements(photo,OOXML_NAMESPACE.drawing2010,'imgLayer'):[];
+    const replaced = new Set([target.blip, ...original, ...(vector?[vector]:[])]
         .flatMap(node => node.attributes.filter(a => a.name.namespaceUri === namespace && ['embed', 'link'].includes(a.name.localName))
             .map(a => a.value)));
     const { relationshipId } = addWordImagePart(entries, documentPartPath, context, command);
     ensureNamespace(target.blip, prefix, namespace);
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'embed', namespace), relationshipId);
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'link', namespace), undefined);
-    for (const list of childOoxmlElements(target.blip).filter(node => node.name.localName === 'extLst')) {
-        for (const extension of childOoxmlElements(list)) {
-            if (descendantElementsByLocalName(extension, 'svgBlip').length) removeNode(list, extension);
+    const drawing=target.blip.name.namespaceUri;
+    for (const list of childOoxmlElements(target.blip,drawing,'extLst')) {
+        for (const extension of childOoxmlElements(list,drawing,'ext')) {
+            for (const source of [photo,vector]) if (source&&extension.children.includes(source)) {
+                removeNode(extension,source);
+                if (!childOoxmlElements(extension).length) removeNode(list,extension);
+            }
         }
-        if (!childOoxmlElements(list).length) removeNode(target.blip, list);
+        if (!childOoxmlElements(list).length) removeNode(target.blip,list);
     }
     if(command.svgBase64!==undefined)installVectorSource(entries,documentPartPath,context,command,target.blip,prefix);
     for (const id of replaced) retireWordPictureReference(entries, documentPartPath, context, id);

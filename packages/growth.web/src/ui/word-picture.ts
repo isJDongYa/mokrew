@@ -103,6 +103,9 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   const drawingId = stringValue(picture.drawingId);
   const crop = object(picture.crop);
   const update = (values: Fields) => ({ kind: 'word.setImageProperties', drawingId, ...values });
+  const replace=tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => replaceWordPicture(view,anchor,drawingId), { disabled: readOnly });
+  if(picture.pictureUnavailable) return {...tools.tab('picture',['图片格式','Picture format'],
+    tools.group(['修复图片','Repair picture'],replace)),contextual:true};
   const layers=wordPictureLayers(view,picture,peers,readOnly);
   if (cropActions?.active === drawingId && !readOnly) {
     return { ...tools.tab('picture', ['图片格式', 'Picture format'], tools.group(['裁剪', 'Crop'],
@@ -230,7 +233,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   const menus=pictureStyleMenus(tools,picture,readOnly);
   return { ...tools.tab('picture', ['图片格式', 'Picture format'],
     tools.group(['图片', 'Picture'],
-      tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => replaceWordPicture(view,anchor,drawingId), { disabled: readOnly }),
+      replace,
       cropActions && tools.primary(tools.action(['裁剪图片', 'Crop picture'], 'crop', () => cropActions.start(drawingId), { disabled: readOnly })),
       cropActions && tools.action(['裁剪选项','Crop options'],'chevron-down',
         anchor=>pictureCropPresets(tools,anchor,picture,ratio=>cropActions.start(drawingId,ratio)),{compact:true,disabled:readOnly}),
