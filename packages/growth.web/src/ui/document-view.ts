@@ -16268,7 +16268,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const sample = part?.paragraph && wordFormatSample(part.paragraph,part.start,part.end);
     if (sample) return () => app.act(async () => {
       if (persistent && wordFormatBrush?.persistent && !wordFormatBrush.marker) { setWordFormatBrush(); return }
-      if (await prepareWordQuickAction(selection)) setWordFormatBrush({ ...sample, persistent });
+      if (!await prepareWordQuickAction(selection)) return;
+      // The contextual mini toolbar can be inside a menu. Return Escape to
+      // the paper as soon as the painter is armed.
+      app.popups.closeAll();
+      documentRoot.focus({preventScroll:true});
+      setWordFormatBrush({ ...sample, persistent });
     });
   }
 
@@ -16644,8 +16649,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const cell=wordCell(target);
     if (!cell || cell.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable!==wordTarget.table.id) return;
     const selection = !wordTarget.cellRange && wordQuickSelection();
-    if (selection && selection.plain.trim() && selection.parts.length === 1
-      && selection.parts[0]?.paragraph?.id === wordTarget.paragraph?.id && wordRangeAllowed(word, selection.parts)) {
+    const paragraphs = new Set(list(wordTarget.cell.blocks).filter(block=>block.type==='paragraph').map(block=>block.id));
+    if (selection && selection.plain.trim() && selection.parts.every(part=>paragraphs.has(part.paragraph?.id))
+      && wordRangeAllowed(word, selection.parts)) {
       const textBar = wordQuickFormatToolbar(selection, word);
       if (textBar) {
         textBar.style.position = 'static';
@@ -16772,7 +16778,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const quickClipboard = (kind:string) => {
       const marker=element('span');
       marker.hidden=true;
-      if (selection?.plain && clipboard && !target.closest('[data-word-cell]')) {
+      if (selection?.plain && clipboard) {
         marker.dataset.wordQuickClipboard=kind;
         queueMicrotask(()=>{
           const entry=marker.closest('button');

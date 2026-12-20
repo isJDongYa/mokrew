@@ -82,17 +82,21 @@ function sample(stroke:Stroke) {
   }
   return line;
 }
-export function wordTableStylePaint(tools:OfficeTools,target:WordSelection,word:Fields,pen?:WordTablePen) {
+export function wordTablePaintButtons(tools:OfficeTools,target:WordSelection,word:Fields,pen:WordTablePen|undefined,compact=false) {
   const table=target.table!,cells=selection(target);
   const enabled=!!pen&&cells.length>0;
-  const dispatch=(commands:Fields[])=>{if(enabled&&commands.length)tools.app.act(()=>tools.dispatch(changes(commands)))};
+  const dispatch=(commands:Fields[])=>{
+    if(!enabled||!commands.length)return;
+    if(compact)tools.app.popups.closeAll();
+    tools.app.act(()=>tools.dispatch(changes(commands)));
+  };
   const fill=()=>!pen?null:fills.has(pen)?fills.get(pen)!:{pattern:'clear',fill:'#FFFF00'};
   const paint=()=>dispatch(fillCommands(table,cells,fill()));
   const fillPalette=wordColorPalette(tools,word,object(cells[0]?.shading).fill,choice=>{
     if(pen)fills.set(pen,wordShadingColor(choice));
     paint();
   },undefined,undefined,'table');
-  const bucket=tools.action(['底纹','Shading'],'paint-bucket',paint,{disabled:!enabled});
+  const bucket=tools.action(['底纹','Shading'],'paint-bucket',paint,{compact,disabled:!enabled});
   bucket.classList.add('office-color');
   bucket.style.setProperty('--office-swatch',solidColor(fill()?.fill)||'transparent');
   const fillOptions=tools.action(fillPalette.option,'chevron-down',fillPalette.open,{compact:true,disabled:!enabled});
@@ -102,12 +106,18 @@ export function wordTableStylePaint(tools:OfficeTools,target:WordSelection,word:
     const commands=lines(id);
     if(pen&&commands.length){pen.preset=id;dispatch(commands)}
   }
-  const edges=tools.action(['边框','Borders'],'square',()=>apply(pen?.preset??'bottom'),{disabled:!enabled});
+  const edges=tools.action(['边框','Borders'],'square',()=>apply(pen?.preset??'bottom'),{compact,disabled:!enabled});
   const options:HTMLButtonElement=tools.menu(['边框选项','Border options'],'square',enabled?[
     ...presets.map(([id,title])=>({label:tools.label(title),disabled:id.startsWith('inside')&&!lines(id).length,
       separated:id==='none'||id==='insideHorizontal',run:()=>apply(id)})),
     {label:tools.label(['边框和底纹…','Borders and shading…']),separated:true,run:()=>openWordCellBorders(tools,target,options)},
-  ]:[],true);
+  ]:[],true,compact?'position':'element');
+  const style=compact?'word-mini-pair':undefined;
+  return {bucket:wordSplitButton(bucket,fillOptions,style),edges:wordSplitButton(edges,options,style),ink,enabled};
+}
+
+export function wordTableStylePaint(tools:OfficeTools,target:WordSelection,word:Fields,pen?:WordTablePen) {
+  const {bucket,edges,ink,enabled}=wordTablePaintButtons(tools,target,word,pen);
   function update(values:Partial<Stroke>){
     if(!pen)return;
     pen.border={...ink(),...values};refresh();
@@ -139,6 +149,6 @@ export function wordTableStylePaint(tools:OfficeTools,target:WordSelection,word:
     color.style.setProperty('--office-swatch',solidColor(value.color)||'#000000');
   }
   refresh();
-  return tools.group(['表格绘制','Table pen'],tools.rows([wordSplitButton(bucket,fillOptions)],[wordSplitButton(edges,options)]),
+  return tools.group(['表格绘制','Table pen'],tools.rows([bucket],[edges]),
     tools.rows([stroke],[width,color]));
 }

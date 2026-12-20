@@ -1,3 +1,4 @@
+import { wordTablePaintButtons } from './word-table-style-paint.js';
 import { insertTableGallery } from './word-table-insert-gallery.js';
 import type { WordMenuEntry } from './word-native-menu.js';
 import { wordTableSubmenu } from './word-table-menu.js';
@@ -469,6 +470,8 @@ export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelect
   toolbar.setAttribute('role', 'toolbar');
   toolbar.setAttribute('aria-label', tools.label(['表格快捷工具', 'Table quick tools']));
   toolbar.addEventListener('pointerdown', event => event.preventDefault());
+  const paint=wordTablePaintButtons(tools,target,word,pen,true);
+  toolbar.append(paint.bucket,paint.edges);
   const styles = records(word.styles).filter(style => style.type === 'table' && typeof style.id === 'string');
   const merge = tools.command(['合并单元格', 'Merge cells'], 'combine', wordTableMergeTarget(target)?.command, { compact: true });
   merge.dataset.hint = tools.label(merge.disabled ? ['请选择完整的矩形区域', 'Select a complete rectangular range'] : ['合并单元格', 'Merge cells']);
