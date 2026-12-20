@@ -14,6 +14,7 @@ from zipfile import ZipFile
 from lxml import etree as xml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from geometry import add, project, read_box, rotate, subtract, transform
 from typed_hosts import digest as sha, write
 from typed_probes import parse
 
@@ -56,50 +57,15 @@ def fingerprint(node):
     return canonical(payload(node))
 
 
-def subtract(p, q):
-    return [p[0]-q[0], p[1]-q[1]]
-
-
-def add(p, q):
-    return [p[0]+q[0], p[1]+q[1]]
-
-
-def rotate(p, center, angle):
-    r = math.radians(angle)
-    c, s = math.cos(r), math.sin(r)
-    x, y = subtract(p, center)
-    return add(center, [c*x-s*y, s*x+c*y])
-
-
 def read_xfrm(element):
-    props = element.find('p:grpSpPr' if local(element)=='grpSp' else 'p:spPr', dict(p=SLIDE))
-    t = props.find('{'+DRAWING+'}xfrm')
-    def values(name, x='x', y='y'):
-        node = t.find('{'+DRAWING+'}'+name)
-        return [int(node.get(x)), int(node.get(y))]
-    off, size = values('off'), values('ext','cx','cy')
-    result = dict(off=off, size=size, rotation=int(t.get('rot','0'))/60000,
-                  flip=[t.get(k) in ('1','true') for k in ['flipH','flipV']],
-                  center=add(off,[v/2 for v in size]))
-    if local(element)=='grpSp':
-        result.update(childOff=values('chOff'),childSize=values('chExt','cx','cy'))
-        assert all(v > 0 for v in result['childSize']), 'Degenerate group transform'
-    return result
-
-
-def apply(t, point, *, from_child):
-    if from_child:
-        point = add(t['off'], [(point[i]-t['childOff'][i])*t['size'][i]/t['childSize'][i] for i in (0,1)])
-    reflected = [2*t['center'][i]-point[i] if t['flip'][i] else point[i] for i in (0,1)]
-    return rotate(reflected, t['center'], t['rotation'])
+    group = local(element) == 'grpSp'
+    props = element.find('p:grpSpPr' if group else 'p:spPr', dict(p=SLIDE))
+    return transform(read_box(props.find('{'+DRAWING+'}xfrm'), DRAWING), group)
 
 
 def frame(t, parents):
     def world(p):
-        p = apply(t, p, from_child=False)
-        for parent in reversed(parents):
-            p = apply(parent, p, from_child=True)
-        return p
+        return project(t, reversed(parents), p)
     x, y = t['off']
     w, h = t['size']
     corners = [world(p) for p in [[x,y],[x+w,y],[x+w,y+h],[x,y+h]]]

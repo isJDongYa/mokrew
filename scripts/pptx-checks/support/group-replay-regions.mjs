@@ -24,11 +24,11 @@ function pageDelta(left, right) {
   return { different, over5, boundsOver5: [minX, minY, maxX, maxY] };
 }
 
-function movement(get, label) {
-  const strip = get([318, 580, 62, 1]);
+function movement(get, label, left) {
+  const strip = get([left, 580, 380 - left, 1]);
   const edge = strip.findIndex((v, i) => i % 4 === 0 && v >= 242);
   assert.ok(edge >= 0);
-  const paperX = 318 + edge / 4;
+  const paperX = left + edge / 4;
   const data = get([345, 275, 958, 539]);
   function center(r, g, b) {
     let n = 0, x = 0, y = 0;
@@ -61,7 +61,14 @@ function overlap(get, label, pages) {
 
 export async function checkGroupRegions(folder, { frames, measurements: ref, images }) {
   const labels = frames.map(frame => frame.label);
+  assert.equal(labels.length, ref.frames);
   assert.equal(new Set(labels).size, ref.frames);
+  // Optional complete captures are keyed by the original frame SHA-256.
+  const originals = process.env.MOKREW_PPTX_CAPTURE_DIR;
+  if (originals) {
+    const trace = readFileSync(join(originals, 'steps.jsonl'), 'utf8').trim().split('\n');
+    assert.deepEqual(trace.map(line => JSON.parse(line)), frames);
+  }
   for (const { label, slot, sha256: hash, start, end } of frames) {
     assert.match(label, /^[a-z0-9-]+$/);
     assert.match(hash, /^[0-9a-f]{64}$/);
@@ -81,26 +88,42 @@ export async function checkGroupRegions(folder, { frames, measurements: ref, ima
   }
 
   assert.deepEqual([ref.page, ref.rotationBox, ref.probe, ref.title], [page, rotationBox, probe, title]);
-  const pages = new Map(), rotations = new Map(), children = new Map();
-  for (const [label, { asset, pixels, sha256: hash }] of Object.entries(images)) {
-    assert.ok(labels.includes(label));
-    assert.match(asset, /^[a-z0-9-]+\/[a-z0-9-]+\.png$/);
-    const [left, top, width, height] = pixels;
+  const pages = new Map(), rotations = new Map(), moves = new Map();
+  const motion = originals ? Object.keys(ref.movement) : ['kid-5', 'kid-6'];
+  assert.equal(motion.length, originals ? 4 : 2);
+  const moving = new Set(motion.flatMap(op => ref.edits[op]));
+  const capture = originals && createCanvas(1728, 1080).getContext('2d');
+  for (const { label, sha256: hash } of frames) {
+    if (originals) {
+      const bytes = readFileSync(join(originals, hash + '.png'));
+      assert.equal(sha256(bytes), hash, label);
+      const frame = await loadImage(bytes);
+      assert.deepEqual([frame.width, frame.height], [1728, 1080]);
+      capture.clearRect(0, 0, 1728, 1080);
+      capture.drawImage(frame, 0, 0);
+    }
+    const image = images[label];
+    if (!image) continue;
+    assert.match(image.asset, /^[a-z0-9-]+\/[a-z0-9-]+\.png$/);
+    const [left, top, width, height] = image.pixels;
     assert.ok(left >= 0 && top >= 0 && left + width <= 1728 && top + height <= 1080);
-    const bytes = readFileSync(join(folder, asset));
-    assert.equal(sha256(bytes), hash);
-    const image = await loadImage(bytes);
-    assert.deepEqual([image.width, image.height], [width, height]);
+    const bytes = readFileSync(join(folder, image.asset));
+    assert.equal(sha256(bytes), image.sha256);
+    const crop = await loadImage(bytes);
+    assert.deepEqual([crop.width, crop.height], [width, height]);
     const context = createCanvas(width, height).getContext('2d');
-    context.drawImage(image, 0, 0);
+    context.drawImage(crop, 0, 0);
     function get([x, y, w, h]) {
+      if (originals) return Buffer.from(capture.getImageData(x, y, w, h).data);
       assert.ok(x >= left && y >= top && x + w <= left + width && y + h <= top + height, label);
       return Buffer.from(context.getImageData(x - left, y - top, w, h).data);
     }
+    if (originals) assert.ok(get(image.pixels).equals(Buffer.from(context.getImageData(0, 0, width, height).data)), label);
     if (Object.hasOwn(ref.overlap, label)) assert.deepEqual(overlap(get, label, pages), ref.overlap[label]);
     if (Object.keys(ref.rotation).some(op => ref.edits[op].includes(label))) rotations.set(label, sha256(get(rotationBox)));
-    if (label.startsWith('kid-')) children.set(label, movement(get, label));
+    if (moving.has(label)) moves.set(label, movement(get, label, originals ? 310 : 318));
   }
+  for (const label of Object.keys(images)) assert.ok(labels.includes(label));
   assert.equal(pages.size, 7);
   assert.ok(pages.get('overlap-s2').equals(pages.get('overlap-bo1-cold')));
   const delta = pageDelta(pages.get('overlap-s1'), pages.get('overlap-s2'));
@@ -112,13 +135,13 @@ export async function checkGroupRegions(folder, { frames, measurements: ref, ima
     assert.equal(series[0], series[2]);
     assert.notEqual(series[0], series[1]);
   }
-  assert.equal(children.size, 6);
-  for (const op of ['kid-5', 'kid-6']) {
-    const series = ref.edits[op].map(key => children.get(key));
+  assert.equal(moves.size, motion.length * 3);
+  for (const op of motion) {
+    const series = ref.edits[op].map(key => moves.get(key));
     assert.deepEqual(series, ref.movement[op]);
     const [edit, undo, redo] = series;
     for (const color of ['mint', 'sand']) {
-      const dx = op === 'kid-5' && color === 'mint' ? -6 : 0;
+      const dx = op.endsWith('-c') ? 13 : op === 'kid-5' && color === 'mint' ? -6 : 0;
       const dy = op === 'kid-6' && color === 'sand' ? 6 : 0;
       for (const row of [edit, redo]) {
         assert.ok(Math.abs(row[color].pageX - undo[color].pageX - dx) < 2, row.label);
@@ -129,5 +152,6 @@ export async function checkGroupRegions(folder, { frames, measurements: ref, ima
   const regions = Object.keys(images).length;
   assert.equal(regions, 63);
   return { metadataFrames: frames.length, edits: operations.length, regions, overlapPages: pages.size,
-    rotationFields: rotations.size, childMeasurements: [...children.values()], delta };
+    rotationFields: rotations.size, childMeasurements: [...moves.values()].filter(item => item.label.startsWith('kid-')), delta,
+    ...(originals ? { fullFrames: frames.length, groupMeasurements: [...moves.values()].filter(item => !item.label.startsWith('kid-')) } : {}) };
 }

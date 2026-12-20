@@ -1,5 +1,5 @@
-// P047 and P089. Only the documents in this archive are inputs. Rebuild all
-// comparison results with the installed Agent and discard its working copies.
+// P047 and P089 from the comparison archive, optionally P072 from two digest-named files.
+// Compare with the installed Agent and discard its working copies.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -11,6 +11,7 @@ import { nativeHandoffFixtures } from './pptx-handoff-fixtures.mjs';
 import { designCases } from './pptx-handoff-pages.mjs';
 import { decks } from './pptx-checks/support/deck.mjs';
 import { compareGroups } from './pptx-checks/support/comparison-groups.mjs';
+import { compareImages, imagePins } from './pptx-checks/support/comparison-images.mjs';
 import { compareScopes } from './pptx-checks/support/comparison-scopes.mjs';
 
 assert(process.argv[2], 'Pass a compressed JSON archive keyed by document SHA-256');
@@ -29,9 +30,19 @@ const pins = {
   source089: '9fb5230432a41ce7a2738e1f4efe067e64854b180f285afd32d17bc73317e286',
   resaved089: '4c74a94dd6533b1d4706bcc11eac93a2361448cb51022fffff436d39a52aacfe',
 };
+const comparisons = [
+  ['group', Object.keys(pins).filter(key => !key.endsWith('089')), compareGroups],
+  ['scopes', ['source047', 'rotated', 'source089', 'resaved089'], compareScopes],
+];
+if (process.argv[3]) {
+  Object.assign(pins, imagePins);
+  comparisons.push(['images', Object.keys(imagePins), compareImages]);
+}
 const source = key => {
   const hash = pins[key];
-  const bytes = Buffer.from(pptxBySHA256[hash], 'base64');
+  const bytes = Object.hasOwn(imagePins, key)
+    ? readFileSync(resolve(process.argv[3], hash + '.pptx'))
+    : Buffer.from(pptxBySHA256[hash], 'base64');
   assert.equal(sha256(bytes), hash, key);
   return bytes;
 };
@@ -64,10 +75,7 @@ async function paginate(query, expected, limit) {
   return windows;
 }
 
-for (const [name, keys, compare] of [
-  ['group', Object.keys(pins).filter(key => !key.endsWith('089')), compareGroups],
-  ['scopes', ['source047', 'rotated', 'source089', 'resaved089'], compareScopes],
-]) {
+for (const [name, keys, compare] of comparisons) {
   test('Agent comparison ' + name, async () => {
     const log = { build, archiveHash, pins: Object.fromEntries(keys.map(key => [key, pins[key]])), reads: 0 };
     await withAgentWorkspace(output, async (dir, engine) => {

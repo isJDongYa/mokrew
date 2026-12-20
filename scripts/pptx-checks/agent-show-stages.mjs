@@ -39,9 +39,8 @@ const routes = [['256', '259', '260'], ['259', '256', '260'], ['259', '256', '26
 const original = 'Section A main';
 const name = 'Short briefing';
 
-async function customShow(input, step, mode) {
+async function customShow(input, step, mode, heading = 'P054 ' + mode, label = step) {
   const index = ['A', 'B', 'C', 'verify'].indexOf(step);
-  const heading = 'P054 ' + mode;
   const edit = step !== 'verify';
   const inspect = async (read, changed) => {
     const level = index + Number(changed && edit);
@@ -90,7 +89,7 @@ async function customShow(input, step, mode) {
     if (!edit) assert.deepEqual(before, after);
     return { step, parts };
   };
-  const { file } = await stage(input, 'P054-' + mode + '-' + step, mode === 'copy', { inspect, packageCheck, command: edit ? command : undefined });
+  const { file } = await stage(input, 'P054-' + mode + '-' + label, mode === 'copy', { inspect, packageCheck, command: edit ? command : undefined });
   return file;
 }
 
@@ -188,4 +187,34 @@ for (const mode of ['save', 'copy']) {
     const final = control(timed, mode, 'y', { y: 2282190 });
     await morph(final, 'verify-1800', 'verify', mode, 1800);
   });
+}
+
+// Each stage starts from the actual previous editor's archived bytes. They
+// remain independent of the native controls above, even for a matching hash.
+const directory = process.argv[2];
+if (directory) {
+  const data = readFileSync(join(directory, 'stages.json'));
+  assert.equal(sha256(data), '3a26fa1e7b5dd2f657220ab1511d9e447c5b8afcf2d7f70eea38d95f83dee046');
+  const cases = JSON.parse(data);
+  assert.equal(Object.keys(cases).length, 16);
+  for (const code of ['P054', 'P094']) for (const mode of ['save', 'copy']) {
+    for (const step of ['A', 'B', 'C', 'verify']) {
+      const key = [code, mode, step].join('-');
+      test(key + ' from the preceding saved stage', async () => {
+        const entry = cases[key];
+        const input = join(directory, entry.input + '.pptx');
+        assert.equal(sha256(readFileSync(input)), entry.input);
+        if (step === 'A') assert.deepEqual(readFileSync(originalPath(code)), readFileSync(input));
+        const label = 'received-' + step;
+        const file = code === 'P054' ? await customShow(input, step, mode, entry.heading, label)
+          : await morph(input, label, step, mode, step === 'C' ? 1799 : 1800);
+        const receipt = JSON.parse(readFileSync(file + '.json'));
+        if (code === 'P094') assert.equal(receipt.audioSha256, entry.sound);
+        const prior = readFileSync(join(directory, entry.expected + '.pptx'));
+        assert.equal(sha256(prior), entry.expected);
+        assert.equal(sha256(readFileSync(input)), entry.input);
+        assert.equal(receipt.output, entry.expected);
+      });
+    }
+  }
 }

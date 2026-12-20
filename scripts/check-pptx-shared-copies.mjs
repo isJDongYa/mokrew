@@ -9,7 +9,11 @@ import { applyWithHistory, archiveModes, validateParts, writeCopy } from './pptx
 import { sharedCases } from './pptx-checks/support/shared-declarations.mjs';
 import { verifyParts } from './pptx-checks/support/verify-parts.mjs';
 
-const { directory, fixtures, output, source, read, record, checked, records } = sharedCases('shared-copies');
+const mode = process.argv[4] ?? 'append';
+assert.ok(['append', 'undo'].includes(mode));
+const undo = mode === 'undo';
+const { directory, fixtures, output, source, read, record, checked, records } =
+  sharedCases(undo ? 'shared-isolated' : 'shared-copies');
 const independent = mode => verifyParts('shared-copy-parts', [mode, directory, fixtures, output]);
 independent('plan');
 
@@ -101,16 +105,24 @@ for (const [key, row] of Object.entries(records)) {
     const make = controlled(readOoxmlArchive(data), row.family);
     const results = [];
     // Independent union tests start with one of two explicitly selected members.
-    // The multi-object sequences append their copies to a common destination.
+    // The original sequence undoes each paste after saving. Both sequences reuse one session.
     const receiver = row.members ? undefined : open(join(output, name + '.pptx'), data);
     try {
       for (const [i, prior] of groups.entries()) {
         const label = name + '-' + i;
         const control = receiver ?? open(join(output, label + '-control.pptx'),
           make(prior.fields.map(f => ({ item: row.witnesses[f.id], key: f.key, value: f.before }))));
-        const previous = receiver ? results.filter(x => x.slideId === prior.slideId).map(x => x.copyId) : [];
-        try { results.push(await paste(label, row, prior, make, control, previous)) }
-        finally { if (!receiver) control.close() }
+        const previous = receiver && !undo ? results.filter(x => x.slideId === prior.slideId).map(x => x.copyId) : [];
+        const before = control.ast();
+        try {
+          results.push(await paste(label, row, prior, make, control, previous));
+          if (receiver && undo) {
+            assert.ok(receiver.undo());
+            assert.equal(receiver.ast(), before);
+            assert.equal(receiver.state().canUndo, false);
+            assert.equal(receiver.state().dirty, false);
+          }
+        } finally { if (!receiver) control.close() }
       }
     } finally { receiver?.close() }
     record(name, results);

@@ -92,6 +92,7 @@ def transferred(base, first, second, field, item, witnesses, declarations, edits
 def verify(assets, annexes, fixtures, out):
     records, declarations = cases(assets, out)
     counts = Counter()
+    isolated = out.name == 'pptx-shared-isolated'
     for key, row in records.items():
         actions = row.get('members', row.get('transfers'))
         if not actions:
@@ -153,7 +154,7 @@ def verify(assets, annexes, fixtures, out):
                 counts['parts'] += len(docs)
                 counts['copies'] += 1
                 counts['sameBytes'] += prior['sha256'] == saved['sha256']
-            if 'members' not in row:
+            if 'members' not in row and not isolated:
                 preceding.append(action['copyId'])
         if 'members' in row:
             for code, item in row['witnesses'].items():
@@ -161,6 +162,7 @@ def verify(assets, annexes, fixtures, out):
                 counts['memberValues'] += len(seen[code])
     assert (counts['copies'], counts['parts'], counts['typedDeltas']) == (410, 638, 1508)
     assert counts['copiedFields'] == 938 and counts['memberValues'] == 264
+    assert counts['movedRoutes'] == (0 if isolated else 69)
     write(out / 'independent.json', counts)
     print('Shared declaration copies', dict(counts))
 
