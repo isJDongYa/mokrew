@@ -55,3 +55,24 @@ test('adjacent readings remain independent of one another',()=>{
   assert.deepEqual(read(s).runs.filter(r=>r.ruby).map(r=>r.text),['对照']);
   assert.throws(()=>s.apply({...second,remove:true}));s.close();
 });
+test('UI-N207 per-character reading edits one base without affecting its two neighbours',()=>{
+  const name='docx-01-operations-handbook.docx';
+  const s=open(name,readFileSync(join(root,name)));
+  const id=s.read({scope:'body',limit:1}).word.items[0].id;
+  const get=session=>{const {nodeRef,...p}=session.read({scope:'paragraph',id}).word;assert.ok(nodeRef);return p};
+  const details=session=>get(session).runs.filter(r=>r.ruby).map(r=>[r.text,r.ruby.annotation]);
+  const original=get(s);
+  const commands=['guān','cē','zhàn'].map((guide,i)=>({...command,paragraphId:id,guide,
+    startOffset:2+i,endOffset:3+i,baseFontSize:26,alignment:'distributeSpace',fontSize:10}));
+  s.apply({kind:'document.batch',commands});
+  const readings=[['观','guān'],['测','cē'],['站','zhàn']];
+  assert.deepEqual(details(s),readings);
+  s.undo();assert.deepEqual(get(s),original);s.redo();
+  s.apply({...commands[1],guide:'cè'});
+  readings[1][1]='cè';
+  assert.deepEqual(details(s),readings);
+  const reopened=open(name,s.save());
+  assert.deepEqual(details(reopened),readings);
+  assert.equal(get(reopened).text,original.text);
+  reopened.close();s.close();
+});

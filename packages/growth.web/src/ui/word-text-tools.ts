@@ -23,20 +23,30 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
   const count=Array.from(value).length;
   const canSet=(action:string)=>action!=='enclose'&&action!=='combine'
     || count<=(action==='combine'?6:2) && /^[\p{L}\p{N}]+$/u.test(value);
+  const effectiveSize=(draft:Record<string,string>)=>{
+    const size=Number(draft.glyphSize);
+    return draft.action==='enclose' && draft.fit==='shrink' ? Math.max(1,Math.round(size*2/1.55)/2) : size;
+  };
   const openTypography = (anchor:HTMLElement,mode='enclose',title=caption)=>{
     openWordSettings(tools,anchor,title,[{name:['字符','Characters'],submitDisabled:d=>!canSet(d.action!),fields:[
       {key:'action',title:['版式','Layout'],value:mode,options:opt(['enclose','带圈字符','Enclose characters'],
         ['combine','合并字符','Combine characters'],['uncover','还原带圈字符','Remove enclosure'],['restore','取消合并字符','Separate characters'])},
       {key:'symbol',title:['外圈','Enclosure'],value:'○',options:['○','□','△','◇'].map(c=>[c,[c,c]] as const),disabled:d=>d.action!=='enclose'},
+      {key:'fit',title:['圈号样式','Enclosure style'],value:'enlarge',visible:d=>d.action==='enclose',
+        options:opt(['enlarge','放大圈号','Enlarge symbol'],['shrink','缩小文字','Shrink text'])},
+      {key:'arrange',title:['排列','Arrangement'],value:'',visible:d=>d.action==='combine',
+        options:opt(['','原间距','Keep spacing'],['-0.5','紧凑（−0.5 磅）','Tight (−0.5 pt)'],['0','标准','Normal'],['1','宽松（1 磅）','Loose (1 pt)'])},
       {key:'glyphSize',title:['字形大小（磅）','Character size (pt)'],value:glyphSize,type:'number',
-        min:1,max:1638,step:.5,required:true,disabled:d=>d.action!=='enclose'},
+        min:1,max:1638,step:.5,required:true,disabled:d=>d.action!=='enclose'&&d.action!=='combine'},
     ]}],d=>{
       if (!first?.paragraph || !canSet(d.action!)) return;
       if (d.action === 'uncover') return transform(first,'uncover');
       if (d.action === 'restore') return patch({eastAsianLayout:{vertical:false,combine:false,combineBrackets:'none'}});
-      const combine = d.action === 'combine';
-      return combine ? patch({eastAsianLayout:{vertical:false,combine:true,combineBrackets:'none'}})
-        : {...transform(first,'enclose'),symbol:d.symbol,...(Number(d.glyphSize)!==glyphSize?{fontSize:Number(d.glyphSize)}:{})};
+      const size=effectiveSize(d);
+      const format=size!==glyphSize?{fontSize:size}:{};
+      return d.action==='combine' ? patch({...format,...(d.arrange?{characterSpacing:Number(d.arrange)}:{}),
+        eastAsianLayout:{vertical:false,combine:true,combineBrackets:'none'}})
+        : {...transform(first,'enclose'),symbol:d.symbol,...format};
     },(node,d)=>{
       if (!canSet(d.action!)) {
         node.textContent=tools.label(d.action==='combine'?['请选择一至六个字母、汉字或数字','Select 1–6 letters or digits']
@@ -44,10 +54,13 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         return;
       }
       const span=element('span','',value);
-      const size=d.action==='enclose'?Number(d.glyphSize):glyphSize;
+      const size=d.action==='enclose'||d.action==='combine'?effectiveSize(d):glyphSize;
       if(size>0)span.style.fontSize=Math.round(size*2)/2+'pt';
       if (d.action === 'enclose') span.dataset.wordEnclosure = d.symbol;
-      if (d.action === 'combine') paintWordEastAsianLayout(span,{combine:true,combineBrackets:'none'},false,false);
+      if (d.action === 'combine') {
+        if(d.arrange)span.style.letterSpacing=d.arrange+'pt';
+        paintWordEastAsianLayout(span,{combine:true,combineBrackets:'none'},false,false);
+      }
       node.replaceChildren(span);
     });
   };

@@ -246,7 +246,8 @@ async function asian(c,t,select,menu,rows){
   const open=async i=>{
     await select(p,2,5);await menu('中文版式',names[i]);
     assert.deepEqual(rows('中文版式').filter(row=>row.visible).map(row=>[row.route.at(-1),row.enabled]),names.map(n=>[n,true]));
-    if(i===0||i===3)await d.observe(submit);
+    if(i===0)await d.observe(popup+'button[type=submit]:disabled');
+    else if(i===3)await d.observe(submit);
     else{
       await d.observe(control('action'));assert.equal(await t.property(control('action'),'value'),i===1?'enclose':'combine');
     }
@@ -255,8 +256,8 @@ async function asian(c,t,select,menu,rows){
   for(let i=0;i<names.length;i++){
     await open(i);
     if(i===1){
-      await t.click(dialog+' button[type=submit]');
-      const error=await t.property(dialog+' .word-settings-error','textContent');
+      assert.equal(await t.property(dialog+' button[type=submit]','disabled'),true);
+      const error=await t.property(dialog+' .word-settings-preview','textContent');
       t.log('enclosure',{error});assert.match(error,/一至两个/);
       await t.shot('guard');
     }

@@ -1,4 +1,5 @@
 import { element } from './dom.js';
+import { changes } from './word-settings.js';
 import { numeric, object, records, stringValue, type Fields, type OfficeField, type OfficeTools } from './office-ribbon.js';
 import { isWordTextEditable } from './word-format-controls.js';
 
@@ -37,29 +38,53 @@ export function phoneticGuideTool(tools:OfficeTools,paragraphId:string,runs:Fiel
       ...(existing?.alignment==='rightVertical'?[['rightVertical',['竖排靠右','Right vertical']] as const]:[]),
     ]},
   ];
+  const characters=Array.from(base);
+  if(!existing && characters.length>1 && /^\p{Script=Han}+$/u.test(base))
+    fields.push({id:'units',label:['注音方式','Reading units'],value:'word',options:[
+      ['word',['整组','Together']],['characters',['逐字（读音用空格分隔）','Per character (space-separated)']],
+    ]});
   if(existing)fields.push({id:'action',label:['操作','Action'],value:'edit',
     options:[['edit',['编辑注音','Edit reading']],['remove',['删除注音','Remove reading']]]});
   const command={kind:'word.setPhoneticGuide',paragraphId,startOffset:start,endOffset:end};
-  return tools.form(['拼音指南','Phonetic guide'],'languages',fields,editable?values=>values.action==='remove'
-    ? {...command,remove:true}
-    : {...command,guide:values.guide,language:values.language,alignment:values.alignment,
-      fontSize:Number(values.fontSize),...(!existing?{baseFontSize:baseSize}:{})}:undefined,'position',(form,read)=>{
+  const readings=(units:string|undefined,guide:string)=>{
+    if(units!=='characters')return [{text:base,guide,startOffset:start,endOffset:end}];
+    const values=guide.split(/\s+/u);
+    let at=start;
+    return characters.map((text,i)=>{
+      const startOffset=at;
+      at+=text.length;
+      return {text,guide:values[i]??'',startOffset,endOffset:at};
+    });
+  };
+  return tools.form(['拼音指南','Phonetic guide'],'languages',fields,editable?values=>{
+    if(values.action==='remove')return {...command,remove:true};
+    const rows=readings(values.units,values.guide?.trim()||'');
+    return changes(rows.map(({guide,startOffset,endOffset})=>({...command,startOffset,endOffset,guide,
+      language:values.language,alignment:values.alignment,fontSize:Number(values.fontSize),
+      ...(!existing?{baseFontSize:baseSize}:{})})));
+  }:undefined,'position',(form,read)=>{
     const preview=element('div','word-phonetic-preview');
     preview.setAttribute('aria-label',tools.label(['注音预览','Reading preview']));
-    const ruby=element('ruby'),guide=element('rt'),characters=element('span','',base);
-    ruby.style.fontSize=Math.min(36,numeric(existing?.baseFontSize)||baseSize)+'pt';
-    ruby.append(characters,guide);preview.append(ruby);
     const submit=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
     form.insertBefore(preview,submit);
     const update=()=>{
       const values=read();
       const clear=values.action==='remove',size=Number(values.fontSize);
-      guide.hidden=clear;
-      guide.textContent=clear?'':values.guide?.trim()||'';
-      guide.lang=values.language||'zh-CN';
-      if(size>0)guide.style.fontSize=Math.min(48,Math.round(size*2)/2)+'pt';
-      alignRuby(ruby,values.alignment||'center');
-      submit.disabled=!clear && (!guide.textContent || guide.textContent.length>512 || !(size>=.5&&size<=400));
+      const guide=values.guide?.trim()||'';
+      const rows=readings(values.units,guide);
+      preview.replaceChildren(...rows.map(row=>{
+        const ruby=element('ruby'),rt=element('rt');
+        ruby.style.fontSize=Math.min(36,numeric(existing?.baseFontSize)||baseSize)+'pt';
+        rt.hidden=clear;
+        rt.textContent=clear?'':row.guide;
+        rt.lang=values.language||'zh-CN';
+        if(size>0)rt.style.fontSize=Math.min(48,Math.round(size*2)/2)+'pt';
+        ruby.append(element('span','',row.text),rt);
+        alignRuby(ruby,values.alignment||'center');
+        return ruby;
+      }));
+      const mismatch=values.units==='characters' && guide.split(/\s+/u).length!==rows.length;
+      submit.disabled=!clear && (!guide || guide.length>512 || mismatch || !(size>=.5&&size<=400));
     };
     form.addEventListener('input',update);form.addEventListener('change',update);
     update();
