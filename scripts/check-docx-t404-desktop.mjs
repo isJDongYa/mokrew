@@ -74,11 +74,38 @@ export async function checkDocxT404(context) {
       result.push(view);
     }
   }
+  await resize(369,980);
+  await idle();
+  const tabState = () => evaluate(`(() => {
+    const strip = document.querySelector('.document-ribbon:not([hidden]) .document-ribbon-tabs');
+    const tab = strip.querySelector('[aria-selected=true]');
+    const view = strip.getBoundingClientRect();
+    const box = tab.getBoundingClientRect();
+    return {id:tab.dataset.officeTab, focused:document.activeElement===tab, inert:tab.inert,
+      left:box.left, right:box.right, start:view.left, end:view.right,
+      dock:strip.closest('.dock').getBoundingClientRect().width};
+  })()`);
+  await evaluate("document.querySelector('.document-ribbon:not([hidden]) .document-ribbon-tab[aria-selected=true]').focus({preventScroll:true})");
+  const keyboard = [];
+  for (const [key,code,index] of [['End',35,-1],['Home',36,0]]) {
+    const expected = await evaluate(`[...document.querySelectorAll('.document-ribbon:not([hidden]) .document-ribbon-tab')].at(${index}).dataset.officeTab`);
+    for (const type of ['rawKeyDown','keyUp']) {
+      await context.call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code});
+    }
+    await until(async () => {
+      const t = await tabState();
+      return t.id === expected && t.focused && !t.inert && t.left>=t.start-1 && t.right<=t.end+1;
+    },'the focused tab fits the narrowest strip after '+key);
+    const state = await tabState();
+    assert.ok(state.dock <= 322 && state.dock > 300);
+    keyboard.push({key,...state});
+    await shot('t404-narrow-'+key);
+  }
   await resize(1760,980);
   await idle();
   assert.deepEqual(await word(),original);
   assert.equal((await status()).cursor,initial.cursor);
   assert.equal((await inspect()).selection,sample);
-  record('t404-tabs',name,{sample,result});
+  record('t404-tabs',name,{sample,result,keyboard});
   passed('DOCX-T-404 104% at four EXTERNAL window widths, 416 Dock, matching selection, direct tab visits and group footprints');
 }

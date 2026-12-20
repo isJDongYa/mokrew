@@ -4,7 +4,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { connect, createServer as createHttp2Server } from 'node:http2';
-import type { ClientHttp2Session, ServerHttp2Session } from 'node:http2';
+import type { ClientHttp2Session } from 'node:http2';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
@@ -154,6 +154,7 @@ export class SshRuntime implements RuntimeRelay {
   private readonly lifetime = new AbortController();
   private child?: ChildProcessWithoutNullStreams;
   private session?: ClientHttp2Session;
+  private transport?: Duplex;
   private promptAnswer?: (answer: string | null) => void;
   prompt?: SshPrompt;
   error?: string;
@@ -181,7 +182,11 @@ export class SshRuntime implements RuntimeRelay {
     this.error = message;
     this.promptAnswer?.(null);
     this.lifetime.abort(sshUnavailable(message));
-    this.session?.destroy();
+    // The SSH pipes can already be half closed here. Terminate the transport
+    // and let HTTP/2 observe its close instead of writing GOAWAY during EOF.
+    this.transport?.destroy();
+    this.transport = undefined;
+    this.session = undefined;
     const child = this.child;
     if (child && child.exitCode === null && child.signalCode === null) {
       child.kill();
@@ -229,8 +234,10 @@ export class SshRuntime implements RuntimeRelay {
           : reason || 'SSH 连接已断开');
       });
       await greet(child, signal);
+      signal.throwIfAborted();
+      const transport = this.transport = Duplex.from({ readable: child.stdout, writable: child.stdin });
       const session = this.session = connect('http://mokrew', {
-        createConnection: () => Duplex.from({ readable: child.stdout, writable: child.stdin }),
+        createConnection: () => transport,
       });
       session.on('error', error => this.close('SSH 连接中断 · ' + errorText(error)));
       session.once('close', () => this.close('SSH 连接已断开'));
@@ -241,6 +248,7 @@ export class SshRuntime implements RuntimeRelay {
       if (response.status !== 200 || typeof record(body.result).tree !== 'string') {
         throw new Error('远端 Mokrew 未就绪');
       }
+      signal.throwIfAborted();
       this.online = true;
     } finally { askpass.close() }
   }
@@ -273,8 +281,7 @@ export class SshRuntime implements RuntimeRelay {
 export async function serveSshRuntime(endpoint: ServerConnection, follow: (signal: AbortSignal) => Promise<void>): Promise<void> {
   const server = createHttp2Server();
   const lifetime = new AbortController();
-  let session: ServerHttp2Session | undefined;
-  server.once('session', link => { session = link; link.once('close', () => lifetime.abort()) });
+  server.once('session', link => link.once('close', () => lifetime.abort()));
   server.on('sessionError', () => lifetime.abort());
   server.on('stream', (stream, headers) => {
     stream.on('error', () => stream.close());
@@ -313,5 +320,5 @@ export async function serveSshRuntime(endpoint: ServerConnection, follow: (signa
   server.emit('connection', socket);
   try { await follow(lifetime.signal) }
   catch { /* A stopped runtime or a disconnected SSH client ends this relay. */ }
-  finally { session?.destroy(); socket.destroy(); server.close() }
+  finally { socket.destroy(); server.close() }
 }
