@@ -220,6 +220,8 @@ try {
       coreTransfer: ['./check-docx-core-surfaces-desktop.mjs','clipFiles','checkTransfer'],
       inspectionCopies: ['./check-docx-inspection-copies-desktop.mjs','files','copies'],
       sessionClose: ['./check-docx-session-close-desktop.mjs','files','closeSession'],
+      tablePictureOverlap: ['./check-docx-page-geometry-desktop.mjs','floatFixtures','tablePictureOverlap'],
+      tableAnchorMove: ['./check-docx-table-anchor-desktop.mjs','files','tableAnchorMove'],
       coreStoryChain: ['./check-docx-core-surfaces-desktop.mjs','chainFiles','checkChain'],
       coreSpoken: ['./check-docx-core-surfaces-desktop.mjs','orderFiles','checkSpoken'],
       coreCellEdges: ['./check-docx-core-surfaces-desktop.mjs','edgeFiles','checkEdges'],

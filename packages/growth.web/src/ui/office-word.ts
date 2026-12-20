@@ -111,7 +111,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   fieldView?: { profile:ReturnType<typeof wordFieldProfile>; codes: boolean; indexMarks:boolean; toggleIndex:()=>void; locateField:(id:string)=>void; toggle: () => void; refresh: (ids?: string[]) => Fields;
     chooseConcordance: (apply:(source:Fields)=>Promise<void>)=>void;
     paginateReference: (request: Fields) => Promise<Fields>; settle: (command: Fields) => Promise<Fields> },
-  clipboard?: { available: boolean; history:(anchor:HTMLElement)=>void; copy: () => void; mode: () => WordPasteMode; cut: () => void; clear:()=>void; special:(anchor:HTMLElement, modes?:boolean)=>void; paste: (mode: WordPasteMode) => void },
+  clipboard?: { available: boolean; cutTable?:boolean; history:(anchor:HTMLElement)=>void; copy: () => void; mode: () => WordPasteMode; cut: () => void; clear:()=>void; special:(anchor:HTMLElement, modes?:boolean)=>void; paste: (mode: WordPasteMode) => void },
   advancedSearch?: (replace: boolean, compact?: boolean) => void,
   formatBrush?: { available: boolean; armed: boolean; toggle: (event: MouseEvent) => void; marker?:boolean; mark?:(name:string)=>void },
   proofing?: WordProofing, pairedView?: ReturnType<typeof import('./word-paired-view.js').createWordPairedView>, mailMerge?: WordMailMerge,
@@ -1388,8 +1388,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const painter = tools.primary(tools.action(['格式刷', 'Format painter'], 'paintbrush',
     (_anchor, event) => formatBrush?.toggle(event), { disabled: !formatBrush?.available && !formatBrush?.armed, pressed: formatBrush?.armed }));
   clipboardTools.append(detail(painter), splitPaste,
-    tools.action(['剪切', 'Cut'], 'scissors', clipboard?.available ? clipboard.cut : () => clip(true),
-      { disabled: !(clipboard?.available ?? simple) || !across && end <= start, compact: true }),
+    tools.action(['剪切', 'Cut'], 'scissors', clipboard?.available || clipboard?.cutTable ? clipboard.cut : () => clip(true),
+      { disabled: target.cellRange ? !clipboard?.cutTable : !(clipboard?.available ?? simple) || !across && end <= start, compact: true }),
     tools.action(['复制', 'Copy'], 'copy', clipboard?.copy ?? (() => clip(false)), { disabled: !target.cellRange && !across && end <= start, compact: true }),
   );
   function indent(step: 1 | -1) {

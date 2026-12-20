@@ -82,9 +82,19 @@ export function wordTableCells(root: HTMLElement, tableId: string): HTMLTableCel
   return [...cells.values()];
 }
 
+// A partial selection must never authorize moving the entire table. Merged
+// continuation cells are represented by the visible cell that spans them.
+export function wordWholeTableSelected(root:HTMLElement,table:Fields,range:WordCellRange):boolean {
+  if (range.gridColumn!==undefined || range.gridRowId!==undefined) return false;
+  const selected=new Set(wordTableCells(root,stringValue(table.id))
+    .filter(c=>c.hasAttribute('data-word-cell-selected')).map(c=>c.dataset.wordCell));
+  return selected.has(range.startCellId) && selected.has(range.endCellId)
+    && records(table.rows).every(r=>records(r.cells).every(c=>c.verticalMerge==='continue'||selected.has(stringValue(c.id))));
+}
+
 // Pick only visible logical cells, then read their values from the AST. The
 // paper may repeat a header or split one cell across several page fragments.
-export function wordTableClipboard(root: HTMLElement, table: Fields, range: WordCellRange) {
+export function wordTableClipboard(root: HTMLElement, table: Fields, range: WordCellRange, moveKey?:string) {
   const ids = new Set(wordTableCells(root, stringValue(table.id))
     .filter(cell => cell.hasAttribute('data-word-cell-selected')).map(cell => cell.dataset.wordCell!));
   if (!ids.has(range.startCellId) || !ids.has(range.endCellId)) return;
@@ -116,6 +126,7 @@ export function wordTableClipboard(root: HTMLElement, table: Fields, range: Word
   const grid = simple && width > 1 && width <= 63 && lines.length <= 1000 && lines.length * width <= 20000
     && plain.length <= 1000000 && lines.every(row => row.length === width);
   html.dataset.mokrewWordCells = grid ? 'grid' : 'text';
+  if (moveKey) html.dataset.mokrewWordMove=moveKey;
   return { plain, html: html.outerHTML };
 }
 

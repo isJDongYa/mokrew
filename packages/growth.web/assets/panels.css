@@ -3097,6 +3097,7 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
   color: var(--word-object-stroke); background: var(--word-handle-fill); border: 1px solid currentColor; border-radius: 50%;
 }
 .word-table-drag-preview[data-word-floating-table-drop] .word-table-float-anchor { display: block }
+.document-body [data-word-moving-table] { outline: 2px dashed var(--focus); outline-offset: 2px }
 .word-table-drag-preview[data-word-table-resize-limit] .word-table-resize-value { color: var(--danger) }
 .word-table-band-drop { position: fixed; pointer-events: none; z-index: 4; background: var(--word-guide) }
 .document-body[data-word-band-action="move"], .document-body[data-word-band-action="move"] * { cursor: move }

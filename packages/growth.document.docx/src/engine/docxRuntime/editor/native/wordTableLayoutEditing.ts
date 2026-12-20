@@ -379,9 +379,11 @@ function moveTable(context, table, paragraphId, position, placement) {
   }
   const paragraph = requireParagraph(context, paragraphId);
   const nested = parent && isWord(parent, 'tc');
+  // Moving the anchor preserves tblpPr and all cell identities. An absolute
+  // placement, handled above, changes the coordinates without moving the anchor.
   if (!parent || (!nested && parent !== context.body) || findParent(context.root, paragraph) !== parent
-    || floating) {
-    throw new Error('Move an inline table to a paragraph in the same body or table cell');
+    || (floating && nested)) {
+    throw new Error('Move a table within the same body, or an inline table within its own cell');
   }
   if (position !== 'before' && position !== 'after') throw new TypeError('Invalid DOCX table position');
   const blocks = childOoxmlElements(parent);
