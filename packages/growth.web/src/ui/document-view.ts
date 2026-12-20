@@ -260,6 +260,7 @@ import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-p
 import type { PdfReadAccess } from '@mokrew/contracts/document-engine';
 import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { renderOfficeChart } from './office-chart.js';
+import { chartTableActions } from './word-chart-table.js';
 import { renderWordChart } from './word-chart.js';
 import { placeWordDrawingConnections } from './word-shape-connections.js';
 import { bindDiagramNodes, clearDiagramNode, renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
@@ -17000,6 +17001,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const objectFrame=target.closest<HTMLElement>('[data-word-graphic],[data-word-picture]');
     const drawing=objectFrame && (wordGraphics.get(objectFrame.dataset.wordGraphic??'') ?? wordPictures.get(objectFrame.dataset.wordPicture??''));
     if(drawing && canChange && !word.trackChanges && !obj(drawing.anchor).locked){
+      if (drawing.drawingKind==='chart' && objectFrame) actions.push(...chartTableActions(tools,drawing,objectFrame));
       for(const removeDrawingExtension of list(drawing.drawingExtensions)){
         const name=text(removeDrawingExtension.name)||text(removeDrawingExtension.relationshipId);
         const member=text(removeDrawingExtension.memberId);

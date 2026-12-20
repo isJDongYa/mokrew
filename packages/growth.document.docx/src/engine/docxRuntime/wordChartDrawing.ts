@@ -1,5 +1,5 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
-import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { cloneOoxmlNode, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { NativeElement as Element } from './editor/native/wordNodes.js';
 
 export const selectedChartRelationship = Symbol('selected DOCX chart relationship');
@@ -60,6 +60,118 @@ function flag(shape:Element,key:string,fallback:boolean) {
   if(value==='false'||value==='0')return false;
   throw new Error('Invalid chart drawing '+key);
 }
+const tableNamespace='http://schemas.microsoft.com/office/drawing/2014/main';
+const tableIds={colId:'{9D8B030D-6E8A-4147-A177-3AD203B41FA5}',rowId:'{0D108BD9-81ED-4DB2-BD59-A6C34878D82A}'};
+type Axis={node:Element; marker:Element; id:number; extent:number};
+type Row=Axis & {cells:Element[]};
+type Table={grid:Element; table:Element; columns:Axis[]; rows:Row[]};
+type TableChange={operation:'insertColumn'|'moveRowUp'|'moveRowDown'|'copyRow'; targetId:number};
+
+function tableAxis(node:Element,main:string,kind:keyof typeof tableIds):Axis|undefined {
+  const list=one(node,main,'extLst');
+  const ids=elements(list).filter(n=>n.name.namespaceUri===main && local(n)==='ext' && attr(n,'uri')?.toUpperCase()===tableIds[kind]);
+  const marker=one(ids[0],tableNamespace,kind);
+  if (!marker || ids.length!==1 || elements(ids[0]).length!==1 || elements(marker).length) return;
+  const raw=attr(marker,'val')?.trim();
+  const extent=attr(node,kind==='rowId'?'h':'w')?.trim();
+  if (!raw || !/^(?:\+?\d+|-0+)$/u.test(raw) || Number(raw)>4294967295 ||
+      !extent || !/^\+?\d+$/u.test(extent) || Number(extent)>27273042316900) return;
+  return {node,marker,id:Number(raw),extent:Number(extent)};
+}
+
+function tableModel(frame:Element,main:string):Table|undefined {
+  const data=one(one(frame,main,'graphic'),main,'graphicData');
+  const table=one(data,main,'tbl');
+  const grid=one(table,main,'tblGrid');
+  if (!table || !grid || attr(data,'uri')!==main.replace(/main$/u,'table') || elements(data).length!==1) return;
+  const columns:Axis[]=[],rows:Row[]=[];
+  const copyable=(axis:Axis)=>{
+    const pending=[axis.node];
+    for (let i=0;i<pending.length;++i){
+      const child=pending[i]!;
+      if (child!==axis.marker && (child.name.namespaceUri!==main || local(child)==='fld' ||
+          child.attributes.some(a=>a.name.localName==='id' && a.name.namespaceUri===''))) return false;
+      for (const item of elements(child)) pending.push(item);
+    }
+    return true;
+  };
+  const columnIds=new Set<number>(),rowIds=new Set<number>();
+  for (const node of elements(grid)) {
+    const col=tableAxis(node,main,'colId');
+    if (node.name.namespaceUri!==main || local(node)!=='gridCol' || !col || !copyable(col) || columnIds.has(col.id)) return;
+    columnIds.add(col.id);
+    columns.push(col);
+  }
+  if (!columns.length) return;
+  for (const node of elements(table)) {
+    if (node.name.namespaceUri===main && ['tblPr','tblGrid'].includes(node.name.localName)) continue;
+    const row=tableAxis(node,main,'rowId');
+    if (node.name.namespaceUri!==main || local(node)!=='tr' || !row || !copyable(row) || rowIds.has(row.id)) return;
+    const cells=elements(node).filter(n=>n.name.namespaceUri===main && local(n)==='tc');
+    if (cells.length!==columns.length || elements(node).length!==cells.length+1 || cells.some(c=>
+      ['gridSpan','rowSpan'].some(k=>(attr(c,k)??'1')!=='1') || ['hMerge','vMerge'].some(k=>!['0','false'].includes(attr(c,k)??'0')))) return;
+    rowIds.add(row.id);
+    rows.push({...row,cells});
+  }
+  if (rows.length) return {grid,table,columns,rows};
+}
+
+function tableSummary(model:Table,main:string) {
+  const children=(n:Element|undefined,name:string)=>elements(n).filter(c=>c.name.namespaceUri===main && local(c)===name);
+  const content=(cell:Element)=>children(one(cell,main,'txBody'),'p').map(p=>elements(p).map(run=>{
+    if (run.name.namespaceUri!==main) return '';
+    if (local(run)==='br') return '\n';
+    if (local(run)!=='r' && local(run)!=='fld') return '';
+    return one(run,main,'t')?.children.map(n=>n.kind==='text'?n.value:'').join('')??'';
+  }).join('')).join('\n');
+  return {columns:model.columns.map(c=>({id:c.id,width:c.extent})),
+    rows:model.rows.map(r=>({id:r.id,height:r.extent,cells:r.cells.map(content)}))};
+}
+
+function editTable(model:Table,main:string,request:TableChange) {
+  if (!request || Object.keys(request).some(k=>!['operation','targetId'].includes(k))) throw new TypeError('Invalid table request');
+  const {operation,targetId}=request;
+  const {table,grid,columns,rows}=model;
+  const insert=(parent:Element,current:Element,next:Element)=>parent.children.splice(parent.children.indexOf(current)+1,0,next);
+  const replace=(node:Element,key:string,value:number)=>setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
+  const duplicate=(axis:Axis,kind:keyof typeof tableIds)=>{
+    if (axis.extent<2) throw new Error('Not enough space to divide the table');
+    const copy=cloneOoxmlNode(axis.node) as Element;
+    const next=tableAxis(copy,main,kind)!;
+    const taken=new Set([...columns,...rows].map(e=>e.id));
+    let id=1;
+    while (taken.has(id)) id++;
+    replace(next.marker,'val',id);
+    const key=kind==='colId'?'w':'h';
+    const extent=Math.floor(axis.extent/2);
+    replace(axis.node,key,axis.extent-extent);
+    replace(copy,key,extent);
+    return copy;
+  };
+  if (operation==='insertColumn'){
+    const index=columns.findIndex(c=>c.id===targetId);
+    if (index<0) throw new Error('Unknown table column');
+    const col=columns[index]!;
+    insert(grid,col.node,duplicate(col,'colId'));
+    const create=(tag:string,children:Element[]=[]):Element=>({kind:'element',name:ooxmlName(table.name.prefix,tag,main),attributes:[],children});
+    for (const row of rows) insert(row.node,row.cells[index]!,create('tc',[
+      create('txBody',[create('bodyPr'),create('lstStyle'),create('p')]),create('tcPr'),
+    ]));
+    return;
+  }
+  const index=rows.findIndex(r=>r.id===targetId);
+  if (index<0) throw new Error('Unknown table row');
+  const row=rows[index]!;
+  if (operation==='copyRow') {
+    insert(table,row.node,duplicate(row,'rowId'));
+    return;
+  }
+  const other=operation==='moveRowUp'?rows[index-1]:operation==='moveRowDown'?rows[index+1]:undefined;
+  if (!other) throw new Error('No adjacent row in this direction');
+  const i=table.children.indexOf(row.node),j=table.children.indexOf(other.node);
+  table.children[i]=other.node; table.children[j]=row.node;
+}
+
 function matchShape(member:Element,namespace:string,depth=0) {
   const {drawing,shapes}=family(namespace),kind=local(member)!;
   const spec=objectKinds.get(kind);
@@ -93,7 +205,8 @@ function matchShape(member:Element,namespace:string,depth=0) {
     ...(kind==='sp'?{locksText:flag(member,'fLocksText',true),textLink:attr(member,'textlink')}:{}),
     ...(kind==='pic'||attr(member,'macro')!==undefined?{macro:attr(member,'macro')??''}:{}),
   };
-  return {descriptor,info:{id,name,kind,...data}};
+  const table=kind==='graphicFrame'?tableModel(member,drawing):undefined;
+  return {descriptor,table,info:{id,name,kind,...data,...(table?{table:tableSummary(table,drawing)}:{})}};
 }
 function point(marker:Element|undefined,namespace:string) {
   const axes=elements(marker);
@@ -130,9 +243,9 @@ function parts(root:Element,namespace:string) {
     const width=extent('cx'),height=extent('cy');
     if(!from||(relative?!to:!(width>=0&&height>=0)||elements(end).length>0))
       throw new Error('Invalid DOCX chart drawing marker');
-    const {descriptor,info:properties}=matchShape(member,namespace);
+    const {descriptor,info:properties,table}=matchShape(member,namespace);
     const info={...properties,from,...(relative?{to}:{extentEmu:{width,height}})};
-    return {info,descriptor,anchor};
+    return {info,descriptor,anchor,table};
   });
 }
 
@@ -140,13 +253,19 @@ export function chartDrawingMembers(root:Element,namespace:string) {
   return parts(root,namespace).map(m=>m.info);
 }
 
-type Change={id:string;expectedName:string;name?:string;position?:{x:number;y:number}};
+type Change={id:string;expectedName:string;table?:TableChange;name?:string;position?:{x:number;y:number}};
 export function editChartDrawing(root:Element,namespace:string,change:Change) {
   const matches=parts(root,namespace).filter(m=>m.info.id===change?.id);
   const match=matches[0];
   if (!match || matches.length!==1 || match.info.name!==change.expectedName)
     throw new Error('A unique current chart drawing member is required');
   const {info,descriptor,anchor}=match;
+  if (change.table!==undefined) {
+    if (!match.table || Object.keys(change).some(k=>!['id','expectedName','table'].includes(k)))
+      throw new Error('Select a single unmerged table with unique row and column identifiers');
+    editTable(match.table,family(namespace).drawing,change.table);
+    return;
+  }
   if (change.name===undefined && !change.position) throw new Error('Specify a chart member name or position');
   if (change.name!==undefined && (typeof change.name!=='string' || !change.name.trim() || change.name.length>255 ||
       /[\u0000-\u001f\ufffe\uffff]/u.test(change.name))) throw new TypeError('Invalid chart drawing name');
