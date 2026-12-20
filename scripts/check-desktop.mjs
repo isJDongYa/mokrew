@@ -1174,6 +1174,7 @@ try {
       shapeArrows: ['./check-docx-shape-drawing-desktop.mjs','book','shapeArrows'],
       shapeMath: ['./check-docx-shape-drawing-desktop.mjs','book','shapeMath'],
       shapeStars: ['./check-docx-shape-drawing-desktop.mjs','book','shapeStars'],
+      manualPicture: ['./check-docx-manual-picture-desktop.mjs','floatFixtures','manualPicture'],
       shapeFlowchart: ['./check-docx-shape-drawing-desktop.mjs','book','shapeFlowchart'],
       shapeCallout: ['./check-docx-shape-drawing-desktop.mjs','book','shapeCallout'],
       localShapeGallery: ['./check-docx-shape-gallery-desktop.mjs','galleryFixtures','checkShapeGallery'],

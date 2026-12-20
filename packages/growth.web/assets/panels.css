@@ -6805,7 +6805,8 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .document-ribbon .word-layout-distance[type=number] { width: 56px; min-width: 0; font-variant-numeric: tabular-nums }
 .word-text-box-placement[data-geometry] { padding: 0; outline: 0; overflow: visible; background: transparent }
 .word-text-box-placement .word-native-shape-outline > path { pointer-events: none }
-.word-text-box-placement > img { width: 100%; height: 100%; opacity: .8 }
+.word-text-box-placement:has(> img) { padding: 0 }
+.word-text-box-placement > img { display: block; width: 100%; height: 100%; opacity: .8 }
 .word-shape-group [data-word-child-selected] { cursor: move; touch-action: none; outline: 2px solid var(--word-object-stroke); outline-offset: 2px }
 .word-object-child button { width: 100%; justify-content: flex-start; gap: 5px; text-align: left }
 .word-object-child button[aria-pressed=true] { color: var(--text); background: var(--selected) }

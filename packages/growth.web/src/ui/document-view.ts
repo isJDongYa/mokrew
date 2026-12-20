@@ -15015,21 +15015,29 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const factor = .75 * page.offsetWidth / bounds.width;
       let placed = false;
       let captureLost = 0;
+      const picture = drawing?.kind==='word.insertImage';
       const box = (x: number, y: number, shift:boolean) => {
-        let endX = Math.max(bounds.left, Math.min(bounds.right, x));
-        let endY = Math.max(bounds.top, Math.min(bounds.bottom, y));
+        // A single anchor cannot span sheets. Clip a cross-page picture drag
+        // to the release page, in that page's own scaled coordinate space.
+        const over=picture && page.ownerDocument.elementFromPoint(x,y)?.closest<HTMLElement>('.office-page');
+        const paper=over && documentRoot.contains(over) ? over : page;
+        const region=paper.getBoundingClientRect();
+        const scale=.75 * paper.offsetWidth / region.width;
+        const clampX=(n:number)=>Math.max(region.left,Math.min(region.right,n));
+        const clampY=(n:number)=>Math.max(region.top,Math.min(region.bottom,n));
+        const originX=clampX(start.clientX),originY=clampY(start.clientY);
+        let endX=clampX(x),endY=clampY(y);
         if(shift&&preview){
-          const dx=endX-start.clientX,dy=endY-start.clientY;
+          const dx=endX-originX,dy=endY-originY;
           const side=Math.min(Math.max(Math.abs(dx),Math.abs(dy)),
-            dx<0?start.clientX-bounds.left:bounds.right-start.clientX,
-            dy<0?start.clientY-bounds.top:bounds.bottom-start.clientY);
-          endX=start.clientX+(dx<0?-side:side);
-          endY=start.clientY+(dy<0?-side:side);
+            dx<0?originX-region.left:region.right-originX,
+            dy<0?originY-region.top:region.bottom-originY);
+          endX=originX+(dx<0?-side:side);
+          endY=originY+(dy<0?-side:side);
         }
-        const left = Math.min(start.clientX, endX);
-        const top = Math.min(start.clientY, endY);
-        return { left, top, width: Math.max(24 / factor, Math.abs(endX - start.clientX)),
-          height: Math.max(24 / factor, Math.abs(endY - start.clientY)) };
+        const minimum=(picture?1:24)/scale;
+        return { paper,region,scale,left:Math.min(originX,endX),top:Math.min(originY,endY),
+          width:Math.max(minimum,Math.abs(endX-originX)),height:Math.max(minimum,Math.abs(endY-originY)) };
       };
       window.addEventListener('pointermove', event => {
         if (event.pointerId !== start.pointerId) return;
@@ -15042,7 +15050,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         event.preventDefault();
         event.stopPropagation();
         const target = box(event.clientX, event.clientY,event.shiftKey);
-        preview?.(target.width*factor,target.height*factor);
+        preview?.(target.width*target.scale,target.height*target.scale);
         Object.assign(ghost.style, { left: target.left + 'px', top: target.top + 'px',
           width: target.width + 'px', height: target.height + 'px' });
       }, { signal, capture: true });
@@ -15051,6 +15059,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         event.preventDefault();
         event.stopPropagation();
         const target = placed ? box(event.clientX, event.clientY,event.shiftKey) : {
+          paper:page,region:bounds,scale:factor,
           left: start.clientX, top: start.clientY, width: (number(drawing?.width) || (vertical?64:180)) / factor,
           height: (number(drawing?.height) || (vertical?180:64)) / factor,
         };
@@ -15070,12 +15079,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           });
           return;
         }
+        const anchor=target.paper===page ? owner : wordAnchorParagraphAt(event.clientX,event.clientY)
+          ?? target.paper.querySelector<HTMLElement>('p[data-paragraph]');
+        if(!anchor?.dataset.paragraph || !target.paper.contains(anchor) || anchor.closest('table'))return;
+        const address=picture ? {paragraphId:anchor.dataset.paragraph,offset:wordFragmentStart(anchor)} : {afterParagraphId};
         app.act(() => applyCommand({ editInsertedTextBox: !drawing, selectPlacedDrawing:!!drawing, command: {
           ...(drawing ?? {kind:'word.insertTextBox',direction:vertical?'eaVert':'horz'}),
-          afterParagraphId, placement:'floating',
-          horizontalOffset: Math.max(0, (target.left - bounds.left) * factor),
-          verticalOffset: Math.max(0, (target.top - bounds.top) * factor),
-          width: Math.min(1200, target.width * factor), height: Math.min(1200, target.height * factor),
+          ...address, placement:'floating',
+          horizontalOffset: Math.max(0, (target.left - target.region.left) * target.scale),
+          verticalOffset: Math.max(0, (target.top - target.region.top) * target.scale),
+          width: Math.min(1200, target.width * target.scale), height: Math.min(1200, target.height * target.scale),
         } }));
       }, { signal, capture: true });
       documentRoot.addEventListener('pointercancel', event => {
