@@ -127,9 +127,14 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   const sourceAttributes = inspectWordSourceAttributes();
   let history = [];
   let cursor = 0;
-  // A host that stores its own command log must retain matching undo depth.
-  // Standalone clients can bound native snapshots without affecting their
-  // original bytes, the published version, or an outstanding save receipt.
+  // The host keeps the recovery journal, while only this suffix owns
+  // additional live snapshots. A branched redo tail is not an eviction.
+  let discarded = 0;
+  const discardPrefix = count => {
+    history.splice(0,count);
+    cursor -= count;
+    discarded += count;
+  };
   const budget = (value,name) => {
     if (value === undefined) return Infinity;
     if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('Invalid DOCX ' + name);
@@ -158,8 +163,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       blobs(history[i].after.sourceEntries,include);
       blobs(history[i].before.sourceEntries,include);
       if (trim && (retainedBytes>maxResourceBytes || history.length-i>maxEntries)) {
-        history.splice(0,i+1);
-        cursor-=i+1;
+        discardPrefix(i+1);
         break;
       }
     }
@@ -378,10 +382,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       history.push(Object.freeze({ before, after: snapshot() }));
       cursor += 1;
       if (maxResourceBytes !== Infinity) historyUsage(true);
-      else if (cursor>maxEntries) {
-        history.splice(0,cursor-maxEntries);
-        cursor=maxEntries;
-      }
+      else if (cursor>maxEntries) discardPrefix(cursor-maxEntries);
       return receipt;
     }
     if (history[cursor - 1]) history[cursor - 1] = Object.freeze({ ...history[cursor - 1], after: snapshot() });
@@ -547,6 +548,11 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       try {return plan(command,context)} catch(error) {docxFailure(error)}
     },
     historyUsage: () => historyUsage(),
+    historyInfo: () => ({undo:cursor,redo:history.length-cursor,discarded}),
+    replay(command) {
+      // Journal records already include merged typing as a single command.
+      try {return submit(command,{mergeTyping:false})} catch(error) {docxFailure(error)}
+    },
     read(selector?,signal?) {
       signal=activeSignal(signal);
       const key = snapshotKey();

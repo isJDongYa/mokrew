@@ -628,7 +628,7 @@ export class Documents {
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
       saved: Boolean(peerDiskVersion),
     } : undefined;
-    const window = entry.format === 'xlsx' ? this.engines.get(entry.id)?.provider.historyInfo?.(entry.id) : undefined;
+    const window = this.engines.get(entry.id)?.provider.historyInfo?.(entry.id);
     return { ...display, source: 'session' as const, binding: this.sessions.generation(entry.id), historyNode: historyNode(entry),
       savedNode: historyNode(entry, entry.cleanCursor), dirty: entry.cleanCursor !== entry.cursor,
       canUndo: entry.cursor > 0 && (!window || window.undo > 0),

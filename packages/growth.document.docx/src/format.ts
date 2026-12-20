@@ -30,7 +30,7 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   scheduleWordFieldLayout(command: unknown, resources: typeof resourceUrl, signal?: AbortSignal, viewId?: unknown): Promise<unknown>;
 };
 
-export function create(device?: DocumentDevice) {
+export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoResourceBytes=64*1024*1024}={}) {
   return new NativeFormat('docx', {
     device,
     compatibility:docxCompatibility,
@@ -149,17 +149,17 @@ export function create(device?: DocumentDevice) {
         ...((reviewMode === 'final' || reviewMode === 'original') ? { reviewMode } : {}) });
     },
     async open({ name, bytes, password, signal, cleanCursor }) {
-      const recoveryBaseIsDirty = cleanCursor === -1;
+      const settings = { signal, recoveryBaseIsDirty:cleanCursor === -1, maxUndoEntries, maxUndoResourceBytes };
       signal?.throwIfAborted();
       const engine = await import('./engine/docxRuntime/session.js');
       const container = engine.inspectDocxContainer(bytes);
       if (container.kind === 'legacy-word') throw new Error('此文件是旧版二进制 Word 文档（.doc），请在 Word 中转换成 OOXML 后打开。');
       if (container.kind === 'other-compound') throw new Error('文件是 OLE 复合文档，未发现 Word 正文或 Office 加密数据。');
-      if (container.kind !== 'encrypted') return engine.createDocxDocumentSession(name, bytes, { signal, recoveryBaseIsDirty }) as unknown as NativeSession;
+      if (container.kind !== 'encrypted') return engine.createDocxDocumentSession(name, bytes, settings) as unknown as NativeSession;
       if (container.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + container.version);
       const prompt = () => Object.assign(new Error('此 Word 文档需要打开密码。'), { code: officePasswordRequiredCode });
       if (!password) throw prompt();
-      try { return await engine.createDocxDocumentSessionWithPassword(name, bytes, { password, signal, recoveryBaseIsDirty }) as unknown as NativeSession }
+      try { return await engine.createDocxDocumentSessionWithPassword(name, bytes, { ...settings, password }) as unknown as NativeSession }
       catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'INVALID_OFFICE_PASSWORD') throw prompt();
         throw error;

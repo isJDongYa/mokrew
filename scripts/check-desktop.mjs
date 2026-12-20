@@ -277,6 +277,7 @@ try {
       mirrorOn: ['./check-docx-mirror-desktop.mjs','files','mirrorOn'],
       edgesCollapsed: ['./check-docx-border-exception-desktop.mjs','files','edgesCollapsed'],
       edgesSeparated: ['./check-docx-border-exception-desktop.mjs','files','edgesSeparated'],
+      resourceHistory: ['./check-docx-history-resources-desktop.mjs','files','resourceHistory'],
       rowCopy: ['./check-docx-row-identities-desktop.mjs','files','rowCopy'],
       rowConflict: ['./check-docx-row-identities-desktop.mjs','files','rowConflict'],
       floatToPage: ['./check-docx-floating-column-desktop.mjs','files','floatToPage'],
