@@ -201,6 +201,12 @@ export async function checkPdfLocalSearchDesktop(ctx) {
   for(const name of ['首页','上一页'])assert.equal(await evaluate(ui(top+action(name))+'.disabled'),true);
   await shot('pdf-U01-018-first');
   await valueOf(field,'3');await verify(3,'DIVIDER');
+  if(ctx.visualWidth===416){
+    // Keep the final page taller than the viewport so its top can be placed
+    // below the leading part of page five on a narrow pane.
+    await valueOf(top+'input[data-zoom]','125%');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="125%"'),'prepare a scrollable last sheet');
+  }
   await hit('jump to the final page',top+action('末页'));
   await verify(6,'CAL-10');
   const boundary=()=>evaluate(`(()=>{
@@ -230,8 +236,8 @@ export async function checkPdfLocalSearchDesktop(ctx) {
   await valueOf('select[aria-label=按页标签跳转]','3');
   await evaluate('document.querySelector("select[aria-label=按页标签跳转]").closest("form").requestSubmit()');
   await verify(3,'DIVIDER');
-  const width=()=>evaluate(ui('.pdf-document')+'.clientWidth');
-  const initial=await width();
+  const extent=()=>evaluate(ui('.pdf-document')+(ctx.visualWidth===416?'.clientHeight':'.clientWidth'));
+  const initial=await extent();
   await search(ctx,'page',3);
   await hit('direct to the Appendix',row(3));
   assert.match(await checkHit(ctx,3,6,'CAL-10',3,'page'),/independent page/u);
@@ -241,12 +247,13 @@ export async function checkPdfLocalSearchDesktop(ctx) {
   await shot('pdf-L019-divider');
   await paperMouse(ctx,364,102,1,612,792,3);
   assert.equal(await evaluate('document.querySelectorAll(".pdf-result-row").length'),3);
-  assert.ok(await width()<initial);
+  assert.ok(await extent()<initial);
   await hit('edit while retaining results','button.document-mode[aria-label="编辑"]');
   await hit('show content actions',tab('编辑'));
   await until(()=>evaluate('Boolean('+ui(row(2)+'[aria-current]')+')'),'retain result on mode switch');
   await pointClick(ctx,queryField);
   assert.ok(await evaluate('document.activeElement==='+ui(queryField)));
+  await evaluate(ui(row(3))+'.scrollIntoView({block:"nearest"})');
   await pointClick(ctx,row(3));
   await checkHit(ctx,3,6,'CAL-10',3,'page');
   await hit('carry the query to replace',panel+action('预览文字替换'));
@@ -260,8 +267,9 @@ export async function checkPdfLocalSearchDesktop(ctx) {
   await until(()=>evaluate('document.querySelectorAll(".pdf-find-replace-match").length===3 && !document.querySelector(".pdf-find-replace-match input:checked")'),'drop stale confirmation');
   await hit('dismiss replacement review',dialog+action('关闭'));
   assert.equal(await cursor(ctx),0);
+  const occupied=await extent();
   await hit('dismiss side pane',panel+action('关闭查找结果'));
-  await until(async()=>await width()>=initial-1,'restore available paper width');
+  await until(async()=>ctx.visualWidth===416 ? await extent()>occupied : await extent()>=initial-1,'restore available paper area');
   assert.deepEqual(readFileSync(join(project,E)),before);
   await shot('pdf-L018-pane-closed');
 }
@@ -1185,10 +1193,11 @@ export async function checkPdfLocalBoundaryDesktop(ctx) {
 export {gesture,glyph,key,openText,historyStep,theme,waitPage};
 export async function compactPdfEditor(ctx){
   const {resize,toggleMax,until,evaluate,ui}=ctx;
+  const pane='[data-window="editor"] .document-pane';
+  if(await evaluate('Math.abs('+ui(pane)+'?.getBoundingClientRect().width-416)<2'))return pane;
   await resize(1280,900);
   await toggleMax(false);
   await until(()=>evaluate('document.querySelector(".dock > .handle.right")!=null'),'restore side docks');
-  const pane='[data-window="editor"] .document-pane';
   const [from,to]=await until(()=>evaluate(`(()=>{
     const editor=${ui('[data-window="editor"]')}.getBoundingClientRect(),pane=${ui(pane)}.getBoundingClientRect();
     const divider=[...document.querySelectorAll('.dock > .handle.right')].find(node=>{
@@ -1239,6 +1248,7 @@ export async function checkPdfLocalContextDesktop(ctx){
   await shot('pdf-L003-image');
   await pointClick(ctx,'.pdf-image-quick '+action('退出'));
   const pane=await compactPdfEditor(ctx);
+  await evaluate(`[...document.querySelectorAll('${selector}')].find(node=>node.textContent==='BOLD ')?.scrollIntoView({block:'center',inline:'center'})`);
   const more=bar+action('更多当前工具');
   const controls=async(...items)=>{
     for(const selector of [bar+'.pdf-context-title',more,...items]){
@@ -1719,10 +1729,16 @@ export async function checkPdfLocalReadingDesktop(ctx){
   await resize(1282,750);
   await until(async()=>await percent()!==scale,'fit to the new window');
   await resize(1536,958);await zoom(scale);
-  await pointClick(ctx,action('减小 PDF 显示比例'));await zoom(scale-10);
+  const compact=ctx.visualWidth===416;
   const slider='.pdf-status-zoom-slider';
-  const box=await evaluate(ui(slider)+'.getBoundingClientRect().toJSON()');
-  await gesture(ctx,{x:box.left+box.width*.21,y:box.top+box.height/2},{x:box.left+box.width*.41,y:box.top+box.height/2},true);
+  assert.equal(await evaluate(ui(slider)+'.getBoundingClientRect().width>0'),!compact);
+  await pointClick(ctx,compact?button('缩小'):action('减小 PDF 显示比例'));await zoom(Math.max(25,scale-10));
+  if(compact){
+    await valueOf(meter,'179%');await zoom(179);
+  }else{
+    const box=await evaluate(ui(slider)+'.getBoundingClientRect().toJSON()');
+    await gesture(ctx,{x:box.left+box.width*.21,y:box.top+box.height/2},{x:box.left+box.width*.41,y:box.top+box.height/2},true);
+  }
   const dragged=await percent();
   assert.ok(dragged>140 && dragged<220);
   await zoom(dragged);
@@ -1740,7 +1756,7 @@ export async function checkPdfLocalReadingDesktop(ctx){
   const hitAfter=await glyph(ctx,'Divider',2,divider);
   await shot('pdf-reading-keyboard-anchor');
   console.log('PDF-U01-011/020',JSON.stringify({dragged,initialWidth,afterWidth,hitAfter,invalidPages:[7,0,1.5],retainedPage:3}));
-  await pointClick(ctx,action('增大 PDF 显示比例'));await zoom(147.5);
+  await pointClick(ctx,compact?button('放大'):action('增大 PDF 显示比例'));await zoom(147.5);
   await pointClick(ctx,'.pdf-zoom-status');await zoom(100);
   await valueOf(meter,'135%');await zoom(135);
   await pressed('适应整页',false);
@@ -2894,6 +2910,7 @@ export async function checkPdfLocalBrushDesktop(ctx){
   };
   await dragLine(ctx,1,'Plain',0,1);await readyStep(ctx,1);
   await active();await painted(1);
+  assert.equal(await evaluate('Boolean('+ui('.pdf-text-block-transform')+'?.offsetWidth)'),false);
   await dragLine(ctx,1,'lain',0,1);await readyStep(ctx,2);
   await active();await painted(2);
   await shot('pdf-L051-two-brush-strokes');await key(ctx,'Escape',27);

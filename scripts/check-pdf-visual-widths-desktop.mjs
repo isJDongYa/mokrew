@@ -11,7 +11,10 @@ export async function replayAtWidth(ctx,routine,compact) {
   const {evaluate,ui,project}=ctx;
   const {record,checkSize}=profile(ctx,compact);
   const resize=async(width,height)=>{
+    // Exercise explicit viewport transitions before returning to the test width.
     if(name && routine.name==='checkPdfViewportDesktop' && width===1190) return ctx.resize(width,height);
+    if(name && routine.name==='checkPdfLocalReadingDesktop' && width===1282)
+      return compact ? ctx.resize(1510,700) : ctx.resize(width,height);
     return compact&&name?ctx.resize(1280,900):ctx.resize(1460,980);
   };
   let name,initial,serial=0,point;
@@ -66,6 +69,12 @@ export async function replayAtWidth(ctx,routine,compact) {
     },
     async shot(label){
       await ctx.shot(label);
+      // This screenshot occurs after the last document was discarded. Querying
+      // that document for a trace would violate the lifetime assertion itself.
+      if(routine.name==='checkPdfPrintLifetime' && label.startsWith('closed-during-print-')){
+        assert.equal(await evaluate('document.querySelectorAll(".tab[data-document-id]").length'),0);
+        return;
+      }
       await capture(label);
     },
     async toggleMax(maximized){

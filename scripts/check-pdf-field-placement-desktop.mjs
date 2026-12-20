@@ -70,8 +70,13 @@ export async function checkPdfFieldPlacementDesktop({activeDocument,call,evaluat
   await create('文本域',textBox,true);
   await key('Escape','Escape',27);
   await waitForForm();
-  await until(()=>evaluate('!'+ui(draft)),'cancel retains only original native fields');
+  await until(()=>evaluate('!'+ui(draft)+' && !'+ui(name)),'cancel retains only original native fields');
+  if(await evaluate('Boolean('+ui('.office-group-popup')+')')){
+    await key('Escape','Escape',27);
+    await until(()=>evaluate('!'+ui('.office-group-popup')),'dismiss the source group before another placement');
+  }
   assert.equal((await status()).cursor,0);
+  await hit('return to the form design tools after cancelling','.document-ribbon [role=tab][aria-label="填写并签名"]');
   await create('文本域',textBox,true);
   await valueOf(name,'overlap');
   await hit('test the duplicate-name validation',submit);
