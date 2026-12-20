@@ -120,7 +120,9 @@ function presetInput(xml,parts){
     }
     return body;
   }
-  return xml.replace('<v:oval id="tight-marker"', '<v:shape type="#Gate" o:spt="3" id="tight-marker"')
+  assert.ok(xml.includes('r:id="rObservation"'));
+  return xml.replace('r:id="rObservation"','r:pict="rObservation"')
+    .replace('<v:oval id="tight-marker"', '<v:shape type="#Gate" o:spt="3" id="tight-marker"')
     .replace('</v:oval>','</v:shape>')
     .replaceAll(/<v:rect [^>]*>|<v:shape type="#Gate"[^>]*>/gu,
       tag=>tag+'<v:imagedata o:title=""/>');
@@ -134,6 +136,8 @@ export async function vmlPreset(c){
     assert.equal(marker.wrap,'square');assert.equal(ellipse.wrap,'tight');assert.equal(photo.wrap,'through');
     assert.equal(marker.geometry,'rect');assert.equal(ellipse.geometry,'oval');assert.equal(band.geometry,'rect');
     assert.ok(behind.anchor.behindText);assert.ok(photo.resourceId);
+    await c.until(()=>c.evaluate('document.querySelector(\'.document-body [data-word-vml-image="through-photo"] img\')?.naturalWidth===160'),
+      'the linked picture is decoded on paper');
     assert.ok(items.every(x=>x.paragraphId===marker.paragraphId));
     await t.d.observe(square);
     const drawn=await c.evaluate('('+function(selector){

@@ -25,6 +25,8 @@ function make(role,test){
   let body=strFromU8(files[main]),links=strFromU8(files[rel]),types=strFromU8(files['[Content_Types].xml']);
   const embedded=body.match(/<v:imagedata[^>]*\/>/u)[0];
   const refs={original:'r:id="'+id+'"',omitted:'',legacy:'o:relid="'+id+'"',blank:'o:relid=""',
+    alternate:'r:pict="'+id+'"',brokenPrimary:'o:relid="missing" r:pict="'+id+'"',
+    foreignPicture:'xmlns:q="urn:other-picture" q:pict="'+id+'"',
     missing:'o:relid="missing"',both:'r:id="'+id+'" o:relid="missing"',foreign:'xmlns:q="urn:example" q:relid="'+id+'"'};
   const spec=refs[test]??refs.legacy;
   const attrs='o:title="Marker"'+(spec?' '+spec:'');
@@ -53,13 +55,13 @@ function make(role,test){
   files[rel]=strToU8(links);files[main]=strToU8(body);files['[Content_Types].xml']=strToU8(types);
   return {part,pkg:Buffer.from(zipSync(files,{level:1,mtime:new Date(2001,0,1)})),files};
 }
-const bad={blank:'missing-relationship',noLocal:'missing-relationship',missing:'missing-relationship',
+const bad={brokenPrimary:'missing-relationship',blank:'missing-relationship',noLocal:'missing-relationship',missing:'missing-relationship',
   wrongURI:'relationship-type',wrongType:'relationship-type',wrongMIME:'content-type'};
 for(const role of ['imagedata','header','background','stroke','fill']){
-  for(const test of ['original','legacy','both','omitted','foreign','blank','missing','wrongType',...role==='header'?['noLocal']:['wrongURI','wrongMIME']]){
+  for(const test of ['original','legacy','both','omitted','foreign','blank','missing','wrongType',...['imagedata','header'].includes(role)?['alternate','brokenPrimary','foreignPicture']:[],...role==='header'?['noLocal']:['wrongURI','wrongMIME']]){
     const {part,pkg,files}=make(role,test);
     const record={id:'VO-047',role,test,part,sha:sha(pkg),outputs:[]};
-    const valid=['original','legacy','both'].includes(test);
+    const valid=['original','legacy','both','alternate','brokenPrimary'].includes(test);
     function inspect(s,saved){
       const w=s.ast().word;
       const body=JSON.stringify(w.blocks);

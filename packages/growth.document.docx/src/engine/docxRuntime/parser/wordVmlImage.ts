@@ -14,10 +14,17 @@ function imageRelationship(element: Element) {
     ?? getOoxmlAttribute(element, ns.officeVml, 'relid');
 }
 
+function alternateImage(element: Element) {
+  if (element?.name.namespaceUri !== ns.vml || element.name.localName !== 'imagedata') return;
+  return getOoxmlAttribute(element, ns.relationshipAttributes, 'pict')
+    ?? getOoxmlAttribute(element, ns.strictRelationshipAttributes, 'pict');
+}
+
 // Empty image metadata does not turn a filled vector into a picture.
 // Retain actual references, even invalid ones, for the image diagnostics.
 export function vmlImageReference(element: Element) {
-  return imageRelationship(element) !== undefined || !!getOoxmlAttribute(element, '', 'src');
+  return imageRelationship(element) !== undefined || alternateImage(element) !== undefined
+    || !!getOoxmlAttribute(element, '', 'src');
 }
 
 // o:relid is the older spelling of the local image relationship. Never
@@ -26,8 +33,14 @@ export function vmlImageReference(element: Element) {
 export function wordVmlImage(element: Element, links: ReadonlyMap<string, Link>,
   context: Context, part: string, role: string) {
   if (!element) return;
-  const id = imageRelationship(element);
-  if (id === undefined) return;
+  const primary = imageRelationship(element);
+  const displayed = primary === undefined ? undefined : resolveImage(primary, links, context, part, role);
+  if (displayed) return displayed;
+  const alternate = alternateImage(element);
+  if (alternate !== undefined && alternate !== primary) return resolveImage(alternate, links, context, part, role);
+}
+
+function resolveImage(id: string, links: ReadonlyMap<string, Link>, context: Context, part: string, role: string) {
   const fail = (code: string) => {
     context.partDiagnostics?.push({code, part, id, role});
     return undefined;
