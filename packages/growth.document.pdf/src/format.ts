@@ -1296,7 +1296,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (request.view === 'form-data') return { xfdf: document.readFormData() };
       if (request.view === 'annotation-data') {
         const data=document.readAnnotationData({
-          pageNumbers:request.pageNumbers,annotationIds:request.annotationIds,preview:request.preview===true,
+          pageNumbers:request.pageNumbers,annotationIds:request.annotationIds,includeThreads:request.includeThreads===true,preview:request.preview===true,
         });
         return typeof data==='string'?{xfdf:data}:data;
       }

@@ -9073,7 +9073,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             await applyCommand({edit:{operation:'importAnnotations',dataBase64:file.base64,pageNumbers}});
           });
         } : undefined,
+        filteredAuthor:pdfReviewVisible?pdfReviewAuthor:undefined,
         export: onlySelected => {
+          if(onlySelected==='filtered'){
+            const items=pdfReviewVisible&&pdfReviewAuthor
+              ?pdfReviewAnnotations(list(snapshot.annotationIndex),pdfReviewAuthor,pdfReviewDisplay):[];
+            if(!items.length)throw new Error(local(['请在批注列表中筛选有结果的作者。','Choose an author with matching annotations.']));
+            return exportPdf('annotation-data',{scope:'filtered',author:pdfReviewAuthor,query:pdfReviewDisplay.query,
+              pageNumbers:[...new Set(items.map(item=>number(item.pageNumber)))],annotationIds:items.map(item=>item.id),includeThreads:true});
+          }
           if (onlySelected==='all') return exportPdf('annotation-data', { scope:'all',
             pageNumbers:Array.from({length:number(snapshot.pageCount)},(_,index)=>index+1),
           });
@@ -12229,10 +12237,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         body=new Blob([values.join('\n\n')],{type:'text/plain'});
       }
     } else {
-      const {scope:range,...parameters}=options;
+      const {scope:range,author,query,...parameters}=options;
       const content=(await get({view:kind,...parameters,...(kind==='annotation-data'?{preview:true}:{})})).content;
       suffix=kind==='annotation-data'?'-annotations.xfdf':'.xfdf';
-      if(kind==='annotation-data' && !await showPdfAnnotationExport(app,range==='all'?'all':options.annotationIds?'selected':'pages',
+      if(kind==='annotation-data' && !await showPdfAnnotationExport(app,
+        range==='filtered'?{author:text(author),query:text(query)}:range==='all'?'all':options.annotationIds?'selected':'pages',
         filename+suffix,content.rows as PdfAnnotationImportPreview['rows'],viewEvents.signal))return;
       body=new Blob([text(content.xfdf)],{type:'application/xfdf'});
     }

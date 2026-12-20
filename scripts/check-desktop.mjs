@@ -2904,6 +2904,7 @@ try {
       pdfLocalBoxTools: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalBoxToolsDesktop'],
       pdfLocalScale: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalScaleDesktop'],
       pdfLocalErase: ['./check-pdf-local-desktop.mjs', 'pdfLocalEraseFixtures', 'checkPdfLocalEraseDesktop'],
+      pdfAuthorExchange: ['./check-pdf-local-desktop.mjs','authorExchangeFiles','checkAuthorExchange'],
       pdfLocalExchange: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalExchangeDesktop'],
       pdfLocalMixedArrange: ['./check-pdf-local-desktop.mjs', 'pdfLocalPhotosFixtures', 'checkPdfLocalMixedArrangeDesktop'],
       pdfCoreInline: ['./check-pdf-inline-appearance-desktop.mjs', 'pdfInlineAppearanceFixtures', 'checkPdfCoreInlineDesktop'],

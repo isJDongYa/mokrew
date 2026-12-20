@@ -3,7 +3,14 @@ import { officeLabel } from './office-ribbon.js';
 import type { Caption } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
-type AnnotationRow={page:number;name?:string;author?:string;subtype:string;reply?:string;result:'add'|'update'|'conflict'};
+const reasons:Record<string,Caption>={
+  'missing-page':['目标页不存在','Destination page not found'],
+  'missing-parent':['无法定位上级批注','Parent annotation not found'],
+  duplicate:['同页名称不唯一','Duplicate name on this page'],
+  type:['名称对应其他类型或不可更新','Name belongs to a different type or cannot be updated'],
+  locked:['只读或已锁定','Read only or locked'],
+};
+type AnnotationRow={page:number;reason?:string;name?:string;author?:string;subtype:string;reply?:string;result:'add'|'update'|'conflict'};
 export type PdfAnnotationImportPreview={rows:AnnotationRow[];ready:boolean;error?:string};
 const captions:Record<AnnotationRow['result'],Caption>={add:['新增','Add'],update:['更新同名批注','Update matching annotation'],conflict:['冲突','Conflict']};
 
@@ -66,7 +73,9 @@ export function showPdfAnnotationImport(app:Workbench,name:string,signal:AbortSi
       const item=element('tr');
       item.dataset.result=row.result;item.dataset.page=String(row.page);
       item.toggleAttribute('data-excluded',!selected?.has(row.page));
-      for(const value of [String(row.page),row.name || row.subtype,row.author || '—',row.reply || '—',local(captions[row.result])]) {
+      const reason=row.reason&&reasons[row.reason];
+      const result=local(captions[row.result])+(reason?' · '+local(reason):'');
+      for(const value of [String(row.page),row.name || row.subtype,row.author || '—',row.reply || '—',result]) {
         item.append(element('td','',value));
       }
       return item;
@@ -104,12 +113,15 @@ export function showPdfAnnotationImport(app:Workbench,name:string,signal:AbortSi
   dialog.showModal();
   refresh();
 }
-export function showPdfAnnotationExport(app:Workbench,scope:'selected'|'pages'|'all',name:string,
+export function showPdfAnnotationExport(app:Workbench,scope:'selected'|'pages'|'all'|{author:string;query:string},name:string,
   rows:Omit<AnnotationRow,'result'>[],signal:AbortSignal):Promise<boolean>{
   if(signal.aborted)return Promise.resolve(false);
   const local=(label:Caption)=>officeLabel(app,label);
   const dialog=element('dialog','pdf-scan-preview pdf-form-import pdf-annotation-export');
-  const title=local(scope==='selected'?['所选批注与必要的上级批注','Selected annotations and their parents']
+  const title=typeof scope==='object'
+    ?local(['筛选作者 '+scope.author+' 的完整讨论（含其他作者回复及状态）','Threads for '+scope.author+' including replies and states by other authors'])
+      +(scope.query?' · '+scope.query:'')
+    :local(scope==='selected'?['所选批注与必要的上级批注','Selected annotations and their parents']
     :scope==='pages'?['所选页面的批注','Annotations on selected pages']:['全部批注','All annotations']);
   dialog.setAttribute('aria-label',title);
   const header=element('header');

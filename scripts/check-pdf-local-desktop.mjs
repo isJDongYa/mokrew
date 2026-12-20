@@ -5268,3 +5268,81 @@ async function surfaceLayer(ctx,layer){
 }
 export const surfaceFront=ctx=>surfaceLayer(ctx,'front');
 export const surfaceBack=ctx=>surfaceLayer(ctx,'back');
+const exchange19='pdf-19-annotation-exchange.pdf',xfdf19='pdf-19-review-exchange.xfdf';
+export const authorExchangeFiles=[exchange19,xfdf19];
+export async function checkAuthorExchange(ctx){
+  const {ui,evaluate,until,project,call,hit,valueOf,shot,savedChecklistSamples}=ctx;
+  const bad='19-broken-map.xfdf',copy='19-clean-target.pdf',returned='19-author.xfdf';
+  const original=readFileSync(join(project,exchange19));
+  copyFileSync(join(project,exchange19),join(project,copy));
+  const source=readFileSync(join(project,xfdf19),'utf8');
+  writeFileSync(join(project,bad),source.replaceAll('page="1"','page="28"')
+    .replace('name="nd-underline"','name="nd-highlight"').replace('inreplyto="nd-anchor"','inreplyto="lost"'));
+  await editReady(ctx,exchange19,1);
+  await hit('annotation commands',tab('批注'));
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:savedChecklistSamples});
+  const popup='.pdf-annotation-import[open] ',apply=popup+action('导入选定页的批注');
+  const readFile=async name=>{
+    await hit('import review',ribbon('导入批注'));
+    await hit('select '+name,'.path-picker[open] .path-picker-row[data-path='+JSON.stringify(join(project,name))+']');
+    await hit('read XFDF','.path-picker[open] '+action('确认')+':enabled');
+    return until(()=>evaluate(ui(popup+'tbody tr')+'&&'+ui(popup.trim())+'.innerText'),'actual XFDF preview');
+  };
+  const invalid=await readFile(bad);
+  for(const expected of ['同页名称不唯一','目标页不存在','无法定位上级批注'])assert.ok(invalid.includes(expected),invalid);
+  assert.equal(await evaluate(ui(apply)+'.disabled'),true);
+  await shot('pdf-xfdf-mapping-conflicts');
+  await hit('cancel invalid file',popup+action('取消'));
+  assert.equal(await cursor(ctx),0);
+  assert.deepEqual(readFileSync(join(project,exchange19)),original);
+  const importFile=async name=>{
+    const summary=await readFile(name);
+    assert.ok(summary.includes('nd-anchor')&&summary.includes('nd-reply'));
+    await shot('pdf-xfdf-preview-'+name);
+    await hit('import valid data',apply+':enabled');
+    await readyStep(ctx,1);
+    await historyStep(ctx,'撤销',0);
+    assert.ok(!(await annotations(ctx)).some(a=>a.name==='nd-reply'));
+    await historyStep(ctx,'重做',1);
+    await waitPage(ctx);
+  };
+  await importFile(xfdf19);
+  await hit('show comments',ribbon('批注列表'));
+  await until(()=>evaluate('Boolean('+ui(reviewAuthor)+')'),'show review authors');
+  await valueOf(reviewAuthor,'Ada Rivera');
+  await until(()=>evaluate(ui(reviewAuthor)+'?.value==="Ada Rivera"'),'filter by author');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  await pointClick(ctx,await expose(ctx,'导出批注'));
+  console.log('author menu',await evaluate(ui(menuItem('导出筛选作者的讨论'))+'?.outerHTML'));
+  await hit('export all discussions of the filtered author',menuItem('导出筛选作者的讨论'));
+  const dialog='.pdf-annotation-export[open] ';
+  const summary=await until(()=>evaluate(ui(dialog.trim())+'?.innerText'),'scope of the filtered export').catch(async cause=>{
+    await shot('pdf-author-scope-error');
+    throw new Error(cause.message+' '+await evaluate(ui('#notice')+'?.innerText'),{cause});
+  });
+  console.log('Filtered XFDF',summary);
+  for(const expected of ['Ada Rivera','Omar Lee','完整讨论','nd-anchor','nd-stamp','nd-state','nd-reply'])assert.ok(summary.includes(expected),summary);
+  for(const missing of ['nd-route','nd-highlight','nd-note-box'])assert.ok(!summary.includes(missing),summary);
+  await shot('pdf-xfdf-author-threads');
+  await hit('save the filtered XFDF',dialog+action('下载批注 XFDF'));
+  const path=join(savedChecklistSamples,exchange19.replace('.pdf','-annotations.xfdf'));
+  await until(()=>existsSync(path)&&readFileSync(path,'utf8').includes('</xfdf>'),'download XFDF to disk');
+  copyFileSync(path,join(project,returned));
+  await saveCopy(ctx,exchange19,'pdf-19-all-author-source');
+  await closeCurrent(ctx,exchange19);
+  await refreshFiles(ctx);
+  await ctx.openOffice(copy,page(1));
+  await hit('edit new copy',action('编辑')+'.document-mode');
+  await hit('show review tools',tab('批注'));
+  await importFile(returned);
+  await saveCopy(ctx,copy,'pdf-19-Ada-threads');
+  const items=await annotations(ctx);
+  const named=name=>items.find(a=>a.name===name);
+  assert.ok(named('nd-stamp'));
+  assert.equal(named('nd-anchor').title,'Ada Rivera');
+  assert.equal(named('nd-reply').title,'Omar Lee');
+  assert.equal(named('nd-reply').inReplyToRef,named('nd-anchor').ref);
+  assert.equal(named('nd-state').state,'Completed');
+  assert.ok(!named('nd-route')&&!named('nd-note-box'));
+  await shot('pdf-xfdf-filtered-reopen');
+}

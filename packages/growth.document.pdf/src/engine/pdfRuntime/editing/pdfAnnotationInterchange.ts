@@ -166,13 +166,28 @@ export function previewPdfAnnotationImport(model, command) {
   const items=readAnnotationImport(model,command);
   const pages=model.getPages();
   const existing=pageAnnotations(model,pages);
+  const targets=new Map(),incoming=new Map();
+  for(const [page,entries] of existing)for(const entry of entries){
+    const name=entry.name||entry.ref&&'mokrew-'+refId(entry.ref).replace(' ','-');
+    if(!name)continue;
+    const key=identity(page,name);
+    targets.set(key,targets.has(key)?null:entry);
+  }
+  for(const item of items){
+    const key=identity(item.pageNumber,item.name);
+    incoming.set(key,incoming.has(key)?null:item);
+  }
   const rows=items.map(item=>{
-    const matches=item.name ? (existing.get(item.pageNumber) ?? []).filter(entry=>(entry.name || entry.ref && 'mokrew-'+refId(entry.ref).replace(' ','-'))===item.name) : [];
-    const current=matches[0];
-    const unavailable=!pages[item.pageNumber-1] || matches.length>1 || current && (current.subtype!==item.subtype
-      || !current.ref || current.get('F') & (64 | 128 | 512));
+    const key=identity(item.pageNumber,item.name),current=targets.get(key);
+    const replyKey=item.inReplyTo&&identity(item.pageNumber,item.inReplyTo);
+    const parent=replyKey&&(incoming.has(replyKey)?incoming.get(replyKey):targets.get(replyKey));
+    const reason=!pages[item.pageNumber-1]?'missing-page':
+      current===null||incoming.get(key)===null?'duplicate':
+      current&&(current.subtype!==item.subtype||!current.ref)?'type':
+      current&&(current.get('F') & (64|128|512))?'locked':
+      replyKey&&(!parent||!pdfAnnotationCanHavePopup(parent.subtype))?'missing-parent':undefined;
     return {page:item.pageNumber,name:item.name,author:item.title,subtype:item.subtype,
-      reply:item.inReplyTo,result:unavailable?'conflict':current?'update':'add'};
+      reply:item.inReplyTo,result:reason?'conflict':current?'update':'add',...(reason?{reason}:{})};
   });
   try { buildPdfAnnotationImport(model,command);return {rows,ready:true} }
   catch (error) { return {rows,ready:false,error:error instanceof Error?error.message:String(error)} }
@@ -316,6 +331,18 @@ export function exportPdfAnnotations(document, selection, filename) {
     const parent = byRef.get(relation);
     if (!parent || parent.page !== entry.page) throw new Error('An exported reply or popup has no parent on the same page');
     selected.add(parent);
+  }
+  if(selection?.includeThreads===true){
+    // Only follow actual reply references. A matching author or name alone
+    // never brings another discussion into a filtered export.
+    const children=new Map();
+    for(const item of index){
+      const parent=byRef.get(refId(item.entries.IRT));
+      if(!parent||parent.page!==item.page)continue;
+      if(!children.has(parent))children.set(parent,[]);
+      children.get(parent).push(item);
+    }
+    for(const entry of selected)for(const child of children.get(entry)??[])selected.add(child);
   }
   const unsupported = [...selected].filter(item => !xfdfSubtype(item.subtype.toLowerCase()));
   if (unsupported.length) throw new TypeError('XFDF export cannot represent these annotations: ' + [...new Set(unsupported.map(item => item.subtype))].join(', '));

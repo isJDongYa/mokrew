@@ -115,7 +115,8 @@ export type PdfReviewTools = {
   next: () => void;
   hasNext: boolean;
   importAnnotations?: (file:OfficeFile)=>Promise<void>;
-  export: (scope:boolean|'all') => Promise<void>;
+  filteredAuthor?:string;
+  export: (scope:boolean|'all'|'filtered') => Promise<void>;
 };
 const markups = new Set(['Highlight', 'Underline', 'StrikeOut', 'Squiggly']);
 const shapes = new Set(['Line', 'Square', 'Circle', 'Polygon', 'PolyLine']);
@@ -450,6 +451,8 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     { label: tools.label(['导出所选批注', 'Export selected annotation']), disabled: !annotation.id,
       run: () => tools.app.act(() => review.export(true)) },
     { label: tools.label(['导出所选页面的批注', 'Export annotations on selected pages']), run: () => tools.app.act(() => review.export(false)) },
+    { label: tools.label(['导出筛选作者的讨论','Export filtered author threads']),disabled:!review.filteredAuthor,
+      run:()=>tools.app.act(()=>review.export('filtered')) },
     { label: tools.label(['导出全部批注','Export all annotations']),run:()=>tools.app.act(()=>review.export('all')) },
   ] : []);
   return { addNote, addTextBox, continuous, placeAnnotation, shapeStyle, stamp, stampGallery, caret, replaceSuggestion, callout, attachment, appearance, move, deletion, eraseInk,inkEraser,
