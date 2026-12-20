@@ -94,6 +94,23 @@ async function check(ctx,compact) {
   await key(ctx,'Escape',27);
   await until(()=>evaluate('!'+ui(menu)),'dismiss fonts');
   assert.deepEqual(await endpoints(),beforeMenu);
+  await hit('open the font size list on mixed text',toolbar('选择字号')+':enabled');
+  await until(()=>evaluate('document.activeElement==='+ui(menu)),'size search on mixed selection');
+  await key(ctx,'ArrowUp',38);
+  const overflow=await until(()=>evaluate(`(()=>{
+    const input=${ui(menu)},list=${ui('.pdf-text-style-options')},last=list?.lastElementChild;
+    if(!last||input.getAttribute('aria-activedescendant')!==last.id)return;
+    const panel=input.closest('.pdf-text-style-menu').getBoundingClientRect(),b=last.getBoundingClientRect();
+    return {reachable:last.contains(document.elementFromPoint(b.left+b.width/2,b.bottom-3)),
+      last:last.textContent,scroll:list.scrollTop,overflow:list.scrollHeight-list.clientHeight,
+      onScreen:panel.left>=0&&panel.top>=0&&panel.right<=innerWidth&&panel.bottom<=innerHeight};
+  })()`),'wrap to final size in a scrollable palette');
+  console.log('final size in overflowing palette',overflow);
+  assert.ok(overflow.onScreen && overflow.reachable && overflow.scroll>0 && overflow.overflow>0);
+  await record('mixed-last-option',mixed,{overflow});
+  await key(ctx,'Escape',27);
+  await until(()=>evaluate('!'+ui(menu)),'dismiss overflowing size list');
+  assert.deepEqual(await endpoints(),beforeMenu);
   assert.equal(await evaluate('document.activeElement==='+ui(target)),true);
   assert.deepEqual(await chars(),before);
   assert.equal(await cursor(),0);

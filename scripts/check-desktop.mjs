@@ -3118,6 +3118,7 @@ try {
       pdfLedger: ['./check-pdf-xlsx-conversion-desktop.mjs','ledgerFixtures','checkLedger'],
       pdfPerPage: ['./check-pdf-xlsx-conversion-desktop.mjs','pdfXlsxConversionFixtures','checkPerPage'],
       pdfSelected: ['./check-pdf-xlsx-conversion-desktop.mjs','pdfXlsxConversionFixtures','checkSelected'],
+      pdfReaderEdges: ['./check-pdf-reader-edges-desktop.mjs','pdfEdgeFixtures','checkPdfReaderEdges'],
       pdfFlowColumns: ['./check-pdf-docx-conversion-desktop.mjs','pdfTwoColumnFixtures','checkReflowColumns'],
       pdfWebOutput: ['./check-pdf-fast-web-copy-desktop.mjs','pdfWebOutputFixtures','checkWebOutput'],
       pdfCoreWord: ['./check-pdf-docx-conversion-desktop.mjs','pdfCoreWordFixtures','checkPdfCoreWordDesktop'],
