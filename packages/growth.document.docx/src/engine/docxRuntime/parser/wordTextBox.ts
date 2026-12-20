@@ -92,7 +92,22 @@ export function wordArtPreset(shape) {
 }
 
 export function wordArtTextNode(shape) {
-    if (!wordArtPreset(shape)) return undefined;
+    return wordArtPreset(shape) ? singleTextNode(shape) : undefined;
+}
+
+// Leave linked stories, rich paragraphs and text-box shapes with the story editor.
+export function wordShapeTextNode(shape) {
+    if (shape?.name.namespaceUri !== wsh || !['0','false'].includes(prop(wsp(shape,'cNvSpPr'),'txBox'))
+        || wsp(shape,'linkedTxbx') || prop(wsp(shape,'txbx'),'id') !== undefined) return;
+    const body = wsp(shape,'bodyPr');
+    if (prop(body,'anchor') !== 'ctr' || (prop(body,'vert') ?? 'horz') !== 'horz' || pick(body,drawing,'prstTxWarp')) return;
+    const paragraph = pick(pick(wsp(shape,'txbx'),word,'txbxContent'),word,'p');
+    const style = pick(paragraph,word,'pPr');
+    if (prop(pick(style,word,'jc'),'val') !== 'center' || pick(style,word,'numPr')) return;
+    return singleTextNode(shape);
+}
+
+function singleTextNode(shape) {
     const initial = wsp(shape, 'txbx');
     const contents = pick(initial, word, 'txbxContent');
     const items = children(contents);
@@ -147,6 +162,7 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
     };
     return {
         ...(story !== undefined && sequence !== undefined && (!linked || sequence > 0) ? { story, sequence } : {}),
+        ...(editable && wordShapeTextNode(shape) ? { shapeLabel:true } : {}),
         paragraphs: paragraphs.map(readParagraph),
         simple: simple || Boolean(wordArtTextNode(shape)), editable, continuation: Boolean(linked),
         ...(preset ? { wordArtPreset: preset } : {}),

@@ -192,3 +192,79 @@ export const shapeCorners=c=>pair(c,'corners',['roundRect','snip1Rect'],'UI-I067
 export const shapeArrows=c=>pair(c,'arrows',['leftRightArrow','bentArrow'],'UI-I069');
 export const shapeMath=c=>pair(c,'math',['mathDivide','mathNotEqual'],'UI-I070');
 export const shapeStars=c=>pair(c,'stars',['star5','ribbon'],'UI-I072');
+
+async function captions(c,callout) {
+  const key=callout?'callout':'flowchart';
+  const {d,t,note,draw,wait,history,place,select,bounds,paths}=await session(c,key);
+  const items=callout?[['wedgeRectCallout','观测点']]:[['flowChartProcess','检查'],['flowChartDecision','合格']];
+  const expected=[];
+  const caption=id=>frame(id)+' .word-native-shape-label';
+  const field='.form-popover form input[aria-label="文字"]';
+  for(const [index,[name,value]] of items.entries()){
+    const {id,shape}=await place(name,index);
+    assert.ok(shape.canEditShapeText);
+    const set=async(text,original)=>{
+      let depth=(await d.status()).cursor;
+      const before=await draw(id);
+      await select(id);
+      if(await d.node(tab('word-shapes'),'!!n&&n.ariaSelected!=="true"'))await d.click(tab('word-shapes'));
+      await d.tool('形状文字');await d.observe(field);
+      assert.equal(await d.node(field,'n.value'),original);
+      await d.node(field,'(n.focus(),n.select())');
+      await c.call('Input.insertText',{text});
+      await d.click('.form-popover form button[type=submit]');
+      await wait(depth+1);await d.idle();
+      const after=await draw(id);
+      note(name+'-label',{id,value:text,after});
+      assert.equal(after.text,text);assert.equal(after.drawingKind,'shape');
+      assert.deepEqual(after.geometryDetail,before.geometryDetail);
+      await d.observe(caption(id));
+      assert.equal(await d.node(caption(id),'n.textContent'),text);
+      await history('撤销',depth);assert.deepEqual(await draw(id),before);
+      await history('重做',depth+1);assert.deepEqual(await draw(id),after);
+    };
+    if(callout)await set('位置','');
+    await set(value,callout?'位置':'');
+    const depth=(await d.status()).cursor;
+    const locator=await select(id),before=await draw(id);
+    const label=await bounds(caption(id));
+    await c.shot(key+'-'+name+'-before');
+    const move=callout?[27,14]:[42,23];
+    const target=locator+(callout?' [data-word-shape-adjustment="0"]':' .word-native-shape-outline path');
+    await d.observe(target);
+    await d.drag(target,...move);
+    await wait(depth+1);await d.idle();
+    const after=await draw(id),moved=await bounds(caption(id));
+    note(name+'-moved',{before,after,label,moved});
+    assert.equal(after.text,value);assert.equal(after.geometry,name);
+    assert.deepEqual(after.shapeLabel,before.shapeLabel);
+    near(moved.width,label.width);near(moved.height,label.height);
+    if(callout){
+      near(moved.left,label.left);near(moved.top,label.top);
+      assert.notDeepEqual(before.geometryDetail.adjustments,after.geometryDetail.adjustments);
+      const p=before.geometryDetail.handles[0],q=after.geometryDetail.handles[0];
+      near((q.x-p.x)/9525,move[0],1);near((q.y-p.y)/9525,move[1],1);
+    }else{
+      near(moved.left-label.left,move[0],1);near(moved.top-label.top,move[1],1);
+      near(after.horizontalOffset-before.horizontalOffset,move[0]*.75,.6);
+      near(after.verticalOffset-before.verticalOffset,move[1]*.75,.6);
+    }
+    await c.shot(key+'-'+name+'-after');
+    await history('撤销',depth);assert.deepEqual(await draw(id),before);
+    await history('重做',depth+1);assert.deepEqual(await draw(id),after);
+    expected.push([id,after]);
+  }
+  await t.reopen();
+  for(const [id,shape] of expected){
+    const cold=await draw(id);assert.deepEqual(cold,shape);
+    await d.observe(caption(id));
+    assert.equal(await d.node(caption(id),'n.textContent'),shape.text);
+    assert.deepEqual(await paths(frame(id)),shape.geometryDetail.paths.map(p=>p.d));
+    note('reopened-'+id,{cold});
+  }
+  await c.shot(key+'-reopened');
+  c.passed(callout?'UI-I073':'UI-I071');
+}
+
+export const shapeFlowchart=c=>captions(c,false);
+export const shapeCallout=c=>captions(c,true);

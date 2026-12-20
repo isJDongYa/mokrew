@@ -5,7 +5,7 @@ import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribu
 import { drawingGeometry, wordDrawingFrame } from './wordDrawingFrame.js';
 import { wordNodes } from './wordNodes.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
-import { wordArtPreset, wordArtPresets, wordArtTextNode } from '../../parser/wordTextBox.js';
+import { wordArtPreset, wordArtPresets, wordArtTextNode, wordShapeTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
 import { escapeXml, randomWordId, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
@@ -188,6 +188,30 @@ function validatedWordArtText(value) {
         throw new TypeError('Enter one line of WordArt text with up to 160 characters');
     }
     return value;
+}
+
+export function setWordShapeText(context, shape, value) {
+    const properties = shapeChild(shape,'cNvSpPr'), body = shapeChild(shape,'bodyPr');
+    if (!properties || !body || shapeChild(shape,'linkedTxbx') || ['1','true'].includes(attribute(properties,'txBox'))
+        || childOoxmlElements(body,undefined,'prstTxWarp').length)
+        throw new TypeError('选择单个可编辑文字的原生图形');
+    if (typeof value !== 'string' || !value.trim() || !value.isWellFormed() || /[\x00-\x1f\uFFFE\uFFFF]/u.test(value))
+        throw new TypeError('请输入单行图形文字');
+    if (shapeChild(shape,'txbx')) {
+        const existing = wordShapeTextNode(shape);
+        if (!existing) throw new Error('请使用文本框编辑器修改此图形中的内容');
+        setElementText(existing,value);
+        if (/^\s|\s$/u.test(value)) setOoxmlAttribute(existing,ooxmlName('xml','space','http://www.w3.org/XML/1998/namespace'),'preserve');
+        return;
+    }
+    const {node,declarations} = wordNodes({w:context.wordNamespace,wsh:shapeNamespace});
+    const paragraph = createParagraph(context,[{text:value,fontSize:12,color:'FFFFFF'}],
+        {alignment:'center',spaceBefore:0,spaceAfter:0});
+    const story = node('wsh:txbx',declarations,[node('w:txbxContent',{},[paragraph])]);
+    shape.children.splice(shape.children.indexOf(body),0,story);
+    setOoxmlAttribute(properties,property('txBox'),'0');
+    setOoxmlAttribute(body,property('anchor'),'ctr');
+    setOoxmlAttribute(body,property('vert'),'horz');
 }
 
 function insertTextBox(context, command) {

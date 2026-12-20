@@ -406,7 +406,7 @@ function describeObject(object: Fields, location: Location, equation: boolean) {
       ...(box && !box.wordArtPreset && !box.continuation ? ['word.setTextBoxDirection','word.linkTextBoxes'] : [])],
     'shape-group': (object.group as Fields | undefined)?.kind==='shape-group'
       ? ['word.transformGroupMembers',...(object.placement==='floating'?['word.ungroupShapes']:[])] : [],
-    shape: object.shapeVisibility ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],
+    shape: object.shapeVisibility || object.geometryDetail ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],
     equation: ['word.editMathSlot', ...(typeof object.linear === 'string' ? ['word.writeMathLinear'] : [])],
     'embedded-object': [...(object.previewResourceId ? ['word.setEmbeddedObjectPreview'] : []),
       ...(object.attachmentName?['word.replaceFileAttachment']:[])],

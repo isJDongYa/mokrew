@@ -804,7 +804,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         && (descendantsByLocalName(run, 'wsp').length > 0 || descendantsByLocalName(run, 'sp').length > 0
             || descendantsByLocalName(run, 'cxnSp').length > 0)) {
         const theme = context.themeFonts?.themePalette?.palette;
-        const box = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, child => {
+        const story = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, child => {
             const placement = childOoxmlElements(child).find(n => ['anchor', 'inline'].includes(n.name.localName));
             if (wordPicturePart(placement)) return parseRunImages(child, relationships, context, sourcePartPath)[0];
         }, context.numbering);
@@ -814,7 +814,10 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const properties = shape && childOoxmlElements(shape, undefined, 'spPr')[0];
         const line = properties && childOoxmlElements(properties, undefined, 'ln')[0];
         const transform = properties && childOoxmlElements(properties,undefined,'xfrm')[0];
-        const geometryDetail = !box && readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
+        const label = story?.shapeLabel && story.paragraphs[0]?.runs[0];
+        const box = label ? undefined : story;
+        const isBox = Boolean(box || (text && !label));
+        const geometryDetail = !isBox && readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
         const refs=shapeStyleReferences(shape,properties,theme,context.themeFonts?.themePalette?.formats);
         const connection = shape && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvCnPr')[0];
         const readEndpoint = name => {
@@ -830,8 +833,12 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             id: `word:drawing:${context.drawingIndex++}`,
             ...optional('drawingId', drawingId),
             ...visibility,
-            drawingKind: box || text ? 'text-box' : 'shape',
-            ...optional('shapeVisibility',!box && !text ? shapeVisibility(properties) : undefined),
+            drawingKind: isBox ? 'text-box' : 'shape',
+            ...optional('shapeVisibility',!isBox ? shapeVisibility(properties) : undefined),
+            ...(!isBox && shape?.name.namespaceUri === OOXML_NAMESPACE.wordprocessingShape && !locked('noTextEdit')
+                && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvSpPr').length
+                ? { canEditShapeText:true } : {}),
+            ...(label ? { shapeLabel:{...label, insets:story.insets} } : {}),
             ...(box ? { box, inParagraph: true } : {}),
             placement,
             ...optional('name', name),

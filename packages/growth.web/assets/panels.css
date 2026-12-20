@@ -1364,6 +1364,10 @@
 [data-word-group-transforming] .word-group-transform-handle { pointer-events: none }
 .word-native-shape-outline { display: block; inline-size: 100%; block-size: 100%; overflow: visible }
 .word-native-shape-outline > path { pointer-events: visiblePainted }
+.word-native-shape-label {
+  position: absolute; display: grid; place-items: center; pointer-events: none; overflow: hidden;
+  line-height: 1.2; white-space: pre-wrap; overflow-wrap: anywhere; text-align: center;
+}
 .word-shape-adjustments { position: absolute; inset: 0; z-index: 2; display: none; pointer-events: none }
 .word-native-vector[data-selected]:not([data-word-path-edit]) > .word-shape-adjustments { display: block }
 .word-path-points { position: absolute; inset: 0; pointer-events: none; display: none; z-index: 3 }

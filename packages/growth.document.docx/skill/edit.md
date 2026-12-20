@@ -27,6 +27,8 @@
 
 用 `{"kind":"word.insertShape","afterParagraphId":"P","geometry":"triangle","placement":"floating","width":129,"height":87}` 插入浮动三角形，尺寸单位为磅。用 `drawings` 读取图形、手柄及轮廓。选中具有填充区域的原生图形，提交 `{"kind":"word.setImageProperties","drawingId":"2","shapeFill":"#973451"}`，再核对颜色及轮廓未被改动的部分。
 
+在 `canEditShapeText` 为真的图形内输入单行文字，可用 `{"kind":"word.setImageProperties","drawingId":"2","shapeText":"检查"}`。复读 `shapeLabel`、`text` 与 `geometryDetail`。链接故事或复杂段落请使用文本框编辑命令。
+
 ## 组内对象
 
 从 `drawings` 详情读取外组的 `drawingId`。在 `group.items` 中沿子组读取 `modelId`，仅选择同一父组下的成员。例 `{"kind":"word.transformGroupMembers","drawingId":"75","parentIds":["102"],"drawingIds":["103"],"operation":"move","deltaX":11,"deltaY":-20}`。位移是父组 `padding` 坐标系的整数单位。直接成员用 `parentIds:[]`。重读坐标、父级和同级节点，确认外层锚点及相邻内容未变。

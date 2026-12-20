@@ -98,6 +98,23 @@ export function renderWordShape(drawing: Fields, fallback: string, selectable: b
   if (graph) {
     frame.style.pointerEvents = 'none';
     frame.append(graph);
+    const label=object(drawing.shapeLabel);
+    if(label.text){
+      const bounds=object(model.textBounds),view=object(model.view),insets=object(label.insets);
+      const caption=element('span','word-native-shape-label',stringValue(label.text));
+      const x=(n:number)=>n/numeric(view.width)*100+'%';
+      const y=(n:number)=>n/numeric(view.height)*100+'%';
+      Object.assign(caption.style,{
+        left:x(numeric(bounds.left)),right:x(numeric(view.width)-numeric(bounds.right)),
+        top:y(numeric(bounds.top)),bottom:y(numeric(view.height)-numeric(bounds.bottom)),
+        padding:['top','right','bottom','left'].map(side=>numeric(insets[side])+'pt').join(' '),
+        color:stringValue(label.color),fontSize:(numeric(label.fontSize)||11)+'pt',
+        fontFamily:stringValue(label.fontFamily),fontWeight:label.bold?'bold':'normal',fontStyle:label.italic?'italic':'normal',
+        transform:'scale('+(drawing.flipH?-1:1)+','+(drawing.flipV?-1:1)+')',
+      });
+      frame.setAttribute('aria-label',frame.getAttribute('aria-label')+' '+caption.textContent);
+      frame.append(caption);
+    }
     rememberWordShape(frame, graph, drawing);
     if (edit?.transform) mountWordDrawingControls(frame, frame, drawing, width, height, edit.transform);
     if (edit && drawing.noAdjustHandles !== true) void mountWordShapeAdjustments(frame, graph, model, edit);

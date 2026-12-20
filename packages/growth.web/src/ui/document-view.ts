@@ -9158,6 +9158,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const destination=groups??tabs.find(tab=>tab.id==='home');
         destination?.groups.push(tools.group(['形状轮廓','Shape outline'],
           ...(list(obj(shape.geometryDetail).paths).some(path=>path.fill!=='none')?[
+            ...(shape.canEditShapeText ? [tools.form(['形状文字','Shape text'],'pencil',[
+              {id:'text',label:['文字','Text'],value:text(shape.text)},
+            ],v=>({kind:'word.setImageProperties',drawingId:shape.drawingId,shapeText:v.text}))] : []),
             tools.color(['形状填充','Shape fill'],text(shape.fill)||'#4472C4',shapeFill=>tools.dispatch({
               kind:'word.setImageProperties',drawingId:shape.drawingId,shapeFill
             })),

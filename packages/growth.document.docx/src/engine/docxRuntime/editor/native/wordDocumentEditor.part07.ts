@@ -26,6 +26,7 @@ import { photoProperties, vectorProperties } from '../../parser/wordPictureSourc
 import { wordPicturePart, writeWordPictureCrop, writeWordPictureGeometry, writeWordPictureStyle } from '../../wordPictures.js';
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
+import { setWordShapeText } from './wordTextBoxEditing.js';
 import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline, setWordShapeFill } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
@@ -1411,7 +1412,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         if (legacy.length === 1 && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
             && command.pictureStyle === undefined && command.crop === undefined && command.hidden === undefined
             && command.layerTarget === undefined && command.shapeAdjustment === undefined && command.shapePathPoint === undefined
-            && command.shapeVisibility === undefined && command.shapeFill===undefined && command.shapeOutline===undefined) {
+            && command.shapeVisibility === undefined && command.shapeFill===undefined && command.shapeOutline===undefined && command.shapeText===undefined) {
             updateWordLegacyDrawing(entries, documentPartPath, context, {
                 kind: 'word.updateDrawing',
                 drawingId: command.drawingId,
@@ -1457,6 +1458,10 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     const locks = standalone ? descendantElementsByLocalName(standalone, 'spLocks') : [];
     const locked = name => locks.some(node => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name)));
     if ((command.width !== undefined || command.height !== undefined) && locked('noResize')) throw new Error('This Word shape cannot be resized');
+    if (command.shapeText!==undefined) {
+        if (locked('noTextEdit')) throw new Error('This Word shape cannot be relabeled');
+        setWordShapeText(context,standalone,command.shapeText);
+    }
     if (operations.includes('noMove') && locked('noMove')) throw new Error('This Word shape cannot be moved');
     if (command.rotation !== undefined && locked('noRot')) throw new Error('This Word shape cannot be rotated');
     const floating = axisEdit || command.wrap !== undefined || command.behindText !== undefined

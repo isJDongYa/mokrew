@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { wordShapeTextNode } from '../../parser/wordTextBox.js';
 import { drawingShapeHandleAxes, readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { descendantElementsByLocalName, findParent, removeNode } from './wordDocumentEditor.part09.js';
@@ -55,7 +56,7 @@ export function setWordShapePathPoint(context, drawing, edit) {
     throw new TypeError('Invalid DOCX path point');
   }
   const shape = descendantElementsByLocalName(drawing, 'wsp')[0];
-  if (!shape || descendantElementsByLocalName(shape, 'txbxContent').length
+  if (!shape || (descendantElementsByLocalName(shape, 'txbxContent').length && !wordShapeTextNode(shape))
     || descendantElementsByLocalName(shape, 'spLocks').some(lock => ['1', 'true'].includes(attr(lock, 'noEditPoints')))) {
     throw new Error('The DOCX shape does not allow editing path points');
   }
@@ -118,7 +119,7 @@ export function setWordShapeAdjustment(drawing, adjustment) {
     throw new TypeError('Invalid DOCX shape adjustment');
   }
   const shape = descendantElementsByLocalName(drawing, 'wsp')[0];
-  if (!shape || descendantElementsByLocalName(shape, 'txbxContent').length
+  if (!shape || (descendantElementsByLocalName(shape, 'txbxContent').length && !wordShapeTextNode(shape))
     || descendantElementsByLocalName(shape, 'spLocks').some(node => ['1', 'true'].includes(attr(node, 'noAdjustHandles')))) {
     throw new Error('The DOCX shape does not allow editing adjustment handles');
   }
