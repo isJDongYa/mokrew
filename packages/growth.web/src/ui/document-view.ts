@@ -9001,7 +9001,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               const result=await get({view:'ocr',page,region,extractRegion:true},live);
               if(result.document.revision!==revision || document?.revision!==revision)
                 throw new Error(local(['文档已修改，请重新选取。','The document changed. Select again.']));
-              return {text:text(result.content.text),nativeCount:number(result.content.nativeCount),imageCount:number(result.content.imageCount)};
+              return {text:text(result.content.text),nativeCount:number(result.content.nativeCount),imageCount:number(result.content.imageCount),
+                recognized:list(result.content.recognized).map(row=>({text:text(row.text),confidence:number(row.confidence)}))};
             },async live=>revision===(await app.api<View>('document.status',scope,live)).revision);
           },restore);
         },

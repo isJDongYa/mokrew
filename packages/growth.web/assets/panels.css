@@ -10041,3 +10041,5 @@ button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
 .pdf-stamp-editor summary { cursor:pointer }
 .pdf-stamp-editor input { display:block; width:100%; margin-block:6px }
 .pdf-stamp-gallery button[hidden] { display:none }
+.pdf-region-summary { max-block-size: min(130px,25vh); overflow:auto }
+.pdf-region-summary .pdf-ocr-line { display:block; margin:0 14px 8px; overflow-wrap:anywhere }

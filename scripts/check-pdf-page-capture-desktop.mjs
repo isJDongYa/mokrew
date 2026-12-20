@@ -5,13 +5,17 @@ import {join} from 'node:path';
 
 const file='pdf-ui-visual-native-backgrounds-20261210.pdf';
 export const pdfPageCaptureFixtures=[file];
+const rounded='pdf-25-release-review-redaction-marks.pdf';
+export const roundedArtFixtures=[rounded];
+export const checkRoundedArt=ctx=>capture(ctx,rounded);
 const stage='.pdf-stage[data-page="1"]';
 const dialog='dialog.pdf-page-capture[open]';
 const button=label=>'button[aria-label="'+label+'"]';
 const reader='.document-reading-controls:not([hidden]) ';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 
-export async function checkPdfPageCaptureDesktop(ctx) {
+export const checkPdfPageCaptureDesktop=ctx=>capture(ctx,file);
+async function capture(ctx,file) {
   const {activeDocument,call,evaluate,hit,host,openOffice,project,resize,savedChecklistSamples:dir,shot,ui,until}=ctx;
   const path=join(project,file),original=readFileSync(path);
   await resize(1460,980);

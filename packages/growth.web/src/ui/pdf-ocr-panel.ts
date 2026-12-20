@@ -436,7 +436,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
 }
 
 export function showPdfRegionText(app:Workbench,page:number,lifetime:AbortSignal,clear:()=>void,
-  extract:(signal:AbortSignal)=>Promise<{text:string;nativeCount:number;imageCount:number}>,
+  extract:(signal:AbortSignal)=>Promise<{text:string;nativeCount:number;imageCount:number;recognized:{text:string;confidence:number}[]}>,
   current:(signal:AbortSignal)=>Promise<boolean>) {
   if(lifetime.aborted){clear();return}
   const t=(zh:string,en:string)=>officeLabel(app,[zh,en]);
@@ -468,7 +468,9 @@ export function showPdfRegionText(app:Workbench,page:number,lifetime:AbortSignal
   copy.disabled=true;
   field.addEventListener('input',()=>{copy.disabled=!field.value.trim()});
   controls.append(note,copy);
-  panel.append(heading,state,field,controls);
+  const report=element('div','pdf-region-summary');
+  report.append(state);
+  panel.append(heading,report,field,controls);
   lifetime.addEventListener('abort',close,{once:true});
   panel.addEventListener('close',()=>{
     request.abort();lifetime.removeEventListener('abort',close);
@@ -483,6 +485,16 @@ export function showPdfRegionText(app:Workbench,page:number,lifetime:AbortSignal
     }
     state.textContent=t('原生文字 '+result.nativeCount+' 段 · 图像识别 '+result.imageCount+' 段',
       'Native text '+result.nativeCount+' · From images '+result.imageCount);
+    const uncertain=result.recognized.filter(item=>item.confidence<lowConfidence);
+    if(uncertain.length){
+      const note=element('div','pdf-ocr-line');
+      note.dataset.lowConfidence='true';
+      note.setAttribute('role','note');
+      note.append(element('strong','',t('低置信度，请核对原图','Low confidence. Check against the original.')));
+      for(const item of uncertain)
+        note.append(element('div','',Math.round(item.confidence*100)+'% · '+item.text));
+      report.append(note);
+    }
     field.disabled=copy.disabled=false;
     field.focus();
   }).catch(e=>{if(!signal.aborted)state.textContent=e instanceof Error?e.message:String(e)});

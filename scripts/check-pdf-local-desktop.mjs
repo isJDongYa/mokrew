@@ -5030,3 +5030,102 @@ async function checkOcrConfirmation(ctx,editable){
   }
   console.log(code,'verified',text,saved.length);
 }
+
+const ticket1='pdf-core-mokrew-k222-public-invoice-122543cc1bad.pdf';
+const ticket2='pdf-core-mokrew-k222-public-invoice2-beed7e9e2ebb.pdf';
+const lowAmount='pdf-core-mokrew-k170-vision-anchors-20261214-9bd3.pdf';
+export const publicSamples=[ticket1,ticket2];
+export const confidenceSamples=[lowAmount];
+export const checkPublicSamples=ctx=>checkRegionSources(ctx,false);
+export const checkConfidence=ctx=>checkRegionSources(ctx,true);
+async function checkRegionSources(ctx,amount){
+  const {activeDocument,evaluate,hit,host,openOffice,project,resize,savedChecklistSamples:out,shot,ui,until,valueOf}=ctx;
+  const {writeFileSync}=await import('node:fs');
+  const dialog='.pdf-region-text[open] ';
+  const note=dialog+'[data-low-confidence]';
+  const native=process.env.MOKREW_PDF_NATIVE_REGION_COPY==='1';
+  const seen=[];
+  await resize(1460,980);
+  await owner(ctx);
+  for(const [i,file] of (amount?confidenceSamples:publicSamples).entries()){
+    const n=amount?4:1;
+    const data=readFileSync(join(project,file));
+    await openOffice(file,page(1));
+    if(n>1)await valueOf('.document-reading-controls:not([hidden]) input[type=number]',String(n));
+    await hit('fit page',action('适应整页'));
+    if(await evaluate('!!'+ui('button.document-mode[aria-label="编辑"]')))await hit('edit','button.document-mode[aria-label="编辑"]');
+    await waitPage(ctx,n);
+    const id=await activeDocument();
+    const state=()=>host.runtime.dispatch('document.status',{id});
+    const before=await state();
+    if(!amount){
+      await search(ctx,'增值税',1);
+      assert.match(await evaluate(ui(row(1))+'.innerText'),/增值税/);
+      await shot('public-search-'+i);
+      await hit('dismiss results',panel+action('关闭查找结果'));
+    }
+    await hit('local tools',tab('工具'));
+    await pointClick(ctx,await expose(ctx,'区域取字'));
+    await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfDrawing==="ocr-area"'),'select part of the current PDF');
+    const coordinates=amount?[3,213,357,3,360,216,4]:[80,656,513,347,595.3,841.9,1];
+    await paperDrag(ctx,...coordinates);
+    const text=await until(()=>evaluate(ui(dialog+'textarea:enabled')+'?.value'),'recognize selected image',45000)
+      .catch(async e=>{throw new Error(e.message+' '+await evaluate(ui(dialog+'[role=status]')+'?.innerText'))});
+    const warning=await evaluate(ui(note)+'?.textContent');
+    const summary=await evaluate(ui(dialog+'[role=status]')+'.innerText');
+    const item={file,coordinates,text,summary,warning,native};
+    console.log(JSON.stringify(item));
+    assert.match(summary,/图像识别 [1-9]/);
+    seen.push(item);
+    writeFileSync(join(out,'selected-regions.json'),JSON.stringify(seen,null,2));
+    await shot('pdf-region-original-'+i);
+    if(amount)assert.match(warning??'',/低置信度/);
+    const copy=dialog+action('复制文字');
+    if(native){
+      const sample=text.split('\n').map(line=>line.trim()).find(line=>line.length>=4);
+      assert.ok(sample);
+      const keeper=spawn(process.env.MOKREW_PDF_MACOS_IME_HELPER,['--test-clipboard',sample],{stdio:['pipe','pipe','inherit']});
+      const done=once(keeper,'close'),lines=createInterface({input:keeper.stdout})[Symbol.asyncIterator]();
+      try{
+        assert.equal((await lines.next()).value,'ready clipboard');
+        await evaluate(ui(dialog+'textarea')+'.value='+JSON.stringify(sample)+';'+ui(dialog+'textarea')+'.dispatchEvent(new Event("input",{bubbles:true}))');
+        await hit('copy one public sample line to the macOS pasteboard',copy);
+        await until(()=>evaluate(ui(dialog+'[role=status]')+'?.innerText.includes("已复制")'),'copy region to macOS');
+        keeper.stdin.write(sample+'\n');
+        assert.equal((await lines.next()).value,'matched clipboard');
+        console.log('matched clipboard',sample);
+      }finally{
+        keeper.stdin.end('stop\n');
+        assert.equal((await done)[0],0);
+      }
+    }else{
+      await evaluate('Object.defineProperty(navigator.clipboard,"writeText",{configurable:true,value:async value=>{window.regionTextCopy=value}})');
+      try{
+        await hit('copy entire text to isolated text sink',copy);
+        await until(()=>evaluate('window.regionTextCopy==='+JSON.stringify(text)),'match complete PDF OCR text');
+      }finally{await evaluate('delete navigator.clipboard.writeText;delete window.regionTextCopy')}
+    }
+    assert.equal(await evaluate(ui(note)+'?.textContent'),warning);
+    await shot('pdf-region-copy-'+i);
+    await key(ctx,'Escape',27);
+    await until(()=>evaluate('!'+ui(dialog.trim())),'close region');
+    assert.deepEqual(await state(),before);
+    assert.deepEqual(readFileSync(join(project,file)),data);
+    await closeCurrent(ctx,file);
+    if(!amount&&!native&&i===0){
+      const other='independent-sample-copy.pdf';
+      copyFileSync(join(project,file),join(project,other));
+      await refreshFiles(ctx);
+      await openOffice(other,page(1));
+      const otherId=await activeDocument();
+      assert.notEqual(otherId,id);
+      const rows=await read(ctx);
+      assert.match(rows.map(r=>r.text).join(''),/增值税/);
+      const initial=await host.runtime.dispatch('document.status',{id:otherId});
+      await shot('pdf-duplicate-public-sample');
+      await closeCurrent(ctx,other);
+      assert.equal(initial.dirty,false);
+      for(const f of [file,other])assert.deepEqual(readFileSync(join(project,f)),data);
+    }
+  }
+}
