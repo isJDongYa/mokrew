@@ -8,7 +8,7 @@ export type WordFileAction = MenuAction & {
   protectedCopy?: MenuAction;
   otherFormat?: MenuAction;
   fileCommand?: 'new' | 'open' | 'save' | 'saveAs' | 'pdf' | 'image' | 'print' | 'preview' | 'protect' |
-    'history' | 'reviewCopy' | 'inspect' | 'final' | 'download' | 'preferences';
+    'history' | 'compress' | 'reviewCopy' | 'inspect' | 'final' | 'download' | 'preferences';
 };
 
 export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: WordFileAction[],
@@ -38,7 +38,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     // opens a modal. A file switch manages its own focus.
     if (action === create || action === saveWord || action === command('save') || action === print || action === preview ||
         action === manual || action === pdf || action === image || action === originalImages || action === saveAs || action === saveAs?.otherFormat ||
-        action === protect || action === protect?.protectedCopy || action === history || action === command('final') ||
+        action === protect || action === protect?.protectedCopy || action === history || action === command('compress') || action === command('final') ||
         action === command('preferences') || protect?.children?.includes(action) || history?.children?.includes(action)) cancel();
     action.run();
   }
@@ -129,7 +129,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     }
   }
   group(create, load, command('save'), saveAs, pdf, image, print, preview);
-  group(protect, command('final'), history, copy, command('inspect'), command('download'));
+  group(protect, command('final'), history, command('compress'), copy, command('inspect'), command('download'));
   group(...[...pool].filter(item=>item.fileCommand!=='preferences'));
   group(command('preferences'));
   const first = (box: HTMLElement) => box.querySelector<HTMLButtonElement>('[role=menuitem]:enabled');

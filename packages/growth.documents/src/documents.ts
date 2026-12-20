@@ -2712,7 +2712,7 @@ export class Documents {
       ...('written' in converted?{written:converted.written}:{})};
   }
 
-  async saveOfficeCopy(id: string, target: string, kind: 'word-backup' | 'word-reviewed' | 'word-conformance' | 'word-container' | 'xlsx-backup' | 'pptx-backup',
+  async saveOfficeCopy(id: string, target: string, kind: 'word-backup' | 'word-reviewed' | 'word-conformance' | 'word-container' | 'word-compressed' | 'xlsx-backup' | 'pptx-backup',
     request: Fields, signal: AbortSignal) {
     const entry = this.get(id);
     const format = kind === 'xlsx-backup' ? 'xlsx' : kind === 'pptx-backup' ? 'pptx' : 'docx';
@@ -2730,6 +2730,11 @@ export class Documents {
       if (snapshot.state !== 'available' || snapshot.file.version !== request.version) throw new Error('备份已变更，请刷新后选择');
       bytes = snapshot.bytes;
       if (kind === 'word-backup') await this.assertWordDestination(entry, target, signal, bytes);
+    } else if(kind==='word-compressed'){
+      const engine=await this.assertWordDestination(entry,target,signal);
+      await engine.project(id,{view:'word-compression',pictures:request.pictures,whole:request.whole,discard:request.discard,
+        publish:(data:Uint8Array)=>{bytes=Buffer.from(data)}},signal);
+      if(!bytes?.length)throw new Error('无法生成压缩副本。');
     } else if(kind==='word-container'){
       const engine=await this.engine(entry);
       await engine.project(id,{view:'word-container',target:extname(target).toLowerCase(),
@@ -3796,6 +3801,7 @@ export const documentOperations = {
       return owner.savePresentationAssembly(id,owner.tools.path(context,args.path),args,context,signal);
     }
     if (args.copy === 'word-backup' || args.copy === 'word-reviewed' || args.copy === 'word-container' || args.copy === 'word-conformance'
+      || args.copy === 'word-compressed'
       || args.copy === 'xlsx-backup' || args.copy === 'pptx-backup') {
       if (args.path === undefined) throw new Error('请先选择保存副本的位置');
       return owner.saveOfficeCopy(id, owner.tools.path(owner.context(args, signal), args.path), args.copy, args, signal);

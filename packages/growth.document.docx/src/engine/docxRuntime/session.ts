@@ -756,6 +756,35 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       const xml = documentAst.xmlParts.find(part => part.path === chosen.path) ?? readDocxXmlPart(chosen.path, sourceEntries);
       return sourceAttributes(xml, sessionId + '/' + revision, chosen, working, request, signal);
     },
+    compressCopy({pictures,whole,discard,publish},signal) {
+      requireOpen();
+      signal?.throwIfAborted();
+      const {container,word}=documentAst;
+      if(encryptedSource||container.identity!=='document'||container.signatureInspection.signatures.length||
+          word.settings?.documentProtection?.enforcement||word.trackChanges)
+        throw new Error('请使用未加密、未签名、未受保护且未开启修订的 DOCX 文件。');
+      if(!Array.isArray(pictures)||typeof whole!=='boolean'||typeof discard!=='boolean'||!whole&&!pictures.length)
+        throw new Error('请选择压缩方式和图片。');
+      // Rebuild just the native raster replacements. No arbitrary caller
+      // command is executed and no edits are published into the source.
+      const seen=new Set();
+      const commands=pictures.map(({drawingId,base64,mimeType})=>{
+        if(typeof drawingId!=='string'||!drawingId||seen.has(drawingId)||typeof base64!=='string'||
+            (mimeType!=='image/png'&&mimeType!=='image/jpeg'))throw new Error('图片压缩目标无效。');
+        seen.add(drawingId);
+        return {kind:'word.replaceImage',drawingId,base64,mimeType,preservePhotoSource:!discard,
+          fileName:'image-'+drawingId+(mimeType==='image/png'?'.png':'.jpg'),
+          ...(discard?{crop:{top:0,bottom:0,left:0,right:0}}:{})};
+      });
+      const candidate=commands.length?execute({kind:'document.batch',commands},signal).working:snapshot();
+      signal?.throwIfAborted();
+      // Repack the whole package only on request. Picture-only mode retains
+      // original compressed payloads for every unchanged part.
+      const bytes=compileDocxArchive(candidate.ast,candidate.sourceEntries,'incremental',whole?undefined:originals,whole?9:6);
+      signal?.throwIfAborted();
+      if(typeof publish==='function')publish(bytes);
+      return {sourceSize:sourceByteLength,size:bytes.byteLength};
+    },
     publishWordContainer(target,publish,signal) {
       requireOpen();
       signal?.throwIfAborted();

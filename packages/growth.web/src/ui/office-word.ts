@@ -2097,6 +2097,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       textTools().group,
       tools.group(['本地文档','Local document'],
         pictureBatchMenu(view,word.trackChanges===true||protection.enforcement===true),
+        view.compressWordCopy&&tools.action(['文件压缩','Compress file'],'minimize-2',view.compressWordCopy),
         documentOutput,
         view.wordExportPdf && tools.primary(tools.action(['输出为 PDF','Export PDF'],'file-down',view.wordExportPdf)),
         view.wordExportPdf && tools.menu(['输出工具','Export tools'],'folder-output',[

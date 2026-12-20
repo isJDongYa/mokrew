@@ -22,6 +22,7 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   inspectSourceAttributes(request: Record<string, unknown>, signal?: AbortSignal): WordSourceAttributes;
   convertConformance(target: WordConformance, publish: ((bytes: Uint8Array) => void) | undefined,
     password?: string, signal?: AbortSignal): Promise<WordConversion>;
+  compressCopy(request:Record<string,unknown>,signal?:AbortSignal):{sourceSize:number;size:number};
   publishWordContainer(target:'.docx'|'.dotx',publish:(bytes:Uint8Array)=>void,signal?:AbortSignal):void;
   composePages(request: Record<string, unknown>, signal?: AbortSignal): void;
   previewMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl): unknown;
@@ -105,6 +106,10 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
       if (request.view === 'word-source-attributes') {
         if (!native) throw new Error('Word 文档没有可检查的原生封装');
         return (native as WordSession).inspectSourceAttributes(request, signal);
+      }
+      if (request.view === 'word-compression') {
+        if(!native||source.password!==undefined)throw new Error('请选择未加密的本地 DOCX 文稿。');
+        return (native as WordSession).compressCopy(request,signal);
       }
       if (request.view === 'word-container') {
         const {target,publish}=request;

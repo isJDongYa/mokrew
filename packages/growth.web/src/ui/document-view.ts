@@ -354,7 +354,7 @@ import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
 import { renderWordWatermark } from './word-watermark.js';
 import { pictureStyleTool, openWordPictureStyle } from './word-picture-style.js';
 import {pickTransparentColor} from './word-picture-retouch.js';
-import { wordPictureBatch } from './word-picture-batch.js';
+import { wordPictureBatch, type WordPictureTask } from './word-picture-batch.js';
 import { wordPictureLayers, mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
 import type { WordDrawingControls } from './word-picture.js';
 import { openWordPageNumbers, openWordPageStory, pageNumberBoundary, paperPageNumbers, wordPageStoryTarget, wordStoryTab } from './word-page-story.js';
@@ -4204,6 +4204,63 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   wordBackupStatus.hidden=true;
   wordBackupStatus.onmousedown=event=>{if(event.button===0)event.preventDefault()};
   status.insertBefore(wordBackupStatus,wordDirtyStatus);
+  function compressWordCopy() {
+    app.act(async()=>{
+      await commitInput(true);await pendingMutation;
+      if(disposed||document?.format!=='docx')return;
+      const pkg=obj(snapshot.wordPackage);
+      if(pkg.identity!=='document'||pkg.encryptedSource===true||list(pkg.signatures).length||
+          wordStoryEdit||wordFinal()||obj(snapshot.word).trackChanges===true||
+          obj(obj(obj(snapshot.word).settings).documentProtection).enforcement===true)
+        throw new Error(local(['请在未加密、未签名、未受保护且未开启修订的 DOCX 正文中使用。','Use an unsigned, unprotected DOCX body with change tracking off.']));
+      processWordPictures('compress','',true);
+    });
+  }
+  function processWordPictures(task:WordPictureTask,id:string,copy=false) {
+    const word=obj(snapshot.word),revision=document?.revision,signal=request?.signal;
+    const valid=()=>!disposed&&document?.revision===revision&&(copy||wordEditable())&&!wordStoryEdit
+      &&word.trackChanges!==true&&obj(obj(word.settings).documentProtection).enforcement!==true;
+    if(!valid()||!signal||signal.aborted)return;
+    wordPictureBatch(tools,word,task,id,{signal,valid,
+      copy:copy?{
+        measure:async(plan,cancel)=>{
+          const result=await app.api<{document:View;content:{sourceSize:number;size:number}}>('document.preview',
+            {...scope,view:'word-compression',...plan},cancel);
+          if(result.document.revision!==revision||!valid())throw new Error(local(['文稿已更改，请重新选择。','The document changed. Select it again.']));
+          return result.content;
+        },
+        save:(plan,finish)=>{
+          const title=local(['另存压缩副本','Save compressed copy']);
+          const name=document!.name.replace(/\.do[ct][xm]$/iu,'')+local(['-压缩','-compressed'])+'.docx';
+          let saved:string|undefined;
+          openPathPicker(app,{workspace:scope.workspace,title,kind:'save',name,path:document?.path,accept:app.tr('save'),
+            confirm:async([path])=>{
+              if(!valid())throw new Error(local(['文稿已更改，请重新选择。','The document changed. Select it again.']));
+              if(path===document?.path)throw new Error(local(['请使用其他名称，保留原稿。','Choose a different name to keep the source.']));
+              const result=await app.api<{path:string}>('document.save',
+                {...scope,path,revision,copy:'word-compressed',...plan},signal);
+              saved=result.path;
+            },
+            accepted:async()=>{if(saved){finish();app.refreshFiles([saved]);await openWordVersionCopy(saved)}},
+          });
+        },
+      }:undefined,
+      save(pictures,single){
+        if(!valid()||!pictures.length)return;
+        const title=local(['导出图片','Export pictures']);
+        const confirm=async([path]:[string,...string[]])=>{
+          if(!valid())throw new Error(local(['文档已变化，请重新选择图片。','The document changed. Select pictures again.']));
+          const result=await app.api<{paths:string[]}>('document.save',
+            {...scope,copy:'word-pictures',revision,path,pictures,directory:!single},signal);
+          if(single&&result.paths[0]!==path)app.alert(local(['已保存为 ','Saved as '])+result.paths[0]);
+        };
+        const options={workspace:scope.workspace,title,confirm,accept:local(['导出','Export'])};
+        openPathPicker(app,single?{...options,kind:'save',name:pictures[0]!.name,path:document?.path}
+          :{...options,kind:'directory',initialDirectory:document?.path?.replace(/[\\/][^\\/]+$/u,'')});
+      },
+      read:resource=>app.api<{mime:string;base64:string}>('document.resource',{...scope,resource,revision},signal)});
+  }
+
   function fileCommands():WordFileAction[] {
     if(!document)return [];
     const item = document;
@@ -4272,6 +4329,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           {label:local(['备份管理','Manage backups']),icon:'files',run:wordVersions('manage')},
           {label:local(['本地历史版本','Local version history']),icon:'history',run:wordVersions('history')},
         ],
+      }, {
+        fileCommand:'compress' as const,label:local(['文件压缩','Compress file']),icon:'minimize-2',run:compressWordCopy,
       }, {
         fileCommand: 'reviewCopy' as const, label: local(['保存审阅副本', 'Save reviewed copy']), icon: 'files', run: () => app.act(async () => {
           commitInput();
@@ -6903,27 +6962,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const valid=()=>!disposed&&wordEditable()&&document?.revision===revision&&wordTarget.picture?.drawingId===id;
       pickTransparentColor(tools,picture,view.wordPictureImage?.(id)??null,signal,valid);
     },
-    processWordPictures(task,id) {
-      const word=obj(snapshot.word),revision=document?.revision,signal=request?.signal;
-      const valid=()=>!disposed&&document?.revision===revision&&wordEditable()&&!wordStoryEdit
-        &&word.trackChanges!==true&&obj(obj(word.settings).documentProtection).enforcement!==true;
-      if(!valid()||!signal||signal.aborted)return;
-      wordPictureBatch(tools,word,task,id,{signal,valid,
-        save(pictures,single){
-          if(!valid()||!pictures.length)return;
-          const title=local(['导出图片','Export pictures']);
-          const confirm=async([path]:[string,...string[]])=>{
-            if(!valid())throw new Error(local(['文档已变化，请重新选择图片。','The document changed. Select pictures again.']));
-            const result=await app.api<{paths:string[]}>('document.save',
-              {...scope,copy:'word-pictures',revision,path,pictures,directory:!single},signal);
-            if(single&&result.paths[0]!==path)app.alert(local(['已保存为 ','Saved as '])+result.paths[0]);
-          };
-          const options={workspace:scope.workspace,title,confirm,accept:local(['导出','Export'])};
-          openPathPicker(app,single?{...options,kind:'save',name:pictures[0]!.name,path:document?.path}
-            :{...options,kind:'directory',initialDirectory:document?.path?.replace(/[\\/][^\\/]+$/u,'')});
-        },
-        read:resource=>app.api<{mime:string;base64:string}>('document.resource',{...scope,resource,revision},signal)});
-    },
+    processWordPictures,
+    compressWordCopy,
     wordPictureImage: id=>documentRoot.querySelector<HTMLImageElement>('[data-word-picture="'+CSS.escape(id)+'"] .word-picture-surface > img'),
     previewWordWrap: (drawingId, wrap) => {
       if (!wrap || !wordEditable()) { wrapPreview.clear(); return }
