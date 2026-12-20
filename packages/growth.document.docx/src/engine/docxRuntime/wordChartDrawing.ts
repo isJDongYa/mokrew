@@ -1,5 +1,8 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
+import type { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
 import type { NativeElement as Element } from './editor/native/wordNodes.js';
 
 export const selectedChartRelationship = Symbol('selected DOCX chart relationship');
@@ -172,7 +175,107 @@ function editTable(model:Table,main:string,request:TableChange) {
   table.children[i]=other.node; table.children[j]=row.node;
 }
 
-function matchShape(member:Element,namespace:string,depth=0) {
+const contentNamespace='http://schemas.microsoft.com/office/drawing/2010/chartDrawing';
+type ResolveInk=(id:string)=>ReturnType<typeof parseInkMl>;
+type ContentIdentity={id:string;name:string;relationshipId:string};
+type Content={node:Element;parent:Element;value:ContentIdentity & {published:boolean;mode?:string;locked:boolean;ink?:ReturnType<typeof parseInkMl>;
+  offset?:{x:number;y:number};extent?:{cx:number;cy:number}}};
+type Projection={native:(node:Element)=>Element;resolve?:ResolveInk};
+
+function drawingProjection(root:Element,namespace:string,resolve?:ResolveInk){
+  const sources=new WeakMap<Element,Element>();
+  const {shapes,drawing,relations}=family(namespace);
+  const supported=new Set([namespace,shapes,drawing,relations,ns.drawing2010,contentNamespace,tableNamespace,ns.math,ns.strictMath]);
+  const projected:{children:Element[]}=processMarkupCompatibility({kind:'document',children:[root]},supported,{
+    validateOrder:true,
+    onElement(source:Element,view:Element){sources.set(view,source)},
+  });
+  const native=(node:Element)=>{
+    const original=sources.get(node);
+    if (!original) throw new Error('Missing chart drawing source');
+    return original;
+  };
+  const selected=projected.children[0];
+  if (!selected) throw new Error('Missing active chart drawing');
+  return {root:selected,view:{native,resolve}};
+}
+
+function chartContent(node:Element,parent:Element,namespace:string,view:Projection):Content {
+  const {drawing,relations}=family(namespace);
+  const fields=['nvContentPartPr','nvPr','xfrm','extLst'];
+  let previous=-1;
+  for (const part of elements(node)){
+    const index=fields.indexOf(part.name.localName);
+    if (part.name.namespaceUri!==contentNamespace || index<=previous) throw new Error('Unexpected chart content properties');
+    previous=index;
+  }
+  const props=one(node,contentNamespace,fields[0]!);
+  const descriptor=one(props,contentNamespace,'cNvPr');
+  const options=one(props,contentNamespace,'cNvContentPartPr');
+  const restrictions=one(options,ns.drawing2010,'cpLocks');
+  const publishing=one(node,contentNamespace,'nvPr');
+  const transform=one(node,contentNamespace,'xfrm');
+  const relationshipId=getOoxmlAttribute(node,relations,'id');
+  const id=attr(descriptor,'id'),name=attr(descriptor,'name'),mode=attr(node,'bwMode');
+  if (!relationshipId || props && (!descriptor || elements(props)[0]!==descriptor ||
+       elements(props).length!==(options?2:1) || !id || !/^\+?\d+$/u.test(id.trim()) || Number(id)>4294967295 || name===undefined) ||
+      options && elements(options).filter(c=>local(c)==='cpLocks').length!==(restrictions?1:0) ||
+      mode!==undefined && !['clr','auto','gray','ltGray','invGray','grayWhite','blackGray','blackWhite','black','white','hidden'].includes(mode))
+    throw new Error('Invalid chart content reference');
+  const number=(element:Element,key:string,signed=false)=>{
+    const raw=attr(element,key)?.trim();
+    if (!raw || !/^[+-]?\d+$/u.test(raw) || +raw<(signed?-27273042329600:0) || +raw>27273042316900)
+      throw new Error('Invalid chart content coordinate');
+    return Number(raw);
+  };
+  const position=one(transform,drawing,'off'),size=one(transform,drawing,'ext');
+  if (elements(transform).length!==Number(!!position)+Number(!!size) || position && elements(transform)[0]!==position)
+    throw new Error('Unexpected chart content transform');
+  const source=view.native(node);
+  const locked=!id || !view.native(parent).children.includes(source) || !!restrictions && flag(restrictions,'noSelect',false);
+  const ink=view.resolve?.(relationshipId);
+  return {node:source,parent:view.native(parent),value:{id:id??'',name:name??'',relationshipId,locked,published:!!publishing && flag(publishing,'fPublished',false),
+    ...(mode?{mode}:{}),...(position?{offset:{x:number(position,'x',true),y:number(position,'y',true)}}:{}),
+    ...(size?{extent:{cx:number(size,'cx'),cy:number(size,'cy')}}:{}),...(ink?{ink}:{})}};
+}
+
+function chartEquations(body:Element|undefined,drawing:string) {
+  const math=drawing===ns.strictDrawingml?ns.strictMath:ns.math;
+  const result:Array<Array<{text:string}|{ast:ReturnType<typeof parseOfficeMathElement>}>>=[];
+  for (const paragraph of elements(body)) {
+    if (paragraph.name.namespaceUri!==drawing || local(paragraph)!=='p') continue;
+    const parts:typeof result[number]=[];
+    let formula=false;
+    for(const run of elements(paragraph)){
+      if (run.name.namespaceUri===drawing) {
+        if (local(run)==='br') parts.push({text:'\n'});
+        if (local(run)==='r' || local(run)==='fld'){
+          const text=one(run,drawing,'t')?.children.map(c=>c.kind==='text'?c.value:'').join('');
+          if (text) parts.push({text});
+        }
+      } else if(run.name.namespaceUri===ns.drawing2010 && local(run)==='m') {
+        const [equation,...siblings]=elements(run);
+        if (!equation || siblings.length || equation.name.namespaceUri!==math || !['oMath','oMathPara'].includes(equation.name.localName))
+          throw new Error('Invalid chart math root');
+        const pending=[equation];
+        for (let i=0;i<pending.length;i++){
+          const item=pending[i]!;
+          if (item.name.namespaceUri!==math && item.name.namespaceUri!==drawing ||
+              item.name.namespaceUri===math && (['cGp','cGpRule','cSp','rSp','rSpRule','mcJc'].includes(item.name.localName) ||
+                  local(item)==='r' && !one(item,math,'t')))
+            throw new Error('Invalid chart math element');
+          for (const child of elements(item)) pending.push(child);
+        }
+        parts.push({ast:parseOfficeMathElement(equation)});
+        formula=true;
+      }
+    }
+    if (formula) result.push(parts);
+  }
+  return result;
+}
+
+function matchShape(member:Element,namespace:string,view:Projection,depth=0) {
   const {drawing,shapes}=family(namespace),kind=local(member)!;
   const spec=objectKinds.get(kind);
   if(!spec||depth>128||member.name.namespaceUri!==shapes)
@@ -194,8 +297,13 @@ function matchShape(member:Element,namespace:string,depth=0) {
       index++;
     }else if(!optional)throw new Error('Missing DOCX chart drawing '+name);
   }
+  const content:Content[]=[];
   if(kind==='grpSp'){
-    for(const child of body.slice(index))matchShape(child,namespace,depth+1);
+    for(const child of body.slice(index)){
+      if (child.name.namespaceUri===contentNamespace && local(child)==='contentPart')
+        content.push(chartContent(child,member,namespace,view));
+      else matchShape(child,namespace,view,depth+1);
+    }
   }else if(index!==body.length)throw new Error('Unexpected DOCX chart drawing content');
   const id=attr(descriptor,'id'),name=attr(descriptor,'name');
   if(!id||!/^\+?\d+$/u.test(id.trim())||Number(id)>4294967295||name===undefined)
@@ -205,8 +313,13 @@ function matchShape(member:Element,namespace:string,depth=0) {
     ...(kind==='sp'?{locksText:flag(member,'fLocksText',true),textLink:attr(member,'textlink')}:{}),
     ...(kind==='pic'||attr(member,'macro')!==undefined?{macro:attr(member,'macro')??''}:{}),
   };
-  const table=kind==='graphicFrame'?tableModel(member,drawing):undefined;
-  return {descriptor,table,info:{id,name,kind,...data,...(table?{table:tableSummary(table,drawing)}:{})}};
+  const table=kind==='graphicFrame'?tableModel(view.native(member),drawing):undefined;
+  const equations=kind==='sp'?chartEquations(one(member,shapes,'txBody'),drawing):[];
+  const locks=one(nonVisual,drawing,'grpSpLocks');
+  if (locks && flag(locks,'noSelect',false)) for(const c of content)c.value.locked=true;
+  return {descriptor:view.native(descriptor),table,content,info:{id,name,kind,...data,
+    ...(equations.length?{equations}:{}),...(content.length?{contentParts:content.map(c=>c.value)}:{}),
+    ...(table?{table:tableSummary(table,drawing)}:{})}};
 }
 function point(marker:Element|undefined,namespace:string) {
   const axes=elements(marker);
@@ -221,11 +334,12 @@ function point(marker:Element|undefined,namespace:string) {
   if (x>=0 && x<=1 && y>=0 && y<=1) return {x,y};
 }
 
-function parts(root:Element,namespace:string) {
+function parts(root:Element,namespace:string,resolve?:ResolveInk) {
   if (root?.name.namespaceUri!==namespace || local(root)!=='userShapes') throw new Error('Wrong DOCX chart drawing root');
   if (getOoxmlAttribute(root,family(namespace).relations,"id")!==undefined) throw new Error("Invalid chart drawing root reference");
   const stride=family(namespace).shapes;
-  return elements(root).map(anchor=>{
+  const selection=drawingProjection(root,namespace,resolve);
+  return elements(selection.root).map(anchor=>{
     if (anchor.name.namespaceUri!==stride || !['relSizeAnchor','absSizeAnchor'].includes(anchor.name.localName))
       throw new Error('Unknown DOCX chart drawing anchor');
     const [start,end,member,...remainder]=elements(anchor);
@@ -243,23 +357,33 @@ function parts(root:Element,namespace:string) {
     const width=extent('cx'),height=extent('cy');
     if(!from||(relative?!to:!(width>=0&&height>=0)||elements(end).length>0))
       throw new Error('Invalid DOCX chart drawing marker');
-    const {descriptor,info:properties,table}=matchShape(member,namespace);
+    const {descriptor,info:properties,table,content}=matchShape(member,namespace,selection.view);
     const info={...properties,from,...(relative?{to}:{extentEmu:{width,height}})};
-    return {info,descriptor,anchor,table};
+    return {info,descriptor,anchor:selection.view.native(anchor),table,content};
   });
 }
 
-export function chartDrawingMembers(root:Element,namespace:string) {
-  return parts(root,namespace).map(m=>m.info);
+export function chartDrawingMembers(root:Element,namespace:string,resolve?:ResolveInk) {
+  return parts(root,namespace,resolve).map(m=>m.info);
 }
 
-type Change={id:string;expectedName:string;table?:TableChange;name?:string;position?:{x:number;y:number}};
+type Change={id:string;expectedName:string;removeContent?:ContentIdentity;table?:TableChange;name?:string;position?:{x:number;y:number}};
 export function editChartDrawing(root:Element,namespace:string,change:Change) {
   const matches=parts(root,namespace).filter(m=>m.info.id===change?.id);
   const match=matches[0];
   if (!match || matches.length!==1 || match.info.name!==change.expectedName)
     throw new Error('A unique current chart drawing member is required');
   const {info,descriptor,anchor}=match;
+  if (change.removeContent!==undefined){
+    const request=change.removeContent;
+    const matches=match.content.filter(c=>c.value.id===request?.id);
+    const current=matches[0];
+    if (!current || matches.length!==1 || current.value.locked || current.value.name!==request.name ||
+        current.value.relationshipId!==request.relationshipId || Object.keys(change).some(key=>!['id','expectedName','removeContent'].includes(key)))
+      throw new Error('请单独选择一个可编辑的图表墨迹');
+    current.parent.children.splice(current.parent.children.indexOf(current.node),1);
+    return;
+  }
   if (change.table!==undefined) {
     if (!match.table || Object.keys(change).some(k=>!['id','expectedName','table'].includes(k)))
       throw new Error('Select a single unmerged table with unique row and column identifiers');

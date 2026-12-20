@@ -905,6 +905,7 @@ try {
       otherFormats: ['./check-docx-save-formats-desktop.mjs','fixtures','otherFormats'],
       webSplitEdit: ['./check-docx-view-ribbon-desktop.mjs','book','webSplitEdit'],
       verticalSplitEdit: ['./check-docx-view-ribbon-desktop.mjs','book','verticalSplitEdit'],
+      chartAnnotations: ['./check-docx-chart-extensions-desktop.mjs','book','annotations'],
       thesis: ['./check-docx-thesis-desktop.mjs','book','thesis'],
       nativeFlowThesis: ['./check-docx-thesis-desktop.mjs','book','nativeFlowThesis'],
       legacyPreconditions: ['./check-docx-developer-desktop.mjs','book','legacyPreconditions'],

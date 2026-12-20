@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordDrawing.mjs
 import { OOXML_NAMESPACE, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
+import { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { diagramSources, diagramDefinition } from '../wordDiagramOptions.js';
 import { chartDrawingLink, chartDrawingMembers } from '../wordChartDrawing.js';
@@ -71,7 +72,17 @@ export function parseWordChartContent(pkg, partPath, palette = {}) {
             userShapes.partPath=part;
             try {
                 const source = pkg.readXmlPart?.(part)?.tree ?? parseOoxmlXml(pkg.readText(part));
-                userShapes.members=chartDrawingMembers(firstElement(source),root.name.namespaceUri);
+                userShapes.members=chartDrawingMembers(firstElement(source),root.name.namespaceUri,id=>{
+                    const references=pkg.relationshipsBySource ? pkg.relationshipsBySource.get(part) ?? []
+                        : [...parseRelationships(pkg,part).values()].map(rel=>({...rel,resolvedTarget:rel.target}));
+                    const matches=references.filter(r=>r.id===id);
+                    const link=matches[0],target=link?.resolvedTarget;
+                    const rel=root.name.namespaceUri===OOXML_NAMESPACE.strictChart?OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
+                    if (matches.length!==1 || link.targetMode==='External' || link.type!==rel+'/customXml' ||
+                        !target || !pkg.hasPart(target) || pkg.partTypes?.get(target)!=='application/inkml+xml') return;
+                    const model=parseInkMl(pkg.readXmlPart?.(target)?.tree ?? pkg.readText(target),target);
+                    if (model?.traces.length) return model;
+                });
             } catch { userShapes.issue='chart-drawing-structure' }
         }
     }

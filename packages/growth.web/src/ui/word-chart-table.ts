@@ -1,26 +1,58 @@
+import { renderWordMath } from './word-math.js';
+import { renderWordInk } from './word-ink.js';
 import { button, element } from './dom.js';
 import { numeric, object, records, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
 
 export function chartTableActions(tools:OfficeTools,drawing:Fields,anchor:HTMLElement) {
   const members=records(object(object(drawing.chart).userShapes).members);
-  return members.filter(m=>m.table && members.filter(other=>other.id===m.id).length===1).map(member=>{
+  const unique=members.filter(m=>members.filter(other=>other.id===m.id).length===1);
+  const actions=unique.filter(m=>m.table).map(member=>{
     const name=stringValue(member.name)||stringValue(member.id);
     const label=tools.label(['图表附表 '+name,'Chart table '+name]);
     return {label,icon:'table',run:()=>openTable(tools,drawing,member,anchor,label)};
   });
+  for(const member of unique){
+    const formulas=Array.isArray(member.equations)?member.equations:[];
+    const parts=records(member.contentParts);
+    if (!formulas.length && !parts.some(p=>p.ink)) continue;
+    const name=stringValue(member.name)||stringValue(member.id);
+    const label=tools.label(formulas.length?['图表公式 '+name,'Chart equation '+name]:['图表墨迹 '+name,'Chart ink '+name]);
+    actions.push({label,icon:formulas.length?'sigma':'pen-line',run:()=>{
+      const {panel,show}=chartPanel(tools,anchor,label);
+      for (const paragraph of formulas){
+        const line=element('div');
+        line.style.whiteSpace='pre-wrap';
+        for(const run of records(paragraph)){
+          if (run.ast) {
+            const math=renderWordMath(run);
+            if (math) line.append(math);
+          } else line.append(stringValue(run.text));
+        }
+        panel.append(line);
+      }
+      for(const item of parts.filter(p=>p.ink)){
+        const {id,name,relationshipId}=item;
+        const line=element('div');
+        line.append(renderWordInk(item,label));
+        if (!item.locked && parts.filter(p=>p.id===id).length===1) {
+          line.append(button(tools.label(['移除墨迹 '+stringValue(name),'Remove ink '+stringValue(name)]),()=>{
+            tools.app.popups.close();
+            tools.app.act(()=>tools.dispatch({kind:'word.updateChart',drawingId:drawing.drawingId,
+              userShape:{id:member.id,expectedName:member.name,removeContent:{id,name,relationshipId}}}));
+          },'eraser'));
+        }
+        panel.append(line);
+      }
+      show();
+    }});
+  }
+  return actions;
 }
 
 function openTable(tools:OfficeTools,drawing:Fields,member:Fields,anchor:HTMLElement,label:string) {
   const source=object(member.table);
   const columns=records(source.columns),rows=records(source.rows);
-  const panel=element('section','menu');
-  panel.setAttribute('role','dialog');
-  panel.setAttribute('aria-label',label);
-  Object.assign(panel.style,{padding:'12px',maxWidth:'94vw',maxHeight:'66vh',overflow:'auto'});
-  const header=element('div');
-  Object.assign(header.style,{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'12px'});
-  const close=button(tools.label(['关闭','Close']),()=>tools.app.popups.close(),'x');
-  header.append(element('strong','',label),close);
+  const {panel,show}=chartPanel(tools,anchor,label);
   const table=element('table');
   table.style.borderCollapse='collapse';
   const command=(label:Caption,glyph:string,operation:string,targetId:unknown,disabled:boolean)=>{
@@ -55,7 +87,22 @@ function openTable(tools:OfficeTools,drawing:Fields,member:Fields,anchor:HTMLEle
       Object.assign(td.style,{padding:'6px 10px',whiteSpace:'pre-wrap',border:'1px solid var(--border)'});
     }
   });
-  panel.append(header,table);
-  tools.app.popups.open(anchor.getBoundingClientRect(),panel);
-  close.focus();
+  panel.append(table);
+  show();
+}
+
+function chartPanel(tools:OfficeTools,anchor:HTMLElement,label:string){
+  const panel=element('section','menu');
+  panel.setAttribute('role','dialog');
+  panel.setAttribute('aria-label',label);
+  Object.assign(panel.style,{padding:'12px',maxWidth:'94vw',maxHeight:'66vh',overflow:'auto'});
+  const header=element('div');
+  Object.assign(header.style,{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'12px'});
+  const close=button(tools.label(['关闭','Close']),()=>tools.app.popups.close(),'x');
+  header.append(element('strong','',label),close);
+  panel.append(header);
+  return {panel,show:()=>{
+    tools.app.popups.open(anchor.getBoundingClientRect(),panel);
+    close.focus();
+  }};
 }

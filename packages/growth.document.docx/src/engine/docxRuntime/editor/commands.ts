@@ -103,17 +103,24 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
       for (const block of blocks) {
         for (const {image} of block.runs ?? []) {
           if (image?.drawingKind === 'chart' && image.drawingId === command.drawingId && image.chart)
-            active.push(image.relationshipId);
+            active.push(image);
         }
         for (const row of block.rows ?? []) for (const cell of row.cells) scan(cell.blocks);
       }
     }
     scan(ast.word.blocks);
     if (active.length > 1) throw new Error('DOCX chart drawingId is not unique');
-    if (!active[0] && ast.word.compatibility?.alternateContent?.length)
+    if (!active[0]?.relationshipId && ast.word.compatibility?.alternateContent?.length)
       throw new Error('DOCX chart drawing is not in the selected compatibility branch');
+    const group=command.userShape;
+    if (group?.removeContent!==undefined){
+      const members=active[0]?.chart.userShapes?.members?.filter(m=>m.id===group.id);
+      const parts=members?.[0]?.contentParts?.filter(p=>p.id===group.removeContent?.id);
+      if (members?.length!==1 || parts?.length!==1 || parts[0].locked || !parts[0].ink)
+        throw new Error('图表墨迹缺失、锁定或不可编辑');
+    }
     const change = reparseWordChange(ast, command, `docx:drawing:${command.drawingId}`, 'replace');
-    return Object.freeze({...change, writeCommand: {...command, [selectedChartRelationship]:active[0]}});
+    return Object.freeze({...change, writeCommand: {...command, [selectedChartRelationship]:active[0]?.relationshipId}});
 
   }
   if (['word.updateDiagram', 'word.refreshDiagramDrawing', 'word.insertDiagramNode', 'word.deleteDiagramNode', 'word.changeDiagramLevel'].includes(command.kind)) {
