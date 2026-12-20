@@ -307,8 +307,8 @@ test('DOCX-C008–C012 retain the native AST and bind saved bytes to the compile
     try {
       liveDocument.native = {
         ...native,
-        async serialize() {
-          const bytes = native.serialize();
+        async serializeForSave(...args) {
+          const bytes = native.serializeForSave(...args);
           compiled.resolve();
           await release.promise;
           return bytes;
@@ -325,7 +325,7 @@ test('DOCX-C008–C012 retain the native AST and bind saved bytes to the compile
 
       liveDocument.native = {
         ...native,
-        serialize() { throw new Error('Controlled DOCX compilation failure'); },
+        serializeForSave() { throw new Error('Controlled DOCX compilation failure'); },
       };
       await assert.rejects(call('document.save', { id }), /Controlled DOCX compilation failure/u);
       assert.deepEqual(readFileSync(path), original);

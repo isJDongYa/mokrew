@@ -1,8 +1,15 @@
 // @ts-nocheck
+import { iconColorChange, iconTheme, photoProperties, vectorProperties } from '../../parser/wordPictureSources.js';
+import {gvmlRelationship,removeDrawingExtension} from '../../wordDrawingExtensions.js';
+import { activeWordElements, openWordSettingsPart } from './wordDocumentEditor.part04.js';
+import {writePictureLink} from './wordHyperlinkEditing.js';
 import { changeShapeVisibility } from '../../wordHiddenAppearance.js';
 import { wordChartReferenceIssue, selectedChartRelationship, chartExNamespace, chartDrawingLink, editChartDrawing } from '../../wordChartDrawing.js';
 import { editChartDrawingOptions, editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { removeOfficeChartExtension, restoreChartPoint } from '../../wordChartExtensions.js';
+import { wordBoolean } from '../../parser/wordSchemaValues.js';
+import { chartTrackingRefBased } from '../../parser/wordOfficeFeatures.js';
+import { moveChartPointOverrides } from '../../wordChartPointExtensions.js';
 import { restoreChartFilter } from '../../wordChartFilters.js';
 import { setWordChartOptions } from '../../wordChartOptions.js';
 import { docxStage } from '../../diagnostics.js';
@@ -34,13 +41,16 @@ import { createOoxmlPartLookup } from '@mokrew/document/opc/opc/package';
 import { wordPicturePart, writeWordPictureCrop, writeWordPictureGeometry, writeWordPictureStyle } from '../../wordPictures.js';
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
-import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline } from './wordShapeAdjustment.js';
+import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
+import { setWordShapeText } from './wordTextBoxEditing.js';
+import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline, setWordShapeFill } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange } from './runFormatting.js';
 import { wordTableCellSpan, wordTableRowGrid } from '../../wordTableGrid.js';
 import { insertWordBookmark, splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
-import { protectedComplexFieldBoundary, cloneOoxmlNode, wordVisibleTextLength, findRelatedWordPart, validatedTextOffset } from './wordDocumentEditor.part03.js';
+import { protectedComplexFieldBoundary, cloneOoxmlNode, wordVisibleTextLength, findRelatedWordPart, validatedTextOffset,
+  containsNode } from './wordDocumentEditor.part03.js';
 import { ensureWordSettingsPart, requireParagraph, tableRows, paragraphId,
   ensureStableParagraphIdentifiers, wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
 import { splitWordCurrentNodesAtOffset, wordCurrentTextLength, isLowSurrogate, isHighSurrogate, wordVisibleTextValue,
@@ -288,7 +298,7 @@ function offsetWordGridWidth(context, element, delta) {
     ));
 }
 
-function createTableCell(context, width, paragraphId?: string) {
+function createTableCell(context, width, paragraphId?: string, run = {text:''}) {
     const cell = wordElement(context, 'tc', [], [
         wordElement(context, 'tcPr', [], [
             wordElement(context, 'tcW', [
@@ -296,7 +306,7 @@ function createTableCell(context, width, paragraphId?: string) {
                 wordAttribute(context, 'type', 'dxa'),
             ]),
         ]),
-        createParagraph(context, [{ text: '' }], undefined, paragraphId),
+        createParagraph(context, [run], undefined, paragraphId),
     ]);
     setOoxmlAttribute(
         cell,
@@ -585,8 +595,9 @@ function sectionBreakAtWordCaret(context, paragraph, bodyIndex, offset) {
 
     ensureStableParagraphIdentifiers(context);
     const added = createParagraph(context, []);
-    added.attributes.push(...paragraph.attributes.filter(({ name }) => name.namespaceUri !== OOXML_NAMESPACE.word2010
-        || name.localName !== 'paraId' && name.localName !== 'textId').map(({ name, value }) => ({ name, value })));
+    added.attributes.push(...paragraph.attributes.filter(({ name }) =>
+        !(name.namespaceUri === OOXML_NAMESPACE.word2010 && ['paraId', 'textId'].includes(name.localName))
+        && !(name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'id')).map(({ name, value }) => ({ name, value })));
     const addedProperties = properties ? cloneOoxmlNode(properties) : undefined;
     if (addedProperties) {
         removeDirectWordChild(addedProperties, 'pPrChange');
@@ -1220,9 +1231,13 @@ function installVectorSource(entries, documentPartPath, context, command, blip, 
         throw new TypeError('A DOCX vector icon requires a PNG compatibility picture');
     }
     const directory = path.posix.dirname(documentPartPath);
-    const svgPart = uniquePartPath(entries, path.posix.join(directory, 'media'), sanitizeImageName(command.fileName, 'svg'));
-    entries.set(svgPart, svg);
-    ensureContentTypeOverride(context.partChanges, '/' + svgPart, wordSvgMime);
+    const mediaDirectory = path.posix.join(directory, 'media');
+    let svgPart = reusableWordPicture(entries, mediaDirectory, wordSvgMime, svg, context.partChanges);
+    if (!svgPart) {
+        svgPart = uniquePartPath(entries, mediaDirectory, sanitizeImageName(command.fileName, 'svg'));
+        entries.set(svgPart, svg);
+        ensureContentTypeOverride(context.partChanges, '/' + svgPart, wordSvgMime);
+    }
     const id = addImageRelationship(context.partChanges, documentPartPath, path.posix.relative(directory, svgPart), context.wordNamespace);
     const svgBlip = ooxmlElement(ooxmlName('asvg', 'svgBlip', OOXML_NAMESPACE.drawingSvg), [
         { name: ooxmlName('xmlns', 'asvg', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawingSvg },
@@ -1232,6 +1247,18 @@ function installVectorSource(entries, documentPartPath, context, command, blip, 
     if(!list) {
         list=ooxmlElement(ooxmlName(blip.name.prefix,'extLst',drawingNamespace),[],[]);
         blip.children.push(list);
+    }
+    if(command.vectorTheme!==undefined) {
+        const theme=iconTheme(command.vectorTheme?.name,command.vectorTheme?.color);
+        if(!theme||childOoxmlElements(blip,drawingNamespace,'clrChange').length)
+            throw new TypeError('Cannot apply a DOCX icon theme color');
+        const name=tag=>ooxmlName(blip.name.prefix,tag,drawingNamespace);
+        const endpoint=(tag,kind,value)=>ooxmlElement(name(tag),[],[
+            ooxmlElement(name(kind),[{name:ooxmlName('','val',''),value}],[]),
+        ]);
+        blip.children.splice(blip.children.indexOf(list),0,ooxmlElement(name('clrChange'),[],[
+            endpoint('clrFrom','srgbClr',theme.color.slice(1)),endpoint('clrTo','schemeClr',theme.name),
+        ]));
     }
     list.children.push(ooxmlElement(ooxmlName(blip.name.prefix,'ext',drawingNamespace),[
         {name:ooxmlName('','uri',''),value:wordSvgExtension},
@@ -1344,20 +1371,50 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
     const namespace = wordRelationshipNamespace(context);
     const existing = target.blip.attributes.find(item => item.name.namespaceUri === namespace && ['embed', 'link'].includes(item.name.localName));
     const prefix = existing?.name.prefix || 'r';
-    const replaced = new Set([target.blip, ...descendantElementsByLocalName(target.blip, 'svgBlip')]
+    // Retire only the source payloads that belong to this picture. Other
+    // extensions and relationships may be shared with independent drawings.
+    // Compression may refresh only the displayed raster. A normal replacement
+    // owns new image data and must retire the old editable source as well.
+    if (command.preservePhotoSource!==undefined && typeof command.preservePhotoSource!=='boolean')
+        throw new TypeError('Invalid image editing data option');
+    const vector=vectorProperties(target.blip),photo=command.preservePhotoSource?undefined:photoProperties(target.blip);
+    const original=photo?childOoxmlElements(photo,OOXML_NAMESPACE.drawing2010,'imgLayer'):[];
+    const replaced = new Set([target.blip, ...original, ...(vector?[vector]:[])]
         .flatMap(node => node.attributes.filter(a => a.name.namespaceUri === namespace && ['embed', 'link'].includes(a.name.localName))
             .map(a => a.value)));
-    const { relationshipId } = addWordImagePart(entries, documentPartPath, context, command);
+    const { relationshipId, requestedName } = addWordImagePart(entries, documentPartPath, context, command);
     ensureNamespace(target.blip, prefix, namespace);
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'embed', namespace), relationshipId);
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'link', namespace), undefined);
-    for (const list of childOoxmlElements(target.blip).filter(node => node.name.localName === 'extLst')) {
-        for (const extension of childOoxmlElements(list)) {
-            if (descendantElementsByLocalName(extension, 'svgBlip').length) removeNode(list, extension);
+    const drawing=target.blip.name.namespaceUri;
+    const mapping=vector&&iconColorChange(target.blip);
+    if(mapping)removeNode(target.blip,mapping.change);
+    for (const list of childOoxmlElements(target.blip,drawing,'extLst')) {
+        for (const extension of childOoxmlElements(list,drawing,'ext')) {
+            for (const source of [photo,vector]) if (source&&extension.children.includes(source)) {
+                removeNode(extension,source);
+                if (!childOoxmlElements(extension).length) removeNode(list,extension);
+            }
         }
-        if (!childOoxmlElements(list).length) removeNode(target.blip, list);
+        if (!childOoxmlElements(list).length) removeNode(target.blip,list);
     }
     if(command.svgBase64!==undefined)installVectorSource(entries,documentPartPath,context,command,target.blip,prefix);
+    if (command.crop!==undefined) writeWordPictureCrop(target,command.crop);
+    // A picture control retains its ID, tag and frame. Filling it replaces
+    // just the one DrawingML image and retires its placeholder state.
+    for (const control of findOoxmlElements(context.root,context.wordNamespace,'sdt')) {
+        const props=directWordChild(control,'sdtPr');
+        const marker=props && directWordChild(props,'showingPlcHdr');
+        if (!marker || !directWordChild(props,'picture') ||
+            !wordBoolean(getOoxmlAttribute(marker,context.wordNamespace,'val')??'1',context.wordNamespace) ||
+            !containsNode(control,placement)) continue;
+        removeNode(props,marker);
+        const docPr=descendantElementsByLocalName(placement,'docPr')[0];
+        if (docPr && command.fileName) {
+            setOoxmlAttribute(docPr,ooxmlName('','name',''),requestedName);
+            setOoxmlAttribute(docPr,ooxmlName('','descr',''),requestedName);
+        }
+    }
     for (const id of replaced) retireWordPictureReference(documentPartPath, context, id);
 }
 
@@ -1392,12 +1449,15 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (!command.drawingId || command.drawingId.length > 512) {
         throw new TypeError('DOCX image drawingId is invalid');
     }
+    const cellPlacement = command.allowOverlap !== undefined || command.layoutInCell !== undefined;
+    const activeModel=command.removeDrawingExtension?.kind==='animPr' && activeWordElements(context);
     const matches = descendantElementsByLocalName(context.root, 'docPr').filter((element) => {
         const parent = findParent(context.root, element);
         return (parent?.name.localName === 'inline' || parent?.name.localName === 'anchor')
             && [OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE.strictWordprocessingDrawing].includes(parent.name.namespaceUri)
             && parent.name.namespaceUri === element.name.namespaceUri
-            && getOoxmlAttribute(element, '', 'id') === command.drawingId;
+            && getOoxmlAttribute(element, '', 'id') === command.drawingId
+            && (!activeModel || activeModel.has(findParent(context.root,parent)));
     });
     if (matches.length === 0) {
         const legacy = descendantElementsByLocalName(context.root, 'shape')
@@ -1406,10 +1466,11 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
             .filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml)
             .filter((element) => getOoxmlAttribute(element, undefined, 'id') === command.drawingId)
             .filter((element) => descendantElementsByLocalName(element, 'imagedata').length > 0);
-        if (legacy.length === 1 && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
+        if (legacy.length === 1 && cellPlacement) throw new TypeError('DOCX anchor options require a DrawingML object');
+        if (legacy.length === 1 && command.removeDrawingExtension===undefined && command.pictureLink===undefined && command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined
             && command.pictureStyle === undefined && command.crop === undefined && command.hidden === undefined
             && command.layerTarget === undefined && command.shapeAdjustment === undefined && command.shapePathPoint === undefined
-            && command.shapeVisibility === undefined) {
+            && command.shapeVisibility === undefined && command.shapeFill===undefined && command.shapeOutline===undefined && command.shapeText===undefined) {
             updateWordLegacyDrawing(entries, documentPartPath, context, {
                 kind: 'word.updateDrawing',
                 drawingId: command.drawingId,
@@ -1435,14 +1496,32 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (!placement || (placement.name.localName !== 'inline' && placement.name.localName !== 'anchor')) {
         throw new Error(`DOCX image placement is invalid: ${command.drawingId}`);
     }
-    const standalone = descendantElementsByLocalName(placement, 'graphicData')[0]?.children
+    if (command.removeDrawingExtension!==undefined) {
+        const drawing=findParent(context.root,placement);
+        if (Object.keys(command).some(key=>!['kind','drawingId','removeDrawingExtension'].includes(key))
+           || !drawing || !activeWordElements(context).has(drawing)
+           || ['1','true','on'].includes(getOoxmlAttribute(placement,'','locked'))) throw new Error('请单独选择可编辑的图形扩展');
+        checkDrawingLocks(placement,['noSelect']);
+        removeDrawingExtension(placement,command.removeDrawingExtension,id=>{
+            const rel=partRelationshipById(context.partChanges,documentPartPath,id);
+            return gvmlRelationship(rel) && entries.has(resolveRelationshipTarget(documentPartPath,rel.target));
+        });
+        return;
+    }
+    const data = descendantElementsByLocalName(placement, 'graphicData')[0];
+    if (data && childOoxmlElements(data,OOXML_NAMESPACE.wordprocessingCanvas,'wpc').length) {
+        if (['1','true','on'].includes(getOoxmlAttribute(placement,undefined,'locked'))) throw new Error('画布已锁定');
+        if (['rotation','flipH','flipV','crop','cropShape','pictureStyle','shapeAdjustment','shapePathPoint','shapeVisibility',
+             'shapeFill','shapeText','shapeOutline'].some(key => command[key]!==undefined)) throw new Error('请先选择画布中的单个图形');
+    }
+    const standalone = data?.children
         .find(node => node.kind === 'element' && ['wsp', 'sp'].includes(node.name.localName));
     const operations=[];
     if(command.width!==undefined||command.height!==undefined)operations.push('noResize');
     if(command.rotation!==undefined)operations.push('noRot');
     const axisEdit = ['horizontalOffset','verticalOffset','horizontalRelativeFrom','verticalRelativeFrom',
         'horizontalAlignment','verticalAlignment'].some(key => command[key] !== undefined);
-    if(axisEdit || command.placement!==undefined)operations.push('noMove');
+    if(axisEdit || cellPlacement || command.placement!==undefined)operations.push('noMove');
     if(!standalone && operations.length)checkDrawingLocks(placement,operations);
     if (command.shapeVisibility!==undefined) {
         if (Object.keys(command).some(k=>!['kind','drawingId','shapeVisibility'].includes(k)))
@@ -1451,12 +1530,17 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         return;
     }
     if(command.shapeOutline!==undefined)setWordShapeOutline(standalone,command.shapeOutline);
+    if(command.shapeFill!==undefined)setWordShapeFill(standalone,command.shapeFill);
     const locks = standalone ? descendantElementsByLocalName(standalone, 'spLocks') : [];
     const locked = name => locks.some(node => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name)));
     if ((command.width !== undefined || command.height !== undefined) && locked('noResize')) throw new Error('This Word shape cannot be resized');
+    if (command.shapeText!==undefined) {
+        if (locked('noTextEdit')) throw new Error('This Word shape cannot be relabeled');
+        setWordShapeText(context,standalone,command.shapeText);
+    }
     if (operations.includes('noMove') && locked('noMove')) throw new Error('This Word shape cannot be moved');
     if (command.rotation !== undefined && locked('noRot')) throw new Error('This Word shape cannot be rotated');
-    const floating = axisEdit || command.wrap !== undefined || command.behindText !== undefined
+    const floating = axisEdit || cellPlacement || command.wrap !== undefined || command.behindText !== undefined
         || command.wrapSide !== undefined || command.wrapPolygon !== undefined;
     if (command.placement === 'inline' && floating) throw new TypeError('Inline DOCX drawings cannot specify an anchor');
     const requestedPlacement = command.placement ?? (floating || placement.name.localName === 'anchor' ? 'floating' : 'inline');
@@ -1487,8 +1571,20 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (command.shapePathPoint !== undefined) setWordShapePathPoint(context, placement, command.shapePathPoint);
     if(command.lockAspect !== undefined || command.cropShape !== undefined || command.flipH !== undefined || command.flipV !== undefined) {
         const target=wordPicturePart(placement);
-        if (!target) throw new Error('Select a DrawingML picture');
-        writeWordPictureGeometry(target,command);
+        if (target) writeWordPictureGeometry(target,command);
+        else {
+            const props=standalone && childOoxmlElements(standalone,undefined,'spPr')[0];
+            const geometry=props && childOoxmlElements(props,undefined,'prstGeom')[0];
+            const transform=props && childOoxmlElements(props,undefined,'xfrm')[0];
+            if (!transform || !isDrawingLinePreset(getOoxmlAttribute(geometry,undefined,'prst'))
+                || command.lockAspect!==undefined || command.cropShape!==undefined || locked('noResize')
+                || locked('noMove') || locked('noEditPoints')) throw new Error('Select an editable DrawingML line or picture');
+            for (const key of ['flipH','flipV']) {
+                if (command[key]===undefined) continue;
+                if (typeof command[key]!=='boolean') throw new TypeError('Invalid line direction');
+                setOoxmlAttribute(transform,ooxmlName('',key,''),command[key]?'1':undefined);
+            }
+        }
     }
     if (command.pictureStyle !== undefined) {
         const target=wordPicturePart(placement);
@@ -1499,6 +1595,11 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         const target = wordPicturePart(placement);
         if (!target) throw new Error(`DOCX DrawingML picture was not found: ${command.drawingId}`);
         writeWordPictureCrop(target, command.crop);
+    }
+    if (command.pictureLink!==undefined) {
+        const target=wordPicturePart(placement);
+        if(!target)throw new Error('Select one picture to edit the hyperlink');
+        writePictureLink(context,docPr,target.blip.name.namespaceUri,command.pictureLink);
     }
     if (command.alt !== undefined) {
         if (typeof command.alt !== 'string' || command.alt.length > 32_767)
@@ -1560,7 +1661,7 @@ export function insertWordChart(documentPartPath, context, command) {
     const occupied = new Set(descendantElementsByLocalName(context.root, 'docPr')
         .map(node => getOoxmlAttribute(node, undefined, 'id')));
     const drawingId = nextNumericId(occupied, 1);
-    const namespaces = { w: context.wordNamespace, r, wp, a, c };
+    const namespaces = { r, wp, a, c };
     const inline = ooxmlElement(ooxmlName('wp', 'inline', wp), [], [
         ooxmlElement(ooxmlName('wp', 'extent', wp), [unqualifiedAttribute('cx', '4572000'), unqualifiedAttribute('cy', '2286000')]),
         ooxmlElement(ooxmlName('wp', 'docPr', wp), [unqualifiedAttribute('id', drawingId), unqualifiedAttribute('name', title || 'Chart ' + drawingId)]),
@@ -1573,9 +1674,10 @@ export function insertWordChart(documentPartPath, context, command) {
     const declarations = Object.entries(namespaces).map(([prefix, value]) => ({
         name: ooxmlName('xmlns', prefix, 'http://www.w3.org/2000/xmlns/'), value,
     }));
-    const drawing = ooxmlElement(ooxmlName('w', 'drawing', namespaces.w), [], [inline]);
-    const run = ooxmlElement(ooxmlName('w', 'r', namespaces.w), [], [drawing]);
-    insertBodyBlock(context, command.afterParagraphId, ooxmlElement(ooxmlName('w', 'p', namespaces.w), declarations, [run]));
+    const paragraph = createParagraph(context, []);
+    const drawing = wordElement(context, 'drawing', declarations, [inline]);
+    paragraph.children.push(wordElement(context, 'r', [], [drawing]));
+    insertBodyBlock(context, command.afterParagraphId, paragraph);
 }
 
 // Some legacy writers serialized unsigned axis IDs as signed 32-bit
@@ -1666,6 +1768,13 @@ function linkedChartBook(part,partChanges,root){
     const staged = workbook?.kind === 'embedded' && partChanges.workbook(workbook.partPath);
     if (!staged) throw new Error('Editing series data requires a local embedded XLSX workbook');
     return staged;
+}
+
+function chartRelationships(partChanges, chartPartPath) {
+    const part = createOoxmlPartLookup(partChanges)(relationshipPartPath(chartPartPath));
+    const root = part && partChanges.inspect(part).children.find(n => n.kind === 'element'
+        && n.name.namespaceUri === OOXML_NAMESPACE.relationships && n.name.localName === 'Relationships');
+    return root ? childOoxmlElements(root, OOXML_NAMESPACE.relationships, 'Relationship') : [];
 }
 
 function updateWordChart(documentPartPath, context, command) {
@@ -1760,11 +1869,8 @@ function updateWordChart(documentPartPath, context, command) {
             if (Array.isArray(command.drawingOptions) && command.drawingOptions.some(item=>
                 typeof item?.key==='string' && item.key.startsWith('themeOverride.'))) {
                 const resolve=createOoxmlPartLookup(partChanges);
-                const part=resolve(relationshipPartPath(chartPartPath));
-                const rels=part && partChanges.inspect(part).children.find(n=>n.kind==='element' &&
-                    n.name.namespaceUri===OOXML_NAMESPACE.relationships && n.name.localName==='Relationships');
-                const refs=rels?childOoxmlElements(rels,OOXML_NAMESPACE.relationships,'Relationship')
-                    .filter(n=>getOoxmlAttribute(n,'','Type')?.endsWith('/themeOverride')):[];
+                const refs=chartRelationships(partChanges,chartPartPath)
+                    .filter(n=>getOoxmlAttribute(n,'','Type')?.endsWith('/themeOverride'));
                 const ref=refs.length===1 && refs[0];
                 const target=ref && getOoxmlAttribute(ref,'','Type')===attrs+'/themeOverride'
                     && getOoxmlAttribute(ref,'','TargetMode')!=='External' && getOoxmlAttribute(ref,'','Target');
@@ -1847,11 +1953,19 @@ function updateWordChart(documentPartPath, context, command) {
     const plotArea = directDrawingChild(chart, 'plotArea');
     const plots = (plotArea ? childOoxmlElements(plotArea) : [])
         .filter(({ name }) => CHART_PLOT_LOCAL_NAMES.has(name.localName));
-    if (command.chartType) changeWordChartType(plots, command.chartType, chartPrefix, chartNamespace, drawingNamespace);
+    if (command.chartType) {
+        const linkedStyle = chartRelationships(partChanges, chartPartPath).some(ref =>
+            getOoxmlAttribute(ref, '', 'TargetMode') !== 'External' &&
+            ['chartStyle', 'chartColorStyle'].some(type => getOoxmlAttribute(ref, '', 'Type') ===
+                'http://schemas.microsoft.com/office/2012/relationships/' + type));
+        changeWordChartType(plots, command.chartType, chartPrefix, chartNamespace, drawingNamespace, linkedStyle);
+    }
     if (command.plotSpacing !== undefined || command.axisLabelOffset !== undefined)
         setWordChartSpacing(plotArea, plots, command, chartPrefix, chartNamespace);
     if (command.embeddedSeries) {
-        patchWordEmbeddedChartSeries(partChanges, chartPartPath, root, plots, command.embeddedSeries, chartPrefix, chartNamespace);
+        const track = command.embeddedSeries.valueFormula !== undefined
+            && chartTrackingRefBased(openWordSettingsPart(documentPartPath, context)?.root);
+        patchWordEmbeddedChartSeries(partChanges, chartPartPath, root, plots, command.embeddedSeries, chartPrefix, chartNamespace, track);
     }
     for (const edit of command.series ?? []) {
         const plot = plots[validatedStructureIndex(edit.plotIndex, plots.length, false, 'chart plot index')];
@@ -1884,7 +1998,7 @@ function updateWordChart(documentPartPath, context, command) {
     partChanges.write(chartPartPath, document);
 }
 
-function changeWordChartType(plots, type, prefix, namespace, drawingNamespace) {
+function changeWordChartType(plots, type, prefix, namespace, drawingNamespace, linkedStyle) {
     const plot = plots.length === 1 && plots[0];
     if (!['column', 'line'].includes(type) || !plot || !['barChart', 'lineChart'].includes(plot.name.localName)) {
         throw new Error('Changing the chart type requires a single two-dimensional column or line plot');
@@ -1912,7 +2026,7 @@ function changeWordChartType(plots, type, prefix, namespace, drawingNamespace) {
     keep(plot, sharedPlot, specificPlot);
     for (const [index, series] of childOoxmlElements(plot).filter(({ name }) => name.localName === 'ser').entries()) {
         keep(series, sharedSeries, specificSeries);
-        applyOfficeChartSeriesPaint(series, drawingNamespace, type === 'column' ? 'bar' : 'line', index);
+        if (!linkedStyle) applyOfficeChartSeriesPaint(series, drawingNamespace, type === 'column' ? 'bar' : 'line', index);
     }
     plot.name = ooxmlName(plot.name.prefix, expected, namespace);
     const groupingType = type === 'column' ? 'clustered' : 'standard';
@@ -1988,7 +2102,7 @@ function editWordChartLevel(staged, root, plots, target, count, edit, namespace)
     }
 }
 
-function patchWordEmbeddedChartSeries(partChanges, part, root, plots, edit, prefix, namespace) {
+function patchWordEmbeddedChartSeries(partChanges, part, root, plots, edit, prefix, namespace, track = false) {
     const plot = plots[validatedStructureIndex(edit.plotIndex, plots.length, false, 'chart plot index')];
     const series = childOoxmlElements(plot).filter(({ name }) => name.localName === 'ser');
     const target = series[validatedStructureIndex(edit.seriesIndex, series.length, false, 'chart series index')];
@@ -2115,6 +2229,7 @@ function patchWordEmbeddedChartSeries(partChanges, part, root, plots, edit, pref
         }]);
         staged.update(changes);
     }
+    if (track && next !== previous) moveChartPointOverrides(target, previous, next);
     patchChartSeriesValues(target, 'val', values, true, prefix, namespace, sparse);
     setElementText(formula, next);
 }

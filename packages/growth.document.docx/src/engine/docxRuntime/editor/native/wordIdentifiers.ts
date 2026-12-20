@@ -1,3 +1,4 @@
+import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
 import type { DocxXmlPart } from '../../ast/xmlPart.js';
@@ -75,6 +76,18 @@ export function nextDocumentIdentifierBytes(size:number):Buffer {
     return bytes;
   }
   throw new Error('Unable to reserve a unique DOCX identifier');
+}
+
+// A cloned text owner starts a distinct version history. Unstamped rows
+// need only their private row key. Paragraphs require a fresh address.
+export function reidentifyWordText(node:Parameters<typeof setOoxmlAttribute>[0]) {
+  const paragraph = node.name.localName === 'p';
+  if (paragraph) setOoxmlAttribute(node, ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers), undefined);
+  if (paragraph || getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'paraId')) {
+    setOoxmlAttribute(node, ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),
+      nextDocumentIdentifierBytes(4).toString('hex').toUpperCase());
+  }
+  setOoxmlAttribute(node, ooxmlName('w14','textId',OOXML_NAMESPACE.word2010), undefined);
 }
 
 export function nextDocumentGuid():string {

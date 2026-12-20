@@ -4,6 +4,7 @@ import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
+import { localDocxDriver } from './check-docx-visual-desktop.mjs';
 
 const fixture = 'docx-98-alternate-content-text-box.docx';
 export const vendorExtensionFixtures = [fixture];
@@ -25,8 +26,9 @@ const xml = (parts, part) => Buffer.from(parts[part]).toString('utf8');
 const vendorBlock = source => source.match(/<mc:AlternateContent\b[^>]*>[\s\S]*?<\/mc:AlternateContent>/u)?.[0];
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-export async function checkDocxVendorExtension({ openOffice, activeDocument, reopenSavedOffice, saveDocument,
-  evaluate, until, shot, passed, hit, toggleMax, resize, project, savedChecklistSamples, host, ui, tree }) {
+export async function checkDocxVendorExtension(context) {
+  const { openOffice, activeDocument, reopenSavedOffice, saveDocument,
+  evaluate, until, shot, passed, hit, toggleMax, resize, project, savedChecklistSamples, host, ui, tree } = context;
   const { findOoxmlElements, getOoxmlAttribute, parseOoxmlXml } = await import(pathToFileURL(join(tree,
     'node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js')).href);
   const path = join(project, fixture);
@@ -84,6 +86,18 @@ export async function checkDocxVendorExtension({ openOffice, activeDocument, reo
     kind:'word.insertParagraph', afterParagraphId:first.id, text:update,
   } });
   await until(() => evaluate(ui(paper) + '?.innerText.includes(' + JSON.stringify(update) + ')'), 'the separate native AST body edit renders');
+  const driver=localDocxDriver(context),history=[];
+  for (const [action,cursor] of [['撤销',0],['重做',1]]) {
+    await driver.history(action);
+    await until(async()=> (await driver.status()).cursor===cursor,action+' the separate body change');
+    await until(()=>evaluate(ui(paper)+'?.innerText.includes('+JSON.stringify(update)+')==='+Boolean(cursor)),action+' on paper');
+    const {word}=await verifyChoice();
+    assert.equal(word.blocks.filter(b=>b.type==='paragraph'&&b.text===update).length,cursor);
+    const status=await driver.status();
+    assert.equal(status.dirty,Boolean(cursor));
+    history.push({action,cursor,revision:status.revision,textBox:boxText,dirty:status.dirty});
+    await shot('docx-98-vendor-'+(cursor?'redo':'undo'));
+  }
   assert.deepEqual(readFileSync(path), original);
   await saveDocument();
 
@@ -104,9 +118,11 @@ export async function checkDocxVendorExtension({ openOffice, activeDocument, reo
   assert.ok(reopened.word.blocks.some(block => block.type === 'paragraph' && block.text === update));
   await shot('docx-98-vendor-extension-reopened');
   if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'docx-98-vendor-extension-reopened.docx'));
-  console.log(JSON.stringify({ fixture: 'AlternateContent', sourceSha256: digest(original),
+  const witness={ fixture: 'AlternateContent', history, sourceSha256: digest(original),
     savedSha256: digest(savedBytes), modernChoiceSha256: digest(modernChoice(savedExtension)), fallbackPayloadSha256: digest(fallback),
-    legacyFallbackLexicalNormalization: extension !== savedExtension, identicalParts:vendorParts }));
+    legacyFallbackLexicalNormalization: extension !== savedExtension, identicalParts:vendorParts };
+  driver.record('vendor-retention',null,witness);
+  console.log(JSON.stringify(witness));
   passed('DOCX-V516');
   await toggleMax(false);
   await resize(1280, 900);

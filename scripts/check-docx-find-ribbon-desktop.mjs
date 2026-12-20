@@ -43,7 +43,7 @@ async function session(ctx,files,key){
     const data=await info();
     assert.match(data.status,/当前选区/u);
     assert.equal(data.highlights,data.total);
-    log('preview',data);await shot(key+'-preview');
+    log('preview',data);await shot(key+(compact?'-compact-preview':'-preview'));
     return data;
   };
   const replace=async(n,skip=0,all=true)=>{
@@ -52,7 +52,7 @@ async function session(ctx,files,key){
     await until(async()=>(await info()).status.includes('已替换 '+n+'，跳过 '+skip+'，失败 0'),'replacement report');
     const after=await d.word();
     log('replace',{...await info(),changes:after.blocks.flatMap((b,i)=>b.text===before.blocks[i]?.text?[]:[[i,b.text]])});
-    await shot(key+'-result');
+    await shot(key+(all?'-result':'-single-result'));
     await click(button('关闭'));
     await until(()=>evaluate('!document.querySelector(".word-find-outline")&&!CSS.highlights.has("echo-word-find-all")'),'search cleared');
     await round(async stage=>{
@@ -69,6 +69,90 @@ async function session(ctx,files,key){
   };
   return {...life,info,set,preview,replace,reopen};
 }
+
+export const searchStory=['docx-90-spillway-separate-stories.docx'];
+export const searchReview=['docx-05-tracked-changes-comments.docx'];
+const setParagraph=(paragraphId,text)=>({kind:'word.setParagraph',paragraphId,runs:[{text}]});
+export async function findStories(ctx){
+  const life=await session(ctx,searchStory,'find-stories');
+  const {d,click,log,word,set,info,test,edit,round,save}=life;
+  const body=word.blocks[4].id,section=word.sections[0].id;
+  const stories=(await test.read({scope:'stories'})).items;
+  const drawingId=stories.find(s=>s.kind==='text-box').frames[0].drawingId;
+  await edit(()=>test.edit({kind:'word.insertTable',afterParagraphId:word.blocks[0].id,rows:2,columns:2}));
+  const cell=(await d.word()).blocks[1].rows[0].cells[0];
+  const intro='X😀 Cafe\u0301 CAFÉ Ｃａｆé';
+  await edit(()=>test.edit({kind:'document.batch',commands:[
+    setParagraph(body,intro),setParagraph(cell.blocks[0].id,'Café'),
+    {kind:'word.setHeaderFooter',sectionId:section,story:'header',type:'default',text:'Header café',alignment:'left'},
+    {kind:'word.setTextBoxText',drawingId,text:'Box café'},
+  ]}));
+  const search=async params=>(await test.read({scope:'search',query:'Café',...params})).items;
+  const all=await search({storyId:'*'}),width=await search({exactWidth:false}),exact=await search({matchCase:true});
+  log('story hits',{all,width,exact});
+  assert.equal(all.length,5);
+  assert.deepEqual(all.filter(h=>!h.replacementCandidate).map(h=>h.storyKind).sort(),['header','text-box']);
+  assert.equal(width.length,4);assert.equal(exact.length,2);
+  assert.equal(exact.find(h=>h.cellId)?.cellId,cell.id);
+  const first=exact.find(h=>!h.cellId);
+  assert.deepEqual([first.startOffset,first.endOffset,first.expectedText],[4,9,'Cafe\u0301']);
+  for(const h of all){
+    const para=await test.read({scope:'paragraph',storyId:h.storyId,id:h.paragraphId});
+    assert.equal(para.text.slice(h.startOffset,h.endOffset),h.expectedText);
+  }
+  await d.clickGlyph(d.line(body.slice(-8)),0);
+  await d.command('替换文字');await set('查找内容','Café');await set('替换为','Harbor');
+  const preview=async(label,count)=>{
+    await click(button('预览替换范围'));
+    const state=await info();log(label,state);
+    assert.equal(state.total,count);assert.equal(state.available,count);
+    assert.equal(state.highlights,count);
+  };
+  await preview('folded',4);
+  await click(panel+' [aria-label="区分全半角"]');await preview('width',3);
+  await click(panel+' [aria-label="区分大小写"]');await preview('case and width',2);
+  await ctx.shot('find-stories-both');
+  await edit(()=>click(button('全部替换')));await click(button('关闭'));
+  const verify=async stage=>{
+    const changed=stage!=='undo';
+    const bodyText=(await test.read({scope:'paragraph',id:body})).text;
+    const matches=await search({storyId:'*',exactWidth:false});
+    log(stage,{bodyText,matches});
+    assert.equal(bodyText,changed?'X😀 Harbor CAFÉ Ｃａｆé':intro);
+    assert.equal(matches.length,changed?4:6);
+    assert.equal((await search({query:'Harbor'})).filter(h=>h.cellId===cell.id).length,Number(changed));
+    assert.deepEqual(matches.filter(h=>h.storyKind!=='body').map(h=>h.storyKind).sort(),['header','text-box']);
+  };
+  await verify('replace');await round(verify);await save();await verify('reopen');
+  await ctx.shot('find-stories-saved');
+  ctx.passed('ED-05-story');
+}
+
+export async function findReview(ctx){
+  const {test,edit,log,d,round,save}=await open(ctx,searchReview[0],'find-review');
+  const search=async(reviewMode,query)=>(await test.read({scope:'search',query,reviewMode})).items;
+  const verify=async stage=>{
+    const updated=stage!=='source'&&stage!=='undo';
+    const original=await search('original','未复核'),final=await search('final','复核通过');
+    const merged=await search('markup','未复核复核通过');
+    const accepted=await search('original','复核通过');
+    log(stage,{original,final,merged,accepted});
+    assert.equal(original.length,1);assert.equal(final.length,1);
+    assert.equal(merged.length,1);assert.equal(accepted.length,Number(updated));
+    assert.ok([...original,...final,...merged].every(h=>!h.replacementCandidate));
+    assert.ok([...original,...final].every(h=>h.restriction==='review-view'));
+    assert.equal((await search('final','未复核')).length,0);
+    const depth=(await d.status()).cursor;
+    await assert.rejects(test.edit({kind:'word.replaceFoundRanges',ranges:final,replacement:'discard'}));
+    assert.equal((await d.status()).cursor,depth);
+  };
+  await verify('source');await ctx.shot('find-review-markup');
+  await edit(()=>test.edit({kind:'word.resolveRevision',revisionId:'11',resolution:'accept'}));
+  await verify('accept');await round(verify);await save();await verify('reopen');
+  await ctx.shot('find-review-saved');
+  ctx.passed('ED-05-review');
+}
+
 export async function findScope(ctx){
   const {d,click,log,preview,replace,reopen,word,set,info}=await session(ctx,cedar,'find-scope');
   const a=d.line('00005002'),b=d.line('00005003');

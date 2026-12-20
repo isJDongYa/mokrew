@@ -21,8 +21,9 @@ import type { createWordFieldController } from './word-field-controller.js';
 import type { createWordOutlineTools } from './word-outline-tools.js';
 import type { createWordNavigation } from './word-navigation.js';
 import type { createWordPairedView } from './word-paired-view.js';
-import type { createWordBlockRenderer, WordRender } from './word-block-renderer.js';
+import { wordPageImage, type createWordBlockRenderer, type WordRender } from './word-block-renderer.js';
 import type { WordPageTransfer } from './word/render/word-continuation.js';
+import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
 import type { DocxLayoutProfile } from '@mokrew/docx-shared/reflow';
 
 type PaginationHost = {
@@ -40,6 +41,7 @@ type PaginationHost = {
   showingMarks(): boolean;
   flushWordRibbon(): void;
   content(): void;
+  preserveEquationFocus(): (() => void) | undefined;
   refreshRulers(): void;
   refreshStatus(): void;
   restore(anchor: { id: string; offset: number; top: number }): void;
@@ -68,6 +70,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
   const foldedPaperHeadings = new Set<string>();
   const seededCollapse = new Set<string>();
   let wordPapers: HTMLElement[] = [];
+  let webLayout = false;
   const wordReflowCache = {};
   let wordLayoutProfile: DocxLayoutProfile = docxLayoutProfiles.standard;
   let fontEpoch=0,provisionalFontEpoch=0;
@@ -127,48 +130,69 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     // The page identity always changes. A completed face replacement only
     // invalidates block measurements that declared the changed family.
     if(measuredDuringFontLoad)provisionalFontEpoch++;
+    const restore = ops.preserveEquationFocus();
     content();
+    restore?.();
     wordReports.schedule();
   };
   window.document.fonts.addEventListener('loadingdone', refreshWordFontMetrics,{signal:lifetime});
   window.addEventListener('focus',refreshWordFontMetrics,{signal:lifetime});
 
   function renderWordPapers(word: Fields, viewport: HTMLElement, markup: boolean, printing = false, deferredImages = false,
-    hiddenBlocks?: ReadonlySet<number>, transfer?:WordPageTransfer): HTMLElement[] {
-    for (const face of context.typography?.faces ?? []) window.document.fonts.add(face);
+    hiddenBlocks?: ReadonlySet<number>, transfer?:WordPageTransfer,
+    peer?: { typography: OfficeTypography; url: (resource: string) => Promise<string> }): HTMLElement[] {
+    for (const face of (peer?.typography ?? context.typography)?.faces ?? []) window.document.fonts.add(face);
     const pages = renderWordPages(word, viewport, ops.blocks, {
       markup, printing, deferredImages, hiddenBlocks, transfer, editable: !printing && wordEditable(),
-      profile: wordLayoutProfile, picture: context.images.picture, pictureUrl: context.images.url,
+      profile: wordLayoutProfile, typography: peer?.typography,
+      picture: context.images.picture, pictureUrl: peer?.url ?? context.images.url,
       reflow: !printing && viewport===documentRoot ? {cache:wordReflowCache,
         view:{viewId:id,editable:wordEditable(),markup,reviewMode:context.review.projection,wordLayout:ops.layout,wordFieldCodes:ops.fields.codes,wordIndexMarks:ops.fields.indexMarks,deferredImages,showHidden:ops.showingMarks(),
           pixelRatio:window.devicePixelRatio,locale:navigator.language,workbenchTheme:window.document.documentElement.dataset.theme,
           fontEpoch:provisionalFontEpoch,fontFiles:context.typography?.fontKey,fontFamilies:[...(context.typography?.families??[])]}} : undefined,
     });
-    for (const page of pages) addWordPageBackground(page, word);
+    for (const page of pages) addWordPageBackground(page, word, peer?.url);
     return pages;
   }
 
-  function addWordPageBackground(page: HTMLElement, word: Fields): void {
+  function addWordPageBackground(page: HTMLElement, word: Fields, peerUrl?: (resource: string) => Promise<string>): void {
     const background = obj(word.pageBackgroundImage);
     const resource = text(background.resourceId);
     if (!resource) return;
-    const surface = background.tile === true ? element('span') : context.images.picture(resource);
+    const surface = background.tile === true ? element('span') : peerUrl ? wordPageImage(resource) : context.images.picture(resource);
     surface.classList.add('word-page-background-image');
     surface.setAttribute('aria-hidden', 'true');
     if (surface instanceof HTMLImageElement) surface.alt = '';
-    else void context.images.url(resource).then(url => {
+    else void (peerUrl ?? context.images.url)(resource).then(url => {
       surface.style.backgroundImage = 'url(' + JSON.stringify(url) + ')';
     }).catch(() => {});
     page.prepend(surface);
   }
 
-  function renderWordFlow(word: Fields, mode: 'web' | 'outline'): HTMLElement {
+  function mountWebSplit(viewport: HTMLElement, signal: AbortSignal): boolean {
+    if (!webLayout || signal.aborted) return false;
+    mountWordFlow(viewport, renderWordFlow(context.model, 'web', true), signal);
+    return true;
+  }
+
+  function mountWordFlow(viewport: HTMLElement, page: HTMLElement, signal: AbortSignal) {
+    viewport.append(page);
+    let width = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      if (signal.aborted || !entry || entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
+      layoutWordTabs(page);
+    });
+    observer.observe(page);
+    signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  }
+  function renderWordFlow(word: Fields, mode: 'web' | 'outline', mirror = false): HTMLElement {
     const page = element('article', 'office-page word-flow');
     page.dataset.wordLayout = mode;
     const background = color(word.pageBackground);
     if (background) page.style.backgroundColor = background;
     addWordPageBackground(page, word);
-    const render: WordRender = { word, markup: context.review.mode === 'markup', printing: false, deferredImages: false, webLayout: mode === 'web',
+    const render: WordRender = { word, markup: context.review.mode === 'markup', printing: mirror, deferredImages: false, webLayout: mode === 'web',
       floats: new Map(), textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
     const blocks = list(word.blocks).flatMap(block => block.type === 'alt-chunk' && list(block.blocks).length
       ? list(block.blocks).map(child => ({ ...child, wordAltChunkPath: block.partPath })) : [block]);
@@ -192,7 +216,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
         flushWordRibbon();
       },
     }:undefined) : fragmentOf(lines));
-    if (context.document?.mode==='edit') {
+    if (!mirror && context.document?.mode==='edit') {
       page.dataset.documentPage='1';
       if (mode==='outline') ops.outline.paint(page);
     }
@@ -234,6 +258,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
 
   function mount(signal: AbortSignal, editable: boolean, flowMode?: 'web' | 'outline') {
     const word = context.model;
+    webLayout = flowMode === 'web';
     const continued = continuation;
     continuation = undefined;
     wordPapers = [];
@@ -335,7 +360,6 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
       select: index => {
         const changed = wordPage !== index;
         wordPage = index;
-        wordFocus.section = (editable && wordSurface.sectionAt(wordSurface.focusElement())) || pages[index - 1]?.dataset.section || undefined;
         localStorage.setItem(savedWord, String(index));
         context.targets?.stream?.select(index);
         ops.nav.select(index);
@@ -343,6 +367,10 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
         // switch back to the reading position when the viewport moves on.
         if (wordFocus.page && (wordFocus.page.scrollTop !== documentRoot.scrollTop
           || wordPapers[wordFocus.page.index - 1]?.closest('[hidden]'))) wordFocus.page = undefined;
+        // Opening a dialog clears the DOM selection, but the caret may still
+        // belong to another section on this same page.
+        wordFocus.section = (editable && wordSurface.sectionAt(wordSurface.focusElement())) || (wordFocus.page && wordFocus.section)
+          || pages[index - 1]?.dataset.section || undefined;
         paintWordPageStatus();
         ops.refreshRulers();
         if (changed) scheduleRibbon();
@@ -350,15 +378,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     }) : undefined;
     if (flowMode) {
       wordPageStatus.textContent = local(flowMode === 'web' ? ['网页布局', 'Web layout'] : ['大纲视图', 'Outline view']);
-      documentRoot.append(pages[0]!);
-      let width = 0;
-      const observer = new ResizeObserver(([entry]) => {
-        if (signal.aborted || !entry || entry.contentRect.width === width) return;
-        width = entry.contentRect.width;
-        layoutWordTabs(pages[0]!);
-      });
-      observer.observe(pages[0]!);
-      signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+      mountWordFlow(documentRoot, pages[0]!, signal);
     }
     setWordBodyCount(countWordBody(word));
     ops.pair.setPrimaryPages(pagesView);
@@ -488,7 +508,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
   return {
     anchor: wordViewportAnchor, repaintWordText,
     updateCount: (selection: string, whole: boolean) => setWordBodyCount(wordBodyWords, selection, whole),
-    mount, renderWordPapers, paintWordPageStatus, reports: wordReports,
+    mount, mountWebSplit, renderWordPapers, paintWordPageStatus, reports: wordReports,
     get pages() { return wordPapers },
     get page() { return wordPage },
     get prefix() { return wordPrefix },

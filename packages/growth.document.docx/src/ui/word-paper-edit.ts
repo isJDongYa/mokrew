@@ -1,3 +1,4 @@
+import { wordTextControlEdit } from './word-control-design.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { replaceRunText, textReplacement } from '@mokrew/document/ui/document-inline';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -53,6 +54,7 @@ export function planWordPaperEdit(context: PaperContext, input: WordPaperInput,
     const byCharacter = input.type === 'deleteContentBackward' || input.type === 'deleteContentForward';
     const atBoundary = backward ? offset === 0 : offset === value.length;
     if (atBoundary) {
+      if (protectedControl) return;
       // Text box paragraphs belong to their logical story, including
       // fragments displayed in linked frames. Never join to the body
       // paragraph underneath a floating box.
@@ -62,7 +64,7 @@ export function planWordPaperEdit(context: PaperContext, input: WordPaperInput,
       const neighbor = owner
         ? wordNodes.get(wordBoxParagraphId(owner.drawingId, owner.index + step))
         : siblings?.[siblings.findIndex(item => item.id === paragraphId) + step];
-      if (neighbor?.type !== 'paragraph') return;
+      if (neighbor?.type !== 'paragraph' || neighbor.parentContentControlId || wordControlParagraphs.has(text(neighbor.id))) return;
       const first = backward ? neighbor : block;
       const last = backward ? block : neighbor;
       range = { start: { paragraphId: text(first.id), offset: text(first.text).length },
@@ -133,10 +135,14 @@ export function planWordPaperEdit(context: PaperContext, input: WordPaperInput,
     if (!value && (start.offset === end.offset || input.type === 'insertLineBreak')) return;
     const from = control.showingPlaceholder ? 0 : start.offset;
     const to = control.showingPlaceholder ? text(block.text).length : end.offset;
+    if (input.type==='insertParagraph' && control.type==='rich-text' && control.level==='block' && !control.showingPlaceholder) {
+      const next=newWordParagraphId();
+      return {command:wordTextControlEdit(control,{startOffset:from,endOffset:to,newParagraphId:next}),
+        after:wordParagraphSelection(next,0,0)};
+    }
     const endOffset = from + value.length;
-    return { command: { kind: 'word.updateContentControl', contentControlId: control.contentControlId,
-      range: { startOffset: from, endOffset: to, text: value, format: typingFormat } },
-    after: wordParagraphSelection(start.paragraphId, endOffset, endOffset) };
+    return { command: wordTextControlEdit(control,{startOffset:from,endOffset:to,text:value,format:typingFormat}),
+      after: wordParagraphSelection(start.paragraphId, endOffset, endOffset) };
   }
   if (box) {
     const finish=wordTextBoxParagraphs.get(end.paragraphId);

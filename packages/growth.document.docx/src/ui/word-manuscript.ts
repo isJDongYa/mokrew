@@ -1,8 +1,10 @@
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boolean, section: (props: Fields) => Fields) {
+export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boolean, section: (props: Fields) => Fields,
+  baseFontSize: number) {
   const grid = object(layout.grid), original = object(grid.manuscript);
+  let editedSpace = false;
   const orientation = stringValue(layout.orientation) || 'portrait';
   const direction = stringValue(layout.textDirection) || 'lrTb';
   return tools.form(['稿纸与网格', 'Paper and grid'], 'grid-3x3', [
@@ -22,10 +24,11 @@ export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boo
       options:[['portrait',['纵向','Portrait']],['landscape',['横向','Landscape']]] },
   ], editable ? values => {
     const {type,linePitch,characterSpace} = values;
+    const space = editedSpace ? Math.round(Number(characterSpace)*4096) : grid.characterSpace;
     if (type !== 'manuscript') return section({
       ...(original.rows ? {orientation:original.previousOrientation,textDirection:original.previousDirection} : {}),
       grid:type === 'default' ? null : { type, linePitch:Number(linePitch),
-        ...(type === 'lines' ? {} : {characterSpace:Math.round(Number(characterSpace)*4096)}) },
+        ...(space!==undefined && (type!=='lines'||grid.type==='lines') ? {characterSpace:space} : {}) },
     });
     const margins = object(layout.margins);
     const rows = Number(values.rows), columns = Number(values.columns);
@@ -36,11 +39,16 @@ export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boo
     const vertical = values.direction === 'tbRl';
     return section({ orientation:values.orientation, textDirection:values.direction,
       grid:{type:'linesAndChars', linePitch:vertical ? cellWidth : cellHeight,
-        characterSpace:Math.round(((vertical ? cellHeight : cellWidth)-12)*4096),
+        // The grid stores the increment relative to the default paragraph font.
+        characterSpace:Math.round(((vertical ? cellHeight : cellWidth)-baseFontSize)*4096),
         manuscript:{ rows, columns, color:stringValue(values.color).slice(1).toUpperCase(),
           previousOrientation:original.previousOrientation??orientation, previousDirection:original.previousDirection??direction } } });
   } : undefined, 'element', (form, read) => {
     const controls = Array.from(form.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select'));
+    editedSpace = false;
+    const markEdited = () => { editedSpace = true };
+    controls[2]?.addEventListener('input',markEdited);
+    controls[2]?.addEventListener('change',markEdited);
     for (const input of controls.slice(3,5)) if (input instanceof HTMLInputElement) {
       input.min='1'; input.max='100'; input.step='1'; input.required=true;
     }

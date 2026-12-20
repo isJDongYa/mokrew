@@ -1,7 +1,11 @@
 // Keep the picture, blip and part relationship from D035. Rewrite only a disposable
 // copy and compare the live drawing AST, the published layout and DOM glyph ranges.
 import assert from 'node:assert/strict';
-import {strFromU8,strToU8} from 'fflate';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {strFromU8,strToU8,unzipSync} from 'fflate';
+import {buttons,item} from './check-docx-table-surface-desktop.mjs';
+import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 import {floatFixtures,probe} from './check-docx-page-geometry-desktop.mjs';
 
 export const wrapFixtures=floatFixtures,mirrorFixtures=floatFixtures;
@@ -14,9 +18,16 @@ const near=(left,right,what,epsilon=.35)=>assert.ok(Math.abs(left-right)<epsilon
 const round=n=>Math.round(n*100)/100;
 const px=pt=>pt*4/3;
 const text='水位标记与仪表记录'.repeat(46);
-function start(test,mirror){
+function start(test,mirror,anchor){
   test.prepare((xml,parts)=>{
     let drawing=xml.match(/<w:drawing>.*?<\/w:drawing>/su)[0];
+    if(anchor){
+      // Apply the D035 outline to the D008 picture, retaining its own
+      // relationship, description and local graphic namespaces.
+      const contents=drawing.slice(drawing.indexOf('<wp:docPr'),drawing.indexOf('</wp:inline>'));
+      drawing='<w:drawing>'+anchor.replace('<wp:anchor ','<wp:anchor xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" ')+
+        contents.replace('cx="5532120" cy="2285006"','cx="2336800" cy="1730963"')+'</wp:anchor></w:drawing>';
+    }
     if(mirror){
       const settings='word/settings.xml';
       parts[settings]=strToU8(strFromU8(parts[settings]).replace('<w:proofState','<w:mirrorMargins/><w:proofState'));
@@ -88,9 +99,15 @@ function observe(context,test){
     return result;
   };
 }
-export async function checkWrapFlow(context){
-  const test=probe(context,floatFixtures[0]),read=observe(context,test);
-  start(test,false);
+export const notchFixtures=['docx-01-operations-handbook.docx',...floatFixtures];
+export function checkThroughMenu(context){
+  const sample=unzipSync(readFileSync(join(context.project,floatFixtures[0])));
+  const anchor=strFromU8(sample['word/document.xml']).match(/<wp:anchor [\s\S]*?<\/wp:wrapTight>/u)[0];
+  return checkWrapFlow(context,anchor);
+}
+export async function checkWrapFlow(context,anchorSource){
+  const test=probe(context,anchorSource?notchFixtures[0]:floatFixtures[0]),read=observe(context,test);
+  start(test,false,anchorSource);
   await test.open();
   const initial=await read('initial');
   const outline=initial.anchor.polygon.points;
@@ -98,7 +115,18 @@ export async function checkWrapFlow(context){
   const results={};
   let before=initial;
   for(const wrap of ['square','tight','through','top-bottom']){
-    await test.edit(update({wrap}));
+    if(anchorSource){
+      const d=localDocxDriver(context);
+      const frame='.document-body .word-floating-layer [data-word-picture="1"]';
+      const name={square:'四周型',tight:'紧密型',through:'穿越型','top-bottom':'上下型'}[wrap];
+      await context.mouseClick(frame);
+      await d.observe(frame+'[data-selected]');
+      await context.mouseClick(frame+' '+buttons('布局选项'));
+      await d.observe(item(name));
+      await context.shot('menu-'+wrap);
+      await context.mouseClick(item(name));
+      await context.until(()=>context.evaluate('document.querySelector('+JSON.stringify(frame)+')?.dataset.wordWrap==='+JSON.stringify(wrap)),'applied menu '+wrap);
+    }else await test.edit(update({wrap}));
     const state=await read(wrap),{anchor,frame,paper}=state;
     assert.equal(anchor.wrap,wrap);
     assert.deepEqual(anchor.distances,{left:21,right:6,top:2,bottom:2});
@@ -146,7 +174,7 @@ export async function checkWrapFlow(context){
   }
   await test.reopen();await read('reopened',before);
   test.report('wrap-results',results);
-  context.passed('FL-23');
+  context.passed(anchorSource?'UI-O137':'FL-23');
 }
 export async function checkMirrorFlow(context){
   const test=probe(context,floatFixtures[0]),read=observe(context,test);

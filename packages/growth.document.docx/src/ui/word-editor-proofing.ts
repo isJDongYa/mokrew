@@ -1,11 +1,12 @@
 import { object as obj, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { button } from '@mokrew/workbench/ui/elements';
+import type { WordCheck } from './word-proofing-rules.js';
+import { button, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { WordEditingContext } from './word-editing.js';
 import type { createWordClipboard } from './word-clipboard-editing.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { openWordSpelling, wordSpellingIgnores, wordLiveSpelling, mountWordSpelling,
+import { type WordSpellingTarget, openWordSpelling, wordSpellingIgnores, wordLiveSpelling, mountWordSpelling,
   openWordAutoCorrect, wordProofingLanguage, wordProofingLocale, wordProofingRange, correctWordOnInput } from './word-proofing.js';
 
 const ignoredSpellings = new WeakMap<Tab, ReturnType<typeof wordSpellingIgnores>>();
@@ -15,7 +16,25 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
   const local = (caption: Caption) => officeLabel(app, caption);
   const ignored = ignoredSpellings.get(tab) ?? wordSpellingIgnores(app);
   const cache = new Map<string, string[] | null>();
-  let dictionaries: Promise<string[]> | undefined;
+  let dictionaries:Promise<string[]>|undefined;
+  let dictionaryTags:Set<string>|undefined;
+  function loadDictionaries(){
+    return dictionaries ??= window.mokrew?.wordDictionaries?.().then(tags=>{
+      dictionaryTags=new Set(tags.map(tag=>tag.split('-')[0]!.toLowerCase()));
+      if (!lifetime.aborted) wordSpelling?.refresh();
+      return tags;
+    }).catch(()=>{dictionaries=undefined;return []});
+  }
+  const missingDictionary=(locale:string)=>!!dictionaryTags && !dictionaryTags.has(locale.split('-')[0]!.toLowerCase());
+  const dictionaryNotice=(language:string)=>local(['本机没有此语言的词典','No local dictionary for this language'])+' · '+language;
+  let proofingPanel:ReturnType<typeof openWordSpelling> | undefined;
+  function checkPanel() {
+    if (proofingPanel && !proofingPanel.valid()) {
+      proofingPanel.dismiss();
+      proofingPanel = undefined;
+    }
+  }
+  lifetime.addEventListener('abort', checkPanel, { once: true });
   let wordSpelling: ReturnType<typeof mountWordSpelling>;
   const live = wordLiveSpelling(app, () => {
     if (context.document?.format !== 'docx') return;
@@ -28,13 +47,13 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
   function selectedWordLocale(): string {
     return wordProofingLocale(wordTarget.paragraph, wordTarget.start ?? 0, defaultWordLocale());
   }
-  function scanWordSpelling(anchor: HTMLElement): void {
+  function scanWordSpelling(anchor: HTMLElement, mode?:WordCheck): void {
     if (context.document?.format !== 'docx' || !wordEditable() || input.composing
-      || obj(obj(context.model.settings).documentProtection).enforcement || !window.mokrew?.checkSpelling) return;
+      || obj(obj(context.model.settings).documentProtection).enforcement || ((!mode || mode==='spelling') && !window.mokrew?.checkSpelling)) return;
     const previous = currentWordRange();
     const revision = context.document.revision;
     const valid = () => !lifetime.aborted && wordEditable() && context.document?.revision === revision;
-    openWordSpelling(app, anchor, context.model, ignored, () => wordSpelling?.refresh(), valid,
+    proofingPanel = openWordSpelling(app, anchor, context.model, ignored, refreshIgnored, valid,
       target => place(wordParagraphSelection(target.paragraphId,target.start,target.end), true),
       async (matches, replacement) => {
         if (!valid() || !matches.length) return;
@@ -47,7 +66,7 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
       },
       () => {
         if (previous) place(previous,true);
-      });
+      }, mode, mode ? previous : undefined);
   }
   function wordSuggestionTarget() {
     const range = selection();
@@ -58,32 +77,51 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
   // The dictionary result belongs to the displayed revision. Keep an
   // ownership flag only while this exact, non-nested menu is open.
   let wordSuggestionsOpen = false;
+  function refreshIgnored() {
+    if (ignored.count) ignoredSpellings.set(tab,ignored);
+    else ignoredSpellings.delete(tab);
+    wordSpelling?.refresh();
+  }
+  function spellingIgnoreActions(candidate:WordSpellingTarget,language:string,disabled:boolean):MenuAction[] {
+    const ignore=(scope:'once'|'all'|'clear')=>{
+      if (scope==='clear') ignored.clear();
+      else if (scope==='once') ignored.once(language,candidate);
+      else ignored.all(language,candidate.word);
+      refreshIgnored();
+    };
+    return [
+      { label:local(['忽略一次','Ignore once']), separated:true,disabled,run:()=>ignore('once') },
+      { label:local(['全文忽略','Ignore all in document']),disabled,run:()=>ignore('all') },
+      { label:local(['恢复本文档拼写检查','Reset ignored words in this document']),disabled:!ignored.count,run:()=>ignore('clear') },
+    ];
+  }
+  function spellingMenu(candidate: WordSpellingTarget, paragraph: Parameters<typeof wordProofingLocale>[0]): MenuAction[] {
+    const language = wordProofingLanguage(wordProofingLocale(paragraph, candidate.start, defaultWordLocale()));
+    if (missingDictionary(language)) return [{ label:dictionaryNotice(language), disabled:true, run:()=>{} }];
+    const choices = wordSpelling?.choices(candidate);
+    return choices ? [{ label:local(['拼写建议','Spelling suggestions']), icon:'spell-check', run:()=>{},
+      children:[
+        ...choices.map(replacement => ({ label:replacement, run:()=>app.act(()=>replaceWordSuggestion(candidate,replacement)) })),
+        ...spellingIgnoreActions(candidate,language,false),
+      ] }] : [];
+  }
   async function showWordSuggestions(anchor: HTMLElement): Promise<void> {
     const candidate = wordSuggestionTarget();
     if (!candidate) return;
     const language = wordProofingLanguage(wordProofingLocale(wordTarget.paragraph, candidate.start, defaultWordLocale()));
     const location=anchor.getBoundingClientRect();
     const revision=context.document?.revision;
-    const languages=await (dictionaries ??= window.mokrew?.wordDictionaries?.())?.catch(()=>{ dictionaries=undefined; return undefined });
-    const base=language.split('-')[0]!.toLowerCase();
-    const missing=languages && !languages.some(tag=>tag.split('-')[0]?.toLowerCase()===base);
-    const offline=!window.mokrew?.wordSuggestions || (window.mokrew.wordDictionaries && !languages);
+    await loadDictionaries();
+    const missing=missingDictionary(language);
+    const offline=!window.mokrew?.wordSuggestions || (window.mokrew.wordDictionaries && !dictionaryTags);
     const choices = missing || offline ? [] : wordSpelling?.choices(candidate)
       ?? await window.mokrew?.wordSuggestions?.(candidate.word, language) ?? [];
     const current = wordSuggestionTarget();
     if (lifetime.aborted || revision!==context.document?.revision || current?.paragraphId !== candidate.paragraphId
       || current.start !== candidate.start || current.word !== candidate.word) return;
     const reason=offline ? local(['本机拼写服务不可用','Local spell checker unavailable']) :
-      missing ? local(['本机没有此语言的词典','No local dictionary for this language'])+' · '+language :
+      missing ? dictionaryNotice(language) :
       local(['没有拼写建议','No spelling suggestions']);
-    const ignore=(scope:'once'|'all'|'clear')=>{
-      if (scope==='clear') ignored.clear();
-      else if (scope==='once') ignored.once(language,candidate);
-      else ignored.all(language,candidate.word);
-      if (ignored.count) ignoredSpellings.set(tab,ignored);
-      else ignoredSpellings.delete(tab);
-      wordSpelling?.refresh();
-    };
     app.popups.menu(location,[
       ...(choices.length ? choices.map(replacement => ({
         label: replacement, run: () => app.act(() => replaceWordSuggestion(candidate,replacement)),
@@ -91,15 +129,13 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
       { label:ignored.dictionary(language).has(candidate.word.normalize('NFC'))
         ? local(['从自定义词典移除','Remove from custom dictionary']) : local(['添加到词典','Add to dictionary']),
         run:()=>ignored.update(language,candidate.word,!ignored.dictionary(language).has(candidate.word.normalize('NFC'))) },
-      { label:local(['忽略一次','Ignore once']), separated:true,disabled:!!offline||!!missing,run:()=>ignore('once') },
-      { label:local(['全文忽略','Ignore all in document']),disabled:!!offline||!!missing,run:()=>ignore('all') },
-      { label:local(['恢复本文档拼写检查','Reset ignored words in this document']),disabled:!ignored.count,run:()=>ignore('clear') },
+      ...spellingIgnoreActions(candidate,language,!!offline||missing),
       { label:local(['校对语言','Proofing language'])+' · '+language, separated:true,run:()=>wordLanguage.click() },
       { label:local(['自动更正','AutoCorrect'])+' · '+language,run:()=>openWordAutoCorrect(app,anchor,language) },
     ],{ caption:candidate.word+' · '+language, onClose:()=>{wordSuggestionsOpen=false} });
     wordSuggestionsOpen=true;
   }
-  function replaceWordSuggestion(candidate: { paragraphId: string; start: number; end: number; word: string }, replacement: string) {
+  function replaceWordSuggestion(candidate: WordSpellingTarget, replacement: string) {
     const before = wordParagraphSelection(candidate.paragraphId, candidate.start, candidate.end);
     const after = wordParagraphSelection(candidate.paragraphId, candidate.start, candidate.start + replacement.length);
     return context.write({ command: {
@@ -140,17 +176,18 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
   }
 
   function mount(signal: AbortSignal) {
+    void loadDictionaries();
     const flags = obj(obj(context.model.settings).flags);
     wordSpelling = mountWordSpelling(context.documentRoot, signal,
-      id => context.paragraphs.wordNodes.get(id), defaultWordLocale, cache, flags, ignored, live);
+      id => context.paragraphs.wordNodes.get(id), defaultWordLocale, cache, flags, ignored, live, missingDictionary);
     signal.addEventListener('abort', () => { wordSpelling = undefined }, { once: true });
   }
   return {
-    live, mount, control: wordLanguage, sync: syncWordLanguage, language: chooseWordLanguage, scan: scanWordSpelling,
+    live, mount, checkPanel, control: wordLanguage, sync: syncWordLanguage, language: chooseWordLanguage, scan: scanWordSpelling,
     get active() { return wordSpelling },
     get suggestionsOpen() { return wordSuggestionsOpen },
     get canSuggest() { return !!wordSuggestionTarget() },
-    suggest: showWordSuggestions, replace: replaceWordSuggestion,
+    suggest: showWordSuggestions, spellingMenu, replace: replaceWordSuggestion,
     configure: (anchor: HTMLElement) => openWordAutoCorrect(app, anchor, selectedWordLocale()),
     correct(block: Parameters<typeof wordProofingLocale>[0], editor: Parameters<typeof correctWordOnInput>[1],
         event: Parameters<typeof correctWordOnInput>[2]) {

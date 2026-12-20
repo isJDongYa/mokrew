@@ -4,6 +4,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
+import {trackingInputs,trackingCase,trackingTarget} from '../docx-chart-tracking-fixture.mjs';
+import {styledChart,style,theme,colors,relations} from '../docx-chart-style-fixture.mjs';
 
 const checkFiles = documentCheck('docx', 'chart');
 const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
@@ -327,4 +329,82 @@ test('DOCX-K-169 cancelling workbook and relationship transactions never publish
     evidence.push({stage,command:command.kind,events,parts:receipt.changedParts});
   }
   writeFileSync(join(output,'cancellation.json'),JSON.stringify(evidence,null,2))
+});
+
+test('inserting a chart between paragraphs with positional IDs preserves every existing address', () => {
+  const fixture = 'docx-01-operations-handbook.docx';
+  const source = readFileSync(join(samples, '__echoink_document_fixtures__', 'docx', fixture));
+  const session = open(fixture, source);
+  const paragraphs = doc => doc.ast().word.blocks.filter(block => block.type === 'paragraph').map(p => p.id);
+  const before = paragraphs(session);
+  assert.ok(before.length > 2);
+  session.apply({ ...insert('Pressure'), afterParagraphId: before[0] });
+  const withChart = paragraphs(session);
+  assert.equal(withChart.length, before.length + 1);
+  assert.equal(new Set(withChart).size, withChart.length);
+  assert.deepEqual([withChart[0], ...withChart.slice(2)], before);
+  assert.ok(session.undo());
+  assert.deepEqual(paragraphs(session), before);
+  assert.ok(session.redo());
+  assert.deepEqual(paragraphs(open(fixture, session.serialize())), withChart);
+});
+
+for(const flag of [undefined,'false','1','off'])test('chart references follow '+(flag??'implicit true')+' on the settings relationship',()=>{
+  const original=trackingCase(...trackingInputs.map(file=>readFileSync(join(samples,'__echoink_document_fixtures__','docx',file))),flag);
+  const enabled=flag===undefined||flag==='1';
+  const session=open(name,original);
+  assert.equal(session.ast().word.settings.officeSettings.chartTrackingRefBased,enabled);
+  const initial=series(session);
+  assert.deepEqual(initial.pointColors,{0:'#AB1479',1:'#139157'});
+  const check=doc=>{
+    const s=series(doc);
+    assert.deepEqual(s.values,[39,52,68]);
+    assert.deepEqual(s.pointColors,enabled?{0:'#139157'}:initial.pointColors);
+    assert.deepEqual(s.dataLabels.points.map(p=>[p.index,p.textSource.value]),enabled?[[0,'From B3']]:[[0,'From B2'],[1,'From B3']]);
+    assert.deepEqual(plot(doc).series[1].values,[35,35,35]);
+  };
+  session.apply(editSeries({valueFormula:trackingTarget}));check(session);
+  assert.ok(session.undo());assert.deepEqual(session.serialize(),Buffer.from(original));
+  assert.ok(session.redo());check(open(name,session.serialize()));
+  session.apply(editSeries({valueFormula:range}));
+  assert.deepEqual(series(session).pointColors,enabled?undefined:initial.pointColors);
+  assert.deepEqual(series(session).dataLabels.points,enabled?undefined:initial.dataLabels.points);
+});
+
+test('Word chart roles bind theme colors, repeat variations, and retain separate style parts',async()=>{
+  const source=styledChart(input);
+  const session=open(name,source);
+  const read=doc=>doc.read({scope:'drawings',id:'11'}).word.item.chart;
+  const original=read(session);
+  assert.equal(original.stylePart.partPath,style);
+  assert.equal(original.stylePart.id,'574');
+  assert.equal(original.stylePart.roles.dataPointLine.line,'#9B5E26');
+  assert.equal(original.stylePart.roles.dataLabel.text,'#AB135B');
+  assert.equal(original.stylePart.roles.categoryAxis.text,'#14589D');
+  assert.equal(original.stylePart.roles.valueAxis.text,'#5B2777');
+  assert.equal(original.colorStyle.partPath,colors);
+  assert.deepEqual(original.colorStyle.cycle,['#3CA474','#1E523A']);
+  assert.deepEqual(original.colorStyle.colors,[{kind:'schemeClr',value:'accent1',resolved:'#3CA474'}]);
+  assert.equal(original.plots[0].series[2].valueFormula,range);
+  session.apply(update({chartType:'line'}));
+  assert.ok(session.undo());assert.deepEqual(session.serialize(),Buffer.from(source));assert.ok(session.redo());
+  assert.equal((await session.validateSchema(undefined,chartPart)).issueCount,6);
+  session.apply(update({repairAxisIds:true}));
+  const saved=session.serialize(),reopened=open(name,saved);
+  const chart=read(reopened);
+  assert.equal(chart.plots[0].type,'line');
+  assert.deepEqual(chart.stylePart,original.stylePart);
+  assert.deepEqual(chart.colorStyle,original.colorStyle);
+  for(const part of [theme,style,colors,relations,workbookPart])assert.deepEqual(unzipSync(saved)[part],unzipSync(source)[part]);
+  const check=await reopened.validateSchema(undefined,chartPart);
+  assert.equal(check.issueCount,0,JSON.stringify(check).slice(0,740));
+});
+
+for(const key of ['badMime','external','duplicate'])test('ignore unsupported chart styles without consuming the palette or workbook '+key,()=>{
+  const source=styledChart(input,{[key]:true});
+  const session=open(name,source),chart=drawings(session)[0].chart;
+  assert.equal(chart.stylePart,undefined);
+  assert.deepEqual(chart.colorStyle.cycle,['#3CA474','#1E523A']);
+  assert.deepEqual(series(session).values,[42,39,52]);
+  assert.deepEqual(session.serialize(),Buffer.from(source));
 });

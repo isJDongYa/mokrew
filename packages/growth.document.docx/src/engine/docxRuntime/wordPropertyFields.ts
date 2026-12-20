@@ -1,4 +1,4 @@
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 export const metadataFields: Record<string, [string, string]> = {
   AUTHOR: ['core', 'creator'], COMMENTS: ['core', 'description'], CREATEDATE: ['core', 'created'],

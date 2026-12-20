@@ -1,6 +1,8 @@
+import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
+import {probe} from './check-docx-page-geometry-desktop.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync,writeFileSync } from 'node:fs';
+import { readFileSync,readdirSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { pictures } from './check-docx-picture-alignment-desktop.mjs';
@@ -111,7 +113,7 @@ export async function checkSelect(context){
       round:[...n.querySelectorAll('.word-picture-resize')].filter(x=>x.getClientRects().length).map(x=>getComputedStyle(x,'::after').borderRadius),
       quick:[...n.querySelectorAll('.word-picture-layout-handle')].filter(x=>x.getClientRects().length).map(x=>x.ariaLabel)}));
     d.note(tag+'-tools',tools);const {values,picture}=await d.read(tag);
-    assert.equal(tools.round.length,8);assert.deepEqual(tools.quick,['布局选项','裁剪图片','图片预览','向右旋转 90°']);
+    assert.equal(tools.round.length,8);assert.deepEqual(tools.quick,['布局选项','裁剪图片','图片预览','向右旋转 90°','图片转文字']);
     assert.deepEqual(values.slice(0,2),[cm(picture.w),cm(picture.h)]);
   };
   const leave=async(selector,tag)=>{
@@ -626,19 +628,35 @@ export async function checkInsert(context){
   const d=await open(context,8),{file,png}=prepareLocalPicture(context,8);
   const original=get(d.original),caption=d.original.blocks.find(b=>b.text?.includes('图 1')&&b.type==='paragraph');
   await d.selected();await d.clickGlyph(para(caption),1);
+  const key=process.env.MOKREW_DOCX_SCENARIO,native=key==='nativeInsertPicture';
+  const previous=await d.cursor(),depth=(await d.status()).cursor;
+  assert.equal(previous.id,caption.id);assert.equal(previous.offset,1);
   const route=async()=>{
-    await d.click(tab('insert'));await d.tool('图片');await d.observe(d.picker);
+    if(native)await runNativeMenu(context,key,invoke=>invoke('图片','本地图片…'));
+    else{await d.click(tab('insert'));await d.tool('图片')}
+    await d.observe(d.picker);
   };
   await route();await d.key('Escape');await d.gone(d.picker);assert.equal(signature(await d.word()),signature(d.original));
+  assert.equal((await d.status()).cursor,depth);
   await context.shot('o089-cancel');await route();
   let id;await d.pass('o089-insert',()=>d.pick(file),(p,w)=>{
     assert.deepEqual(shape(p),shape(original));
     const images=w.blocks.filter(b=>b.type==='image');assert.equal(images.length,2);
     id=images.find(i=>i.drawingId!=='1').drawingId;assert.notEqual(get(w,id).resourceId,p.resourceId);
   });
-  await d.selected(String(id));await d.read('o089-new',id);await d.selected();await d.read('o089-original');
+  const inserted=await d.word(),bytes=Buffer.from(png),w=bytes.readUInt32BE(16),h=bytes.readUInt32BE(20);
+  const src=probe(context,files[8][0]),read=async()=>(await src.read({scope:'drawings',id:String(id)})).item;
+  const ast=await read();assert.equal(parentOf(inserted,id),previous.id);
+  close(ast.width/ast.height,w/h,.001);
+  const runs=inserted.blocks.find(p=>p.id===previous.id).runs;
+  const position=runs.findIndex(r=>r.image?.drawingId===String(id));assert.ok(position>=0);
+  const prefix=runs.slice(0,position).map(r=>r.text??'').join('');
+  assert.equal(prefix,caption.text.slice(0,previous.offset));
+  await d.selected(String(id));await d.observe(resize(1,1,id));
+  d.note('o089-placement',{w,h,previous,prefix,ast});
+  await d.read('o089-new',id);await d.selected();await d.read('o089-original');
   const zip=await d.save('o089',id);assert.deepEqual(zip[get(await d.word(),id).resourceId],png);
-  context.passed('UI-O089');
+  assert.deepEqual(await read(),ast);context.passed(native?'UI-N196':'UI-O089');
 }
 
 export async function checkTransfer(context){
@@ -914,4 +932,212 @@ export async function checkOutline(context){
   assert.equal(sha(zip[result.resourceId]),sha(png));assert.match(Buffer.from(zip['word/document.xml']).toString(),/<wp:wrapTight\b[^>]*>\s*<wp:wrapPolygon\b/);
   assert.deepEqual((await d.picture()).anchor.polygon.points,points);
   close(await read('o133-persistent'),gap,1);context.passed('UI-O133');
+}
+
+async function toolScenario(c,id){
+  const d=await open(c,id),t=probe(c,files[id][0]);
+  const read=async()=>(await t.read({scope:'drawings',id:'1'})).item;
+  const zoom=async percent=>{
+    const selector='.word-zoom-controls input[data-zoom]';
+    await c.valueOf(selector,percent+'%');
+    await d.idle();await d.show(frame());await d.selected();
+    await c.until(()=>d.node(frame(),`(()=>{
+      const page=n.closest('.office-page');
+      return Math.abs(page.getBoundingClientRect().width/page.offsetWidth-${percent/100})<.01;
+    })()`),'paper at '+percent+'%');
+    await d.idle();
+  };
+  const pointer=async(type,point,modifiers=0)=>c.call('Input.dispatchMouseEvent',
+    {type,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1,modifiers,...point});
+  const state=async label=>{
+    const drawing=await read(),paper=await d.node(frame(),`(()=>{
+      const p=n.closest('.office-page'),r=n.getBoundingClientRect(),q=p.getBoundingClientRect(),scale=q.width/p.offsetWidth;
+      return {scale,x:(r.x-q.x)/scale,y:(r.y-q.y)/scale,w:r.width/scale,h:r.height/scale,anchor:n.dataset.wordFloatingAnchor};
+    })()`);
+    d.note(label,{drawing,paper});
+    return {drawing,paper};
+  };
+  return {d,t,read,zoom,pointer,state};
+}
+
+export async function checkCenterResize(c){
+  const {d,read,zoom,pointer,state}=await toolScenario(c,35);
+  const selector=resize(-1,0),initial=await read();
+  for(const percent of [100,140]) {
+    await zoom(percent);
+    const before=await state('j041-'+percent+'-before');
+    for(const centered of [false,true]){
+      await d.selected();
+      const {paper:base,drawing}=await state('j041-start');
+      assert.deepEqual(drawing,before.drawing);
+      const tag='j041-'+percent+(centered?'-center':'-edge');
+      const modifiers=centered?4:0;
+      const start=await c.mousePoint(selector),end={x:start.x+17,y:start.y};
+      await pointer('mousePressed',start,modifiers);await pointer('mouseMoved',end,modifiers);
+      const drag=await c.until(async()=>{
+        const point=await c.mousePoint(selector);
+        return Math.abs(point.x-end.x)<1.2 && Math.abs(point.y-end.y)<1.2&&point;
+      },'left handle meets cursor at '+percent+'%');
+      const {paper:preview}=await state(tag+'-preview');
+      const edge=box=>box.x+box.w*(centered?.5:1);
+      close(edge(preview),edge(base),.7);
+      assert.equal(preview.anchor,initial.paragraphId);
+      d.note(tag+'-pointer',{start,end,drag});
+      await c.shot(tag+'-preview');
+      await d.pass(tag,()=>pointer('mouseReleased',end,modifiers));
+      const {paper:actual,drawing:changed}=await state(tag+'-redo');
+      for(const k of ['x','y','w','h'])close(preview[k],actual[k],.65);
+      assert.equal(changed.paragraphId,initial.paragraphId);
+      if(centered){
+        await d.save(tag);
+        assert.deepEqual(await read(),changed);await d.edit();
+      }else{
+        await d.history('撤销');
+        await c.until(async()=>Math.abs((await read()).width-before.drawing.width)<.001,'restore same original before centered resize');
+      }
+    }
+  }
+  c.passed('UI-J041');
+}
+
+export async function checkRotatedHits(c) {
+  const {d,read,pointer,state}=await toolScenario(c,34);
+  await d.selected();const original=await read(),r=await rect(c,frame());
+  const old={x:r.x+r.w-8,y:r.y+8};
+  const hit=p=>d.node(frame(),'n.contains(document.elementFromPoint('+p.x+','+p.y+'))');
+  assert.ok(await hit(old));
+  const start=await c.mousePoint(frame()+' .word-picture-rotate'),cx=r.x+r.w/2,cy=r.y+r.h/2;
+  const turn=n=>{
+    const a=n*Math.PI/180;
+    return {x:cx+(start.x-cx)*Math.cos(a)-(start.y-cy)*Math.sin(a),y:cy+(start.x-cx)*Math.sin(a)+(start.y-cy)*Math.cos(a)};
+  };
+  const hint=()=>d.node(frame()+' .word-picture-angle-value','!n.hidden&&parseFloat(n.textContent)');
+  await pointer('mousePressed',start);
+  for(const [degrees,modifier,expected]of [[-19,0,341],[8,0,8],[43,8,45]]){
+    await pointer('mouseMoved',turn(degrees),modifier);
+    const angle=await c.until(async()=>{const a=await hint();return Math.abs(a-expected)<1&&a},'rotation crosses '+expected);
+    d.note('j042-angle',{angle,degrees,modifier});await c.shot('j042-angle-'+expected);
+  }
+  await d.pass('j042-rotate',()=>pointer('mouseReleased',turn(43),8),p=>assert.equal(p.rotation,45));
+  await d.selected();await state('j042-turned');
+  assert.equal(await hit(old),false);
+  const edge=resize(1,0),point=await c.mousePoint(edge),end={x:point.x+15,y:point.y+15};
+  await pointer('mousePressed',point);await pointer('mouseMoved',end);
+  const preview=await c.until(async()=>{
+    const p=await c.mousePoint(edge);
+    return Math.hypot(p.x-point.x,p.y-point.y)>7&&p;
+  },'grip follows rotated local width');
+  await c.shot('j042-resize-preview');
+  d.note('j042-hit',{old,oldHit:await hit(old),point,end,preview});
+  await d.pass('j042-resize',()=>pointer('mouseReleased',end),p=>{
+    close(p.width-original.width,Math.hypot(15,15)*.75,.7);assert.equal(p.rotation,45);
+  });
+  const result=await read();
+  await d.save('j042');
+  assert.deepEqual(await read(),result);
+  c.passed('UI-J042');
+}
+
+export async function checkQuickText(c){
+  const d=await open(c,8),name=files[8][0];
+  const image=frame(),quick=image+' '+buttons('图片转文字');
+  const modal='dialog.word-image-text',panel=modal+'[open]';
+  const scan=panel+' '+buttons('识别当前图片')+':enabled',result=panel+' textarea[aria-label="识别原文"]';
+  const batch='dialog.word-picture-batch[open][data-task=raw]';
+  const before=await d.status(),path=join(c.project,name),digest=sha(readFileSync(path));
+  const original=signature(d.original),picture=get(d.original);
+  const source=sha(d.zip[picture.resourceId]);
+  const baseline=await d.clip.read();
+  const snapshots=()=>readdirSync(c.project).sort();
+  const filesBefore=snapshots();
+  const intact=async label=>{
+    await d.observe(image+'[data-selected]');
+    const state=await d.status(),now=await d.word();
+    assert.equal(signature(now),original);
+    assert.deepEqual([state.revision,state.cursor,state.dirty],[before.revision,before.cursor,before.dirty]);
+    assert.equal(sha(readFileSync(path)),digest);assert.equal(sha(unzipSync(readFileSync(path))[picture.resourceId]),source);
+    assert.deepEqual(await d.clip.read(),baseline);assert.deepEqual(snapshots(),filesBefore);
+    d.note(label,{source,digest,revision:state.revision,selected:true,unchanged:true});
+  };
+  try{
+    await d.selected();
+    const at=await c.mousePoint(quick);
+    await c.call('Input.dispatchMouseEvent',{type:'mouseMoved',...at});
+    await d.idle();
+    const hint=await readNode(c,quick,n=>{
+      const box=n.getBoundingClientRect();
+      return {caption:n.ariaLabel,title:n.title,hovered:n.matches(':hover'),
+        hit:n.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))};
+    });
+    d.note('hover',hint);assert.deepEqual(hint,{caption:'图片转文字',title:'图片转文字',hovered:true,hit:true});
+    await c.shot('o064-hover');
+    await d.click(quick);await d.observe(scan);
+    await d.click(scan);
+    await c.until(()=>d.node(result,'n?.value.includes("North Bay / Calibration trend")'),'recognize the chart title',60000);
+    const recognized=await d.node(result,'n.value');
+    d.note('recognized',{recognized,picture:shape(picture)});
+    await c.shot('o064-recognized');
+    await d.click(panel+' '+buttons('取消'));
+    await d.gone(modal);await intact('o064-cancelled');
+    const submenu=async()=>{
+      await d.right();await d.click(item('提取图片与文字'));
+      await d.observe(item('提取原图')+':enabled');await d.observe(item('图片转文字')+':enabled');
+    };
+    await submenu();await c.shot('o085-actions');
+    await d.click(item('提取原图'));await d.observe(batch+' button[type=submit]:enabled');
+    await c.shot('o085-source');await d.click(batch+' '+buttons('取消'));await d.gone(batch);
+    await intact('o085-cancel-source');
+    await submenu();await d.click(item('图片转文字'));await d.observe(scan);
+    await d.click(scan);
+    await c.until(()=>d.node(result,'n?.value.includes("North Bay / Calibration trend")'),'same local source from context menu',60000);
+    assert.equal(await d.node(result,'n.value'),recognized);
+    await d.click(panel+' '+buttons('复制校正文字'));
+    assert.deepEqual(await d.clip.read(),{'text/plain':recognized});
+    await c.shot('o085-copy');await d.click(panel+' '+buttons('取消'));await d.gone(modal);
+    await d.clip.clear();await intact('o085-closed');
+    c.passed('UI-O064','UI-O085');
+  }finally{await d.clip.dispose()}
+}
+
+export async function checkQuickStrip(c){
+  const {d,read,zoom,state}=await toolScenario(c,8);
+  const fold=frame()+' .word-picture-fold',more=frame()+' .word-picture-more';
+  const first=await read(),status=await d.status();
+  const geometry=async tag=>{
+    const info=await d.node(frame(),`(()=>{
+      const f=n.querySelector('.word-picture-fold'),b=f.getBoundingClientRect(),r=n.getBoundingClientRect();
+      const editor=n.closest('.document-body').getBoundingClientRect();
+      const hits=[...n.querySelectorAll('.word-picture-layout-handle,.word-picture-more,.word-picture-fold')].filter(e=>e.getClientRects().length).map(e=>{
+        const box=e.getBoundingClientRect();
+        return e.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)) && box.left>=editor.left&&box.right<=editor.right;
+      });
+      return {hits,active:document.activeElement===n,expanded:f.ariaExpanded,offset:[b.left-r.right,b.top-r.top]};
+    })()`);
+    assert.ok(info.hits.every(Boolean));d.note(tag,info);await c.shot(tag);return info;
+  };
+  for(const [percent,width]of [[100,1510],[150,912]]){
+    await c.resize(width,932);await zoom(percent);
+    const normal=await geometry('o059-'+percent+'-open');assert.equal(normal.hits.length,7);
+    await d.click(fold);const hidden=await geometry('o059-'+percent+'-fold');
+    assert.equal(hidden.hits.length,1);assert.ok(hidden.active);assert.equal(hidden.expanded,'false');
+    await d.click(fold);const shown=await geometry('o059-'+percent+'-back');
+    assert.equal(shown.hits.length,7);assert.ok(shown.active);assert.equal(shown.expanded,'true');
+    assert.deepEqual(shown.offset,normal.offset);
+  }
+  await d.click(more);
+  for(const label of ['替换图片','图片样式…','旋转','文字环绕'])await d.observe(item(label)+':enabled');
+  await c.shot('o066-narrow');
+  await d.click(item('图片样式…'));await d.observe(d.modal);await d.key('Escape');await d.gone(d.modal);
+  await d.selected();await d.click(more);await d.observe(item('替换图片'));
+  await d.key('Escape');
+  const cap=d.original.blocks.find(b=>b.text?.includes('图 1')&&b.type==='paragraph');
+  await d.show(para(cap));await d.clickGlyph(para(cap),1);await d.gone(frame()+'[data-selected]');
+  assert.equal(await d.node(more,'n.getClientRects().length'),0);await d.gone(item('替换图片'));
+  assert.deepEqual(await read(),first);assert.equal((await d.status()).revision,status.revision);
+  await c.shot('o066-left');
+  await d.selected();await d.click(more);await d.click(item('旋转'));
+  await d.observe(item('向右旋转 90°'));
+  await d.pass('o066-turn',()=>d.click(item('向右旋转 90°')),p=>assert.equal(p.rotation,90));
+  const edited=await state('o066-edited');await d.save('o066');assert.deepEqual(await read(),edited.drawing);
+  c.passed('UI-O059','UI-O066');
 }

@@ -82,6 +82,7 @@ export async function exportPdfCases(context,fixtures,prefix,beforeExport){
       await evaluate('window.docxThemePdf=null');
       await mouseClick(action);
       await until(()=>visible(button),'PDF preview '+file);
+      await context.shot(prefix+tag+'-pdf-preview');
       const paper=await evaluate('('+printedPage.toString()+')()');
       await mouseClick(button);
       await until(()=>evaluate('typeof window.docxThemePdf==="string"'),'PDF download '+file);

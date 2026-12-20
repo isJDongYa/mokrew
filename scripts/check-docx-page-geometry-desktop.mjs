@@ -250,9 +250,9 @@ export async function checkHeaderFlow(context) {
   passed('DOCX-K-191');
 }
 
-function configurePictures(xml) {
+function floatingFigure(xml) {
   const originals=xml.match(/<w:drawing>.*?<\/w:drawing>/gu);
-  const figure=(n,x,y,relative,allow,locked=false)=>{
+  return (n,x,y,relative,allow,locked=false)=>{
     const axis=(name,reference,value)=>'<wp:position'+name+' relativeFrom="'+reference+'"><wp:posOffset>'+
       Math.round(value*12700)+'</wp:posOffset></wp:position'+name+'>';
     const drawing=originals[n-1].replace(/<wp:positionH.*?<\/wp:positionV>/u,axis('H','page',x)+axis('V',relative,y))
@@ -262,6 +262,9 @@ function configurePictures(xml) {
       .replace('</wp:anchor>',(n===2?'<wp14:sizeRelH xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" relativeFrom="page"><wp14:pctWidth>20000</wp14:pctWidth></wp14:sizeRelH>':'')+'</wp:anchor>');
     return '<w:r>'+drawing+'</w:r>';
   };
+}
+function configurePictures(xml) {
+  const figure=floatingFigure(xml);
   const text='水位标记与仪表记录'.repeat(16);
   return body(xml,p('Lead')+'<w:p><w:pPr>'+exact.replace('600','360')+'</w:pPr>'+
     figure(1,126,0,'paragraph',true)+figure(2,296,278,'page',false,true)+figure(3,296,278,'page',false)+
@@ -446,4 +449,62 @@ export async function checkNumbers(context,name=numberFixtures[0]) {
   test.report('print-range',subset);
   await context.shot('docx-k132-parity');
   context.passed('DOCX-K-132');
+}
+
+export async function tablePictureOverlap(c){
+  const t=probe(c,floatFixtures[0]);
+  t.prepare(xml=>{
+    const picture=floatingFigure(xml);
+    const pair=(i,allow)=>'<w:p><w:pPr>'+(i===2?pageBreak:'')+exact+'</w:pPr>'+picture(i,126,128,'page',true)+'</w:p>'+
+      '<w:tbl><w:tblPr><w:tblpPr w:horzAnchor="page" w:vertAnchor="page" w:tblpX="2520" w:tblpY="2560"/>'+
+      '<w:tblOverlap w:val="'+(allow?'overlap':'never')+'"/><w:tblW w:w="1600" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'+
+      '<w:tblGrid><w:gridCol w:w="1600"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="720" w:hRule="exact"/></w:trPr>'+
+      '<w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr>'+p('Marker '+i)+'</w:tc></w:tr></w:tbl>'+p('Tail '+i);
+    return body(xml,pair(1,false)+pair(2,true)+section(6480));
+  });
+  await t.open();
+  const read=()=>c.evaluate('('+function(root){
+    return Array.from(document.querySelectorAll(root),page=>{
+      const shot=page.getBoundingClientRect(),scale=page.offsetWidth*.75/shot.width;
+      const bounds=node=>{
+        const b=node.getBoundingClientRect();
+        return [b.left-shot.left,b.top-shot.top,b.width,b.height].map(v=>Math.round(v*scale*100)/100);
+      };
+      const table=page.querySelector('table[data-word-floating-table]'),picture=page.querySelector('[data-word-picture]');
+      if(!table||!picture?.querySelector('img')?.naturalWidth)return null;
+      return {id:table.dataset.wordTable,table:bounds(table),picture:bounds(picture),marker:table.textContent};
+    });
+  }.toString()+')('+JSON.stringify(pageSelector)+')');
+  const near=(a,b)=>Math.abs(a-b)<.8;
+  const inspect=async(stage,moved)=>{
+    const x=moved?258:126;
+    let rows;
+    try{
+      await c.until(async()=>{
+        rows=await read();
+        return rows.length===2&&rows.every(row=>row&&near(row.table[0],x));
+      },stage+' two positioned table and picture pairs');
+    }finally{t.report('table-picture-'+stage,rows)}
+    for(const [i,row] of rows.entries()){
+      const [left,top,width,height]=row.table,[a,b,w,h]=row.picture;
+      assert.ok(near(a,126)&&near(b,128));
+      assert.ok(near(left,x)&&near(width,80));
+      assert.equal(row.marker,'Marker '+(i+1));
+      const dx=Math.min(left+width,a+w)-Math.max(left,a),dy=Math.min(top+height,b+h)-Math.max(top,b);
+      assert.equal(dx>.5&&dy>.5,i===1&&!moved);
+      if(i===0&&!moved)assert.ok(Math.abs(top-b)>30);
+      else assert.ok(near(top,128));
+    }
+    return rows;
+  };
+  const before=await inspect('initial',false);
+  await c.shot('table-picture-allowed-and-separated');
+  await t.edit({kind:'document.batch',commands:before.map(({id})=>({kind:'word.moveTable',tableId:id,floatingPosition:{x:258,y:128}}))});
+  const after=await inspect('changed',true);
+  await c.shot('table-picture-cleared');
+  await t.history('撤销');assert.deepEqual(await inspect('undo',false),before);
+  await t.history('重做');assert.deepEqual(await inspect('redo',true),after);
+  await t.reopen();assert.deepEqual(await inspect('cold',true),after);
+  await c.shot('table-picture-cold');
+  c.passed('TB-09-overlap');
 }

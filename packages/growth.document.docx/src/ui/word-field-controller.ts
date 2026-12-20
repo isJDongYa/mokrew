@@ -1,8 +1,9 @@
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { newWordParagraphId } from './word-paragraphs.js';
 import { wordPrintSurface } from './word-pagination.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
-import { readWordFieldProfile } from '@mokrew/document/ui/word-field-profile';
+import { wordFieldProfile } from './word-field-profile.js';
 import { wordFieldPagination, settleWordPagination, type WordPaginationReport } from './word/render/word-field-pagination.js';
 import type { WordControlSelection } from './word-control-design.js';
 import type { WordEditingContext } from './word-editing.js';
@@ -60,9 +61,16 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     const markup = context.review.mode === 'markup';
     const initial = measure(word, markup);
     let failure: WordPaginationReport | undefined;
-    const result = await settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
+    // Keep a single tail paragraph ID across all trial layouts and the commit.
+    const { paperOffset, ...request } = command;
+    const split = request.kind === 'word.insertHeadingContents' && typeof paperOffset === 'number' && paperOffset > 0
+      ? { kind: 'word.splitAtSelection', paragraphId: request.afterParagraphId, startOffset: paperOffset, endOffset: paperOffset,
+          newParagraphId: newWordParagraphId(), followNextStyle: true }
+      : undefined;
+    const place = (contents: Fields) => split ? { kind: 'document.batch', commands: [split, contents] } : contents;
+    const result = await settleWordPagination(request, initial, rebuild ? contentsRows : new Set(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
-        const reply = await context.read({ view: 'word-field-layout', viewId:pagination.reports.viewId,command: candidate });
+        const reply = await context.read({ view: 'word-field-layout', viewId:pagination.reports.viewId,command: place(candidate) });
         if (context.lifetime.aborted || reply.document.revision !== revision || context.document?.revision !== revision || !wordEditable()) {
           throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
         }
@@ -85,12 +93,13 @@ export function createWordFieldController(context: WordEditingContext, layout: F
         cause + ' after ' + rounds + ' passes. Field changes were not saved.']);
       throw Object.assign(new Error(reason + (ids ? ' ' + ids : '')), { code:'docx-pagination-unstable', pagination:failure });
     }
-    return result;
+    return place(result);
   }
 
   const design: WordControlSelection = {
     get active() { return designMode },
-    selectedControl: () => wordFocus.control?.isConnected ? wordFocus.control.dataset.wordControlId : undefined,
+    selectedControl: () => text(context.wordTarget.picture?.controlId)
+      || (wordFocus.control?.isConnected ? wordFocus.control.dataset.wordControlId : undefined),
     selectedControls: selectedWordControls,
     selectedGroup: () => wordFocus.group?.isConnected ? wordFocus.group.dataset.wordGroupId : undefined,
     toggle: () => {
@@ -107,7 +116,14 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     },
   };
 
+  function profile() {
+    const file = context.document;
+    if (!file) throw new Error(local(['文档已关闭', 'Document is closed']));
+    return wordFieldProfile(app, file);
+  }
+
   return {
+    get profile() { return profile() },
     get codes() { return codes },
     get indexMarks() { return indexMarks },
     design, isWordPageField, settle,
@@ -144,7 +160,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
       return {
         kind: 'word.refreshFields',
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        userProfile: readWordFieldProfile(),
+        userProfile: profile().read(),
         ...(ids ? { fieldIds: ids } : {}),
         ...(pagination.pages.length ? { pagination: wordFieldPagination(pagination.pages, list(context.model.sections)) } : {}),
       };

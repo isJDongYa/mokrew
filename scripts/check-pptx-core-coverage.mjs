@@ -2,6 +2,7 @@
 // Each suite runs against an installed tree in a separate process. A command is
 // counted only after its transaction returns successfully, never at dispatch.
 import assert from 'node:assert/strict';
+import { hasWorkbookEditor } from './pptx-checks/support/chart-sources.mjs';
 import { collectPptxCorpus, writePptxReleaseEvidence } from './pptx-core-evidence.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -11,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? join(root, 'dist/tree'));
+const xlsx = hasWorkbookEditor(tree);
 const test1 = resolve(process.argv[2] ?? process.env.MOKREW_TEST1_DIR ?? '../../test_echo_code/test1');
 const fixtures = join(test1, '__echoink_document_fixtures__', 'pptx');
 assert.ok(existsSync(fixtures), 'Supply the test1 directory containing the PPTX fixtures');
@@ -89,6 +91,10 @@ await Promise.all(Array.from({ length: workers }, async () => {
   while (pending.length) results.push(await run(pending.shift()));
 }));
 const failures = results.filter(item => item.status !== 0).map(item => item.suite);
+const chartSuites = ['core-ast', 'ast-io', 'native-chart-series'];
+const embedded = chartSuites.every(name => results.some(item => item.suite === name && item.status === 0)) ? 'passed' : 'incomplete';
+const workbooks = { suites: chartSuites, embedded, crossFormat: xlsx ? embedded : 'xlsx-not-installed' };
+console.log('PPTX embedded workbook checks ' + embedded + ', XLSX reader, schema and plot exchange ' + workbooks.crossFormat);
 const coverage = catalog.map(({ kind, scope }) => {
   const scripts = results.filter(item => item.status === 0).flatMap(item =>
     item.evidence.filter(row => row.commands.includes(kind)).map(row => basename(row.script)));
@@ -157,7 +163,7 @@ if (!Array.isArray(findings)) throw new Error('Expected an array of scoped PPTX 
 const release = checklistPath ? writePptxReleaseEvidence(checklistPath, output, build, inventory, blockers,
   {findings,reviewer:process.env.MOKREW_PPTX_REVIEWER}) : undefined;
 if (release) console.log('PPTX release ' + release.release + ', ' + release.pending + ' unverified, ' + release.rows + ' indexed inputs');
-writeFileSync(join(output, 'report.json'), JSON.stringify({ build, release, suites, failures, missing, coverage, preflight, unregistered, untraced, phases, violations, checklist }, null, 2) + '\n');
+writeFileSync(join(output, 'report.json'), JSON.stringify({ build, release, suites, workbooks, failures, missing, coverage, preflight, unregistered, untraced, phases, violations, checklist }, null, 2) + '\n');
 if (checklist) console.log('PPTX checklist ' + checklist.tasks + ' items, ' + checklist.errors.length + ' discrepancies');
 console.log('PPTX transaction coverage ' + (coverage.length - missing.length) + '/' + coverage.length);
 assert.deepEqual(failures, []);

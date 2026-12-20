@@ -8,7 +8,7 @@ import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js'
 import { pictureSession } from './slide-picture-session.js';
 import { createSlideImageInput } from './slide-image-input.js';
 import { slideDimensions } from './slide-player.js';
-import { pictureExportNames } from '@mokrew/pptx-shared/pptx-picture-export';
+import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { confirmPresentationReplace } from './pptx-file-actions.js';
 import { slideSvgPaintTargets, type SlideSvgPaint } from './slide-svg-paint.js';
 import { openPptxPictureBackgroundPreview } from './pptx-picture-background.js';

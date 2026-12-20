@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {strFromU8} from 'fflate';
 import {setup} from './check-docx-region-transfer-desktop.mjs';
+import {probe} from './check-docx-page-geometry-desktop.mjs';
 import {bibliographyFixtures as citationFixtures,bibliographyResults} from './docx-bibliography-cases.mjs';
 export {citationFixtures};
 import {captionChapters} from './docx-caption-note-cases.mjs';
@@ -424,16 +425,18 @@ export async function checkChapterCaption(context){
     assert.equal(entry.result,expected);assert.ok(entry.href.startsWith('#'));
   };
   await ref(7,'captionNumber','2');await ref(8,'text','图 2 — 次图');
+  await ref('A','labelNumber','图 2');await ref('B','description','次图');await ref('C','page','1');
   await add(2,'新增图',1);
   const values=await d.historyStep(++step,'renumber and update refs',()=>d.command('更新所有正文域'),fields);
-  assert.deepEqual(values.map(v=>v[1]),['1','2','3','1','3','图 3 — 次图']);
+  assert.deepEqual(values.map(v=>v[1]),['1','2','3','1','3','图 3 — 次图','图 3','次图','1']);
   const disk=await d.save(main);
   assert.equal((unpack(disk).match(/SEQ 图 \\s 1/gu)??[]).length,4);
   const live=await d.word();
   assert.deepEqual(fields(live),values);
   const marks=live.fields.filter(f=>f.href).map(f=>live.bookmarks.find(b=>b.name===f.href.slice(1)));
-  assert.deepEqual(marks.map(b=>[b.startOffset,b.endOffset]),[[2,3],[0,'图 3 — 次图'.length]]);
-  assert.equal(marks[0].startParagraphId,marks[1].startParagraphId);
+  assert.deepEqual(marks.map(b=>[b.startOffset,b.endOffset]),[[2,3],[0,8],[0,3],[6,8],[0,8]]);
+  assert.ok(marks.every(b=>b.startParagraphId===marks[0].startParagraphId&&b.endParagraphId===b.startParagraphId));
+  assert.match(live.fields.at(-1).instruction,/^PAGEREF /u);
   passed('WC-119 WC-120');
 }
 
@@ -951,4 +954,70 @@ export async function checkCitationSources(context){
   assert.equal(w.fields.find(f=>f.bibliographyTags?.includes('Missing01')).result,'Reference preserved offline');
   await d.observe('[data-word-missing-reference="Missing01"]');
   passed('WC-125 WC-126 WC-127 WC-128 WC-129');
+}
+
+// A reset after the caption must no longer affect its number. A note reference
+// in the same document continues to count notes independently of the SEQ.
+export async function checkCaptionOrder(c){
+  const d=await begin(c,D083,'caption-order');
+  const t=probe(c,D083),before=d.original;
+  const find=(w,text)=>w.blocks.find(p=>p.text?.startsWith(text));
+  const equation=find(before,'The control console label');
+  const reset=find(before,'Figure 3');
+  const image=before.blocks.find(p=>p.runs?.some(r=>r.image?.drawingId));
+  const pictureId=image.runs.find(r=>r.image?.drawingId).image.drawingId;
+  const ref=find(before,'For the inspection'),note=find(before,'Record the latest'),dest=find(before,'The shift handover');
+  const model=w=>({captions:captions(w),fields:w.fields.map(f=>[f.instruction,f.result]),bookmarks:w.bookmarks.map(b=>
+    [b.name,b.startParagraphId,b.startOffset,b.endOffset])});
+  let cursor=0;
+  const apply=(label,commands)=>d.historyStep(++cursor,label,async()=>{
+    await t.edit(Array.isArray(commands)?{kind:'document.batch',commands}:commands);
+    await c.until(async()=>{
+      try {return (await t.read({scope:'page',page:1})).items.length>0}
+      catch(e){if(!/布局|排版|页面|可见|分页/u.test(e.message))throw e}
+    },'paint caption edit before undo');
+    await d.observe(ribbon+button('重做')+':disabled');
+  },model);
+  const seq=w=>w.fields.filter(f=>f.instruction.startsWith('SEQ '));
+  const refresh=()=>d.historyStep(++cursor,'update fields',()=>d.command('更新所有正文域'),model);
+  await apply('add equation and picture captions',[
+    {kind:'word.insertMath',paragraphId:equation.id,offset:equation.text.length,expression:{kind:'unicodeMath',text:'x+2'}},
+    {kind:'word.insertCaption',objectKind:'equation',objectId:equation.id,paragraphId:equation.id,label:'Figure',text:'Ratio'},
+    {kind:'word.insertCaption',objectKind:'picture',objectId:pictureId,paragraphId:image.id,label:'Figure',text:'Panel'},
+  ]);
+  const inserted=await d.word();
+  assert.deepEqual(seq(inserted).map(f=>f.result),['1','3','4']);
+  const panel=seq(inserted)[2],ratio=seq(inserted)[0];
+  await apply('link caption label and repeated note',[
+    {kind:'word.insertCaptionReference',captionFieldId:panel.id,paragraphId:ref.id,offset:ref.text.length,referencePart:'labelNumber'},
+    {kind:'word.insertBookmark',name:'ReadingNote',startParagraphId:note.id,endParagraphId:note.id,startOffset:0,endOffset:note.text.length},
+    {kind:'word.insertField',paragraphId:dest.id,offset:dest.text.length,representation:'simple',instruction:'NOTEREF ReadingNote \\h',result:'stale'},
+  ]);
+  const check=async(expected,label)=>{
+    const w=await d.word();
+    const refField=w.fields.find(f=>f.instruction.startsWith('REF '));
+    const noteField=w.fields.find(f=>f.instruction.startsWith('NOTEREF '));
+    const target=w.bookmarks.find(b=>refField.href==='#'+b.name);
+    const noteMark=w.bookmarks.find(b=>b.name==='ReadingNote');
+    await d.step(label,{state:model(w),target,noteMark});
+    assert.deepEqual(seq(w).map(f=>f.result),expected);
+    assert.equal(refField.result,'Figure '+expected.at(-2));
+    assert.equal(target.startParagraphId,panel.paragraphId);
+    assert.equal(noteMark.startParagraphId,note.id);
+    assert.equal(noteField.result,'2');
+    const source=await t.read({scope:'paragraph',id:target.startParagraphId});
+    assert.equal(source.text.slice(target.startOffset,target.endOffset),refField.result);
+    assert.equal(source.text.slice(target.endOffset),' — Panel');
+    return model(w);
+  };
+  await c.shot('captions-original');
+  await apply('move the explicit reset',{kind:'word.moveParagraphs',paragraphIds:[reset.id],targetParagraphId:panel.paragraphId,position:'after'});
+  await refresh();await check(['1','2','3'],'moved');
+  await c.shot('captions-reset');
+  await apply('delete earlier sequence',{kind:'word.deleteParagraph',paragraphId:ratio.paragraphId});
+  await refresh();const final=await check(['1','3'],'removed');
+  const bytes=await d.save(main);
+  assert.match(unpack(bytes),/NOTEREF ReadingNote/u);
+  assert.deepEqual(await check(['1','3'],'reopened'),final);
+  c.passed('FD-10');
 }

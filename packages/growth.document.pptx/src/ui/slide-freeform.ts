@@ -1,4 +1,4 @@
-import { snapDrawingLineEndpoint } from '@mokrew/pptx-shared/drawing-line';
+import { snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 
 type Point = { x: number; y: number };

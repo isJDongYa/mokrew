@@ -293,6 +293,7 @@ export async function run(context){
     // separate the operands on screen and stay out of the OOXML text.
     assert.equal(groups[7].text,'cos\u2061x');
     assert.deepEqual(groups[7].functionOperators,[['cos','x']]);
+    assert.equal(await check(s=>document.querySelector(s+' mo')?.textContent,row(7)),'\u2061');
     assert.equal(groups[8].text,'limx→0');
   };
   await inspect('paper after edits');

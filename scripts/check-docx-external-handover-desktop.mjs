@@ -42,6 +42,8 @@ async function inspectS3Table(context, table) {
       marked: cells.filter(cell=>cell.hasAttribute('data-word-grid-edges')).length,
     };
   })()`);
+  await mouseClick('.document-ribbon:not([hidden]) [role=tab][aria-label="视图"]');
+  await clickWordRibbon(context,'button[aria-label="表格网格线"][aria-pressed="true"]');
   const plain = await state(selector);
   assert.equal(plain.rows, 9);
   assert.equal(plain.cells, table.rows.flatMap(row=>row.cells).filter(cell=>cell.verticalMerge!=='continue').length);
@@ -63,7 +65,8 @@ async function inspectS3Table(context, table) {
   assert.deepEqual(guides.guides[0], ['Right','Bottom','Left']);
   assert.deepEqual(guides.guides.at(-1), ['Right']);
   await shot('docx-handover-S3-grid');
-  await mouseClick('.document-ribbon:not([hidden]) button[aria-label="打印预览"]');
+  await mouseClick('.office-file-menu');await observe('[role=menuitem][aria-label="打印预览"]');
+  await mouseClick('[role=menuitem][aria-label="打印预览"]');
   const preview = 'dialog.word-print-preview[open] .word-print-sheets .word-print-paper[data-word-print-page="3"] table';
   await observe(preview);
   await evaluate(ui(preview)+'.scrollIntoView({block:"center"})');

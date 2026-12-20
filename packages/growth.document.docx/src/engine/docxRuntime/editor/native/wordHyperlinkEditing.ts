@@ -1,9 +1,9 @@
 // @ts-nocheck
-import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { ooxmlElement, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { createEditableRunNode } from './wordDocumentEditor.part05.js';
 import { validatedWordHyperlink } from './wordDocumentEditor.part06.js';
-import { isWord, partRelationshipById, removePartRelationship, visit, wordName, wordRelationshipNamespace } from './wordDocumentEditor.part09.js';
+import { ensureNamespace, ensurePartRelationship, isWord, partRelationshipById, removePartRelationship, visit, wordName, wordRelationshipNamespace } from './wordDocumentEditor.part09.js';
 
 export function writeWordHyperlink(context, paragraph, command) {
   if (!Number.isSafeInteger(command.offset) || command.offset < 0 || typeof command.expectedHref !== 'string') {
@@ -31,8 +31,42 @@ export function writeWordHyperlink(context, paragraph, command) {
     setOoxmlAttribute(hyperlink, wordName(context, 'anchor'), getOoxmlAttribute(target, context.wordNamespace, 'anchor'));
     setOoxmlAttribute(hyperlink, wordName(context, 'docLocation'), undefined);
   }
+  releaseLink(context,relationship,existingId,existing);
+}
+
+function releaseLink(context,relationship,existingId,existing) {
   if (!existingId || !existing?.type.endsWith('/hyperlink')) return;
   let referenced = false;
   visit(context.root, node => { if (getOoxmlAttribute(node, relationship, 'id') === existingId) referenced = true });
   if (!referenced) removePartRelationship(context.partChanges, context.partPath, existingId);
+}
+
+export function writePictureLink(context,properties,ns,change){
+  const rel=wordRelationshipNamespace(context);
+  const links=childOoxmlElements(properties,ns,'hlinkClick');
+  if(links.length>1)throw new Error('The picture has multiple link targets');
+  let node=links[0];
+  const oldId=node&&getOoxmlAttribute(node,rel,'id');
+  const old=oldId&&partRelationshipById(context.partChanges,context.partPath,oldId,true);
+  if(node&&(!old?.type.endsWith('/hyperlink')||old.targetMode!=='External'))throw new Error('This picture action is not an editable link');
+  if(change?.expectedHref!==old?.target)throw new Error('The picture link changed. Select the picture again.');
+  if(change.href===null){
+    if(node)properties.children.splice(properties.children.indexOf(node),1);
+  }else{
+    const href=validatedWordHyperlink(change.href);
+    if(change.tip!==undefined&&(typeof change.tip!=='string'||change.tip.length>255||/[\x00-\x1f]/u.test(change.tip)))
+      throw new TypeError('Invalid picture link tip');
+    if(change.history!==undefined&&typeof change.history!=='boolean')throw new TypeError('Invalid picture link history');
+    const id=ensurePartRelationship(context.partChanges,context.partPath,rel+'/hyperlink',href,'External');
+    if(!node){
+      node=ooxmlElement(ooxmlName('a','hlinkClick',ns));
+      ensureNamespace(node,'a',ns);
+      properties.children.unshift(node);
+    }
+    ensureNamespace(node,'r',rel);
+    setOoxmlAttribute(node,ooxmlName('r','id',rel),id);
+    if(change.tip!==undefined)setOoxmlAttribute(node,ooxmlName('','tooltip',''),change.tip||undefined);
+    if(change.history!==undefined)setOoxmlAttribute(node,ooxmlName('','history',''),change.history?'1':'0');
+  }
+  releaseLink(context,rel,oldId,old);
 }

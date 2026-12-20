@@ -172,6 +172,9 @@ function checkRelations(nodes, styles, id, type, command) {
 }
 
 function validateFormat(type, command) {
+    if (command.priority != null && !Number.isSafeInteger(command.priority)) {
+        throw new TypeError('DOCX style display priority must be an integer');
+    }
     if (command.paragraphFormat !== undefined) {
         if (type === 'character' || !command.paragraphFormat || typeof command.paragraphFormat !== 'object' || Array.isArray(command.paragraphFormat)) {
             throw new TypeError('DOCX style cannot define paragraph properties');
@@ -202,6 +205,12 @@ function validateFormat(type, command) {
 function patchStyle(context, style, command, name) {
     patchStyleValue(context, style, 'name', name);
     for (const key of ['basedOn', 'next', 'link']) patchStyleValue(context, style, key, command[key]);
+    if (command.priority !== undefined) {
+        patchValChild(context, style, 'uiPriority', command.priority === null ? null : String(command.priority));
+        // A producer may have put this after semiHidden or qFormat. Only
+        // reposition the requested property, keeping unrelated nodes in place.
+        reorderStyleChild(style, 'uiPriority');
+    }
     for (const [key, name] of [['quickFormat', 'qFormat'], ['hidden', 'hidden'], ['semiHidden', 'semiHidden']]) {
         if (command[key] !== undefined) {
             const before = directWordChild(style, name);
@@ -249,7 +258,7 @@ function reorderStyleChild(style, name) {
     if (!node) return;
     const following = style.children.find(candidate => candidate.kind === 'element' && candidate.name.namespaceUri === style.name.namespaceUri
         && styleOrder.indexOf(candidate.name.localName) > styleOrder.indexOf(name));
-    if (!following) return;
+    if (!following || style.children.indexOf(node) < style.children.indexOf(following)) return;
     removeNode(style, node);
     style.children.splice(style.children.indexOf(following), 0, node);
 }

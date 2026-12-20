@@ -1,3 +1,6 @@
+import { wordDrawingGrid } from './word-drawing-grid.js';
+import { wordMediaActions } from './word-media-actions.js';
+import { openWordOutput } from './word-output-actions.js';
 import { plainWordSelection, showWordCount } from './word-reading-tools.js';
 import { sampleWordColor } from './word-color-sample.js';
 import { bindWordPen } from './word-draw-tools.js';
@@ -35,6 +38,8 @@ type WordWorkspaceHost = {
   goto(): void;
   fieldSource: OfficeView['file'];
   exportPdf(): Promise<void>;
+  openDocument(path: string): Promise<void>;
+  importPdf?: () => void;
   syncDisplay(): void;
   syncRibbon(): void;
 };
@@ -48,6 +53,7 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
   const wrapPreview = wordFloatingWrapPreview();
   const paperPen = bindWordPen(documentRoot,ribbon,context.lifetime,()=>wordEditable() && !context.model.trackChanges,
     () => officeRibbon.activate('review',true), command=>app.act(()=>tools.dispatch(command)));
+  const drawingGrid = wordDrawingGrid(host, tools, syncRibbon);
   const stylesPane = wordStylePane(tools,workspace,wordPreferenceKey+':style-pane');
 
   function wordFileReturn() {
@@ -151,11 +157,15 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
       if (!show('navigation')) toggle('navigation');
       navigation.querySelector<HTMLButtonElement>('[data-word-nav-tab="'+mode+'"]')?.click();
     },
+    ...wordMediaActions(context, tools, wordEditing, wordFileReturn, syncRibbon),
+    wordDocumentOutput: (anchor, mode) => openWordOutput(context, tools, anchor, mode, ops.openDocument),
+    wordImportPdf: ops.importPdf,
     wordExportPdf:window.mokrew?.wordPrintPdf?()=>app.act(ops.exportPdf):undefined,
     wordSectionNavigation:()=>{
       if (show('navigation') && ops.nav.mode==='sections') {toggle('navigation'); return}
       wordView.wordNavigationPane?.('sections');
     },
+    wordEditArt:anchor=>officeRibbon.openFormAt('word-text-box','Edit WordArt text',anchor),
     wordSwitchTab:id=>{
       app.popups.closeAll();
       if(id==='tools' && officeRibbon.current()==='developer') {
@@ -251,7 +261,6 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
     holdWordColorTarget: () => context.selection.preview.holdWordColorTarget(),
     previewWordFont: (format, paragraph) => context.selection.preview.previewWordFont(format, paragraph),
     get wordTypography() { return context.typography },
-    wordPictureImage: id=>documentRoot.querySelector<HTMLImageElement>('[data-word-picture="'+CSS.escape(id)+'"] .word-picture-surface > img'),
     previewWordWrap: (drawingId, wrap) => {
       if (!wrap || !wordEditable()) { wrapPreview.clear(); return }
       const frame = documentRoot.querySelector<HTMLElement>('[data-word-picture="' + CSS.escape(drawingId) + '"]');
@@ -284,6 +293,7 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
     },
 
     wordObjects: {
+      drawingGrid,
       arrangement: () => ops.grouping.homeArrangement(),
       active: () => ops.objectsSelected && !properties.hidden,
       boxActive: () => ops.grouping.boxActive(),
@@ -294,5 +304,5 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
 
   };
 
-  return { wordView, stylesPane, locateWordTarget, showWordFootnote, openWordCount, wordFileReturn, wrapPreview };
+  return { wordView, drawingGrid, stylesPane, locateWordTarget, showWordFootnote, openWordCount, wordFileReturn, wrapPreview };
 }

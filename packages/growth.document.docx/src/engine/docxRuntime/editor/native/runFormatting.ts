@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { glyphDefaults } from '@mokrew/document/drawing/glyph-defaults';
 import {wordLigatures} from '@mokrew/docx-shared/open-type';
 import { OOXML_NAMESPACE, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import {nextDocumentIdentifierBytes} from './wordIdentifiers.js';
@@ -29,6 +30,9 @@ export function validateWordRunFormat(format, allowCharacterStyle = false) {
         throw new TypeError('DOCX character format must specify at least one property');
     }
     const validColor = value => typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value);
+    const fraction = n => Number.isFinite(n) && n>=0 && n<=1;
+    const distance = n => Number.isFinite(n) && n>=0 && n<=1584;
+    const angle = n => Number.isFinite(n) && n>=0 && Math.round(n*60000)<21600000;
     for (const [key, value] of Object.entries(format)) {
         if (allowCharacterStyle && key === 'styleId' && (value === null ||
             typeof value === 'string' && value.trim() && value.length <= 255)) continue;
@@ -59,7 +63,13 @@ export function validateWordRunFormat(format, allowCharacterStyle = false) {
             || ['clear','pct25','pct50'].includes(value?.pattern) && validColor(value.fill)
             && (value.color === undefined || validColor(value.color)) && Object.keys(value).every(k => ['pattern', 'fill', 'color'].includes(k)))) continue;
         if (['glyphShadow','glyphGlow','glyphReflection','glyphDepth'].includes(key) && typeof value==='boolean') continue;
-        const paint = validColor(value?.color) && (value.endColor===undefined || validColor(value.endColor))
+        if (Object.hasOwn(glyphDefaults,key) && fraction(value?.alpha)
+            && Object.keys(value).every(field => Object.hasOwn(glyphDefaults[key],field))) {
+            if (key==='glyphShadow' && validColor(value.color) && angle(value.direction) && distance(value.distance) && distance(value.blur)) continue;
+            if (key==='glyphGlow' && validColor(value.color) && distance(value.radius)) continue;
+            if (key==='glyphReflection' && distance(value.distance) && fraction(value.extent)) continue;
+        }
+        const paint = validColor(value?.color) && (value.angle===undefined || value.endColor && angle(value.angle)) && (value.endColor===undefined || validColor(value.endColor))
             && (value.transparency===undefined || Number.isFinite(value.transparency) && value.transparency>=0 && value.transparency<=100);
         if (key === 'glyphFill' && (value === null || value === 'none' || validColor(value) || paint)) continue;
         if (key === 'glyphOutline' && (value === null || value === 'none' || paint
@@ -72,7 +82,7 @@ function validEastAsianLayout(value) {
     return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length
         && Object.entries(value).every(([property, setting]) => Object.hasOwn(eastAsianToggles, property) && typeof setting === 'boolean'
             || property === 'combineBrackets' && eastAsianBrackets.has(setting)
-            || property === 'id' && Number.isSafeInteger(setting) && setting >= 0 && setting <= 255);
+            || property === 'id' && Number.isSafeInteger(setting));
 }
 
 function validLanguage(value) {
@@ -109,6 +119,10 @@ export function formatWordRunRange(context, paragraph, command, trackChanges) {
     const { startOffset, endOffset, format } = command;
     const fitId = format?.fitWidth>0 ? String(nextDocumentIdentifierBytes(4).readUInt32BE()) : undefined;
     validateWordRunFormat(format, true);
+    // §17.3.2.10 links runs in one two-line span by w:id, including
+    // fragments separated by a change of font, weight, or language.
+    const combineId = format.eastAsianLayout?.combine === true && format.eastAsianLayout.id === undefined
+        ? String(nextDocumentIdentifierBytes(4).readUInt32BE()) : undefined;
     if (!Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset) || startOffset < 0
         || endOffset <= startOffset || endOffset > wordVisibleTextLength(paragraph)) {
         throw new RangeError('DOCX character format range is outside the paragraph');
@@ -139,6 +153,7 @@ export function formatWordRunRange(context, paragraph, command, trackChanges) {
                 if (format.styleId !== null) ensureWordChild(context, updated, 'rStyle', 0);
                 patchValChild(context, updated, 'rStyle', format.styleId);
             }
+            if(combineId)setOoxmlAttribute(directWordChild(updated,'eastAsianLayout'),wordName(context,'id'),combineId);
             if(fitId)setOoxmlAttribute(directWordChild(updated,'fitText'),wordName(context,'id'),fitId);
             if (JSON.stringify(direct?.children ?? []) === JSON.stringify(updated.children)) return [child];
             const { before, after: tail } = splitWordNodeAtOffset(context, child, from);
@@ -262,7 +277,10 @@ export function patchRunProperties(context, properties, format) {
     patchGlyphEffect(context, properties, 'textFill', format.glyphFill === undefined && format.color !== undefined ? null : format.glyphFill);
     patchGlyphEffect(context, properties, 'textOutline', format.glyphOutline);
     for (const [key,name] of [['glyphShadow','shadow'],['glyphGlow','glow'],['glyphReflection','reflection'],['glyphDepth','props3d']]) {
-        if (format[key]!==undefined) patchGlyphEffect(context,properties,name,format[key]||null);
+        if (format[key] !== undefined) {
+            const effect = format[key]===true ? glyphDefaults[key] ?? true : format[key];
+            patchGlyphEffect(context,properties,name,effect||null);
+        }
     }
 }
 
@@ -286,15 +304,17 @@ function patchGlyphEffect(context, properties, name, effect) {
             return;
         }
         child=make(name,{val:effect});
-    } else if (name==='shadow') child=make(name,{blurRad:38100,dist:25400,dir:2700000,algn:'ctr'},[rgb('000000',55)]);
-    else if (name==='glow') child=make(name,{rad:63500},[rgb('5385D4',35)]);
-    else if (name==='reflection') child=make(name,{blurRad:6350,stA:50000,stPos:0,endA:0,endPos:90000,dist:12700,dir:5400000,sy:-100000,algn:'b'});
+    } else if (name==='shadow') child=make(name,{blurRad:Math.round(effect.blur*12700),dist:Math.round(effect.distance*12700),
+        dir:Math.round(effect.direction*60000),algn:'ctr'},[rgb(effect.color,100*(1-effect.alpha))]);
+    else if (name==='glow') child=make(name,{rad:Math.round(effect.radius*12700)},[rgb(effect.color,100*(1-effect.alpha))]);
+    else if (name==='reflection') child=make(name,{blurRad:6350,stA:Math.round(effect.alpha*100000),stPos:0,endA:0,
+        endPos:Math.round(effect.extent*100000),dist:Math.round(effect.distance*12700),dir:5400000,sy:-100000,algn:'b'});
     else if (name==='props3d') child=make(name,{extrusionH:38100,prstMaterial:'plastic'},[make('bevelT',{w:12700,h:12700,prst:'circle'})]);
     else {
         const color=typeof effect==='object'?effect.color:effect;
         const fill=color==='none'?make('noFill'):effect.endColor?make('gradFill',{},[
             make('gsLst',{},[make('gs',{pos:0},[rgb(color,effect.transparency)]),make('gs',{pos:100000},[rgb(effect.endColor,effect.transparency)])]),
-            make('lin',{ang:5400000,scaled:1}),
+            make('lin',{ang:Math.round((effect.angle??90)*60000),scaled:1}),
         ]):make('solidFill',{},[rgb(color,effect.transparency)]);
         child=make(name,name==='textOutline'&&effect.width!==undefined?{w:Math.round(effect.width*12700)}:{},[fill]);
     }

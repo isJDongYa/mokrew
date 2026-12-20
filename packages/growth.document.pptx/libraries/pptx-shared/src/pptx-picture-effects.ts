@@ -1,6 +1,3 @@
-// Pixel-space operations shared by the PPTX preview and native picture transaction.
-type Pixels = { width: number; height: number; data: Uint8ClampedArray };
-
 export const PPTX_PICTURE_MAXIMUM_AXIS = 4096;
 
 /** Lay out a single PNG in source pixels, preserving selection order. */
@@ -24,77 +21,6 @@ export function pictureStitchPlan(images: readonly { width: number; height: numb
     return horizontal ? { x: start, y: 0, width: span, height: across } : { x: 0, y: start, width: across, height: span };
   });
   return { width: horizontal ? length : across, height: horizontal ? across : length, boxes };
-}
-
-/** Estimate the corrective rotation of scanned lines. Work on a bounded thumbnail. */
-export function pictureCorrection({ width, height, data }: Pixels): number {
-  if (Math.min(width, height) < 16) return 0;
-  const gray = new Uint8Array(width * height);
-  for (let p = 0; p < gray.length; p++) {
-    const i = p * 4;
-    const light = (data[i]! * 54 + data[i+1]! * 183 + data[i+2]! * 19) / 256;
-    gray[p] = 255 - (255 - light) * data[i+3]! / 255;
-  }
-  // Horizontal contrast edges vote for straight lines. Skip the outer picture frame.
-  const xs: number[] = [], ys: number[] = [];
-  for (let y = 2; y < height-2; y++) {
-    for (let x = 2; x < width-2; x++) {
-      const i = y * width + x;
-      const dy = Math.abs(gray[i-width]! - gray[i+width]!);
-      if (dy >= 40 && dy > Math.abs(gray[i-1]! - gray[i+1]!)) {
-        xs.push(x - width / 2); ys.push(y);
-      }
-    }
-  }
-  if (xs.length < Math.max(30, width / 3)) return 0;
-  const bins = new Float64Array(width + height + 2);
-  const stride = Math.ceil(xs.length / 24000);
-  function projection(degrees: number) {
-    bins.fill(0);
-    const slope = Math.tan(degrees * Math.PI / 180);
-    for (let i = 0; i < xs.length; i += stride) {
-      const row = ys[i]! + width / 2 + xs[i]! * slope;
-      const low = Math.floor(row);
-      bins[low]! += 1 - (row - low);
-      bins[low+1]! += row - low;
-    }
-    let energy = 0;
-    for (const count of bins) energy += count * count;
-    return energy;
-  }
-  const upright = projection(0);
-  let best = upright, degrees = 0, sum = 0;
-  for (let d = -20; d <= 20; d++) {
-    const score = projection(d);
-    sum += score;
-    if (score > best) { best = score; degrees = d }
-  }
-  const coarse = degrees;
-  for (let i = -9; i <= 9; i++) {
-    const d = coarse + i / 10;
-    if (Math.abs(d) > 20) continue;
-    const score = projection(d);
-    if (score > best) { best = score; degrees = d }
-  }
-  return best > upright * 1.08 && best > sum / 41 * 1.3 ? degrees : 0;
-}
-
-/** Four-neighbour unsharp mask. Hidden colours must not bleed through an alpha edge. */
-export function sharpenPicture({ width, height, data }: Pixels, amount: number): void {
-  const row = width * 4;
-  const original = data.slice();
-  const weight = amount / 400;
-  for (let y = 1; y < height-1; y++) {
-    for (let i = y * row + 4; i < (y+1) * row - 4; i += 4) {
-      if (!original[i+3]) continue;
-      for (let c = i; c < i+3; c++) {
-        const v = original[c]!;
-        const detail = (v - original[c-row]!) * original[i-row+3]! + (v - original[c+row]!) * original[i+row+3]!
-          + (v - original[c-4]!) * original[i-1]! + (v - original[c+4]!) * original[i+7]!;
-        data[c] = v + detail * weight / 255;
-      }
-    }
-  }
 }
 
 export type PictureStamp = {
@@ -149,53 +75,6 @@ export function stampPicture<Image extends { width: number; height: number }>(
       if (!stamp.tile) break;
     }
   } finally { context.restore() }
-}
-
-export function findBackground(image: Pixels, tolerance: number) {
-  const { width,height,data } = image;
-  const bins = new Map<number,{ count:number; red:number; green:number; blue:number }>();
-  const perimeter = (visit: (index: number) => void) => {
-    for (let x=0; x<width; x++) { visit(x); visit((height-1)*width+x) }
-    for (let y=1; y<height-1; y++) { visit(y*width); visit(y*width+width-1) }
-  };
-  perimeter(index => {
-    const i=index*4;
-    if (data[i+3]! < 12) return;
-    const red=data[i]!,green=data[i+1]!,blue=data[i+2]!;
-    const bin = (red>>4)<<8 | (green>>4)<<4 | (blue>>4);
-    const row = bins.get(bin) ?? { count:0,red:0,green:0,blue:0 };
-    row.count++; row.red+=red; row.green+=green; row.blue+=blue;
-    bins.set(bin,row);
-  });
-  const ordered = [...bins.values()].sort((a,b) => b.count-a.count);
-  const largest = ordered[0]?.count ?? 1;
-  const palette = ordered.slice(0,6).filter(bin => bin.count > largest*.16)
-    .map(bin => [bin.red/bin.count,bin.green/bin.count,bin.blue/bin.count] as const);
-  const maximum = tolerance*tolerance*3;
-  const states = new Uint8Array(width*height);
-  const queue = new Uint32Array(states.length);
-  let read=0,write=0,removed=0;
-  function add(index: number) {
-    if (states[index]) return;
-    const i=index*4;
-    const r=data[i]!,g=data[i+1]!,b=data[i+2]!,a=data[i+3]!;
-    const similar = a<12 || palette.some(([red,green,blue]) =>
-      (r-red)**2+(g-green)**2+(b-blue)**2 <= maximum);
-    states[index] = similar ? 1 : 2;
-    if (!similar) return;
-    queue[write++] = index;
-    if (a>=12) removed++;
-  }
-  perimeter(add);
-  while (read<write) {
-    const index=queue[read++]!;
-    const column=index%width;
-    if (column) add(index-1);
-    if (column<width-1) add(index+1);
-    if (index>=width) add(index-width);
-    if (index+width<states.length) add(index+width);
-  }
-  return { mask:states,remaining:states.length-write,removed };
 }
 
 type Extent = { width: number; height: number };

@@ -10,7 +10,6 @@ import { strFromU8, unzipSync } from 'fflate';
 
 const { parseOoxmlXml, childOoxmlElements: children, getOoxmlAttribute, findOoxmlElements } = await installed('document/dist/opc/ooxml/xmlAst.js');
 const { readDrawingShapeGeometry, resolveDrawingShapeGeometry } = await installed('document/dist/drawing/shapeGeometry.js');
-const { resolveWorksheetShapeGeometry } = await installed('xlsx-shared/dist/worksheet-shapes.js');
 
 test('Compare every worksheet geometry with both DrawingML annexes and schemas', () => {
   const { schema:old, iso:current } = xlsxSchemaCheck('drawing-annex',{ iso:true });
@@ -108,7 +107,7 @@ test('Compare every worksheet geometry with both DrawingML annexes and schemas',
       for (const edit of special ? [{},edits] : [{}]) {
         const adjustments = Object.entries(edit).map(([name,v])=>({name,formula:'val '+v}));
         const expected = values(resolveDrawingShapeGeometry({kind:'preset',preset,source,adjustments},width,height));
-        const actual = values(resolveWorksheetShapeGeometry(preset,width,height,adjustments));
+        const actual = values(resolveDrawingShapeGeometry({kind:'preset',preset,adjustments},width,height));
         assert.deepEqual(actual,expected,preset+' '+width+'×'+height+' '+JSON.stringify(edit));
         assert.ok(actual.paths.length>0 && actual.paths.every(([d])=>d&&!/NaN|Infinity/u.test(d)),preset);
         if (special) probes.push({preset,width,height,edit,pathsHash:hash(JSON.stringify(actual.paths)),handles:actual.handles,sites:actual.sites});

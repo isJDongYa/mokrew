@@ -13,6 +13,9 @@ import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 export {book};
 const separator='分隔符',empty='空白页',preset='页码';
 const options={
+  水印:['插入水印…','删除文档中的水印'],
+  图片:['本地图片…','插入画布…','艺术字'],
+  文本框:['横向','竖向'],
   行号:['无行号','连续','每页重新开始','每节重新开始','','禁止用于当前段落','空行不显示行号','','行编号选项…'],
   导航窗格:['靠左','靠右','隐藏'],
   [separator]:['分页符','分栏符','换行符','','分节符（下一页）','分节符（连续）','分节符（偶数页）','分节符（奇数页）'],
@@ -25,13 +28,23 @@ const native=async(c,key,run)=>{
   assert.ok(helper&&process.platform==='darwin'&&process.env.DOCX_LOCAL_PAPER_MENU==='1'&&process.env.MOKREW_TEST_DESKTOP_VISIBLE==='1');
   const path=join(c.savedChecklistSamples,'menu-items.json'),report=join(c.savedChecklistSamples,'accessibility.json');
   const info={key,build:buildId(),events:[]};
+  // A cancelled dialog and a later confirmation can use separate AX sessions.
+  // Retain the evidence from each invocation in this isolated test run.
+  if(existsSync(report)){
+    const prior=JSON.parse(readFileSync(report,'utf8'));
+    assert.equal(prior.key,key);assert.equal(prior.build,info.build);
+    assert.equal(prior.restored,prior.original);
+    info.events.push(...prior.events);
+  }
   const log=event=>{info.events.push(event);writeFileSync(report,JSON.stringify(info,null,2))};
   const rows=group=>existsSync(path)?JSON.parse(readFileSync(path,'utf8')).filter(row=>
     (group==='中文版式'||group==='背景')?row.route[0]==='格式'&&row.route[1]===group:
     group==='格式菜单'?row.route[0]==='格式'&&row.route.length===2:
+    key.startsWith('nativeWindow')?row.route[0]==='窗口'&&(group==='窗口'?row.route.length===2:row.route[1]===group):
     key.startsWith('nativeInsert')?row.route[0]==='插入'&&(group==='插入菜单'?row.route.length===2:row.route[1]===group):
     key==='nativeHeaderRule'?row.route[0]==='插入'&&row.route[1]==='页眉横线'&&row.route[2]==='页眉横线颜色':
     key.startsWith('nativeTool')?row.route[0]==='工具'&&row.route.length===2:
+    key==='nativeFileIdentity'&&group==='工作区'?row.route[0]===group&&row.route.length===2:
     key.startsWith('nativeFile')?row.route[0]==='文件'&&row.route.length===2:
     key.startsWith('nativeEdit')&&group!=='视图'?row.route[0]==='编辑'&&(group==='编辑'?row.route.length===2:row.route[1]===group):
     (key.startsWith('nativeView')||key.startsWith('nativeEdit'))?row.route[0]==='视图'&&(group==='视图'?row.route.length===2:row.route[1]===group):
@@ -42,6 +55,7 @@ const native=async(c,key,run)=>{
   info.restored=await useMacInput(helper,c.desktopPid,async(send,source)=>{
     info.original=source;
     await run(async(group,title,expected={})=>{
+      if(key==='nativeFileIdentity'||key.startsWith('nativeWindow'))await send('document/focus');
       const entries=await c.until(()=>{
         const r=rows(group);
         return r.some(i=>i.visible&&(title==='dismiss'||i.enabled&&i.route.at(-1)===title))&&

@@ -2,7 +2,7 @@ import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { openWordAdvancedFind, WordFindState, WordFindHit } from './word-advanced-find.js';
 
-export function wordNavigationFind(label: (caption: Caption) => string, state: WordFindState,
+export function wordNavigationFind(label: (caption: Caption) => string, name: string, state: WordFindState,
   source: Parameters<typeof openWordAdvancedFind>[3], advanced: (replace: boolean) => void, close: () => void) {
   const panel = element('div','word-navigation-find');
   const query = input(label(['在文档中查找','Find in document']),state.query,'search');
@@ -10,8 +10,10 @@ export function wordNavigationFind(label: (caption: Caption) => string, state: W
   status.setAttribute('aria-live','polite');
   const summary = element('div','word-find-more');
   summary.dataset.wordFindOptions = '';
+  summary.style.overflowWrap = 'anywhere';
   const actions = element('div','word-find-actions');
   const list = element('div','word-navigation-results');
+  list.setAttribute('role','group');
   const rows = new Map<number,HTMLButtonElement>();
   const back = button(label(['上一处匹配','Previous match']),()=>move(-1),'chevron-up');
   const next = button(label(['下一处匹配','Next match']),()=>move(1),'chevron-down');
@@ -64,8 +66,9 @@ export function wordNavigationFind(label: (caption: Caption) => string, state: W
     const scope = state.scope === 'selection' ? label(['选定区域','Selection']) : state.scope === 'current'
       ? label(['当前区域','Current story']) : label(['正文','Main text']);
     const direction = state.direction === 'up' ? label(['向上','Up']) : state.direction === 'down' ? label(['向下','Down']) : label(['全部','All']);
-    summary.textContent = [scope, direction, ...(state.options?.wildcard ? [label(['通配符','Wildcards'])] : [])].join(' · ');
-    summary.hidden = state.scope === 'main' && state.direction === 'all' && !state.options?.wildcard;
+    summary.textContent = [name, scope, direction, ...(state.options?.wildcard ? [label(['通配符','Wildcards'])] : [])].join(' · ');
+    list.setAttribute('aria-label',summary.textContent);
+    summary.hidden = !state.query && state.scope === 'main' && state.direction === 'all' && !state.options?.wildcard;
     source.clear();
     let error = '';
     try {

@@ -1,4 +1,5 @@
 import { numeric as number, stringValue as text } from '@mokrew/contracts/field-values';
+
 type Fields=Record<string,unknown>;
 const points=(v:unknown)=>typeof v==='number' && Number.isFinite(v) ? v+'pt' : '';
 
@@ -6,7 +7,7 @@ const points=(v:unknown)=>typeof v==='number' && Number.isFinite(v) ? v+'pt' : '
 // Character indents stay relative to type size, including after reopening.
 export function wordTextIndent(style: Fields, before: boolean) {
   const logical = before ? 'start' : 'end';
-  const physical = before !== (style.bidi === true) ? 'left' : 'right';
+  const physical = before !== (style.bidi === true && style.mirrorIndents !== true) ? 'left' : 'right';
   const side = typeof style[logical+'Chars'] === 'number' || typeof style[logical+'Indent'] === 'number'
     ? logical : physical;
   const chars = side+'Chars', points = side+'Indent';
@@ -15,15 +16,46 @@ export function wordTextIndent(style: Fields, before: boolean) {
 }
 
 export function wordParagraphInsets(style:Fields,sizePt:number,continued=false) {
-  const rtl=style.bidi===true;
-  const measure=(side:string)=>typeof style[side+'Chars']==='number'
-    ? number(style[side+'Chars'])*sizePt : style[side+'Indent'];
-  const start=number(measure('start') ?? measure(rtl?'right':'left'));
-  const end=number(measure('end') ?? measure(rtl?'left':'right'));
+  const measure=(before:boolean)=>{
+    const {relative,value}=wordTextIndent(style,before);
+    return relative ? value*sizePt : value;
+  };
+  const start=measure(true),end=measure(false);
   const first=continued ? 0 : typeof style.firstLineChars==='number' ? style.firstLineChars*sizePt :
     typeof style.hangingChars==='number' ? -style.hangingChars*sizePt :
     number(style.firstLineIndent ?? -number(style.hangingIndent));
   return {start,end,first};
+}
+
+// Resolve both the visible side and the authored key for ruler updates.
+export function wordDisplayedInsets(style:Fields,sizePt:number,node?:HTMLElement) {
+  const page=node?.closest<HTMLElement>('.office-page');
+  const reversed=style.mirrorIndents===true &&
+    (page?.style.getPropertyValue('--word-swap-indents')==='1') !== (style.bidi===true);
+  const {start,end,first}=wordParagraphInsets(style,sizePt);
+  return {start:reversed?end:start,end:reversed?start:end,first,
+    startKey:wordTextIndent(style,!reversed).points,endKey:wordTextIndent(style,reversed).points};
+}
+
+// The same paragraph can have fragments on facing pages. The page owns the
+// switch, so moving a fragment does not require rewriting its source style.
+function mirroredLength(before:number,after:number) {
+  return 'calc('+before+'pt + var(--word-swap-indents, 0) * '+(after-before)+'pt)';
+}
+
+export function wordParagraphEnd(style:Fields,sizePt:number) {
+  const {start,end}=wordParagraphInsets(style,sizePt);
+  if (style.mirrorIndents!==true) return points(end);
+  return style.bidi===true ? mirroredLength(start,end) : mirroredLength(end,start);
+}
+
+export function paintWordRunDirection(span:HTMLElement,rightToLeft:unknown,content:unknown) {
+  if (typeof rightToLeft!=='boolean') return;
+  span.dir=rightToLeft?'rtl':'ltr';
+  // Keep the paragraph embedding level for words and numbers. Isolate an
+  // explicit RTL punctuation run so a preceding number cannot absorb it.
+  const marksOnly=/^[\p{P}\p{Zs}]+$/u.test(text(content));
+  span.style.unicodeBidi=rightToLeft && marksOnly?'isolate-override':'normal';
 }
 
 export function paintWordParagraphWidth(paragraph:HTMLElement,style:Fields,sizePt:number,alignment:unknown,continued=false) {
@@ -36,9 +68,14 @@ export function paintWordParagraphWidth(paragraph:HTMLElement,style:Fields,sizeP
     paragraph.style.textAlignLast = 'justify';
     paragraph.style.setProperty('text-justify','inter-character');
   }
-  paragraph.style.marginLeft=points(typeof style.leftChars==='number'?style.leftChars*sizePt:style.leftIndent);
-  paragraph.style.marginRight=points(typeof style.rightChars==='number'?style.rightChars*sizePt:style.rightIndent);
-  if (typeof style.startIndent==='number'||typeof style.startChars==='number') paragraph.style.marginInlineStart=points(start);
-  if (typeof style.endIndent==='number'||typeof style.endChars==='number') paragraph.style.marginInlineEnd=points(end);
+  if (style.mirrorIndents===true) {
+    paragraph.style.marginLeft=mirroredLength(start,end);
+    paragraph.style.marginRight=mirroredLength(end,start);
+  } else {
+    paragraph.style.marginLeft=points(typeof style.leftChars==='number'?style.leftChars*sizePt:style.leftIndent);
+    paragraph.style.marginRight=points(typeof style.rightChars==='number'?style.rightChars*sizePt:style.rightIndent);
+    if (typeof style.startIndent==='number'||typeof style.startChars==='number') paragraph.style.marginInlineStart=points(start);
+    if (typeof style.endIndent==='number'||typeof style.endChars==='number') paragraph.style.marginInlineEnd=points(end);
+  }
   paragraph.style.textIndent=first ? points(first) : '';
 }

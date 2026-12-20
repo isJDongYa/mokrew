@@ -1,10 +1,10 @@
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
-
 import { officeFontAvailable, officeFontFamily, type OfficeTypography } from '@mokrew/document/ui/office-typography';
 import { missingWordFonts, wordFontReplacement } from './word-typography.js';
 import { fontSearchKeys, readPinnedFonts, writePinnedFonts } from './word-font-search.js';
+import { wordFontSets } from './word-font-sets.js';
 
 const fontAvailability = new Map<string, boolean>();
 const recentFamilies: string[] = [];
@@ -83,7 +83,8 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
   control.className = 'office-select';
   control.readOnly = true;
   control.disabled = !change;
-  control.title = label;
+  control.title = kind==='family' && value ? value : label;
+  if(kind==='family')control.addEventListener('blur',()=>{control.scrollLeft=0});
   control.dataset.officeCommand = label;
   control.setAttribute('role', 'combobox');
   control.setAttribute('aria-haspopup', 'listbox');
@@ -227,8 +228,12 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
         for (const name of missing) details.append(element('div','',name+' → '+wordFontReplacement(name,typography)));
         pane.append(details);
       }
-      actions.append(all,available,pin,explain);
-      pane.append(actions,help);
+      const sets=wordFontSets(tools,list,query,value,selection??'',typography,name=>choose(name),name=>{
+        paintPreview(name??value);
+        previewOnPaper?.(name);
+      });
+      actions.append(all,available,pin,sets.trigger,explain);
+      pane.append(actions,help,sets.tip,sets.panel);
     }
     pane.append(list,preview,source,error);
     if (!size) pane.append(custom);
@@ -336,7 +341,9 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
       const offset = themeStart<0 ? items.length : themeStart;
       items.splice(offset,0,...themes.map(font=>[font.name,[font.label,font.label]] as const));
       const themeAt=(i:number)=>themes[i-offset];
-      const selectedTheme=themes.findIndex(item=>item.selected);
+      // A run may inherit an East Asian theme slot while the caret is in
+      // explicit Latin text. Keep the preview on the script shown in the box.
+      const selectedTheme=themes.findIndex(item=>item.selected && familyKey(item.name)===familyKey(value));
       const selectedIndex = selectedTheme>=0 ? offset+selectedTheme : items.findIndex(([id],i) => !themeAt(i) &&
         (size ? id === normalize(control.value) : familyKey(id) === familyKey(value)));
       const exact = !size && search ? items.find(([id]) => familyKey(id) === search)?.[0] : undefined;
@@ -352,7 +359,10 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
         const option = button(tools.label(caption), () => choose(value,undefined,theme), undefined, 'word-font-combo-option');
         if(theme)option.dataset.wordFontTheme=theme.slot;
         option.id = list.id + '-' + index;
-        if(!size)option.style.fontFamily=officeFontFamily(value,typography);
+        if(!size){
+          option.style.fontFamily=officeFontFamily(value,typography);
+          option.title=tools.label(caption);
+        }
         if (!size && (typography?.families.has(value.toLowerCase()) || value === control.value)) annotate(option, value);
         option.tabIndex = -1;
         option.setAttribute('role', 'option');
@@ -506,7 +516,15 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
   control.addEventListener('pointerdown', event => { if (event.pointerType === 'mouse') event.preventDefault() });
   control.addEventListener('click', open);
   control.addEventListener('keydown', event => {
-    if (event.isComposing || !['ArrowDown', ' ', 'Enter'].includes(event.key)) return;
+    if(event.isComposing)return;
+    if (!size && (event.key==='Home'||event.key==='End') && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      const at=event.key==='Home'?0:control.value.length;
+      control.setSelectionRange(at,at);
+      control.scrollLeft=at?control.scrollWidth:0;
+      return;
+    }
+    if (!['ArrowDown', ' ', 'Enter'].includes(event.key)) return;
     event.preventDefault();
     open();
   });

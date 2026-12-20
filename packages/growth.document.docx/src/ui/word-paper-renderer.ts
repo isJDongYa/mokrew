@@ -1,4 +1,5 @@
 import { records as list, type Fields } from '@mokrew/contracts/field-values';
+import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { createWordBlockRenderer, wordPageImage, type WordRender } from './word-block-renderer.js';
 import { docxLayoutProfiles, type DocxLayoutProfile } from '@mokrew/docx-shared/reflow';
@@ -20,6 +21,7 @@ type PageOptions = {
   hiddenBlocks?: ReadonlySet<number>;
   reflow?: { cache: WordReflowCache; view: Fields };
   profile: DocxLayoutProfile;
+  typography?: OfficeTypography;
   transfer?: WordPageTransfer;
 };
 
@@ -27,7 +29,7 @@ export function renderWordPages(word: Fields, viewport: HTMLElement, wordBlocks:
   options: PageOptions) {
   const { markup, printing, deferredImages } = options;
   const floats = new Map<string, WordFloatingFrame>();
-  const render: WordRender = { word, markup, printing, deferredImages, floats, textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
+  const render: WordRender = { word, markup, printing, deferredImages, floats, typography: options.typography, textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
   return wordPages(word, viewport, (block, story) => {
     const node = wordBlocks([block], render, story)[0]!;
     if (!story && block.type === 'table') prepareWordFloatingTable(node, block, floats);

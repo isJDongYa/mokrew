@@ -20,7 +20,7 @@ import { addPptxAstAttachment } from './addAttachment.js';
 import { deletePptxAstShape } from './deleteShape.js';
 import { addPptxAstInk } from './ink.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { isStraightDrawingLinePreset } from '@mokrew/pptx-shared/drawing-line';
+import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
 import { inheritedPptxSlideElements } from '../presentation/presentationModel.js';

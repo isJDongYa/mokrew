@@ -1,28 +1,33 @@
 // @ts-nocheck
+import {readModel} from '../wordModel3d.js';
+import {inkRecognitions} from '../wordInkRecognition.js';
+import {drawingExtensions,gvmlRelationship} from '../wordDrawingExtensions.js';
 import { extendedSymbol } from '../wordExtendedSymbol.js';
 import { activeDrawingBlips, shapeVisibility } from '../wordHiddenAppearance.js';
 import { retainedDrawingCommands } from './wordDrawingCommands.js';
-import { decorativeDrawing, pictureResolution, drawingExtension } from './wordOfficeFeatures.js';
-import { wordVmlImage } from './wordVmlImage.js';
+import { decorativeDrawing, pictureResolution } from './wordOfficeFeatures.js';
+import { wordVmlImage, vmlImageReference } from './wordVmlImage.js';
 import { diagramReference } from '../wordDiagramOptions.js';
 import { chartExRoot } from './wordChartEx.js';
 import { chartExNamespace, wordChartReferenceIssue } from '../wordChartDrawing.js';
+import { themedWordSurface } from './wordTheme.js';
 import { shapeStyleReferences } from './wordThemeFormats.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
-import { isWordSvgImage, wordSvgExtension } from '../wordVectorIcon.js';
+import { pictureSources } from './wordPictureSources.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part02.mjs
 import { parseInkMl, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber } from '@mokrew/document/opc/ooxml/ink-ml';
 import { parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
 import { wordMathLinearSource } from '../wordMathLinear.js';
 import { hasWordMathRevision, isWordMathRoot } from '../wordMathStructure.js';
-import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
 import { parseWordDocumentSettings, parseWordFontTable, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';
 import { parseWordExtensions } from './wordExtension.js';
 import { parseRelationships, resolveOfficeDocumentPart, } from '@mokrew/document/opc/projection/xml';
 import { parseWordChartContent, parseWordDiagramContent, } from './wordDrawing.js';
 import { readWordDrawingGroup } from './wordGroupDrawing.js';
-import { readWordTextBox } from './wordTextBox.js';
+import { readWordTextBox, shapeCaption } from './wordTextBox.js';
+import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { readWordShapeGeometry } from './wordShapeGeometry.js';
 import { paint } from './wordDiagramDrawing.js';
@@ -34,7 +39,7 @@ import { readWordDrawingAnchor, readInlineDrawingMargins } from '../wordAnchor.j
 import { parseWordCustomXmlStores, resolveWordCustomXmlBinding, summarizeWordCustomXmlStore, wordCustomXmlSelectionValue, } from './customXmlBinding.js';
 import { wordRevisionMarkers, DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordContent, parseWordGlossary, parseRevisionSummaries, deduplicateWordStructuralRevisionSummaries, collapseWordMoveRevisionSummaries, collapseWordMoveRevisionSide, parseWordMovePairMetadata, revisionSummaryType, revisionSummaryText, wordToggleEnabled, parseStyles, parseStylePropertySet, optionalStyleProperty, mergeStylePropertySets, mergeStylePropertyElements, stylePropertyElementIdentity, resolveLinkedStyle, parseLatentStyles, latentStyleSummary, optionalOnOffAttribute, wordBooleanValue, styleToggleSummary, optionalNumberSummary, parseTableStyle, mergeTableStyle, mergeTableSurface, mergeTableCellSurface, parseNumbering, parseNumberingLevel, parseWordBlocks, parseAltChunk, parseParagraph } from './word.part01.js';
 import { parseTableWidth, tableMeasurePoints, parseTableBorders, parseShading, parseCellMargins, twipPoints, ooxmlColor, onOffElement, parseWordBody, mergeInheritedStoryReferences, parseStoryReferences, editableWordStoryPrefix, editableWordStoryText, parseComments, parseCommentTasks, parseCommentTaskEvent, TASK_EVENT_TYPE_BY_ELEMENT, resolveUndoneTaskEventIds, parseTaskUser, taskUserKey, taskCommentDurableId, normalizeCommentDurableId, signedDecimalCommentIdToHex, boundedInteger, parseNotes, parseNoteSpecialStories, registerNoteReferences, noteBodyText, registerContentControl, contentControlType, directChildByLocalName, onOffAnyAttribute, registerBookmarks, registerCommentRanges, registerFields, walkComplexFieldNodes, classifyFieldInstruction, onOffAttribute, parseParagraphProperties, parseTabStops, mergeParagraphFormats, mergeTabStops } from './word.part03.js';
-import { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, formatListCounter, customListCounter, alphabeticCounter, romanNumeral, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional } from './word.part04.js';
+import { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional } from './word.part04.js';
 
 function parseInlineNodes(nodes, state, context, sourcePartPath = context.documentPart, location = {}) {
     const runs = [];
@@ -204,9 +209,8 @@ function parseRun(run, state, context, sourcePartPath) {
         }
         else if (isWord(child, 'drawing') || isWord(child, 'pict') || isWord(child, 'object')) {
             pushText();
-            for (const parsed of parseRunImages(child, state.relationships, context, sourcePartPath)) {
-                const image = parsed.inParagraph && parsed.placement === 'inline'
-                    ? { ...parsed, baseline: format.position ?? 0 } : parsed;
+            for (const image of parseRunImages(child, state.relationships, context, sourcePartPath)) {
+                if (image.inParagraph && image.placement === 'inline') image.baseline = format.position ?? 0;
                 images.push(image);
                 if (image.inParagraph) runs.push({
                     text: '', image,
@@ -518,20 +522,43 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         if (target && context.pkg.partTypes && context.pkg.partTypes.get(target)?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml') return;
         return target;
     };
-    const group = placementContainer && readWordDrawingGroup(placementContainer, { width, height }, id => {
+    // Group parsing walks direct members. It needs the original caption story,
+    // independent of the masked placement used by broad picture lookups.
+    const groupContainer = source !== run && placementContainer
+        ? childOoxmlElements(source, placementContainer.name.namespaceUri, placementContainer.name.localName)[0] : placementContainer;
+    const gvmlTarget=id=>{
+        const rel=relationships.get(id);
+        const target=gvmlRelationship(rel) && internalDocxTarget(rel);
+        return target && context.pkg.hasPart(target) ? target : undefined;
+    };
+    const originalNode=node=>context.sourceNodes?.get(node)?.source??node;
+    const extensions=drawingExtensions(originalNode(groupContainer),id=>!!gvmlTarget(id));
+    const model=readModel(groupContainer,context.pkg,relationships);
+    if (model) {
+        const preview=model.blip && pictureSources(model.blip,context.pkg,relationships,context.addResource);
+        return [{type:'drawing',id:'word:drawing:'+context.drawingIndex++,drawingKind:'model3d',model3d:model.info,
+            inParagraph:true,placement,...visibility,...optional('drawingId',drawingId),...optional('name',name),...optional('alt',alt),
+            ...optional('drawingExtensions',extensions),...optional('width',width),...optional('height',height),...optional('wrap',wrap),
+            ...optional('horizontalOffset',horizontalOffset),...optional('verticalOffset',verticalOffset),...optional('anchor',anchor),
+            ...optional('resourceId',preview?.resourceId),...optional('pictureUnavailable',preview?.pictureUnavailable??(!preview?'missing-poster':undefined)),
+        }];
+    }
+    const group = groupContainer && readWordDrawingGroup(groupContainer, { width, height }, id => {
         const target = internalDocxTarget(relationships.get(id));
         const resourceId = target && context.addResource(target);
         return resourceId ? { resourceId, relationshipId: id } : undefined;
     }, (kind, id) => {
-        const partPath = kind==='ink'?inkTarget(id):internalDocxTarget(relationships.get(id));
+        const partPath = kind==='gvmlInk'?gvmlTarget(id):kind==='ink'?inkTarget(id):internalDocxTarget(relationships.get(id));
+        if(kind==='gvmlInk' && context.pkg.partTypes?.get(partPath)?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml')return;
         if (!partPath || !context.pkg.hasPart(partPath)) return;
-        const model = kind === 'ink' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath);
+        const model = kind === 'ink' || kind==='gvmlInk' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath, context.themeFonts?.drawingPalette);
         return model ? { partPath, model } : undefined;
-    }, context.themeFonts?.themePalette?.palette, context.themeFonts?.themePalette?.formats);
+    }, context.themeFonts?.drawingPalette, context.themeFonts?.themePalette?.formats,originalNode);
     if (group) return [{
         type: 'drawing',
         id: `word:drawing:${context.drawingIndex++}`,
         drawingKind: group.kind,
+        ...optional('drawingExtensions',extensions),
         inParagraph: true,
         placement,
         ...optional('drawingId', drawingId),
@@ -579,29 +606,24 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         });
     }
     for (const blip of activeDrawingBlips(run)) {
-        const relationshipId = relationshipAttribute(blip, 'embed') ?? relationshipAttribute(blip, 'link');
-        const target = relationshipId ? internalDocxTarget(relationships.get(relationshipId)) : undefined;
-        const fallbackResourceId = target ? context.addResource(target) : '';
-        const svg = drawingExtension(blip,wordSvgExtension,OOXML_NAMESPACE.drawingSvg,'svgBlip');
-        const svgId = relationshipAttribute(svg, 'embed');
-        const relation = svgId ? relationships.get(svgId) : undefined;
-        const svgTarget = internalDocxTarget(relation);
-        const svgPath = svgTarget && relation.type.endsWith('/image') && context.pkg.hasPart(svgTarget) ? svgTarget : undefined;
-        const valid = svgPath && (context.pkg.isSvgPart?.(svgPath) ?? isWordSvgImage(context.pkg.readText(svgPath) ?? ''));
-        const vectorResourceId = valid ? context.addResource(svgPath) : '';
-        const resourceId = vectorResourceId || fallbackResourceId;
-        if (!resourceId)
-            continue;
         const primary = picture?.blip === blip ? picture : undefined;
+        const sources = pictureSources(blip, context.pkg, relationships, context.addResource);
+        if (!primary && !sources.resourceId) continue;
         const primaryTransform = primary && descendantsByLocalName(primary.picture,'xfrm')[0];
         const crop = primary && readWordPictureCrop(primary.fill);
         const pictureProperties = primary && descendantsByLocalName(primary.picture, 'cNvPr')[0];
-        output.push({
+        const click=primary&&docPr&&childOoxmlElements(docPr,blip.name.namespaceUri,'hlinkClick')[0];
+        const active=click&&relationships.get(relationshipAttribute(click,'id'));
+        const pictureLink=active?.type.endsWith('/hyperlink')&&active.targetMode==='External'
+          ? {href:active.target,...optional('tip',getOoxmlAttribute(click,'','tooltip')),
+             ...optional('history',getOoxmlAttribute(click,'','history')===undefined?undefined:
+               ['true','1'].includes(getOoxmlAttribute(click,'','history')))} : undefined;
+        // Preserve the deferred raster properties on this fresh image.
+        output.push(Object.assign(sources, {
             type: 'image',
-            resourceId,
+            ...optional('pictureLink',pictureLink),
+            ...optional('drawingExtensions',primary&&extensions),
             ...pictureResolution(blip, primary?.fill, context.defaultDpi),
-            ...optional('relationshipId', vectorResourceId ? svgId : relationshipId),
-            ...(vectorResourceId ? { vectorResourceId, vectorPartPath: svgPath, fallbackResourceId } : {}),
             placement,
             ...optional('drawingId', drawingId),
             ...visibility,
@@ -622,7 +644,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...(primary && wordPictureMask(primary)),
             ...(primary && readWordAspectLock(primary) ? {lockAspect:true} : {}),
             ...optional('pictureStyle',primary && readWordPictureStyle(primary)),
-        });
+        }));
     }
     const vmlShapes = allElements(run).filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml && isVmlDrawable(element));
     const vmlShapeById = new Map();
@@ -642,7 +664,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         if (shapeId && oleShapeIds.has(shapeId.toLowerCase()))
             continue;
         const surface = parseVmlDrawingSurface(shape);
-        const imageData = directVmlChildren(shape, 'imagedata');
+        const imageData = directVmlChildren(shape, 'imagedata').filter(vmlImageReference);
         for (const image of imageData) {
             const link = wordVmlImage(image, relationships, context, sourcePartPath, 'imagedata');
             if (!link) continue;
@@ -714,7 +736,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...optional('linkTarget', linkTarget),
             ...optional('previewResourceId', previewPath ? context.addResource(previewPath) : undefined),
             ...optional('shapeId', shapeId),
-            ...optional('name', attachmentName || getOoxmlAttribute(preview, undefined, 'title')
+            ...optional('name', attachmentName || (linkTarget && getOoxmlAttribute(shape,'','alt')) || getOoxmlAttribute(preview, undefined, 'title')
                 || getOoxmlAttribute(shape, undefined, 'title') || programId),
             ...optional('attachmentName', attachmentName),
             ...optional('programId', programId),
@@ -739,7 +761,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
                 drawingId,relationshipId,recovery:'source-retained'});
             continue;
         }
-        const chartContent = partPath ? parseWordChartContent(context.pkg, partPath) : undefined;
+        const chartContent = partPath ? parseWordChartContent(context.pkg, partPath, context.themeFonts?.drawingPalette) : undefined;
         if (chartContent?.userShapes?.issue)
             context.partDiagnostics?.push({code:chartContent.userShapes.issue,part:chartContent.userShapes.partPath??partPath,
                 drawingId,relationshipId:chartContent.userShapes.relationshipId,recovery:'source-retained'});
@@ -779,6 +801,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const colorsRelationshipId = relationshipAttribute(relIds, 'cs');
         const diagramContent = parseWordDiagramContent(context.pkg, {
             namespace: relIds.name.namespaceUri,
+            palette: context.themeFonts?.themePalette?.authored ? context.themeFonts.drawingPalette : undefined,
             data: partPath,
             relationships,
             size: { width: (width ?? 0) * 12_700, height: (height ?? 0) * 12_700 },
@@ -816,8 +839,8 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         && output.length === 0
         && (descendantsByLocalName(run, 'wsp').length > 0 || descendantsByLocalName(run, 'sp').length > 0
             || descendantsByLocalName(run, 'cxnSp').length > 0)) {
-        const theme = context.themeFonts?.themePalette?.palette;
-        const box = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, child => {
+        const theme = context.themeFonts?.drawingPalette;
+        const story = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, child => {
             const placement = childOoxmlElements(child).find(n => ['anchor', 'inline'].includes(n.name.localName));
             if (wordPicturePart(placement)) return parseRunImages(child, relationships, context, sourcePartPath)[0];
         }, context.numbering);
@@ -827,7 +850,18 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const properties = shape && childOoxmlElements(shape, undefined, 'spPr')[0];
         const line = properties && childOoxmlElements(properties, undefined, 'ln')[0];
         const transform = properties && childOoxmlElements(properties,undefined,'xfrm')[0];
-        const geometryDetail = !box && readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
+        const marker = name => {
+            const end = line && childOoxmlElements(line,line.name.namespaceUri,name)[0];
+            if (!end) return;
+            return {type:getOoxmlAttribute(end,undefined,'type'),length:getOoxmlAttribute(end,undefined,'len'),
+                width:getOoxmlAttribute(end,undefined,'w')};
+        };
+        const label = shapeCaption(story);
+        const box = label ? undefined : story;
+        const isBox = Boolean(box || (text && !label));
+        const detail = (!isBox || box && box.geometry !== 'rect') &&
+            readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
+        const geometryDetail = !isBox && detail;
         const refs=shapeStyleReferences(shape,properties,theme,context.themeFonts?.themePalette?.formats);
         const connection = shape && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvCnPr')[0];
         const readEndpoint = name => {
@@ -843,9 +877,13 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             id: `word:drawing:${context.drawingIndex++}`,
             ...optional('drawingId', drawingId),
             ...visibility,
-            drawingKind: box || text ? 'text-box' : 'shape',
-            ...optional('shapeVisibility',!box && !text ? shapeVisibility(properties) : undefined),
-            ...(box ? { box, inParagraph: true } : {}),
+            drawingKind: isBox ? 'text-box' : 'shape',
+            ...optional('shapeVisibility',!isBox ? shapeVisibility(properties) : undefined),
+            ...(!isBox && !isDrawingLinePreset(geometry) && shape?.name.namespaceUri === OOXML_NAMESPACE.wordprocessingShape && !locked('noTextEdit')
+                && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvSpPr').length
+                ? { canEditShapeText:true } : {}),
+            ...(label ? { shapeLabel:label } : {}),
+            ...(box ? { box: detail ? { ...box, geometryDetail:detail } : box, inParagraph: true } : {}),
             placement,
             ...optional('name', name),
             ...optional('alt', alt),
@@ -863,6 +901,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...(locked('noResize') ? { noResize: true } : {}),
             ...(locked('noRot') ? { noRotate: true } : {}),
             ...(geometryDetail ? { geometryDetail, inParagraph: true, ...refs,
+                ...optional('headEnd',marker('headEnd')), ...optional('tailEnd',marker('tailEnd')),
                 fill: paint(properties, theme) ?? refs.fill, stroke: paint(line, theme) ?? refs.stroke,
                 strokeWidth: Number(getOoxmlAttribute(line, undefined, 'w')) || refs.strokeWidth || 0 } : {}),
             ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipH')) ? { flipH:true } : {}),
@@ -884,7 +923,12 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
 }
 
 function parseWordInkContent(pkg, partPath) {
-    return parseInkMl(pkg.readXmlPart?.(partPath)?.tree ?? pkg.readText(partPath), partPath);
+    if (!pkg.hasPart(partPath)) return;
+    const document = pkg.readXmlPart(partPath).tree;
+    const model = parseInkMl(document,partPath);
+    if (!model) return;
+    const recognitions = inkRecognitions(firstOoxmlElement(document,INKML_NAMESPACE,'ink'));
+    return recognitions.length ? {...model,recognitions} : model;
 }
 
 function parseTable(table, relationships, context, sourcePartPath = context.documentPart, location = {}) {
@@ -902,7 +946,8 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
     const resolvedStyle = mergeTableStyle(style, wholeTable);
     const directTableProperties = parseTableSurface(properties);
     const inheritedTableProperties = { layout: 'autofit', ...resolvedStyle.table };
-    const tableSurface = mergeTableSurface(inheritedTableProperties, directTableProperties);
+    const theme = context.themeFonts?.themePalette;
+    const tableSurface = themedWordSurface(theme, mergeTableSurface(inheritedTableProperties, directTableProperties));
     const wrappers = new Map();
     const registered = new Map();
     function locate(node, level, scope) {
@@ -920,6 +965,16 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
         return scope;
     }
     const rows = wordTableMembers(table, 'tr', wrappers);
+    // Repetition is always driven by the leading tblHeader rows. The
+    // compatibility switch only extends their first-row formatting.
+    let styledHeaders = 1;
+    if (context.multirowHeaderStyle) {
+        const end = rows.findIndex(row => {
+            const flag = directWordChild(directWordChild(row, 'trPr'), 'tblHeader');
+            return !(flag ? onOffElement(flag) : resolvedStyle.row?.repeatHeader);
+        });
+        styledHeaders = Math.max(1, end < 0 ? rows.length : end);
+    }
     // A table can retain a style's conditional definitions while removing tblLook.
     // Keep the base and wholeTable formats, without inventing active regions.
     const look = tableSurface.look ?? {
@@ -953,9 +1008,9 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
             const rowProperties = directWordChild(row, 'trPr');
             const exceptions = directWordChild(row, 'tblPrEx');
             const reviewMarkers = [...wordRevisionMarkers(rowProperties), ...wordRevisionMarkers(exceptions)];
-            const rowExceptionProperties = parseTableSurface(exceptions);
+            const rowExceptionProperties = themedWordSurface(theme, parseTableSurface(exceptions));
             const rowLook = rowExceptionProperties.look ?? look;
-            const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, undefined, undefined, tableSurface);
+            const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, undefined, undefined, tableSurface);
             const rowSurface = rowConditions.reduce((current, condition) => ({ ...current, ...condition.row }), { ...resolvedStyle.row });
             const shape = rowGrids[rowIndex];
             const cells = shape.cells;
@@ -967,6 +1022,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
             return {
                 id: rowId,
                 ...optional('paraId', getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')),
+                ...optional('textId', getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'textId')),
                 ...optional('parentContentControlId', rowLocation.parentContentControlId),
                 ...optional('sourceSpan', rowAnchor?.span),
                 ...(reviewMarkers.length ? { reviewMarkers } : {}),
@@ -992,7 +1048,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                         ? wordAttribute(merge, 'val') === 'restart' ? 'restart' : 'continue'
                         : undefined;
                     const regions = [];
-                    const cellConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, gridColumnIndex, columnCount, tableSurface, colSpan, regions);
+                    const cellConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, gridColumnIndex, columnCount, tableSurface, colSpan, regions);
                     const conditionalCell = cellConditions.reduce((current, condition) => mergeTableCellSurface(current, condition.cell), resolvedStyle.cell);
                     const margins = { ...conditionalCell?.margins, ...tableSurface.cellMargins, ...rowExceptionProperties.cellMargins };
                     const styledCell = Object.keys(margins).length ? mergeTableCellSurface(conditionalCell, { margins }) : conditionalCell;
@@ -1004,7 +1060,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                         run: resolvedStyle.run,
                     });
                     const directCellProperties = parseTableCellSurface(cellProperties);
-                    const resolvedCell = mergeTableCellSurface(styledCell, directCellProperties);
+                    const resolvedCell = themedWordSurface(theme, mergeTableCellSurface(styledCell, directCellProperties));
                     const cellId = stableWordNodeId('cell', getOoxmlAttribute(cell, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
                         ?? syntheticWordStructuralId(sourcePartPath, 'cell', cellAnchor?.index ?? stableCellIndex));
                     const cellLocation = locate(cell, 'cell', { ...rowLocation, cellId });
@@ -1014,7 +1070,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                         ...optional('sourceSpan', cellAnchor?.span),
                         ...(reviewMarkers.length ? { reviewMarkers } : {}),
                         ...resolvedCell,
-                        ...optional('tableStyleBorders', styledCell?.borders),
+                        ...optional('tableStyleBorders', styledCell?.borders && themedWordSurface(theme, styledCell).borders),
                         ...optional('borderDeclarations', directWordChild(cellProperties, 'tcBorders') && wordInfrastructureAst(directWordChild(cellProperties, 'tcBorders'))),
                         directCellProperties,
                         inheritedCellProperties: styledCell,
@@ -1060,10 +1116,12 @@ function parseWordTablePosition(properties) {
 
 function parseTableSurface(properties) {
     const jc = wordAttribute(directWordChild(properties, 'jc'), 'val');
-    const rtl = onOffElement(directWordChild(properties, 'bidiVisual'));
+    const visual = directWordChild(properties, 'bidiVisual');
+    const rtl = onOffElement(visual);
     const alignment = jc === 'start' ? (rtl ? 'right' : 'left') : jc === 'end' ? (rtl ? 'left' : 'right') : jc;
     const layout = wordAttribute(directWordChild(properties, 'tblLayout'), 'type');
     return {
+        ...(visual ? { bidiVisual: rtl } : {}),
         ...optional('width', parseTableWidth(directWordChild(properties, 'tblW'))),
         ...(alignment === 'left' || alignment === 'center' || alignment === 'right' ? { alignment } : {}),
         ...(layout === 'fixed' ? { layout: 'fixed' } : layout === 'autofit' ? { layout: 'autofit' } : {}),
@@ -1171,8 +1229,8 @@ function tableConditionalRegion(element) {
     return { ...optional('mask', mask), flags };
 }
 
-function tableConditionalStyles(style, look, rowIndex, rowCount, cellIndex, cellCount, surface = style.table, span = 1, types = []) {
-    const bandRowIndex = rowIndex - (look.firstRow ? 1 : 0);
+function tableConditionalStyles(style, look, rowIndex, rowCount, styledHeaders, cellIndex, cellCount, surface = style.table, span = 1, types = []) {
+    const bandRowIndex = rowIndex - (look.firstRow ? styledHeaders : 0);
     if (look.horizontalBanding && bandRowIndex >= 0)
         types.push(Math.floor(bandRowIndex / (surface.rowBandSize ?? 1)) % 2 === 0 ? 'band1Horz' : 'band2Horz');
     if (cellIndex !== undefined && cellCount !== undefined) {
@@ -1184,7 +1242,7 @@ function tableConditionalStyles(style, look, rowIndex, rowCount, cellIndex, cell
         if (look.lastColumn && cellIndex + span === cellCount)
             types.push('lastCol');
     }
-    if (look.firstRow && rowIndex === 0)
+    if (look.firstRow && rowIndex < styledHeaders)
         types.push('firstRow');
     if (look.lastRow && rowIndex === rowCount - 1)
         types.push('lastRow');

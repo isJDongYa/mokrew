@@ -1,3 +1,6 @@
+import { installed } from './document-check.mjs';
+import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
+import {probe} from './check-docx-page-geometry-desktop.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync,writeFileSync } from 'node:fs';
@@ -46,7 +49,9 @@ async function open(context,id,memoryClipboard,fixture){
   const input=fixture?fixture(source):source,zip=unzipSync(input);
   if(fixture){writeFileSync(path,input);if(out)writeFileSync(join(out,'box-input.docx'),input)}
   const clip=memoryClipboard??await installMemoryClipboard(context);
-  await context.resize(1760,980);await d.scenario(name);
+  if(['nativeInsertHorizontal','nativeInsertVertical'].includes(process.env.MOKREW_DOCX_SCENARIO))await context.call('Emulation.clearDeviceMetricsOverride');
+  else await context.resize(1760,980);
+  await d.scenario(name);
   const original=await d.word(),records=[];
   const note=(step,extra={})=>{records.push({step,...extra});d.record('box-paper',null,{name,id,initialHash,records})};
   const key=async(k,modifiers=0)=>{await d.press(k,k,{Escape:27,Enter:13,ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,Backspace:8,Delete:46}[k],modifiers);await d.idle()};
@@ -147,12 +152,17 @@ export const checkFlow=c=>overflowCase(c,'j064',' and monitor the station until 
 export const checkToken=c=>overflowCase(c,'j064-token','Q4507107AC8G24PSU2560R11123456789ABCD600037VAC1100004AABBCC2518XYZ654 ',true);
 async function draw(d,tag,{vertical=false,choice='',reverse=false,cancel=false,w=vertical?145:285,h=vertical?242:105,x=.5,y=.31}={}){
   const c=d.context,before=await d.word(),index=(await d.status()).cursor;
-  await d.click(tab('insert'));
-  if(choice){
-    await d.tool('文本框');
-    for(const entry of ['横向','竖向','多行文字'])await d.observe(item(entry));
-    await c.shot(tag+'-menu');await d.click(item(choice));
-  }else await d.tool(vertical?'竖排文本框':'插入文本框');
+  const key=process.env.MOKREW_DOCX_SCENARIO;
+  if(key==='nativeInsertHorizontal'||key==='nativeInsertVertical'){
+    await runNativeMenu(c,key,invoke=>invoke('文本框',choice));
+  }else{
+    await d.click(tab('insert'));
+    if(choice){
+      await d.tool('文本框');
+      for(const entry of ['横向','竖向','多行文字'])await d.observe(item(entry));
+      await c.shot(tag+'-menu');await d.click(item(choice));
+    }else await d.tool(vertical?'竖排文本框':'插入文本框');
+  }
   const active='.document-body[data-word-place-text-box]',ghost='.word-text-box-placement';
   await d.observe(active);assert.equal(await d.node(active,'n.dataset.wordPlaceTextBox'),vertical?'vertical':'horizontal');
   await d.node(page,'n.scrollIntoView({block:"start",inline:"center",behavior:"instant"})');await d.idle();
@@ -221,15 +231,28 @@ const glyph=(d,id,i,at)=>readNode(d.context,line(id,i),(n,k)=>{
 },at);
 async function twoRows(c,tag,choice){
   const d=await open(c,8),words=['站点 A1','设备交接'];
+  const native=process.env.MOKREW_DOCX_SCENARIO==='nativeInsertHorizontal';
+  if(native)await draw(d,tag+'-cancel',{choice,cancel:true});
   const id=await draw(d,tag,{choice});await write(d,id,words);
   const info=await geometry(d,id),first=await glyph(d,id,0,0),last=await glyph(d,id,0,4),next=await glyph(d,id,1,0);
   d.note(tag+'-rows',{info,first,last,next});
   assert.equal(info.mode,'horizontal-tb');assert.ok(last.x>first.x);assert.ok(next.y>last.y+10);close(next.x,first.x,2);
   assert.ok(!info.overflow);await c.shot(tag+'-rows');
-  await cycle(d,tag);await d.save(tag,id);assert.deepEqual((await fragments(d,id)).map(f=>f.text),words);
+  if(native)await back(d,id);
+  await cycle(d,tag);await saveBox(d,tag,id,words);assert.deepEqual((await fragments(d,id)).map(f=>f.text),words);
   return {d,id,words};
 }
-export async function checkLeft(c){await twoRows(c,'i084','横向');c.passed('UI-I084')}
+async function saveBox(d,tag,id,words){
+  const src=probe(d.context,files[8][0]),read=async()=>(await src.read({scope:'drawings',id:String(id)})).item;
+  const ast=await read();assert.deepEqual(ast.box.paragraphs.map(p=>p.text),words);
+  const out=await d.save(tag,id);
+  assert.deepEqual(await read(),ast);d.note(tag+'-ast',{ast});return out;
+}
+export async function checkLeft(c){
+  await twoRows(c,'i084','横向');
+  if(process.env.MOKREW_DOCX_SCENARIO==='nativeInsertHorizontal')c.passed('UI-N074','UI-N201');
+  else c.passed('UI-I084');
+}
 
 
 async function edge(d,id){
@@ -330,7 +353,8 @@ export async function checkRight(c){
   await cycle(d,'i085');await dimension(d,'i085-height',id,'高',5.5);
   await columns(d,'i085-short',id,words);await d.clickGlyph(line(id),2);await d.idle();
   const current=await caret(d);d.note('i085-click',{current});assert.equal(current.box,id);assert.equal(current.offset,2);
-  const saved=xml(await d.save('i085',id));assert.match(saved,/vert="eaVert"/);await columns(d,'i085-cold',id,words);c.passed('UI-I085');
+  const saved=xml(await saveBox(d,'i085',id,words));assert.match(saved,/vert="eaVert"/);await columns(d,'i085-cold',id,words);
+  c.passed(process.env.MOKREW_DOCX_SCENARIO==='nativeInsertVertical'?'UI-N202':'UI-I085');
 }
 
 export const verticalFiles=[files[110][0]];
@@ -496,8 +520,7 @@ export async function checkTurn(c) {
 }
 
 export async function checkHosts(c) {
-  const tree=process.env.MOKREW_DOCUMENT_TREE??join(process.cwd(),'dist/tree');
-  const {parseOoxmlXml,childOoxmlElements}=await import(join(tree,'node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js'));
+  const {parseOoxmlXml,childOoxmlElements}=await installed('document/dist/opc/ooxml/xmlAst.js');
   const w='http://schemas.openxmlformats.org/wordprocessingml/2006/main',v='urn:schemas-microsoft-com:vml';
   const wordShape='http://schemas.microsoft.com/office/word/2010/wordprocessingShape',mc='http://schemas.openxmlformats.org/markup-compatibility/2006';
   const hostList=source=>{

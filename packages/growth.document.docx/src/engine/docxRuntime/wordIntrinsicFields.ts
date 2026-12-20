@@ -1,5 +1,6 @@
+import { wordEquationField } from './wordEquationField.js';
 import { wordResultSwitch } from '@mokrew/docx-shared/table-formula';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 type Field = {
   id: string; instruction: string; paragraphId:string; sourcePartPath:string;
@@ -16,12 +17,14 @@ type Display = {
   text:string; level?:number; direction?:'ltr'; fontFamily?:string; fontSize?:number;
   codePoint?:number; fixedLine?:boolean;
 };
+const equation=/^EQ\s/iu;
 const intrinsic=/^(?:AUTONUM(?:LGL|OUT)?|BIDIOUTLINE|SYMBOL)(?:\s|$)/iu;
 const heading=/^(?:heading|标题)\s*([1-9])$/iu;
 
 // These complex fields have no result run in the file. Their value depends
 // on the current story, not on the last explicit update of a stored cache.
 export function usesIntrinsicResult(instruction:string) {
+  if (equation.test(instruction.trim())) return !!wordEquationField(instruction);
   if (!intrinsic.test(instruction.trim())) return false;
   const code=parseWordFieldInstruction(instruction,['f','s']);
   if (!code || [...code.switches.values()].some(values=>values.length!==1)) return false;
@@ -81,8 +84,8 @@ function numbering({command,args,switches}:Instruction,level:number,series:Seque
 export function bindWordIntrinsicFields<T extends Word>(word:T,documentPart:string) {
   const targets=new Map<string,Field[]>();
   for (const field of word.fields) {
-    if (field.sourcePartPath!==documentPart || !intrinsic.test(field.instruction.trim())
-      || field.hiddenByParent || field.preserveReason || field.nestedFieldIds?.length) continue;
+    if (field.sourcePartPath!==documentPart || field.hiddenByParent || field.preserveReason
+      || field.nestedFieldIds?.length || (!intrinsic.test(field.instruction.trim()) && !equation.test(field.instruction.trim()))) continue;
     let list=targets.get(field.paragraphId);
     if (!list) targets.set(field.paragraphId,list=[]);
     list.push(field);
@@ -100,6 +103,11 @@ export function bindWordIntrinsicFields<T extends Word>(word:T,documentPart:stri
       const level=Number((heading.exec(id)??heading.exec(styles.get(id)??''))?.[1]??0);
       fields.sort((a,b)=>(a.sourceStartOrder??a.ordinal)-(b.sourceStartOrder??b.ordinal));
       for (const field of fields) {
+        if (equation.test(field.instruction.trim())) {
+          const display=!field.locked && wordEquationField(field.instruction);
+          if (display) displays.set(field.id,display);
+          continue;
+        }
         const code=parseWordFieldInstruction(field.instruction,['f','s']);
         if (!code || [...code.switches.values()].some(values=>values.length!==1)) continue;
         let seq=sequences.get(code.command);

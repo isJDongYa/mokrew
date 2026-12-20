@@ -106,7 +106,7 @@ export async function checkDocxT049(context) {
         const span = await select(p,p,0,4,true);
         const groups = await palette();
         menus.push(groups);
-        assert.deepEqual(groups.map(g=>g.name),['主题色','标准色']);
+        assert.deepEqual(groups.map(g=>g.name),['主题色','标准色','渐变填充']);
         const chip = panel+button(red);
         await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(chip)});
         await until(()=>evaluate('CSS.highlights.has("word-color-preview")'),'hover previews deep red');
@@ -146,9 +146,9 @@ export async function checkDocxT049(context) {
         const themeText = await select(p,p,0,6,true);
         const themed = await palette();
         menus.push(themed);
-        assert.deepEqual(themed.map(g=>g.name),['主题色','标准色','最近使用']);
+        assert.deepEqual(themed.map(g=>g.name),['主题色','标准色','渐变填充','最近使用']);
         assert.equal(themed[0].items.find(item=>item.theme==='accent1').rgb,rgb(accent));
-        assert.equal(themed[2].items[0].title,red);
+        assert.equal(themed.find(g=>g.name==='最近使用').items[0].title,red);
         await shot('t049-73t-theme-menu');
         await commit('theme',[colored(current[0],0,6,accent,'accent1')],
           ()=>click(panel+' [data-word-theme-color="accent1"]'),themeText);
@@ -181,7 +181,7 @@ export async function checkDocxT049(context) {
         await paint('cancel-custom',current,cursor);
         const afterCancel = await palette();
         assert.deepEqual(afterCancel,pending);
-        assert.ok(!afterCancel[2].items.some(item=>item.title==='#2E63A1'));
+        assert.ok(!afterCancel.find(g=>g.name==='最近使用').items.some(item=>item.title==='#2E63A1'));
         await click(more);
         await fillHex(accent);
         assert.deepEqual(await channelValues(),channels(accent));
@@ -192,7 +192,7 @@ export async function checkDocxT049(context) {
           await select(p,p,from,to,true);
           const groups = await palette();
           menus.push(groups);
-          assert.deepEqual(groups[2].items.slice(0,2).map(item=>[item.title,item.theme]),[[accent,''],[accent,'accent1']]);
+          assert.deepEqual(groups.find(g=>g.name==='最近使用').items.slice(0,2).map(item=>[item.title,item.theme]),[[accent,''],[accent,'accent1']]);
           const checked = groups.flatMap(g=>g.items.filter(item=>item.pressed));
           assert.deepEqual(checked.map(item=>item.theme),theme===null?[]:[theme]);
           assert.equal(await evaluate(ui(arrow)+'.hasAttribute("data-word-mixed-color")'),theme===null);

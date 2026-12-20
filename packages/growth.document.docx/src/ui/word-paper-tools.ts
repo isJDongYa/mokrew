@@ -6,7 +6,7 @@ import { mountWordPaperTouch } from './word-paper-touch.js';
 import { wordRulers } from './word-ruler.js';
 import { mountWordTableBorderTool, type WordTableBorderMode } from './word-table-border-tool.js';
 import { mountWordTableHandles } from './word-table-handles.js';
-import { wordParagraphInsets } from './word/render/word-paragraph-width.js';
+import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
 import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -31,6 +31,7 @@ type PaperTools = {
   readonly section?: string;
   readonly drawing: boolean;
   showingMarks(): boolean;
+  snap: Parameters<typeof mountWordFloatingMove>[2]['snap'];
   anchorAt(x: number, y: number): HTMLElement | undefined;
   syncRibbon(): void;
   exitBorderMode(): void;
@@ -137,6 +138,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
   }
   if (structural()) {
     mountWordFloatingMove(documentRoot, signal, {
+      snap: ops.snap,
       enabled: () => canSelect() && !ops.borderMode,
       revision: () => context.document?.revision,
       select: node => paperSelection.selectWord(node),
@@ -194,13 +196,12 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
         const format = obj(paragraph.paragraphFormat);
         const rtl = format.bidi === true;
         const direction = rtl === (kind === 'right') ? 'ltr' as const : 'rtl' as const;
-        const startKey = format.startIndent !== undefined || format.startChars!==undefined ? 'startIndent' : rtl ? 'rightIndent' : 'leftIndent';
-        const endKey = format.endIndent !== undefined || format.endChars!==undefined ? 'endIndent' : rtl ? 'leftIndent' : 'rightIndent';
         const size = number(list(paragraph.runs)[0]?.fontSize) || 11;
-        const {start:left,end:right,first}=wordParagraphInsets(format,size);
-        const node = bodyParagraphs.get(id)?.find(fragment => !fragment.hasAttribute('data-word-fragment-start')
-          && !fragment.closest('[data-word-repeated-header]'));
+        const fragments = bodyParagraphs.get(id);
+        const node = fragments?.find(fragment => paper.contains(fragment) && !fragment.closest('[data-word-repeated-header]'))
+          ?? fragments?.find(fragment => !fragment.hasAttribute('data-word-fragment-start') && !fragment.closest('[data-word-repeated-header]'));
         const sheet = node?.closest<HTMLElement>('.office-page') ?? paper;
+        const { start: left, end: right, first, startKey, endKey } = wordDisplayedInsets(format, size, sheet);
         const style = getComputedStyle(sheet);
         const column = node?.closest<HTMLElement>('.word-column');
         const measure = (column?.clientWidth ?? (

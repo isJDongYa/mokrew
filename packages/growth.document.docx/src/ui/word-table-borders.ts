@@ -1,6 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 const sides = ['top', 'right', 'bottom', 'left'] as const;
 type Side = typeof sides[number];
@@ -59,12 +58,25 @@ function winner(first: Border | undefined, second: Border | undefined): Border |
   return first;
 }
 
-function edgeBorder(source: WordTableCellBorderSource, side: Side, table: Fields): Border | undefined {
+function edgeBorder(source: WordTableCellBorderSource, side: Side, table: Fields, perimeter = false): Border | undefined {
   const { cell, row } = side === 'bottom' ? source.last ?? source : source;
-  const inside = side === 'top' || side === 'bottom' ? 'insideHorizontal' : 'insideVertical';
-  const read = (from: unknown, key: string, level: number) => border(object(object(from).borders)[key], level);
+  const key = perimeter ? side : side === 'top' || side === 'bottom' ? 'insideHorizontal' : 'insideVertical';
+  const read = (from: unknown, name: string, level: number) => border(object(object(from).borders)[name], level);
+  // MS-OI29500 §2.1.169. A direct none can reveal a conditional style,
+  // unlike nil. The table paints its own perimeter outside spaced cells.
   return read(cell, side, 2) ?? border(object(cell.tableStyleBorders)[side], 2)
-    ?? read(row.rowExceptionProperties, inside, 1) ?? read(table, inside, 0);
+    ?? read(row.rowExceptionProperties, key, 1) ?? (perimeter ? undefined : read(table, key, 0));
+}
+
+// Keep the AST and DOM in logical order. Shared edges use physical neighbours.
+function physicalColumn(table: HTMLTableElement, cell: HTMLTableCellElement, columns: number) {
+  const start = Number(cell.dataset.wordColumn);
+  return table.dir === 'rtl' && columns ? columns - start - cell.colSpan : start;
+}
+
+function isPerimeter(node: HTMLTableCellElement, side: Side, row: number, column: number, rows: number, columns: number) {
+  return side === 'top' ? row === 0 : side === 'bottom' ? row + node.rowSpan === rows
+    : side === 'left' ? column === 0 : column + node.colSpan === columns;
 }
 
 function cssBorder(border: Border): string {
@@ -95,7 +107,7 @@ function markWordTableGridlines(table: HTMLTableElement, cells: ReadonlyMap<HTML
   for (const [index, row] of rows.entries()) {
     for (const cell of row.cells) {
       if (!cells.has(cell)) continue;
-      const col = Number(cell.dataset.wordColumn);
+      const col = physicalColumn(table, cell, columns);
       const guides: Side[] = [];
       const owner = grid?.[index]?.get(col);
       const guide = (side: Side, outside: boolean) => {
@@ -131,6 +143,16 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
   if (!sources.size) return;
   const columns = Array.isArray(source.columnWidths) ? source.columnWidths.length : 0;
   if (numeric(source.cellSpacing) > 0) {
+    // Resolve both sides independently. There is no collapsed shared edge
+    // across the gap, but the same style and row exceptions still apply.
+    for (const [node, owner] of sources) {
+      const row = (node.parentElement as HTMLTableRowElement).rowIndex;
+      for (const side of sides) {
+        const outer = isPerimeter(node, side, row, physicalColumn(table, node, columns), table.rows.length, columns);
+        const stroke = edgeBorder(owner, side, source, outer);
+        if (stroke) node.style.setProperty('border-' + side, cssBorder(stroke));
+      }
+    }
     if (editing) markWordTableGridlines(table, sources, columns);
     return;
   }
@@ -139,7 +161,7 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
   for (const [row, entry] of rows.entries()) for (const node of [...entry.cells]) {
     const source = sources.get(node);
     if (!source) continue;
-    const column = Number(node.dataset.wordColumn);
+    const column = physicalColumn(table, node, columns);
     if (!Number.isSafeInteger(column) || column < 0) continue;
     const owner: Owner = { node, row, column, source, edges: {} };
     for (let y = row; y < Math.min(rows.length, row + node.rowSpan); y++) {
@@ -195,11 +217,8 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
         continue;
       }
       if(edge?.segments.length&&!edge.uniform)continue;
-      const perimeter = side === 'top' ? y === 0 : side === 'bottom' ? y + owner.node.rowSpan === rows.length
-        : side === 'left' ? x === 0 : x + owner.node.colSpan === columns;
-      const { cell, row: rowSource } = side === 'bottom' ? owner.source.last ?? owner.source : owner.source;
-      const outer = perimeter ? border(object(cell.borders)[side], 2)
-        ?? border(object(object(rowSource.rowExceptionProperties).borders)[side], 1) : undefined;
+      const perimeter = isPerimeter(owner.node, side, y, x, rows.length, columns);
+      const outer = perimeter ? edgeBorder(owner.source, side, source, true) : undefined;
       if (outer) owner.node.style.setProperty('border-' + side, cssBorder(outer));
       const stroke = perimeter ? outer : edge?.segments[0]?.border ?? edgeBorder(owner.source, side, source);
       if(!stroke)continue;
@@ -286,7 +305,7 @@ function remainingEdge(edge: Edge): { from: number; to: number }[] {
 function partialBorder(edge: Edge, from: number, to: number, value: Border, table: Fields, rows: HTMLTableRowElement[]): void {
   const across = edge.side === 'top' || edge.side === 'bottom';
   const columns = Array.isArray(table.columnWidths) ? table.columnWidths : [];
-  const track = (at: number) => across ? numeric(columns[at]) || 1 : parseFloat(rows[at]?.style.height ?? '') || 1;
+  const track = (at: number) => across ? numeric(columns[table.bidiVisual ? columns.length - at - 1 : at]) || 1 : parseFloat(rows[at]?.style.height ?? '') || 1;
   const sum = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => track(a + i)).reduce((total, size) => total + size, 0);
   const whole = sum(edge.first, edge.last);
   const node = element('span');

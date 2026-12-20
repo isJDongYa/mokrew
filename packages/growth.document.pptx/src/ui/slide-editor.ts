@@ -1551,8 +1551,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
     },
     // Switching tabs already commits the live controls during disposal.
     // A workspace change must settle all drafts, closing may retain them.
-    async flushEdits(reason?: 'close' | 'workspace') {
-      if (reason) await cursor.flush(reason === 'close');
+    async flushEdits(reason?: 'close' | 'workspace' | 'tab') {
+      if (reason && reason !== 'tab') await cursor.flush(reason === 'close');
     },
     resetPages: pages.resetPages, beginModeChange: pages.beginModeChange, captureMode: pages.captureMode,
     compatibilityTarget, dispatch, keydown, handlesShortcut, requestEditing, commitInput,

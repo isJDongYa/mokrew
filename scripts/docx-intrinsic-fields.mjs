@@ -18,6 +18,10 @@ export const main='word/document.xml';
 export const filename='docx-51-heading-contents.docx';
 export function fixture(bytes,selected=groups,representation='mixed'){
   const parts=unzipSync(bytes);
+  parts[main]=strToU8(fieldDocument(strFromU8(parts[main]),selected,representation));
+  return zipSync(parts);
+}
+export function fieldDocument(source,selected,representation){
   let number=0;
   const body=selected.flatMap(({levels,name,switches})=>levels.map((level,index)=>{
     const code=name+(switches?.[index]??''),safe=code.replaceAll('"','&quot;');
@@ -32,10 +36,9 @@ export function fixture(bytes,selected=groups,representation='mixed'){
     return '<w:p w14:paraId="'+pid+'"><w:pPr>'+style+(rtl?'<w:bidi/>':'')+'<w:spacing w:before="0" w:after="0"/></w:pPr>'+field+
       '<w:r><w:t xml:space="preserve"> '+label+'</w:t></w:r></w:p>';
   })).join('');
-  const source=strFromU8(parts[main]);
   assert.ok(source.includes('xmlns:w14='));
   const changed=source.replace(/<w:body>[\s\S]*?<w:sectPr\b/u,'<w:body>'+body+'<w:sectPr');
-  assert.notEqual(changed,source);parts[main]=strToU8(changed);return zipSync(parts);
+  assert.notEqual(changed,source);return changed;
 }
 export const values=w=>w.fields.map(f=>({instruction:f.instruction,mode:f.representation,cache:f.result,
   display:f.intrinsic,boundaries:f.boundaries?.map(b=>b.kind)??[]}));

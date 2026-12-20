@@ -1,5 +1,7 @@
+import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
+import {probe} from './check-docx-page-geometry-desktop.mjs';
 import assert from 'node:assert/strict';
-import {copyFileSync,readFileSync} from 'node:fs';
+import {copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {chooseWorkbenchTheme} from './check-docx-visual-desktop.mjs';
 import {layoutRibbonScenario} from './check-docx-ribbon-breaks-desktop.mjs';
@@ -373,18 +375,89 @@ export async function custom(c){
   }
   d.finish('L049');
 }
+const markMenu=async(c,remove,enabled=true)=>{
+  const name=process.env.MOKREW_DOCX_SCENARIO;
+  const choice=remove?'删除文档中的水印':'插入水印…';
+  await runNativeMenu(c,name,async(invoke,rows)=>{
+    await c.until(()=>{
+      const items=rows('水印').filter(r=>r.visible);
+      return items.length===2&&items[0].enabled&&items[1].enabled===enabled;
+    },'watermark menu matches current document');
+    await invoke('水印',remove===null?'dismiss':choice);
+  });
+};
+const readMarks=async(c,d,file,tag)=>{
+  const src=probe(c,file);
+  const sections=(await src.read({scope:'overview'})).items;
+  const drawings=(await src.read({scope:'drawings',storyId:'word:story:body',limit:60})).items;
+  const marks=sections.flatMap(section=>section.headers.flatMap(h=>h.watermarks??[]));
+  d.note(tag,{sections,drawings,marks});return {drawings,marks};
+};
+export async function menuWatermark(c){
+  const key='native-watermark',d=await surface(c,key);
+  await d.choose(0,1);
+  const original=await readMarks(c,d,normal[0],'before');
+  assert.equal(original.marks.length,0);assert.ok(original.drawings.length>0);
+  const depth=(await d.status()).cursor,before=await d.cursor();
+  await markMenu(c,null,false);await d.idle();assert.deepEqual(await d.cursor(),before);
+  const text='出库核对',angle=24,opacity=42;
+  for(const cancel of [true,false]){
+    await markMenu(c,false,false);await d.observe(marks);
+    await d.hit(marks+btn('插入水印…'));await d.hit(marks+btn('文字水印'));
+    await d.observe(form);
+    for(const [name,value] of [['text',text],['opacity',String(opacity)],['rotation',String(angle)]])await d.fill(name,value);
+    const preview=await read(c,s=>{
+      const n=document.querySelector(s+' .word-watermark-text-sample');
+      return [n.textContent,n.style.transform,n.style.opacity];
+    },form);
+    d.note('preview',{cancel,preview});assert.deepEqual(preview,[text,'rotate(24deg)','0.42']);
+    await c.shot(key+'-preview-'+cancel);
+    if(cancel){
+      await d.cancel(form);assert.equal((await d.status()).cursor,depth);
+      assert.deepEqual(await readMarks(c,d,normal[0],'cancel'),original);
+      assert.ok((await painted(c)).every(x=>!x.count));
+    }else await d.edit('insert',d.submit);
+  }
+  const saved=await readMarks(c,d,normal[0],'inserted');
+  assert.ok(saved.marks.length&&saved.marks.every(m=>m.text===text&&m.rotation===angle));
+  assert.deepEqual(saved.drawings,original.drawings);
+  await getMark(c,d,'applied',text,angle,.42);
+  await markMenu(c,null,true);
+  await d.save('insert');await getMark(c,d,'cold',text,angle,.42);
+  assert.deepEqual(await readMarks(c,d,normal[0],'reopened'),saved);
+  d.finish('N073','N199');
+}
 export async function remove(c){
+  const native=process.env.MOKREW_DOCX_SCENARIO==='nativeInsertRemoveWatermark';
   const key='mark-remove',d=await surface(c,key,multi[0]);
+  const probeDoc=probe(c,multi[0]);
+  const source=await readMarks(c,d,multi[0],'input');
+  assert.ok(source.marks.length>=2);
+  if(!source.drawings.length){
+    await probeDoc.edit({kind:'word.insertShape',geometry:'ellipse',width:60,height:42,placement:'floating',
+      horizontalOffset:65,verticalOffset:122,afterParagraphId:d.original.blocks[0].id});
+    await d.idle();
+  }
   await d.choose(0,1);await d.action('layout','页眉页脚','页眉','header');
-  await d.observe('[data-word-story-active]');await d.button('图片');await d.hit('.menu'+btn('本地图片…'));
+  await d.observe('[data-word-story-active]');
+  if(native){
+    await markMenu(c,null,true);await d.observe('[data-word-story-active]');
+    await c.shot('watermark-header-focus');
+  }
+  await d.button('图片');await d.hit('.menu'+btn('本地图片…'));
   await d.edit('ordinary-picture',()=>d.picker(false,false));
   await d.button('返回正文');await d.idle();await d.save('ordinary-picture');
   const before=await painted(c);d.note('ordinary',{before});
   assert.ok(before.length>=2&&before.every(v=>v.count===1&&v.images>0&&v.header.includes('South Reach')));
-  await d.water(false);await d.edit('remove',()=>d.hit(marks+btn('删除文档中的水印')));
+  const original=await readMarks(c,d,multi[0],'with-header-image');
+  assert.ok(original.drawings.length);
+  if(native)await d.edit('remove',()=>markMenu(c,true,true));
+  else{await d.water(false);await d.edit('remove',()=>d.hit(marks+btn('删除文档中的水印')))}
+  if(native)await markMenu(c,null,false);
   const {w}=await d.save('remove');
+  assert.deepEqual(await readMarks(c,d,multi[0],'cold'),{marks:[],drawings:original.drawings});
   const after=await painted(c);d.note('after',{after});
   assert.ok(w.sections.length>=2&&w.sections.every(s=>s.headers.every(h=>!h.watermarks?.length)));
   assert.ok(after.every((v,i)=>!v.count&&v.images===before[i].images&&v.header===before[i].header));
-  d.finish('L050');
+  d.finish(native?'N200':'L050');
 }

@@ -295,6 +295,7 @@ export async function checkDocxEditing(context) {
   await form('添加重复记录', { 在第几条记录后: '1' });
   await form('下拉控件', { 标题: 'Inspection outcome', '选项（逗号分隔）': 'Await approval, Proceed' });
   await hit('insert native picture content control', button('图片内容控件'));
+  await hit('fill its picture placeholder', '.word-picture-placeholder');
   const picker = '.path-picker[open]';
   const address = picker + ' .path-picker-toolbar input';
   const folder = join(project, 'files');

@@ -546,6 +546,15 @@ export async function checkDocxComparison({ nativeTool, reportOnly=false, reopen
   assert.deepEqual(saved.revisions.map(revision => [revision.id, revision.author]), [['278', 'Dara Voss']]);
   assert.deepEqual(readFileSync(join(project, revised)), revisedBytes);
   await shot('checklist-docx-28-merge');
+  await reopenSavedOffice(source,'.office-page[data-document-page="2"]');
+  const cold=(await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.word;
+  assert.equal(schedule(cold).text,schedule(saved).text);
+  assert.deepEqual(cold.revisions.map(r=>[r.id,r.author]),[['278','Dara Voss']]);
+  assert.equal(cold.blocks.find(b=>b.type==='table').rows[1].cells[1].blocks[0].text,'SR-18');
+  assert.ok(cold.blocks.find(b=>b.id==='word:para:28A0000C').runs.some(r=>
+    r.text==='Incoming operator initials'&&r.bold&&r.italic));
+  assert.deepEqual(readFileSync(join(project,revised)),revisedBytes);
+  await shot('checklist-docx-28-merge-reopened');
   passed('DOCX-E259');
   await toggleMax(false);
   await resize(1280, 900);

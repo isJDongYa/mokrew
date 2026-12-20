@@ -1,3 +1,4 @@
+import { wordTextControlEdit } from './word-control-design.js';
 import { records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeClipboardData, OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import type { SelectedWordRange, WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
@@ -8,6 +9,7 @@ export type WordPasteTarget = SelectedWordRange & {
   joins?: Fields[];
   expectedLength?: number;
   hasSuffix?: boolean;
+  numberedTarget?: boolean;
 };
 
 interface WordPasteContext {
@@ -26,7 +28,8 @@ export function createWordPastePlan(source: OfficeClipboardData, selected: WordP
   const local = box || story || note || control;
   const names = local && !note ? undefined : bookmarks.map(mark => text(mark.name));
   return async (mode: OfficePasteMode) => {
-    let edits = await wordPasteCommands(source, mode, { paragraphId, startOffset, endOffset }, styles, selected.hasSuffix, names);
+    let edits = await wordPasteCommands(source, mode, { paragraphId, startOffset, endOffset }, styles, selected.hasSuffix, names,
+      !local && selected.numberedTarget);
     // A note has a different relationship owner. The note editor applies
     // these objects on its own paragraph, in the same transaction as text.
     const attached = note && source.html?.includes('data-mokrew-clip=') && !edits.some(edit => edit.kind === 'word.splitAtSelection')
@@ -46,7 +49,7 @@ export function createWordPastePlan(source: OfficeClipboardData, selected: WordP
       else if (note) Object.assign(mutation, note, { kind: 'word.editNoteRange' }, attached.length ? { attached } : {});
       else if (control?.type === 'rich-text') {
         const range = { startOffset, endOffset, text: inserted, runs: mutation.runs, styleMode: mutation.styleMode };
-        edits = edits.map(edit => edit === mutation ? { kind: 'word.updateContentControl', contentControlId: control.contentControlId, range } : edit);
+        edits = edits.map(edit => edit === mutation ? wordTextControlEdit(control, range) : edit);
       }
     }
     const commands = [...(selected.joins ?? []), ...edits];

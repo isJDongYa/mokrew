@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {strFromU8,strToU8} from 'fflate';
 import {sample} from './check-docx-paragraph-geometry-desktop.mjs';
 
 export const tabAlignmentFiles=['docx-17-paragraph-surfaces-and-tabs.docx'];
@@ -29,8 +30,9 @@ async function exercise(ctx,api,commands,inspect){
   };
   let previous=await state('initial',0);
   await ctx.shot('initial');
-  for(const [i,{label,command}]of commands.entries()){
-    await test.edit(command);
+  for(const [i,{label,command,apply}]of commands.entries()){
+    if(apply)await apply();
+    else await test.edit(command);
     const next=await state(label,i+1);
     await ctx.shot(label);
     await d.history('撤销');
@@ -284,10 +286,12 @@ function measureLineBreaks(selector){
       if(!rows.length||Math.abs(top-rows.at(-1).top)>3)rows.push({top,text:''});
       const row=rows.at(-1);
       row.text+=t.data[i];
+      (row.starts??=[]).push(width(r.left-box.left));
       row.right=width(r.right-box.left);
     }
   }
   return {rows,width:width(box.width),spacing:parseFloat(getComputedStyle(p.querySelector('.word-run')).letterSpacing)||0,
+    break:getComputedStyle(p).wordBreak,hyphens:getComputedStyle(p).hyphens,trim:getComputedStyle(p).getPropertyValue('text-spacing-trim'),
     hanging:Boolean(p.querySelector('.word-hanging-punctuation')),lineBreak:getComputedStyle(p).lineBreak};
 }
 
@@ -399,4 +403,135 @@ export async function checkFloatFeedback(ctx){
   });
   assert.deepEqual(observed[0],observed[2]);
   ctx.passed('DOCX-07-FL-08');
+}
+
+function wrapParagraph(i,text,width,settings='',latin=false){
+  const font=latin?'Courier New':'PingFang SC';
+  return '<w:p w14:paraId="D205000'+i+'"><w:pPr>'+settings+'<w:snapToGrid w:val="0"/>'+
+    '<w:spacing w:before="100" w:after="100" w:line="360" w:lineRule="exact"/><w:ind w:right="'+(7200-width*20)+'"/></w:pPr>'+
+    '<w:r><w:rPr><w:rFonts w:ascii="'+font+'" w:hAnsi="'+font+'" w:eastAsia="PingFang SC"/><w:sz w:val="24"/>'+
+    '<w:lang w:val="'+(latin?'en-US':'zh-CN')+'" w:eastAsia="zh-CN"/></w:rPr><w:t>'+text+'</w:t></w:r></w:p>';
+}
+function pageWith(segments){
+  const section='<w:sectPr><w:pgSz w:w="8640" w:h="11220"/><w:pgMar w:top="600" w:bottom="600" w:left="720" w:right="720"/></w:sectPr>';
+  return (xml,parts)=>{
+    const settings='word/settings.xml';
+    parts[settings]=strToU8(strFromU8(parts[settings]).replace('<w:defaultTabStop','<w:autoHyphenation/><w:defaultTabStop'));
+    return xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+segments.join('')+section+'</w:body>');
+  };
+}
+
+const wrapId=i=>'word:para:D205000'+i;
+const viaDialog=(ctx,d,label,i,values)=>({label,apply:async()=>{
+  await d.clickGlyph(paragraph(wrapId(i)),1);
+  await ctx.mouseClick('.document-ribbon:not([hidden]) [aria-label="段落设置"]');
+  await d.observe(d.modal);
+  if(values.rightIndent!==undefined)await d.fill('rightIndentUnit','pt');
+  await ctx.mouseClick(d.modal+' [role=tab][aria-label="换行和分页"]');
+  for(const [key,value]of Object.entries(values))await d.fill(key,value);
+  await ctx.shot(label+'-options');
+  await d.submit();
+}});
+function wrapSample(ctx,name,key){
+  const evaluate=expr=>ctx.evaluate(expr==='new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))'
+    ?'Promise.race(['+expr+',new Promise(r=>setTimeout(r,120))])':expr);
+  return sample({...ctx,evaluate},name,key);
+}
+async function wrapState(ctx,api,label,texts){
+  const {d,test,capture}=api,state=[];
+  await test.pages('layout-'+label);
+  for(const [i,text]of texts.entries()){
+    const id=wrapId(i),p=await test.read({scope:'paragraph',id});
+    const view=await ctx.until(()=>ctx.evaluate('('+measureLineBreaks+')('+JSON.stringify(paragraph(id))+')'),label+' '+id);
+    assert.equal(p.text,text);assert.equal(view.rows.map(r=>r.text).join(''),text);
+    state.push({view,lines:view.rows.map(r=>r.text),format:p.paragraphFormat});
+  }
+  await capture(label,{state});
+  if(!label.endsWith('-undo')&&!label.endsWith('-redo')){
+    const copies=[];
+    for(const [i,text]of texts.entries()){
+      copies.push(await copy(ctx,d,wrapId(i),text,0,text.length,i%2===0));
+      if(text.length>=7)copies.push(await copy(ctx,d,wrapId(i),text,2,7,i%2!==0));
+    }
+    await capture(label+'-selection',{copies});
+  }
+  return state;
+}
+
+export async function checkLatinWords(ctx){
+  const api=wrapSample(ctx,bidirectionalFiles[0],'latin-words'),{d,test,start}=api;
+  const texts=['A River Laboratory','B River Laboratory','C River Laboratory',
+    'Order medium-size Air\u00a0Sea internationalizationcharacteristics'];
+  test.prepare(pageWith(texts.map((text,i)=>wrapParagraph(i,text,110,['','<w:wordWrap/>','<w:wordWrap w:val="0"/>',
+    '<w:suppressAutoHyphens/><w:wordWrap/>'][i],true))));
+  await start();await ctx.resize(1740,960);await ctx.mouseClick('.document-ribbon:not([hidden]) [data-office-tab=home]');
+  const observations=[];
+  const xml=await exercise(ctx,api,[
+    viaDialog(ctx,d,'character-break',1,{wordWrap:true}),
+    viaDialog(ctx,d,'whole-word',2,{wordWrap:false}),
+    viaDialog(ctx,d,'narrow',3,{rightIndent:276}),
+    viaDialog(ctx,d,'hyphenate',3,{suppressAutoHyphens:false}),
+    viaDialog(ctx,d,'wide',3,{rightIndent:212}),
+    viaDialog(ctx,d,'suppress',3,{suppressAutoHyphens:true}),
+  ],async(label,depth)=>{
+    const state=await wrapState(ctx,api,label,texts);
+    observations[depth]=state[3];
+    for(let i=0;i<3;i++){
+      const split=i===1&&depth>=1||i===2&&depth<2;
+      assert.equal(state[i].format.wordWrap,i?split:undefined);
+      assert.deepEqual(state[i].lines,split?[texts[i].slice(0,15),texts[i].slice(15)]:[texts[i].slice(0,8),texts[i].slice(8)]);
+    }
+    const {format,view,lines}=state[3];
+    assert.equal(format.suppressAutoHyphens,depth<4||depth>5);
+    assert.equal(view.hyphens,format.suppressAutoHyphens?'manual':'auto');
+    assert.ok(lines.some(line=>line.includes('Air\u00a0Sea')));
+    assert.ok(view.rows.every(row=>row.right<=view.width+10));
+    return state;
+  });
+  assert.match(xml,/<w:wordWrap w:val="0"\s*\/>/u);
+  assert.ok(observations[0].lines.some(line=>line.endsWith('medium-')));
+  assert.ok(observations[3].lines.some(line=>line.startsWith('medium-size')));
+  assert.notDeepEqual(observations[3].lines,observations[4].lines);
+  assert.notDeepEqual(observations[5].lines,observations[6].lines);
+  assert.notDeepEqual(observations[3].lines,observations[6].lines);
+  ctx.passed('FL-05');
+}
+
+export async function checkCjkBoundary(ctx){
+  const api=wrapSample(ctx,kinsokuFiles[0],'chinese-boundaries'),{d,test,start}=api;
+  const texts=['甲乙丙丁。戊己庚辛','甲乙丙丁）戊己庚辛','（甲乙丙）戊己','中A文7字'];
+  const strict='<w:kinsoku/><w:overflowPunct w:val="0"/><w:topLinePunct w:val="0"/>';
+  test.prepare(pageWith(texts.map((text,i)=>wrapParagraph(i,text,i===3?126:51,i===3?'':strict))));
+  await start();await ctx.resize(1740,960);await ctx.mouseClick('.document-ribbon:not([hidden]) [data-office-tab=home]');
+  const log=[];
+  await exercise(ctx,api,[
+    viaDialog(ctx,d,'period-overflow',0,{overflowPunctuation:true}),
+    viaDialog(ctx,d,'bracket-overflow',1,{overflowPunctuation:true}),
+    viaDialog(ctx,d,'loose',1,{kinsoku:false,overflowPunctuation:false}),
+    viaDialog(ctx,d,'compress',2,{topLinePunctuation:true}),
+    viaDialog(ctx,d,'no-latin',3,{autoSpaceEastAsianLatin:false}),
+    viaDialog(ctx,d,'no-figures',3,{autoSpaceEastAsianNumber:false}),
+    viaDialog(ctx,d,'spacing',3,{autoSpaceEastAsianLatin:true,autoSpaceEastAsianNumber:true}),
+  ],async(label,depth)=>{
+    const state=await wrapState(ctx,api,label,texts);
+    log[depth]=state;
+    for(const i of [0,1]){
+      const {lines,view,format}=state[i];
+      const hangs=i?depth===2:depth>=1;
+      assert.equal(format.overflowPunctuation,hangs);
+      assert.equal(view.hanging,hangs);assert.equal(view.lineBreak,i&&depth>=3?'loose':'strict');
+      if(hangs){
+        assert.equal(lines[0],texts[i].slice(0,5));assert.ok(view.rows[0].right>view.width);
+        assert.equal(lines[1][0],'戊');
+      }else if(!i||depth<3)assert.deepEqual(lines,['甲乙丙',texts[i].slice(3,7),'庚辛']);
+      else assert.equal(lines[1][0],'）');
+    }
+    assert.equal(state[2].view.trim,depth<4?'space-all':'trim-start');
+    return state;
+  });
+  const width=(depth,i)=>log[depth][i].view.rows[0].right;
+  const shift=log[0][2].view.rows[0].starts[1]-log[4][2].view.rows[0].starts[1];
+  assert.ok(Math.abs(shift-8)<.5,String(shift));
+  assert.ok(width(5,3)<width(0,3)&&width(6,3)<width(5,3));assert.equal(width(7,3),width(0,3));
+  ctx.passed('FL-04','UI-T092');
 }

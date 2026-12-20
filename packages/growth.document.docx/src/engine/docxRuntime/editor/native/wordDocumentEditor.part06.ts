@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { resolveTableDesign, tablePaint } from '@mokrew/docx-shared/table-designs';
 import { extendedSymbolChoice } from '../../wordExtendedSymbol.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
 import { docxStage } from '../../diagnostics.js';
@@ -226,8 +227,8 @@ function createRun(context, edit) {
             : wordValElement(context, 'cs', '0'));
     if (edit.eastAsianLayout) {
         const layout = edit.eastAsianLayout;
-        if (layout.id !== undefined && (!Number.isSafeInteger(layout.id) || layout.id < 0 || layout.id > 255)) {
-            throw new TypeError('DOCX East Asian layout ID must be an integer from 0 to 255');
+        if (layout.id !== undefined && !Number.isSafeInteger(layout.id)) {
+            throw new TypeError('DOCX East Asian layout ID must be an exact integer');
         }
         const attributes = [
             ...(layout.id === undefined ? [] : [wordAttribute(context, 'id', String(layout.id))]),
@@ -471,9 +472,19 @@ type TableOptions = {
     firstParagraphId?: string;
     tableSizing?: 'fixed' | 'contents' | 'window';
     columnWidth?: number;
+    design?: string;
+    contentTemplate?: string;
+    rowHeight?: number;
+    indent?: number;
 };
 
-function createTable(context, rows, columns, { firstParagraphId, tableSizing, columnWidth }: TableOptions = {}) {
+function createTable(context, rows, columns, { firstParagraphId, tableSizing, columnWidth, design, contentTemplate, rowHeight, indent }: TableOptions = {}) {
+    if(rowHeight!==undefined&&(!Number.isFinite(rowHeight)||rowHeight<1||rowHeight>1584))
+        throw new RangeError('Invalid initial Word row height');
+    if(indent!==undefined&&(!Number.isFinite(indent)||indent<0||indent>1584))
+        throw new RangeError('Invalid initial Word table indent');
+    const preset=resolveTableDesign(rows,columns,design,contentTemplate);
+    const paint=preset&&tablePaint(preset);
     if (tableSizing !== undefined && !['fixed','contents','window'].includes(tableSizing))
         throw new TypeError('Invalid DOCX table sizing');
     const fixed = tableSizing === 'fixed', window = tableSizing === 'window';
@@ -494,6 +505,16 @@ function createTable(context, rows, columns, { firstParagraphId, tableSizing, co
         ]));
     }
     properties.children.push(borders);
+    if (paint) {
+        const outer={style:'single',color:preset.accent,size:.75};
+        const divider={style:'single',color:paint.edge,size:.5};
+        patchWordBorders(context,properties,'tblBorders',{
+            top:outer,bottom:outer,left:outer,right:outer,
+            insideHorizontal:paint.rows?divider:{style:'nil'},
+            insideVertical:paint.columns?divider:{style:'nil'},
+        });
+    }
+    if(indent!==undefined)patchWordTableProperties(context,properties,{indent});
     if (tableSizing) patchWordTableProperties(context, properties, {
         layout: fixed ? 'fixed' : 'autofit',
         width: fixed ? {type:'points',value:gridWidth*columns/20} : window ? {type:'percent',value:100} : {type:'auto'},
@@ -516,8 +537,16 @@ function createTable(context, rows, columns, { firstParagraphId, tableSizing, co
     for (let row = 0; row < rows; row += 1) {
         const rowElement = wordElement(context, 'tr');
         assignNewStructuralIdentity(rowElement);
+        if(rowHeight!==undefined){
+            const props=wordElement(context,'trPr');
+            patchWordTableRowProperties(context,props,{height:rowHeight,heightRule:'at-least'});
+            rowElement.children.push(props);
+        }
         for (let column = 0; column < columns; column += 1) {
-            const cell=createTableCell(context,String(gridWidth),row === 0 && column === 0 ? firstParagraphId : undefined);
+            const tone=paint?.cell(row,column);
+            const run=tone?{text:preset.cells?.[row][column]??'',bold:tone.bold,color:tone.color}:undefined;
+            const cell=createTableCell(context,String(gridWidth),row===0&&column===0?firstParagraphId:undefined,run);
+            if(tone) patchWordShading(context,directWordChild(cell,'tcPr'),{pattern:'clear',fill:tone.fill});
             if (tableSizing && !fixed) patchWordTableWidth(context,directWordChild(cell,'tcPr'),'tcW',
                 window ? {type:'percent',value:100/columns} : {type:'auto'});
             rowElement.children.push(cell);
@@ -1275,12 +1304,16 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
         throw new Error('DOCX split column must address the start of a table cell');
     const span = tableCellGridSpan(first.cell);
     const verticalState = tableCellVerticalMerge(first.cell);
+    const ratio=requested.columnRatio;
+    if(ratio!==undefined&&(!Number.isFinite(ratio)||ratio<=0||ratio>=1||span!==1||verticalState!=='none'||
+        (requested.columns??2)!==2||(requested.rows??1)!==1))
+        throw new RangeError('Draw a single divider inside an unmerged cell');
     if (span === 1 && verticalState === 'none') {
         const rowCount = requested.rows ?? 1;
         const columnCount = requested.columns ?? 2;
         if (![rowCount, columnCount].every(count => Number.isSafeInteger(count) && count >= 1 && count <= 16)
             || rowCount * columnCount < 2) throw new TypeError('DOCX split dimensions require 1 to 16 rows and columns, with at least two cells');
-        splitUnmergedWordTableCell(context, table, rows, grid, columns, startRow, first, rowCount, columnCount);
+        splitUnmergedWordTableCell(context, table, rows, grid, columns, startRow, first, rowCount, columnCount, ratio);
         return;
     }
     if (verticalState === 'continue') throw new Error('Select the start of the vertically merged DOCX cell');
@@ -1375,13 +1408,17 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
     }
 }
 
-function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowIndex, target, rowCount, columnCount) {
+function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowIndex, target, rowCount, columnCount, ratio) {
     const row = rows[rowIndex];
     const gridColumn = columns[target.start];
     const originalWidth = Number(getOoxmlAttribute(gridColumn, context.wordNamespace, 'w'));
     const width = Number.isInteger(originalWidth) && originalWidth >= columnCount ? originalWidth : 2400;
     const base = Math.floor(width / columnCount);
     const widths = Array.from({ length: columnCount }, (_, offset) => base + Number(offset < width % columnCount));
+    if(ratio!==undefined){
+        widths[0]=Math.max(1,Math.min(width-1,Math.round(width*ratio)));
+        widths[1]=width-widths[0];
+    }
     if (columnCount > 1) {
         const additions = widths.slice(1).map(value => wordElement(context, 'gridCol', [wordAttribute(context, 'w', String(value))]));
         const point = grid.children.indexOf(gridColumn);

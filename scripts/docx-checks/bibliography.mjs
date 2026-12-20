@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
 import { bibliographyFixtures, bibliographyResults } from '../docx-bibliography-cases.mjs';
 
 const checkFiles = documentCheck('docx', 'bibliography');
@@ -159,4 +159,57 @@ test('DOCX-E215 generates a multiline native bibliography field and reopens ever
     /<w:instrText[^>]*>BIBLIOGRAPHY<\/w:instrText>[\s\S]{0,390}<w:br\/>/u);
   assertUnchangedParts(saved, ['word/document.xml']);
   copy('bibliography-register-native-saved.docx', saved);
+});
+
+test('A bibliography selector follows native source tags across an atomic change of author and year', () => {
+  const doc = open(file,bytes);
+  const read = (s,id,extra) => s.read({scope:'bibliography',id,...extra}).word;
+  const first=read(doc,undefined,{limit:1});
+  assert.equal(first.total,2);
+  assert.equal(first.items[0].corporateAuthor,'River Survey Board');
+  const second=read(doc,undefined,{limit:1,cursor:first.nextCursor});
+  assert.equal(second.items[0].id,'Chen19');
+  const detail=read(doc,'Chen19');
+  assert.equal(detail.source.locale,'1033');
+  assert.equal(detail.source.year,'2019');
+  assert.equal(detail.source.type,'JournalArticle');
+  assert.equal(detail.source.Guid,'{0234BBAB-F437-5167-BA13-DB0B20F47422}');
+  assert.deepEqual(detail.items,[{first:'Ada',last:'Chen'}]);
+  const id=findByLabel(doc,'Source bibliography').field.id;
+  assert.deepEqual(doc.read({scope:'fields',id}).word.dependencies.sources,[
+    {type:'bibliography',key:'Board24'},{type:'bibliography',key:'Chen19'},
+  ]);
+  const change=(property,value)=>({kind:'word.updateBibliographySource',sourceTag:'Chen19',property,value});
+  doc.apply({kind:'document.batch',commands:[change('First','Daisy'),change('Year','2022')]});
+  const verify=s=>{
+    assert.equal(read(s,'Chen19').source.year,'2022');
+    assert.equal(read(s,'Chen19').items[0].first,'Daisy');
+    assert.equal(findByLabel(s,'Published review').field.result,'(Chen, 2022)');
+    assert.match(findByLabel(s,'Source bibliography').field.result,/Chen, D\. \(2022\)/u);
+    assert.equal(findByLabel(s,'Signed handover').field.result,'Editorial archive citation');
+  };
+  verify(doc);
+  assert.ok(doc.undo());
+  assert.equal(read(doc,'Chen19').items[0].first,'Ada');
+  assert.ok(doc.redo());
+  const saved=doc.save();
+  verify(open(file,saved));
+  copy('bibliography-person-and-year.docx',saved);
+});
+
+test('Repeated tags are reported by the AST and cannot silently select a source or overwrite its citations', () => {
+  const parts={...original};
+  const xml=strFromU8(parts[bibliographyPart]);
+  const duplicate=xml.match(/<b:Source><b:Tag>Chen19[\s\S]*?<\/b:Source>/u)[0]
+    .replace('Ada','Eve').replace('0234BBAB','1234BBAB');
+  parts[bibliographyPart]=strToU8(xml.replace('</b:Sources>',duplicate+'</b:Sources>'));
+  const input=Buffer.from(zipSync(parts));
+  const doc=open(file,input);
+  const sources=doc.read({scope:'bibliography'}).word.items;
+  assert.deepEqual(sources.map(s=>s.ambiguous),[false,true,true]);
+  assert.throws(()=>doc.read({scope:'bibliography',id:'Chen19'}),{code:'docx-ambiguous-reference'});
+  const id=findByLabel(doc,'Published review').field.id;
+  assert.equal(doc.read({scope:'fields',id}).word.dependencies.problem,'field-bibliography-source-ambiguous');
+  assert.throws(()=>doc.apply({kind:'word.updateBibliographySource',sourceTag:'Chen19',property:'Last',value:'Zhang'}),/unique/u);
+  assert.deepEqual(doc.serialize(),input);
 });

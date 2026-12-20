@@ -1,3 +1,4 @@
+import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import type { createWordFieldController } from './word-field-controller.js';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
@@ -100,13 +101,21 @@ export function wordRibbonLayout(context: WordEditingContext, wordEditing: Retur
         const patch=(shapeOutline:Fields)=>({kind:'word.setImageProperties',drawingId:shape.drawingId,shapeOutline});
         const destination=groups??tabs.find(tab=>tab.id==='home');
         destination?.groups.push(tools.group(['形状轮廓','Shape outline'],
+          ...(!isDrawingLinePreset(shape.geometry)&&list(obj(shape.geometryDetail).paths).some(path=>path.fill!=='none')?[
+            ...(shape.canEditShapeText ? [tools.form(['形状文字','Shape text'],'pencil',[
+              {id:'text',label:['文字','Text'],value:text(shape.text)},
+            ],v=>({kind:'word.setImageProperties',drawingId:shape.drawingId,shapeText:v.text}))] : []),
+            tools.color(['形状填充','Shape fill'],text(shape.fill)||'#4472C4',shapeFill=>tools.dispatch({
+              kind:'word.setImageProperties',drawingId:shape.drawingId,shapeFill
+            })),
+          ]:[]),
           tools.color(['轮廓颜色','Outline color'],text(shape.stroke)||'#000000',color=>tools.dispatch(patch({color}))),
           tools.menu(['轮廓宽度','Outline width'],'minus',[.5,1,1.5,2,3,4.5,6].map(width=>
             tools.item([width+' 磅',width+' pt'],patch({width}))))));
       }
     }
     if (outlineTools.enabled()) tabs.push(outlineTools.tab(word,owner,wordEditable(),syncRibbon,fieldView.settle));
-    const allowed = block && wordEditable() && !outlineTools.enabled() && !inStory && !wordTarget.cellRange && !wordTarget.picture && !wordTarget.chart
+    const allowed = block && wordEditable() && !outlineTools.enabled() && !inStory && !wordTarget.cellRange && !wordTarget.picture && !wordTarget.attachment && !wordTarget.chart
       && !wordTarget.diagram && !wordTarget.shape && !wordTarget.textBox && !wordFocus.equation && !layout.drawing
       && !wordEditing.painter.current && !wordControlParagraphs.has(owner) && !wordNoteParagraphs.has(owner) && !wordTextBoxParagraphs.has(owner)
       && obj(obj(word.settings).documentProtection).enforcement !== true;

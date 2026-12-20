@@ -106,7 +106,7 @@ export function mountWordPageTargets(context: WordEditingContext, wordEditing: R
         view.setEnd(b.node,b.offset);
         return [{range:view,backward,active}];
       });
-      if(restored.length===range.collected.length)layout.copies.restore(restored);
+      if(restored.length===range.collected.length)layout.copies.restore(restored,range.additive);
     }
     const collapsed = range.start.paragraphId === range.end.paragraphId && range.start.offset === range.end.offset;
     const firstFragment = fragmentAt(range.start.paragraphId, range.start.offset, range.start.fragmentEnd, range.start.repeatedOnPage);
@@ -219,7 +219,7 @@ export function mountWordPageTargets(context: WordEditingContext, wordEditing: R
   function restore({ prior, grouping, groupedObjects, groupedMembers, wordViewport, restoreWordSelection }: RestoreTarget) {
     const paragraphId = text(prior.paragraph?.id);
     const pictureId = text(prior.picture?.drawingId);
-    const graphicId = text(prior.chart?.drawingId ?? prior.diagram?.drawingId ?? prior.shape?.drawingId ?? prior.textBox?.drawingId);
+    const graphicId = text(prior.attachment?.drawingId ?? prior.chart?.drawingId ?? prior.diagram?.drawingId ?? prior.shape?.drawingId ?? prior.textBox?.drawingId);
     const previousText = text(prior.paragraph?.text);
     const previousRange = { start: prior.start ?? 0, end: prior.end ?? previousText.length };
     const previousCells = prior.cellRange;

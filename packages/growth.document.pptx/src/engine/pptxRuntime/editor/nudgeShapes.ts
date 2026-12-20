@@ -1,4 +1,4 @@
-import { isStraightDrawingLinePreset } from '@mokrew/pptx-shared/drawing-line';
+import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import type { PptxPresentationSnapshot } from '../ast/model.js';
 import {
   childDrawingFrame, convertDrawingPoint, pageFrame, type DrawingBounds, type DrawingFrame, type DrawingTransform,

@@ -142,13 +142,6 @@
 .office-presenter-notes { min-block-size: 100px }
 .office-presenter-notes p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
 .office-presenter-timer { align-self: start; font-size: 1.45rem; font-variant-numeric: tabular-nums }
-.office-capture-header, .office-capture-tools, .office-capture-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.office-capture-header { justify-content: space-between; }
-.office-capture-actions { justify-content: end; }
-.office-capture-frame { display: grid; justify-items: center; min-block-size: 0; }
-.office-capture-canvas { max-inline-size: 100%; max-block-size: 64vh; object-fit: contain; cursor: crosshair; touch-action: none; }
-.office-capture-ocr, .office-slide-ocr textarea { inline-size: 100%; resize: vertical; }
-.office-capture-status:empty { display: none; }
 .slide-comment-card .word-comment-card-heading { align-items: center }
 .slide-comment-card[data-word-comment-active="true"] { border-inline-start-color: var(--slide-comment-swatch, var(--accent)) }
 .slide-comment-card:is(:hover, :focus-within, [data-word-comment-active="true"]) .office-slide-comment-more { opacity: 1 }
@@ -544,9 +537,8 @@
 }
 .office-slide-focus-marker { position: absolute; pointer-events: none; z-index: 7; translate: -50% -50%;
   inline-size: 24px; block-size: 24px; border: 3px solid #ff343f; border-radius: 50%; box-shadow: 0 0 0 1px #fff, 0 0 8px #c30000; }
-.office-slide-capture { inline-size: min(94vw, 1120px); max-block-size: 94vh; padding: 10px; }
-.office-slide-capture[open] { display: grid; gap: 8px; }
-.office-slide-capture::backdrop, .office-slide-ocr::backdrop { background: var(--overlay); }
+.office-slide-ocr::backdrop { background: var(--overlay); }
+.office-slide-ocr textarea { inline-size: 100%; resize: vertical; }
 .office-slide-ocr { inline-size: min(92vw, 580px); }
 .office-slide-spelling { inline-size: min(92vw, 520px); max-block-size: 84vh; }
 .office-slide-spelling[open] { display: grid; gap: 8px; }

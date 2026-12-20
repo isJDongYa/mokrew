@@ -21,3 +21,20 @@ export function themedCopy(bytes){
   parts[theme]=strToU8(strFromU8(parts[theme]).replace('<a:effectLst>','<a:effectLst><a:glow rad="9400"><a:srgbClr val="219CBB"/></a:glow>'));
   return Buffer.from(zipSync(parts,{level:2,mtime:new Date(2026,0,1)}));
 }
+
+// Resolve an exchange against the unmodified theme. Applying mappings in
+// sequence would accidentally give both references the same destination.
+export function mappedThemeCopy(bytes,order=[]){
+  const parts=unzipSync(themedCopy(bytes)),settings='word/settings.xml';
+  const source=strFromU8(parts[settings]);
+  for(const k of [1,2])assert.ok(source.includes('w:accent'+k+'="accent'+k+'"'));
+  parts[settings]=strToU8(source.replace(/w:accent([12])="accent\1"/gu,(_,k)=>'w:accent'+k+'="accent'+(3-k)+'"'));
+  if(order.length){
+    const input=strFromU8(parts[main]);
+    const transforms=order.map(op=>'<a:'+op+' val="50000"/>').join('');
+    const after=input.replace('<a:lnRef idx="1"><a:schemeClr val="accent1"/>',
+      '<a:lnRef idx="1"><a:schemeClr val="accent1">'+transforms+'</a:schemeClr>');
+    assert.notEqual(after,input);parts[main]=strToU8(after);
+  }
+  return Buffer.from(zipSync(parts,{level:2,mtime:new Date(2026,0,1)}));
+}

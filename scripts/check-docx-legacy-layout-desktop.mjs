@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
@@ -38,6 +39,7 @@ export async function checkDocxLegacyLayout(context) {
   await valueOf('.form-popover textarea',addition);
   await click('.form-popover button[type=submit]');
   await waitForForm();
+  await paragraphHistory(context,addition);
 
   const header=paper+' > header[data-word-story="header"]';
   await until(()=>evaluate('Boolean('+ui(header)+')'),'the original Word header remains editable');
@@ -84,4 +86,22 @@ export async function checkDocxLegacyLayout(context) {
   }
   await toggleMax(false);
   passed('DOCX-P272','DOCX-P273');
+}
+
+
+export async function paragraphHistory(context,text){
+  const d=localDocxDriver(context);
+  const present=expected=>context.until(async()=>{
+    const word=await d.word();
+    return word.blocks.filter(b=>b.text===text).length===Number(expected)
+      && await context.evaluate('[...document.querySelectorAll(".document-body .office-page p")].some(n=>n.textContent==='+JSON.stringify(text)+')==='+expected);
+  },'check inserted text and its original after a legacy document history step');
+  await present(true);
+  const {cursor}=await d.status();
+  await d.history('撤销');
+  await present(false);
+  assert.equal((await d.status()).cursor,cursor-1);
+  await d.history('重做');
+  await present(true);
+  assert.equal((await d.status()).cursor,cursor);
 }

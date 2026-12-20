@@ -48,7 +48,7 @@ const commands:Command[]=[
   [fit,['平均分布各行','Distribute rows'],'Distribute rows'],
   [fit,['平均分布各列','Distribute columns'],'Distribute columns'],
   [undefined,['标题行重复','Repeat header row'],'Repeat header row'],
-  [undefined,['斜线表头…','Diagonal header…'],'Diagonal header'],
+  [undefined,['斜线表头…','Diagonal header…'],'Edit diagonal header'],
   [convert,['文本转换成表格…','Text to table…'],'Convert text to table'],
   [convert,['表格转换成文本…','Table to text…'],'Convert table to text'],
   [undefined,['表格属性…','Table properties…'],'Table properties'],

@@ -1,3 +1,4 @@
+import { wordBackgroundChoice } from './word-background.js';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -8,13 +9,17 @@ import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import type { WordFormatRange } from './word-format-controls.js';
 import type { WordHistorySelection } from './word-paper-input.js';
 import type { WordPasteTarget } from './word-paste-plan.js';
-import type { mountWordSpelling } from './word-proofing.js';
+import type { createWordProofing } from './word-editor-proofing.js';
+import type { WordMenuEntry } from './word-native-menu.js';
+import { chartTableActions } from './word-chart-table.js';
+import { wordAlignmentItems, wordGroupItems } from './word-grouping.js';
+import { wordPictureCaptionDialog } from './word-reference-tools.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
 import { copyWordPicture, clipboardPictureData, wordPasteFormats } from './word-clipboard.js';
 import { wordFormattingTarget, wordRangeAllowed, wordRunFormatting, wordTextFormatMenu } from './word-format-controls.js';
 import { wordFontSettings, wordParagraphSettings } from './word-format-settings.js';
-import { openWordLink } from './word-link-dialog.js';
-import { replaceWordPicture, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
+import { openWordLink, linkWordPicture } from './word-link-dialog.js';
+import { pictureExtraction, replaceWordPicture, wordPictureLayers, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
 import { wordProofingRange } from './word-proofing.js';
 import { tableProperties } from './word-table-settings.js';
 import { openWordCellBorders } from './word-table-style-paint.js';
@@ -43,12 +48,11 @@ interface TextActions {
   special(selection: WordQuickSelection, point: DOMRect): Promise<void>;
   painter(selection: WordQuickSelection, persistent?: boolean): (() => void) | undefined;
   persistent(): boolean;
-  stopReading?: () => void;
-  read(text: string): void;
+  reading: ReturnType<typeof import('./word-reading.js').wordReading>;
+  restoreFile(): () => void;
   followLink(link: HTMLAnchorElement): void;
   paragraph(node: Element): HTMLElement | undefined;
-  spelling: ReturnType<typeof mountWordSpelling>;
-  replace(candidate: { paragraphId: string; start: number; end: number; word: string }, replacement: string): Promise<void>;
+  proofing: Pick<ReturnType<typeof createWordProofing>, 'active' | 'replace' | 'spellingMenu'>;
 }
 
 interface PictureActions {
@@ -73,13 +77,15 @@ interface Context {
   updateContents(command: Fields): Promise<void>;
   selectionTools(selection: WordQuickSelection): OfficeTools;
   nodes: ReadonlyMap<string, Fields>;
+  graphics: ReadonlyMap<string, Fields>;
+  menuCommands(): WordMenuEntry[];
   text: TextActions;
   picture: PictureActions;
 }
 
 export function wordSelectionDialogs(selection: WordQuickSelection, selectedTools: OfficeTools,
-  wordView: WordWorkbench, word: Fields, wordNodes: ReadonlyMap<string, Fields>, documentRoot: HTMLElement): MenuAction[] {
-  if (obj(obj(word.settings).documentProtection).enforcement === true || !selection.plain) return [];
+  wordView: WordWorkbench, word: Fields, wordNodes: ReadonlyMap<string, Fields>, documentRoot: HTMLElement, includeCaret=false): MenuAction[] {
+  if (obj(obj(word.settings).documentProtection).enforcement === true || !selection.plain && !includeCaret) return [];
   const local = (caption: Caption) => selectedTools.label(caption);
   const {start,end}=selection.range;
   const paragraph=wordNodes.get(start.paragraphId);
@@ -116,6 +122,12 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
     || protection.edit==='trackedChanges' && !protection.formatting;
   const clipboard = range && canEditText ? ctx.text.clipboardTarget(range) : undefined;
   const actions: MenuAction[] = [];
+  const member=target.closest<HTMLElement>('[data-word-group-member]');
+  const selected=member?.hasAttribute('data-word-group-selected') && wordView.wordObjects?.arrangement();
+  if (canChange && !word.trackChanges && selected && (selected.ungroup || selected.group)) {
+    return [...wordGroupItems(wordView),
+      {label:local(['对齐','Align']),children:wordAlignmentItems(wordView),run:()=>{}}];
+  }
   addTextActions();
   addClipboardActions();
   addFormatActions();
@@ -124,6 +136,28 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
   return actions;
 
   function addTextActions(): void {
+    const objectFrame=target.closest<HTMLElement>('[data-word-graphic],[data-word-picture]');
+    const drawing=objectFrame && (ctx.graphics.get(objectFrame.dataset.wordGraphic??'') ?? ctx.picture.drawings.get(objectFrame.dataset.wordPicture??''));
+    if(drawing && !drawing.contentLocked && canChange && !word.trackChanges && !obj(drawing.anchor).locked){
+      if (drawing.drawingKind==='chart' && objectFrame) actions.push(...chartTableActions(tools,drawing,objectFrame));
+      if(drawing.drawingKind==='ink') for(const removeRecognition of list(obj(drawing.ink).recognitions)){
+        const name=text(removeRecognition.shapeName)||text(removeRecognition.interpretationId);
+        actions.push(tools.item(['移除墨迹识别结果 '+name,'Remove ink recognition '+name],
+          {kind:'word.updateInk',drawingId:drawing.drawingId,removeRecognition},'eraser'));
+      }
+      for(const removeDrawingExtension of list(drawing.drawingExtensions)){
+        const name=text(removeDrawingExtension.name)||text(removeDrawingExtension.relationshipId);
+        const member=text(removeDrawingExtension.memberId);
+        const title:Caption=removeDrawingExtension.kind==='animPr'?['移除动画属性 '+name,'Remove animation properties '+name]
+          : removeDrawingExtension.kind==='classification'?['移除分类标记 '+member,'Remove classification '+member]
+          : removeDrawingExtension.kind==='lineSketchStyleProps'?['移除手绘设置 '+member,'Remove sketch settings '+member]
+          : removeDrawingExtension.kind==='hlinkClr'?['移除链接配色 '+member,'Remove link color '+member]
+          : removeDrawingExtension.kind==='contentPart'
+          ? ['移除内容引用 '+name,'Remove content reference '+name]
+          : removeDrawingExtension.kind==='isCanvas'?['移除画布标记','Remove canvas flag']:['移除阴影遮挡设置','Remove shadow obscuration'];
+        actions.push(tools.item(title,{kind:'word.setImageProperties',drawingId:drawing.drawingId,removeDrawingExtension},'eraser'));
+      }
+    }
     const contentsParagraph=target.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph;
     const contents=list(word.contentsTables);
     const index=contents.findIndex(item=>contentsParagraph && Array.isArray(item.paragraphIds) && item.paragraphIds.includes(contentsParagraph));
@@ -145,16 +179,13 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
     const correction = clipboard && paragraph && wordProofingRange(text(paragraph.text), clipboard.startOffset, clipboard.endOffset);
     if (correction && clipboard) {
       const candidate = { ...correction, paragraphId: clipboard.paragraphId };
-      const choices = ctx.text.spelling?.choices(candidate);
-      if (choices?.length) actions.push({ label: local(['拼写建议', 'Spelling suggestions']), icon: 'spell-check',
-        children: choices.map(replacement => ({ label: replacement, run: () => app.act(() => ctx.text.replace(candidate, replacement)) })),
-        run: () => {} });
+      actions.push(...ctx.text.proofing.spellingMenu(candidate,paragraph));
     }
-    const grammar = clipboard && ctx.text.spelling?.grammar?.(clipboard.paragraphId, clipboard.startOffset);
+    const grammar = clipboard && ctx.text.proofing.active?.grammar?.(clipboard.paragraphId, clipboard.startOffset);
     if (grammar) actions.push({ label: local(['语法建议', 'Grammar suggestions']), icon: 'message-square-text',
       children: [...(grammar.description ? [{ label: grammar.description, disabled: true, run: () => {} }] : []),
         ...grammar.suggestions.map(replacement => ({ label: replacement || local(['删除重复文字', 'Remove repeated text']),
-          run: () => app.act(() => ctx.text.replace(grammar.candidate, replacement)) }))], run: () => {} });
+          run: () => app.act(() => ctx.text.proofing.replace(grammar.candidate, replacement)) }))], run: () => {} });
     const link = target.closest<HTMLAnchorElement>('a.office-word-link');
     if (link) {
       const at = cursor(event);
@@ -188,7 +219,7 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
     const quickClipboard = (kind:string) => {
       const marker=element('span');
       marker.hidden=true;
-      if (selection?.plain && clipboard && !target.closest('[data-word-cell]')) {
+      if (selection?.plain && clipboard) {
         marker.dataset.wordQuickClipboard=kind;
         queueMicrotask(()=>{
           const entry=marker.closest('button');
@@ -228,6 +259,16 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
         } else if (item.disabled) {
           item.title=local(['剪贴板中没有此处可用的内容。','No compatible clipboard data is available.']);
           item.setAttribute('aria-description',item.title);
+          // Announce the common reason once, in the full-width Paste Special row.
+          if (kind==='any' && !compact) {
+            const caption=[...item.childNodes].find(node=>node.nodeType===Node.TEXT_NODE);
+            if (caption) {
+              const detail=element('span','menu-disabled-label');
+              detail.setAttribute('aria-hidden','true');
+              caption.replaceWith(detail);
+              detail.append(caption,element('small','',item.title));
+            }
+          }
         }
       });
       return marker;
@@ -256,12 +297,19 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
   }
 
   function addFormatActions(): void {
-    if (ctx.text.stopReading) actions.push({label:local(['停止朗读','Stop reading']),run:ctx.text.stopReading});
+    const voice = ctx.text.reading;
+    const narration = voice.current();
+    if (narration) actions.push(
+      narration.paused ? {label: local(['继续朗读','Resume reading']), run: narration.resume}
+        : {label: local(['暂停朗读','Pause reading']), run: narration.pause},
+      {label: local(['停止朗读','Stop reading']), run: voice.stop});
     if (selection?.plain && window.speechSynthesis) actions.push({
-      label:local(['朗读所选文字','Read selection aloud']),run:()=>ctx.text.read(selection.plain)});
+      label:local(['朗读所选文字','Read selection aloud']),run:()=>voice.start(selection.plain)});
     if (selection && range) {
       const selectedTools = ctx.selectionTools(selection);
       actions.push(...wordSelectionDialogs(selection, selectedTools, wordView, word, ctx.nodes, documentRoot));
+      if (selection.plain && canChange && word.trackChanges !== true && word.documentFamily !== 'strict' && list(word.sections).length)
+        actions.push(wordBackgroundChoice({tools:selectedTools,file:wordView.file},word,documentRoot,ctx.text.restoreFile()));
       const paint = selection.plain && ctx.text.painter(selection);
       const persistent = selection.plain && ctx.text.painter(selection,true);
       if (paint && persistent) {
@@ -291,7 +339,7 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
   }
 
   function addObjectActions(): void {
-    if (canChange && picture?.dataset.wordPicture && word.trackChanges !== true) {
+    if (canChange && picture?.dataset.wordPicture && !ctx.picture.drawings.get(picture.dataset.wordPicture)?.contentLocked && word.trackChanges !== true) {
       const drawingId = picture.dataset.wordPicture;
       actions.push({ label: local(['裁剪图片', 'Crop picture']), icon: 'crop', run: () => ctx.picture.crop(drawingId) });
       const current=ctx.picture.drawings.get(drawingId);
@@ -303,9 +351,15 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
         const copy=(cut:boolean)=>app.act(async()=>{
           const data=await ctx.picture.resource(source);
           if(!valid())return;
-          await copyWordPicture(current,data);
+          await copyWordPicture(current,data,wordView.wordLinkLocation?.().workspace);
           if(cut && valid())await ctx.apply({kind:'word.deleteDrawing',drawingId});
         });
+        const extraction=pictureExtraction(wordView,current);
+        const layers=wordPictureLayers(wordView,current,wordTarget.floatingPeers??[],false);
+        const arrange=(direction:'forward'|'backward')=>{
+          const {boundary,step,options}=layers(direction);
+          return {...boundary,splitLabel:tools.label(options),children:[boundary,step]};
+        };
         const formats=wordPasteFormats(true);
         actions.push(
           {label:app.tr('copy'),icon:'copy',disabled:!source,run:()=>copy(false)},
@@ -330,9 +384,25 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
           {label:local(['预览','Preview']),icon:'eye',run:()=>frame.querySelector<HTMLButtonElement>('[data-word-image-preview]')?.click()},
           {label:local(['旋转','Rotate']),icon:'rotate-cw',children:wordPictureTurns(wordView,current),run:()=>{}},
           {...tools.item(['删除','Delete'],{kind:'word.deleteDrawing',drawingId},'trash-2'),separated:true},
+          {label:local(['题注…','Caption…']),icon:'captions',run:()=>{
+            const id=text(current.anchorParagraphId)||frame.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph||text(wordTarget.paragraph?.id);
+            if(valid() && id)wordPictureCaptionDialog(tools,frame,word,id,drawingId);
+          }},
+          {label:local(['超链接…','Hyperlink…']),icon:'link',shortcut:navigator.platform.startsWith('Mac')?'⌘K':'Ctrl+K',
+            run:()=>{if(valid())linkWordPicture(wordView,frame,word,wordTarget,current,ctx.editable())}},
+          {label:local(['另存为图片','Save as picture']),icon:'image-down',run:()=>{},children:[
+            {label:local(['原始图片','Original']),run:()=>wordView.processWordPictures?.('raw',drawingId)},
+            {label:'PNG',run:()=>wordView.processWordPictures?.('png',drawingId)},
+            {label:'JPEG',run:()=>wordView.processWordPictures?.('jpeg',drawingId)},
+          ]},
+          ...(extraction.length?[{label:local(['提取图片与文字','Extract picture and text']),icon:'scan-line',
+            children:extraction,run:()=>{}}]:[]),
+          {label:local(['图片压缩','Compress pictures']),icon:'minimize-2',run:()=>wordView.processWordPictures?.('compress',drawingId)},
           {label:local(['更改图片','Change picture']),icon:'image-up',run:()=>{},children:[{
-            label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(wordView,frame,drawingId),
+            label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(wordView,frame,current),
           }]},
+          ...wordGroupItems(wordView),
+          arrange('forward'),arrange('backward'),
           {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:wordPictureWrapActions(wordView,current,true),run:()=>{}},
           {label:local(['设置对象格式…','Format object…']),icon:'settings',run:()=>{
             if (!frame.isConnected || wordTarget.picture?.drawingId!==drawingId) return;
@@ -364,7 +434,10 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
           children:[select('cell',['单元格','Cell']),select('row',['行','Row']),
             select('column',['列','Column']),select('table',['表格','Table'])], run:()=>{} });
       }
-      actions.push(...wordTableContextMenu(tools,{...wordTarget},target.closest<HTMLElement>('[data-word-cell]')!,word.trackChanges===true));
+      // A context click may have moved directly from another table. Reuse
+      // the refreshed ribbon commands for this target and its edit permissions.
+      actions.push(...wordTableContextMenu(tools,{...wordTarget},target.closest<HTMLElement>('[data-word-cell]')!,
+        word.trackChanges===true,ctx.menuCommands()));
       actions.push({label:local(['全选表格','Select table']),icon:'table-2',separated:true,
         run:()=>wordView.selectWordTablePart?.('table')});
       if (wordTarget.cell && wordTarget.row) {

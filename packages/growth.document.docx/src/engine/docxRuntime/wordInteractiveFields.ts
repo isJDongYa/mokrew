@@ -1,4 +1,4 @@
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 type InputField = { kind: 'ask' | 'fill'; prompt: string; bookmark?: string; defaultValue?: string; once: boolean };
 type AutoTextList = { kind: 'autoTextList'; literal: string; style?: string; tip?: string };

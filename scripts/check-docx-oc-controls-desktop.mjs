@@ -10,8 +10,8 @@ const form='docx-06-content-controls.docx',release='docx-39-west-reach-calibrati
   register='docx-43-east-canal-shift-register.docx',guard='docx-76-protected-inspection-form.docx',
   xml='docx-76-xml-control-mapping.docx',pictures='docx-23-valve-marker-pictures.docx';
 export const ocTextFixtures=[form,release],ocDesignFixtures=[form,guard,xml],ocEntryFixtures=[form,guard],
-  ocDateFixtures=[form],ocDropFixtures=[form],ocCheckFixtures=[release,guard],ocPhotoFixtures=[release,pictures],
-  ocBlockFixtures=[release,register],ocRepeatFixtures=[register,xml,guard],ocGridFixtures=book;
+  ocDateFixtures=[form],ocDropFixtures=[form],ocCheckFixtures=[release,guard],ocPhotoFixtures=[release,pictures],ocPhotoPromptFixtures=[...book,pictures],
+  ocBlockFixtures=[...book,release,register],ocRepeatFixtures=[register,xml,guard],ocNamespaceFixtures=[register],ocGridFixtures=book;
 const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
 const btn=label=>'button[aria-label="'+label+'"]';
 const popup='.form-popover form',field=label=>popup+' [aria-label="'+label+'"]';
@@ -360,32 +360,115 @@ export async function ocPhoto(c){
   assert.ok(placed.some(b=>b.resourceId===media));
   writeFileSync(join(c.project,file),bytes,{flag:'wx'});
   source.log('image',{media,sha256:sha(bytes)});await source.shot('source');await c.toggleMax(false);
-  const t=await start(c,release,'oc-photo'),{d}=t;
+  const prompt=process.env.MOKREW_DOCX_SCENARIO==='ocPhotoPrompt';
+  const t=await start(c,prompt?book[0]:release,prompt?'d016':'oc-photo'),{d}=t;
   const photo=w=>{
-    const run=w.blocks.flatMap(b=>b.runs??[]).find(r=>r.image&&r.contentControl?.type==='picture');
-    const {width,height,drawingId,resourceId}=run.image;
-    const {type,id,title,tag}=run.contentControl;
-    return {size:[width,height],id,title,tag,type,drawingId,resourceId};
+    const owner=w.contentControls.find(x=>x.type==='picture');
+    if(!owner)return null;
+    const block=w.blocks.find(b=>b.parentContentControlId===owner.contentControlId || b.id===owner.paragraphId);
+    const image=block.runs.find(r=>r.image&&(owner.level==='block'||r.contentControl?.id===owner.contentControlId)).image;
+    const {width,height,drawingId,resourceId,crop}=image;
+    const {type,contentControlId:id,title,tag,lock,showingPlaceholder,level}=owner;
+    return {size:[width,height],id,title,tag,type,drawingId,resourceId,crop,lock,showingPlaceholder,level};
   };
-  const original=photo(t.word);assert.equal(original.title,'Calibration seal');
+  let original=photo(t.word);
+  if(prompt){
+    const p=t.word.blocks[4];await d.clickGlyph(para(p),1);
+    const insert=await t.step('insert',()=>t.press('图片内容控件'),photo);
+    original=photo(insert);assert.ok(original.showingPlaceholder);assert.equal(original.level,'block');
+    assert.equal(insert.blocks[5].parentContentControlId,original.id);
+    await t.show('.word-picture-placeholder');await t.shot('placeholder');
+  }else{assert.equal(original.title,'Calibration seal');assert.equal(original.level,'inline')}
   const picture=paper+' [data-word-picture="'+original.drawingId+'"]';
-  const openPicker=async()=>{
+  const activate=async()=>{
     await t.show(picture);await t.click(picture);await d.observe(picture+'[data-selected]');
-    await d.observe(tab('picture')+'[aria-selected=true]');await t.press('替换图片','picture');await d.observe(d.picker);
+    await d.observe(tab('picture')+'[aria-selected=true]');
   };
+  if(!prompt){
+    await activate();const tagged=await t.submit('控件属性',{'标记':'Gate-39'},photo);
+    original=photo(tagged);assert.equal(original.tag,'Gate-39');
+  }
+  const openPicker=async()=>{
+    if(prompt)await t.click('.word-picture-placeholder');
+    else {await activate();await t.press('替换图片','picture')}
+    await d.observe(d.picker);
+  };
+  const depth=(await d.status()).cursor;
   await openPicker();await t.click(d.picker+' .path-picker-action:not(.path-picker-accept)');
-  await d.observe(picture+'[data-selected]');await d.observe(tab('picture')+'[aria-selected=true]');
-  assert.deepEqual(photo(await d.word()),original);assert.ok(!(await d.status()).dirty);
+  if(prompt)await d.observe('.word-picture-placeholder');
+  else {await d.observe(picture+'[data-selected]');await d.observe(tab('picture')+'[aria-selected=true]')}
+  assert.deepEqual(photo(await d.word()),original);assert.equal((await d.status()).cursor,depth);
   await t.shot('cancel');t.log('cancel',{original});
   await openPicker();const changed=await t.step('replace',()=>d.pick(file),photo);
   const actual=photo(changed);assert.notEqual(actual.resourceId,original.resourceId);
-  assert.deepEqual(actual,{...original,resourceId:actual.resourceId});
-  await t.show(picture);await t.click(picture);await d.observe(tab('picture')+'[aria-selected=true]');await t.shot('replace');
+  assert.ok(!actual.showingPlaceholder);
+  assert.deepEqual({...actual,crop:undefined,showingPlaceholder:false},
+    {...original,resourceId:actual.resourceId,crop:undefined,showingPlaceholder:false});
+  const top=prompt?0:2;
+  assert.deepEqual(actual.crop??{left:0,top:0,right:0,bottom:0},{left:0,top,right:0,bottom:top});
+  assert.ok(await c.evaluate('!document.querySelector(".word-picture-placeholder")'));
+  await activate();await t.shot('replace');
+  const size=await c.evaluate('(()=>{const n='+ui(picture)+',image=n.querySelector("img");const rect=image.getBoundingClientRect();'+
+    'return {ratio:rect.width/rect.height,w:image.naturalWidth,h:image.naturalHeight,frame:[n.offsetWidth,n.offsetHeight]}})()');
+  assert.ok(Math.abs(size.ratio-256/160)<.001);assert.deepEqual([size.w,size.h],[256,160]);
+  assert.ok(actual.size.every((v,i)=>Math.abs(v*4/3-size.frame[i])<1));t.log('aspect',{size});
+  await t.press('控件属性');await d.observe(popup);await t.fill({'编辑内容':'true'});await t.shot('lock');
+  const locked=await t.step('lock',()=>t.click(popup+' button[type=submit]:enabled'),photo);
+  assert.equal(photo(locked).lock,'content');
+  await activate();await d.observe(action('替换图片')+':disabled');await t.shot('locked');
   const saved=await t.cold('photo',photo);assert.equal(sha(saved.zip[actual.resourceId]),sha(bytes));
-  t.log('parts',{mediaHash:sha(bytes),resourceId:actual.resourceId});c.passed('UI-T308');
+  if(prompt)assert.ok(!saved.zip[original.resourceId]);
+  await t.resume();await activate();await d.observe(action('替换图片')+':disabled');await t.shot('locked-again');
+  t.log('parts',{mediaHash:sha(bytes),resourceId:actual.resourceId});
+  c.passed(...(prompt?['UI-D016-prompt']:['UI-T308','UI-D016-replace']));
 }
 export async function ocBlock(c){
-  const plain=await start(c,release,'oc-nolibrary'),label='构建基块控件';
+  const label='构建基块控件';
+  const choose=async(t,value,caption,phase)=>{
+    await t.press(label);
+    const select=field('文档部件');
+    await t.d.observe(select);
+    const parts=await c.evaluate('Array.from('+ui(select)+'.options,n=>[n.value,n.label])');
+    t.log('local parts',{parts});
+    assert.deepEqual(parts,[[value,caption]]);
+    await t.shot('parts-'+phase);
+  };
+  const blank=await start(c,book[0],'oc-empty-library');
+  const heading=await blank.focus();
+  assert.equal(blank.word.glossary.length,0);
+  const empty='无可用文档部件，插入空白块 · Quick Parts / General';
+  await choose(blank,'blank',empty,'cancel');
+  await blank.d.press('Escape','Escape',27);await blank.idle();
+  assert.deepEqual((await blank.d.word()).blocks,blank.word.blocks);
+  assert.equal((await blank.d.status()).cursor,0);
+  await choose(blank,'blank',empty,'insert');
+  await blank.fill({'标题':'交接记录'});
+  const created=await blank.step('empty part',()=>blank.click(popup+' button[type=submit]:enabled'));
+  const block=w=>{
+    const parent=w.contentControls.find(v=>v.type==='building-block'&&v.title==='交接记录');
+    assert.deepEqual(parent.buildingBlock,{gallery:'Quick Parts',category:'General',unique:false});
+    const child=w.contentControls.find(v=>v.parentContentControlId===parent.contentControlId);
+    assert.equal(child.type,'plain-text');assert.ok(child.showingPlaceholder);
+    assert.equal(child.text,'请填写构建基块内容');
+    assert.ok(w.glossary.some(entry=>entry.name===child.placeholderDocumentPart));
+    const at=w.blocks.findIndex(p=>p.id===heading.id)+1;
+    assert.equal(w.blocks[at].parentContentControlId,parent.contentControlId);
+    assert.equal(w.blocks[at].text,parent.title);assert.ok(w.blocks[at].runs[0].bold);
+    assert.equal(w.blocks[at+1].parentContentControlId,child.contentControlId);
+    assert.equal(w.blocks[at+1].text,child.text);
+    assert.deepEqual(w.blocks.filter((_,i)=>i!==at&&i!==at+1),blank.word.blocks);
+    return {parent,child};
+  };
+  const pair=block(created);
+  await blank.show(node(pair.child.contentControlId));await blank.shot('inserted');
+  const reopened=await blank.cold('blank');
+  assert.deepEqual(block(reopened.w),pair);
+  assert.ok(strFromU8(reopened.zip['word/glossary/document.xml']).includes(pair.child.text));
+  await blank.resume();await blank.focus();await choose(blank,'blank',empty,'reopen');
+  await blank.d.press('Escape','Escape',27);await blank.idle();
+  assert.ok(!(await blank.d.status()).dirty);
+  await c.toggleMax(false);
+  const plain=await start(c,release,'oc-nolibrary');
   const x=info(plain.word,'Release instruction'),s=para(plain.word.blocks.find(b=>b.parentContentControlId===x.contentControlId));
   await plain.show(s);await plain.click(s);await plain.to();
   const title=await plain.read(action(label),'title');
@@ -395,7 +478,9 @@ export async function ocBlock(c){
   await plain.d.expect(s,x.text);await plain.shot('retained');assert.ok(!(await plain.d.status()).dirty);await c.toggleMax(false);
   const t=await start(c,register,'oc-block'),{d}=t,name='Gate release note';
   const old=unzipSync(readFileSync(join(c.project,register)))['word/glossary/document.xml'];
-  await t.focus();const next=await t.submit(label,{'文档部件':name});
+  await t.focus();await choose(t,name,'autoText / Shift handover / '+name,'local');
+  await t.fill({'文档部件':name});
+  const next=await t.step(label,()=>t.click(popup+' button[type=submit]:enabled'));
   const check=w=>{
     const control=info(w,name);assert.deepEqual(control.buildingBlock,{gallery:'autoText',category:'Shift handover',unique:false});
     const group=w.blocks.filter(p=>p.parentContentControlId===control.contentControlId);
@@ -421,7 +506,53 @@ export async function ocBlock(c){
   assert.deepEqual(updated.group,[inserted.group[0],target[1]]);
   const saved=await t.cold('instance',read);assert.deepEqual(check(saved.w),updated);
   assert.equal(sha(saved.zip['word/glossary/document.xml']),sha(old));
-  c.passed('UI-T309');
+  await t.resume();
+  const original=saved.w.blocks.find(p=>p.id===body[1].id);
+  const phrase='returned to service',at=original.text.indexOf(phrase),replacement='opened after inspection';
+  assert.ok(at>0);await t.show(para(original));await d.clickGlyph(para(original),at);
+  assert.equal(await d.select(para(original),para(original),at,at+phrase.length),phrase);
+  const replaced=await t.step('replace in block',()=>d.typing(replacement),read);
+  const verify=w=>{
+    const instance=check(w);
+    assert.equal(instance.control.contentControlId,id);
+    assert.deepEqual(instance.group,[inserted.group[0],original.text.replace(phrase,replacement)]);
+    const untouched=value=>value.blocks.filter(p=>p.id!==original.id);
+    assert.deepEqual(untouched(w),untouched(saved.w));
+    assert.deepEqual(w.blocks.filter(p=>p.parentContentControlId!==id),t.word.blocks);
+    assert.deepEqual(w.contentControls.filter(v=>v.contentControlId!==id),t.word.contentControls);
+    return instance;
+  };
+  const result=verify(replaced);await t.shot('replaced');
+  const final=await t.cold('replaced',read);
+  assert.deepEqual(verify(final.w),result);
+  assert.equal(sha(final.zip['word/glossary/document.xml']),sha(old));
+  c.passed('UI-T309','UI-D017');
+}
+// Combine qualified WML properties with unrelated elements/attributes of
+// the same local name. Only the workspace copy is edited.
+export async function ocNamespace(c){
+  const title='Follow up assignments';
+  const shape=w=>({section:info(w,title).repeatingSection,
+    values:w.contentControls.filter(x=>x.title==='Assigned zone').map(x=>x.text)});
+  const extension='<lab:repeatingSection><lab:doNotAllowInsertDeleteSection lab:val="1"/></lab:repeatingSection>';
+  const settings='<w15:sectionTitle lab:val="Other" w:val="Assignment"/>'+
+    '<w15:doNotAllowInsertDeleteSection lab:val="1" w:val="0"/>';
+  const t=await start(c,register,'oc-namespace',source=>source
+    .replace('mc:Ignorable="w14 w15"','xmlns:lab="urn:docx-test" mc:Ignorable="w14 w15 lab"')
+    .replace('<w15:repeatingSection><w15:sectionTitle w15:val="Assignment"/>',extension+'<w15:repeatingSection>'+settings));
+  const section=info(t.word,title);
+  assert.deepEqual(shape(t.word),{section:{title:'Assignment',allowInsertDelete:true,itemCount:2},
+    values:['North intake','South intake']});
+  await t.show(node(info(t.word,'Assigned zone').contentControlId));
+  const changed=await t.submit('添加重复记录',{
+    '重复区域':section.contentControlId,'在第几条记录后':'1','新记录内容':'copy'},shape);
+  assert.deepEqual(shape(changed),{section:{title:'Assignment',allowInsertDelete:true,itemCount:3},
+    values:['North intake','North intake','South intake']});
+  const cold=await t.cold('orders',shape);
+  const stored=strFromU8(cold.zip['word/document.xml']);
+  assert.ok(stored.includes(extension));assert.ok(stored.includes(settings));
+  t.log('qualified order properties',{...shape(cold.w),extension,settings});
+  c.passed('DOCX-repeat-qualified-values');
 }
 export async function ocRepeat(c){
   const t=await start(c,register,'oc-repeat'),{d}=t;
@@ -514,4 +645,82 @@ export async function ocMetrics(c){
     assert.ok(!(await d.status()).dirty);await c.toggleMax(false);
   }
   c.passed('DOCX-OC-METRICS');
+}
+
+export async function ocWrapRich(c){
+  const t=await start(c,book[0],'d014'),{d}=t,title='观测交接';
+  const [prior,first,second,following]=t.word.blocks.slice(3,7);
+  const owner=w=>info(w,title)?.contentControlId;
+  const group=w=>owner(w)?w.blocks.filter(b=>b.parentContentControlId===owner(w)):[];
+  const runs=p=>p.runs.map(r=>[r.text,!!r.bold,r.color]);
+  const project=w=>[model(w),group(w).map(b=>[b.id,b.text,runs(b)])];
+  const around=w=>w.blocks.filter(b=>[prior.id,following.id].includes(b.id)).map(b=>[b.id,b.text,b.parentContentControlId]);
+  await t.show(para(first));await d.clickGlyph(para(first),1);await t.to();
+  await d.select(para(first),para(second),0,second.text.length,true);await t.idle();
+  const made=await t.submit('富文本控件',{'标题':title},project);
+  assert.deepEqual(group(made).map(p=>p.id),[first.id,second.id]);
+  assert.deepEqual(group(made).map(runs),[runs(first),runs(second)]);
+  assert.deepEqual(group(made).map(p=>runs(p).map(r=>r[1])),[[true,false],[true,false]]);
+  assert.equal(info(made,title).text,first.text+'\n'+second.text);
+  await t.shot('wrapped');await t.to('home');
+  const offset=second.text.indexOf('读数');assert.ok(offset>1);
+  await d.clickGlyph(para(second),offset);assert.equal(await d.select(para(second),para(second),offset,offset+2),'读数');
+  await t.press('字体颜色选项','home');
+  const red='.word-font-palette[aria-label="字体颜色"] fieldset:nth-of-type(2) '+btn('#C00000');
+  const colored=await t.step('red',()=>t.click(red),project);
+  assert.deepEqual(runs(group(colored)[0]),runs(first));
+  const painted=w=>group(w).flatMap(runs).filter(r=>r[2]==='#C00000');
+  assert.deepEqual(painted(colored),[['读数',false,'#C00000']]);await t.shot('color');
+  const split=second.text.indexOf('整点');assert.ok(split>offset);
+  await d.clickGlyph(para(second),split);await d.select(para(second),para(second),split,split);
+  const changed=await t.step('split',()=>d.press('Enter','Enter',13),project);
+  assert.deepEqual(group(changed).map(b=>b.text),[first.text,second.text.slice(0,split),second.text.slice(split)]);
+  assert.equal(info(changed,title).text,group(changed).map(b=>b.text).join('\n'));
+  assert.deepEqual(painted(changed),painted(colored));assert.deepEqual(around(changed),around(t.word));
+  const last=group(changed).at(-1);
+  await d.clickGlyph(para(last),1);await d.select(para(last),para(last),0,0);
+  const typed=await t.step('third',()=>d.typing('核'),project);
+  assert.equal(group(typed)[2].text,'核'+last.text);
+  assert.deepEqual(painted(typed),painted(colored));await t.shot('third');
+  const {w}=await t.cold('rich',project);assert.deepEqual(around(w),around(t.word));
+  c.passed('UI-D014');
+}
+
+export async function ocPasteText(c){
+  const multi=process.env.MOKREW_DOCX_SCENARIO==='ocMultiline';
+  const t=await start(c,book[0],multi?'d015-multi':'d015-single'),{d}=t;
+  const title=multi?'多行观测':'单行观测',p=t.word.blocks[4];
+  const project=w=>[model(w),w.blocks.filter(b=>b.parentContentControlId).map(b=>[b.id,b.text,b.runs.map(r=>[r.text,!!r.bold,r.fontFamily])])];
+  const clip=await installMemoryClipboard(c);
+  try{
+    await d.clickGlyph(para(p),1);await t.to();
+    const created=await t.submit('文本控件',{'标题':title,'允许回车':String(multi)},project);
+    const x=info(created,title);assert.equal(!!x.multiline,multi);assert.ok(x.showingPlaceholder);
+    const s=node(x.contentControlId),text=multi?'北港\n值班':'北港 值班';
+    const check=async(label)=>{
+      await t.show(s);await d.clickGlyph(s,2);
+      await clip.write({'text/plain':'北港\r\n值班','text/html':'<b style="font-family:Georgia">北港</b><br><i style="font-family:Arial">值班</i>'});
+      const after=await t.step(label,()=>t.press('粘贴','home'),project);
+      assert.equal(info(after,title).text,text);assert.ok(!info(after,title).showingPlaceholder);
+      const b=after.blocks.find(b=>b.parentContentControlId===x.contentControlId);
+      assert.equal(b.text,text);assert.ok(b.runs.every(r=>!r.bold&&!r.italic));
+      assert.equal(new Set(b.runs.map(r=>r.fontFamily)).size,1);await t.shot(label);
+      return b;
+    };
+    const b=await check('paste');
+    const depth=(await d.status()).cursor;
+    for(const [offset,key,code] of [[0,'Backspace',8],[text.length,'Delete',46]]){
+      await d.clickGlyph(para(b),1);await d.select(para(b),para(b),offset,offset);
+      await d.press(key,key,code);await t.idle();assert.equal((await d.status()).cursor,depth);
+      assert.equal(info(await d.word(),title).text,text);t.log('boundary',{key,offset,depth});
+    }
+    await d.select(para(b),para(b),0,b.text.length);
+    const cleared=await t.step('clear',()=>d.press('Backspace','Backspace',8),project);
+    assert.ok(info(cleared,title).showingPlaceholder);assert.equal(info(cleared,title).text,x.text);
+    await t.shot('restored');await check('refill');
+    const {w}=await t.cold('text',project);
+    assert.equal(info(w,title).text,text);assert.equal(!!info(w,title).multiline,multi);
+    assert.deepEqual(w.blocks.filter(b=>!b.parentContentControlId).map(b=>b.text),t.word.blocks.map(b=>b.text));
+  }finally{await clip.dispose()}
+  c.passed('UI-D015-'+(multi?'multi':'single'));
 }

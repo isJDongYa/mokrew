@@ -1,15 +1,14 @@
-import type { WordWorkbench } from './word-workbench.js';
 import { wordMenuBranch, type WordMenuEntry } from './word-native-menu.js';
 import { wordSplitButton } from './word-split-button.js';
-import { wordChapterNumbers } from '@mokrew/docx-shared/chapter-numbering';
 import { pageNumberText } from '@mokrew/docx-shared/note-numbering';
+import { wordChapterNumbers } from '@mokrew/docx-shared/chapter-numbering';
 import { changes, flag, openWordSettings, opt, wordCentimeters } from './word-settings.js';
 import { chooseWordPicture } from './word-picture.js';
+import type { WordWorkbench } from './word-workbench.js';
 import { wordDate } from './word-insert-tools.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { records, object } from '@mokrew/contracts/field-values';
+import { records, object, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type StoryKind = 'header' | 'footer';
@@ -373,7 +372,7 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
   },{disabled:!!word.trackChanges});
   const picture:HTMLButtonElement = tools.menu(['图片','Picture'],'image',word.trackChanges?[]:[{
     label:tools.label(['本地图片…','Local picture…']),
-    run:()=>chooseWordPicture(view,picture,{},false,data=>{
+    run:()=>chooseWordPicture(view,picture,{},data=>{
       const width=Number(data.width),height=Number(data.height);
       const scale=Math.min(1,144/width,36/height);
       tools.app.act(()=>tools.dispatch(command('decorate',{paragraph,picture:{...data,width:width*scale,height:height*scale}})));

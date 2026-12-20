@@ -66,3 +66,42 @@ test('unsafe or non-SVG image payloads are rejected before the native revision c
   assert.equal(session.state().revision, 0);
   assert.equal(icon(session), undefined);
 });
+
+test('shared vector and PNG parts split on tint, retain an independent theme and undo on both namespaces',async()=>{
+  const changedSvg=Buffer.from(svg.toString().replace(/stop-color="#[a-f0-9]+"/gu,'stop-color="#C0504D"'));
+  const changedCanvas=createCanvas(320,200);
+  changedCanvas.getContext('2d').drawImage(await loadImage(changedSvg),0,0,320,200);
+  const raster=changedCanvas.toBuffer('image/png');
+  const items=s=>s.read({scope:'drawings'}).word.items.map(({id})=>s.read({scope:'drawings',id}).word.item);
+  for(const name of [legend,'docx-37-canal-service-notice-strict.docx']){
+    const s=open(name,readFileSync(join(fixtures,name)));
+    s.apply(command);s.apply({...command,alt:'Other intake'});
+    const pair=items(s),first=pair.find(item=>item.alt===command.alt),other=pair.find(item=>item.alt==='Other intake');
+    assert.notEqual(first.id,other.id);
+    for(const key of ['vectorResourceId','fallbackResourceId'])assert.equal(first[key],other[key]);
+    const vectorTheme={name:'accent2',color:'#C0504D'};
+    const patch={kind:'word.replaceImage',drawingId:first.id,fileName:vectorName,mimeType:'image/png',vectorTheme,
+      svgBase64:changedSvg.toString('base64'),base64:raster.toString('base64')};
+    for(const invalid of [{name:'bogus',color:vectorTheme.color},{name:'accent2',color:'#123'}])
+      assert.throws(()=>s.apply({...patch,vectorTheme:invalid}),/theme color/u);
+    assert.deepEqual(items(s),pair);
+    assert.ok(s.apply(patch).changed);
+    const updated=items(s),tinted=updated.find(item=>item.id===first.id);
+    assert.deepEqual(tinted.pictureSources.vectorTheme,vectorTheme);
+    for(const key of ['vectorResourceId','fallbackResourceId'])assert.notEqual(tinted[key],other[key]);
+    assert.deepEqual(updated.find(item=>item.id===other.id),other);
+    assert.ok(s.undo());assert.deepEqual(items(s),pair);assert.ok(s.redo());assert.deepEqual(items(s),updated);
+    const bytes=s.save(),parts=unzipSync(bytes);
+    for(const [id,expected] of [[tinted.vectorResourceId,changedSvg],[tinted.fallbackResourceId,raster],
+      [other.vectorResourceId,svg],[other.fallbackResourceId,png]])assert.deepEqual(Buffer.from(parts[id]),expected);
+    const cold=open(name,bytes);
+    assert.deepEqual(items(cold),updated);
+    assert.deepEqual((await cold.validateSchema()).issues,[]);
+    cold.apply({...patch,vectorTheme:undefined,svgBase64:command.svgBase64,base64:command.base64});
+    assert.equal(items(cold).find(item=>item.id===first.id).pictureSources.vectorTheme,undefined);
+    const merged=unzipSync(cold.save());
+    assert.equal(merged[tinted.vectorResourceId],undefined);
+    assert.equal(merged[tinted.fallbackResourceId],undefined);
+    cold.close();s.close();
+  }
+});

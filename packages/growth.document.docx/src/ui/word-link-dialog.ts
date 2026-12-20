@@ -1,16 +1,17 @@
+import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import { type Caption } from '@mokrew/workbench/ui/values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes } from './word-settings.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 
 type Destination = { label: string; href?: string; paragraph?: Fields };
-type Target = { paragraph: Fields; start: number; end: number };
+type Target = { paragraph: Fields; start: number; end: number; picture?: Fields };
 
 // Document and target are supplied by the same local path picker. Encode each
 // component separately so that spaces, '#' and '?' remain part of the name.
-function relativeFileLink(source: string, target: string): string | undefined {
+export function relativeFileLink(source: string, target: string): string | undefined {
   const split=(path:string)=>path.split(/[/\\]/u);
   const base=split(source),file=split(target);
   base.pop();
@@ -45,11 +46,12 @@ function linkedRuns(runs: Fields[], from: number, to: number, value: string, hre
 export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Fields,
   target: Target, release?: (()=>void)&{ isCurrent?:()=>boolean; selectLink?:(id:string,start:number,end:number)=>void },
   location?:{path?:string;workspace?:string}): void {
-  const {paragraph} = target;
+  const {paragraph,picture} = target;
+  const link=object(picture?.pictureLink);
   let {start,end}=target;
   const spans:{href:string;tip:string;history?:boolean;start:number;end:number}[]=[];
   let offset=0;
-  for(const run of records(paragraph.runs)) {
+  for(const run of picture?[]:records(paragraph.runs)) {
     const from=offset;
     offset+=stringValue(run.text).length;
     const href=stringValue(run.href),tip=stringValue(run.linkTip);
@@ -59,9 +61,10 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     if(last && last.end===from && last.href===href && last.tip===tip && last.history===history)last.end=offset;
     else spans.push({href,tip,history,start:from,end:offset});
   }
-  const editing=spans.find(s=>start>=s.start && end<=s.end && start<s.end);
+  const editing=picture ? (link.href ? {href:stringValue(link.href),tip:stringValue(link.tip),
+    history:typeof link.history==='boolean'?link.history:undefined,start:0,end:0} : undefined) : spans.find(s=>start>=s.start && end<=s.end && start<s.end);
   if(editing){start=editing.start;end=editing.end}
-  const selected = stringValue(paragraph.text).slice(start,end);
+  const selected = picture ? stringValue(picture.name||picture.alt||picture.drawingId) : stringValue(paragraph.text).slice(start,end);
   const label = (c:Caption) => tools.label(c);
   const title = label(editing?['编辑超链接','Edit hyperlink']:['插入超链接','Insert hyperlink']);
   const dialog = element('dialog','word-settings word-link-dialog');
@@ -70,7 +73,8 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
   const main = element('div','word-link-layout');
   const modes = element('div','word-link-modes');
   const pane = element('div','word-link-target');
-  const name = input(label(['要显示的文字','Text to display']),selected);
+  const name = input(label(picture?['图片','Picture']:['要显示的文字','Text to display']),selected);
+  name.readOnly=!!picture;
   const tip = input(label(['屏幕提示','ScreenTip']));
   const showTip = button(label(['屏幕提示…','ScreenTip…']),()=>{
     tip.hidden = !tip.hidden;
@@ -202,12 +206,14 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
       return;
     }
     const value=unlink?selected:name.value;
-    commands.unshift({kind:'word.setParagraph',paragraphId:paragraph.id,
-      runs:linkedRuns(records(paragraph.runs),start,end,value,href,tip.value.trim(),
-        remember.checked || editing?.history!==undefined ? remember.checked : undefined)});
+    const history=remember.checked || editing?.history!==undefined ? remember.checked : undefined;
+    if(picture) commands.push({kind:'word.setImageProperties',drawingId:picture.drawingId,
+      pictureLink:{href:unlink?null:href,expectedHref:editing?.href,tip:tip.value.trim(),history}});
+    else commands.unshift({kind:'word.setParagraph',paragraphId:paragraph.id,
+      runs:linkedRuns(records(paragraph.runs),start,end,value,href,tip.value.trim(),history)});
     sending=ok.disabled=cancel.disabled=remove.disabled=true;
     tools.dispatch(changes(commands)).then(()=>{
-      acceptedEnd=start+value.length;
+      if(!picture)acceptedEnd=start+value.length;
       dialog.close();
     },reason=>{
       sending=cancel.disabled=remove.disabled=false;
@@ -237,4 +243,12 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     } else url.value=editing.href;
   }
   pick(mode);
+}
+
+export function linkWordPicture(view: WordWorkbench, frame: HTMLElement, word: Fields, target: WordSelection,
+  picture: Fields, editable: boolean) {
+  if (!editable || picture.inParagraph !== true || word.trackChanges === true ||
+      object(object(word.settings).documentProtection).enforcement === true) return;
+  openWordLink(view.tools, frame, word, {paragraph: target.paragraph ?? {}, start: 0, end: 0, picture},
+    undefined, view.wordLinkLocation?.());
 }

@@ -1,3 +1,4 @@
+import { characteristicNamespace } from '../ast/propertyValues.js';
 import { posix } from 'node:path';
 import { mimeOf } from '@mokrew/contracts/mime';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
@@ -9,11 +10,8 @@ import { docxXmlPartLocations, type DocxArchiveReader, type DocxXmlPart } from '
 
 const { wordprocessingml, strictWordprocessingml, relationshipAttributes, strictRelationshipAttributes } = OOXML_NAMESPACE;
 const wordNamespaces = new Set<string>([wordprocessingml, strictWordprocessingml]);
-const characteristicNamespaces = new Set([
-  'http://schemas.openxmlformats.org/officeDocument/2006/characteristics',
-  'http://purl.oclc.org/ooxml/officeDocument/characteristics',
-  'http://schemas.openxmlformats.org/officeDocument/2006/additionalCharacteristics',
-]);
+const attachmentRoles=['package','control','oleObject','audio','video','printerSettings'] as const;
+const printerType='application/vnd.openxmlformats-officedocument.wordprocessingml.printerSettings';
 const characteristicRelations = new Set(['ge', 'le', 'gt', 'lt', 'eq']);
 type Span = { start: number; end: number };
 type Element = {
@@ -50,6 +48,11 @@ const value = (node: Element, name: string) => attr(child(node, name), 'val');
 function switchValue(node: Element, name: string): boolean | undefined {
   const property = child(node, name);
   return property && !['false', '0', 'off'].includes(attr(property, 'val') ?? '');
+}
+
+export function webSettingsNamespace(owner: string, relationship: string) {
+  if (owner === wordprocessingml && relationship === relationshipAttributes + '/webSettings') return owner;
+  if (owner === strictWordprocessingml && relationship === strictRelationshipAttributes + '/webSettings') return owner;
 }
 
 export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: string,
@@ -124,16 +127,24 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
       }),
     };
   }
-  const web = main.find(rel => typeSuffix(rel, 'webSettings') && rel.targetMode === 'Internal');
+  const links = main.filter(rel => typeSuffix(rel, 'webSettings'));
+  const web = links.length === 1 ? links[0] : undefined;
   let frameset: (FrameSet & { part: string }) | undefined;
-  if (web && entries.has(web.resolvedTarget)) {
+  if (web?.targetMode === 'Internal' && entries.has(web.resolvedTarget)
+    && ooxmlContentTypeForPart(contentTypes, web.resolvedTarget)
+      === 'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml') {
     const current = entries.peekXmlTree?.(web.resolvedTarget);
     const xml = current ? undefined : readArchiveText(entries, web.resolvedTarget);
     if (current || xml && /\bframeset[\s/>]/u.test(xml)) {
       const settings = compatible(xml, web.resolvedTarget, readXmlPart?.(web.resolvedTarget)).children.find((node): node is Element =>
         node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'webSettings');
       const node = settings && child(settings, 'frameset');
-      if (node) frameset = { part: web.resolvedTarget, ...frames(node, web.resolvedTarget) };
+      if (node && settings) {
+        const mainTree = mainPart?.tree ?? parseOoxmlXml(documentXml!, documentPart);
+        const owner = childOoxmlElements(mainTree, undefined, undefined)[0]?.name.namespaceUri;
+        if (owner && webSettingsNamespace(owner, web.type) === settings.name.namespaceUri)
+          frameset = { part: web.resolvedTarget, ...frames(node, web.resolvedTarget) };
+      }
     }
   }
 
@@ -141,7 +152,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
   for (const relationship of main) {
     if (relationship.targetMode !== 'Internal' || !typeSuffix(relationship, 'customXml') && !typeSuffix(relationship, 'customXmlData')) continue;
     const part = relationship.resolvedTarget;
-    if (!entries.has(part)) continue;
+    if (!entries.has(part) || ooxmlContentTypeForPart(contentTypes, part) !== 'application/xml') continue;
     let document: Document;
     try {
       const native = entries.peekXmlTree?.(part);
@@ -153,7 +164,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
       }
     } catch { continue }
     const root = document.children.find((node): node is Element => node.kind === 'element');
-    if (root?.name.localName !== 'additionalCharacteristics' || !characteristicNamespaces.has(root.name.namespaceUri)) continue;
+    if (root?.name.localName !== 'additionalCharacteristics' || !characteristicNamespace(root.name.namespaceUri)) continue;
     for (const node of children(root, 'characteristic')) {
       const key: string | undefined = getOoxmlAttribute(node, '', 'name');
       const value: string | undefined = getOoxmlAttribute(node, '', 'val');
@@ -165,16 +176,25 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
   }
 
   const attachments = relationshipSets.flatMap(set => set.relationships.flatMap(rel => {
-    const kind = typeSuffix(rel, 'package') ? 'package' : typeSuffix(rel, 'control') ? 'control' : typeSuffix(rel, 'oleObject') ? 'oleObject' : undefined;
+    const kind = attachmentRoles.find(role => typeSuffix(rel, role));
     if (!kind) return [];
     const targetPart = rel.targetMode === 'Internal' ? rel.resolvedTarget.split(/[?#]/u, 1)[0] : undefined;
     const contentType: string | undefined = targetPart ? ooxmlContentTypeForPart(contentTypes, targetPart)
       : rel.diagnostic ? undefined : linkedContentType(rel.target);
+    // An external suffix is only a display hint. No resource is read,
+    // activated or registered for playback while collecting properties.
+    const diagnostic = rel.diagnostic ?? (
+      !targetPart ? (kind === 'control' || kind === 'printerSettings' ? 'external-internal-part' : undefined)
+      : !entries.has(targetPart) ? 'missing-target'
+      : !contentType ? 'undeclared-content-type'
+      : kind === 'printerSettings' && contentType !== printerType ||
+        (kind === 'audio' || kind === 'video') && !contentType.toLowerCase().startsWith(kind + '/')
+          ? 'unexpected-content-type' : undefined);
     return [{
       kind, sourcePart: set.sourcePart, relationshipPart: set.relationshipPart, id: rel.id,
       target: rel.target, targetMode: rel.targetMode, targetPart, contentType,
       contentTypeSource: contentType ? targetPart ? 'package' : 'path' : undefined,
-      diagnostic: rel.diagnostic,
+      diagnostic,
     }];
   }));
   return { subdocuments, frameset, characteristics, attachments, diagnostics };

@@ -426,7 +426,7 @@ async function form(d,title,values,tag){
 }
 async function preview(d,selector,tag){
   const area='dialog.word-print-preview[open] .word-print-sheets .word-print-paper[data-word-print-page]';
-  await d.tab('view');await d.click(ribbon+button('打印预览'));await d.observe(area);
+  await d.click('.office-file-menu');await d.click('[role=menuitem][aria-label="打印预览"]');await d.observe(area);
   const entries=await d.check((s,q)=>[...document.querySelectorAll(s)].flatMap((p,i)=>[...p.querySelectorAll(q)].map(n=>{
     n.scrollIntoView({block:'center'}); const path=n.querySelector('path');
     return {i,stroke:path?.getAttribute('stroke'),count:path?.getAttribute('d')?.split('M').length-1,text:n.textContent,style:n.getAttribute('style')};

@@ -4,7 +4,8 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings } from './word-settings.js';
-import { paintWordEastAsianLayout, wordVerticalParagraph } from './word/render/word-typography-layout.js';
+import { docxVerticalParagraph } from '@mokrew/docx-shared/reflow';
+import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 
 type Area = 'page' | 'cell' | 'box';
 const titles: Record<Area, Caption> = {
@@ -39,7 +40,7 @@ export function wordDirectionDialog(tools:OfficeTools, owner:HTMLElement, area:A
     if (!id) return;
     const text=element('div','word-direction-example');
     text.dataset.direction=id;
-    const flow=wordVerticalParagraph(id==='eaVert'?'tbRlV':id);
+    const flow=docxVerticalParagraph(id==='eaVert'?'tbRlV':id);
     if (flow) {
       const sideways=area==='page' && (id==='tbRl'||id==='btLr');
       text.style.writingMode=sideways&&flow.reverse?'sideways-lr':flow.mode;

@@ -447,7 +447,7 @@ async function insertion(context,test){
     await d.clickGlyph(d.p,4);await d.select(d.p,d.p,4,4);await d.click(tab('insert'));
     await d.command('插入公式选项');await d.observe(menu('插入公式'));
     const names=await d.check(()=>Array.from(document.querySelectorAll('.menu[role=menu] button'),b=>b.ariaLabel));
-    assert.deepEqual(names,['插入公式','公式结构库','线性输入']);d.note(tag,{names});await d.shot(tag);
+    assert.deepEqual(names,['插入公式','插入LaTeX','公式结构库','线性输入','数学公式','物理公式','化学公式','我的收藏','管理收藏']);d.note(tag,{names});await d.shot(tag);
   };
   if(test){
     await options('terms');
@@ -822,4 +822,203 @@ export async function eqNumber(context){
   await d.change('delete',()=>d.keypress('Delete',46),w=>inspect('deleted',2,2,w));
   const {xml}=await d.cold('number');assert.equal(xml.match(/SEQ MokrewEquation/g)?.length,2);
   d.finish('O014');
+}
+
+export async function eqPlacement(c) {
+  const key=process.env.MOKREW_DOCX_SCENARIO;
+  const repair=key==='eqRepair',id=repair?'33000007':'E0000004';
+  const d=await scene(c,key,repair?flow:book,id);
+  const original=stable(d.original,id);
+  const unchanged=async()=>{
+    assert.equal(await d.depth(),0);
+    assert.equal(snap(await d.word()),snap(d.original));
+  };
+  const point=async()=>{
+    await d.clickGlyph(d.p,3);
+    await d.select(d.p,d.p,3,3);
+  };
+  const options=async name=>{
+    await point();await d.click(tab('insert'));await d.command('插入公式选项');
+    await d.click(menu(name));
+  };
+  const checkOther=async(tag,ids)=>{
+    const {word}=await d.cold(tag);
+    for(const other of ids)assert.deepEqual(stable(word,other),stable(d.original,other));
+    const current=stable(word,id);
+    assert.equal(current.surrounding,original.surrounding);
+    assert.equal(current.expressions.length,1);
+    d.note('preserved',{ids,original:ids.map(i=>stable(word,i))});
+  };
+  if(repair){
+    const input=d.row+' input.word-equation-linear';
+    const field=()=>d.check(s=>document.querySelector(s).value,input);
+    const open=async()=>{
+      await d.enter(0);await d.command('线性输入');await d.observe(input);
+      const value=await field();
+      assert.equal(value,'(volume)^3" + "(volume)^3');
+      return value;
+    };
+    const source=await open();
+    const changed=source.replace('volume','flow'),invalid=changed.replace(')','');
+    for(const action of ['cancel','correct']){
+      if(action==='correct')assert.equal(await open(),source);
+      await d.selectAll(input);await d.typing(invalid);
+      await d.keypress('Enter',13);await d.observe(input+'[aria-invalid=true]');
+      assert.equal(await field(),invalid);await unchanged();
+      await d.shot('invalid-'+action);d.note('invalid-'+action,{source,invalid,depth:await d.depth()});
+      if(action==='cancel'){
+        await d.click(input);await d.keypress('Escape',27);
+        await d.observe(d.row+' msup');await unchanged();await d.shot('original');
+      }
+    }
+    await d.selectAll(input);await d.typing(changed);
+    await d.change('correct',()=>d.keypress('Enter',13),async()=>{
+      await d.observe(d.row+' msup');const m=await d.state();
+      assert.equal(m.nodes.filter(n=>n.kind==='msup').length,2);
+      assert.equal(m.slots[0].text,'flow');
+      await d.enter(0);
+      for(const leaf of m.slots.slice(1)){
+        await d.keypress('Tab',9);
+        assert.equal((await d.focus()).slot,leaf.path);
+      }
+      await d.shot('corrected');return m;
+    });
+    await checkOther('linear',['33000001','33000002','33000003','33000004','33000005','33000006']);
+    d.finish('J078');return;
+  }
+  const tex=async invoke=>{
+    const modal='dialog.word-settings[open] ',input=modal+'input[name=tex]',submit=modal+'button[type=submit]';
+    const preview=async(tag,value,disabled=false)=>{
+      await d.observe(input);await d.selectAll(input);await d.typing(value);
+      await d.observe(submit+(disabled?':disabled':':enabled'));
+      const text=await d.text(modal+'.word-settings-preview');
+      assert.ok(disabled?text.includes('成对花括号'):text.includes('UnicodeMath'));
+      d.note(tag,{value,text,disabled});await d.shot(tag);
+    };
+    const native=!!invoke;
+    const open=async()=>native?invoke('插入菜单','LaTeX 公式…'):options('插入LaTeX');
+    const value=native?'\\frac{x}{y}': 'x^{2}';
+    await point();await open();await preview('cancel',value);
+    await d.keypress('Escape',27);await unchanged();await open();
+    await preview('invalid',value.slice(0,-1),true);
+    await preview('valid',value);
+    await d.change('insert',()=>d.click(submit),async w=>{
+      await d.observe(d.row+(native?' mfrac':' msup'));
+      const m=await d.state();assert.equal(m.slots.map(s=>s.text).join(''),native?'xy':'x2');
+      await d.shot('inserted');return {m,original:stable(w,ratio)};
+    });
+    await d.change('edit-term',()=>d.type(1,native?'den':'3'));
+    if(!native){
+      await d.enter(0);await d.command('LaTeX 输入');await d.observe(input);
+      const edited=await d.check(s=>document.querySelector(s).value,input);
+      assert.match(edited,/x\}?\^\{3\}/u);
+      await preview('pair','x^{2}+y^{2}');
+      await d.change('confirmed',()=>d.click(submit),async()=>{
+        const m=await d.state();
+        assert.equal(m.nodes.filter(n=>n.kind==='msup').length,2);
+        for(const [base,exponent] of [[0,1],[3,4]])assert.ok(m.slots[exponent].rect[1]<m.slots[base].rect[1]);
+        return m;
+      });
+      await d.enter(0);await d.command('LaTeX 输入');await d.observe(input);
+      const formula=await d.check(s=>document.querySelector(s).value,input);
+      assert.match(formula,/x\}?\^\{2\}\+\{?y\}?\^\{2\}/u);d.note('again',{formula});
+      await d.shot('again');await d.keypress('Escape',27);
+      const signature=snap(await d.word()),depth=await d.depth();
+      await open();await preview('second','x^{2}');await d.keypress('Escape',27);
+      assert.equal(await d.depth(),depth);assert.equal(snap(await d.word()),signature);
+    }
+    await checkOther('latex',[ratio]);
+  };
+  if(key==='eqTexPair'){
+    const input='dialog.word-settings[open] input[name=tex]';
+    await options('插入LaTeX');await d.observe(input);
+    await d.click(input);await d.typing('x^{2}+y^{2}');await d.shot('input');
+    await d.change('new-pair',()=>d.click('dialog.word-settings[open] button[type=submit]'),async()=>{
+      await d.observe(d.row+' msup');
+      const m=await d.state();assert.equal(m.nodes.filter(n=>n.kind==='msup').length,2);
+      assert.equal(m.text,'x2+y2');
+      for(const [base,exponent] of [[0,1],[3,4]])assert.ok(m.slots[exponent].rect[1]<m.slots[base].rect[1]);
+      return m;
+    });
+    await d.enter(0);await d.command('LaTeX 输入');await d.observe(input);
+    const value=await d.check(s=>document.querySelector(s).value,input);
+    assert.equal(value,'{x}^{2}+{y}^{2}');await d.shot('reedit');await d.keypress('Escape',27);
+    const revision=await d.depth(),signature=snap(await d.word());
+    await options('插入LaTeX');await d.click(input);await d.typing('x^{2}+y^{2}');
+    await d.keypress('Escape',27);assert.equal(await d.depth(),revision);
+    assert.equal(snap(await d.word()),signature);await checkOther('pair',[ratio]);d.finish('I110');return;
+  }
+  if(key==='eqTex'){
+    await tex();d.finish('I110','I116');return;
+  }
+  if(key.startsWith('nativeInsert')||key==='eqBlank'){
+    const verify=async invoke=>{
+      if(key==='nativeInsertTex'){await tex(invoke);return}
+      await point();await d.select(d.p,d.p,0,original.text.length,true);
+      await d.change('empty',()=>d.keypress('Backspace',8),async w=>assert.equal(stable(w,id).text,''));
+      await d.click(d.p);
+      await d.change('insert',()=>invoke('插入菜单','公式'),async()=>{
+        await d.observe(d.row+' mfrac');
+        const {slots}=await d.state();assert.equal(slots.length,2);assert.ok(slots.every(s=>s.blank));
+        assert.equal((await d.focus()).slot,slots[0].path);
+        await d.keypress('Tab',9);assert.equal((await d.focus()).slot,slots[1].path);
+        await d.keypress('Tab',9,8);assert.equal((await d.focus()).slot,slots[0].path);
+        await d.shot('empty-fraction');return slots;
+      });
+      await d.change('num',()=>d.type(0,'A'));
+      await d.change('den',()=>d.type(1,'B'));
+      await d.enter(1);await d.keypress('Tab',9);
+      const cursor=await d.cursor();
+      d.note('outside',{cursor,active:await d.focus(),selection:await d.check(()=>{
+        const s=getSelection(),f=s.focusNode;
+        return {ranges:s.rangeCount,collapsed:s.isCollapsed,focus:f?.nodeName,offset:s.focusOffset,
+          node:(f?.outerHTML??f?.parentElement?.outerHTML)?.slice(0,240)};
+      })});
+      assert.equal(cursor?.id,'word:para:'+id);
+      await d.change('body',()=>d.typing('文'),async w=>assert.equal(stable(w,id).text,'AB文'));
+      await d.change('reenter',()=>d.type(1,'C'));
+      const {word}=await d.cold('fraction');assert.equal(stable(word,id).text,'AC文');
+      assert.deepEqual(stable(word,ratio),stable(d.original,ratio));
+    };
+    if(key==='eqBlank'){
+      await verify(async()=>{await d.click(tab('insert'));await d.command('分式')});
+      d.finish('I109');return;
+    }
+    const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+    await runNativeMenu(c,key,verify);
+    d.finish(key==='nativeInsertTex'?'N081':'N080');return;
+  }
+  const [group,name,view,replacement,expected,code]={
+    eqScience:['数学公式','差的平方','(xᵢ−yᵢ)²','u','(ui−yi)2','I112'],
+    eqPhysics:['物理公式','匀加速度','v=v₀+at (m·s⁻¹)','u','v=u0+at (m·s−1)','I113'],
+    eqChemistry:['化学公式','水的合成','2H₂+O₂→2H₂O','4','4H2+O2→2H2O','I114'],
+  }[key];
+  const groupPreview=async(label,tag)=>{
+    await options(label);await d.observe(menu(name));
+    const text=await d.text(menu(name));
+    assert.ok(text.includes(view),text);d.note(tag,{label,text});await d.shot(tag);
+  };
+  const dismiss=async()=>{
+    for(let i=0;i<2&&await c.evaluate('!!document.querySelector(".menu[role=menu]")');i++)await d.keypress('Escape',27);
+    await unchanged();
+  };
+  if(key==='eqScience'){
+    await options('我的收藏');await d.observe(menu('暂无收藏')+':disabled');await d.shot('empty');await dismiss();
+    await options('管理收藏');await d.click(menu(name)+'[role=menuitemcheckbox]');await unchanged();
+    await groupPreview('我的收藏','favorite');await dismiss();
+    await groupPreview('我的收藏','retained');await dismiss();
+  }
+  await groupPreview(group,'choice');
+  await d.change('chosen',()=>d.click(menu(name)),async()=>{
+    const m=await d.state();d.note('tree',{m});await d.shot('chosen');return m;
+  });
+  await d.change('modified',()=>d.type(key==='eqPhysics'?1:0,replacement),async()=>{
+    const m=await d.state();d.note('revised',{m});
+    assert.equal(m.text,expected);
+    assert.equal(m.nodes.filter(n=>n.kind==='msub').length,key==='eqChemistry'?3:key==='eqScience'?2:1);
+    if(key==='eqChemistry')assert.ok(m.nodes.some(n=>n.kind==='mo'&&n.text==='→'));
+    else assert.equal(m.nodes.filter(n=>n.kind==='msup').length,1);
+    await d.shot('modified');return m;
+  });
+  await checkOther('science',[ratio]);d.finish(code,...(key==='eqScience'?['I115']:[]));
 }

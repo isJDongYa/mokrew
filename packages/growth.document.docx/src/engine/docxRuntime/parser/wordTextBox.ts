@@ -3,6 +3,7 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { nextListMarker, parseEastAsianLayout, parseRunProperties } from './word.part04.js';
 import { parseParagraphProperties } from './word.part03.js';
+import { wordArtPresets } from '@mokrew/docx-shared/word-art';
 import { paint } from './wordDiagramDrawing.js';
 
 const wsh = OOXML_NAMESPACE.wordprocessingShape;
@@ -18,18 +19,14 @@ const unsignedShort = value => /^\d{1,5}$/u.test(value ?? '') && Number(value) <
 const text = node => node?.children?.filter(child => child.kind === 'text').map(child => child.value).join('') ?? '';
 
 function wordArtEffects(properties) {
-    const { glyphOutline, glyphShadow } = parseRunProperties(properties);
-    const child = (node, name) => node && childOoxmlElements(node, OOXML_NAMESPACE.word2010, name)[0];
-    const attr = (node, name) => getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, name);
-    const shadow = child(properties, 'shadow');
-    const paint = child(shadow,'srgbClr'), color = attr(paint, 'val');
+    const { glyphOutline, glyphShadow, glyphFill, glyphReflection, glyphGlow } = parseRunProperties(properties);
     return {
+        ...(glyphFill ? { glyphFill } : {}),
+        ...(glyphReflection ? { glyphReflection } : {}),
+        ...(glyphGlow ? { glyphGlow } : {}),
         ...(glyphOutline ? { glyphOutline } : {}),
-        ...(glyphShadow ? { glyphShadow } : {}),
-        ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { shadowProperties:{
-            color:'#' + color, direction:Number(attr(shadow,'dir')) / 60_000 || 0,
-            distance:point(attr(shadow,'dist'),0), blur:point(attr(shadow,'blurRad'),0),
-            alpha:Number(attr(child(paint,'alpha'),'val') ?? 100_000) / 100_000 } } : {}),
+        ...(glyphShadow ? { glyphShadow:true } : {}),
+        ...(typeof glyphShadow==='object' ? {shadowProperties:glyphShadow} : {}),
     };
 }
 
@@ -66,6 +63,7 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
         const format = { ...(wordArt ? wordArtEffects(properties) : {}), ...(ruby?{ruby}:{}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
             ...(fontFamily ? { fontFamily } : {}),
             ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
+            ...(pick(properties,word,'rtl') ? {rightToLeft:explicit('rtl')} : {}),
             bold: explicit('b'), italic: explicit('i') };
         const result = [];
         let contents = '';
@@ -83,7 +81,7 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
     return { runs, ...(Object.keys(paragraphFormat).length ? {paragraphFormat} : {}), ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
 }
 
-export const wordArtPresets = ['textArchUp', 'textArchDown', 'textWave1'];
+export {wordArtPresets};
 
 export function wordArtPreset(shape) {
     const body = shape && wsp(shape, 'bodyPr');
@@ -92,7 +90,22 @@ export function wordArtPreset(shape) {
 }
 
 export function wordArtTextNode(shape) {
-    if (!wordArtPreset(shape)) return undefined;
+    return wordArtPreset(shape) ? singleTextNode(shape) : undefined;
+}
+
+// Leave linked stories, rich paragraphs and text-box shapes with the story editor.
+export function wordShapeTextNode(shape) {
+    if (shape?.name.namespaceUri !== wsh || !['0','false'].includes(prop(wsp(shape,'cNvSpPr'),'txBox'))
+        || wsp(shape,'linkedTxbx') || prop(wsp(shape,'txbx'),'id') !== undefined) return;
+    const body = wsp(shape,'bodyPr');
+    if (prop(body,'anchor') !== 'ctr' || (prop(body,'vert') ?? 'horz') !== 'horz' || pick(body,drawing,'prstTxWarp')) return;
+    const paragraph = pick(pick(wsp(shape,'txbx'),word,'txbxContent'),word,'p');
+    const style = pick(paragraph,word,'pPr');
+    if (prop(pick(style,word,'jc'),'val') !== 'center' || pick(style,word,'numPr')) return;
+    return singleTextNode(shape);
+}
+
+function singleTextNode(shape) {
     const initial = wsp(shape, 'txbx');
     const contents = pick(initial, word, 'txbxContent');
     const items = children(contents);
@@ -108,7 +121,8 @@ export function wordArtTextNode(shape) {
 
 export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
     if (!drawingElement) return;
-    const shapes = findOoxmlElements(drawingElement, wsh, 'wsp');
+    const shapes = drawingElement.name?.namespaceUri===wsh && drawingElement.name.localName==='wsp'
+        ? [drawingElement] : findOoxmlElements(drawingElement, wsh, 'wsp');
     if (shapes.length !== 1) return;
     const shape = shapes[0];
     const initial = wsp(shape, 'txbx');
@@ -146,7 +160,10 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
         return parsed;
     };
     return {
-        ...(story !== undefined && sequence !== undefined && (!linked || sequence > 0) ? { story, sequence } : {}),
+        ...(story !== undefined ? {story, sequence} : {}),
+        ...(linked && (initial || story===undefined || !sequence)
+            || initial && story===undefined && prop(initial,'id')!==undefined ? {invalidLink:true} : {}),
+        ...(editable && wordShapeTextNode(shape) ? { shapeLabel:true } : {}),
         paragraphs: paragraphs.map(readParagraph),
         simple: simple || Boolean(wordArtTextNode(shape)), editable, continuation: Boolean(linked),
         ...(preset ? { wordArtPreset: preset } : {}),
@@ -162,4 +179,9 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
         lineWidth: Math.max(0, point(prop(line, 'w'), 0.75)),
         geometry: prop(pick(surface, drawing, 'prstGeom'), 'prst') ?? 'rect',
     };
+}
+
+export function shapeCaption(story) {
+    const run = story?.shapeLabel && story.paragraphs[0]?.runs[0];
+    if (run) return {...run, insets:story.insets};
 }

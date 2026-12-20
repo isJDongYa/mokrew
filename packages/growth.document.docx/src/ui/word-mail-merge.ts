@@ -1,17 +1,20 @@
-import type { WordWorkbench } from './word-workbench.js';
-import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings } from './word-settings.js';
+import type { WordWorkbench } from './word-workbench.js';
 
 type MergeSource = { kind: string; recipientProblem: string; sourceName: string; partPath: string; columns: string[]; rows: string[][]; mappings: Fields; excluded: Set<number> };
-type MergeActions = {
+export type WordMergeActions = {
   snapshot: () => Fields;
   revision: () => number | undefined;
   reload: () => Promise<void>;
   shadeFields: (visible:boolean) => void;
   rememberSelection: () => (() => void) | undefined;
+  pickSource: (revision: number | undefined, accept: (source: Fields) => Promise<void>) => void;
+  worksheet: (request: Fields) => Promise<Fields>;
+  separate: (request: Fields) => void;
   export: (request: Fields) => Promise<Fields>;
   print: (snapshot: Fields) => Promise<void>;
 };
@@ -35,7 +38,7 @@ function readSource(value: Fields): MergeSource {
   };
 }
 
-export function createWordMailMerge(view: WordWorkbench, actions: MergeActions) {
+export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActions) {
   const tools = view.tools;
   const local = tools.label.bind(tools);
   let sourcePath = '';
@@ -278,11 +281,11 @@ export function createWordMailMerge(view: WordWorkbench, actions: MergeActions) 
     const sourceNotice = source.kind && !table
       ? element('span', 'word-merge-source-notice', source.recipientProblem ? problem : source.sourceName) : undefined;
     const imported = tools.action(['选择收件人数据源', 'Select recipient source'], 'database', anchor => {
-      const caption = ['选择 CSV／TSV 收件人文件', 'Select a CSV or TSV recipient file'] as const;
-      view.file(caption, anchor, ['csv', 'tsv'], async data => {
+      const connect = async ({sourceName, dataBase64}: Fields) => {
+        if (actions.revision() !== revision) throw new Error(local(['文档已变更，请重新选择收件人。','The document changed. Select recipients again.']));
         const previous = currentSource().mappings;
         active = false;
-        await tools.dispatch({ kind: 'word.setMailMergeSource', sourceName: data.name, dataBase64: data.base64 });
+        await tools.dispatch({ kind: 'word.setMailMergeSource', sourceName, dataBase64 });
         resetSelection();
         const next = currentSource().mappings;
         await paint();
@@ -291,6 +294,14 @@ export function createWordMailMerge(view: WordWorkbench, actions: MergeActions) 
           '更换数据源后，请重新核对以下字段的映射。' + reset.map(role => roleLabels[role] ?? role).join('、'),
           'Check these field mappings after changing the source. ' + reset.join(', '),
         ]));
+      };
+      actions.pickSource(revision, async source => {
+        if (!source.workbook) return connect(source);
+        const sheets = records(source.sheets).map(sheet=>({value:stringValue(sheet.id),label:stringValue(sheet.name)}));
+        tools.app.form(anchor, [{ id:'sheet',label:local(['工作表','Worksheet']),value:sheets[0]?.value,options:sheets }],
+          async values => connect(await actions.worksheet({
+            workbook:source.workbook, version:source.version, sheetId:values.sheet, revision,
+          })));
       });
     }, { disabled: protectedFile });
     const disconnect = tools.action(['断开收件人数据源', 'Disconnect recipient source'], 'unlink', () => tools.app.act(async () => {
@@ -442,6 +453,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: MergeActions) 
     });
     status.append(jump,element('span','',rows.length?' / '+rows.length:''));
     const finish = (label: readonly [string, string], icon: string, destination: string) => tools.action(label, icon, anchor => withAnswers(anchor, word, rows, async fillInAnswers => {
+      if (destination === 'directory') return actions.separate({ rows, revision, fillInAnswers });
       const output = await actions.export({ destination, rows, index, revision, fillInAnswers });
       if (destination === 'print') await actions.print(output); else download(output);
     }), { disabled: !rows.length || protectedFile });
@@ -463,6 +475,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: MergeActions) 
         tools.command(['问候语', 'Greeting line'], 'quote', table ? insert('GREETINGLINE', '«GreetingLine»') : undefined), greetingSettings),
       tools.group(['预览', 'Preview'], preview,first,back,status,record,last),
       tools.group(['完成合并', 'Finish merge'], finish(['生成一个文档', 'Generate one document'], 'file-output', 'combined'),
+        finish(['合并到不同新文档', 'Merge to separate files'], 'folder-output', 'directory'),
         finish(['生成独立文档', 'Generate separate documents'], 'files', 'separate'), finish(['打印所选收件人', 'Print selected recipients'], 'printer', 'print'),
         emails, envelope),tools.group(['关闭','Close'],close));
   }

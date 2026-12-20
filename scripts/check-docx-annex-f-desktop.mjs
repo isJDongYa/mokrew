@@ -29,6 +29,11 @@ export async function checkDocxAnnexFArt(context) {
       return tiles.length === 8 && tiles.every(tile => {
         const img = tile.querySelector('img');
         const rect = tile.getBoundingClientRect();
+        const side = tile.dataset.wordPageBorderArt;
+        const { width, height } = getComputedStyle(tile);
+        const twentyPoints = css => Math.abs(parseFloat(css) - 20*4/3) < .02;
+        if (side !== 'top' && side !== 'bottom' && !twentyPoints(width)) return false;
+        if (side !== 'left' && side !== 'right' && !twentyPoints(height)) return false;
         return img?.complete && img.naturalWidth > 0 && getComputedStyle(tile).backgroundImage.includes('/office-art-borders/') && rect.width > 5 && rect.height > 5;
       });
     })()`), 'the eight official artwork images actually paint for ' + style);
@@ -59,10 +64,19 @@ export async function checkDocxAnnexFArt(context) {
     await valueOf('.form-popover textarea', 'Annex F artwork retained after native edit.');
     await click('.form-popover form button[type=submit]');
     await waitForForm();
+    const text='Annex F artwork retained after native edit.';
+    const check=present=>until(()=>evaluate(`[...document.querySelectorAll('${paper} p')].some(n=>n.textContent===${JSON.stringify(text)})===${present}`),'body sentence and artwork history');
+    await check(true);
+    for(const [label,present] of [['撤销',false],['重做',true]]){
+      await hit('check native art history '+label,'.document-ribbon button[aria-label="'+label+'"]:enabled');
+      await check(present);
+      await inspect(1,...named[0],true);
+    }
     await saveDocument();
     assert.deepEqual(nativeBorderXml(path), before);
     if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, file.replace('.docx', '-edited.docx')));
     await reopenSavedOffice(file, paper);
+    await check(true);
     for (const [index, [style, archiveName]] of named.entries()) {
       await inspect(index + 1, style, archiveName, false);
       await shot('docx-44-annex-f-' + style + '-' + file.split('-')[2]);

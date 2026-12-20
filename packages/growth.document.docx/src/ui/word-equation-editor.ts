@@ -102,6 +102,30 @@ export function createWordEquationEditor(host: EquationHost) {
   function locateWordEquation(address: WordEquationAddress): HTMLElement | null {
     return documentRoot.querySelector(`[data-paragraph="${CSS.escape(address.paragraphId)}"] [data-word-equation-ordinal="${address.ordinal}"]`);
   }
+  function preserveFocus(): (() => void) | undefined {
+    const active = documentRoot.ownerDocument.activeElement;
+    if (!active || !documentRoot.contains(active)) return;
+    const address = wordEquationAddress(active);
+    if (!address) return;
+    const path = active.getAttribute('data-word-math-slot');
+    const draft = active instanceof HTMLInputElement && active.matches('.word-equation-linear')
+      ? [active.selectionStart, active.selectionEnd, active.selectionDirection ?? undefined] as const : undefined;
+    if (!path && !draft && !active.hasAttribute('data-word-equation-ordinal')) return;
+    return () => {
+      const frame = locateWordEquation(address);
+      if (path) frame?.querySelector<MathMLElement>('[data-word-math-slot="' + CSS.escape(path) + '"]')?.focus({ preventScroll: true });
+      else if (draft) {
+        const input = frame?.querySelector('input');
+        input?.focus({ preventScroll: true });
+        input?.setSelectionRange(...draft);
+      } else frame?.focus({ preventScroll: true });
+    };
+  }
+  function discardDraft(address: WordEquationAddress): void {
+    equationModes.discard(address);
+    host.refresh();
+    revealWordEquation(address, true);
+  }
   function revealWordEquation(address: WordEquationAddress, focus?: boolean): void {
     const node = locateWordEquation(address);
     if (!node) return;
@@ -181,7 +205,7 @@ export function createWordEquationEditor(host: EquationHost) {
   }
   return {
     address: wordEquationAddress, move: moveWordEquationSlot, editSlot: editWordEquationSlot,
-    switchView: switchWordEquationView, ribbon,
+    switchView: switchWordEquationView, ribbon, preserveFocus, discardDraft,
     render: {
       linear: equationModes.edit, selectedTerm: host.term, reveal: revealWordEquation,
       switchToLinear: (address: WordEquationAddress) => switchWordEquationView(true, address),

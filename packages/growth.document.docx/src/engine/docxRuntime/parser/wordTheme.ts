@@ -1,6 +1,7 @@
 import { readThemeFormats, type ThemeFormats } from './wordThemeFormats.js';
+import { docxSharedValue } from '../ast/sharedValues.js';
 import { themeDrawingOptions } from '../wordDrawingOptions.js';
-import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
 export const wordThemeSlots = ['dk1','lt1','dk2','lt2','accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink'] as const;
 export type WordThemeSlot = typeof wordThemeSlots[number];
@@ -29,6 +30,8 @@ type WordThemeDocument = { children?: { kind: string; name?: XmlName }[] };
 type WordThemePalette = {
   palette: Record<WordThemeSlot,string>;
   authored: boolean;
+  family?: { name: string; id: string; variantId: string };
+  obsoleteId?: string;
   colorName?: string;
   fontName?: string;
   formats?: ThemeFormats;
@@ -42,7 +45,62 @@ export function wordThemeRoot(document: unknown): WordThemeElement | undefined {
   return root as WordThemeElement | undefined;
 }
 
-export function parseWordThemePalette(document: unknown, mapping: WordThemeElement | undefined): WordThemePalette {
+export const themeNamespace = 'http://schemas.microsoft.com/office/thememl/2012/main';
+
+function themeGuid(node: WordThemeElement, namespace: string, key: string) {
+  const value = getOoxmlAttribute(node,namespace,key);
+  return typeof value==='string' && docxSharedValue('Guid',value,node.name.namespaceUri===OOXML_NAMESPACE.strictDrawingml)
+    ? value.trim() : undefined;
+}
+
+// The deprecated qualified id on the theme is independent of the family's local id and vid.
+export function obsoleteThemeId(root: WordThemeElement) {
+  return themeGuid(root,themeNamespace,'id');
+}
+
+export function removeObsoleteThemeId(root: WordThemeElement, expected: string) {
+  if (obsoleteThemeId(root)!==expected) throw new Error('The original theme identifier is missing or has changed');
+  setOoxmlAttribute(root,ooxmlName('','id',themeNamespace),undefined);
+}
+
+function themeFamily(root: WordThemeElement) {
+  const ns = root.name.namespaceUri;
+  const lists = childOoxmlElements(root,ns,'extLst');
+  if (lists.length!==1) return;
+  const matches: WordThemeElement[] = [];
+  for (const ext of childOoxmlElements(lists[0],ns,'ext')) {
+    const children = childOoxmlElements(ext,undefined,undefined);
+    const uri = getOoxmlAttribute(ext,'','uri')?.trim();
+    // Office-authored themes also use a GUID for this same extension slot.
+    if (children.length!==1 || uri!==themeNamespace && uri?.toUpperCase()!=='{05A4C25C-085E-4340-85A3-A5531E510DB2}') continue;
+    const node = children[0];
+    if (node.name.namespaceUri===themeNamespace && node.name.localName==='themeFamily') matches.push(node);
+  }
+  if (matches.length!==1) return;
+  const family = matches[0]!;
+  const children = childOoxmlElements(family,undefined,undefined);
+  if (children.length>1 || children.length && (children[0].name.namespaceUri!==themeNamespace || children[0].name.localName!=='extLst')) return;
+  const name = getOoxmlAttribute(family,'','name');
+  const id = themeGuid(family,'','id'), variantId = themeGuid(family,'','vid');
+  if (typeof name==='string' && id && variantId) return {name,id,variantId};
+}
+
+// The document maps references, never the slots displayed by the palette editor.
+// Resolve every destination against the original scheme, including swaps.
+const drawingRoles: Record<string,string> = {
+  text1:'tx1', background1:'bg1', text2:'tx2', background2:'bg2',
+  hyperlink:'hlink', followedHyperlink:'folHlink',
+};
+function drawingColors(palette:WordThemePalette['palette'], mappings:WordThemePalette['mappings']) {
+  const effective:Record<string,string> = {...palette};
+  for (const [role,destination] of Object.entries(mappings)) {
+    const slot = wordSlotNames[destination] ?? destination;
+    if (Object.hasOwn(palette,slot)) effective[drawingRoles[role] ?? role] = palette[slot as WordThemeSlot];
+  }
+  return effective;
+}
+
+export function parseWordThemePalette(document: unknown, mapping: WordThemeElement | undefined) {
   const palette = { ...wordDefaultPalette };
   const root = wordThemeRoot(document);
   const ns = root?.name.namespaceUri;
@@ -56,15 +114,22 @@ export function parseWordThemePalette(document: unknown, mapping: WordThemeEleme
     const value = getOoxmlAttribute(paint,undefined,paint?.name.localName === 'sysClr' ? 'lastClr' : 'val');
     palette[name] = hex(value) ?? palette[name];
   }
-  return {
+  const family = root && themeFamily(root);
+  const obsoleteId = root && obsoleteThemeId(root);
+  const mappings:Record<string,string> = Object.fromEntries(Object.entries(mappingKeys).flatMap(([name,key]) => {
+    const value = mapping && getOoxmlAttribute(mapping,mapping.name.namespaceUri,key);
+    return value ? [[name,value]] : [];
+  }));
+  const drawingPalette = drawingColors(palette,mappings);
+  const themePalette:WordThemePalette = {
+    ...(family ? {family} : {}),
+    ...(obsoleteId ? {obsoleteId} : {}),
     ...(root ? { drawingOptions:themeDrawingOptions(root) } : {}),
-    ...(format ? { formats:readThemeFormats(format,palette) } : {}),
+    ...(format ? { formats:readThemeFormats(format,drawingPalette) } : {}),
     palette, authored: Boolean(colors), colorName: getOoxmlAttribute(colors,undefined,'name'), fontName: getOoxmlAttribute(fonts,undefined,'name'),
-    mappings: Object.fromEntries(Object.entries(mappingKeys).flatMap(([name,key]) => {
-      const value = mapping && getOoxmlAttribute(mapping,mapping.name.namespaceUri,key);
-      return value ? [[name,value]] : [];
-    })),
+    mappings,
   };
+  return {themePalette,drawingPalette};
 }
 
 export function resolveWordThemeColor(theme: WordThemePalette | undefined, token: string | undefined, tint?: string, shade?: string): string | undefined {
@@ -87,4 +152,35 @@ export function resolveWordThemeColor(theme: WordThemePalette | undefined, token
   const channel = (color: number) => Math.round(255 * (shift + (span ? (color - min) * spread / span : 0)))
     .toString(16).padStart(2,'0').toUpperCase();
   return [r,g,b].map(channel).join('');
+}
+
+type SurfaceInk = {
+  color?: string; themeColor?: string; themeTint?: string; themeShade?: string;
+  themeFill?: string; themeFillTint?: string; themeFillShade?: string;
+};
+type Surface = { borders?: Record<string,SurfaceInk>; shading?: SurfaceInk };
+
+// Apply the palette after style inheritance. The original direct and style
+// records still carry their authored fallback colors for editing and saving.
+export function themedWordSurface<T extends Surface>(theme: WordThemePalette | undefined, source: T): T {
+  if (!theme?.authored) return source;
+  const ink = (v: SurfaceInk) => resolveWordThemeColor(theme,v.themeColor,v.themeTint,v.themeShade);
+  let result = source;
+  if (source.borders) {
+    let edges = source.borders;
+    for (const [side,edge] of Object.entries(edges)) {
+      const color = ink(edge);
+      if (!color) continue;
+      if (edges === source.borders) edges = {...edges};
+      edges[side] = {...edge,color:'#'+color};
+    }
+    if (edges !== source.borders) result = {...result,borders:edges};
+  }
+  const shade = source.shading;
+  if (shade) {
+    const color = ink(shade);
+    const fill = resolveWordThemeColor(theme,shade.themeFill,shade.themeFillTint,shade.themeFillShade);
+    if (color || fill) result = {...result,shading:{...shade,...(color?{color:'#'+color}:{}),...(fill?{fill:'#'+fill}:{})}};
+  }
+  return result;
 }

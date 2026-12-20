@@ -1,4 +1,5 @@
 import { tree } from './document-check.mjs';
+import { hasWorkbookEditor } from './pptx-checks/support/chart-sources.mjs';
 // Local chart round trips. Export with:
 // node scripts/pptx-chart-workbook.mjs input.pptx slideId shapeId new.xlsx
 // Edit the chart's source in a spreadsheet editor, then copy the actual chart
@@ -11,10 +12,15 @@ import { pathToFileURL } from 'node:url';
 import { unzipSync, zipSync } from 'fflate';
 
 const load=(pkg,file)=>import(pathToFileURL(join(tree,'node_modules/@mokrew',pkg,'dist',file)));
-const {createXlsxDocumentSession}=await load('growth.document.xlsx','engine/xlsxRuntime/session.js');
+const xlsx=hasWorkbookEditor(tree)?await load('growth.document.xlsx','engine/xlsxRuntime/session.js'):undefined;
 const {parseChartWorkbookAst}=await load('document','drawing/chartWorkbook.js');
 const {sheetSeriesCell,sheetRange}=await load('document','sheet-layout.js');
 const {parseOoxmlXml,serializeOoxmlXml}=await load('document','opc/ooxml/xmlAst.js');
+
+function openPlottedWorkbook(bytes) {
+  assert.ok(xlsx,'Worksheet plot exchange requires an installation with XLSX');
+  return xlsx.createXlsxDocumentSession('Chart.xlsx',bytes);
+}
 
 export function seriesData(series) {
   return series.map(({name,nameFormula,categoryFormula,valueFormula,categories,values})=>
@@ -71,7 +77,7 @@ export function reconcilePlottedWorkbook(session,slideId,originalId,pastedId,fil
 
 // Independently check both the native plot and the worksheet it references.
 export function readPlottedWorkbook(bytes) {
-  const book=createXlsxDocumentSession('Chart.xlsx',bytes);
+  const book=openPlottedWorkbook(bytes);
   try {
     const sheets=book.readWorkbookView({view:'workbench'}).workbook.sheets;
     const drawings=sheets.flatMap(s=>s.drawings.filter(d=>d.chart));
@@ -134,7 +140,7 @@ export function exportPlottedWorkbook(session,slideId,shapeId) {
   // Explicit export boundary. Read the parts from this generation only,
   // including any edits that have not yet been saved to disk.
   const parts=unzipSync(session.serialize({archiveMode:'full'}));
-  const book=createXlsxDocumentSession('Chart.xlsx',parts[chart.sourceWorkbook.partPath]);
+  const book=openPlottedWorkbook(parts[chart.sourceWorkbook.partPath]);
   try {
     const sheet=book.ast().workbook.sheets.find(s=>s.name===target);
     assert.ok(sheet);

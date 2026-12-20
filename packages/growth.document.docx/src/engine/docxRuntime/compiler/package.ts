@@ -51,7 +51,7 @@ type DocxPackageSnapshot = {
 };
 
 export function compileDocxArchive(ast: DocxPackageSnapshot, resources: ReadonlyMap<string, Uint8Array>,
-  mode: CompilationMode = 'incremental', reuse?: { entries: ReadonlyMap<string, Uint8Array>; compressed: ReadonlyMap<string, OoxmlCompressedPart> }) {
+  mode: CompilationMode = 'incremental', reuse?: { entries: ReadonlyMap<string, Uint8Array>; compressed: ReadonlyMap<string, OoxmlCompressedPart> },level:6|9=6) {
   docxStage('compile-archive', mode);
   if (mode === 'full' && ast.container.signatureInspection.signatures.length) {
     throw new Error('Remove digital signatures before fully compiling this DOCX');
@@ -113,7 +113,7 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
     docxStage('reuse-parts', output.reusedParts.length);
     return output.bytes;
   }
-  return writeOoxmlArchive(entries);
+  return writeOoxmlArchive(entries,{level});
 }
 
 function validateCompiledTargets(entries: ReadonlyMap<string, Uint8Array>, model: ReturnType<typeof readDocxPackageModel>['model'],

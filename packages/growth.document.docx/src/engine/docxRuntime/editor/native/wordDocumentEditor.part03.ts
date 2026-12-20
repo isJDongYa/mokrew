@@ -1,8 +1,10 @@
 // @ts-nocheck
+import { createOfficeMath } from '@mokrew/document/opc/ooxml/office-math';
+import { reidentifyWordText } from './wordIdentifiers.js';
 import { extendedSymbol, setExtendedSymbol } from '../../wordExtendedSymbol.js';
 import { usesIntrinsicResult } from '../../wordIntrinsicFields.js';
 import { cacheNamespace } from '../../fieldCache.js';
-import { parseWordFieldInstruction } from '../../wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part03.mjs
 import { readWordInteractiveField } from '../../wordInteractiveFields.js';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';
@@ -21,7 +23,7 @@ import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { wordVisibleTextValue, usedWordRevisionIds, validatedRevisionMetadata, isEditableTextContainer, nextNumericId } from './wordDocumentEditor.part05.js';
 import { createRun } from './wordDocumentEditor.part06.js';
 import { ensureWordChild, directWordChild, wordElement, wordAttribute, wordName, attribute, ensureNamespace, isWord,
-  removeNode, findParent, findAncestor, visit, relationshipPartPath, randomWordId } from './wordDocumentEditor.part09.js';
+  removeNode, findParent, findAncestor, visit, relationshipPartPath } from './wordDocumentEditor.part09.js';
 
 function protectedComplexFieldBoundary(context, children, offset, textLength = wordVisibleTextLength) {
     const stack = [];
@@ -899,6 +901,7 @@ function enumerateWordMathTargets(context) {
 function createWordMathExpression(context, expression, depth = 0) {
     if (depth > 32) throw new RangeError('DOCX equation nesting exceeds 32 levels');
     if (!depth) ensureNamespace(context.root, 'm', wordMathNamespace(context));
+    if (expression.kind === 'unicodeMath') return createOfficeMath(wordMathNamespace(context), expression.text);
     const argument = (value, label) => value && typeof value === 'object' && !Array.isArray(value)
         ? createWordMathExpression(context, value, depth + 1).children
         : [mathTextRun(context, validatedMathText(value, label))];
@@ -1490,7 +1493,7 @@ function moveWordParagraphs(context, command, trackChanges) {
     const destinationParagraphs = sourceParagraphs.map((paragraph) => {
         markMovedParagraph(context, paragraph, 'moveFrom', nextId, author, date);
         const destination = cloneOoxmlNode(paragraph);
-        setOoxmlAttribute(destination, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), randomWordId());
+        reidentifyWordText(destination);
         replaceMovedParagraphKind(context, destination, 'moveFrom', 'moveTo', nextId, author, date);
         return destination;
     });

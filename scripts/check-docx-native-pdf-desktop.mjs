@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync,writeFileSync} from 'node:fs';
+import {chmodSync,copyFileSync,mkdtempSync,readdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
+import {assertTestCopy} from './check-docx-t021-desktop.mjs';
 import {join} from 'node:path';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
 import {unzipSync} from 'fflate';
@@ -115,7 +116,7 @@ async function inspect(bytes,paper,id,save,all=false){
     return {labels,info:meta.info,pages:detail,outlines};
   }finally{await task.destroy()}
 }
-async function run(c,key,file=book,projection){
+export async function run(c,key,file=book,projection){
   const d=await layoutRibbonScenario(c,key,file,projection);
   const path=join(c.project,file);
   let initial,before,original,pages;
@@ -187,7 +188,7 @@ async function run(c,key,file=book,projection){
 }
 
 
-function verifyBook(result,indexes){
+export function verifyBook(result,indexes){
   const titles=['北湾观测站运行手册','设备交接','数据核对','巡检路线','异常复核','结案归档'];
   assert.deepEqual(result.paper.map(s=>s.index),indexes);
   for(const [i,p] of result.pages.entries()){
@@ -718,4 +719,208 @@ export async function npNamed(c){
   assert.deepEqual(selected,only.outlines);
   assert.ok(all.outlines.length>selected.length);
   await d.finish('P024');
+}
+
+export const folderFixtures=[book,mixed];
+const folderDlg=dlg+' .word-pdf-folders[open]';
+const row=i=>folderDlg+' .word-pdf-file:nth-child('+i+')';
+const control=(i,label)=>row(i)+' [aria-label='+q(label)+']';
+const picker='.path-picker[open]';
+const folderClick=(d,text)=>d.click(folderDlg+' '+btn(text));
+const pdfs=path=>readdirSync(path).filter(n=>/\.pdf$/iu.test(n)).sort();
+const directoryProof=path=>{
+  const bytes=readFileSync(path),{ino,mtimeMs}=statSync(path);
+  return {path,ino,mtimeMs,sha256:sha(bytes),length:bytes.length};
+};
+async function navigatePicker(c,d,path){
+  await d.observe(picker+' .path-picker-list[aria-busy="false"]');
+  await d.check((selector,path)=>{
+    const n=document.querySelector(selector);
+    n.value=path;n.form.requestSubmit();
+  },picker+' .path-picker-toolbar input',path);
+  await c.waitForFolder(path);
+}
+async function folderQueue(c,d,prefix=''){
+  await d.click(dlg+' '+btn('输出到文件夹…'));
+  await d.observe(row(1));await d.observe(folderDlg+' '+btn('开始输出')+':enabled');
+  const state=async label=>{
+    label=prefix+label;
+    const result=await d.check(sel=>{
+      const root=document.querySelector(sel),choice=n=>root.querySelector('input[value="'+n+'"]').checked;
+      return {original:choice('original'),custom:choice('custom'),
+        path:root.querySelector('.word-pdf-destination').textContent,
+        summary:root.querySelector('.word-pdf-summary').textContent,
+        rows:Array.from(root.querySelectorAll('.word-pdf-file'),entry=>{
+          const name=entry.querySelector('strong');
+          const [base,range,quality]=entry.querySelectorAll('input,select');
+          return {name:name.textContent,path:name.title,base:base.value,range:range.value,quality:quality.value,
+            locked:[base,range,quality].every(x=>x.disabled),state:entry.dataset.state??'new',result:entry.querySelector('output').textContent};
+        })};
+    },folderDlg);
+    d.note(label,result);await d.shot(label);return result;
+  };
+  const initial=await state('folder-defaults');
+  assert.ok(initial.original&&!initial.custom);
+  assert.equal(initial.rows.length,1);
+  assert.deepEqual(initial.rows[0],{name:book,path:join(c.project,book),base:book.slice(0,-5),range:'1-6',quality:'standard',locked:false,state:'new',result:''});
+  const change=(i,label,value)=>d.change(control(i,label),value,'input');
+  const run=async(expected,retry=false)=>{
+    const label=retry?'重试未完成的文件':'开始输出';
+    await d.observe(folderDlg+' '+btn(label)+':enabled:not([hidden])');
+    await folderClick(d,label);
+    await c.until(()=>d.check((sel,states)=>{
+      const root=document.querySelector(sel);
+      return !root.querySelector('.word-pdf-queue').inert&&
+        states.every((value,index)=>root.querySelectorAll('.word-pdf-file')[index]?.dataset.state===value);
+    },folderDlg,expected),'folder output '+expected.join('/')).catch(async error=>{await state('unexpected');throw error});
+    const result=await state(retry?'retried':'first-attempt');
+    assert.deepEqual(result.rows.map(r=>r.locked),expected.map(s=>s==='complete'));
+    for(const r of result.rows)if(r.state==='failed')assert.match(r.result,/输出失败/u);
+    return result;
+  };
+  const close=async()=>{
+    await folderClick(d,'关闭');
+    await c.until(async()=>!await d.has(folderDlg),'return to single file PDF');
+    await d.ready();assert.deepEqual(await d.jobs(),[]);
+  };
+  const verify=async(path,paper,tag)=>{
+    const proof=directoryProof(path),bytes=readFileSync(path);
+    assert.equal(bytes.subarray(0,5).toString(),'%PDF-');
+    const save=(file,data)=>{if(c.savedChecklistSamples)writeFileSync(join(c.savedChecklistSamples,file),data)};
+    save(tag+'.pdf',bytes);
+    const result=await inspect(bytes,paper,tag,save,true);
+    d.note(tag,{proof,paper,...result});
+    return {...result,paper};
+  };
+  return {initial,change,state,run,close,verify};
+}
+
+// A second real document is opened through the file menu from its own
+// working directory. Only that directory becomes read-only during export.
+export async function npMultiple(c){
+  const d=await run(c,'np-multiple');
+  const reference=assertTestCopy(c.project,mixed),id=await c.activeDocument();
+  const dir=mkdtempSync(join(c.project,'secondary-')),copy=join(dir,mixed);
+  copyFileSync(join(c.project,mixed),copy);
+  const before=directoryProof(copy);assert.equal(before.sha256,reference.hash);
+  await d.click(ribbon+'.office-file-menu');await d.click('[role=menuitem][aria-label="打开"]');
+  await d.click('.word-open-document[open] '+btn('浏览'));
+  await navigatePicker(c,d,dir);
+  const selected=picker+' .path-picker-row[data-path='+q(copy)+']';
+  await d.click(selected);await d.observe(selected+'[aria-selected="true"]');
+  await d.click(picker+' .path-picker-accept:enabled');
+  await c.until(async()=>!await d.has(picker)&&(await d.status()).path===copy,'secondary draft path');
+  await d.observe(body);
+  const edit='button.document-mode[aria-label="编辑"]';
+  if(await d.has(edit))await d.click(edit);
+  const peer=await d.status();assert.notEqual(peer.id,id);
+  await d.click(ribbon+btn('导出 PDF'));await d.ready();
+  const pages=await d.check(printed);
+  const k=pages.findIndex(p=>p.size[0]!==pages[0].size[0]);assert.ok(k>0);
+  const other=pages.slice(k-1,k+1);
+  d.note('mixed-reference',{copy:before,peer:peer.id,revision:peer.revision,pages:other});
+  await d.shot('mixed-reference');await d.click(dlg+' '+btn('关闭'));
+  await c.until(async()=>!await d.has(dlg),'close reference preview');
+  await d.click('.tab[data-document-id='+q(id)+'] button.title');
+  await c.until(async()=>await c.activeDocument()===id,'return to primary document');
+  await d.observe(body);await d.open();
+  const first=(await d.check(printed)).slice(1,3),batch=await folderQueue(c,d);
+  const add=async()=>{
+    await d.observe(folderDlg+' '+btn('添加文件')+':enabled');
+    await folderClick(d,'添加文件');await d.observe(row(2));
+    await d.observe(folderDlg+' '+btn('添加文件')+':disabled');
+    assert.equal(await d.read(row(2)+' strong','title'),copy);
+  };
+  await batch.change(1,'输出文件名','book-pages');await batch.change(1,'页范围','2-3');
+  await batch.change(1,'图片质量','high');
+  await add();await d.click(row(2)+' '+btn('移除文件'));assert.ok(!await d.has(row(2)));
+  await add();await batch.change(2,'输出文件名','section-pages.pdf');
+  await batch.change(2,'页范围','1-'+(pages.length+1));
+  await d.observe(folderDlg+' '+btn('开始输出')+':disabled');
+  assert.equal(await d.read(control(2,'页范围'),'ariaInvalid'),'true');
+  await batch.change(2,'页范围',k+'-'+(k+1));
+  await batch.change(2,'图片质量','low');
+  const plan=await batch.state('per-file-settings');
+  assert.deepEqual(plan.rows.map(r=>[r.name,r.range,r.base,r.quality]),[
+    [book,'2-3','book-pages','high'],[mixed,k+'-'+(k+1),'section-pages.pdf','low']]);
+  assert.deepEqual(pdfs(dir),[]);
+  const main=join(c.project,'book-pages.pdf'),second=join(dir,'section-pages.pdf');
+  const old=pdfs(c.project);assert.ok(!old.includes('book-pages.pdf'));
+  const mode=statSync(dir).mode&0o777;
+  try{
+    chmodSync(dir,0o555);
+    const attempt=await batch.run(['complete','failed']);
+    assert.equal(attempt.rows[0].result,main);assert.deepEqual(pdfs(dir),[]);
+    assert.deepEqual(pdfs(c.project),[...old,'book-pages.pdf'].sort());
+  }finally{chmodSync(dir,mode)}
+  const complete=directoryProof(main);
+  const retried=await batch.run(['complete','complete'],true);
+  assert.deepEqual(retried.rows.map(r=>r.result),[main,second]);
+  assert.deepEqual(pdfs(c.project),[...old,'book-pages.pdf'].sort());
+  assert.deepEqual(pdfs(dir),['section-pages.pdf']);
+  assert.deepEqual(directoryProof(main),complete);
+  verifyBook(await batch.verify(main,first,'multiple-book'),[2,3]);
+  const print=await batch.verify(second,other,'multiple-mixed');
+  assert.notDeepEqual(print.pages[0].size,print.pages[1].size);
+  for(const [i,p] of print.pages.entries()){
+    assert.ok(p.matches.length);assert.ok(clean(p.text).includes(clean(other[i].header)));
+    assert.ok(!clean(p.text).includes('北湾观测站运行手册'));
+  }
+  const after=await c.host.runtime.dispatch('document.status',{id:peer.id});
+  assert.equal(after.revision,peer.revision);assert.equal(after.dirty,peer.dirty);
+  assert.deepEqual(directoryProof(copy),before);assert.equal(reference.check(),reference.hash);
+  await batch.close();await d.finish('P002');
+}
+
+export async function npFolders(c){
+  const d=await run(c,'np-folders');
+  const folder=mkdtempSync(join(c.project,'destination-'));
+  const old=pdfs(c.project),leaf='selected-pages.pdf',source=join(c.project,leaf),original=join(folder,leaf);
+  assert.ok(!old.includes(leaf));
+  await d.open();
+  const paper=(await d.check(printed)).slice(1,2);
+  const choose=async(cancel=false,stage='source')=>{
+    await folderClick(d,'选择目录…');await navigatePicker(c,d,folder);
+    await d.shot(cancel?stage+'-cancel-picker':'choose-picker');
+    await d.click(cancel?picker+' '+btn('取消'):picker+' .path-picker-accept:enabled');
+    await c.until(async()=>!await d.has(picker),'return to folder queue');await d.idle();
+  };
+  const first=await folderQueue(c,d);
+  await first.change(1,'输出文件名','../blocked');await d.observe(folderDlg+' '+btn('开始输出')+':disabled');
+  await first.change(1,'输出文件名',leaf);await first.change(1,'页范围','2');
+  const prior=await first.state('before-cancel');await choose(true);
+  assert.deepEqual(await first.state('after-cancel'),prior);
+  assert.deepEqual(pdfs(c.project),old);assert.deepEqual(pdfs(folder),[]);
+  const created=await first.run(['complete']);
+  assert.equal(created.rows[0].result,source);
+  verifyBook(await first.verify(source,paper,'source-folder'),[2]);
+  await first.close();
+  const stable=directoryProof(source);
+  copyFileSync(source,original);const sentinel=directoryProof(original);
+  const next=await folderQueue(c,d,'custom-');
+  await next.change(1,'输出文件名',leaf);await next.change(1,'页范围','3');
+  await choose();
+  const custom=await next.state('custom');
+  assert.ok(custom.custom&&!custom.original);assert.equal(custom.path,folder);
+  await choose(true,'custom');assert.deepEqual(await next.state('custom-cancel'),custom);
+  const mode=statSync(folder).mode&0o777;
+  try{
+    chmodSync(folder,0o555);
+    await next.run(['failed']);
+    assert.deepEqual(pdfs(folder),[leaf]);assert.deepEqual(directoryProof(original),sentinel);
+  }finally{chmodSync(folder,mode)}
+  const result=await next.run(['complete'],true);
+  const expected=join(folder,'selected-pages-2.pdf');
+  assert.equal(result.rows[0].result,expected);
+  assert.deepEqual(pdfs(folder),['selected-pages-2.pdf',leaf]);
+  assert.deepEqual(directoryProof(source),stable);assert.deepEqual(directoryProof(original),sentinel);
+  assert.deepEqual(pdfs(c.project),[...old,leaf].sort());
+  verifyBook(await next.verify(expected,(await d.check(printed)).slice(2,3),'custom-folder'),[3]);
+  await next.close();
+  const {id,revision}=await d.status();
+  await assert.rejects(async()=>c.host.runtime.dispatch('document.save',{id,workspace:c.workspace.id,
+    copy:'word-print-pdf',revision,name:'raw.pdf',path:folder,base64:Buffer.from('not a PDF').toString('base64')}),/请重新生成文稿的 PDF/u);
+  assert.deepEqual(pdfs(folder),['selected-pages-2.pdf',leaf]);
+  d.note('unchanged',{source:stable,occupied:sentinel,custom:directoryProof(expected)});
+  await d.finish('P017');
 }

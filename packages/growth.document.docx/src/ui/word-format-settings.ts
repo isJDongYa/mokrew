@@ -1,17 +1,18 @@
-import type { WordWorkbench } from './word-workbench.js';
+import { isGenericOfficeFont, officeFontAvailable } from '@mokrew/document/ui/office-typography';
+import { glyphDefaults } from '@mokrew/document/drawing/glyph-defaults';
 import { wordLigatures } from '@mokrew/docx-shared/open-type';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import {attachWordFontFields} from './word-font-fields.js';
+import { attachWordFontFields } from './word-font-fields.js';
 import { type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
-import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { type Field, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
-import { isGenericOfficeFont, officeFontAvailable } from '@mokrew/document/ui/office-typography';
 import { paintWordEmphasis, paintWordRunFonts, wordFontReplacement } from './word-typography.js';
 import { wordSizeValue } from './word-font-combo.js';
 import { decorateWordRun, quickUnderlines } from './word-run-decoration.js';
 import { lastWordFormat, type wordRunFormatting } from './word-format-controls.js';
+import type { WordWorkbench } from './word-workbench.js';
 
 function fontSamples(selection:ReturnType<typeof wordRunFormatting>, sample:string) {
   const trimmed=sample.trim();
@@ -88,19 +89,44 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
     const fillPaint=object(read('glyphFill'));
     const fillColor = solidColor(fillPaint.color??read('glyphFill'));
     const outlineColor = solidColor(outline.color);
+    const glyphFields:Field[]=[];
+    const effectDraft=(d:Record<string,string>,key:keyof typeof glyphDefaults)=>{
+      if (d[key]!=='true') return false;
+      return Object.fromEntries(Object.keys(glyphDefaults[key]).map(prop=>{
+        const value=d[key+'.'+prop]!;
+        return [prop,prop==='color' ? value : prop==='alpha'||prop==='extent' ? Number(value)/100 : Number(value)];
+      }));
+    };
+    const properties:Record<string,Caption>={
+      color:['颜色','Color'],radius:['半径（磅）','Radius (pt)'],direction:['方向（度）','Direction (degrees)'],
+      distance:['距离（磅）','Distance (pt)'],blur:['模糊（磅）','Blur (pt)'],alpha:['不透明度（%）','Opacity (%)'],extent:['长度（%）','Length (%)'],
+    };
+    for (const [key,zh,en] of [['glyphShadow','阴影','Shadow'],['glyphReflection','倒影','Reflection'],['glyphGlow','发光','Glow']] as const) {
+      const current=read(key);
+      glyphFields.push(flag(key,[zh,en],uniform(key)?!!current:undefined));
+      for (const [prop,defaultValue] of Object.entries(glyphDefaults[key])) {
+        const name=properties[prop]!;
+        const title:Caption=[zh+name[0],en+' '+name[1].toLowerCase()];
+        const value=object(current)[prop]??defaultValue;
+        const percent=prop==='alpha'||prop==='extent';
+        const field=prop==='color'?{key:key+'.'+prop,title,value,type:'color' as const}:
+          unit(key+'.'+prop,title,percent?Number((Number(value)*100).toFixed(3)):value,0,percent?100:prop==='direction'?359.9999:1584);
+        glyphFields.push({...field,visible:d=>d[key]==='true'});
+      }
+    }
     const effects:Field[]=[
       {key:'fillMode',title:['文本填充','Text fill'], value:!uniform('glyphFill')?'':fillPaint.endColor?'gradient':read('glyphFill')==='none'?'none':fillColor?'solid':'auto',
         options:opt(['auto','跟随文字颜色','Use font color'],['none','无填充','No fill'],['solid','纯色填充','Solid fill'],['gradient','渐变填充','Gradient fill'])},
       {key:'fillColor',title:['填充颜色','Fill color'],type:'color',value:fillColor||solidColor(read('color'))||'#000000',disabled:d=>!['solid','gradient'].includes(d.fillMode!)},
       {key:'fillEnd',title:['填充终止色','End color'],type:'color',value:solidColor(fillPaint.endColor)||'#459BD6',visible:d=>d.fillMode==='gradient'},
+      {...unit('fillAngle',['渐变方向（度）','Gradient direction (degrees)'],fillPaint.angle??90,0,359.9999),visible:d=>d.fillMode==='gradient'},
       {...unit('fillAlpha',['填充透明度（%）','Fill transparency (%)'],fillPaint.transparency??0,0,100),disabled:d=>!['solid','gradient'].includes(d.fillMode!)},
       {key:'outlineMode',title:['文本轮廓','Text outline'],value:!uniform('glyphOutline')?'':outline.endColor?'gradient':outlineColor?'solid':'none',
         options:opt(['none','无线条','No line'],['solid','实线','Solid line'],['gradient','渐变线','Gradient line'])},
       {key:'outlineColor',title:['轮廓颜色','Outline color'],type:'color',value:outlineColor||'#000000',disabled:d=>d.outlineMode==='none'},
       {key:'outlineEnd',title:['轮廓终止色','Outline end color'],type:'color',value:solidColor(outline.endColor)||'#235387',visible:d=>d.outlineMode==='gradient'},
       {...unit('outlineAlpha',['轮廓透明度（%）','Line transparency (%)'],outline.transparency??0,0,100),disabled:d=>d.outlineMode==='none'},
-      toggle('glyphShadow',['阴影','Shadow']),toggle('glyphReflection',['倒影','Reflection']),
-      toggle('glyphGlow',['发光','Glow']),toggle('glyphDepth',['三维格式','3D format']),
+      ...glyphFields,toggle('glyphDepth',['三维格式','3D format']),
       {...unit('outlineWidth',['轮廓宽度（磅）','Outline width (pt)'],outline.width??0.75,0.05,1584),disabled:d=>d.outlineMode==='none'},
     ];
     const effectTitle:Caption=['设置文本效果格式','Format text effects'];
@@ -172,13 +198,14 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
           updates.doubleStrike=d.doubleStrike==='true';
         } else if(key.startsWith('fill')) {
           updates.glyphFill=d.fillMode==='gradient'||d.fillMode==='solid'&&Number(d.fillAlpha)
-            ?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd}:{}),transparency:Number(d.fillAlpha)}
+            ?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd,angle:Number(d.fillAngle)}:{}),transparency:Number(d.fillAlpha)}
             :d.fillMode==='solid'?d.fillColor:d.fillMode==='none'?'none':null;
         } else if(key.startsWith('outline')) {
           updates.glyphOutline=d.outlineMode==='none'?'none':{color:d.outlineColor,width:Number(d.outlineWidth),
             ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{}),...(Number(d.outlineAlpha)?{transparency:Number(d.outlineAlpha)}:{})};
         } else if(key.startsWith('glyph')) {
-          updates[key]=v==='true';
+          const parent=key.split('.')[0]!;
+          updates[parent]=parent==='glyphDepth'?v==='true':effectDraft(d,parent as keyof typeof glyphDefaults);
         } else if (['snapToGrid','hidden'].includes(key)) updates[key] = v === 'true';
         else if (key === 'characterSpacing' || key === 'spacingMode') updates.characterSpacing = spacing(d);
         else if (key === 'scaling' || key === 'position') updates[key] = Number(v);
@@ -248,10 +275,12 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
         decorateWordRun(node,line && line!=='none'?{style:line,color:lineInk||''}:undefined,
           d.strike==='true',d.doubleStrike==='true');
         paintGlyphEffects(node,{
-          glyphFill:d.fillMode==='solid'||d.fillMode==='gradient'?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd}:{}),transparency:Number(d.fillAlpha)}:d.fillMode,
-          glyphOutline:{color:d.outlineColor,width:d.outlineMode==='none'?0:Number(d.outlineWidth),transparency:Number(d.outlineAlpha),
+          glyphFill:!d.fillMode?run.glyphFill:d.fillMode==='solid'||d.fillMode==='gradient'?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd,angle:Number(d.fillAngle)}:{}),transparency:Number(d.fillAlpha)}:d.fillMode,
+          glyphOutline:!d.outlineMode?run.glyphOutline:{color:d.outlineColor,width:d.outlineMode==='none'?0:Number(d.outlineWidth),transparency:Number(d.outlineAlpha),
             ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{})},
-          glyphShadow:d.glyphShadow==='true',glyphReflection:d.glyphReflection==='true',glyphGlow:d.glyphGlow==='true',glyphDepth:d.glyphDepth==='true',
+          ...Object.fromEntries((Object.keys(glyphDefaults) as (keyof typeof glyphDefaults)[]).map(key=>
+            [key,d[key]?effectDraft(d,key):run[key]])),
+          glyphDepth:d.glyphDepth?d.glyphDepth==='true':run.glyphDepth,
         },true);
       }
       const names=[d.eastAsiaFont,d.asciiFont,d.complexScriptFont,...(previewFonts?.used ?? [])];
@@ -417,6 +446,7 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
   const checks:[string,Caption][] = [
     ['widowControl',['孤行控制','Widow / orphan control']],['keepWithNext',['与下段同页','Keep with next']],
     ['keepLines',['段中不分页','Keep lines together']],['pageBreakBefore',['段前分页','Page break before']],
+    ['suppressAutoHyphens',['取消自动断字','Suppress automatic hyphenation']],
     ['kinsoku',['按中文习惯控制首尾字符','East Asian line breaks']],['wordWrap',['允许西文单词中间换行','Wrap Latin words']],
     ['overflowPunctuation',['允许标点溢出边界','Hanging punctuation']],['topLinePunctuation',['行首标点压缩','Compress leading punctuation']],
     ['autoSpaceEastAsianLatin',['自动调整中文与西文间距','Space Latin and Chinese']],['autoSpaceEastAsianNumber',['自动调整中文与数字间距','Space numbers and Chinese']],
@@ -458,8 +488,9 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
       lastRule=next;
       return {lineSpacing:String(multiples[next] ?? (next==='auto'?factor:points))};
     };
+    const autoAlignment=props.every(p=>p.alignment===undefined);
     const fields:Field[] = [
-      {key:'alignment',title:['对齐方式','Alignment'],value:read('alignment','left'),
+      {key:'alignment',title:['对齐方式','Alignment'],value:read('alignment',read('bidi',false)?'right':'left'),explicit:autoAlignment,
         options:opt(['left','左对齐','Left'],['center','居中','Center'],['right','右对齐','Right'],['justify','两端对齐','Justify'],['distribute','分散对齐','Distributed'])},
       {key:'outlineLevel',title:['大纲级别','Outline level'],value:paragraphs.every(p=>p.outlineLevel===first?.outlineLevel)?first?.outlineLevel ?? 9:undefined,options:[['9',['正文文本','Body text']],...levels]},
       ...sideFields('left',['文本之前','Before text'],['文本之前单位','Before text unit']),
@@ -533,15 +564,20 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
         return d['delete'+i] === 'true' || !position ? [] : [{position,alignment:d['align'+i],leader:d['leader'+i]}];
       });
       if (Object.keys(result).length) return apply(result);
-    },(node,d)=>{
+    },(node,d,dirty)=>{
       node.textContent = stringValue(first?.text).slice(0,120) || tools.label(['示例段落','Sample paragraph']);
       const inset=(side:string)=>Math.max(0,Math.min(100,12+numeric(Number(d[side]))*(d[side+'Unit']==='chars'?size:1)*4/3))+'px';
       node.style.paddingInlineStart = inset('leftIndent');
       node.style.textIndent = d.special==='none'?'0':Number(d.amount)*(d.special==='hangingIndent'?-1:1)+(d.indentUnit==='chars'?'em':'pt');
       node.style.paddingInlineEnd = inset('rightIndent');
       node.style.fontSize = size+'pt';
-      node.style.textAlign = d.alignment==='distribute'?'justify':d.alignment ?? '';
-      node.style.textAlignLast = d.alignment==='distribute'?'justify':'auto';
+      // Reflect the implicit start edge in the preview without creating a physical alignment.
+      const automatic=autoAlignment&&!dirty.has('alignment');
+      const alignment=automatic?(d.bidi==='true'?'right':'left'):d.alignment;
+      const align=node.closest('form')?.querySelector<HTMLSelectElement>('[name=alignment]');
+      if (automatic && align) align.value=alignment!;
+      node.style.textAlign = alignment==='distribute'?'justify':alignment ?? '';
+      node.style.textAlignLast = alignment==='distribute'?'justify':'auto';
       node.style.direction = d.bidi==='true'?'rtl':'ltr';
       const multiple = d.lineRule==='auto'||!!multiples[d.lineRule!];
       const requested = Number(d.lineSpacing);
@@ -652,10 +688,12 @@ export function paintGlyphEffects(span:HTMLElement,run:Fields,preview=false){
   const fill=object(run.glyphFill),outline=object(run.glyphOutline);
   const tint=(color:unknown,alpha:unknown)=>solidColor(color)+Math.round(255*(1-numeric(alpha)/100)).toString(16).padStart(2,'0');
   if(preview){delete span.dataset.wordOutlineFilter;span.style.filter='';span.style.backgroundImage='';span.style.backgroundClip='';span.style.textShadow='';span.style.removeProperty('-webkit-box-reflect')}
+  if(run.glyphFill==='none')span.style.webkitTextFillColor='transparent';
+  else if(solidColor(run.glyphFill))span.style.webkitTextFillColor=solidColor(run.glyphFill);
   if(fill.endColor){
-    span.style.backgroundImage='linear-gradient('+tint(fill.color,fill.transparency)+','+tint(fill.endColor,fill.transparency)+')';
+    span.style.backgroundImage='linear-gradient('+((Number(fill.angle??90)+90)%360)+'deg,'+tint(fill.color,fill.transparency)+','+tint(fill.endColor,fill.transparency)+')';
     span.style.backgroundClip='text';span.style.webkitTextFillColor='transparent';
-  }else if(fill.transparency)span.style.webkitTextFillColor=tint(fill.color,fill.transparency);
+  }else if(solidColor(fill.color))span.style.webkitTextFillColor=tint(fill.color,fill.transparency);
   if (outline.width && solidColor(outline.color)) {
     const first=tint(outline.color,outline.transparency);
     if (solidColor(outline.endColor)) {
@@ -674,12 +712,25 @@ export function paintGlyphEffects(span:HTMLElement,run:Fields,preview=false){
       gradientStroke(span,first,tint(outline.endColor,outline.transparency),width,hollow,body);
     } else span.style.webkitTextStroke=outline.width+'pt '+first;
   }
-  const shadows=[run.glyphShadow&&'1.5pt 1.5pt 3pt #0007',run.glyphGlow&&'0 0 5pt #5385D4',
+  const effect=(key:keyof typeof glyphDefaults)=>object(run[key]===true?glyphDefaults[key]:run[key]);
+  const shadow=effect('glyphShadow'),glow=effect('glyphGlow');
+  const angle=numeric(shadow.direction)*Math.PI/180;
+  const delta=(scale:number)=>Number((scale*numeric(shadow.distance)).toFixed(4))+'pt ';
+  const ink=(value:Fields)=>tint(value.color,100*(1-numeric(value.alpha)));
+  const shadows=[run.glyphShadow&&delta(Math.cos(angle))+delta(Math.sin(angle))+shadow.blur+'pt '+ink(shadow),
+    run.glyphGlow&&'0 0 '+glow.radius+'pt '+ink(glow),
     run.glyphDepth&&'1px 1px #999,2px 2px #777,3px 3px #555'].filter(Boolean);
   if(shadows.length) {
     if (span.dataset.wordOutlineFilter) {
       span.style.filter+=' '+shadows.flatMap(shadow=>String(shadow).split(',')).map(value=>'drop-shadow('+value+')').join(' ');
     } else span.style.textShadow=shadows.join(',');
   }
-  if(run.glyphReflection)span.style.setProperty('-webkit-box-reflect','below 1px linear-gradient(transparent 20%,#0007)');
+  // Chromium only paints box reflections on a box with its own paint layer.
+  // Keep one text node for selection and clipboard, including in the preview.
+  if(run.glyphReflection){
+    const reflect=effect('glyphReflection');
+    span.style.display='inline-block';
+    span.style.setProperty('-webkit-box-reflect','below '+reflect.distance+'pt linear-gradient(to top,rgba(0,0,0,'+
+      reflect.alpha+'),transparent '+(numeric(reflect.extent)*100)+'%)');
+  }
 }

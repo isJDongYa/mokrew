@@ -1,10 +1,10 @@
+import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { wordSymbolGlyph } from './word-typography.js';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
-import { openWordSettings,opt,unit,type Values,type Page } from './word-settings.js';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import { openWordSettings, opt, unit, type Values, type Page } from './word-settings.js';
 
 const formats=opt(['decimal','1 2 3','1 2 3'],['chineseCounting','一 二 三','一 二 三'],['chineseLegalSimplified','壹 贰 叁','壹 贰 叁'],
   ['lowerLetter','a b c','a b c'],['upperLetter','A B C','A B C'],['lowerRoman','i ii iii','i ii iii'],['upperRoman','I II III','I II III'],
@@ -75,17 +75,7 @@ export function wordAutomaticList(app:OfficeTools['app'],paragraphId:string,pref
 }
 function preview(node:HTMLElement,levels:ReturnType<typeof preset>,count:number,series=false) {
   node.replaceChildren();
-  const sample=levels.map(l=>{
-    const n=l.start;
-    if (l.format==='decimalEnclosedCircle' && n>0 && n<=20) return String.fromCodePoint(0x245f+n);
-    if (l.format==='chineseCounting'||l.format==='chineseLegalSimplified') return (l.format==='chineseCounting'?'零一二三四五六七八九十':'零壹贰叁肆伍陆柒捌玖拾')[n]??String(n);
-    if (l.format.endsWith('Letter')&&n>=1&&n<=26) return String.fromCharCode((l.format==='upperLetter'?64:96)+n);
-    if (l.format.endsWith('Roman')) {
-      const roman=['','I','II','III','IV','V','VI','VII','VIII','IX','X'][n]||String(n);
-      return l.format==='upperRoman'?roman:roman.toLowerCase();
-    }
-    return String(n);
-  });
+  const sample=levels.map(l=>formatListCounter(l.start,l.format));
   for (const [index,level] of levels.slice(0,count).entries()) {
     const row=element('div','word-numbering-preview');
     const marker=element('span','',level.pattern.replace(/%([1-9])/gu,(_,n:string)=>sample[series ? index : Number(n)-1]!));
@@ -120,7 +110,7 @@ function examples(node:HTMLElement,levels:Levels) {
 // The document menu has one entry for both galleries. Its draft is local,
 // while the actual edit is the same range command as the ribbon.
 export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:Fields, selected:Fields[],
-  numbered:boolean, canContinue:boolean) {
+  numbered:boolean, canContinue:boolean, restore?:()=>void) {
   const title:Caption=['项目符号和编号','Bullets and numbering'];
   const choices=opt(['bullet','项目符号','Bullets'],['decimal','编号','Numbers'],['multi','多级编号','Multilevel list']);
   if(canContinue)choices.push(...opt(['continue','继续编号','Continue numbering']));
@@ -153,7 +143,7 @@ export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:F
       if(d.list==='multi')preview(node,levels,3);
       else examples(node,levels);
     }
-  });
+  },restore);
 }
 
 export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOption[],enabled:boolean,kind:'multi'|'bullet'|'number'='multi',

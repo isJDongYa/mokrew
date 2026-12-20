@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { bindingChecksumNamespace } from '../wordBindingChecksum.js';
-import { officeChild, wordControlFeatures } from './wordOfficeFeatures.js';
+import { officeChild, wordControlFeatures, wordRepeatedSection } from './wordOfficeFeatures.js';
 import { commentDurableId as normalizeCommentDurableId } from '../wordDurableId.js';
 import { wordControlBinding } from '../wordControlBinding.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
@@ -10,10 +10,10 @@ import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classif
 import { wordMergeField } from '../wordMailMergeRules.js';
 import { readWordInteractiveField } from '../wordInteractiveFields.js';
 import { readWordFieldDirective } from '../wordFieldDirectives.js';
-import { readWordReferenceEntry } from '../wordReferenceEntries.js';
+import { readWordReferenceEntry } from '@mokrew/docx-shared/reference-entries';
 import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { scanWordParagraphFields, wordCachedFieldText, wordFieldText, wordFieldValue } from '../wordFieldNodes.js';
-import { hyperlinkFieldMetadata } from '../wordFieldSyntax.js';
+import { hyperlinkFieldMetadata } from '@mokrew/docx-shared/field-syntax';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
 import { parseWordDocumentSettings, parseWordFontTable, parseWordNoteNumbering, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';
 import { parseWordExtensions } from './wordExtension.js';
@@ -25,7 +25,7 @@ import { readWordWatermarks, removeWordWatermarkNodes, wordWatermarkNodes } from
 import { parseWordCustomXmlStores, inspectWordCustomXmlBinding, summarizeWordCustomXmlStore, wordCustomXmlSelectionValue, } from './customXmlBinding.js';
 import { DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordContent, parseWordGlossary, parseRevisionSummaries, deduplicateWordStructuralRevisionSummaries, collapseWordMoveRevisionSummaries, collapseWordMoveRevisionSide, parseWordMovePairMetadata, revisionSummaryType, revisionSummaryText, wordToggleEnabled, parseStyles, parseStylePropertySet, optionalStyleProperty, mergeStylePropertySets, mergeStylePropertyElements, stylePropertyElementIdentity, resolveLinkedStyle, parseLatentStyles, latentStyleSummary, optionalOnOffAttribute, wordBooleanValue, styleToggleSummary, optionalNumberSummary, parseTableStyle, mergeTableStyle, mergeTableSurface, mergeTableCellSurface, parseNumbering, parseNumberingLevel, parseWordBlocks, parseAltChunk, parseParagraph } from './word.part01.js';
 import { parseInlineNodes, parseOfficeMathElement, parseRun, wordDynamicBlockKind, parseWordPositionalTab, parseWordRuby, parseRunImages, parseWordInkContent, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber, parseTable, parseTableSurface, parseTableRowSurface, parseTableCellSurface, parseTableLook, tableConditionalStyles } from './word.part02.js';
-import { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, formatListCounter, customListCounter, alphabeticCounter, romanNumeral, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional } from './word.part04.js';
+import { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional } from './word.part04.js';
 
 import { readWordLinkedField } from '../wordLinkedFields.js';
 import { wordBoolean, wordDecimal, wordMeasure, wordTablePercentage } from './wordSchemaValues.js';
@@ -76,6 +76,7 @@ function parseTableBorders(element) {
         output[propertyName] = {
             style,
             ...optional('color', color),
+            ...wordSurfaceTheme(border, ['themeColor', 'themeTint', 'themeShade']),
             ...(size !== undefined ? { size: size / 8 } : {}),
             ...(space !== undefined ? { space } : {}),
         };
@@ -95,6 +96,7 @@ function parseShading(element) {
         ...optional('pattern', pattern),
         ...optional('color', color),
         ...optional('fill', fill),
+        ...wordSurfaceTheme(element, ['themeColor', 'themeTint', 'themeShade']),
         ...optional('themeFill', wordAttribute(element,'themeFill')),
         ...optional('themeFillTint', wordAttribute(element,'themeFillTint')),
         ...optional('themeFillShade', wordAttribute(element,'themeFillShade')),
@@ -724,8 +726,6 @@ function registerContentControl(element, context, sourcePartPath, location, leve
             ? ['1', 'true', 'on', 'yes'].includes(checkboxValue)
             : checked ? onOffAnyAttribute(checked, 'val') : false
         : undefined;
-    const repeatingProperties = directChildByLocalName(properties, 'repeatingSection');
-    const doNotAllowInsertDelete = directChildByLocalName(repeatingProperties, 'doNotAllowInsertDeleteSection');
     const multiline = Boolean(textProperties && onOffAttribute(textProperties, 'multiLine'));
     const control = {
         contentControlId,
@@ -783,8 +783,7 @@ function registerContentControl(element, context, sourcePartPath, location, leve
         ...(isChecked !== undefined ? { checked: isChecked } : {}),
         ...(type === 'repeating-section' ? {
             repeatingSection: {
-                ...optional('title', getOoxmlAttribute(directChildByLocalName(repeatingProperties, 'sectionTitle'), undefined, 'val')),
-                allowInsertDelete: !doNotAllowInsertDelete || !onOffAnyAttribute(doNotAllowInsertDelete, 'val'),
+                ...wordRepeatedSection(properties),
                 itemCount: content
                     ? directWordChildren(content, 'sdt').filter((item) => contentControlType(directWordChild(item, 'sdtPr')) === 'repeating-section-item').length
                     : 0,
@@ -842,7 +841,7 @@ function directChildByLocalName(parent, localName) {
 }
 
 function onOffAnyAttribute(element, localName) {
-    const value = getOoxmlAttribute(element, undefined, localName)?.toLowerCase();
+    const value = getOoxmlAttribute(element, element.name.namespaceUri, localName)?.toLowerCase();
     return value === undefined || !['0', 'false', 'off'].includes(value);
 }
 
@@ -1100,10 +1099,12 @@ function parseParagraphProperties(node) {
     const lineUnits = pointsSpacing ? undefined : wordDecimal(line);
     const lineSpacing = pointsSpacing ? points(line) : lineUnits === undefined ? undefined : lineUnits / 240;
     const textDirectionValue = wordAttribute(directWordChild(node, 'textDirection') ?? directWordChild(node, 'textFlow'), 'val');
+    // §17.3.1.45 defines w:wordWrap=off as permission to split a Latin word.
+    const keepWords = onOffValue(directWordChild(node, 'wordWrap'));
     const frame = directWordChild(node, 'framePr');
     const drop = wordAttribute(frame, 'dropCap');
     const dropCap = ['drop','margin'].includes(drop) ? {
-        variant: drop, lines: numberAttribute(frame,'lines') || 3, spacing: twipPoints(wordAttribute(frame,'hSpace')) || 0,
+        variant: drop, lines: numberAttribute(frame,'lines') || 1, spacing: twipPoints(wordAttribute(frame,'hSpace')) || 0,
     } : undefined;
     const collapsed = officeChild(node, OOXML_NAMESPACE.word2012, 'collapsed');
     const collapsedValue = wordAttribute(collapsed, 'val') ?? getOoxmlAttribute(collapsed, OOXML_NAMESPACE.word2012, 'val');
@@ -1119,8 +1120,7 @@ function parseParagraphProperties(node) {
         ...optional('numberingLevel', numberAttribute(directWordChild(numbering, 'ilvl'), 'val')),
         ...(alignment ? { alignment } : {}),
         ...(borders ? { borders } : {}),
-        ...(shading ? { shading: { ...shading, ...wordSurfaceTheme(shadeElement, ['themeColor', 'themeTint', 'themeShade',
-            'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
+        ...optional('shading', shading),
         ...optional('lineSpacing', lineSpacing),
         ...(lineRule ? { lineRule } : {}),
         ...optionalOnOffAttribute(spacing, 'beforeAutospacing', 'spaceBeforeAuto'),
@@ -1154,13 +1154,14 @@ function parseParagraphProperties(node) {
         ...(collapsed ? { collapsed: collapsedValue === undefined || !['0', 'false', 'off'].includes(collapsedValue.toLowerCase()) } : {}),
         ...optional('textAlignment', wordAttribute(directWordChild(node, 'textAlignment'), 'val')),
         ...onOffProperty(directWordChild(node, 'kinsoku'), 'kinsoku'),
-        ...onOffProperty(directWordChild(node, 'wordWrap'), 'wordWrap'),
+        ...optional('wordWrap', keepWords === undefined ? undefined : !keepWords),
         ...onOffProperty(directWordChild(node, 'overflowPunct'), 'overflowPunctuation'),
         ...onOffProperty(directWordChild(node, 'topLinePunct'), 'topLinePunctuation'),
         ...onOffProperty(directWordChild(node, 'autoSpaceDE'), 'autoSpaceEastAsianLatin'),
         ...onOffProperty(directWordChild(node, 'autoSpaceDN'), 'autoSpaceEastAsianNumber'),
         ...onOffProperty(directWordChild(node, 'snapToGrid'), 'snapToGrid'),
         ...onOffProperty(directWordChild(node, 'adjustRightInd'), 'adjustRightIndent'),
+        ...onOffProperty(directWordChild(node, 'mirrorIndents'), 'mirrorIndents'),
         ...(tabStops.length > 0 ? { tabStops } : {}),
     };
 }

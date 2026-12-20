@@ -59,6 +59,12 @@ function matches(type:string,raw:string) {
     default:return true;
   }
 }
+// Part 1 §15.2.1 names a different namespace from the two schemas.
+// Accept that root explicitly but never mix the child vocabularies.
+export const additionalCharacteristics='http://schemas.openxmlformats.org/officeDocument/2006/additionalCharacteristics';
+export function characteristicNamespace(uri:string) {
+  return uri===additionalCharacteristics||uri===vocabulary('strict').characteristics||uri===vocabulary('transitional').characteristics;
+}
 function vocabulary(profile:Family) {
   const strict=profile==='strict';
   const base=strict?'http://purl.oclc.org/ooxml/officeDocument/':'http://schemas.openxmlformats.org/officeDocument/2006/';
@@ -81,6 +87,7 @@ export function docxPropertyView(part:DocxXmlPart,family:Family,contentType:stri
     'application/vnd.openxmlformats-officedocument.extended-properties+xml':'extended',
     'application/vnd.openxmlformats-officedocument.customXmlProperties+xml':'data',
   };
+  if(root.name.namespaceUri===additionalCharacteristics)v.characteristics=additionalCharacteristics;
   const host=contentType&&Object.hasOwn(fromType,contentType)?fromType[contentType]:
     (Object.keys(roots) as Host[]).find(k=>root.name.namespaceUri===v[k]||root.name.namespaceUri===other[k]);
   const embedded=!host&&root.name.localName==='settings'&&children(root).filter(e=>e.name.localName==='schemaLibrary');

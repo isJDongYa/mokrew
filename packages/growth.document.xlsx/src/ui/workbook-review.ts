@@ -3,7 +3,6 @@ import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WorkbookContext } from './sheet-workbench.js';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import type { SheetSelection } from './sheet-workbench.js';
-import { readWordFieldProfile } from '@mokrew/document/ui/word-field-profile';
 import { openSheetReview, type SheetReviewRequest } from './sheet-review.js';
 import { openSheetRevisionHistory } from './sheet-revision-history.js';
 import { openSheetSpelling, type SpellingPage } from './sheet-spelling.js';
@@ -56,7 +55,7 @@ export function createWorkbookReview(shared: WorkbookContext) {
     openSheetReview(app, rect?.width ? rect : anchor.getBoundingClientRect(), target, mode, {
       sheets, editable: () => shared.document?.mode === 'edit',
       author: () => {
-        const displayName = readWordFieldProfile().name?.slice(0, 255) || 'mokrew';
+        const displayName = 'mokrew';
         return { displayName, userId: displayName, providerId: 'None' };
       },
       locate: point => shared.grid?.locate(point.sheet, point.cell) === true,

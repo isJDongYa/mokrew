@@ -1,11 +1,11 @@
 import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
-import { referenceNumber } from '@mokrew/docx-shared/reference-number';
+import { captionReferenceParts, referenceNumber } from '@mokrew/docx-shared/reference-number';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordMissingReferences } from './word-formatting-marks.js';
 import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import { type Caption } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { changes,flag,openWordSettings,opt, type Values } from './word-settings.js';
+import { changes, flag, openWordSettings, opt, type Values } from './word-settings.js';
 
 const levels:OfficeOption[] = Array.from({length:9},(_,i)=>[String(i+1),[String(i+1),String(i+1)]]);
 const labelOf = (name:string):Caption => [name,name];
@@ -18,6 +18,41 @@ function sequenceLabel(value:number,style:string) {
       [10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']] as const) while (value>=amount) {result+=symbol;value-=amount}
   } else while (value>0) {value--;result=String.fromCharCode(65+value%26)+result;value=Math.trunc(value/26)}
   return style===style.toLowerCase()?result.toLowerCase():result;
+}
+
+// The parser exposes inline drawings separately from the paragraph that owns them.
+// Only offer to move a single, immediately adjacent figure caption. An ambiguous
+// match must leave the existing paragraphs alone.
+export function wordPictureCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,drawingId:string) {
+  const insert=()=>wordCaptionDialog(tools,anchor,word,paragraphId,{objectKind:'picture',objectId:drawingId});
+  const body=records(word.blocks).filter(b=>b.type==='paragraph'||b.type==='table');
+  const index=body.findIndex(b=>b.id===paragraphId);
+  if(index<0 || records(body[index]?.runs).filter(run=>run.image).length!==1)return insert();
+  const matches=[-1,1].flatMap(step=>{
+    const block=body[index+step];
+    if(block?.type!=='paragraph')return [];
+    const fields=records(word.fields).filter(field=>field.paragraphId===block.id && /^SEQ\s/iu.test(stringValue(field.instruction)));
+    const value=stringValue(block.text);
+    const number=stringValue(fields[0]?.result);
+    const prefix=/^\s*(图|Figure)\s*/iu.exec(value);
+    if(fields.length!==1 || !number || !prefix || !value.slice(prefix[0].length).startsWith(number)
+      || !/^SEQ\s+"?(?:图|Figure)"?(?:\s|$)/iu.test(stringValue(fields[0]?.instruction)))return [];
+    return [{id:block.id,placement:step<0?'before':'after',value,label:prefix[1],number}];
+  });
+  if(matches.length!==1)return insert();
+  const existing=matches[0]!;
+  const dialog=openWordSettings(tools,anchor,['题注','Caption'],[{name:['已有题注','Existing caption'],fields:[
+    {key:'label',title:['标签','Label'],value:existing.label,disabled:()=>true},
+    {key:'number',title:['编号','Number'],value:existing.number,disabled:()=>true},
+    {key:'placement',title:['位置','Placement'],value:existing.placement,
+      options:opt(['before','在所选对象上方','Above selection'],['after','在所选对象下方','Below selection'])},
+  ]}],d=>d.placement===existing.placement?undefined:
+    {kind:'word.moveParagraphs',paragraphIds:[existing.id],targetParagraphId:paragraphId,position:d.placement},
+  node=>{node.textContent=existing.value});
+  dialog.querySelector('.word-settings-footer')?.prepend(button(tools.label(['另插题注…','Insert another…']),()=>{
+    dialog.close();
+    insert();
+  }));
 }
 
 export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,
@@ -264,7 +299,7 @@ export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,loc
   return controls;
 }
 
-type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; captionFieldId?:string; sequence?:string; bookmark?:string; bookmarkText?:()=>string; note?:string; from?:number; to?:number };
+type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; captionFieldId?:string; sequence?:string; labelNumber?:string; description?:string; bookmark?:string; bookmarkText?:()=>string; note?:string; from?:number; to?:number };
 export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,offset:number) {
   const blocks = records(word.blocks);
   const pane=anchor.closest('.document-pane');
@@ -321,7 +356,8 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     const label=captionLabel(b);
     if (label) {
       const field = b.styleId==='Caption' && records(b.runs).map(run=>sequences.get(run.fieldId)).find(Boolean);
-      const caption = field ? {...base,captionFieldId:stringValue(field.id),sequence:stringValue(field.result)} : base;
+      const caption = field ? {...base,captionFieldId:stringValue(field.id),sequence:stringValue(field.result),
+        ...captionReferenceParts(records(b.runs),stringValue(field.id))} : base;
       add({...caption,kind:/^(?:table|表)/iu.test(label)?'table':/^(?:equation|公式)/iu.test(label)?'equation':'picture'});
       add({...caption,kind:'caption'});
     }
@@ -363,7 +399,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   }
   const selected=(v:Values)=>entries.find(e=>v.target===e.key&&e.kind===v.kind);
   const numberSwitch=(mode:string)=>mode==='number'?'n':mode==='fullNumber'?'w':mode==='relativeNumber'?'r':undefined;
-  const result=(e:Candidate,mode:string)=>mode==='captionNumber'?e.sequence:mode==='page'?pageLabel(pane,e.id) : mode==='relative'
+  const result=(e:Candidate,mode:string)=>mode==='labelNumber' || mode==='description' ? e[mode] : mode==='captionNumber'?e.sequence:mode==='page'?pageLabel(pane,e.id) : mode==='relative'
     ? position(e.id)<position(paragraphId)?tools.label(['上方','above']):tools.label(['下方','below'])
     :numberSwitch(mode)?referenceNumber(sources.get(e.id),sources.get(paragraphId),numberSwitch(mode)!):mode==='note'?e.note:e.bookmarkText?.()??e.text;
   openWordSettings(tools,anchor,['交叉引用','Cross-reference'],[{name:['引用目标','Reference target'],submitName:['插入','Insert'],fields:[
@@ -376,6 +412,8 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
       ...(['footnote','endnote'].includes(v.kind!)?opt(['note',v.kind==='footnote'?'脚注编号':'尾注编号','Note number']):
         opt(['text',v.kind==='heading'?'标题文字':v.kind==='bookmark'?'书签文字':selected(v)?.captionFieldId || v.kind==='caption'?'整项题注':'段落文字','Text'])),
       ...(selected(v)?.sequence?opt(['captionNumber','仅题注编号','Caption number only']):[]),
+      ...(selected(v)?.labelNumber?opt(['labelNumber','仅标签和编号','Only label and number']):[]),
+      ...(selected(v)?.description?opt(['description','仅题注文字','Only caption text']):[]),
       ...opt(['page','页码','Page number'],['relative','上方或下方','Above/below']),
       ...(selected(v)?.number?opt(['relativeNumber','段落编号（相对上下文）','Paragraph number (relative context)'],
         ['number','段落编号（无上下文）','Paragraph number (no context)'],['fullNumber','段落编号（完整上下文）','Paragraph number (full context)']):[])]},
@@ -383,9 +421,9 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   ]}],v=>{
     const entry=selected(v);
     if (!entry) return;
-    if (entry.captionFieldId && (v.mode==='captionNumber' || v.mode==='text')) {
+    if (entry.captionFieldId && ['captionNumber','text','labelNumber','description'].includes(v.mode!)) {
       return {kind:'word.insertCaptionReference',paragraphId,offset,captionFieldId:entry.captionFieldId,
-        referencePart:v.mode==='captionNumber'?'number':'full',hyperlink:v.link==='true'};
+        referencePart:v.mode==='captionNumber'?'number':v.mode==='text'?'full':v.mode,hyperlink:v.link==='true'};
     }
     const name=entry.bookmark??'_Ref'+crypto.randomUUID().replaceAll('-','');
     const source=sources.get(entry.id)!;

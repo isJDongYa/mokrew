@@ -11,12 +11,13 @@ import { readFieldStamp } from '../fieldCache.js';
 import { bindWordFormatSources } from '../ast/formatSources.js';
 import { numberingIdentityIndex } from '../wordDurableId.js';
 import { wordBoolean } from './wordSchemaValues.js';
-import { parseWordThemePalette, resolveWordThemeColor } from './wordTheme.js';
+import { parseWordThemePalette, resolveWordThemeColor, themeNamespace, themedWordSurface } from './wordTheme.js';
 import { registerWordPermissionRanges } from './wordPermissionRanges.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part01.mjs
 import { collectWordContentsGroups, contentsOwners, wordHeadingContentsOptions } from '../wordContentsGroups.js';
 import { wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordMailMergeSource } from '../wordMailMergeSource.js';
+import { webSettingsNamespace } from './wordAuxiliary.js';
 import { parseWordBibliography } from '../wordBibliography.js';
 import { wordMathRoots } from '../wordMathStructure.js';
 import { wordHardBreaks } from '../wordHardBreaks.js';
@@ -33,7 +34,7 @@ import { stableWordNodeId, syntheticWordParagraphId, wordAltChunkTargets } from 
 import { parseWordCustomXmlStores, resolveWordCustomXmlBinding, summarizeWordCustomXmlStore, wordCustomXmlSelectionValue, } from './customXmlBinding.js';
 import { parseInlineNodes, parseOfficeMathElement, parseRun, wordDynamicBlockKind, parseWordPositionalTab, parseWordRuby, parseRunImages, parseWordInkContent, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber, parseTable, parseTableSurface, parseTableRowSurface, parseTableCellSurface, parseTableLook, tableConditionalStyles } from './word.part02.js';
 import { parseTableWidth, tableMeasurePoints, parseTableBorders, parseShading, parseCellMargins, twipPoints, ooxmlColor, onOffElement, parseWordBody, mergeInheritedStoryReferences, parseStoryReferences, editableWordStoryPrefix, editableWordStoryText, parseComments, parseCommentTasks, parseCommentTaskEvent, TASK_EVENT_TYPE_BY_ELEMENT, resolveUndoneTaskEventIds, parseTaskUser, taskUserKey, taskCommentDurableId, normalizeCommentDurableId, signedDecimalCommentIdToHex, boundedInteger, parseNotes, parseNoteSpecialStories, registerNoteReferences, noteBodyText, registerContentControl, contentControlType, directChildByLocalName, onOffAnyAttribute, registerBookmarks, registerCommentRanges, registerFields, walkComplexFieldNodes, classifyFieldInstruction, onOffAttribute, parseParagraphProperties, parseTabStops, mergeParagraphFormats, mergeTabStops } from './word.part03.js';
-import { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, formatListCounter, customListCounter, alphabeticCounter, romanNumeral, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional } from './word.part04.js';
+import { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional } from './word.part04.js';
 
 const DEFAULT_PAGE_LAYOUT = {
     width: 595.3,
@@ -102,7 +103,7 @@ function wordMainBody(document, part, pkg, diagnostics) {
     return { root, body, documentFamily };
 }
 
-function wordDefinitionReader(pkg, owner, links, families, diagnostics) {
+function wordDefinitionReader(pkg, owner, links, families, diagnostics, ownerNamespace) {
     const diagnose = (role, code, link, detail = {}) => diagnostics.push({
         part: owner, role, code, id: link?.id, target: link?.target, ...detail,
     });
@@ -129,6 +130,10 @@ function wordDefinitionReader(pkg, owner, links, families, diagnostics) {
         const elements = childOoxmlElements(document);
         if (elements.length !== 1 || !isWord(elements[0], rootName)) {
             diagnose(role, 'definition-root', link, { expected: rootName });
+            return {};
+        }
+        if (role === 'webSettings' && webSettingsNamespace(ownerNamespace, link.type) !== elements[0].name.namespaceUri) {
+            diagnose(role, 'definition-family', link, { expected: ownerNamespace, namespace: elements[0].name.namespaceUri });
             return {};
         }
         return { path, document, root:elements[0], link };
@@ -254,19 +259,19 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const diagnostics = [];
     const { root, body, documentFamily } = wordMainBody(document, documentPart, pkg, diagnostics);
     const relationships = parseRelationships(pkg, documentPart);
-    const readDefinition = wordDefinitionReader(pkg, documentPart, [...relationships.values()], schemaFamilies, diagnostics);
+    const readDefinition = wordDefinitionReader(pkg, documentPart, [...relationships.values()], schemaFamilies, diagnostics, root.name.namespaceUri);
     const { path: settingsPart, root: settingsRoot } = readDefinition('settings');
     if (!settingsPart) checkUnboundSettings(pkg, relationships);
     const themePart = relatedPart(relationships, '/theme', pkg, 'word/theme/theme1.xml');
-    const theme = themePart ? parsePart(pkg, themePart, schemaFamilies) : undefined;
-    const themePalette = parseWordThemePalette(theme,directWordChild(settingsRoot,'clrSchemeMapping'));
-    const themeFonts = { ...parseThemeFonts(theme), themePalette };
+    const theme = themePart ? parsePart(pkg, themePart, schemaFamilies, {partNamespaces: [themeNamespace]}) : undefined;
+    const {themePalette,drawingPalette} = parseWordThemePalette(theme,directWordChild(settingsRoot,'clrSchemeMapping'));
+    const themeFonts = { ...parseThemeFonts(theme), themePalette, drawingPalette };
     const { styleModel, numbering, companions, fontData } = wordDefinitions(pkg, documentPart, relationships, schemaFamilies,
         themeFonts, addResource, diagnostics);
     const mathNamespace = root.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml ? OOXML_NAMESPACE.strictMath : OOXML_NAMESPACE.math;
     const mathProperties = settingsRoot && firstOoxmlElement(settingsRoot, mathNamespace, 'mathPr');
     const documentSettings = settingsPart && settingsRoot
-        ? parseWordDocumentSettings(settingsPart, settingsRoot, parseRelationships(pkg, settingsPart), pkg, addResource)
+        ? parseWordDocumentSettings(settingsPart, settingsRoot, parseRelationships(pkg, settingsPart), pkg)
         : undefined;
     const mailMergeSource = parseWordMailMergeSource(pkg, settingsRoot, settingsPart, documentSettings?.mailMerge);
     const { path: webSettingsPart, root: webSettingsRoot } = readDefinition('webSettings');
@@ -295,6 +300,8 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         paragraphIndex: 0,
         defaultDpi: documentSettings?.officeSettings?.defaultImageDpi,
         openTypeEnabled: documentSettings?.officeSettings?.enableOpenTypeFeatures === true,
+        tableStyleOverride: documentSettings?.officeSettings?.overrideTableStyleFontSizeAndJustification === true,
+        multirowHeaderStyle: documentSettings?.officeSettings?.differentiateMultirowTableHeaders === true,
         sourceNodes,
         altChunkId(element) {
             const source = sourceNodes.get(element)?.source;
@@ -418,7 +425,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const databaseFields = scanWordDatabaseFields(body).map((group, ordinal) => {
         const declaration = readWordDatabaseInstruction(group.instruction);
         return { id: 'word:database:' + ordinal, cache:readFieldStamp(group.flag), ordinal, instruction: group.instruction, locked: group.locked,
-            ...(declaration ? { name: declaration.name } : {}) };
+            ...(declaration ? { name: declaration.name, source: declaration.source } : {}) };
     });
     for (const {field,end,paragraphs} of context.fieldSpans) {
         field.endParagraphId = context.nativeParagraphIds.get(end);
@@ -501,7 +508,7 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
         code:'multiple-glossary-parts',targets:libraries.map(([path])=>path)});
     if (!partPath) return { entries: [] };
     const relationships = parseRelationships(pkg, partPath);
-    const owned = wordDefinitionReader(pkg,partPath,[...relationships.values()],context.schemaFamilies,diagnostics);
+    const owned = wordDefinitionReader(pkg,partPath,[...relationships.values()],context.schemaFamilies,diagnostics,root.name.namespaceUri);
     const settings = owned('settings');
     const web = owned('webSettings');
     const { styleModel, numbering, companions, fontData } = wordDefinitions(pkg, partPath, relationships, context.schemaFamilies,
@@ -510,7 +517,7 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
         partPath,
         ...fontData,
         ...(settings.path ? { settings: parseWordDocumentSettings(settings.path, settings.root,
-            parseRelationships(pkg,settings.path),pkg,context.addResource) } : {}),
+            parseRelationships(pkg,settings.path),pkg) } : {}),
         ...(web.path ? { webSettings: parseWordWebSettings(web.path,web.root) } : {}),
         ...(styleModel.styleSheet ? { styleSheet: styleModel.styleSheet } : {}),
         ...(numbering.summary ? { numbering: numbering.summary } : {}),
@@ -837,10 +844,14 @@ function parseStyles(document, themeFonts, partPath) {
             const own = raw.get(current);
             const base = resolved.get(parent(current));
             const outlineLevel = own.summary.outlineLevel ?? base?.summary.outlineLevel;
+            const isDefault = current === (defaultParagraphStyleId ?? 'Normal');
             resolved.set(current, {
                 summary: { ...own.summary, ...optional('outlineLevel', outlineLevel), ...(cyclic.has(current) ? { inheritanceCycle: true } : {}) },
                 paragraph: mergeParagraphFormats(base?.paragraph, own.paragraph),
                 run: { ...(base?.run ?? {}), ...own.run },
+                // An explicitly equal value on a derived style is not a default.
+                defaultSize: own.run.fontSize === undefined ? base?.defaultSize : isDefault,
+                defaultJustification: own.paragraph.alignment === undefined ? base?.defaultJustification : isDefault,
                 ...((base?.table || own.table) ? { table: mergeTableStyle(base?.table, own.table) } : {}),
                 directProperties: own.directProperties,
                 computedProperties: mergeStylePropertySets(defaultProperties, base?.computedProperties, own.directProperties),
@@ -1425,7 +1436,7 @@ export function projectEditedInlineParagraph(source, input, propertiesChanged = 
         const text = runs.length === 1 ? value : previous.text.slice(0,offset) + value + previous.text.slice(limit);
         inlineIds.set(source, input.id);
         bindParagraphInputs(runs, { source, input });
-        return { runs, text };
+        return { runs, text, ...optional('textId', getOoxmlAttribute(source, OOXML_NAMESPACE.word2010, 'textId')) };
     }
     const { paragraphRun, relationships, styles, themeFonts, documentPart } = input;
     const inline = parseInlineNodes(source.children, {
@@ -1434,23 +1445,16 @@ export function projectEditedInlineParagraph(source, input, propertiesChanged = 
     }, { documentPart, styles, themeFonts, hiddenFieldText: new WeakSet(), fieldResultNodes: new WeakMap() });
     inlineIds.set(source, input.id);
     bindParagraphInputs(inline.runs, { source, input });
-    const result = { runs: inline.runs, text: inline.runs.map(run => run.text).join('') };
+    const result = { runs: inline.runs, text: inline.runs.map(run => run.text).join(''),
+        ...optional('textId', getOoxmlAttribute(source, OOXML_NAMESPACE.word2010, 'textId')) };
     if (!propertiesChanged) return result;
     const directParagraphFormat = parseParagraphProperties(directWordChild(source, 'pPr'));
     return { ...result, directParagraphFormat,
         paragraphFormat: themedParagraph(themeFonts, ...input.formatSources, directParagraphFormat) };
 }
 
-// Keep the authored fallback in directParagraphFormat and the XML. Only the
-// effective shading follows the document palette, including inherited fills.
 function themedParagraph(themeFonts, ...sources) {
-    const properties=mergeParagraphFormats(...sources);
-    const shade=properties.shading;
-    if (shade?.themeFill) {
-        const color=resolveWordThemeColor(themeFonts?.themePalette,shade.themeFill,shade.themeFillTint,shade.themeFillShade);
-        if (color) properties.shading={...shade,fill:'#'+color};
-    }
-    return properties;
+    return themedWordSurface(themeFonts?.themePalette, mergeParagraphFormats(...sources));
 }
 
 function parseParagraph(paragraph, relationships, context, tableTextStyle, sourcePartPath = context.documentPart, location = {}) {
@@ -1479,12 +1483,26 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         : undefined;
     const numberingLevel = numberingId === '0' ? undefined : directProperties.numberingLevel ?? associated ?? style?.paragraph.numberingLevel;
     const numberingDefinition = levels?.get(numberingLevel ?? 0);
+    // MS-DOCX 2.3.1. Only the 11/12 pt and left defaults yield to a
+    // table definition. Retain the same layers for subsequent Agent reads.
+    let paragraphStyleRun = style?.run;
+    let styleFormat = style?.paragraph;
+    if (tableTextStyle && !context.tableStyleOverride) {
+        if (style?.defaultSize && (paragraphStyleRun.fontSize === 11 || paragraphStyleRun.fontSize === 12)
+            && tableTextStyle.run?.fontSize !== undefined) {
+            paragraphStyleRun = { ...paragraphStyleRun };
+            delete paragraphStyleRun.fontSize;
+        }
+        if (style?.defaultJustification && styleFormat.alignment === 'left' && tableTextStyle.paragraph?.alignment !== undefined) {
+            styleFormat = { ...styleFormat };
+            delete styleFormat.alignment;
+        }
+    }
     const paragraphFormat = themedParagraph(context.themeFonts,context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat,
-        style?.paragraph, directProperties);
+        styleFormat, directProperties);
     // A cell without w:pStyle uses the document default only as a fallback.
     // Retain its font metrics but let the table's own ink accompany its fill.
     // Explicit paragraph styles, character styles and runs still win.
-    let paragraphStyleRun=style?.run;
     if (!styleId && tableTextStyle?.run?.color && paragraphStyleRun) {
         paragraphStyleRun={...paragraphStyleRun};
         for (const key of ['color','themeColor','themeTint','themeShade']) delete paragraphStyleRun[key];
@@ -1517,6 +1535,8 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
     const block = {
         type: 'paragraph',
         id,
+        ...optional('paraId', getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId')),
+        ...optional('textId', getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'textId')),
         ...optional('sourceSpan', anchor?.span),
         ...optional('parentContentControlId', location.parentContentControlId),
         text,
@@ -1543,7 +1563,7 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
     const editableSource = sourcePartPath === context.documentPart && !location.parentContentControlId ? anchor?.source : undefined;
     bindParagraphInputs(block.runs, { source: editableSource, input: { id, paragraphRun, relationships,
         defaultRun: context.defaultRun, tableRun: tableTextStyle?.run, styleRun: paragraphStyleRun,
-        formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, style?.paragraph],
+        formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, styleFormat],
         styles: context.styles, themeFonts: context.themeFonts, documentPart: context.documentPart } });
     // VML/OLE and retained drawings have a separate display block, but
     // the owning paragraph is still the original XML anchor.

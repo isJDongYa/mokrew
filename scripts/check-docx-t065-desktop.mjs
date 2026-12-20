@@ -138,7 +138,7 @@ export async function checkDocxT065(context) {
     await enter();
     await edit(title,()=>click(form+' button[type=submit]'),check);
   };
-  const sample=async()=>evaluate('Array.from('+ui(dialog)+'.querySelectorAll(".word-numbering-preview"),r=>r.textContent)');
+  const sample=async()=>evaluate('Array.from('+ui(dialog)+'.querySelectorAll(".word-numbering-preview > span"),r=>r.textContent)');
   const openCustom=async(index,end=index)=>{
     await focus(index);
     const model=await word();
@@ -172,6 +172,7 @@ export async function checkDocxT065(context) {
     assert.equal(await evaluate(ui(selectName('style2'))+'.value'),'Heading2');
     assert.equal(await evaluate(ui(selectName('scope'))+'.value'),index===end?'following':'selected');
     assert.equal((await sample())[1],parent+separator+start);
+    assert.equal(await evaluate(ui(dialog)+'.querySelectorAll(".word-numbering-preview")[1].querySelector("small")?.textContent'),'H2');
     await shot(stage+'-preview');
     evidence.push({stage,index,end,separator,start,preview:await sample()});
   };

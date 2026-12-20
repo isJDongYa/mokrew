@@ -39,7 +39,7 @@ function wordPaperAddresses(papers:readonly HTMLElement[],roots:readonly ParentN
       width: parseFloat(page.style.inlineSize),
       height: parseFloat(page.style.minBlockSize),
       spans: Array.from((roots[i] ?? page).querySelectorAll<HTMLElement>('p[data-paragraph]')).filter(p =>
-        !p.closest('[data-word-story],.word-page-notes,[data-word-text-box],.word-text-box-story')).map(p => ({
+        !p.closest('[data-word-story],.word-page-notes,.word-note-entry,.word-note-separator,[data-word-text-box],.word-text-box-story')).map(p => ({
         paragraphId: p.dataset.paragraph, start: wordFragmentStart(p),
         ...(p.hasAttribute('data-word-continues') ? { end: wordFragmentEnd(p) } : {}),
         ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),

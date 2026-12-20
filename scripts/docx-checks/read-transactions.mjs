@@ -180,7 +180,7 @@ test('TX-08 duplicate transport, reordered previews, abandoned branch and late c
   };
   try {
     const old=read({id},{scope:'paragraph',id:p.id});
-    const check=old.then(r=>({success:r}),e=>({error:e.message}));
+    const check=old.then(r=>({success:r}),e=>({code:e.code,error:e.message}));
     assert.equal(await Promise.race([entered.promise,check]),undefined,'read must reach asynchronous projection boundary');
     await call('document.command',{id,direction:'undo'});
     assert.equal(await current(),p.preview);
@@ -189,8 +189,13 @@ test('TX-08 duplicate transport, reordered previews, abandoned branch and late c
     assert.equal((await status()).canRedo,false);
     assert.equal(await current(),'分支'+p.preview);
     gate.resolve();const report=await check;
-    record('TX-08.rejected-preview',{message:report.error,revision:(await status()).revision});
+    const currentDriver=tree.tree.startById('mokrew.document.docx').driver;
+    assert.strictEqual(currentDriver,driver,'history changed under the same provider');
+    assert.equal(report.code,'DOCUMENT_STALE_RESULT');
     assert.equal(report.error,'文档版本或引擎绑定已更改，请重新读取');
+    const branchRevision=(await status()).revision;
+    assert.ok(branchRevision>revision);
+    record('TX-08.rejected-preview',{message:report.error,code:report.code,revision:branchRevision,sameDriver:true});
     assert.deepEqual(await edit(request,initial.revision,'once'),one);
     assert.equal(await current(),'分支'+p.preview);
     clean();

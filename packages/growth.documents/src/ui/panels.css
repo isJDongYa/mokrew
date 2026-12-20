@@ -360,3 +360,14 @@
 .office-command-result[data-active] { background:var(--accent-fill); color:var(--focus) }
 
 .office-quick-actions [hidden], .office-command-inline { display: none }
+
+.office-capture-dialog { inline-size: min(94vw, 1120px); max-block-size: 94vh; padding: 10px; }
+.office-capture-dialog[open] { display: grid; gap: 8px; }
+.office-capture-dialog::backdrop { background: var(--overlay); }
+.office-capture-header, .office-capture-tools, .office-capture-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.office-capture-header { justify-content: space-between; }
+.office-capture-actions { justify-content: end; }
+.office-capture-frame { display: grid; justify-items: center; min-block-size: 0; }
+.office-capture-canvas { max-inline-size: 100%; max-block-size: 64vh; object-fit: contain; cursor: crosshair; touch-action: none; }
+.office-capture-ocr { inline-size: 100%; resize: vertical; }
+.office-capture-status:empty { display: none; }

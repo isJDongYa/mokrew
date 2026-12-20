@@ -1,12 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part04.mjs
+import { modelNamespaces } from '../../wordModel3d.js';
 import { newWordPart } from '../../ast/wordNodes.js';
 import { collectWordMoveRanges as collectMoveRanges, completeWordMovePairs } from '../../wordMoveRanges.js';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import * as path from 'node:path';
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName,
   processMarkupCompatibility, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { syntheticWordParagraphId, syntheticWordStructuralId } from '../../wordIdentifiers.js';
+import { syntheticWordParagraphId, syntheticWordStructuralId, nativeWordIdentifier, storedWordParagraphId } from '../../wordIdentifiers.js';
 import { wordTableMembers, wordTableRowGrid } from '../../wordTableGrid.js';
 import { wordNamespaces } from './wordDocumentEditor.part01.js';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
@@ -512,7 +513,7 @@ function wordParagraphs(context) {
 export function activeWordElements(context) {
     const elements = new Set();
     const locked = [];
-    processMarkupCompatibility(context.document, SUPPORTED_DOCX_NAMESPACES, {
+    processMarkupCompatibility(context.document, new Set([...SUPPORTED_DOCX_NAMESPACES,...modelNamespaces]), {
         onElement: source => {
             const {namespaceUri, localName} = source.name;
             if (namespaceUri === context.wordNamespace) elements.add(source);
@@ -746,7 +747,7 @@ function createReplacementRun(context, text, template) {
 }
 
 function paragraphId(element, index) {
-    const nativeId = getOoxmlAttribute(element, OOXML_NAMESPACE.word2010, 'paraId');
+    const nativeId = storedWordParagraphId(element);
     return `word:para:${nativeId ?? syntheticWordParagraphId(index)}`;
 }
 
@@ -754,18 +755,45 @@ function ensureStableParagraphIdentifiers(context) {
     const active = activeWordElements(context);
     ensureIgnorableNamespace(context.root, 'w14', OOXML_NAMESPACE.word2010);
     const seen = new Set();
+    const native = ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010);
+    const version = ooxmlName('w14', 'textId', OOXML_NAMESPACE.word2010);
+    const privateId = ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
+    ensureIgnorableNamespace(context.root, privateId.prefix, privateId.namespaceUri);
     for (const [index, paragraph] of wordParagraphs(context).entries()) {
         if (!active.has(paragraph)) continue;
-        const current = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId')
-            ?.toUpperCase();
+        const current = storedWordParagraphId(paragraph)?.toUpperCase();
         if (current && /^[0-9A-F]{8}$/u.test(current) && !seen.has(current)) {
+            const authored = getOoxmlAttribute(paragraph, native.namespaceUri, native.localName);
+            const stamp = getOoxmlAttribute(paragraph, version.namespaceUri, version.localName);
+            if (authored && !nativeWordIdentifier(authored)) {
+                setOoxmlAttribute(paragraph, native, undefined);
+                setOoxmlAttribute(paragraph, privateId, authored);
+            }
+            if (stamp !== undefined && (!nativeWordIdentifier(authored) || !nativeWordIdentifier(stamp)))
+                setOoxmlAttribute(paragraph, version, undefined);
             seen.add(current);
             continue;
         }
         let id = syntheticWordParagraphId(index);
-        if (seen.has(id)) id = syntheticWordStructuralId(context.partPath, 'paragraph', index).slice(0, 8).toUpperCase();
+        if (seen.has(id)) id = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
         seen.add(id);
-        setOoxmlAttribute(paragraph, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), id);
+        setOoxmlAttribute(paragraph, native, nativeWordIdentifier(id) ? id : undefined);
+        setOoxmlAttribute(paragraph, privateId, nativeWordIdentifier(id) ? undefined : id);
+        setOoxmlAttribute(paragraph, version, undefined);
+    }
+    // Rows share the part's paragraph ID domain. Give priority to existing
+    // paragraph references and leave unselected MC branches untouched.
+    for (const row of findOoxmlElements(context.document, context.wordNamespace, 'tr')) {
+        if (!active.has(row)) continue;
+        const current = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase();
+        const text = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'textId');
+        if (current === undefined && text === undefined) continue;
+        if (!nativeWordIdentifier(current) || seen.has(current)) {
+            const id = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
+            setOoxmlAttribute(row, native, id);
+            seen.add(id);
+        } else seen.add(current);
+        if (text !== undefined && !nativeWordIdentifier(text)) setOoxmlAttribute(row, version, undefined);
     }
     return active;
 }

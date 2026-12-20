@@ -1,4 +1,5 @@
 import { tree } from './document-check.mjs';
+import { checkEmbeddedCells, hasWorkbookEditor } from './pptx-checks/support/chart-sources.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +17,6 @@ const [{ createPptxDocumentSession }, { parsePptxDocument }, { compilePptxArchiv
   runtime('session.js'), runtime('parser/document.js'), runtime('compiler/package.js'), from('tree', 'startup.js'),
 ]);
 const { readOoxmlArchive } = await from('document', 'opc/opc/package.js');
-const { createXlsxDocumentSession } = await from('growth.document.xlsx', 'engine/xlsxRuntime/session.js');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = name => readFileSync(join(fixtures, name));
 const shape = (ast, slideId, shapeId) => ast.presentation.slides.find(slide => slide.id === slideId).elements
@@ -79,7 +79,7 @@ for (const scenario of [
   });
 }
 
-test('PPTX-E520 C026 compiles chart data into the embedded workbook with its source relationship', () => {
+test('PPTX-E520 C026 compiles chart data into the embedded workbook with its source relationship', async t => {
   const name = 'pptx-31-native-chart-workbooks-and-series-ranges.pptx';
   const input = read(name);
   const source = parsePptxDocument(input);
@@ -101,12 +101,18 @@ test('PPTX-E520 C026 compiles chart data into the embedded workbook with its sou
   assert.deepEqual(chart.sourceWorkbook, original.sourceWorkbook);
   assert.equal(chart.series[0].valueFormula, control.valueFormula);
   assert.deepEqual(chart.series[0].values, values);
-  const workbook = createXlsxDocumentSession('chart-data.xlsx', pptx.readPart(chart.sourceWorkbook.partPath));
-  const [sheetName, firstCell] = chart.series[0].valueFormula.split('!');
-  const workbookSheet = workbook.ast().workbook.sheets.find(item => item.name === sheetName.replace(/^'|'$/gu, ''));
-  const sourceCell = firstCell.replaceAll('$', '').split(':')[0];
-  assert.equal(workbook.ast().worksheets.get(workbookSheet.id).cells.find(cell => cell.reference === sourceCell).content.value, changed);
-  workbook.close();
+  const embedded = pptx.readPart(chart.sourceWorkbook.partPath);
+  await checkEmbeddedCells(embedded, 'Review Data', { A2:'Batch 31', B2:changed, B3:39, B4:52, C2:35, C3:35, C4:35 });
+  await t.test('XLSX reader resolves the edited chart formula to the saved source cell', { skip: !hasWorkbookEditor(tree) }, async () => {
+    const { createXlsxDocumentSession } = await from('growth.document.xlsx', 'engine/xlsxRuntime/session.js');
+    const workbook = createXlsxDocumentSession('chart-data.xlsx', embedded);
+    try {
+      const [sheetName, firstCell] = chart.series[0].valueFormula.split('!');
+      const workbookSheet = workbook.ast().workbook.sheets.find(item => item.name === sheetName.replace(/^'|'$/gu, ''));
+      const sourceCell = firstCell.replaceAll('$', '').split(':')[0];
+      assert.equal(workbook.ast().worksheets.get(workbookSheet.id).cells.find(cell => cell.reference === sourceCell).content.value, changed);
+    } finally { workbook.close() }
+  });
   pptx.close();
   save('pptx-31-compiled-chart-source-reopened.pptx', bytes);
 });

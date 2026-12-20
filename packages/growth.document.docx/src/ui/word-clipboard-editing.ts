@@ -3,20 +3,22 @@ import { object as obj, records as list, stringValue as text, type Fields } from
 import type { WordEditingContext } from './word-editing.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
-import { readOfficeClipboard, type OfficeClipboardData, type OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
+import { normalizeNewlines, readOfficeClipboard, type OfficeClipboardData, type OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import { plainWordSelection } from './word-reading-tools.js';
 import { type WordQuickSelection, type WordClipboardTarget } from './word-context-menu.js';
-import { rememberWordFragment, wordClipboardEvent, wordClipboardMarkup } from './word-clipboard.js';
+import type { MenuAction } from '@mokrew/workbench/ui/elements';
+import { captureWordCopy, clearWordCopies, wordCopyHistory, rememberWordFragment, wordClipboardEvent, wordClipboardMarkup } from './word-clipboard.js';
+import { isFormatOnlyControl, wordTextControlEdit } from './word-control-design.js';
 import { wordRangePermission } from './word-format-controls.js';
 import { wordPaperSelection, type WordHistorySelection } from './word-paper-input.js';
-import { wordTableClipboard } from './word-table-selection.js';
+import { wordTableClipboard, wordWholeTableSelected } from './word-table-selection.js';
 import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 import { createWordPastePlan } from './word-paste-plan.js';
-import { openWordPasteMenu, showWordPasteResult } from './word-paste-options.js';
+import { defaultWordPaste, openWordPasteMenu, showWordPasteResult } from './word-paste-options.js';
 import { wordClipboardText, wordBodySiblings, wordParagraphSelection } from './word-paragraphs.js';
 
 export function createWordClipboard(context: WordEditingContext, typing: ReturnType<typeof createWordTyping>) {
-  const { app, host, lifetime, documentRoot, wordSurface, wordTarget, wordEditable, currentWordRange } = context;
+  const { app, tab, host, lifetime, documentRoot, wordSurface, wordTarget, wordEditable, currentWordRange } = context;
   const { wordNodes, wordControlParagraphs, wordTextBoxParagraphs, wordPageStoryParagraphs, wordNoteParagraphs } = context.paragraphs;
   const local = (caption: Caption) => officeLabel(app, caption);
   let closeWordPasteResult: (() => void) | undefined;
@@ -29,6 +31,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       if (cells) {
         event.clipboardData.setData('text/plain', cells.plain);
         event.clipboardData.setData('text/html', cells.html);
+        captureWordCopy(tab.workspaceId, cells)();
         event.preventDefault();
         return;
       }
@@ -36,7 +39,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     const selected = plainWordSelection(documentRoot, window.getSelection());
     if (!selected) return;
     event.clipboardData.setData('text/plain', selected);
-    const html = wordClipboardMarkup(window.getSelection(), wordNodes);
+    let html = wordClipboardMarkup(window.getSelection(), wordNodes);
     if (html) {
       // Non-editable hyperlink and image runs may be endpoints of a copy.
       const live=window.getSelection(), dom=live?.rangeCount?live.getRangeAt(0):undefined;
@@ -46,8 +49,10 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       };
       const start=dom&&boundary(dom.startContainer,dom.startOffset),end=dom&&boundary(dom.endContainer,dom.endOffset);
       const range=start&&end?{start,end}:wordPaperSelection(documentRoot);
-      event.clipboardData.setData('text/html',wordTransferHtml(html,range));
+      html = wordTransferHtml(html, range);
+      event.clipboardData.setData('text/html', html);
     }
+    captureWordCopy(tab.workspaceId, { plain: selected, html })();
     event.preventDefault();
   }, { signal: lifetime });
   function wordIndependentClipboardTarget(target: EventTarget | null): boolean {
@@ -71,7 +76,8 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       const last = siblings?.findIndex(item => item.id === end.paragraphId) ?? -1;
       if (!siblings || first < 0 || last <= first) return;
       const paragraphs = siblings.slice(first, last + 1);
-      if (paragraphs.some(item => item.type !== 'paragraph' || !wordClipboardText(item))) return;
+      if (paragraphs.some(item => item.type !== 'paragraph' || item.parentContentControlId ||
+          wordControlParagraphs.has(text(item.id)) || !wordClipboardText(item))) return;
       const joins: Fields[] = [];
       for (const item of paragraphs.slice(1)) {
         const id = text(item.id);
@@ -84,6 +90,8 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
           p.id === end.paragraphId ? end.offset : undefined)).join('\n') };
     }
     const paragraphId = range?.start.paragraphId ?? text(wordTarget.paragraph?.id);
+    const control = wordControlParagraphs.get(paragraphId);
+    if (control && isFormatOnlyControl(control)) return;
     const block = wordNodes.get(paragraphId) ?? wordTarget.paragraph;
     if (!paragraphId || !wordClipboardText(block) && !wordPageStoryParagraphs.has(paragraphId) && !wordControlParagraphs.has(paragraphId)
       && !wordNoteParagraphs.has(paragraphId) && !wordTextBoxParagraphs.has(paragraphId)) return;
@@ -103,6 +111,22 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     let source = clipboard ?? await readOfficeClipboard(mode);
     if (lifetime.aborted || !wordEditable() || context.document?.id !== sourceId || revision !== context.document?.revision) return;
     const localRange = wordParagraphSelection(selected.paragraphId, selected.startOffset, selected.endOffset);
+    if (tableMove && mode !== 'plain' && source.html?.includes('data-mokrew-word-move="' + tableMove.key + '"')) {
+      const cut = tableMove;
+      if (sourceId !== cut.id || revision !== cut.revision) {
+        cancelTableMove();
+        throw new Error(local(['文稿已更改，请重新剪切整表。', 'The document changed. Cut the table again.']));
+      }
+      const paragraph = list(context.model.blocks).find(b => b.type === 'paragraph' && b.id === localRange.start.paragraphId);
+      if (!paragraph || selected.joins || selected.startOffset !== selected.endOffset ||
+          selected.startOffset !== 0 && selected.startOffset !== text(paragraph.text).length) {
+        throw new Error(local(['请在正文段首或段末粘贴整表。', 'Paste the table at the start or end of a body paragraph.']));
+      }
+      await context.write({ command: { kind: 'word.moveTable', tableId: cut.tableId, paragraphId: selected.paragraphId,
+        position: selected.startOffset === 0 ? 'before' : 'after' } }, { before: before ?? selected.range ?? localRange });
+      if (tableMove === cut) cancelTableMove();
+      return;
+    }
     if (source.plain && source.html?.includes('<table data-mokrew-word-cells=') && !source.images?.length) {
       // Empty main-body paragraphs can accept a table. In a cell, story or
       // partial text range preserve the TSV separators as text instead.
@@ -117,16 +141,19 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     }
     if (wordLocalPaste(localRange)) {
       selected={...selected,expectedLength:text(wordNodes.get(selected.paragraphId)?.text).length};
-      if (wordControlParagraphs.has(selected.paragraphId) && wordControlParagraphs.get(selected.paragraphId)?.type!=='rich-text') {
+      const control = wordControlParagraphs.get(selected.paragraphId);
+      if (control && control.type !== 'rich-text') {
         if (source.html || source.images?.length) app.alert(local(['当前内容控件只粘贴文字。','This content control accepts plain text only.']));
-        if (source.plain) typing.input({type:'insertText',text:source.plain.replace(/\r\n?/gu,'\n'),range:localRange});
+        const lines = normalizeNewlines(source.plain);
+        if (lines) typing.input({ type: 'insertText', text: control.multiline ? lines : lines.replaceAll('\n', ' '), range: localRange });
         return;
       }
       if (source.images?.length) app.alert(local(['此区域不支持图片，已忽略图片。','Pictures are unsupported in this region and were skipped.']));
     }
     const styles = wordClipboardStyles();
     const last=selected.range?.end ?? {paragraphId:selected.paragraphId,offset:selected.endOffset};
-    selected={...selected,hasSuffix:last.offset<text(wordNodes.get(last.paragraphId)?.text).length};
+    selected = { ...selected, hasSuffix: last.offset < text(wordNodes.get(last.paragraphId)?.text).length,
+      numberedTarget: !selected.joins?.length && Boolean(wordNodes.get(selected.paragraphId)?.numberingId) };
     const id = selected.paragraphId;
     const plan = createWordPastePlan(source, selected, styles, {
       box: wordTextBoxParagraphs.get(id), story: wordPageStoryParagraphs.get(id),
@@ -157,6 +184,39 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     return id === range.end.paragraphId
       && (wordTextBoxParagraphs.has(id) || wordControlParagraphs.has(id) || wordPageStoryParagraphs.has(id) || wordNoteParagraphs.has(id));
   }
+  function openWordCopyHistory(anchor: HTMLElement) {
+    const target = wordClipboardSelection(), range = target?.range ?? currentWordRange();
+    const id = context.document?.id, revision = context.document?.revision, workspace = tab.workspaceId;
+    const current = () => !lifetime.aborted && host.isConnected && !host.closest('[hidden]') && tab.workspaceId === workspace
+      && context.document?.id === id && context.document?.revision === revision && wordEditable();
+    const entries = wordCopyHistory(workspace);
+    let pasting = false;
+    const items: MenuAction[] = entries.map((value, index) => {
+      const image = Boolean(value.images?.length);
+      const preview = value.plain.replace(/\s+/gu, ' ').trim() || local(image ? ['图片', 'Picture'] : ['表格', 'Table']);
+      return {
+        label: preview.length > 48 ? preview.slice(0, 48) + '…' : preview,
+        icon: image ? 'image' : 'clipboard-paste', shortcut: String(index + 1), disabled: !target || !current(),
+        run: () => {
+          if (!target || !current()) return;
+          pasting = true;
+          app.act(() => pasteWord(image ? 'source' : defaultWordPaste(app), value, target, range));
+        },
+      };
+    });
+    if (!items.length) items.push({ label: local(['暂无复制内容', 'No copied items']), disabled: true, run: () => {} });
+    items.push({ label: local(['清空历史记录', 'Clear history']), icon: 'trash-2', separated: true, disabled: !entries.length,
+      run: () => clearWordCopies(workspace) });
+    anchor.setAttribute('aria-expanded', 'true');
+    app.popups.menu(anchor, items, {
+      caption: local(['本机剪贴板 · 本次会话', 'Local clipboard · This session']), minWidth: 260,
+      onClose: () => {
+        anchor.setAttribute('aria-expanded', 'false');
+        queueMicrotask(() => { if (!pasting && current() && range) context.place(range, true); });
+      },
+    });
+  }
+
   async function wordPasteSpecial(anchor: HTMLElement, modes = false, captured?: WordQuickSelection, point?: DOMRect): Promise<void> {
     const at = wordClipboardSelection(captured?.range), revision = context.document?.revision, rect = point ?? anchor.getBoundingClientRect();
     if (!at) return;
@@ -180,16 +240,18 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     }:undefined);
   }
   async function copyWordText(plain: string, html: string, range?:WordHistorySelection): Promise<void> {
-    html=wordTransferHtml(html,range);
+    html = wordTransferHtml(html, range);
+    const remember = captureWordCopy(tab.workspaceId, { plain, html });
     if (html) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([plain], { type: 'text/plain' }),
       'text/html': new Blob([html], { type: 'text/html' }) })]);
     else await navigator.clipboard.writeText(plain);
+    remember();
     context.refreshMenu();
   }
   async function deleteWordSelection(selected: WordClipboardTarget, before?: WordHistorySelection, keepEmptyFormat = false) {
     const { paragraphId, startOffset, endOffset } = selected;
     const control = wordControlParagraphs.get(paragraphId);
-    const edit = control ? {kind:'word.updateContentControl',contentControlId:control.contentControlId,range:{startOffset,endOffset,text:''}}
+    const edit = control ? wordTextControlEdit(control, { startOffset, endOffset, text: '' })
       : { kind: 'word.editTextSelection', paragraphId, startOffset, endOffset, text: '', keepEmptyFormat,
         expectedLength:wordNoteParagraphs.has(paragraphId)||wordPageStoryParagraphs.has(paragraphId) ? text(wordNodes.get(paragraphId)?.text).length : undefined };
     const change = selected.joins ? { kind: 'document.batch', commands: [...selected.joins, edit] } : edit;
@@ -205,18 +267,67 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       app.act(() => deleteWordSelection(selected, selected.range, true));
     }
   }
+  // A whole-table cut moves the AST only on paste in its original document.
+  // The public clipboard carries printable cells and a random key.
+  let tableMove: { key: string; id: string; tableId: string; revision: number } | undefined;
+  let pendingCut: string | undefined;
+  function canCutWordTable(): boolean {
+    const { table, cellRange } = wordTarget;
+    const word = context.model;
+    return Boolean(table && cellRange && wordEditable() && word.trackChanges !== true &&
+      obj(obj(word.settings).documentProtection).enforcement !== true &&
+      list(word.blocks).some(b => b.type === 'table' && b.id === table.id) &&
+      wordWholeTableSelected(documentRoot, table, cellRange));
+  }
+  function cancelTableMove() {
+    pendingCut = tableMove = undefined;
+    for (const table of documentRoot.querySelectorAll('[data-word-moving-table]')) table.removeAttribute('data-word-moving-table');
+  }
+  async function cutWordTable() {
+    const { table, cellRange } = wordTarget;
+    const doc = context.document;
+    if (!doc || !table || !cellRange || !canCutWordTable()) return;
+    const cut = { key: crypto.randomUUID(), id: doc.id, tableId: text(table.id), revision: doc.revision };
+    const data = wordTableClipboard(documentRoot, table, cellRange, cut.key);
+    if (!data) return;
+    pendingCut = cut.key;
+    try {
+      await copyWordText(data.plain, data.html);
+      if (pendingCut !== cut.key || lifetime.aborted || context.document?.id !== cut.id ||
+          context.document.revision !== cut.revision || !wordEditable()) return;
+      cancelTableMove();
+      tableMove = cut;
+      for (const node of documentRoot.querySelectorAll<HTMLElement>('[data-word-table]')) {
+        if (node.dataset.wordTable === cut.tableId) node.dataset.wordMovingTable = '';
+      }
+      app.alert(local(['在本稿正文段首或段末粘贴可移动整表，按 Esc 取消。',
+        'Paste at a body paragraph boundary in this document to move the table. Press Esc to cancel.']));
+    } finally {
+      if (pendingCut === cut.key) pendingCut = undefined;
+    }
+  }
+  host.addEventListener('keydown', event => {
+    if ((tableMove || pendingCut) && event.key === 'Escape' && !event.isComposing) cancelTableMove();
+  }, { signal: lifetime, capture: true });
+
   async function cutWord(selected: WordClipboardTarget | undefined = wordClipboardSelection(), copied?: { plain: string; html: string }, before?: WordHistorySelection): Promise<void> {
+    if (wordTarget.cellRange) return cutWordTable();
     if (!selected || !selected.joins && selected.startOffset === selected.endOffset) return;
     const revision = context.document?.revision;
     const documentId = context.document?.id;
     await copyWordText(copied?.plain ?? selected.plain ?? text(wordTarget.paragraph?.text).slice(selected.startOffset, selected.endOffset),
       copied?.html ?? wordClipboardMarkup(window.getSelection(), wordNodes),before??selected.range);
-    if (documentId === context.document?.id && revision === context.document?.revision && wordEditable()) {
+    if (!lifetime.aborted && documentId === context.document?.id && revision === context.document?.revision && wordEditable()) {
       await deleteWordSelection(selected, before);
     }
   }
   window.document.addEventListener('cut', event => {
     if (context.document?.format !== 'docx' || !event.clipboardData || wordIndependentClipboardTarget(event.target)) return;
+    if (wordTarget.cellRange && event.target instanceof Node && documentRoot.contains(event.target)) {
+      event.preventDefault();
+      app.act(cutWordTable);
+      return;
+    }
     const live = window.getSelection();
     if (!live?.anchorNode || !documentRoot.contains(live.anchorNode)) return;
     const owner = (live.anchorNode instanceof Element ? live.anchorNode : live.anchorNode.parentElement)?.closest('[data-paragraph]');
@@ -244,7 +355,8 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     if (!input.plain && !input.html && !input.images?.length) return;
     if (range && wordLocalPaste(range)) {
       event.preventDefault();
-      app.act(() => pasteWord('source',input,{paragraphId:range.start.paragraphId,startOffset:range.start.offset,endOffset:range.end.offset},range));
+      const selected = wordClipboardSelection(range);
+      if (selected) app.act(() => pasteWord('source', input, selected, range));
       return;
     }
     if (!wordEditable()) return;
@@ -260,7 +372,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     if (!wordClipboardSelection()) {
       if (range && input.plain) {
         event.preventDefault();
-        typing.input({ type: 'insertText', text: input.plain.replace(/\r\n?/gu, '\n'), range });
+        typing.input({ type: 'insertText', text: normalizeNewlines(input.plain), range });
       }
       return;
     }
@@ -270,6 +382,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
 
   return {
     selection: wordClipboardSelection, styles: wordClipboardStyles, localPaste: wordLocalPaste,
+    history: openWordCopyHistory, canCutTable: canCutWordTable,
     copy: copyWordText, cut: cutWord, paste: pasteWord, special: wordPasteSpecial, clear: clearWordContents,
     closeResult() { closeWordPasteResult?.() },
   };

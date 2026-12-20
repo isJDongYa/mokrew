@@ -1,7 +1,7 @@
-import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, solidColor } from '@mokrew/contracts/field-values';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import type { WordColorSampler } from './word-color-sample.js';
+import { object, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export const themeColors = [
@@ -42,8 +42,8 @@ export function wordShadingColor(choice:Fields) {
 }
 
 export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown,
-  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false, surface?:'paragraph'|'cell', selectedTheme?:unknown) {
-  const {option, current, open} = wordColorPalette(tools,word,value,change,preview,holdTarget,surface,selectedTheme);
+  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false, surface?:'paragraph'|'cell', selectedTheme?:unknown, sample?:WordColorSampler) {
+  const {option, current, open} = wordColorPalette(tools,word,value,change,preview,holdTarget,surface,selectedTheme,undefined,sample);
   const trigger = tools.action(surface || split ? option : ['字体颜色', 'Font color'], surface==='cell'?'paint-bucket':split?'chevron-down':'type', open, { compact: true, disabled: !change });
   if(!split)trigger.classList.add('office-color', 'word-color-trigger');
   trigger.style.setProperty('--office-swatch', current || 'var(--word-paper-ink)');
@@ -54,7 +54,7 @@ export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown
 export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknown,
   change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined,
   surface?:'paragraph'|'cell'|'underline'|'table'|'edge'|'page', selectedTheme?:unknown,
-  pageCommands?:(anchor:HTMLElement)=>HTMLElement) {
+  pageCommands?:(anchor:HTMLElement)=>HTMLElement, sample?:WordColorSampler) {
   const paint=surface==='paragraph'||surface==='table'||surface==='edge'||surface==='page';
   const storage = tools.app.storage(':word-'+(surface??'font')+'-color-history');
   const option:Caption=surface==='underline' ? ['下划线颜色','Underline color'] :
@@ -64,6 +64,7 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
     surface==='edge' ? ['框线颜色','Border pen color'] :
     surface==='cell' ? ['单元格底纹选项','Cell shading options'] : ['字体颜色选项','Font color options'];
   const current = solidColor(value);
+  const activeGradient = object(value);
   function open(anchor:HTMLElement) {
     if (!change) return;
     const restore = holdTarget?.();
@@ -92,6 +93,7 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
         if (choice.color && !recent.some(previous=>same(previous,choice))) recent.push(choice);
       }
     } catch { /* Ignore malformed color history. */ }
+    let closeShades:(()=>void)|undefined;
     function pick(color: string | null, themeColor: string | null = null,tint?:string,shade?:string): void {
       if (color && color !== 'auto') {
         const selected = { color, themeColor:surface ? undefined : themeColor ?? undefined,
@@ -102,6 +104,7 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
             {rgb:item.color,themeColor:item.themeColor,tint:item.tint,shade:item.shade} : item.color)));
         } catch { /* A full preference store must not block applying the color. */ }
       }
+      closeShades?.();
       tools.app.popups.close();
       change?.({color,themeColor,...(tint?(surface?{tint}:{themeTint:tint}):{}),...(shade?(surface?{shade}:{themeShade:shade}):{})});
     }
@@ -151,35 +154,59 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
     }else section(['主题色', 'Theme colors'], surface?themes:fontTones);
     const standard=paint?standardColors.slice(2):surface?standardColors:[...standardColors.slice(2),...standardColors.slice(0,2)];
     section(['标准色', 'Standard colors'], standard.map(color => ({ color })));
-    if(surface==='page' && word.documentFamily!=='strict'){
+    if(!surface || surface==='page' && word.documentFamily!=='strict'){
       const gradients=element('fieldset','word-palette-swatches');
       gradients.append(element('legend','',tools.label(['渐变填充','Gradient fill'])));
       gradients.style.gridTemplateColumns='repeat(9,minmax(0,1fr))';
-      const colors = [
+      const colors = !surface ? [
+        ['0C416E','269ACE',0],['701B39','DC5551',0],['093D4D','28AD88',0],
+        ['3D2675','AD4DB7',0],['763A19','ED9D25',0],['13325C','547CCD',0],
+        ['7B1355','F28D64',0],['382653','566CCE',0],['151825','8392AC',0],
+      ] as const : [
         ['FCFAE4','F6D6BB',0],['E7F7FF','A8CBEA',45],['FFFFF6','CFE3BA',90],
         ['FFF4EE','F6C4D9',135],['F9FAFF','CCCFEC',90],['FFFFFF','D9D9D9',0],
         ['ECFFF9','93D4D0',45],['F9FAF2','FAE68C',90],['F4F3FE','B7A8D4',135],
       ] as const;
       for(let row=0;row<4;row++)for(const [start,endColor,base] of colors){
+        if (!surface && row===3 && gradients.childElementCount>32) {
+          const gap=element('span','word-palette-gap');
+          gap.setAttribute('aria-hidden','true');
+          gradients.append(gap);
+          continue;
+        }
         const angle=(base+row*45)%180;
         const name=tools.label(['渐变','Gradient'])+' #'+start+' → #'+endColor+' '+angle+'°';
         const item=button(name,()=>{
-          tools.app.popups.close();change?.({color:'#'+start,gradient:{endColor,angle}});
+          tools.app.popups.close();
+          change?.(surface ? {color:'#'+start,gradient:{endColor,angle}} : {glyphFill:{color:'#'+start,endColor:'#'+endColor,angle}});
         },undefined,'word-palette-swatch');
         item.title=name;item.textContent='';item.dataset.wordGradient=row===0?endColor:endColor+'-'+angle;
         item.dataset.wordAngle=String(angle);item.dataset.wordGradientStart=start;item.dataset.wordGradientEnd=endColor;
         const active = object(word.pageBackgroundGradient);
-        item.setAttribute('aria-pressed',String(current.toUpperCase()==='#'+start && active.endColor===endColor && active.angle===angle));
-        item.style.background='linear-gradient('+(180-angle)+'deg,#'+start+',#'+endColor+')';
+        const selected=surface?current.toUpperCase()==='#'+start && active.endColor===endColor && active.angle===angle
+          :activeGradient.color==='#'+start && activeGradient.endColor==='#'+endColor && (activeGradient.angle??90)===angle && !activeGradient.transparency;
+        item.setAttribute('aria-pressed',String(selected));
+        item.style.background='linear-gradient('+(surface?180-angle:90+angle)+'deg,#'+start+',#'+endColor+')';
         gradients.append(item);
       }
       panel.append(gradients);
     }
     section(['最近使用', 'Recent colors'], recent);
     const actions = element('div', 'word-palette-actions');
-    if(surface==='page'){
-      const colors=element('div','word-extra-fills');
-      const more=button(tools.label(['更多填充色','Additional fills']),()=>{
+    if(surface==='page'||!surface){
+      const label=tools.label(['更多填充色','Additional fills']);
+      const colors=element('div',surface?'word-extra-fills':'menu word-font-palette word-extra-fills');
+      const more=button(label,()=>{
+        if (!surface) {
+          more.focus({preventScroll:true});
+          more.setAttribute('aria-expanded','true');
+          closeShades=tools.app.popups.open(more,colors,false,false,'right',()=>{
+            more.setAttribute('aria-expanded','false');
+            closeShades=undefined;
+            preview?.();
+          });
+          return;
+        }
         colors.hidden=!colors.hidden;
         more.setAttribute('aria-expanded',String(!colors.hidden));
         if(!colors.hidden)colors.scrollIntoView({block:'nearest'});
@@ -197,8 +224,23 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
       section(['色调','Hue'],shades,colors);
       const extra=colors.firstElementChild as HTMLElement;
       extra.style.gridTemplateColumns='repeat(12,minmax(0,1fr))';
-      colors.hidden=true;
-      actions.append(more,colors);
+      actions.append(more);
+      if(surface){
+        colors.hidden=true;
+        actions.append(colors);
+      }else{
+        more.classList.add('word-more-colors-trigger');
+        more.setAttribute('aria-haspopup','dialog');
+        more.append(element('span','','›'));
+        colors.setAttribute('role','dialog');
+        colors.setAttribute('aria-label',label);
+        colors.addEventListener('keydown',event=>{
+          if(event.key==='ArrowLeft'){event.preventDefault();tools.app.popups.close(true)}
+        });
+        more.addEventListener('keydown',event=>{
+          if(event.key==='ArrowRight'){event.preventDefault();more.click()}
+        });
+      }
     }
     if (surface==='underline') actions.append(button(tools.label(['自动','Automatic']),()=>pick('auto')));
     else if (surface==='cell') actions.append(button(tools.label(['无填充','No fill']),()=>pick(null)));
@@ -285,11 +327,18 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
       more.classList.add('word-more-colors-trigger');
       actions.append(more);
     }
+    let sampling=false;
+    if(sample)actions.append(textButton(tools.label(['取色器','Eyedropper']),()=>{
+      // Keep the text selection until the sampler either commits or cancels.
+      sampling=true;
+      tools.app.popups.close();
+      sample(color=>pick(color),restore);
+    },'pipette','word-more-colors-trigger'));
     if(surface==='page' && pageCommands){
       panel.classList.add('word-background-palette');
       panel.append(pageCommands(anchor));
     }
-    tools.app.popups.open(anchor.getBoundingClientRect(), panel, true, false, 'bottom', () => { preview?.(); restore?.() });
+    tools.app.popups.open(anchor.getBoundingClientRect(), panel, true, false, 'bottom', () => { preview?.(); if(!sampling)restore?.() });
   }
   return {option,current,open};
 }

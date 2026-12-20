@@ -69,8 +69,6 @@ const brackets = new Map([
   ['none', ['','']], ['round',['(',')']], ['square',['[',']']], ['angle',['〈','〉']], ['curly',['{','}']],
 ]);
 
-export { docxVerticalParagraph as wordVerticalParagraph } from '@mokrew/docx-shared/reflow';
-
 export function paintWordEastAsianLayout(node: HTMLElement, layout: Fields, verticalParagraph: boolean, turnedGlyphs: boolean): void {
   const content = node.textContent;
   if (!content || /[\t\r\n]/u.test(content)) return;
@@ -107,13 +105,52 @@ export function paintWordEastAsianLayout(node: HTMLElement, layout: Fields, vert
   }
 }
 
+export type WordCombinedRun={node:HTMLElement;layout:Fields;size:number};
+
+// Split at the grapheme midpoint of the whole group, never at a change
+// of style. Move the original spans so selections still use real text.
+export function paintWordCombinedRuns(runs:WordCombinedRun[]):void {
+  for(let i=0;i<runs.length;){
+    const first=runs[i]!;
+    let end=i+1;
+    while(end<runs.length && runs[end]!.layout.id===first.layout.id
+      && runs[end-1]!.node.nextSibling===runs[end]!.node)end++;
+    const group=runs.slice(i,end);
+    i=end;
+    if(group.length===1){
+      paintWordEastAsianLayout(first.node,first.layout,false,false);
+      continue;
+    }
+    const parts=group.map(run=>run.node.textContent??'');
+    const content=parts.join('');
+    const container=element('span','word-east-group',content);
+    paintWordEastAsianLayout(container,first.layout,false,false);
+    const [top,bottom]=container.querySelectorAll<HTMLElement>('.word-east-combined-lines > span');
+    if(!top || !bottom)continue;
+    let remaining=top.textContent?.length??0;
+    top.replaceChildren();bottom.replaceChildren();
+    container.style.fontSize=group.reduce((size,run)=>Math.max(size,run.size),0)+'pt';
+    first.node.before(container);
+    for(const [index,{node}] of group.entries()){
+      const value=parts[index]!;
+      if(remaining>0 && remaining<value.length){
+        const tail=node.cloneNode(false) as HTMLElement;
+        node.textContent=value.slice(0,remaining);
+        tail.textContent=value.slice(remaining);
+        top.append(node);bottom.append(tail);
+      }else (remaining>0?top:bottom).append(node);
+      remaining-=value.length;
+    }
+  }
+}
+
 export function paintWordDropCaps(nodes: readonly HTMLElement[]): Set<HTMLElement> {
   const attached = new Set<HTMLElement>();
   for (const [index, paragraph] of nodes.entries()) {
     const variant = paragraph.dataset.wordDropCap;
     const following = nodes[index+1];
     if (!variant || !following || following.tagName !== 'P' || following.dataset.wordDropCap) continue;
-    const lines = Math.max(2, Math.min(10, Number(paragraph.dataset.wordDropCapLines) || 3));
+    const lines = Math.max(1, Number(paragraph.dataset.wordDropCapLines) || 1);
     const frame = element('span','word-drop-cap');
     const letter = element('span','word-drop-letter');
     for (const child of paragraph.childNodes) letter.append(child.cloneNode(true));
@@ -130,4 +167,27 @@ export function paintWordDropCaps(nodes: readonly HTMLElement[]): Set<HTMLElemen
     attached.add(paragraph);
   }
   return attached;
+}
+
+// Some fonts provide no half-width punctuation features. Measure the shaped
+// advance first so a font that already trimmed the mark is never trimmed twice.
+export function trimWordLineStarts(marks:HTMLElement[]) {
+  for (const mark of marks) mark.style.removeProperty('margin-inline-start');
+  const before=new Range();
+  for (const mark of marks) {
+    const paragraph=mark.closest('p');
+    if (!paragraph) continue;
+    const rect=mark.getBoundingClientRect();
+    const vertical=getComputedStyle(paragraph).writingMode!=='horizontal-tb';
+    const page=mark.closest<HTMLElement>('.office-page');
+    const scale=page?.offsetWidth?page.getBoundingClientRect().width/page.offsetWidth:1;
+    const em=parseFloat(getComputedStyle(mark).fontSize)*scale;
+    if ((vertical?rect.height:rect.width)<em*.75) continue;
+    before.selectNodeContents(paragraph);
+    before.setEndBefore(mark);
+    const boxes=before.getClientRects(),last=boxes[boxes.length-1];
+    if (!last || (vertical ? last.left>=rect.right || last.right<=rect.left : last.bottom<=rect.top)) {
+      mark.style.marginInlineStart='-.5ic';
+    }
+  }
 }

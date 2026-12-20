@@ -1,4 +1,4 @@
-import { pictureExportNames } from '@mokrew/pptx-shared/pptx-picture-export';
+import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { pictureRewrite } from '../presentation/pictureRewrite.js';
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { PPTX_PICTURE_PAYLOAD_LIMIT, pptxSelectedPictureSource, resolvePptxPictureSelection } from '../ast/pictureBatch.js';

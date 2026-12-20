@@ -1,18 +1,23 @@
-import { type Caption } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { type Fields, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { element } from '@mokrew/workbench/ui/elements';
+import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { changes, openWordSettings, opt } from './word-settings.js';
-
 import { wordMenuBranch, type WordMenuEntry } from './word-native-menu.js';
+import { openWordThesis } from './word-thesis.js';
 
 type Part = { paragraph?: Fields; start:number; end:number };
 const full = (paragraph:Fields): Part => ({paragraph,start:0,end:stringValue(paragraph.text).length});
 const newId = () => 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase();
 
 export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], aligned:Fields[], enabled:boolean,
-  patch:(props:Fields)=>Fields|undefined) {
+  patch:(props:Fields)=>Fields|undefined,glyphSize:number,hold?:()=> (()=>void)|undefined) {
   const body = records(word.blocks);
-  const selectedBody=aligned.map(p=>body.find(current=>current.id===p.id)).filter((p):p is Fields=>p?.type==='paragraph');
+  // A range can include cells. Only direct body paragraphs are eligible and a table still
+  // separates its neighbouring paragraphs when planning a join or inserting a separator.
+  const selectedIds=new Set(aligned.map(p=>p.id));
+  const selectedBody=body.filter(p=>p.type==='paragraph' && selectedIds.has(p.id));
   const selected = parts.filter(p=>p.paragraph && p.start < p.end);
   const first = parts[0];
   const value = first && stringValue(first.paragraph?.text).slice(first.start,first.end) || '';
@@ -20,29 +25,73 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
   const transform = (p:Part,action:string) => ({kind:'word.transformText',action,paragraphId:p.paragraph?.id,
     expected:stringValue(p.paragraph?.text),startOffset:p.start,endOffset:p.end});
   const disabledTypography=!enabled || !first?.paragraph || parts.length!==1;
+  const count=Array.from(value).length;
+  const canSet=(action:string)=>action!=='enclose'&&action!=='combine'
+    || count<=(action==='combine'?6:2) && /^[\p{L}\p{N}]+$/u.test(value);
+  const effectiveSize=(draft:Record<string,string>)=>{
+    const size=Number(draft.glyphSize);
+    return draft.action==='enclose' && draft.fit==='shrink' ? Math.max(1,Math.round(size*2/1.55)/2) : size;
+  };
   const openTypography = (anchor:HTMLElement,mode='enclose',title=caption)=>{
-    openWordSettings(tools,anchor,title,[{name:['字符','Characters'],fields:[
+    openWordSettings(tools,anchor,title,[{name:['字符','Characters'],submitDisabled:d=>!canSet(d.action!),fields:[
       {key:'action',title:['版式','Layout'],value:mode,options:opt(['enclose','带圈字符','Enclose characters'],
         ['combine','合并字符','Combine characters'],['uncover','还原带圈字符','Remove enclosure'],['restore','取消合并字符','Separate characters'])},
       {key:'symbol',title:['外圈','Enclosure'],value:'○',options:['○','□','△','◇'].map(c=>[c,[c,c]] as const),disabled:d=>d.action!=='enclose'},
+      {key:'fit',title:['圈号样式','Enclosure style'],value:'enlarge',visible:d=>d.action==='enclose',
+        options:opt(['enlarge','放大圈号','Enlarge symbol'],['shrink','缩小文字','Shrink text'])},
+      {key:'arrange',title:['排列','Arrangement'],value:'',visible:d=>d.action==='combine',
+        options:opt(['','原间距','Keep spacing'],['-0.5','紧凑（−0.5 磅）','Tight (−0.5 pt)'],['0','标准','Normal'],['1','宽松（1 磅）','Loose (1 pt)'])},
+      {key:'glyphSize',title:['字形大小（磅）','Character size (pt)'],value:glyphSize,type:'number',
+        min:1,max:1638,step:.5,required:true,disabled:d=>d.action!=='enclose'&&d.action!=='combine'},
     ]}],d=>{
-      if (!first?.paragraph) return;
+      if (!first?.paragraph || !canSet(d.action!)) return;
       if (d.action === 'uncover') return transform(first,'uncover');
       if (d.action === 'restore') return patch({eastAsianLayout:{vertical:false,combine:false,combineBrackets:'none'}});
-      const combine = d.action === 'combine';
-      if (!value || Array.from(value).length > (combine ? 6 : 2) || !/^[\p{L}\p{N}]+$/u.test(value))
-        throw new Error(tools.label(combine ? ['请选择一至六个字母、汉字或数字','Select 1–6 letters or digits'] :
-          ['请选择一至两个字母、汉字或数字','Select 1–2 letters or digits']));
-      return combine ? patch({eastAsianLayout:{vertical:false,combine:true,combineBrackets:'none'}})
-        : {...transform(first,'enclose'),symbol:d.symbol};
+      const size=effectiveSize(d);
+      const format=size!==glyphSize?{fontSize:size}:{};
+      return d.action==='combine' ? patch({...format,...(d.arrange?{characterSpacing:Number(d.arrange)}:{}),
+        eastAsianLayout:{vertical:false,combine:true,combineBrackets:'none'}})
+        : {...transform(first,'enclose'),symbol:d.symbol,...format};
     },(node,d)=>{
-      const span = document.createElement('span');
-      span.textContent = value || '文';
+      if (!canSet(d.action!)) {
+        node.textContent=tools.label(d.action==='combine'?['请选择一至六个字母、汉字或数字','Select 1–6 letters or digits']
+          :['请选择一至两个字母、汉字或数字','Select 1–2 letters or digits']);
+        return;
+      }
+      const span=element('span','',value);
+      const size=d.action==='enclose'||d.action==='combine'?effectiveSize(d):glyphSize;
+      if(size>0)span.style.fontSize=Math.round(size*2)/2+'pt';
       if (d.action === 'enclose') span.dataset.wordEnclosure = d.symbol;
-      if (d.action === 'combine') span.style.cssText = 'display:inline-block;font-size:.65em;max-width:3em;word-break:break-all;line-height:1.1';
+      if (d.action === 'combine') {
+        if(d.arrange)span.style.letterSpacing=d.arrange+'pt';
+        paintWordEastAsianLayout(span,{combine:true,combineBrackets:'none'},false,false);
+      }
       node.replaceChildren(span);
     });
   };
+  const twoLines=tools.form(['双行合一','Two lines in one'],'between-horizontal-start',[
+    {id:'brackets',label:['括号样式','Brackets'],value:'none',options:[
+      ['none',['无','None']],['round',['圆括号','Round']],['square',['方括号','Square']],
+      ['angle',['尖括号','Angle']],['curly',['花括号','Curly']],
+    ]},
+    {id:'action',label:['操作','Action'],value:'apply',options:[
+      ['apply',['双行合一','Combine']],['restore',['恢复单行','Restore single line']],
+    ]},
+  ], !disabledTypography && count>=2 && !/[\t\r\n]/u.test(value) && patch({eastAsianLayout:{combine:true}})
+    ? values=>patch({eastAsianLayout:{vertical:false,combine:values.action!=='restore',
+      combineBrackets:values.action==='restore'?'none':values.brackets}})!:undefined,'position',(form,read)=>{
+    const preview=element('div','word-two-lines-preview');
+    preview.setAttribute('aria-label',tools.label(['双行预览','Two-line preview']));
+    form.insertBefore(preview,form.querySelector('button[type=submit]'));
+    const update=()=>{
+      const values=read(),span=element('span','',value);
+      span.style.fontSize=glyphSize+'pt';
+      if(values.action!=='restore')paintWordEastAsianLayout(span,{combine:true,combineBrackets:values.brackets},false,false);
+      preview.replaceChildren(span);
+    };
+    update();form.addEventListener('change',update);
+    return undefined;
+  });
   const typography = tools.action(caption,'circle',anchor=>openTypography(anchor),{disabled:disabledTypography});
   const convert:Caption = ['文字转换','Convert text'];
   function conversion(source:Part[],action:string,unit?:string){
@@ -176,16 +225,19 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         ? tools.label([boundaries+' 处段落边界',boundaries+' paragraph boundaries'])+
           (breaks?tools.label([' · '+breaks+' 个换行符',' · '+breaks+' manual breaks']):'')
         : tools.label([count+' 段正文',count+' body paragraphs']);
-      node.textContent=summary + ' · ' + tools.label(['仅更改普通正文段落，跳过标题、列表、表格和对象。','Skip headings, lists, tables and objects.']) + ' ' +
+      node.textContent=summary + ' · ' + tools.label(['跳过标题、列表、表格、分节段落、内容控件和对象。','Skip headings, lists, tables, section breaks, content controls and objects.']) + ' ' +
         tools.label(['indent','hang'].includes(d.action!)?['更改段落属性','Paragraph formatting']:['更改文字或段落结构','Changes text or paragraph structure']);
     });
   };
   const cleanup=tools.action(clean,'list-restart',anchor=>openCleanup(anchor),{
-    disabled:!enabled || !aligned.length || selectedBody.length!==aligned.length,
+    disabled:!enabled || !selectedBody.length,
   });
   const preset=(name:Caption,value:string)=>({label:tools.label(name),disabled:cleanup.disabled,
     run:()=>openCleanup(cleanup,value)});
+  const thesis={label:tools.label(['论文排版','Thesis layout']),disabled:!enabled,
+    run:()=>tools.app.act(async()=>openWordThesis(tools,cleanup,word,hold))};
   const paragraphItems=[
+    thesis,
     preset(['段落重排','Reflow paragraphs'],'join'),
     preset(['文字悬挂对齐','Hanging indent'],'hang'),
     preset(['段落首行缩进2字符','Indent first line by two characters'],'indent'),
@@ -213,5 +265,6 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
     return rows;
   });
   return {group:tools.group(['文字处理','Text tools'],typography,tools.rows([conversions],[cleanup])),
-    cleanup,paragraphItems,openTypography,disabledTypography,quick,openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
+    cleanup,paragraphItems,openTypography,disabledTypography,twoLines,quick,changeCase:(anchor:HTMLElement)=>openConversion(anchor,false,true),
+    openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
 }

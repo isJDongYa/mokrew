@@ -1,16 +1,17 @@
-import type { WordSelection } from './word-workbench.js';
+import { openWordSurfaceBorders } from './word-borders.js';
 import { wordTableSubmenu } from './word-table-menu.js';
 import { wordTableStylePaint } from './word-table-style-paint.js';
 import type { WordTablePen } from './word-table-border-panel.js';
 import { wordTableStyleGallery } from './word-table-style-gallery.js';
 import { wordTableDirectionOption } from './word-table-appearance.js';
 import { isWordTextEditable } from './word-format-controls.js';
-import { wordTableFormula, wordTableFormulaDetails } from '@mokrew/docx-shared/table-formula';
+import { wordTableCellAddress, wordTableFormula, wordTableFormulaDetails } from '@mokrew/docx-shared/table-formula';
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordTableMergeTarget } from './word-table-tools.js';
-import { type Caption } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeTab } from '@mokrew/document/ui/office-ribbon';
+import type { WordSelection } from './word-workbench.js';
 import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
 
 const title:Caption = ['表格属性','Table properties'];
@@ -135,13 +136,23 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
     const value=from===unit?current:unit==='auto'?0:unit==='percent'?gridWidth?percent(points):100:cm(points);
     return {specifiedWidth:String(unit!=='auto'),widthType:unit,tableWidth:String(value)};
   };
+  // Keep confirmed child edits inside the table draft until the parent commits.
+  const surface:Fields={};
+  const editBorders=(owner:HTMLButtonElement)=>{
+    const source={...table,...surface,borders:{...object(table.borders),...object(surface.borders)}};
+    openWordSurfaceBorders(tools,owner,[{id:'table',name:['表格','Table'],source,apply:patch=>{
+      if(patch.shading)surface.shading=patch.shading;
+      if(patch.borders)surface.borders={...object(object(table.directTableProperties).borders),
+        ...object(surface.borders),...object(patch.borders)};
+      return undefined;
+    }}],'table');
+  };
   openWordSettings(tools,anchor,title,[
-    { name:['表格','Table'],fields:[
+    { name:['表格','Table'],footerAction:{name:['边框和底纹…','Borders and shading…'],open:editBorders},fields:[
       {key:'alignment',title:['表格对齐','Alignment'],value:table.alignment ?? 'left',
         options:opt(['left','左对齐','Left'],['center','居中','Center'],['right','右对齐','Right'])},
       {...unit('indent',['左缩进（厘米）','Indent (cm)'],cm(numeric(table.indent))),disabled:d=>d.alignment!=='left'},
       {key:'layout',title:['布局','Layout'],value:table.layout??'autofit',options:opt(['autofit','自动调整','Autofit'],['fixed','固定列宽','Fixed'])},
-      unit('cellSpacing',['单元格间距（厘米）','Cell spacing (cm)'],cm(numeric(table.cellSpacing))),
       {...flag('specifiedWidth',['指定宽度','Specify width'],fixedWidth),
         link:d=>switchWidth(d.specifiedWidth==='true'?'point':'auto',Number(d.tableWidth))},
       {key:'widthType',title:['首选宽度单位','Width unit'],value:preferredUnit,
@@ -151,8 +162,12 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
         disabled:d=>d.widthType==='auto'},
       flag('floating',['文字环绕','Wrap text'],!!table.floatingPosition),
     ], options:{name:['表格定位','Table positioning'],fields:floating,disabled:d=>d.floating!=='true'}},
-    { name:['表格边距','Table margins'],fields:sides.map(([key,name])=>
-      unit('default-'+key,name,cm(numeric(inherited[key])))) },
+    { name:['表格选项','Table options'],footer:true,fields:[
+      ...sides.map(([key,name])=>unit('default-'+key,name,cm(numeric(inherited[key])))),
+      flag('allowSpacing',['允许调整单元格间距','Allow spacing between cells'],numeric(table.cellSpacing)>0),
+      {...unit('cellSpacing',['单元格间距（厘米）','Cell spacing (cm)'],cm(numeric(table.cellSpacing))),
+        disabled:d=>d.allowSpacing!=='true'},
+    ]},
     { name:['行','Row'],fields:[],sequence:{
       current:index,count:rows.length,previous:['上一行','Previous row'],next:['下一行','Next row'],fields:rowFields,
     }},
@@ -176,9 +191,10 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
       {key:'caption',title:['标题','Title'],value:table.caption},{key:'description',title:['说明','Description'],value:table.description},
     ]},
   ],(d,dirty)=>{
-    const t:Fields={},c:Fields={},commands:Fields[]=[];
+    const t:Fields={...surface},c:Fields={},commands:Fields[]=[];
     for (const key of ['alignment','layout','caption','description']) if (dirty.has(key)) t[key] = d[key]?.trim() || null;
-    for (const key of ['indent','cellSpacing']) if (dirty.has(key)) t[key] = pts(Number(d[key]));
+    if(dirty.has('indent'))t.indent=pts(Number(d.indent));
+    if(dirty.has('allowSpacing')||dirty.has('cellSpacing'))t.cellSpacing=d.allowSpacing==='true'?pts(Number(d.cellSpacing)):0;
     const editedSides = sides.filter(([side])=>dirty.has('default-'+side));
     if (editedSides.length) t.cellMargins = {
       ...object(object(table.directTableProperties).cellMargins),
@@ -274,17 +290,20 @@ export function tableFormPreview(describe:(fields:Record<string,string>)=>{messa
   };
 }
 
-// Resolve a column selection without ever using the focused source as the destination.
-function quickColumn(target:WordSelection,word:Fields) {
+// A row calculates into the next column. A column calculates into the next
+// row. Neither a merged cell nor an occupied destination can be overwritten.
+function quickRange(target:WordSelection,word:Fields) {
   const region=wordTableMergeTarget(target);
-  if (!region || region.top===region.bottom) return;
-  const column=numeric(region.cells[0]?.gridColumnIndex);
-  if (region.cells.some(c=>c.gridColumnIndex!==column || numeric(c.colSpan)>1 || c.verticalMerge)) return;
-  let letters='';
-  for (let n=column+1;n>0;n=Math.floor((n-1)/26)) letters=String.fromCharCode(65+(n-1)%26)+letters;
-  const range=letters+(region.top+1)+':'+letters+(region.bottom+1);
+  if(!region||region.cells.length<2)return;
+  const across=region.top===region.bottom;
+  const first=numeric(region.cells[0]?.gridColumnIndex);
+  const last=numeric(region.cells.at(-1)?.gridColumnIndex);
+  if(!across&&first!==last)return;
+  if(region.cells.some((c,i)=>c.gridColumnIndex!==first+(across?i:0)||numeric(c.colSpan)>1||c.verticalMerge))return;
+  const range=wordTableCellAddress(region.top,first)+':'+wordTableCellAddress(region.bottom,last);
   const rows=records(target.table?.rows);
-  const next=records(rows[region.bottom+1]?.cells).find(c=>c.gridColumnIndex===column);
+  const row=rows[region.bottom+(across?0:1)];
+  const next=records(row?.cells).find(c=>c.gridColumnIndex===last+(across?1:0));
   const blocks=records(next?.blocks);
   const candidate=blocks[0];
   const writable=blocks.length===1 && !next?.verticalMerge && numeric(next?.colSpan)<=1
@@ -297,12 +316,12 @@ function quickColumn(target:WordSelection,word:Fields) {
     const outside=rows.flatMap(r=>records(r.cells)).find(c=>!selected.has(c.id) && !c.verticalMerge && records(c.blocks)[0]?.type==='paragraph');
     anchor=records(outside?.blocks)[0];
   }
-  if (anchor?.id) return {range,paragraphId:stringValue(anchor.id),writable};
+  if (anchor?.id) return {range,paragraphId:stringValue(anchor.id),writable,across};
 }
 
 export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fields,readOnly:boolean) {
   const multiple=target.cellRange && target.cellRange.startCellId!==target.cellRange.endCellId;
-  const selection=multiple ? quickColumn(target,word) : undefined;
+  const selection=multiple ? quickRange(target,word) : undefined;
   const paragraphId = multiple ? selection?.paragraphId??'' : stringValue(target.paragraph?.id);
   const table = target.table!;
   const fields = records(word.fields).filter(field=>field.paragraphId===paragraphId && /^\s*=/u.test(stringValue(field.instruction)));
@@ -364,7 +383,9 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
       shortcut:selection ? (info?.result??'—')+' · '+(available?'→ '+(info?.target??''):temporary)
         : quick?.range ? quick.range+' → '+quick.target : undefined,
       disabled: !available || !info || (!info.numeric && op!=='COUNT') || !!selection && info.result===undefined,
-      disabledReason:!available ? tools.label(['请在选区下方预留空单元格','Leave an empty cell below the selection'])
+      disabledReason:!available ? tools.label(selection?.across
+        ? ['请在选区右侧预留空单元格','Leave an empty cell to the right of the selection']
+        : ['请在选区下方预留空单元格','Leave an empty cell below the selection'])
         : tools.label(['此方向没有可用于该计算的数值','No usable numbers in this direction']),
       run:()=>{if(available)tools.app.act(()=>tools.dispatch(compute(instruction)))},
     }] as const;

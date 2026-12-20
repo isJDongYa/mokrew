@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {open,book,mixed,ribbon,action,q,values,sha} from './check-docx-story-paper-desktop.mjs';
+import {open,book,mixed,ribbon,action,q,sha} from './check-docx-story-paper-desktop.mjs';
 import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 export {book,mixed};
 export const longBook=['docx-08-long-document-breaks.docx'];
@@ -607,7 +607,10 @@ export async function viewSplit(context){
   await t.idle();
   const waiting=await paneAnchor(context,t,other,'right after editing left');
   samePaneLocation(inactive,waiting);
+  const unchanged=await panes(context,t,'after history');
+  assert.ok(Math.abs(unchanged[1].top-active[1].top)<3);
   await t.shot('left-edit');await t.view('切换窗口');
+  await panes(context,t,'after switch');
   await until(async()=>(await panes(context,t))[0].top>2500,'activate bottom location');
   await t.idle();
   const chosen=await panes(context,t,'before close');
@@ -713,24 +716,31 @@ export async function viewTableGrid(context){
   };
   await t.tabTo('view');
   const history=(await d.status()).cursor;
+  assert.ok((await inspect('default on',page))[1].guides.length);
+  const toggle=async checked=>{
+    if(context.tableGridMenu){await context.tableGridMenu(checked);await t.idle()}
+    else await t.view('表格网格线');
+    await context.until(async()=>await context.evaluate('!!document.querySelector("[data-word-table-gridlines]")')===!checked,'toggle table grid '+!checked);
+  };
+  await toggle(true);
   const before=await inspect('off',page);
   assert.equal(before[1].guides.length,0);
   const print=async key=>{
-    await t.press('打印预览');await d.observe(printPaper+' table');
+    await t.click('.office-file-menu');await t.click('[role=menuitem][aria-label="打印预览"]');await d.observe(printPaper+' table');
     const row=await inspect(key,printPaper);
     assert.ok(!row[1].marked&&!row[1].guides.length&&row[1].borders.every(v=>v.startsWith('0px')));
     await t.shot(key);const hashes=await pdfScreens(context,t,key);
     await t.esc();return hashes;
   };
   const off=await print('print-off');
-  await t.view('表格网格线');
+  await toggle(false);
   const grid=await inspect('on',page);await t.shot('guides');
   assert.ok(grid[1].guides.length&&grid[1].marked&&!grid[2].guides.length);
   assert.deepEqual(grid.map(x=>x.borders),before.map(x=>x.borders));
   assert.ok(grid[2].borders.some(v=>!v.startsWith('0px')));
   const on=await print('print-on');
   assert.deepEqual(on,off);
-  await t.view('表格网格线');assert.deepEqual(await inspect('off again',page),before);
+  await toggle(true);assert.deepEqual(await inspect('off again',page),before);
   assert.equal((await d.status()).cursor,history);
   await t.cold('grid',border);context.passed('UI-T275');
 }
@@ -1057,4 +1067,279 @@ export async function chapterDisplay(c){
   await t.caret(i);const restored=await inspect('paper');
   for(const k of ['text','height','width','color','weight','fontSize'])assert.equal(restored[k],original[k],k);
   await t.shot('paper');await t.noChange();c.passed('UI-T296','UI-T297');
+}
+
+export const guideSample=gridSamples.slice(0,1);
+export async function viewBoundaryMarks(context){
+  const t=await start(context,guideSample[0],'g027'),{d}=t;
+  const table=w=>w.blocks.find(b=>b.type==='table');
+  const project=w=>table(w).rows.map(r=>r.cells.map(c=>[c.blocks[0]?.text,c.borders]));
+  await d.clickGlyph(paragraph(table(t.word).rows[0].cells[0].blocks[0].id),2);await t.idle();await t.tabTo('table-style');
+  await t.step('add solid top border',async()=>{
+    await t.press('边框选项');await t.click(item('上框线'));
+  },project);
+  const cell=table(t.word).rows[1].cells[0];
+  await d.clickGlyph(paragraph(cell.blocks[0].id),2);await t.idle();await t.tabTo('table-style');
+  await t.step('clear middle cell',async()=>{
+    await t.press('边框选项');await t.click(item('无框线'));
+  },project);
+  const history=(await d.status()).cursor;
+  const inspect=async(label,container=body)=>{
+    const info=await context.evaluate('('+function(selector){
+      const root=document.querySelector(selector);
+      const pitch=root.querySelector('[data-word-grid-pitch]');
+      const sheet=root.querySelector('.office-page');
+      return {grid:pitch&&getComputedStyle(pitch).backgroundImage,
+        marks:selector.startsWith('.word-print')?!!root.querySelector('.word-format-mark'):!!document.querySelector('.word-format-mark'),
+        scale:sheet?.getBoundingClientRect().width/sheet?.offsetWidth,
+        cells:[...root.querySelectorAll('table[data-word-table] tr')].map(r=>{
+          const cell=r.cells[0],real=getComputedStyle(cell),dash=getComputedStyle(cell,'::after');
+          const sides=['Top','Right','Bottom','Left'];
+          const stroke=cell.querySelector('[data-word-fine-stroke=top]');
+          const fine=stroke&&{height:stroke.getBoundingClientRect().height,color:getComputedStyle(stroke).backgroundColor};
+          return {text:cell.textContent,fine,lines:sides.map(side=>real['border'+side]),
+            guides:sides.map(side=>dash.content!=='none'&&dash['border'+side+'Style']==='dashed'?parseFloat(dash['border'+side+'Width']):0)};
+        })};
+    }+')('+q(container)+')');
+    t.log(label,{info});return info;
+  };
+  const print=async key=>{
+    await t.click('.office-file-menu');await t.click('[role=menuitem][aria-label="打印预览"]');await d.observe(printPaper+' table');
+    const paper=await inspect(key,printPaper);
+    assert.ok(!paper.marks&&(!paper.grid||paper.grid==='none'));
+    assert.ok(paper.cells.every(c=>c.guides.every(g=>!g)));
+    await t.shot(key);const hashes=await pdfScreens(context,t,key);await t.esc();return hashes;
+  };
+  await t.view('100%');await t.view('表格网格线');
+  const before=await inspect('off');await t.shot('off');
+  assert.ok(before.grid==='none'&&!before.marks&&before.cells.every(c=>c.guides.every(g=>!g)));
+  const off=await print('print-off');
+  await d.clickGlyph(paragraph('word:para:00006802'),2);
+  for(const mode of ['表格网格线','页面网格线','显示格式标记'])await t.view(mode);
+  await d.observe('.word-format-mark');
+  const on=await inspect('100%');await t.shot('on');
+  assert.ok(on.grid.includes('repeating-linear-gradient')&&on.marks);
+  assert.ok(on.cells[1].guides.includes(1)&&on.cells[1].lines.every(v=>v.startsWith('0px')));
+  assert.ok(on.cells.some(c=>c.lines.some(v=>!v.startsWith('0px'))));
+  assert.deepEqual(on.cells.map(c=>c.lines),before.cells.map(c=>c.lines));
+  await context.valueOf(zoom,'135%');await t.idle();
+  const big=await inspect('135%');await t.shot('zoom');
+  assert.ok(big.scale/on.scale>1.34&&big.marks);assert.equal(big.grid,on.grid);
+  assert.deepEqual(big.cells.map(c=>c.guides),on.cells.map(c=>c.guides));
+  assert.deepEqual(big.cells.slice(1),on.cells.slice(1));
+  // Zoomed pages paint the authored half-point rule over a transparent layout edge.
+  assert.match(on.cells[0].lines[0],/^1px solid rgb\(0, 0, 0\)$/);
+  const stroke=big.cells[0].fine;
+  assert.equal(stroke.color,'rgb(0, 0, 0)');assert.ok(Math.abs(stroke.height-.5*4/3*big.scale)<.02);
+  await d.clickGlyph(paragraph('word:para:00006806'),2);await t.idle();await t.shot('grid');
+  assert.deepEqual(await print('print-on'),off);
+  assert.equal((await d.status()).cursor,history);
+  await t.cold('marks',project);context.passed('UI-G027');
+}
+
+export const markSample=['docx-38-intake-typography-log.docx'];
+export async function viewCopyMarks(context){
+  const {installMemoryClipboard}=await import('./docx-memory-clipboard.mjs');
+  const t=await start(context,markSample[0],'e044'),{d}=t;
+  const id='word:para:3810000B',p=paragraph(id),sample=w=>w.blocks.find(b=>b.id===id).text;
+  const projection=w=>[w.blocks[0].text,sample(w)];
+  await t.tabTo('home');await t.caret(0,2);
+  await t.step('insert',()=>d.typing('验'),projection);
+  const source=sample(await d.word());assert.equal(source,sample(t.word));
+  // D051 has a Symbol-font W (U+F057) on the left edge of the tab.
+  const text=source.replace('\uF057','Ω');assert.equal(text.length,source.length);
+  const history=(await d.status()).cursor;
+  const clip=await installMemoryClipboard(context);
+  try{
+    for(const show of [true,false]){
+      await d.clickGlyph(p,2);await t.tabTo('home');await t.press('显示格式标记');
+      if(show)for(const kind of ['space','tab','soft'])await d.observe('.word-format-mark[data-word-format-mark="'+kind+'"]');
+      else await context.until(()=>context.evaluate('!document.querySelector(".word-format-marks,[data-word-format-target]")'),'no invisible overlay');
+      const tag=show?'visible':'hidden';
+      await t.shot(tag);
+      for(const [kind,marker] of [['space',' '],['tab','\t'],['soft','\n']]){
+        const at=text.indexOf(marker);assert.ok(at>0);
+        for(const [label,from,to] of [['left',at-1,at],['right',at+1,at+2],['span',at-1,at+2]]){
+          await clip.clear();
+          const selected=await d.select(p,p,from,to,!show);
+          await t.press('复制');
+          const copied=await context.until(async()=>{const copy=await clip.read();return copy['text/plain']&&copy},'copy '+kind+label);
+          const plain=copied['text/plain'];
+          t.log(tag+' '+kind+' '+label,{from,to,selected,plain,expected:text.slice(from,to)});
+          assert.equal(plain,text.slice(from,to));
+        }
+      }
+      if(show){
+        await t.click('.office-file-menu');await t.click('[role=menuitem][aria-label="打印预览"]');await d.observe(printPaper);
+        assert.ok(await context.evaluate('!document.querySelector('+q(printPaper+' [data-word-format-mark]')+')'));
+        await t.shot('preview');await t.esc();
+      }
+    }
+  }finally{await clip.dispose()}
+  assert.equal((await d.status()).cursor,history);
+  await t.cold('copy',projection);context.passed('UI-E044');
+}
+
+// A split has a single active editor. Moving to the other pane transfers
+// ownership of the insertion point, never a second copy of the document.
+async function splitEdit(context,horizontal,native){
+  const web=horizontal&&!native;
+  const axis=horizontal?'horizontal':'vertical';
+  const key=(native?'native-':web?'web-':'')+axis+'-edit';
+  const t=await start(context,book[0],key),{d,word}=t;
+  const {call,mousePoint,until,evaluate}=context;
+  const options=async label=>{
+    if(native)await native('拆分窗口',label);
+    else{await t.view('拆分窗口选项');await t.click(item(label))}
+  };
+  const target=word.blocks[1],last=word.blocks.at(-1);
+  const p=(root,block)=>root+' p[data-paragraph="'+block.id+'"]';
+  const points=async(label,block,offset)=>{
+    await t.idle();
+    const point=await d.cursor();
+    const editing=await evaluate(query(body)+'.contains(document.activeElement)');
+    t.log(label,{point,editing});
+    assert.equal(point?.id,block.id);assert.equal(point.offset,offset);assert.ok(point.visible&&editing);
+  };
+  if(web){await t.view('网页布局');await d.observe(flow('web'))}
+  if(native){
+    await options('dismiss');await t.idle();
+    await d.observe('.word-paired-view[hidden]');await t.noChange();await t.shot('dismissed');
+  }
+  await options(horizontal?'水平拆分':'垂直拆分');
+  const bar='.word-split-bar[aria-orientation='+axis+']:not([hidden])';
+  await d.observe(bar);await d.observe(p(other,target));await t.idle();
+  const layout=async label=>{
+    const paper=await evaluate('['+query(body)+','+query(other)+'].map(v=>({web:v.querySelectorAll(".word-flow[data-word-layout=web]").length,pages:v.querySelectorAll(".office-page").length,editors:v.querySelectorAll("[data-word-paper-text][contenteditable=true]").length}))');
+    t.log(label,{paper});
+    assert.equal(paper[0].web,web?1:0);assert.equal(paper[1].web,web?1:0);
+    assert.equal(paper[0].pages,paper[1].pages);assert.equal(paper[1].editors,0);
+    assert.ok(web?paper[0].pages===1:paper[0].pages>1);
+  };
+  await layout('same layout');
+  const from=await mousePoint(bar),first=await panes(context,t,'open');
+  const coordinate=horizontal?'y':'x',size=horizontal?'height':'width';
+  assert.ok(first[0][coordinate]>first[1][coordinate]);
+  for(const [type,delta,buttons] of [['mousePressed',0,1],['mouseMoved',64,1],['mouseReleased',64,0]]){
+    await call('Input.dispatchMouseEvent',{type,x:from.x+(horizontal?0:delta),y:from.y+(horizontal?delta:0),button:'left',buttons,clickCount:1});
+  }
+  await t.idle();
+  const moved=await panes(context,t,'drag');
+  assert.ok(moved[1][size]>first[1][size]+46&&moved[0][size]<first[0][size]-46);
+  const endSide=horizontal?body:other,firstSide=horizontal?other:body;
+  await scroll(context,endSide,1);await t.idle();
+  await d.observe(p(endSide,last));
+  const tail=horizontal?0:1;
+  const edge=await panes(context,t,'bottom of viewport');
+  assert.ok(edge[tail].progress>.98&&Math.abs(edge[1-tail].top-moved[1-tail].top)<3);
+  // A short page in a horizontal print split can end in a full pane of
+  // blank page margin. Locate the last line after verifying the true edge.
+  if (horizontal&&!web) {
+    await evaluate(query(p(endSide,last))+'.scrollIntoView({block:"center",behavior:"instant"});true');
+    await t.idle();
+  }
+  const seen=await evaluate('('+function(a,b){
+    return [a,b].map(selector=>{
+      const n=document.querySelector(selector),r=n.getBoundingClientRect(),v=n.closest('.document-body').getBoundingClientRect();
+      return {id:n.dataset.paragraph,visible:r.top<v.bottom&&r.bottom>v.top};
+    });
+  }+')('+q(p(endSide,last))+','+q(p(firstSide,target))+')');
+  const split=await panes(context,t,'independent scroll');
+  t.log('first and last',{seen});
+  assert.ok(seen.every(n=>n.visible)&&split[tail].progress>.75&&Math.abs(split[1-tail].top-moved[1-tail].top)<3);
+  await t.shot('extremes');
+  await d.clickGlyph(p(firstSide,target),3);
+  await points('active side',target,3);
+  const active=await panes(context,t,'editing pane');
+  assert.ok(horizontal?active[0].y<active[1].y:active[0].x>active[1].x);
+  assert.ok(Math.abs(active[1].top-split[tail].top)<4);
+  const insert=horizontal?'上窗':'右窗',updated=target.text.slice(0,3)+insert+target.text.slice(3);
+  const expected=model(word);expected[1][1]=updated;
+  const both=async(label,changed)=>{
+    const value=changed?updated:target.text;
+    const compare=()=>evaluate('['+query(p(body,target))+','+query(p(other,target))+'].map(p=>p?.textContent)');
+    const rendered=await until(async()=>{const r=await compare();return r.every(v=>v===value)&&r},label+' same paragraph in both views');
+    const current=await d.word();
+    assert.deepEqual(model(current),changed?expected:model(word));assert.deepEqual(geometry(current),geometry(word));
+    t.log(label,{rendered,depth:(await d.status()).cursor});await t.shot(label);
+  };
+  await t.edit(()=>d.typing(insert));await scroll(context,other,0);await t.idle();
+  await both('synchronized',true);await layout('edited layout');
+  await t.round(async(label,n)=>both(label,n===1));
+  await points('before joining',target,3+insert.length);
+  await options('取消拆分');await d.observe('.word-paired-view[hidden]');await t.idle();
+  await points('after joining',target,3+insert.length);
+  assert.equal(await evaluate(query(body)+'.querySelectorAll(".word-flow[data-word-layout=web]").length'),web?1:0);
+  const joined=await panes(context,t,'joined');
+  assert.ok(!joined[1].height&&joined[0].top<200);await t.shot('joined');
+  await t.cold('split');
+  context.passed(native?(horizontal?'UI-N298':'UI-N299'):(horizontal?'UI-L133':'UI-L134'));
+}
+export const webSplitEdit=c=>splitEdit(c,true);
+export const verticalSplitEdit=c=>splitEdit(c,false);
+
+export async function nativeWindowSplit(c){
+  const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+  const key=process.env.MOKREW_DOCX_SCENARIO;
+  const horizontal=key==='nativeWindowHorizontal';
+  assert.ok(horizontal||key==='nativeWindowVertical');
+  await runNativeMenu(c,key,async(press,rows)=>{
+    const labels=['水平拆分','垂直拆分','取消拆分'];
+    const enabled=async split=>c.until(()=>{
+      const entries=rows('拆分窗口').filter(e=>e.type!=='separator');
+      if(entries.length!==3)return;
+      assert.deepEqual(entries.map(e=>e.route.at(-1)),labels);
+      return entries[0].enabled&&entries[1].enabled&&entries[2].enabled===split&&
+        entries[0].checked===(split&&horizontal)&&entries[1].checked===(split&&!horizontal);
+    },'native split window state '+split);
+    await splitEdit(c,horizontal,async(group,label)=>{
+      await enabled(label==='取消拆分');
+      await c.until(()=>c.evaluate('document.hasFocus()&&!document.getAnimations().some(a=>a.playState==="running"&&a.effect.getTiming().iterations!==Infinity)'),'stable foreground window');
+      await press(group,label);
+      if(label!=='dismiss')await enabled(label!=='取消拆分');
+    });
+  });
+}
+export const dualBook=[...book,...mixed];
+export async function nativeWindowCompare(c){
+  const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+  await runNativeMenu(c,'nativeWindowCompare',async(press,rows)=>{
+    const first=await start(c,book[0],'compare-first');
+    const entry=label=>rows('窗口').find(e=>e.route[1]===label);
+    const compare='并排查看…',sync='同步滚动';
+    await c.until(()=>entry(compare)?.enabled===false&&entry(sync)?.enabled===false,'one open file cannot be compared');
+    await first.noChange();await first.shot('disabled');
+    await c.toggleMax(false);
+    const t=await start(c,mixed[0],'compare-second'),{d}=t;
+    const readFirst=()=>c.host.runtime.dispatch('document.preview',{id:first.baseline.id});
+    const current=async()=>model((await readFirst()).content.word);
+    const initial=model(first.word);assert.deepEqual(await current(),initial);
+    await press('窗口',compare,{[compare]:false});
+    const candidate='.menu [role^=menuitem][aria-label$="'+book[0]+'"]';
+    await d.observe(candidate);
+    const choices=await c.evaluate('Array.from(document.querySelectorAll(".menu [role^=menuitem]"),b=>b.getAttribute("aria-label"))');
+    t.log('choices',{choices});assert.equal(choices.length,1);assert.ok(choices[0].endsWith(book[0]));
+    await t.shot('choices');await t.click(candidate);
+    await d.observe(other+' p[data-paragraph]');await t.idle();
+    const state=await panes(c,t,'paired');assert.ok(state.every(o=>o.range>200));
+    await press('窗口',sync,{[sync]:false,[compare]:true});
+    await c.until(()=>entry(sync)?.checked,'scroll synchronized');
+    for(const [side,fraction] of [[body,.25],[other,.65],[body,1],[other,0]]){
+      await scroll(c,side,fraction);
+      await c.until(async()=>(await panes(c,t)).every(v=>Math.abs(v.progress-fraction)<.005),'native synchronized scroll '+fraction);
+      await panes(c,t,'linked '+fraction);
+    }
+    await t.shot('linked');await press('窗口',sync,{[sync]:true});
+    await c.until(()=>entry(sync)?.checked===false,'scroll unlinked');
+    await scroll(c,other,.4);await t.idle();
+    const independent=await panes(c,t,'unlinked');assert.equal(independent[0].top,0);assert.ok(independent[1].top>100);
+    await t.shot('independent');
+    await press('窗口',compare,{[compare]:true});await d.observe('.word-paired-view[hidden]');
+    await c.until(()=>entry(sync)?.enabled===false,'single scroll restored');
+    await t.noChange();assert.deepEqual(await current(),initial);
+    const status=await c.host.runtime.dispatch('document.status',{id:first.baseline.id});
+    assert.equal(status.dirty,false);assert.equal(status.revision,first.baseline.revision);
+    assert.equal(sha(readFileSync(join(c.project,book[0]))),first.report.initial);
+    await t.shot('closed');c.passed('UI-N140');
+  });
 }

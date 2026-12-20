@@ -37,6 +37,7 @@ function paragraphText(node:Node) {
     if(node.name&&word.has(node.name.namespaceUri)){
       switch(node.name.localName){
         case 'pPr':case 'rPr':case 'del':case 'moveFrom':case 'txbxContent':case 'drawing':case 'pict':case 'object': return;
+        case 'tc':case 'p':text+='\u0000'+node.name.localName;break;
         case 'tab':text+='\t';return;
         case 'br':case 'cr':text+='\n';return;
         case 'softHyphen':text+='\u00ad';return;
@@ -68,8 +69,8 @@ function stamped(node:Node, visit:(key:string,item:Node)=>void) {
       const id=properties?.attributes?.find(a=>!a.name.namespaceUri&&a.name.localName==='id')?.value;
       if(id)visit('d/'+id+'/'+stamp.value.toUpperCase(),node);
     }
-  }else if(node.name?.localName==='p' && word.has(node.name.namespaceUri) && hasTextVersion(node)){
-    visit('p/'+native(node,'paraId')!.value.toUpperCase()+'/'+native(node,'textId')!.value.toUpperCase(),node);
+  }else if(node.name && ['p','tr'].includes(node.name.localName) && word.has(node.name.namespaceUri) && hasTextVersion(node)){
+    visit(node.name.localName+'/'+native(node,'paraId')!.value.toUpperCase()+'/'+native(node,'textId')!.value.toUpperCase(),node);
   }
   for(const child of node.children??[]) if(child.kind==='element')stamped(child,visit);
 }
@@ -90,7 +91,7 @@ export function reconcileWordNativeVersions(source:Node,draft:Node) {
   if(originals.size)stamped(draft,(key,node)=>{
     const original=originals.get(key);
     if(!original||original===node)return;
-    if(key.startsWith('p/'))updateWordTextVersion(original,node);
+    if(!key.startsWith('d/'))updateWordTextVersion(original,node);
     else if(shape(original)!==shape(node))forgetPlacementEdit(node);
   });
 }

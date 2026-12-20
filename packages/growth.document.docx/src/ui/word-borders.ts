@@ -1,9 +1,9 @@
-import {predefinedWordPageBorder} from './word-page-art-borders.js';
+import { predefinedWordPageBorder } from './word-page-art-borders.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import { type Caption } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import {changes,flag,openWordSettings,opt,unit,type Field,type Values} from './word-settings.js';
+import { changes, flag, openWordSettings, opt, unit, type Field, type Values } from './word-settings.js';
 
 const sides = ['top','left','bottom','right'] as const;
 const titles = {top:['上','Top'],left:['左','Left'],bottom:['下','Bottom'],right:['右','Right']} as const;
@@ -28,7 +28,7 @@ function strokeFields(prefix:string,edges:Fields,enabled:boolean) {
       return setting==='custom'?{}:Object.fromEntries(sides.map(side=>[name(side),String(setting==='box')]));
     }},
     {key:name('style'),title:['线型','Style'],value:first.style??'single',options:lineTypes},
-    {key:name('color'),title:['颜色','Color'],type:'color',value:colorValue(first.color)},
+    {key:name('color'),title:['颜色','Color'],type:'color',value:colorValue(first.resolvedColor??first.color)},
     {key:name('width'),title:['宽度','Width'],value:first.size??.5,options:widths.map(w=>[String(w),[w+' 磅',w+' pt']])},
     ...sides.map(side=>({
       ...flag(name(side),titles[side],active.includes(side)),link:(d:Values)=>{
@@ -81,7 +81,7 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
         {...f,disabled:(d:Values)=>!!d.art,...(sourceArt&&f.key==='bstyle'?{value:'single'}:{}),...(sourceArt&&f.key==='bwidth'?{value:.5}:{})}:f),
       {key:'art',title:['艺术型','Art'],options:artStyles,value:sourceArt,
         link:(d):Values=>d.art&&d.bmode==='none'?{bmode:'box',btop:'true',bleft:'true',bright:'true',bbottom:'true'}:{}},
-      {...unit('artSize',['艺术边框宽度（磅）','Art width (pt)'],sourceArt?firstEdge.sizeValue:12,1,96),step:1,visible:d=>!!d.art},
+      {...unit('artSize',['艺术边框宽度（磅）','Art width (pt)'],sourceArt?firstEdge.sizeValue:12,1,31),step:1,visible:d=>!!d.art},
       {key:'scope',title:['应用于','Apply to'],value:display,options:opt(['all','整篇文档','Whole document'],
         ['section','本节','This section'],['firstPage','本节 - 只有首页','This section – first page only'],
         ['notFirstPage','本节 - 除首页外所有页','This section – all except first page'])},
@@ -102,7 +102,7 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
           continue;
         }
         if (prefix==='b' && d.art) {
-          result[side]={style:d.art,art:true,size:Number(d.artSize),space:Number(d['gap'+side]),color:d.bcolor};
+          result[side]={style:d.art,size:Number(d.artSize),space:Number(d['gap'+side]),color:d.bcolor};
           continue;
         }
         if(!all&&!dirty.has(key)&&!dirty.has('gap'+side)&&!['style','color','width'].some(f=>dirty.has(prefix+f)))continue;

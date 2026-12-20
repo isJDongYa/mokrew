@@ -2,6 +2,7 @@ import { object as obj, records as list, stringValue as text, type Fields } from
 
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordEditingContext } from './word-editing.js';
+import { wordTextControlEdit } from './word-control-design.js';
 
 // The same selection can refer to the body, a drawing, a story, a note, or a
 // rich text control. Resolve it against this rendering's AST paragraph index.
@@ -22,8 +23,7 @@ export function wordCommandTarget(context: WordEditingContext, data: Fields) {
       const control = wordControlParagraphs.get(owner);
       if (control?.type !== 'rich-text' || item.kind !== 'word.setRunFormat') return item;
       const { startOffset, endOffset, format } = item;
-      return { kind:'word.updateContentControl', contentControlId:control.contentControlId,
-        range:{ startOffset, endOffset, format, formatOnly:true } };
+      return wordTextControlEdit(control,{startOffset,endOffset,format,formatOnly:true});
     };
     if (mutation.kind !== 'document.batch') mutation = resolveStory(mutation);
     else if (list(mutation.commands).every(item=>item.kind==='word.setRunFormat')) {

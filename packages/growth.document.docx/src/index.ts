@@ -1,4 +1,5 @@
-import { canvasSand } from '@mokrew/contracts/environment-traits';
+import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
+import { canvasSand, file, processSand } from '@mokrew/contracts/environment-traits';
 import type { Wiring } from '@mokrew/growth';
 import { DocumentDevice } from '@mokrew/document/native';
 import { create } from './format.js';
@@ -11,7 +12,10 @@ export function start(wiring: Wiring) {
     const scope = (request.selector as {scope?: unknown} | undefined)?.scope;
     return request.view === 'word-agent-ast' && (scope === 'page' || scope === 'selection');
   });
-  return Object.assign(create(device), {
+  const files=wiring.optional({...file,operations:['existsSync']});
+  const processes=wiring.optional({...processSand,operations:['spawn']});
+  const recognition=files&&processes?imageRecognition(processes.spawn,files.existsSync):undefined;
+  return Object.assign(create(device,{},recognition), {
     createBlankDocx(template?:Uint8Array): Uint8Array {
       if(template===undefined)return createBlankDocx();
       // Template identity is changed on a separate AST. The source session

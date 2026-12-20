@@ -45,7 +45,7 @@ export type WordEditingContext = WordTypingHost & {
   wordSurface: ReturnType<typeof createWordSelectionSurface>;
   wordTarget: WordSelection;
   readonly model: Fields;
-  readonly document?: WordPrintSource & { name: string; mode: string; format: string; canUndo: boolean; canRedo: boolean };
+  readonly document?: WordPrintSource & { version: string; workspaceId?: string; name: string; mode: string; format: string; canUndo: boolean; canRedo: boolean };
   readonly selection: ReturnType<typeof mountWordPaperSelection>;
   graphics: ReadonlyMap<string, Fields>;
   pictures: ReadonlyMap<string, Fields>;
@@ -60,7 +60,7 @@ export type WordEditingContext = WordTypingHost & {
   wordEditable(): boolean;
   currentWordRange(): WordHistorySelection | undefined;
   refreshMenu(): void;
-  read(request: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number }; content: Fields }>;
+  read(request: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number; path?: string; name?: string; version?: string }; content: Fields }>;
   write(edit: { command: Fields; replaceWordPaste?: boolean; selectPlacedDrawing?: boolean },
     selection?: { before?: WordHistorySelection; after?: WordHistorySelection }): Promise<void>;
 };
@@ -182,7 +182,7 @@ export function createWordEditing(context: WordEditingContext) {
     return {
       proofing: spelling,
       clipboard: {
-        available: Boolean(clipboard.selection()),
+        available: Boolean(clipboard.selection()), history: clipboard.history, cutTable: clipboard.canCutTable(),
         special: (anchor: HTMLElement, modes?: boolean) => app.act(() => clipboard.special(anchor, modes)),
         clear: clipboard.clear,
         cut: () => app.act(clipboard.cut),

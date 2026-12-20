@@ -10,24 +10,24 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const families={
   '文字和段落': 'editTextSelection moveText setParagraph setParagraphs insertParagraph deleteParagraph mergeParagraph splitParagraph splitAtSelection joinParagraphs moveParagraphs moveChapter pasteParagraphs sortParagraphs replaceText replaceFoundRanges transformText insertSymbol updateSymbol deleteSymbol setHyperlinkTarget',
   '字符与样式': 'setRunFormat setParagraphFormat createStyle updateStyle deleteStyle setDocumentTheme setPhoneticGuide addDropCap editList applyListEdits',
-  '分页与分节': 'insertHardBreak deleteHardBreak insertPageBreak setParagraphColumnBreak insertSectionBreak deleteSectionBreak deleteSection setSectionLayout setSectionLineNumbers setSectionPageBorders setPageBackground setLastRenderedPageBreaks insertCoverPage',
+  '分页与分节': 'insertHardBreak deleteHardBreak insertPageBreak setParagraphColumnBreak insertSectionBreak deleteSectionBreak deleteSection setSectionLayout setSectionLineNumbers setSectionPageBorders setPageBackground setLastRenderedPageBreaks insertCoverPage extractPages appendPages',
   '表格结构': 'insertTable insertTableRow deleteTableRow insertTableColumn deleteTableColumn deleteLastTableBand deleteTable mergeTableCells splitTableCell splitTable reshapeTable reorderTableBand sortTableRows moveTable pasteTable convertTextToTable convertTableToText',
   '表格布局': 'setTableProperties setTableRowProperties setTableCellProperties setTableBorderEdge setTableOuterBorders patchTableCellBorders autoFitTable resizeTable resizeTableColumn distributeTableRows distributeTableColumns positionTable',
-  '图像和图形': 'insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers',
+  '图像和图形': 'insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertCanvas insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers',
   '文本框': 'insertTextBox editTextBoxParagraph setTextBoxText setTextBoxDirection linkTextBoxes',
-  '图表和图解': 'insertChart updateChart updateDiagram changeDiagramLevel insertDiagramNode refreshDiagramDrawing insertDiagram editLocalDiagram',
+  '图表和图解': 'insertChart updateChart updateDiagram changeDiagramLevel insertDiagramNode deleteDiagramNode refreshDiagramDrawing insertDiagram editLocalDiagram',
   '公式、墨迹和附件': 'insertMath updateMath deleteMath editMathSlot writeMathLinear moveMath setMathFont toggleMathNumber insertInk updateInk insertFileAttachment replaceFileAttachment setEmbeddedObjectPreview',
-  '常规域和书签': 'insertBookmark renameBookmark deleteBookmark insertField updateField deleteField refreshFields applyFieldEdits selectAutoTextFieldEntry answerFieldPrompt setCustomProperty setCoreProperty',
+  '常规域和书签': 'insertBookmark renameBookmark deleteBookmark insertField updateField deleteField refreshFields applyFieldEdits selectAutoTextFieldEntry answerFieldPrompt fillLegacyFormField setCustomProperty setCoreProperty',
   '目录及引文': 'insertHeadingContents updateHeadingContents writeHeadingContents refreshReferencedContents insertCaption insertCaptionReference writeCaption writeCaptionReference insertIndex markIndexEntry insertBibliography insertCitation updateBibliographySource applyBibliographyStyle setBibliographyStyle',
   '页眉页脚和水印': 'setHeaderFooter deleteHeaderFooter editPageStory setSectionWatermark',
   '脚注与尾注': 'insertNote editNoteRange updateNote deleteNote updateNoteSpecialStory convertEndnoteToFootnote convertFootnoteToEndnote',
   '修订和比较': 'setTrackChanges replaceTextAsRevision resolveRevision resolveRevisions applyComparisonEdits',
   '批注和任务记录': 'anonymizeReviewers addComment updateComment deleteComment replyComment setCommentResolved createCommentTask updateCommentTask undoCommentTaskEvent',
-  '控件和保护': 'fillLegacyFormField insertContentControl removeContentControl updateContentControl updateContentControlOptions setContentControlBinding insertRepeatingSectionItem deleteRepeatingSectionItem setDocumentProtection setEditableRange',
+  '控件和保护': 'insertContentControl removeContentControl updateContentControl updateContentControlOptions setContentControlBinding insertRepeatingSectionItem deleteRepeatingSectionItem setDocumentProtection setEditableRange',
   '插入和数据引用': 'insertDocumentContent materializeAltChunk deleteAltChunk refreshDatabaseField writeDatabaseCache refreshLinkedField writeLinkedFieldCache',
   '本地合并': 'setGreetingFallback setMailMergeSource setMailMergeMappings setMailMergeRecipientIncluded writeMailMergeRecipientRules flattenMailMergeFields',
 };
-const plans=new Set('applyListEdits applyFieldEdits writeCaption writeCaptionReference writeHeadingContents applyBibliographyStyle writeDatabaseCache writeLinkedFieldCache writeMailMergeRecipientRules flattenMailMergeFields'.split(' ').map(n=>'word.'+n));
+const plans=new Set('applyListEdits applyFieldEdits writeCaption writeCaptionReference writeHeadingContents applyBibliographyStyle writeDatabaseCache writeLinkedFieldCache writeMailMergeRecipientRules flattenMailMergeFields extractPages appendPages'.split(' ').map(n=>'word.'+n));
 const names=Object.entries(families).flatMap(([family,list])=>list.split(' ').map(n=>['word.'+n,family]));
 const catalog=new Map(names);
 const translations={
@@ -38,14 +38,14 @@ const translations={
 // The native writer also accepts internal plans. Its support check is not
 // the list of commands an editor or a document_edit caller can submit.
 const prepared = new Set([
-  'fillLegacyFormField', 'setGreetingFallback',
   'editList', 'refreshFields', 'selectAutoTextFieldEntry', 'answerFieldPrompt',
   'insertHeadingContents', 'updateHeadingContents', 'refreshReferencedContents',
   'insertCaption', 'insertCaptionReference', 'insertIndex', 'markIndexEntry',
   'insertBibliography', 'insertCitation', 'updateBibliographySource', 'setBibliographyStyle',
-  'refreshDatabaseField', 'refreshLinkedField', 'setMailMergeRecipientIncluded',
+  'refreshDatabaseField', 'refreshLinkedField', 'setMailMergeRecipientIncluded', 'fillLegacyFormField', 'setGreetingFallback',
 ].map(kind=>'word.'+kind));
 const requirements = {
+  'word.insertCanvas': 'Editable body insertion point, tracking and protection off',
   'word.insertDiagram': 'Editable body insertion point, 2–18 valid nodes, supported layout, tracking and protection off',
   'word.editLocalDiagram': 'Existing local drawing ID and matching layout, 2–18 valid nodes, tracking and protection off',
   'word.deleteTable': 'Standalone body table with matching row and cell, no nested objects, fields, crossing ranges, tracking or protection',
@@ -121,6 +121,10 @@ test('DOCX-K-047 editor commands, UI translations, service restrictions and inte
   assert.throws(()=>verify(new Map([...engine,['word.unclassified',[]]]),web,service),/Unclassified/);
   assert.throws(()=>verify(engine,new Map([...web,['word.unclassified',[]]]),service),/Unclassified/);
   assert.throws(()=>verify(engine,web,new Map([...service,['word.applyFieldEdits',[]]])),/Internal plan/);
+  for (const kind of ['word.extractPages','word.appendPages']) {
+    assert.throws(()=>verify(engine,new Map([...web,[kind,[]]]),service),/Internal plan/);
+    assert.throws(()=>verify(engine,web,new Map([...service,[kind,[]]])),/Internal plan/);
+  }
   const rows=[...names,...Object.keys(translations).map(kind=>[kind,'界面和服务转换']),
     ['document.batch','原子批处理'],['document.removeDigitalSignatures','签名移除']].map(([kind,family])=>{
     const route=translations[kind]??(plans.has(kind)?'internal':kind==='word.applyComparisonEdits'?'comparison-only':

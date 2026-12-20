@@ -6,7 +6,6 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import { readWordFieldProfile } from '@mokrew/document/ui/word-field-profile';
 
 type Review = { key: string; page: number; slideId: string; ordinal: number; comment: Fields; modern: boolean };
 export type SlideCommentSelection = { author: string; active: string; showResolved: boolean };
@@ -25,7 +24,7 @@ function localAuthor(app: Workbench) {
     id = crypto.randomUUID();
     localStorage.setItem(key, id);
   }
-  const name = readWordFieldProfile().name?.trim().slice(0, 255) || 'mokrew';
+  const name = 'mokrew';
   const initials = name.split(/\s+/u).slice(0, 3).map(part => Array.from(part)[0]).join('').toUpperCase();
   return { authorName: name, authorInitials: initials, authorUserId: id, authorProviderId: 'mokrew' };
 }

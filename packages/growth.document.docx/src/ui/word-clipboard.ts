@@ -31,7 +31,7 @@ export async function wordPasteFormats(allowImages: boolean) {
 // Public clipboard data is an ordinary PNG. A local opaque marker lets a
 // second DOCX tab recover the authored metrics without trusting HTML fields.
 let pictureCopy:{token:string;properties:Fields}|undefined;
-export async function copyWordPicture(picture:Fields,asset:{mime:string;base64:string}){
+export async function copyWordPicture(picture:Fields,asset:{mime:string;base64:string},workspace:string|undefined){
   const bytes=decodeBase64(asset.base64);
   let png=new Blob([bytes],{type:asset.mime});
   if(png.type!=='image/png'){
@@ -49,9 +49,11 @@ export async function copyWordPicture(picture:Fields,asset:{mime:string;base64:s
   for(const key of ['width','height','rotation','alt','crop','pictureStyle','cropShape','flipH','flipV']){
     if(picture[key]!==undefined)properties[key]=picture[key];
   }
-  const marker=new Blob(['<div data-mokrew-image="'+token+'"></div>'],{type:'text/html'});
+  const html='<div data-mokrew-image="'+token+'"></div>';
+  const marker=new Blob([html],{type:'text/html'});
   await navigator.clipboard.write([new ClipboardItem({'image/png':png,'text/html':marker})]);
   pictureCopy={token,properties};
+  captureWordCopy(workspace,{plain:'',html,images:[png]})();
 }
 
 export async function clipboardPictureData(image:Blob){
@@ -139,6 +141,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   const ranges: Range[] = [];
   const backwards=new WeakSet<Range>();
   let activeRange:Range|undefined;
+  let additive=false;
   let highlight: Highlight | undefined;
   const isBodyPosition = (node: Node) => documentBody.contains(node)
     && !(node instanceof Element ? node : node.parentElement)?.closest('[data-word-story], .word-page-story, .word-page-notes, [hidden], [data-word-repeated-header]');
@@ -163,6 +166,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   function clear(): void {
     ranges.length = 0;
     activeRange=undefined;
+    additive=false;
     paint();
     highlight = undefined;
   }
@@ -187,6 +191,40 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
       }
     }
     paint();
+  }
+
+  // The collection menu intentionally survives clicks elsewhere. A modifier
+  // drag instead binds format commands to the live selection until it changes.
+  function formattingRanges() {
+    if (!additive || !activeRange || !ranges.every(validRange)) return;
+    const live = documentBody.ownerDocument.getSelection();
+    if (!live?.rangeCount || live.isCollapsed) return;
+    const current = live.getRangeAt(0);
+    if (activeRange.compareBoundaryPoints(Range.START_TO_START,current)===0 &&
+        activeRange.compareBoundaryPoints(Range.END_TO_END,current)===0) return ranges;
+  }
+
+  function extend(start:PointerEvent, allowed:(ranges:readonly Range[])=>boolean) {
+    const modifier=navigator.platform.startsWith('Mac') ? start.metaKey&&!start.ctrlKey : start.ctrlKey&&!start.metaKey;
+    if (!modifier || start.altKey || start.shiftKey || start.pointerType!=='mouse') {
+      if (additive) clear();
+      return;
+    }
+    const live=documentBody.ownerDocument.getSelection();
+    if (!live?.rangeCount || live.isCollapsed || !(start.target instanceof Element) ||
+        !start.target.closest('p[data-word-paper-text]') || start.target.closest('button,a,input,textarea,select,[data-word-cell]')) return;
+    const prior=live.getRangeAt(0).cloneRange(), backward=live.direction==='backward';
+    if (!validRange(prior)) return;
+    const previous=formattingRanges();
+    return (end:PointerEvent)=>{
+      if (end.pointerId!==start.pointerId || Math.hypot(end.clientX-start.clientX,end.clientY-start.clientY)<4
+          || !live.rangeCount || live.isCollapsed || !validRange(prior)) return;
+      const next=live.getRangeAt(0);
+      if (!validRange(next) || !allowed([...(previous??[prior]),next])) return;
+      if (!previous) { clear(); collect(prior,backward) }
+      collect(next,live.direction==='backward');
+      additive=ranges.length>1;
+    };
   }
 
   async function copy(selected: readonly Range[]): Promise<void> {
@@ -252,9 +290,10 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     ], { caption: summary() || label('已收集选区','Collected selections')+' · 0' });
   }
 
-  function restore(items:readonly {range:Range;backward?:boolean;active:boolean}[]){
+  function restore(items:readonly {range:Range;backward?:boolean;active:boolean}[],joined=false){
     if(items.some(item=>!validRange(item.range)))return;
     ranges.length=0;
+    additive=joined;
     for(const {range,backward,active} of items){
       ranges.push(range);
       if(backward)backwards.add(range);
@@ -262,12 +301,52 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     }
     paint();
   }
-  return { open, clear, summary, restore, backward:(range:Range)=>backwards.has(range), active:(range:Range)=>range===activeRange };
+  return { open, clear, summary, restore, extend, formattingRanges, backward:(range:Range)=>backwards.has(range), active:(range:Range)=>range===activeRange };
 }
 
-// Keep one in-process clipboard entry. The system clipboard carries only
-// ordinary HTML, plain text and a random lookup key, never encoded DOCX data.
+// Ordinary paste can only resolve the most recent clipboard marker.
+// History keeps older fragments private to the original in-memory entry.
 let transfer:{key:string;data:Promise<Fragment|undefined>}|undefined;
+type CopyEntry = {workspace?:string; value:OfficeClipboardData; size:number;
+  fragment?:NonNullable<typeof transfer>; picture?:NonNullable<typeof pictureCopy>};
+const copies:CopyEntry[] = [];
+const maxCopySize = 16_000_000;
+
+export function wordCopyHistory(workspace?:string) {
+  return copies.filter(entry=>entry.workspace===workspace).map(entry=>entry.value);
+}
+
+export function clearWordCopies(workspace?:string) {
+  for (let i=copies.length-1;i>=0;i--) if (copies[i]!.workspace===workspace) copies.splice(i,1);
+}
+
+function trimCopies() {
+  let size=0;
+  const end=copies.findIndex((entry,index)=>index>=12 || (size+=entry.size)>maxCopySize);
+  if (end>=0) copies.length=end;
+}
+
+// Capture the marker before an asynchronous write. A rejected system copy
+// must not be displayed as a successful history entry.
+export function captureWordCopy(workspace:string|undefined, value:OfficeClipboardData) {
+  const {plain,html='',images=[]}=value;
+  const size=(plain.length+html.length)*2+images.reduce((total,blob)=>total+blob.size,0);
+  const fragment=transfer && html.includes('data-mokrew-clip="'+transfer.key+'"') ? transfer : undefined;
+  const picture=pictureCopy && html.includes('data-mokrew-image="'+pictureCopy.token+'"') ? pictureCopy : undefined;
+  return ()=>{
+    if (!size || size>maxCopySize) return;
+    const entry:CopyEntry={workspace,value,size,fragment,picture};
+    copies.unshift(entry);
+    trimCopies();
+    if (fragment) void fragment.data.then(data=>{
+      if (!data || !copies.includes(entry)) return;
+      entry.size+=JSON.stringify(data).length*2;
+      if (entry.size>maxCopySize) copies.splice(copies.indexOf(entry),1);
+      else trimCopies();
+    });
+  };
+}
+
 export function rememberWordFragment(html:string, read?:()=>Promise<unknown>):string {
   transfer=undefined;
   if(!read||!html)return html;
@@ -280,20 +359,21 @@ export function rememberWordFragment(html:string, read?:()=>Promise<unknown>):st
     ? marker + html.slice(4) : marker + '>' + html + '</div>';
 }
 
-async function fragmentCommands(html:string|undefined,mode:OfficePasteMode,selection:SelectedWordRange,
-  styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[]){
-  const item=transfer;
-  if(mode==='plain'||!item||!html?.includes('data-mokrew-clip="'+item.key+'"'))return;
+async function fragmentCommands(clipboard:OfficeClipboardData,mode:OfficePasteMode,selection:SelectedWordRange,
+  styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[],numberedTarget:boolean){
+  const current=()=>copies.find(entry=>entry.value===clipboard)?.fragment ?? transfer;
+  const item=current();
+  if(mode==='plain'||!item||!clipboard.html?.includes('data-mokrew-clip="'+item.key+'"'))return;
   const fragment=await item.data;
-  if(!fragment||item!==transfer)return;
+  if(!fragment||item!==current())return;
   return planWordFragment(fragment,mode,selection,styles,hasSuffix,bookmarkNames,()=>
-    'word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase());
+    'word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase(),numberedTarget);
 }
 
 export async function wordPasteCommands(clipboard: OfficeClipboardData, mode: OfficePasteMode, selection: SelectedWordRange,
-  styles: WordClipboardStyle[], hasSuffix=false, bookmarkNames?:string[]): Promise<Fields[]> {
+  styles: WordClipboardStyle[], hasSuffix=false, bookmarkNames?:string[], numberedTarget=false): Promise<Fields[]> {
   if(bookmarkNames){
-    const batch=await fragmentCommands(clipboard.html,mode,selection,styles,hasSuffix,bookmarkNames);
+    const batch=await fragmentCommands(clipboard,mode,selection,styles,hasSuffix,bookmarkNames,numberedTarget);
     if(batch)return batch;
   }
   const commands: Fields[] = [];
@@ -351,8 +431,9 @@ export async function wordPasteCommands(clipboard: OfficeClipboardData, mode: Of
       consumed = true;
     }
     const {base64}=await clipboardPictureData(image);
-    const original=mode==='source'&&index===0&&pictureCopy&&clipboard.html?.includes('data-mokrew-image="'+pictureCopy.token+'"')
-      ? pictureCopy.properties : {};
+    const copied=copies.find(entry=>entry.value===clipboard)?.picture ?? pictureCopy;
+    const original=mode==='source'&&index===0&&copied&&clipboard.html?.includes('data-mokrew-image="'+copied.token+'"')
+      ? copied.properties : {};
     const suffix = image.type === 'image/jpeg' ? 'jpg' : image.type.slice(6);
     commands.push({ kind: 'word.insertImage', paragraphId: selection.paragraphId, offset, mimeType: image.type,
       fileName: 'Clipboard image ' + (index + 1) + '.' + suffix, base64, width, height, ...original });

@@ -1,6 +1,6 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { wordFieldText, wordFieldValue, type WordFieldElement } from './wordFieldNodes.js';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 const wordNamespaces = new Set<string>([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);
 type Child = WordFieldElement['children'][number];

@@ -1,15 +1,16 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
-import { openOfficeInspection } from '@mokrew/document/ui/office-property-dialog';
-import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { mountWordSourceAttributes } from './word-source-attributes.js';
+import { openOfficeInspection } from '@mokrew/document/ui/office-property-dialog';
 
 type Apply = (command: Fields) => Promise<void>;
 
 export function openWordDocumentInspection(app: Workbench, scope: Fields, name: string, signal: AbortSignal,
-  revisionCaption: (kind: string, author: string) => string, apply?: Apply): void {
+  revisionCaption: (kind: string, author: string) => string, apply?: Apply,
+  sourceFile?:{path:string;revision:number}): void {
   const panel = openOfficeInspection(app, ['检查文档', 'Inspect document'], name, signal);
   if (!panel) return;
   const { dialog, body: content, local, active } = panel;
@@ -48,6 +49,57 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
       comments.length + ' 条批注 · ' + revisions.length + ' 项修订 · ' + objects.length + ' 个旧对象',
       comments.length + ' comments · ' + revisions.length + ' changes · ' + objects.length + ' legacy objects',
     ]);
+    const scan=object(report.scope);
+    if(Object.keys(scan).length){
+      const group=element('section','word-inspection-section');
+      const summary=element('p','word-inspection-scope',local([
+        '审阅者 '+scan.reviewers+' 人 · 隐藏文字 '+scan.hiddenRuns+' 处 · 文档变量 '+scan.variables+' 项 · 外部关系 '+scan.external+' 个 · 引用域 '+scan.linkedFields+' 个',
+        'Reviewers '+scan.reviewers+' · Hidden runs '+scan.hiddenRuns+' · Variables '+scan.variables+' · External relationships '+scan.external+' · Linked fields '+scan.linkedFields,
+      ]));
+      group.append(element('h3','',local(['副本处理范围','Copy options'])),summary);
+      if(Array.isArray(scan.metadata)&&scan.metadata.length)group.append(element('p','muted',
+        local(['文件属性和缩略图','Properties and thumbnail'])+' · '+scan.metadata.join('、')));
+      const clean=local(['接受修订，删除批注、审阅记录、隐藏文字、文档变量、文件属性和缩略图。移除外部链接并保留显示内容。若无法完整处理，将停止另存。',
+        'Accept changes. Remove comments, reviewer records, hidden text, document variables, properties and thumbnail. Keep displayed content without external links. Stop if incomplete.']);
+      const anonymous=local(['仅替换审阅者姓名，移除首字母和在线标识。保留批注、修订、文件属性和链接。',
+        'Only replace reviewer names and remove initials and presence IDs. Keep comments, changes, properties and links.']);
+      group.append(element('p','muted',local(['请自行核对正文、图片、嵌入对象和自定义 XML 中的个人信息。原稿将保持打开。',
+        'Check visible text, pictures, embedded objects and custom XML for personal information. The source stays open.'])));
+      if(sourceFile){
+        const receipt=element('p','word-inspection-receipt');
+        receipt.setAttribute('aria-live','polite');
+        const offer=(mode:'clean'|'reviewers',note:string,label:Caption)=>{
+          const title=local(label);
+          const control=button(title,()=>{
+            const suffix=local(mode==='clean'?['-清理','-clean']:['-审阅匿名','-anonymous']);
+            let saved:string|undefined;
+            openPathPicker(app,{
+              kind:'save',title,accept:title,notice:note,path:sourceFile.path,
+              name:name.replace(/\.docx$/iu,suffix+'.docx'),
+              workspace:typeof scope.workspace==='string'?scope.workspace:undefined,
+              async confirm([path]){
+                if(path===sourceFile.path)throw new Error(local(['请另选新文件名以保留原稿。','Choose a new name to keep the source.']));
+                const result=await app.api<{path:string}>('document.save',
+                  {...scope,path,copy:'word-inspection',mode,confirm:true,revision:sourceFile.revision},active);
+                saved=result.path;
+              },
+              accepted(){
+                if(!saved||active.aborted)return;
+                app.refreshFiles([saved]);
+                receipt.textContent=local(['已另存','Saved'])+' · '+saved;
+                receipt.scrollIntoView({block:'nearest'});
+              },
+            });
+          },'save-all','text-button');
+          control.dataset.wordInspectionCopy=mode;
+          group.append(element('p','',note),control);
+        };
+        if(scan.reviewers)offer('reviewers',anonymous,['另存审阅匿名副本','Save copy with anonymous reviewers']);
+        offer('clean',clean,['另存清理副本','Save cleaned copy']);
+        group.append(receipt);
+      }
+      body.append(group);
+    }
     const table = (caption: Caption, rows: Fields[], kind: string) => {
       if (!rows.length) return;
       const group = element('section', 'word-inspection-section');

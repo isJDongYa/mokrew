@@ -1,4 +1,5 @@
-import { tree } from './document-check.mjs';
+import { installed, tree } from './document-check.mjs';
+import { checkEmbeddedCells, hasWorkbookEditor } from './pptx-checks/support/chart-sources.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -12,8 +13,6 @@ const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engin
 const { createPptxDocumentSession } = await import(pathToFileURL(join(runtime, 'session.js')));
 const { parsePptxDocument } = await import(pathToFileURL(join(runtime, 'parser/document.js')));
 const { applyPptxTransaction } = await import(pathToFileURL(join(runtime, 'editor/transaction.js')));
-const { createXlsxDocumentSession } = await import(pathToFileURL(join(tree,
-  'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
 const original = 'pptx-07-tables-and-charts.pptx';
 const sourceRanges = 'regressions/pptx-98-native-chart-series-sources.pptx';
 const sourceSeries = sourceRanges;
@@ -49,7 +48,7 @@ async function verifySaved(name, saved, alias, inspect) {
   writeFileSync(join(output, alias), saved);
 }
 
-test('PPTX-P183/P184/P185 reads native formulas, ordered typed caches, and an actual embedded editable workbook', async () => {
+test('PPTX-P183/P184/P185 reads native formulas, ordered typed caches, and an actual embedded editable workbook', async t => {
   const session = open(original);
   try {
     const chart = chartOn(live(session));
@@ -65,17 +64,22 @@ test('PPTX-P183/P184/P185 reads native formulas, ordered typed caches, and an ac
     assert.deepEqual(native.series.sources.values.cache.points.items, [{ index: 0, text: '42' }, { index: 1, text: '38' }]);
     assert.equal(chartQuery(session, { snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 2 }).pptx.chart.series.sources.values.cache.points.items[0].text, '50');
     assert.deepEqual(second.values, [40, 35, 46]);
-    const nested = createXlsxDocumentSession('Chart Data.xlsx', session.readPart(chart.sourceWorkbook.partPath));
-    try {
-      const sheet = nested.ast().preview.workbook.sheets[0];
-      assert.equal(sheet.name, 'Chart Data');
-      for (const [ref, value] of [['A2', 'North Pier'], ['B2', '42'], ['B3', '38'], ['B4', '50']]) {
-        assert.equal(String(sheet.rows.flatMap(row => row.cells).find(cell => cell.ref === ref)?.value), value);
-      }
-      const schema = await nested.validateSchema({});
-      assert.ok(schema.checkedParts > 0);
-      assert.equal(schema.invalidParts, 0, JSON.stringify(schema.issues));
-    } finally { nested.close() }
+    const embedded = session.readPart(chart.sourceWorkbook.partPath);
+    await checkEmbeddedCells(embedded, 'Chart Data', { A2:'North Pier', B2:42, B3:38, B4:50, C2:40, C3:35, C4:46 });
+    await t.test('XLSX preview and schema agree with the embedded workbook', { skip: !hasWorkbookEditor(tree) }, async () => {
+      const { createXlsxDocumentSession } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+      const nested = createXlsxDocumentSession('Chart Data.xlsx', embedded);
+      try {
+        const sheet = nested.ast().preview.workbook.sheets[0];
+        assert.equal(sheet.name, 'Chart Data');
+        for (const [ref, value] of [['A2', 'North Pier'], ['B2', '42'], ['B3', '38'], ['B4', '50']]) {
+          assert.equal(String(sheet.rows.flatMap(row => row.cells).find(cell => cell.ref === ref)?.value), value);
+        }
+        const schema = await nested.validateSchema({});
+        assert.ok(schema.checkedParts > 0);
+        assert.equal(schema.invalidParts, 0, JSON.stringify(schema.issues));
+      } finally { nested.close() }
+    });
   } finally { session.close() }
 });
 

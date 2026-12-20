@@ -1,4 +1,4 @@
-import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/pptx-shared/drawing-line';
+import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import type { DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';

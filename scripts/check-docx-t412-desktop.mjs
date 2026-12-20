@@ -33,7 +33,7 @@ function atBottom(paper) {
   }
 }
 
-function where() {
+export function where() {
   const viewport = document.querySelector('.document-body'), area = viewport.getBoundingClientRect();
   const selection = getSelection();
   const focus = selection.focusNode;

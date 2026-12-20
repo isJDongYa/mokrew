@@ -1,13 +1,15 @@
 // @ts-nocheck
-import { cjkListCounter } from '@mokrew/docx-shared/note-numbering';
+import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
 import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { chartExChoiceSupport } from './wordChartEx.js';
+import { modelNamespaces } from '../wordModel3d.js';
 import { chartExNamespace } from '../wordChartDrawing.js';
 import { cacheNamespace } from '../fieldCache.js';
 import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnchor.js';
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part04.mjs
+import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
 import { resolveWordThemeColor } from './wordTheme.js';
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
@@ -15,7 +17,7 @@ import { parseWordDocumentSettings, parseWordFontTable, parseWordWebSettings, wo
 import { parseWordExtensions } from './wordExtension.js';
 import { parseRelationships, resolveOfficeDocumentPart, } from '@mokrew/document/opc/projection/xml';
 import { parseWordChartContent, parseWordDiagramContent, } from './wordDrawing.js';
-import { stableWordNodeId, syntheticWordParagraphId } from '../wordIdentifiers.js';
+import { stableWordNodeId, storedWordParagraphId, syntheticWordParagraphId } from '../wordIdentifiers.js';
 import { parseWordCustomXmlStores, resolveWordCustomXmlBinding, summarizeWordCustomXmlStore, wordCustomXmlSelectionValue, } from './customXmlBinding.js';
 import { DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordContent, parseWordGlossary, parseRevisionSummaries, deduplicateWordStructuralRevisionSummaries, collapseWordMoveRevisionSummaries, collapseWordMoveRevisionSide, parseWordMovePairMetadata, revisionSummaryType, revisionSummaryText, wordToggleEnabled, parseStyles, parseStylePropertySet, optionalStyleProperty, mergeStylePropertySets, mergeStylePropertyElements, stylePropertyElementIdentity, resolveLinkedStyle, parseLatentStyles, latentStyleSummary, optionalOnOffAttribute, wordBooleanValue, styleToggleSummary, optionalNumberSummary, parseTableStyle, mergeTableStyle, mergeTableSurface, mergeTableCellSurface, parseNumbering, parseNumberingLevel, parseWordBlocks, parseAltChunk, parseParagraph } from './word.part01.js';
 import { parseInlineNodes, parseOfficeMathElement, parseRun, wordDynamicBlockKind, parseWordPositionalTab, parseWordRuby, parseRunImages, parseWordInkContent, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber, parseTable, parseTableSurface, parseTableRowSurface, parseTableCellSurface, parseTableLook, tableConditionalStyles } from './word.part02.js';
@@ -112,13 +114,13 @@ function parseRunProperties(node, themeFonts) {
         ...optional('themeShade', themeShade),
         ...optional('highlight', highlight),
         ...optional('highlightName', highlightName),
-        ...(shading ? { shading: { ...shading, ...wordFormattingAttributes(shadingElement, ['themeColor', 'themeTint', 'themeShade', 'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
+        ...optional('shading', shading),
         ...(border ? { border } : {}),
         ...optional('glyphFill', glyphFill),
         ...wordOpenType(node),
-        ...(word2010Child(node,'shadow')?{glyphShadow:true}:{}),
-        ...(word2010Child(node,'glow')?{glyphGlow:true}:{}),
-        ...(word2010Child(node,'reflection')?{glyphReflection:true}:{}),
+        ...optional('glyphShadow',glyphEffect(word2010Child(node,'shadow'))),
+        ...optional('glyphGlow',glyphEffect(word2010Child(node,'glow'))),
+        ...optional('glyphReflection',glyphEffect(word2010Child(node,'reflection'))),
         ...(word2010Child(node,'props3d')?{glyphDepth:true}:{}),
         ...optional('glyphOutline', outlineColor && outlineColor !== 'none' ? { ...(typeof outlineColor==='object'?outlineColor:{color:outlineColor}), width } : outlineColor),
         ...(['superscript', 'subscript', 'baseline'].includes(verticalAlign) ? { verticalAlign } : {}),
@@ -137,16 +139,37 @@ function word2010Child(parent, name) {
     return parent && childOoxmlElements(parent).find(child => child.name.namespaceUri === OOXML_NAMESPACE.word2010 && child.name.localName === name);
 }
 
+function glyphNumber(node, name, scale, fallback=0) {
+    const raw=Number(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,name));
+    return Number.isFinite(raw) ? raw/scale : fallback;
+}
+
+function glyphEffect(node) {
+    if (!node) return;
+    const distance=glyphNumber(node,'dist',12700);
+    if (node.name.localName==='reflection') return {
+        distance,alpha:glyphNumber(node,'stA',100000,1),extent:glyphNumber(node,'endPos',100000,1),
+    };
+    const paint=word2010Child(node,'srgbClr');
+    const color=hexColor(getOoxmlAttribute(paint,OOXML_NAMESPACE.word2010,'val'));
+    if (!color) return true;
+    const alpha=glyphNumber(word2010Child(paint,'alpha'),'val',100000,1);
+    return node.name.localName==='glow' ? {color,radius:glyphNumber(node,'rad',12700),alpha}
+        : {color,direction:glyphNumber(node,'dir',60000),distance,blur:glyphNumber(node,'blurRad',12700),alpha};
+}
+
 function glyphEffectColor(effect) {
     if (word2010Child(effect, 'noFill')) return 'none';
-    const list = word2010Child(word2010Child(effect,'gradFill'),'gsLst');
+    const gradient = word2010Child(effect,'gradFill');
+    const angle=glyphNumber(word2010Child(gradient,'lin'),'ang',60000,90);
+    const list = word2010Child(gradient,'gsLst');
     const stops = list ? childOoxmlElements(list) : [];
     const first = word2010Child(stops[0]??word2010Child(effect,'solidFill'),'srgbClr');
     const read = node=>node&&hexColor(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'val'));
     const color=read(first),endColor=read(word2010Child(stops.at(-1),'srgbClr'));
     const alpha=Number(getOoxmlAttribute(word2010Child(first,'alpha'),OOXML_NAMESPACE.word2010,'val'));
     const transparency=Number.isFinite(alpha)?Math.min(100,Math.max(0,100-alpha/1000)):0;
-    return color && (endColor||transparency) ? {color,...(endColor?{endColor}:{}),transparency} : color;
+    return color && (endColor||transparency) ? {color,...(endColor?{endColor,...(angle!==90?{angle}:{})}:{}),transparency} : color;
 }
 
 function runCapitalization(node) {
@@ -262,20 +285,21 @@ function parsePageLayout(section, relationships, context) {
         })) : [];
     return {
         ...optional('footnoteColumns', wordDecimal(wordAttribute(officeChild(section, OOXML_NAMESPACE.word2012, 'footnoteColumns'), 'val'))),
-        width: roundPoint(width),
-        height: roundPoint(height),
+        // Keep odd twips in section measurements when edits are based on the AST.
+        width, height,
         orientation: orientationValue === 'landscape' || orientationValue === 'portrait'
             ? orientationValue : width > height ? 'landscape' : 'portrait',
         margins: {
-            top: roundPoint(points(wordAttribute(margins, 'top')) ?? DEFAULT_PAGE_LAYOUT.margins.top),
-            right: roundPoint(unsignedPoints(wordAttribute(margins, 'right')) ?? DEFAULT_PAGE_LAYOUT.margins.right),
-            bottom: roundPoint(points(wordAttribute(margins, 'bottom')) ?? DEFAULT_PAGE_LAYOUT.margins.bottom),
-            left: roundPoint(unsignedPoints(wordAttribute(margins, 'left')) ?? DEFAULT_PAGE_LAYOUT.margins.left),
+            top: points(wordAttribute(margins, 'top')) ?? DEFAULT_PAGE_LAYOUT.margins.top,
+            right: unsignedPoints(wordAttribute(margins, 'right')) ?? DEFAULT_PAGE_LAYOUT.margins.right,
+            bottom: points(wordAttribute(margins, 'bottom')) ?? DEFAULT_PAGE_LAYOUT.margins.bottom,
+            left: unsignedPoints(wordAttribute(margins, 'left')) ?? DEFAULT_PAGE_LAYOUT.margins.left,
         },
-        gutter: roundPoint(unsignedPoints(wordAttribute(margins, 'gutter')) ?? DEFAULT_PAGE_LAYOUT.gutter),
+        gutter: unsignedPoints(wordAttribute(margins, 'gutter')) ?? DEFAULT_PAGE_LAYOUT.gutter,
+        ...onOffProperty(directWordChild(section, 'bidi'), 'bidi'),
         ...onOffProperty(rightToLeftGutter, 'rightToLeftGutter'),
-        headerDistance: roundPoint(unsignedPoints(wordAttribute(margins, 'header')) ?? DEFAULT_PAGE_LAYOUT.headerDistance),
-        footerDistance: roundPoint(unsignedPoints(wordAttribute(margins, 'footer')) ?? DEFAULT_PAGE_LAYOUT.footerDistance),
+        headerDistance: unsignedPoints(wordAttribute(margins, 'header')) ?? DEFAULT_PAGE_LAYOUT.headerDistance,
+        footerDistance: unsignedPoints(wordAttribute(margins, 'footer')) ?? DEFAULT_PAGE_LAYOUT.footerDistance,
         columns: {
             count: customColumns.length || (Number.isSafeInteger(columnCount) && columnCount >= 1 ? columnCount : DEFAULT_PAGE_LAYOUT.columns.count),
             spacing: roundPoint(points(wordAttribute(columns, 'space')) ?? DEFAULT_PAGE_LAYOUT.columns.spacing),
@@ -305,12 +329,17 @@ function parsePageLayout(section, relationships, context) {
                     const edge = directWordChild(pageBorders, side);
                     const style = wordAttribute(edge, 'val');
                     const width = numberAttribute(edge, 'sz');
+                    const art = isWordArtBorder(style);
+                    const theme = wordFormattingAttributes(edge, ['themeColor', 'themeTint', 'themeShade']);
+                    const resolved = art ? undefined : resolveWordThemeColor(context?.themeFonts?.themePalette,
+                        theme?.themeColor, theme?.themeTint, theme?.themeShade);
                     return style ? [[side, {
                         style,
                         ...optional('color', wordAttribute(edge, 'color')),
-                        ...optional('themeColor', wordAttribute(edge, 'themeColor')),
+                        ...theme,
+                        ...optional('resolvedColor', resolved),
                         ...optional('space', numberAttribute(edge, 'space')),
-                        ...optional('size', width === undefined ? undefined : width / 8),
+                        ...optional('size', width === undefined ? undefined : art ? width : width / 8),
                         ...optional('sizeValue', width),
                         ...optionalOnOffAttribute(edge, 'shadow', 'shadow'),
                         ...optionalOnOffAttribute(edge, 'frame', 'frame'),
@@ -415,85 +444,8 @@ function nextListMarker(context, numberingId, level, heading) {
     };
 }
 
-function formatListCounter(value, format, customFormat) {
-    if (format === 'custom' && customFormat)
-        return customListCounter(value, customFormat);
-    if (format === 'upperRoman')
-        return romanNumeral(value);
-    if (format === 'lowerRoman')
-        return romanNumeral(value).toLowerCase();
-    if (format === 'upperLetter')
-        return alphabeticCounter(value);
-    if (format === 'lowerLetter')
-        return alphabeticCounter(value).toLowerCase();
-    if (format === 'decimalZero')
-        return String(value).padStart(2, '0');
-    if (format === 'decimalFullWidth' || format === 'decimalFullWidth2')
-        return substituteListDigits(value, '０１２３４５６７８９');
-    if (format === 'ideographDigital' || format === 'taiwaneseDigital')
-        return substituteListDigits(value, '〇一二三四五六七八九');
-    if (['chineseCounting', 'chineseCountingThousand', 'chineseLegalSimplified', 'taiwaneseCounting',
-        'taiwaneseCountingThousand', 'ideographLegalTraditional', 'japaneseCounting'].includes(format))
-        return cjkListCounter(value, format);
-    if (format === 'decimalEnclosedCircle' && value >= 1 && value <= 20) return String.fromCodePoint(0x245f + value);
-    if (format === 'decimalEnclosedCircleChinese' && value >= 1 && value <= 10) return String.fromCodePoint(0x245f + value);
-    if (format === 'decimalEnclosedParen' && value >= 1 && value <= 20) return String.fromCodePoint(0x2473 + value);
-    if (format === 'decimalEnclosedFullstop' && value >= 1 && value <= 20) return String.fromCodePoint(0x2487 + value);
-    return String(value);
-}
-
-function substituteListDigits(value, digits) {
-    return String(value).replace(/\d/gu, digit => digits[Number(digit)]);
-}
-
-function customListCounter(value, format) {
-    const entries = format.split(',').map((entry) => entry.trim())
-        .filter((entry) => entry && entry !== '...' && entry !== '…');
-    if (entries.length === 0 || !Number.isSafeInteger(value) || value <= 0)
-        return String(value);
-    const numeric = entries.map((entry) => /^0*\d+$/u.test(entry) ? Number(entry) : Number.NaN);
-    if (numeric.every(Number.isFinite) && numeric.every((entry, index) => entry === index + 1)) {
-        return String(value).padStart(entries[0].length, '0');
-    }
-    const index = (value - 1) % entries.length;
-    const repetitions = Math.floor((value - 1) / entries.length) + 1;
-    const entry = entries[index];
-    return entry.length * repetitions <= 4096 ? entry.repeat(repetitions) : String(value);
-}
-
-function alphabeticCounter(value) {
-    if (!Number.isSafeInteger(value) || value <= 0)
-        return String(value);
-    let remaining = value;
-    let output = '';
-    while (remaining > 0) {
-        remaining -= 1;
-        output = String.fromCharCode(65 + (remaining % 26)) + output;
-        remaining = Math.floor(remaining / 26);
-    }
-    return output;
-}
-
-function romanNumeral(value) {
-    if (!Number.isSafeInteger(value) || value <= 0 || value >= 4_000)
-        return String(value);
-    const numerals = [
-        [1_000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
-        [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
-    ];
-    let remaining = value;
-    let output = '';
-    for (const [unit, numeral] of numerals) {
-        while (remaining >= unit) {
-            output += numeral;
-            remaining -= unit;
-        }
-    }
-    return output;
-}
-
 function parsePart(pkg, partPath, families, compatibility = {}) {
-    const { sourceNodes, ...callbacks } = compatibility;
+    const { sourceNodes, partNamespaces = [], ...callbacks } = compatibility;
     const part = pkg.readXmlPart?.(partPath);
     const locations = part ? docxXmlPartLocations(part) : sourceNodes && new WeakMap();
     const document = part?.tree ?? readPartXml();
@@ -512,7 +464,7 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
     }
     try {
         const visit = pkg.namespaceAudit?.visitPart(partPath);
-        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace]), { ...callbacks, validateOrder: true,
+        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace,...modelNamespaces,...partNamespaces]), { ...callbacks, validateOrder: true,
             supportsChoice: chartExChoiceSupport(pkg, partPath),
             onAlternate(decision, node) {
                 if (node.children.some(child => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim()))
@@ -621,7 +573,7 @@ function blockText(blocks) {
 }
 
 function paragraphIdentifier(paragraph, index) {
-    const nativeId = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
+    const nativeId = storedWordParagraphId(paragraph);
     return `word:para:${nativeId ?? syntheticWordParagraphId(index)}`;
 }
 
@@ -719,6 +671,12 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
     const textBox = directVmlChildren(shape, 'textbox')[0];
     const story = textBox && directWordChild(textBox, 'txbxContent');
     const group = shape.name.localName === 'group';
+    const shapeType = getOoxmlAttribute(shape, '', 'type');
+    // MS-ODRAW MSOSPT. An explicit Office preset can describe the contour
+    // even when the part contains no corresponding shapetype definition.
+    const preset = shape.name.localName === 'shape' && !getOoxmlAttribute(shape, '', 'path')
+        ? getOoxmlAttribute(shape, OOXML_NAMESPACE.officeVml, 'spt') : undefined;
+    const basic = preset === '1' ? 'rect' : preset === '2' ? 'roundrect' : preset === '3' ? 'oval' : undefined;
     const fill = directVmlChildren(shape, 'fill')[0];
     const stroke = directVmlChildren(shape, 'stroke')[0];
     const textPath = directVmlChildren(shape, 'textpath')[0];
@@ -769,8 +727,8 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
         ...optional('rotation', numericStyleValue(style.get('rotation'))),
         ...optional('wrap', parseVmlWrap(shape)),
         ...optional('text', story ? visibleText(story) || undefined : undefined),
-        ...optional('geometry', group ? 'group' : getOoxmlAttribute(shape, undefined, 'type')
-            ?? shape.name.localName),
+        geometry: group ? 'group' : basic ?? shapeType ?? shape.name.localName,
+        ...optional('shapeType', basic ? shapeType : undefined),
         ...optional('coordinateOrigin', coordinateOrigin),
         ...optional('coordinateSize', coordinateSizePair
             ? { width: coordinateSizePair.x, height: coordinateSizePair.y }
@@ -1089,4 +1047,4 @@ function isStyleType(value) {
 function optional(key, value) {
     return value === undefined ? {} : { [key]: value };
 }
-export { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, formatListCounter, customListCounter, alphabeticCounter, romanNumeral, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional };
+export { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional };

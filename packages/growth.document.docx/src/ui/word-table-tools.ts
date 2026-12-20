@@ -1,15 +1,17 @@
-import type { WordWorkbench, WordSelection } from './word-workbench.js';
+import { wordTablePaintButtons } from './word-table-style-paint.js';
+import { insertTableGallery } from './word-table-insert-gallery.js';
+import type { WordMenuEntry } from './word-native-menu.js';
 import { wordTableSubmenu } from './word-table-menu.js';
-import { directionTitle,wordDirectionDialog } from './word-direction.js';
+import { directionTitle, wordDirectionDialog } from './word-direction.js';
 import { changes, flag, openWordSettings, opt } from './word-settings.js';
 import { wordColorPicker, wordShadingColor } from './word-color-picker.js';
 import { tableFormPreview, tableProperties, tableSizeControls } from './word-table-settings.js';
 import { wordTableDirectionOption } from './word-table-appearance.js';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import type { WordTableBorderMode } from './word-table-border-tool.js';
 import { openWordTableBorderPanel, wordTableBorderSplit, type WordTablePen, type WordPreviewTableBorder } from './word-table-border-panel.js';
 
@@ -98,7 +100,7 @@ function convertTableButton(tools:OfficeTools,table:Fields|undefined,anchor:'pos
 }
 
 export function wordInsertTablePicker(tools: OfficeTools, plan: ((rows: number, columns: number) => Fields) | undefined,
-  textToTable: () => HTMLButtonElement,table?:Fields) {
+  textToTable: () => HTMLButtonElement,palette:Fields,table?:Fields,draw?:()=>void) {
   const trigger = tools.action(['表格', 'Table'], 'table-2', anchor => {
     if (!plan&&!table) return;
     const panel = element('div', 'menu word-table-picker');
@@ -222,7 +224,10 @@ export function wordInsertTablePicker(tools: OfficeTools, plan: ((rows: number, 
     more.disabled=!plan;
     const convert = textToTable(),toText=convertTableButton(tools,table,'position');
     for(const item of [convert,toText])item.classList.add('word-table-picker-more');
-    panel.append(caption, grid, more, convert,toText);
+    panel.append(caption, grid, more);
+    if(plan)panel.append(insertTableGallery(tools,palette,insert));
+    if(plan&&draw)panel.append(button(tools.label(['绘制表格','Draw table']),draw,undefined,'word-table-picker-more'));
+    panel.append(convert,toText);
     tools.app.popups.open(anchor.getBoundingClientRect(), panel);
     clearPreview();
     (plan?cells[0]?.[0]:toText)?.focus();
@@ -376,7 +381,18 @@ function cellAlignmentChoices(tableId:unknown,cells:Fields[],enabled:boolean) {
   return result;
 }
 
-export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,readOnly:boolean){
+export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,readOnly:boolean,commands:WordMenuEntry[]){
+  const table=tools.label(['表格','Table']);
+  const branch=(caption:Caption,icon:string)=>{
+    const label=tools.label(caption);
+    const children=commands.filter(item=>item.section===table && item.group===label &&
+      item.label!==tools.label(['表格自动布局','AutoFit options']));
+    return {label,icon,children,disabled:readOnly||!children.some(item=>!item.disabled),run:()=>{}};
+  };
+  const command=(caption:Caption,title:Caption,icon:string,section=table)=>{
+    const item=commands.find(candidate=>candidate.section===section && candidate.label===tools.label(caption));
+    return {label:tools.label(title),icon,disabled:readOnly||!item||item.disabled,run:()=>item?.run()};
+  };
   const single=!target.cellRange || target.cellRange.startCellId===target.cellRange.endCellId;
   const disabled=readOnly || !single || !target.row || !target.cell;
   const cells=single && target.cell ? [target.cell] : wordTableMergeTarget(target)?.cells ?? [];
@@ -399,6 +415,11 @@ export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anch
       });
     }},
     {label:tools.label(['删除单元格…','Delete cells…']),icon:'trash-2',disabled,run:()=>showTableShift(tools,target,anchor,'deleteLeft')},
+    branch(['自动调整','AutoFit'],'move-horizontal'),
+    branch(['拆分表格','Split table'],'table-columns-split'),
+    command(directionTitle,['文字方向…','Text direction…'],'text-cursor'),
+    command(['项目符号和编号…','Bullets and numbering…'],['项目符号和编号…','Bullets and numbering…'],'list-ordered',tools.label(['格式','Format'])),
+    command(['表格样式选项','Table style options'],['更多表格样式','More table styles'],'table-properties'),
     {label:tools.label(['单元格对齐方式','Cell alignment']),icon:'align-center',disabled:readOnly||!cells.length,
       shortcut:alignment.find(item=>item.checked)?.label,children:alignment,run:()=>{}},
   ];
@@ -450,6 +471,8 @@ export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelect
   toolbar.setAttribute('role', 'toolbar');
   toolbar.setAttribute('aria-label', tools.label(['表格快捷工具', 'Table quick tools']));
   toolbar.addEventListener('pointerdown', event => event.preventDefault());
+  const paint=wordTablePaintButtons(tools,target,word,pen,true);
+  toolbar.append(paint.bucket,paint.edges);
   const styles = records(word.styles).filter(style => style.type === 'table' && typeof style.id === 'string');
   const merge = tools.command(['合并单元格', 'Merge cells'], 'combine', wordTableMergeTarget(target)?.command, { compact: true });
   merge.dataset.hint = tools.label(merge.disabled ? ['请选择完整的矩形区域', 'Select a complete rectangular range'] : ['合并单元格', 'Merge cells']);
@@ -473,7 +496,7 @@ export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelect
 
 export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readOnly: boolean,
   drawing?: { pen: WordTablePen; mode?: WordTableBorderMode; toggle: (mode: WordTableBorderMode) => void; preview: WordPreviewTableBorder },
-  holdTarget?: () => (() => void) | undefined, word:Fields={}, selectPart?:WordWorkbench['selectWordTablePart']) {
+  holdTarget?: () => (() => void) | undefined, word:Fields={}, selectPart?:WordWorkbench['selectWordTablePart'],toggleCells?:()=>void) {
   const table = target.table;
   if (!table) return;
   const tableId = table.id;
@@ -640,9 +663,11 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
           ['table',tools.item(['表格','Table'],rowId && cellId ? {kind:'word.deleteTable',tableId,rowId,cellId} : undefined,'trash-2')],
         ]:[]),
       ]),
-      wordTableSubmenu(tools,['选择','Select table parts'],'mouse-pointer-2',selectPart ? ([
+      wordTableSubmenu(tools,['选择','Select table parts'],'mouse-pointer-2',selectPart ? [...([
         ['cell',['单元格','Cell']],['column',['列','Column']],['row',['行','Row']],['table',['表格','Table']],
-      ] as const).map(([scope,caption])=>[scope,{ label:tools.label(caption),run:()=>selectPart(scope) }] as const) : [])),
+      ] as const).map(([scope,caption])=>[scope,{ label:tools.label(caption),run:()=>selectPart(scope) }] as const),
+        ['rectangle',{label:tools.label(['虚框选择表格','Select table by rectangle']),disabled:!toggleCells||readOnly,run:()=>toggleCells?.()}],
+      ] : [])),
     tools.group(['表格属性','Table properties'],tableSizeControls(tools,target,layout,cells),
       tools.action(['表格属性','Table properties'],'table-properties',anchor=>tableProperties(tools,target,anchor,target.cellRange ? undefined : holdTarget?.()),{disabled:!layout||!rowId||!cellId})),
     tools.group(['表格布局', 'Table layout'],merge,splitButton,repeat),

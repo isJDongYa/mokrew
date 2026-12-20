@@ -1,31 +1,17 @@
-import { isStraightDrawingLinePreset } from '@mokrew/pptx-shared/drawing-line';
+import { lineMarker, svg } from '@mokrew/document/ui/office-svg';
+import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { pptxBayer as bayer, pptxHatchPaths as hatchPaths } from '@mokrew/pptx-shared/pptx-table-style';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideGradientPaint } from './slide-gradient.js';
 
-const namespace = 'http://www.w3.org/2000/svg';
-const outlineWidths = { sm: 2, med: 3, lg: 5 };
 const shade = { lighten: ['white', 40], lightenLess: ['white', 20], darken: ['black', 40], darkenLess: ['black', 20] };
 const dashPresets: Record<string, number[]> = {
   dot: [1, 3], dash: [4, 3], lgDash: [8, 3], dashDot: [4, 3, 1, 3],
   lgDashDot: [8, 3, 1, 3], lgDashDotDot: [8, 3, 1, 3, 1, 3],
   sysDash: [3, 1], sysDot: [1, 1], sysDashDot: [3, 1, 1, 1], sysDashDotDot: [3, 1, 1, 1, 1, 1],
 };
-const endPaths: Record<string,string> = {
-  triangle: 'M 0 0 L 1 .5 0 1 Z',
-  stealth: 'M 0 0 L 1 .5 0 1 .22 .5 Z',
-  diamond: 'M 0 .5 L .5 0 1 .5 .5 1 Z',
-  oval: 'M 0 .5 A .5 .5 0 0 1 1 .5 A .5 .5 0 0 1 0 .5 Z',
-  arrow: 'M 0 0 L 1 .5 0 1',
-};
 let nextPaint = 0;
-
-function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) {
-  const node = document.createElementNS(namespace, tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
-  return node;
-}
 
 function opacity(value: Fields) {
   return Math.max(0, Math.min(1, 1 - numeric(value.transparency) / 100));
@@ -108,21 +94,6 @@ export function shapePaint(defs: SVGDefsElement, paint: Fields, width: number, h
   }
   const color = solid(paint);
   return color ? opacity(paint) === 1 ? color : 'color-mix(in srgb, ' + color + ' ' + (opacity(paint) * 100) + '%, transparent)' : fallback;
-}
-
-function lineMarker(defs: SVGDefsElement, end: Fields, stroke: string) {
-  const type = stringValue(end.type);
-  const d = endPaths[type];
-  if (!d || stroke === 'none') return;
-  const dimension = (value: unknown) => outlineWidths[stringValue(value) as keyof typeof outlineWidths] ?? 3;
-  const id = 'slide-line-end-' + ++nextPaint;
-  const marker = svg('marker', { id, markerWidth: dimension(end.length), markerHeight: dimension(end.width),
-    viewBox: '0 0 1 1', refX: 1, refY: .5, orient: 'auto-start-reverse' });
-  marker.style.overflow = 'visible';
-  marker.append(svg('path', { d, fill: type === 'arrow' ? 'none' : stroke,
-    ...(type === 'arrow' ? { stroke, 'stroke-width': .14, 'stroke-linejoin': 'round' } : {}) }));
-  defs.append(marker);
-  return 'url(#' + id + ')';
 }
 
 export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSize: (value: number) => string,

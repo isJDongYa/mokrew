@@ -36,6 +36,7 @@ type TableOptions = {
 export function renderWordTable(block: Fields, options: TableOptions) {
   const { story, printing, nested, wordNodes, appendReview } = options;
   const table = element('table', 'grid-table');
+  if (typeof block.bidiVisual === 'boolean') table.dir = block.bidiVisual ? 'rtl' : 'ltr';
   if (typeof block.wordAltChunkPath === 'string') table.dataset.wordAltChunk = block.wordAltChunkPath;
   if (!story && typeof block.id === 'string') { table.dataset.wordTable = block.id; if (!printing) wordNodes.set(block.id, block) }
   if (text(block.caption).trim()) table.setAttribute('aria-label', text(block.caption));
@@ -72,13 +73,16 @@ export function renderWordTable(block: Fields, options: TableOptions) {
         continue;
       }
       const td = element(header ? 'th' : 'td');
+      // The visual column order does not reverse the paragraphs inside a cell.
+      if (block.bidiVisual === true) td.dir = 'ltr';
       if (!story && typeof cell.id === 'string') { td.dataset.wordCell = cell.id; if (!printing) wordNodes.set(cell.id, cell) }
       td.dataset.wordColumn = String(column - span);
       td.colSpan = span;
       cellBorders.set(td, { cell, row });
       wordTableAppearance(td, cell, {
         top: index > 0 ? borders.insideHorizontal : undefined, bottom: index < rows.length - 1 ? borders.insideHorizontal : undefined,
-        left: column > span ? borders.insideVertical : undefined, right: column < widths.length ? borders.insideVertical : undefined,
+        left: (block.bidiVisual ? column < widths.length : column > span) ? borders.insideVertical : undefined,
+        right: (block.bidiVisual ? column > span : column < widths.length) ? borders.insideVertical : undefined,
       });
       const blocks = list(cell.blocks);
       const children = options.children(blocks, row.heightRule === 'auto' || typeof row.height !== 'number');

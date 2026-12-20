@@ -54,3 +54,38 @@ test('DOCX-E182 inserts three native warp presets and keeps editable WordArt tex
   assert.equal(Object.keys(parts).filter(part => part.startsWith('word/media/')).length, 0);
   assert.deepEqual((await result.validateSchema()).issues, []);
 });
+
+for (const effect of ['plain','outline','reflection','outlineShadow','shadow','glow']){
+  test('editable WordArt '+effect+' keeps its effects through recolouring, undo and reopen',async()=>{
+    const s=open(sample,original);
+    const insert={kind:'word.insertWordArt',text:'SOUTH BAY',color:'#B43342',preset:'textArchDown',effect};
+    assert.throws(()=>s.apply({...insert,effect:'unknown'}),/effect/u);
+    s.apply(insert);
+    const [{id}]=s.read({scope:'drawings'}).word.items;
+    const body=session=>session.read({scope:'drawings',id}).word.item;
+    const check=(session,updated)=>{
+      const item=body(session);
+      assert.equal(item.box.simple,true);
+      assert.equal(item.box.wordArtPreset,updated?'textWave1':'textArchDown');
+      const run=item.box.paragraphs[0].runs[0];
+      assert.equal(run.text,updated?'NORTH BAY':'SOUTH BAY');
+      assert.equal(run.color,updated?'#195588':'#B43342');
+      assert.equal(!!run.glyphReflection,effect==='reflection');
+      assert.equal(!!run.glyphShadow,effect==='shadow'||effect==='outlineShadow');
+      assert.equal(!!run.glyphGlow,effect==='glow');
+      assert.equal(run.glyphFill==='none',effect==='outline');
+      if(effect==='outline')assert.deepEqual(run.glyphOutline,{color:run.color,width:1});
+      else if(effect==='outlineShadow')assert.deepEqual(run.glyphOutline,{color:'#123149',width:.75});
+      else assert.ok(!run.glyphOutline);
+    };
+    check(s,false);
+    s.apply({kind:'word.setTextBoxText',drawingId:id,text:'NORTH BAY',preset:'textWave1',color:'#195588'});
+    check(s,true);assert.ok(s.undo());check(s,false);assert.ok(s.redo());check(s,true);
+    const after=s.save();
+    const cold=open(sample,after);check(cold,true);
+    assert.deepEqual((await cold.validateSchema()).issues,[]);
+    assert.ok(!Object.keys(unzipSync(after)).some(path=>path.startsWith('word/media/')));
+    cold.close();s.close();
+    assert.deepEqual(readFileSync(join(dir,sample)),original);
+  });
+}

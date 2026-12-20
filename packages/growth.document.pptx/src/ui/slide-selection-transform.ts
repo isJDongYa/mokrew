@@ -1,6 +1,6 @@
 import { childDrawingFrame, pageFrame } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingBounds, DrawingFrame, DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
-import { fitDrawingLine, isStraightDrawingLinePreset } from '@mokrew/pptx-shared/drawing-line';
+import { fitDrawingLine, isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { button, element } from '@mokrew/workbench/ui/elements';

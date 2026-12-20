@@ -1,4 +1,5 @@
 import { tree } from './document-check.mjs';
+import { checkEmbeddedCells, hasWorkbookEditor } from './pptx-checks/support/chart-sources.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -7050,43 +7051,60 @@ test('K154 | resolve horizontal or sparse chart positions without following exte
   for(const area of ['Local!A2:B3','[Other.xlsx]Tab!A2:A4','A1:B1','Tab!A1'])assert.equal(resolve(area,1),undefined);
 });
 
-test('K154 | a linked worksheet plot is exported from the current AST with every series and local reference',async()=>{
-  const {exportPlottedWorkbook,readPlottedWorkbook}=await import('./pptx-chart-workbook.mjs');
+const workbookEditor = hasWorkbookEditor(tree);
+test('K154 | edited chart cells and ordered caches survive save, cold read and undo',async t=>{
   const d=open('V13.pptx',readFileSync(join(fixtures,'powerpoint-interop/V013-edited-chart-and-workbook.pptx')));
   try {
     const before=d.ast();
     withoutArchives(()=>d.apply({kind:'presentation.setChartData',slideId:'257',shapeId:'5',
       series:[{index:0,values:[137,83,50]},{index:1,values:[40,35,46]}]}));
     const edited=d.ast();
-    assert.throws(()=>exportPlottedWorkbook(d,'256','5'),/native embedded chart/u);
-    const data=exportPlottedWorkbook(d,'257','5');
+    const check=async value=>{
+      const cold=reopen(d);
+      try {
+        const chart=shape(cold,'5',1);
+        assert.equal(chart.series[1].valueFormula,"'Chart Data'!$C$2:$C$4");
+        assert.deepEqual(chart.series.map(s=>s.values),[[137,value,50],[40,35,46]]);
+        assert.deepEqual(chart.series[0].categories,['QA pier','Outer Bay','Tide Beacon']);
+        await checkEmbeddedCells(cold.readPart(chart.sourceWorkbook.partPath),'Chart Data',
+          {A2:'QA pier',B2:137,B3:value,B4:50,C2:40,C3:35,C4:46});
+      } finally {cold.close()}
+    };
+    await check(83);
+    const bridge=workbookEditor?await import('./pptx-chart-workbook.mjs'):undefined;
+    const data=bridge?.exportPlottedWorkbook(d,'257','5');
     assert.equal(d.ast(),edited);
-    const plot=readPlottedWorkbook(data);
-    assert.deepEqual(plot.series.map(s=>s.values),[[137,83,50],[40,35,46]]);
-    assert.equal(plot.series[1].valueFormula,"'Chart Data'!$C$2:$C$4");
-    assert.deepEqual(plot.series[0].categories,['QA pier','Outer Bay','Tide Beacon']);
-    const parts=unzipSync(data);
-    const xml='xl/charts/chart1.xml';
-    const cached=Buffer.from(parts[xml]).toString();
-    assert.ok(cached.includes('>83<'));
-    parts[xml]=Buffer.from(cached.replace('>83<','>91<'));
-    assert.throws(()=>readPlottedWorkbook(zipSync(parts)),/Plot mismatch at B3/u);
     d.undo();
     assert.equal(d.ast(),before);
-    assert.equal(readPlottedWorkbook(exportPlottedWorkbook(d,'257','5')).series[0].values[1],38);
+    await check(38);
+    await t.test('XLSX plot export preserves local references and rejects a stale cache',{skip:!workbookEditor},()=>{
+      const {exportPlottedWorkbook,readPlottedWorkbook}=bridge;
+      assert.throws(()=>exportPlottedWorkbook(d,'256','5'),/native embedded chart/u);
+      const plot=readPlottedWorkbook(data);
+      assert.deepEqual(plot.series.map(s=>s.values),[[137,83,50],[40,35,46]]);
+      assert.equal(plot.series[1].valueFormula,"'Chart Data'!$C$2:$C$4");
+      assert.deepEqual(plot.series[0].categories,['QA pier','Outer Bay','Tide Beacon']);
+      const parts=unzipSync(data);
+      const xml='xl/charts/chart1.xml';
+      const cached=Buffer.from(parts[xml]).toString();
+      assert.ok(cached.includes('>83<'));
+      parts[xml]=Buffer.from(cached.replace('>83<','>91<'));
+      assert.throws(()=>readPlottedWorkbook(zipSync(parts)),/Plot mismatch at B3/u);
+      assert.equal(readPlottedWorkbook(exportPlottedWorkbook(d,'257','5')).series[0].values[1],38);
+    });
   } finally {d.close()}
 });
 
-test('K154/231/278 | linked OLE chart import requires the matching local plot and restores the original in one transaction',async()=>{
-  const {exportPlottedWorkbook,reconcilePlottedWorkbook}=await import('./pptx-chart-workbook.mjs');
+test('K154/231/278 | distinguish an external OLE chart from a missing local workbook and reject direct edits',async t=>{
+  const bridge=workbookEditor?await import('./pptx-chart-workbook.mjs'):undefined;
   const d=open('V13.pptx',readFileSync(join(fixtures,'powerpoint-interop/V013-edited-chart-and-workbook.pptx')));
   const slideId='257',shapeId='5';
   const change=n=>({kind:'presentation.setChartData',slideId,shapeId,series:[
     {index:0,values:[137,83,50]},{index:1,values:[40,n,46]}]});
   d.apply(change(35));
-  const stale=exportPlottedWorkbook(d,slideId,shapeId);
+  const stale=bridge?.exportPlottedWorkbook(d,slideId,shapeId);
   d.apply(change(67));
-  const current=exportPlottedWorkbook(d,slideId,shapeId);
+  const current=bridge?.exportPlottedWorkbook(d,slideId,shapeId);
   const plot=unzipSync(d.serialize({archiveMode:'full'}))[shape(d,shapeId,1).partPath];
   d.undo();
   d.apply({kind:'presentation.duplicateShape',slideId,shapeId});
@@ -7106,7 +7124,6 @@ test('K154/231/278 | linked OLE chart import requires the matching local plot an
   parts[copy.partPath]=Buffer.from(Buffer.from(plot).toString().replaceAll("'Chart Data'!", "'[plot.xlsx]Chart Data'!"));
   const linked=open('linked.pptx',zipSync(parts));
   const state=linked.ast();
-  const reconcile=(name,data)=>reconcilePlottedWorkbook(linked,slideId,shapeId,copy.id,name,data);
   withoutArchives(()=>{
     const source=read(linked,{scope:'chart',slideId,shapeId:copy.id}).pptx.chart.source;
     assert.equal(source.kind,'external');
@@ -7114,21 +7131,26 @@ test('K154/231/278 | linked OLE chart import requires the matching local plot an
     assert.equal(shape(linked,copy.id,1).editableData,false);
     assert.throws(()=>linked.apply({...change(90),shapeId:copy.id}));
   });
-  assert.throws(()=>reconcile('other.xlsx',current),/Unexpected external/u);
-  assert.throws(()=>reconcile('plot.xlsx',stale),/disagree/u);
   assert.equal(linked.ast(),state);
-  reconcile('plot.xlsx',current);
-  assert.equal(shape(linked,copy.id,1),undefined);
-  assert.equal(shape(linked,shapeId,1).workbookAst.sheets[0].cells.C3.value,67);
-  linked.undo();
-  assert.equal(linked.ast(),state);
-  linked.redo();
-  const saved=linked.serialize({archiveMode:'full'});
-  const cold=open('embedded.pptx',saved);
-  assert.equal(shape(cold,shapeId,1).series[1].values[1],67);
-  assert.equal(shape(cold,copy.id,1),undefined);
-  assert.ok(!Object.values(unzipSync(saved)).some(data=>Buffer.from(data).includes(target)));
-  cold.close();linked.close();
+  await t.test('XLSX plot import requires a matching workbook and restores the original in one transaction',{skip:!workbookEditor},()=>{
+    const reconcile=(name,data)=>bridge.reconcilePlottedWorkbook(linked,slideId,shapeId,copy.id,name,data);
+    assert.throws(()=>reconcile('other.xlsx',current),/Unexpected external/u);
+    assert.throws(()=>reconcile('plot.xlsx',stale),/disagree/u);
+    assert.equal(linked.ast(),state);
+    reconcile('plot.xlsx',current);
+    assert.equal(shape(linked,copy.id,1),undefined);
+    assert.equal(shape(linked,shapeId,1).workbookAst.sheets[0].cells.C3.value,67);
+    linked.undo();
+    assert.equal(linked.ast(),state);
+    linked.redo();
+    const saved=linked.serialize({archiveMode:'full'});
+    const cold=open('embedded.pptx',saved);
+    assert.equal(shape(cold,shapeId,1).series[1].values[1],67);
+    assert.equal(shape(cold,copy.id,1),undefined);
+    assert.ok(!Object.values(unzipSync(saved)).some(data=>Buffer.from(data).includes(target)));
+    cold.close();
+  });
+  linked.close();
   parts[rels]=Buffer.from(internal);
   const binary=open('ole.pptx',zipSync(parts));
   assert.equal(shape(binary,copy.id,1).sourceWorkbook.kind,'missing');

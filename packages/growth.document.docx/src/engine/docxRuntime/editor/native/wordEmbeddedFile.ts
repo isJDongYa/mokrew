@@ -1,4 +1,5 @@
-import { posix } from 'node:path';
+import { posix, isAbsolute, basename } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createOfficeFileAttachment,readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { setOoxmlAttribute, getOoxmlAttribute, ooxmlElement, ooxmlName, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -19,16 +20,20 @@ type XmlElement = { kind: 'element'; name: XmlName; attributes: XmlAttribute[]; 
 type Context = { root: XmlElement; wordNamespace: string; partChanges: OoxmlPartDrafts };
 type Archive = Map<string, Uint8Array>;
 type Picture = { fileName: string; mimeType: string; base64: string };
-type Insertion = { fileName: string; base64: string; previewImage: Picture; afterParagraphId?: string };
+type Insertion = { fileName: string; previewImage: Picture; afterParagraphId?: string; drawAspect?: 'content'|'icon' }
+    & ({base64:string;linkPath?:undefined} | {linkPath:string;base64?:undefined});
 const element = ooxmlElement as unknown as (name: XmlName, attrs?: XmlAttribute[], children?: XmlElement[]) => XmlElement;
 const wordNode = wordElement as unknown as (context: Context, name: string, attrs: XmlAttribute[], children: XmlElement[]) => XmlElement;
 
-function attachmentBytes(command:Pick<Insertion,'fileName'|'base64'>) {
-    const { fileName, base64 } = command;
+function validateName(fileName:string) {
     if (typeof fileName !== 'string' || !fileName.trim() || fileName.length > 255
         || /[\\/\x00-\x1f\x7f\uFFFE\uFFFF]/u.test(fileName) || !fileName.isWellFormed() || ['.', '..'].includes(fileName)) {
         throw new TypeError('Invalid DOCX attachment filename');
     }
+}
+
+function attachmentBytes({fileName,base64}:Pick<Insertion,'fileName'|'base64'>) {
+    validateName(fileName);
     if (typeof base64 !== 'string' || base64.length > Math.ceil(20 * 1024 * 1024 / 3) * 4) {
         throw new TypeError('DOCX file attachments must be at most 20 MiB');
     }
@@ -69,12 +74,25 @@ export function insertWordFileAttachment(entries: Archive, documentPart: string,
         throw new Error('Strict DOCX cannot store a VML file attachment');
     }
     const fileName=command.fileName;
-    const bytes=attachmentBytes(command);
-    const directory = posix.dirname(documentPart);
-    const part = uniquePartPath(entries, posix.join(directory, 'embeddings'), 'oleObject.bin');
-    entries.set(part, createOfficeFileAttachment(fileName, bytes));
-    ensureContentTypeOverride(context.partChanges, '/' + part, oleContentType);
-    const relation = ensurePartRelationship(context.partChanges, documentPart, base + '/oleObject', posix.relative(directory, part), undefined);
+    const aspect = command.drawAspect ?? 'icon';
+    if (aspect !== 'icon' && aspect !== 'content') throw new TypeError('Invalid attachment display mode');
+    const linked = command.linkPath !== undefined;
+    let relation:string;
+    if (linked) {
+        validateName(fileName);
+        const target = command.linkPath;
+        if (command.base64 !== undefined || typeof target !== 'string' || !isAbsolute(target)
+            || basename(target) !== fileName || /^(?:\/\/|\\\\)|[\x00-\x1f]/u.test(target))
+            throw new TypeError('Choose a local file for the attachment link');
+        relation = ensurePartRelationship(context.partChanges, documentPart, base + '/oleObject', pathToFileURL(target).href, 'External');
+    } else {
+        const bytes = attachmentBytes(command);
+        const directory = posix.dirname(documentPart);
+        const part = uniquePartPath(entries, posix.join(directory, 'embeddings'), 'oleObject.bin');
+        entries.set(part, createOfficeFileAttachment(fileName, bytes));
+        ensureContentTypeOverride(context.partChanges, '/' + part, oleContentType);
+        relation = ensurePartRelationship(context.partChanges, documentPart, base + '/oleObject', posix.relative(directory, part), undefined);
+    }
 
     ensureStableAttachmentNamespaces(context);
     const shapeIds = new Set(descendantElementsByLocalName(context.root, 'shape').map((shape: XmlElement) => getOoxmlAttribute(shape, '', 'id')));
@@ -89,7 +107,9 @@ export function insertWordFileAttachment(entries: Archive, documentPart: string,
     ]);
     replaceWordOlePreview(entries, documentPart, context, shape, command.previewImage);
     const object = element(officeName('OLEObject'), [
-        attr('Type', 'Embed'), attr('ProgID', 'Package'), attr('ShapeID', shapeId), attr('DrawAspect', 'Icon'),
+        attr('Type', linked ? 'Link' : 'Embed'), attr('ProgID', 'Package'), attr('ShapeID', shapeId),
+        attr('DrawAspect', aspect === 'content' ? 'Content' : 'Icon'),
+        ...(linked ? [attr('UpdateMode', 'OnCall')] : []),
         attr('ObjectID', '_' + number), { name: ooxmlName('r', 'id', base), value: relation },
     ]);
     const host = wordNode(context, 'object', [wordAttribute(context, 'dxaOrig', '4200'), wordAttribute(context, 'dyaOrig', '680')],

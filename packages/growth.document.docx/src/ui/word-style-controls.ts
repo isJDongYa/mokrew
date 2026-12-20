@@ -1,9 +1,9 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { alignments } from '@mokrew/document/ui/office-workbench';
+import { wordStylePriorityOrder, wordStylePriority } from './word-paragraph-layout.js';
 
 const styleTypes: readonly OfficeOption[] = [
   ['paragraph', ['段落', 'Paragraph']], ['character', ['字符', 'Character']],
@@ -33,6 +33,9 @@ function deletionReason(word:Fields,styles:Fields[],item:Fields):Caption|undefin
     block.styleId===id || records(block.runs).some(run=>run.styleId===id) ||
     records(block.rows).some(row=>records(row.cells).some(cell=>used(cell.blocks))));
   if (used(word.blocks)) return ['正文或表格正在使用此样式','Used in the body or a table'];
+  if (records(object(word.numbering).abstracts).some(rule=>rule.styleLink===id || rule.numberingStyleLink===id)) {
+    return ['编号定义正在使用此样式','Used by a numbering definition'];
+  }
   const stories=records(word.sections).flatMap(s=>[...records(s.headers),...records(s.footers)]);
   if ([...stories,...records(word.footnotes),...records(word.endnotes),...records(word.comments)].some(s=>used(s.blocks))) {
     return ['页眉、页脚、注释或批注正在使用此样式','Used in a header, footer, note or comment'];
@@ -98,8 +101,10 @@ export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:
 
 export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyleId: string, source?:()=>WordStyleSource|undefined): HTMLElement[] {
   const definitions = records(object(word.styleSheet).styles);
-  const sorted = [...definitions].sort((a, b) => Number(Boolean(b.customStyle)) - Number(Boolean(a.customStyle))
-    || stringValue(a.name).localeCompare(stringValue(b.name)));
+  const byPriority = wordStylePriorityOrder(word);
+  const sorted = [...definitions].sort((a, b) => byPriority
+    ? wordStylePriority(a) - wordStylePriority(b)
+    : Number(Boolean(b.customStyle)) - Number(Boolean(a.customStyle)) || stringValue(a.name).localeCompare(stringValue(b.name)));
   const named = sorted.map(styleOption);
   const displayName = (style: Fields) => {
     const type = styleTypes.find(([id]) => id === style.type)?.[1];
@@ -114,9 +119,12 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
     tools.app.popups.menu(anchor, sorted.map(style => ({ label: displayName(style), run: () => {
       const fields = editFields(style, definitions);
       tools.app.form(anchor, fields.map(field => ({ ...field, label: tools.label(field.label),
-        step: field.type === 'number' ? 'any' : undefined,
+        step: field.id === 'priority' ? '1' : field.type === 'number' ? 'any' : undefined,
         options: field.options?.map(([value, label]) => ({ value, label: tools.label(label) })),
-      })), values => tools.dispatch(styleUpdate(style, fields, values)));
+      })), values => tools.dispatch(styleUpdate(style, fields, values)), undefined, form => {
+        form.classList.add('word-modify-style');
+        return undefined;
+      });
     } })));
   }, { disabled: !sorted.length });
 
@@ -176,7 +184,8 @@ export function updateWordStyleFromSelection(tools: OfficeTools, word: Fields, c
     .filter(key => paragraph[key] != null).map(key => [key, paragraph[key]]));
   const title = stringValue(style.name || style.id);
   const next = styles.find(item => item.id === style.nextStyle);
-  return (anchor: HTMLElement) => tools.app.popups.menu(anchor, [
+  // Reflow can replace the style tile while the context menu is open.
+  return (anchor: HTMLElement) => tools.app.popups.menu(anchor.getBoundingClientRect(), [
     { label: tools.label(['引用及继承此样式的段落','Paragraphs using this style']) + ' · ' + count, disabled: true, run: () => {} },
     { label: tools.label(['派生样式','Based on this style']) + ' · ' + (names.size - 1), disabled: true, run: () => {} },
     { label: tools.label(['后续样式','Following style']) + ' · ' + stringValue(next?.name ?? next?.id ?? title), disabled: true, run: () => {} },
@@ -213,6 +222,7 @@ function editFields(style: Fields, definitions: Fields[]): OfficeField[] {
     { id: 'bold', label: ['样式粗体', 'Style bold'], value: toggleValue(r.bold), options: toggleOptions },
     { id: 'italic', label: ['样式斜体', 'Style italic'], value: toggleValue(r.italic), options: toggleOptions },
     { id: 'quickFormat', label: ['快速样式', 'Quick style'], value: toggleValue(style.quickFormat), options: toggleOptions },
+    { id: 'priority', label: ['显示优先级', 'Display priority'], type: 'number', value: stringValue(style.priority) },
   ];
 }
 
@@ -275,8 +285,9 @@ export function wordStyleSetStorage(tools:OfficeTools,word:Fields){
   return {key,targets,ids,clean,readNamed,available:saved.some(style=>Object.keys(style).length),save};
 }
 
-export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
-  const {key,targets,ids,clean,readNamed,available,save:store}=wordStyleSetStorage(tools,word);
+export function wordStyleTemplates(tools:OfficeTools,word:Fields) {
+  const storage=wordStyleSetStorage(tools,word);
+  const {ids,targets,readNamed}=storage;
   const presets:[Caption,string,number[],string[]][]=[
     [['简洁','Simple'],'#23538c',[11,24,18,15],['一级标题','二级标题']],
     [['中文标题','Chinese headings'],'#374357',[12,22,16,14],['一、标题','（一）标题']],
@@ -285,37 +296,70 @@ export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
     [['行政公文','Official document'],'#222222',[16,22,16,16],['一、标题','（一）标题']],
     [['论文','Thesis'],'#141414',[12,18,15,14],['1. 标题','1.1. 标题']],
   ];
+  const builtins=presets.map(([name,color,sizes,examples])=>{
+    const formats=sizes.map((fontSize,i)=>({fontSize,...(i?{bold:true,color}:{}),
+      ...(name[0]==='行政公文'?{fontFamily:i?'黑体':'仿宋'}:name[0]==='论文'?{fontFamily:'宋体'}:{})}));
+    return {key:name[1],name:tools.label(name),formats,color,sizes,examples};
+  });
+  const entries=()=>[...builtins,...readNamed().map(({name,formats})=>({
+    key:'local:'+name,name:tools.label(['我的 · ','My · '])+name,formats,
+  }))];
+  function command(formats:Fields[]) {
+    const commands=formats.flatMap((runFormat,i)=>{
+      if(!Object.keys(runFormat).length)return [];
+      const existing=targets[i];
+      return [{kind:existing?'word.updateStyle':'word.createStyle',styleId:existing?.id??ids[i],
+        ...(existing?{}:{name:ids[i],styleType:'paragraph',quickFormat:true}),runFormat}];
+    });
+    if(commands.length)return {kind:'document.batch',commands};
+  }
+  const names=targets.map((style,i)=>style?.id??ids[i]);
+  const sample=(block:Fields,formats:Fields[])=>{
+    const index=names.indexOf(block.styleId??names[0]);
+    const para=element('p');
+    para.dataset.styleId=stringValue(block.styleId)||'Normal';
+    const runs=records(block.runs);
+    for(const run of runs){
+      const span=element('span','',stringValue(run.text));
+      const style={...run,...(index>=0?formats[index]:{}),...object(run.directFormat)};
+      if(typeof style.fontSize==='number')span.style.fontSize=style.fontSize+'pt';
+      if(typeof style.fontFamily==='string')span.style.fontFamily=style.fontFamily;
+      if(typeof style.color==='string')span.style.color=style.color;
+      if(typeof style.bold==='boolean')span.style.fontWeight=style.bold?'bold':'normal';
+      if(typeof style.italic==='boolean')span.style.fontStyle=style.italic?'italic':'normal';
+      para.append(span);
+    }
+    if(!runs.length)para.textContent=stringValue(block.text);
+    return para;
+  };
+  return {storage,builtins,entries,command,sample};
+}
+
+export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
   const open=(anchor:HTMLElement)=>{
+    const {storage,builtins,entries,command,sample:paragraph}=wordStyleTemplates(tools,word);
+    const {key,targets,clean,available,save:store}=storage;
     const panel=element('div','menu word-style-sets');
     panel.setAttribute('aria-label',tools.label(['样式集','Style sets']));
     const grid=element('div','word-set-grid');
     panel.append(grid);
     const apply=(formats:Fields[])=>tools.app.act(async()=>{
-      const commands=formats.flatMap((runFormat,i)=>{
-        if(!Object.keys(runFormat).length)return [];
-        const existing=targets[i];
-        return [{kind:existing?'word.updateStyle':'word.createStyle',styleId:existing?.id??ids[i],
-          ...(existing?{}:{name:ids[i],styleType:'paragraph',quickFormat:true}),runFormat}];
-      });
-      if(!commands.length)return;
+      const request=command(formats);
+      if(!request)return;
       tools.app.popups.close();
-      await tools.dispatch({kind:'document.batch',commands});
+      await tools.dispatch(request);
     });
     const current=(formats:Fields[])=>formats.every((format,i)=>Object.entries(format).every(([k,v])=>
       object(targets[i]?.runFormat)[k]===v));
-    const entries:{name:string;formats:Fields[]}[]=[];
-    for(const [name,color,sizes,examples] of presets){
-      const formats=sizes.map((fontSize,i)=>({fontSize,...(i?{bold:true,color}:{}),
-        ...(name[0]==='行政公文'?{fontFamily:i?'黑体':'仿宋'}:name[0]==='论文'?{fontFamily:'宋体'}:{})}));
-      entries.push({name:tools.label(name),formats});
-      const tile=button(tools.label(name),()=>apply(formats));
+    for(const {name,formats,color,sizes,examples} of builtins){
+      const tile=button(name,()=>apply(formats));
       tile.replaceChildren();
       tile.setAttribute('aria-pressed',String(current(formats)));
       [tools.label(['文档标题','Document title']),...examples].forEach((value,i)=>{
         const span=element('span','',value);
         span.style.fontSize=Math.min(19,sizes[i+1]!*.85)+'px';span.style.color=color;tile.append(span);
       });
-      tile.append(element('small','',tools.label(name)));
+      tile.append(element('small','',name));
       grid.append(tile);
     }
     const mine=button(tools.label(['我的样式集','My style set']),()=>{
@@ -326,40 +370,20 @@ export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
     const save=button(tools.label(['保存此文档为我的样式集','Save this document as my style set']),()=>store(save));
     save.disabled=!available;
     const more=button(tools.label(['更多本机样式集','More local style sets']),()=>{
-      const choices=[...entries,...readNamed()];
+      const choices=entries();
       const dialog=element('div','menu word-style-sets word-local-sets');
       dialog.setAttribute('role','dialog');
       dialog.setAttribute('aria-label',tools.label(['本机样式集','Local style sets']));
       const list=element('select','office-select');
       list.setAttribute('aria-label',tools.label(['样式集名称','Style set name']));
-      choices.forEach(({name},i)=>list.add(new Option(i<entries.length?name:tools.label(['我的 · ','My · '])+name,String(i))));
+      choices.forEach(({name},i)=>list.add(new Option(name,String(i))));
       const matched=choices.findIndex(choice=>current(choice.formats));
       if(matched>=0)list.selectedIndex=matched;
       const preview=element('div','word-set-preview');
       const paragraphs=records(word.blocks).filter(b=>b.type==='paragraph'&&stringValue(b.text).trim());
       const sample=()=>{
         const choice=choices[list.selectedIndex]!;
-        const names=targets.map((style,i)=>style?.id??ids[i]);
-        const paint=(node:HTMLElement,appearance:Fields)=>{
-          if(typeof appearance.fontSize==='number')node.style.fontSize=appearance.fontSize+'pt';
-          if(typeof appearance.fontFamily==='string')node.style.fontFamily=appearance.fontFamily;
-          if(typeof appearance.color==='string')node.style.color=appearance.color;
-          if(typeof appearance.bold==='boolean')node.style.fontWeight=appearance.bold?'bold':'normal';
-          if(typeof appearance.italic==='boolean')node.style.fontStyle=appearance.italic?'italic':'normal';
-        };
-        const elements=paragraphs.map(b=>{
-          const index=names.indexOf(b.styleId??names[0]);
-          const para=element('p');
-          para.dataset.styleId=stringValue(b.styleId)||'Normal';
-          const runs=records(b.runs);
-          for(const run of runs){
-            const span=element('span','',stringValue(run.text));
-            paint(span,{...run,...(index>=0?choice.formats[index]:{}),...object(run.directFormat)});
-            para.append(span);
-          }
-          if(!runs.length)para.textContent=stringValue(b.text);
-          return para;
-        });
+        const elements=paragraphs.map(b=>paragraph(b,choice.formats));
         preview.replaceChildren(...elements);preview.scrollTop=0;
       };
       list.addEventListener('change',sample);sample();

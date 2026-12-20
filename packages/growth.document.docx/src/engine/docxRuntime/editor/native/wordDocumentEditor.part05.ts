@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { nativeWordIdentifier } from '../../wordIdentifiers.js';
 import { extendedSymbol } from '../../wordExtendedSymbol.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part05.mjs
 import { wordPicture } from './wordDrawingFrame.js';
@@ -358,7 +359,8 @@ function patchParagraphFormat(context, paragraph, format) {
     patchValChild(context, properties, 'textAlignment', format.textAlignment);
     patchToggleChild(context, properties, 'suppressLineNumbers', format.suppressLineNumbers);
     patchToggleChild(context, properties, 'kinsoku', format.kinsoku);
-    patchToggleChild(context, properties, 'wordWrap', format.wordWrap);
+    patchToggleChild(context, properties, 'suppressAutoHyphens', format.suppressAutoHyphens);
+    patchToggleChild(context, properties, 'wordWrap', format.wordWrap == null ? format.wordWrap : !format.wordWrap);
     patchToggleChild(context, properties, 'overflowPunct', format.overflowPunctuation);
     patchToggleChild(context, properties, 'topLinePunct', format.topLinePunctuation);
     patchToggleChild(context, properties, 'autoSpaceDE', format.autoSpaceEastAsianLatin);
@@ -959,8 +961,10 @@ function nextNumericId(used, preferred) {
 
 function createParagraph(context, runs, format?: Record<string, unknown>, requestedId?: string) {
     const id = requestedId === undefined ? randomWordId() : validatedNewParagraphIdentifier(context, requestedId);
-    const paragraph = wordElement(context, 'p', [attribute(ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), id)]);
-    ensureIgnorableNamespace(context.root, 'w14', OOXML_NAMESPACE.word2010);
+    const identity = nativeWordIdentifier(id) ? ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010)
+        : ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
+    const paragraph = wordElement(context, 'p', [attribute(identity, id)]);
+    ensureIgnorableNamespace(context.root, identity.prefix, identity.namespaceUri);
     paragraph.children.push(...runs.map((run) => createEditableRunNode(context, run)));
     if (format)
         patchParagraphFormat(context, paragraph, format);
@@ -972,7 +976,9 @@ function validatedNewParagraphIdentifier(context, value) {
     if (!match)
         throw new TypeError(`DOCX paragraph id is invalid: ${value}`);
     const id = match[1].toUpperCase();
-    if (wordParagraphs(context).some((paragraph, index) => paragraphId(paragraph, index).toLowerCase() === `word:para:${id}`.toLowerCase()))
+    if (wordParagraphs(context).some((paragraph, index) => paragraphId(paragraph, index).toLowerCase() === `word:para:${id}`.toLowerCase())
+        || findOoxmlElements(context.document, context.wordNamespace, 'tr').some(row =>
+            getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase() === id))
         throw new Error(`DOCX paragraph id already exists: ${value}`);
     return id;
 }

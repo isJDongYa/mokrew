@@ -1,17 +1,19 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordDrawing.mjs
-import { OOXML_NAMESPACE, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { diagramSources, diagramDefinition } from '../wordDiagramOptions.js';
 import { chartDrawingLink, chartDrawingMembers } from '../wordChartDrawing.js';
 import { chartDrawingOptions, themeDrawingOptions } from '../wordDrawingOptions.js';
 import { categoryAlternative } from '../wordChartPointExtensions.js';
 import { officeChartExtensions } from '../wordChartExtensions.js';
+import { readWordChartStyle, chartTheme } from './wordChartStyle.js';
 import { chartExCanDraw } from './wordChartEx.js';
 import { filteredChartSeries, filteredChartCaptions, chartFilterReferences } from '../wordChartFilters.js';
 import { wordChartOptions } from '../wordChartOptions.js';
 import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
-import { readWordDiagramCache, readWordDrawingPartRoot } from './wordDiagramDrawing.js';
+import { paint, readWordDiagramCache, readWordDrawingPartRoot } from './wordDiagramDrawing.js';
 const CHART_PLOTS = new Map([
     ['areaChart', 'area'],
     ['area3DChart', 'area'],
@@ -46,11 +48,10 @@ const CHARTEX_PLOTS = new Map([
     ['treemap', 'treemap'],
     ['waterfall', 'waterfall'],
 ]);
-export function parseWordChartContent(pkg, partPath) {
+export function parseWordChartContent(pkg, partPath, palette = {}) {
     if (!pkg.hasPart(partPath))
         return undefined;
-    const nativePart = pkg.readXmlPart?.(partPath);
-    const root = firstElement(nativePart?.tree ?? parseOoxmlXml(pkg.readText(partPath)));
+    const root = firstElement(pkg.readXmlPart(partPath).tree);
     if (root?.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2014/chartex') {
         return parseChartExContent(root);
     }
@@ -69,8 +70,18 @@ export function parseWordChartContent(pkg, partPath) {
         else {
             userShapes.partPath=part;
             try {
-                const source = pkg.readXmlPart?.(part)?.tree ?? parseOoxmlXml(pkg.readText(part));
-                userShapes.members=chartDrawingMembers(firstElement(source),root.name.namespaceUri);
+                const source = pkg.readXmlPart(part).tree;
+                userShapes.members=chartDrawingMembers(firstElement(source),root.name.namespaceUri,id=>{
+                    const references=pkg.relationshipsBySource ? pkg.relationshipsBySource.get(part) ?? []
+                        : [...parseRelationships(pkg,part).values()].map(rel=>({...rel,resolvedTarget:rel.target}));
+                    const matches=references.filter(r=>r.id===id);
+                    const link=matches[0],target=link?.resolvedTarget;
+                    const rel=root.name.namespaceUri===OOXML_NAMESPACE.strictChart?OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
+                    if (matches.length!==1 || link.targetMode==='External' || link.type!==rel+'/customXml' ||
+                        !target || !pkg.hasPart(target) || pkg.partTypes?.get(target)!=='application/inkml+xml') return;
+                    const model=parseInkMl(pkg.readXmlPart(target).tree,target);
+                    if (model?.traces.length) return model;
+                });
             } catch { userShapes.issue='chart-drawing-structure' }
         }
     }
@@ -84,9 +95,10 @@ export function parseWordChartContent(pkg, partPath) {
         if(target.targetMode!=='External' && target.type===rel+'/themeOverride'
             && target.resolvedTarget && pkg.hasPart(target.resolvedTarget)) {
             try {
-                const document=pkg.readXmlPart?.(target.resolvedTarget)?.tree??parseOoxmlXml(pkg.readText(target.resolvedTarget));
+                const document=pkg.readXmlPart(target.resolvedTarget).tree;
                 const host=firstElement(document);
                 if(host?.name.localName==='themeOverride' && host.name.namespaceUri===ns){
+                    palette = chartTheme(host, palette);
                     for (const option of themeDrawingOptions(host))drawingOptions.push(option);
                 }
             } catch { /* Leave unreadable optional parts intact for schema diagnostics. */ }
@@ -99,7 +111,7 @@ export function parseWordChartContent(pkg, partPath) {
     const plotArea = firstDescendant(chart, 'plotArea');
     const plots = childElements(plotArea)
         .filter((element) => CHART_PLOTS.has(element.name.localName))
-        .map(parseChartPlot);
+        .map(element => parseChartPlot(element, palette));
     const axes = childElements(plotArea)
         .filter((element) => AXIS_TYPES.has(element.name.localName))
         .map(parseChartAxis);
@@ -112,8 +124,12 @@ export function parseWordChartContent(pkg, partPath) {
     const blanks = firstChild(chart, 'dispBlanksAs');
     const displayBlanksAs = blanks && (valueOf(blanks) ?? 'zero');
     const extensions = officeChartExtensions(root);
+    const slots = plots.reduce((count,plot) => Math.max(count, plot.type === 'pie'
+        ? plot.series[0]?.valuePointCount ?? plot.series[0]?.values.length ?? 0 : plot.series.length), 0);
+    const styles = readWordChartStyle(pkg, relationships, palette, slots);
     return {
         format: 'classic',
+        ...styles,
         ...(extensions.length ? {extensions} : {}),
         options: wordChartOptions(root),
         drawingOptions,
@@ -340,7 +356,7 @@ export function parseWordDiagramContent(pkg, input) {
     const dataRoot = readWordDrawingPartRoot(pkg, input.data);
     if (!dataRoot)
         return undefined;
-    const cache = readWordDiagramCache(pkg, input.data, dataRoot, input.relationships ?? new Map(), input.size);
+    const cache = readWordDiagramCache(pkg, input.data, dataRoot, input.relationships ?? new Map(), input.size, input.palette);
     const listItems=(list,child)=>childElements(firstChild(dataRoot,list),child).filter(n=>n.name.namespaceUri===dataRoot.name.namespaceUri);
     const nodes = listItems('ptLst','pt').map(parseDiagramNode);
     const connections = listItems('cxnLst','cxn').map(parseDiagramConnection);
@@ -417,7 +433,7 @@ function chartLabels(host) {
     if (points.length) dataLabels.points = points;
     return { dataLabels };
 }
-function parseChartPlot(element) {
+function parseChartPlot(element, palette) {
     const filtered = filteredChartSeries(element);
     const type = CHART_PLOTS.get(element.name.localName) ?? 'unknown';
     const directionValue = valueOf(firstChild(element, 'barDir'));
@@ -442,11 +458,22 @@ function parseChartPlot(element) {
         ...(varyColors === undefined ? {} : { varyColors }),
         ...chartLabels(element),
         axisIds: childElements(element, 'axId').map((axis) => valueOf(axis)).filter(isString),
-        series: childElements(element, 'ser').filter(ser=>ser.name.namespaceUri===element.name.namespaceUri).map(parseChartSeries),
-        ...(filtered.length ? { filteredSeries:filtered.map(({node})=>parseChartSeries(node)) } : {}),
+        series: childElements(element, 'ser').filter(ser=>ser.name.namespaceUri===element.name.namespaceUri).map(ser => parseChartSeries(ser, palette)),
+        ...(filtered.length ? { filteredSeries:filtered.map(({node})=>parseChartSeries(node, palette)) } : {}),
     };
 }
-function parseChartSeries(element) {
+function parseChartSeries(element, palette) {
+    const pointColors = {};
+    const child = (parent, local) => childElements(parent, local).find(n => n.name.namespaceUri === element.name.namespaceUri);
+    const properties = child(element, 'spPr');
+    const fill = paint(properties, palette);
+    const line = paint(firstChild(properties, 'ln'), palette);
+    for (const point of childElements(element, 'dPt')) {
+        if (point.name.namespaceUri !== element.name.namespaceUri) continue;
+        const index = integerValue(child(point, 'idx'));
+        const color = paint(child(point, 'spPr'), palette);
+        if (Number.isSafeInteger(index) && index >= 0 && color) pointColors[index] = color;
+    }
     const nameSource = firstChild(element, 'tx');
     const categorySource = firstChild(element, 'cat');
     const valueSource = firstChild(element, 'val');
@@ -487,6 +514,9 @@ function parseChartSeries(element) {
         ...(yData.formula ? { yFormula: yData.formula } : {}),
         ...(bubbleData.formula ? { bubbleSizeFormula: bubbleData.formula } : {}),
         ...chartLabels(element),
+        ...(fill ? {fill} : {}),
+        ...(line ? {line} : {}),
+        ...(Object.keys(pointColors).length ? { pointColors } : {}),
         categories: categoryData.values.map(String),
         ...(categoryData.levels ? { categoryLevels:categoryData.levels } : {}),
         ...(categoryData.indexes ? { categoryIndexes:categoryData.indexes, categoryPointCount:categoryData.count } : {}),
@@ -541,6 +571,7 @@ function parseDiagramNode(element) {
     return {
         id: valueOf(element, 'modelId') ?? '',
         type: diagramNodeType(rawType),
+        ...stringProperty('connectionId',valueOf(element,'cxnId')),
         ...stringProperty('geometry',valueOf(firstDescendant(firstChild(element,'spPr'),'prstGeom'),'prst')),
         text: descendants(firstChild(element, 't'), 't').map(textValue).join(''),
         ...stringProperty('presentationAssociationId', valueOf(properties, 'presAssocID')),
@@ -558,6 +589,8 @@ function parseDiagramConnection(element) {
         type: diagramConnectionType(valueOf(element, 'type')),
         sourceId: valueOf(element, 'srcId') ?? '',
         destinationId: valueOf(element, 'destId') ?? '',
+        ...stringProperty('parentTransitionId',valueOf(element,'parTransId')),
+        ...stringProperty('siblingTransitionId',valueOf(element,'sibTransId')),
         ...(sourceOrder === undefined ? {} : { sourceOrder }),
         ...(destinationOrder === undefined ? {} : { destinationOrder }),
     };

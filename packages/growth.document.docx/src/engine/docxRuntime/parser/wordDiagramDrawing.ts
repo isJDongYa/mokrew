@@ -48,7 +48,7 @@ function internalPart(item: Relation | undefined, kind: string, pkg: Package) {
 }
 
 export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: XmlElement, storyRelationships: Map<string, Relation>,
-  size?: { width: number; height: number }) {
+  size?: { width: number; height: number }, theme:Record<string,string> = {}) {
   const ext = children(child(dataModel, 'extLst')).flatMap(node => children(node))
     .find(node => local(node) === 'dataModelExt' && node.name.namespaceUri === diagramDrawing);
   const cacheId = attr(ext, 'relId');
@@ -63,21 +63,11 @@ export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: 
     const root = readWordDrawingPartRoot(pkg, partPath);
     const tree = child(root, 'spTree', diagramDrawing);
     if (!tree) return { partPath };
-    const themePath = [...storyRelationships.values()].find(item => item.type.endsWith('/theme') && item.targetMode !== 'External')?.target;
-    const theme = themePath ? themeColors(readWordDrawingPartRoot(pkg, themePath)) : {};
     const drawing = shapeList(tree, theme, 0, { remaining: 2_000 });
     return { partPath, drawing, canAppendNode: canAppendWordProcessNode(dataModel, root), hierarchy: readWordDiagramHierarchy(dataModel, root, size) };
   } catch {
     return { partPath };
   }
-}
-
-function themeColors(root: XmlElement | undefined): Record<string, string> {
-  const palette = child(child(root, 'themeElements'), 'clrScheme');
-  return Object.fromEntries(children(palette).flatMap(node => {
-    const value = attr(child(node, 'srgbClr'), 'val') ?? attr(child(node, 'sysClr'), 'lastClr');
-    return value && /^[0-9a-f]{6}$/iu.test(value) ? [[local(node), value]] : [];
-  }));
 }
 
 export function transform(node: XmlElement | undefined): Transform {
@@ -178,7 +168,7 @@ export function diagramColor(solid: XmlElement | undefined, theme: Record<string
     accent1: '4472C4', accent2: 'ED7D31', accent3: 'A5A5A5', accent4: 'FFC000', accent5: '5B9BD5', accent6: '70AD47' };
   const themeKey = aliases[key] ?? key;
   const color = kind === 'srgbClr' ? key : kind === 'sysClr' ? attr(solid, 'lastClr')
-    : kind === 'schemeClr' ? theme[themeKey] ?? defaults[themeKey] : undefined;
+    : kind === 'schemeClr' ? theme[key] ?? theme[themeKey] ?? defaults[themeKey] : undefined;
   if (!color || !/^[0-9a-f]{6}$/iu.test(color)) return undefined;
   let channels = [0, 2, 4].map(index => Number.parseInt(color.slice(index, index + 2), 16));
   let alpha = 1;

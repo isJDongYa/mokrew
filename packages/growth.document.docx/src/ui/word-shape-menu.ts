@@ -1,5 +1,5 @@
-import { element } from '@mokrew/workbench/ui/elements';
-import type { MenuAction } from '@mokrew/workbench/ui/elements';
+import { lineMarker, svg as svgNode } from '@mokrew/document/ui/office-svg';
+import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -224,9 +224,11 @@ export function wordPictureShapeNames() {
 
 // Keep the large DrawingML definitions off the typing path. The popup requests
 // previews only for the visible group, using the same paths as the page.
-function preview(preset: string, gallery: boolean) {
+function preview(preset: string, label: string, gallery: boolean, tail=false) {
   const host = element('span', gallery ? 'word-shape-sample word-shape-tile' : 'word-shape-sample');
-  host.dataset.wordShapePreset = preset;
+  host.title=label;
+  if(tail)host.dataset.wordLineArrow='triangle';
+  else host.dataset.wordShapePreset = preset;
   host.setAttribute('aria-hidden', 'true');
   void import('@mokrew/document/drawing/shape-geometry-core').then(({ resolveDrawingShapeGeometry }) => {
     if (!host.isConnected) return;
@@ -243,6 +245,12 @@ function preview(preset: string, gallery: boolean) {
       path.setAttribute('fill', item.fill === 'none' ? 'none' : 'currentColor');
       path.setAttribute('fill-opacity', '0.2');
       path.setAttribute('stroke', item.stroke ? 'currentColor' : 'none');
+      if(tail){
+        const defs=svgNode('defs');
+        const id=lineMarker(defs,{type:'triangle'},'currentColor');
+        if(id)path.setAttribute('marker-end',id);
+        svg.append(defs);
+      }
       svg.append(path);
     }
     host.append(svg);
@@ -255,17 +263,30 @@ function preview(preset: string, gallery: boolean) {
   return host;
 }
 
-export function wordShapeMenu(tools: OfficeTools, place: (geometry: string, name: string) => void): MenuAction[] {
+export const wordCanvasDrawing=(tools:OfficeTools)=>({
+  kind:'word.insertCanvas',name:tools.label(['绘图画布','Drawing canvas']),width:300,height:180,
+});
+
+export function wordShapeMenu(tools: OfficeTools, place: (geometry: string, name: string, tailEnd?: string) => void): MenuAction[] {
   const item = ([geometry, zh, en]: Shape, gallery: boolean): MenuAction => {
     const label = tools.label([zh, en]);
-    return { label, run: () => place(geometry, label), sample: () => preview(geometry, gallery) };
+    return { label, run: () => place(geometry, label), sample: () => preview(geometry, label, gallery) };
   };
   // Ribbon refreshes are frequent. Defer building the complete gallery until
   // the user actually opens the menu.
   const categories = groups.map(([title, entries], index) => {
     let items: MenuAction[] | undefined;
     return { label: tools.label(title), separated: index === 0, run: () => {},
-      get children() { return items ??= entries.map(shape => item(shape, true)); } };
+      get children() {
+        if(!items) {
+          items=entries.map(shape=>item(shape,true));
+          if(index===0) {
+            const label=tools.label(['带箭头直线','Line arrow']);
+            items.splice(1,0,{label,run:()=>place('line',label,'triangle'),sample:()=>preview('line',label,true,true)});
+          }
+        }
+        return items;
+      } };
   });
   return [...common.map(shape => item(shape, false)), ...categories];
 }

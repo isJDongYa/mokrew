@@ -9,6 +9,7 @@ import type { WordEditingContext } from './word-editing.js';
 import type { createWordProofing } from './word-editor-proofing.js';
 
 export function createWordParagraphEditing(context: WordEditingContext, proofing: ReturnType<typeof createWordProofing>) {
+  let submitted: Promise<void> | undefined;
   const { app, documentRoot, wordEditable } = context;
   const { wordNodes, wordNoteParagraphs, wordPageStoryParagraphs, wordTextBoxParagraphs } = context.paragraphs;
   const carets = new WeakMap<HTMLElement, number>();
@@ -78,7 +79,11 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
     inlineText(paragraph, app.tr('paragraph'), original, value => {
       const change = tracked ? { kind: 'word.setParagraph', paragraphId: id, runs: replaceRunText(list(block.runs), value) }
         : wordTextMutation(id, original, value);
-      if (change) app.act(() => context.write({ command: change }, { before, after }));
+      if (change) app.act(() => {
+        const task = context.write({ command: change }, { before, after });
+        submitted = context.pending;
+        return task;
+      });
     }, { ...range, insert }, { beforeInput(start,end) {
       if (typingStarted) return;
       typingStarted = true;
@@ -118,5 +123,5 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
     } });
   }
 
-  return { edit: editWordParagraph, carets, editableText, replaceText };
+  return { get submitted() { return submitted }, edit: editWordParagraph, carets, editableText, replaceText };
 }

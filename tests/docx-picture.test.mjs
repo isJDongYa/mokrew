@@ -24,8 +24,11 @@ for (const strict of [false,true]) {
     assert.deepEqual(read(),{transparency:37.5});
     assert.equal(amount(),strict?'62.5%':'62500');
     assert.equal(target.blip.children.at(-1),extension);
-    const other={brightness:15,contrast:-10,borderWidth:1.5,borderColor:'AE3210',effect:'shadow',grayscale:true};
-    write(other);
+    const style={brightness:15,contrast:-10,borderWidth:1.5,borderColor:'AE3210',effect:'shadow',grayscale:true};
+    write(style);
+    // The diagonal offset is three points on both axes, stored as whole EMUs.
+    const other={...style,shadowAngle:45,shadowDistance:Math.round(Math.hypot(3,3)*12700)/12700,
+      shadowBlur:4,rotateShadow:true};
     assert.deepEqual(read(),{...other,transparency:37.5});
     for (const transparency of [100,99.999,.001,6.154]) {
       write({transparency});

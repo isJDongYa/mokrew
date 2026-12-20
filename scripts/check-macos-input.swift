@@ -552,13 +552,18 @@ func run() throws {
             try? pasteboard?.restore()
         }
         let routes = [
-            "工具": ["拼写检查…","设置拼写检查语言…","中文简繁转换…","字数统计…","修订","比较…"],
-            "文件": ["页面设置…","属性…","文件加密…","打印","打印预览","导出 PDF","导出页面图片"],
+            "工具": ["本地备份…","拼写检查…","设置拼写检查语言…","中文简繁转换…","字数统计…","修订","比较…"],
+            "拆分窗口": ["水平拆分","垂直拆分","取消拆分","dismiss"],
+            "窗口": ["并排查看…","同步滚动","新建窗口","关闭窗口","显示上一个窗口","显示下一个窗口","在新文稿窗口中打开",
+                "水平平铺","垂直平铺","层叠","最小化","1 docx-01-operations-handbook.docx","2 docx-02-mixed-sections.docx",
+                "3 巡检丙.docx","docx-02-mixed-sections.docx · mokrew"],
+            "工作区": ["docx-01-operations-handbook.docx","巡检乙.docx"],
+            "文件": ["1 docx-01-operations-handbook.docx","2 docx-01-operations-handbook.docx","1 巡检乙.docx","2 巡检乙.docx","本地备份…","备份管理…","文字偏好设置…","页面设置…","属性…","文件加密…","打印","打印预览","导出 PDF","导出页面图片"],
             "编辑": ["复制","剪切","粘贴","选择性粘贴…","查找…","替换…","定位…","全选"],
             "清除": ["格式","内容","dismiss"],
-            "视图": ["页眉页脚","脚注","页面","大纲","Web 版式","写作模式","任务窗格","显示文稿窗口面板","状态栏","标尺","网格线","显示段落标记","全屏显示","护眼模式","显示比例…","标记"],
+            "视图": ["页眉页脚","脚注","页面","大纲","Web 版式","写作模式","任务窗格","显示文稿窗口面板","状态栏","标尺","网格线","显示段落标记","全屏显示","护眼模式","显示脚注和尾注分隔线","显示比例…","标记"],
             "审阅窗格": ["垂直审阅窗格","水平审阅窗格","关闭审阅窗格"],
-            "排版": ["段落整理","段落重排","文字悬挂对齐","段落首行缩进2字符"],
+            "排版": ["论文排版","段落整理","段落重排","文字悬挂对齐","段落首行缩进2字符"],
             "更多段落处理": ["转为空段分割风格","换行符转为回车","段落首行缩进转为空格","增加空段"],
             "删除文字": ["删除空段","删除段首空格","删除空格","删除换行符"],
             "分隔符": ["分页符", "分栏符", "换行符", "分节符（下一页）", "分节符（连续）", "分节符（偶数页）", "分节符（奇数页）"],
@@ -567,8 +572,10 @@ func run() throws {
             "背景":["其他填充颜色…","取色器","渐变…","纹理…","图案…","图片…"],
             "中文版式":["拼音指南…","带圈字符…","合并字符…","双行合一…"],
             "格式菜单": ["项目符号和编号…","文字方向…","更改大小写…","分栏…","边框和底纹…","字体…","段落…","制表位…","首字下沉…","样式和格式…"],
-            "插入菜单": ["日期和时间…","域…","符号…","批注","编号","文件…","图表…","书签…","超链接…"],
+            "插入菜单": ["日期和时间…","域…","公式","LaTeX 公式…","符号…","批注","编号","文件…","图表…","对象…","书签…","超链接…"],
             "引用": ["dismiss","脚注和尾注…","题注…","交叉引用…","目录…","索引…"],
+            "水印": ["dismiss","插入水印…","删除文档中的水印"],
+            "图片": ["dismiss","本地图片…","插入画布…","艺术字"],
             "文本框": ["dismiss","横向","竖向"],
             "页眉横线": ["dismiss"],
             "页眉横线颜色": ["dismiss", "更多颜色"],
@@ -582,11 +589,114 @@ func run() throws {
             "快速计算": ["求和", "平均值", "最大值", "最小值"],
             "自动调整": ["表格自动布局", "根据窗口调整表格", "根据内容调整表格", "行列互换", "平均分布各行", "平均分布各列"],
             "转换": ["文本转换成表格…", "表格转换成文本…"],
-            "表格工具": ["合并单元格", "拆分单元格…", "公式…", "标题行重复", "斜线表头…", "表格属性…"]
+            "表格工具": ["绘制表格", "虚框选择表格", "显示虚框", "合并单元格", "拆分单元格…", "公式…", "标题行重复", "斜线表头…", "表格属性…"]
         ]
         output("ready " + previousIdentifier)
         while let command = readLine(), command != "stop" {
             let pair = command.components(separatedBy: "/")
+            if pair.count == 2, pair[0] == "title", foreground(app),
+               ["docx-01-operations-handbook.docx","docx-02-mixed-sections.docx","巡检丙.docx"].contains(pair[1]) {
+                let owner = AXUIElementCreateApplication(pid)
+                var list: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(owner,kAXWindowsAttribute as CFString,&list) == .success,
+                      let wins=list as? [AXUIElement] else { throw InputTestError.unavailable }
+                let matches=wins.filter { win in
+                    var name: CFTypeRef?
+                    return AXUIElementCopyAttributeValue(win,kAXTitleAttribute as CFString,&name) == .success &&
+                        name as? String == pair[1]+" · mokrew"
+                }
+                var position: CFTypeRef?, dimensions: CFTypeRef?
+                var origin=CGPoint.zero, size=CGSize.zero
+                guard matches.count==1,let window=matches.first,
+                      AXUIElementCopyAttributeValue(window,kAXPositionAttribute as CFString,&position) == .success,
+                      AXUIElementCopyAttributeValue(window,kAXSizeAttribute as CFString,&dimensions) == .success,
+                      let position,let dimensions,CFGetTypeID(position)==AXValueGetTypeID(),CFGetTypeID(dimensions)==AXValueGetTypeID(),
+                      AXValueGetValue(position as! AXValue,.cgPoint,&origin),AXValueGetValue(dimensions as! AXValue,.cgSize,&size) else {
+                    throw InputTestError.unavailable
+                }
+                let point=CGPoint(x:origin.x+size.width*0.75,y:origin.y+14)
+                let frames=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
+                let windows=frames.compactMap { row -> Int64? in
+                    guard row[kCGWindowOwnerPID as String] as? Int32 == pid,
+                          let box=row[kCGWindowBounds as String] as? [String:Double],
+                          box["X"]==origin.x,box["Y"]==origin.y,box["Width"]==size.width,box["Height"]==size.height else {return nil}
+                    return row[kCGWindowNumber as String] as? Int64
+                }
+                guard windows.count==1,let number=windows.first else {throw InputTestError.unavailable}
+
+                var at:AXUIElement?,process:Int32=0,top:CFTypeRef?
+                guard let previous=CGEvent(source:nil)?.location,
+                      AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&at) == .success,
+                      let at,AXUIElementGetPid(at,&process) == .success,process==pid,
+                      CFEqual(window,at) || (AXUIElementCopyAttributeValue(at,kAXWindowAttribute as CFString,&top) == .success && CFEqual(window,top)),
+                      foreground(app) else { throw InputTestError.focus }
+                defer {
+                    if CGEvent(source:nil)?.location == point { CGWarpMouseCursorPosition(previous) }
+                }
+                for kind:CGEventType in [.mouseMoved,.leftMouseDown,.leftMouseUp] {
+                    guard let event=CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:point,mouseButton:.left)
+                        else { throw InputTestError.creation }
+                    event.flags=[]
+                    event.setIntegerValueField(.mouseEventClickState,value:kind == .mouseMoved ? 0 : 1)
+                    event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:number)
+                    event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:number)
+                    event.post(tap:.cghidEventTap)
+                    RunLoop.current.run(until:Date(timeIntervalSinceNow:0.07))
+                }
+                var focused:CFTypeRef?
+                for _ in 0..<20 {
+                    if AXUIElementCopyAttributeValue(owner,kAXFocusedWindowAttribute as CFString,&focused) == .success && CFEqual(window,focused) {break}
+                    RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))
+                }
+
+                guard CFEqual(window,focused) else { throw InputTestError.focus }
+                output("done "+command+" "+String(Double(point.x))+","+String(Double(point.y)))
+                continue
+            }
+            if command == "document/dock" {
+                // Only the isolated, uniquely titled test window is eligible.
+                let title="docx-02-mixed-sections.docx · mokrew"
+                func attr(_ element:AXUIElement,_ name:CFString)->CFTypeRef? {
+                    var value:CFTypeRef?
+                    guard AXUIElementCopyAttributeValue(element,name,&value) == .success else { return nil }
+                    return value
+                }
+                guard let dock=NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").first,
+                      let lists=attr(AXUIElementCreateApplication(dock.processIdentifier),kAXChildrenAttribute as CFString) as? [AXUIElement] else { throw InputTestError.unavailable }
+                let owner=AXUIElementCreateApplication(pid)
+                var restored=false
+                for _ in 0..<20 {
+                    guard foreground(app),let wins=attr(owner,kAXWindowsAttribute as CFString) as? [AXUIElement],
+                          wins.filter({attr($0,kAXTitleAttribute as CFString) as? String==title &&
+                                attr($0,kAXMinimizedAttribute as CFString) as? Bool == true}).count==1 else { throw InputTestError.focus }
+                    let candidates=lists.flatMap { attr($0,kAXChildrenAttribute as CFString) as? [AXUIElement] ?? [] }
+                        .filter { attr($0,kAXTitleAttribute as CFString) as? String == title }
+                    if candidates.count==1,let result=candidates.first,
+                       attr(result,kAXSubroleAttribute as CFString) as? String == "AXMinimizedWindowDockItem",
+                       AXUIElementPerformAction(result,kAXPressAction as CFString) == .success {
+                        restored=true
+                        break
+                    }
+                    RunLoop.current.run(until:Date(timeIntervalSinceNow:0.08))
+                }
+                output("done "+command+(restored ? " restored" : " unavailable"))
+                continue
+            }
+            if command == "document/minimize" {
+                try postKey(46,target:app,modifiers:.maskCommand)
+                output("done "+command)
+                continue
+            }
+            if command == "document/close" {
+                try postKey(13, target: app, modifiers: .maskCommand)
+                output("done " + command)
+                continue
+            }
+            if command == "document/focus" {
+                try focus(app)
+                output("done " + command)
+                continue
+            }
             if pair.count == 3, pair[0] == "hover", foreground(app), hover == nil,
                let x=Double(pair[1]), let y=Double(pair[2]), x.isFinite, y.isFinite,
                let previous=CGEvent(source:nil)?.location {
@@ -626,7 +736,7 @@ func run() throws {
             } else if pair[0] == "格式菜单" {
                 guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
                 try pressMenu(["格式",pair[1]],app:app)
-            } else if ["插入菜单","引用","文本框"].contains(pair[0]) {
+            } else if ["插入菜单","引用","文本框","图片","水印"].contains(pair[0]) {
                 guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
                 let path = pair[0] == "插入菜单" ? ["插入"] : ["插入",pair[0]]
                 if pair[1] == "dismiss" { try pressMenu(path, app:app, cancel:true) }
@@ -637,7 +747,11 @@ func run() throws {
                 if pair[0] == "页眉横线颜色" { path.append(pair[0]) }
                 if pair[1] == "dismiss" { try pressMenu(path, app: app, cancel:true) }
                 else { try pressMenu(path + [pair[1]], app: app) }
-            } else if ["文件","工具"].contains(pair[0]) {
+            } else if pair[0] == "拆分窗口" {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                if pair[1] == "dismiss" { try pressMenu(["窗口","拆分窗口"], app:app, cancel:true) }
+                else { try pressMenu(["窗口"] + pair, app:app) }
+            } else if ["文件","工具","工作区","窗口"].contains(pair[0]) {
                 guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
                 try pressMenu(pair, app: app)
             } else if ["编辑","清除"].contains(pair[0]) {

@@ -530,6 +530,7 @@ export async function checkDocxPaperStatusTools(context) {
   await active('编号');
   await mouseClick(ribbon + ' [role=tab][aria-label="视图"]');
   const grid = action('表格网格线');
+  await active('表格网格线');await mouseClick(grid);await observe(grid+'[aria-pressed="false"]');
   await mouseClick(grid);
   await active('表格网格线');
   await mouseClick(grid);
@@ -12219,10 +12220,15 @@ export async function checkDocxLocalCjk(context) {
   const inserted=w=>w.blocks[1].text===probe+authored;
   await until(async()=>inserted(await word()),'insert adjacent Latin and digit boundaries in fixture copy');
   await roundtrip(w=>w.blocks[1].text===authored,inserted);
+  const keys=['autoSpaceEastAsianLatin','autoSpaceEastAsianNumber','wordWrap'];
+  await clickGlyph(paragraph,4);
+  await mouseClick(action('段落设置'));
+  // Missing DE and DN both imply automatic spacing. Start with both explicitly off.
+  for(const key of keys.slice(0,2))await fill(key,false);
+  await submit();
   const original=await word();
   await clickGlyph(paragraph,4);
   await mouseClick(action('段落设置'));
-  const keys=['autoSpaceEastAsianLatin','autoSpaceEastAsianNumber','wordWrap'];
   const probeWidth=()=>evaluate(`(()=>{
     const p=document.querySelector(${JSON.stringify(paragraph)});
     const tree=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
@@ -15298,7 +15304,7 @@ export async function checkDocxLocalPictureEdges(context) {
     await frame();
     const data=await geometry();
     const [left,right,top,bottom]=data.bounds;
-    assert.equal(data.tools.length,4);
+    assert.deepEqual(data.tools.map(t=>t.name),['布局选项','裁剪图片','图片预览','向右旋转 90°','图片转文字']);
     assert.ok(data.tools.every(t=>t.hit&&t.name&&t.left>=left&&t.right<=right&&t.top>=top&&t.bottom<=bottom&&Math.abs(t.width-22)<1),JSON.stringify(data));
     for (const tool of data.tools) await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:tool.left+10,y:tool.top+10});
     steps.push({scale,width,...data});
@@ -16943,7 +16949,12 @@ export async function checkDocxLocalCellInheritance(context) {
     await mouseClick(ribbon+' [data-office-tab=table]');
     await mouseClick(action('表格属性'));
     await observe(parent);
-    await mouseClick(parent+' [role=tab][aria-label=表格边距]');
+  };
+  const margins=async value=>{
+    await mouseClick(parent+' button[data-word-settings-page][aria-label=表格选项]');
+    const draft=modal+'[aria-label=表格选项]';
+    await observe(draft);await fill('default-left',value);
+    await mouseClick(draft+' button[type=submit]');await observe(parent);
   };
   const options=async()=>{
     await mouseClick(parent+' [role=tab][aria-label=单元格]');
@@ -16975,13 +16986,13 @@ export async function checkDocxLocalCellInheritance(context) {
   assert.ok(local(await word()));
   await roundtrip(w=>cells(w)[0].margins.left===start,local);
   await open();
-  await fill('default-left',.48);
+  await margins(.48);
   await submit();
   const except=w=>local(w)&&cells(w)[1].margins.left===pts(.48);
   assert.ok(except(await word()),JSON.stringify(cells(await word()).map(c=>c.margins)));
   await roundtrip(w=>local(w)&&cells(w)[1].margins.left===start,except);
   await open();
-  await fill('default-left',.57);
+  await margins(.57);
   await options();
   await disabled(false);
   await fill('inherit',true);
@@ -16998,7 +17009,7 @@ export async function checkDocxLocalCellInheritance(context) {
   assert.ok(inherited(await word(),.57));
   await roundtrip(except,w=>inherited(w,.57));
   await open();
-  await fill('default-left',.25);
+  await margins(.25);
   await submit();
   await roundtrip(w=>inherited(w,.57),w=>inherited(w,.25));
   await saveDocument();
@@ -18485,6 +18496,7 @@ export async function checkDocxLocalPrintGuides(context) {
   };
   const wanted=[false,false,false,false];
   for(const label of labels) await observe(action(label)+':enabled');
+  await expect([false,true,false,false]);await mouseClick(action(labels[1]));
   await expect(wanted);
   for(const index of [0,1,2,3,1,1,0,0,2,2,3,3]){
     await mouseClick(action(labels[index]));
@@ -18493,7 +18505,8 @@ export async function checkDocxLocalPrintGuides(context) {
   }
   await shot('docx-all-guides-on');
   await mouseClick(ribbon+' [data-office-tab=reference]');
-  await mouseClick(action('打印预览'));
+  await mouseClick('.office-file-menu');await observe('[role=menuitem][aria-label="打印预览"]');
+  await mouseClick('[role=menuitem][aria-label="打印预览"]');
   const preview='.word-print-preview[open] .word-print-paper';
   await observe(preview);
   const print=await evaluate(`(()=>{
@@ -18590,8 +18603,8 @@ export async function checkDocxLocalEquationCaption(context) {
   await mouseClick(action('LaTeX 输入'));
   await observe(modal);
   await fill('tex','\\frac{x}{');
-  await mouseClick(modal+' button[type=submit]');
-  await until(()=>evaluate('!!document.querySelector(".word-settings-error")?.textContent'),'keep invalid LaTeX draft');
+  await observe(modal+' button[type=submit]:disabled');
+  await until(()=>evaluate('document.querySelector(".word-settings-preview")?.textContent.includes("成对花括号")'),'keep invalid LaTeX draft');
   assert.ok(fraction(await word()));
   await fill('tex','\\frac{x}{4}');
   await submit();
@@ -19247,6 +19260,9 @@ export async function checkDocxPaperGridlines(context) {
   await scenario(fixture);
   await observe(cell);
   const before = await status();
+  await mouseClick(ribbon + ' [role=tab][aria-label="视图"]');
+  await observe(toggle+'[aria-pressed="true"]');await mouseClick(toggle);
+  await observe(toggle+'[aria-pressed="false"]');
   const originalState = await state();
   assert.equal(originalState.border, 'none');
   assert.equal(originalState.outline, 'none');

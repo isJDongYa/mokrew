@@ -323,6 +323,40 @@ test('DOCX core A02 C37 D49 D54 T232 T234 T241 U245 V265 — isolate the touched
   artifact('docx-08-core-roundtrip.docx', again);
 });
 
+test('DOCX UI-O082 picture links release only unused targets, retain independent text links and reject stale edits',async()=>{
+  const name='docx-01-operations-handbook.docx';
+  const s=sample(name),href='https://example.org/first',next='https://example.org/second';
+  const baseline=(await s.validateSchema()).issues.map(i=>i.xpath);
+  const id=s.read({scope:'body',limit:1}).word.items[0].id;
+  const text=s=>s.read({scope:'paragraph',id}).word.runs[0].href;
+  const picture=s=>s.read({scope:'drawings',id:'1'}).word.item.pictureLink;
+  const change=pictureLink=>s.apply({kind:'word.setImageProperties',drawingId:'1',pictureLink});
+  const rels=()=>Buffer.from(unzipSync(s.save())['word/_rels/document.xml.rels']).toString();
+  s.apply({kind:'word.setParagraph',paragraphId:id,runs:[{text:'观察',href}]});
+  const first={href,tip:'观测图',history:false};
+  change(first);
+  assert.deepEqual(picture(s),first);assert.equal(text(s),href);
+  assert.equal(rels().split(href).length,2);
+  const prior=s.save();
+  for(const fields of [{href:next},{href:next,expectedHref:href,tip:'x'.repeat(256)},
+    {href:next,expectedHref:href,history:1},{href:'file:///tmp/data',expectedHref:href}]){
+    assert.throws(()=>change(fields));assert.deepEqual(s.save(),prior);
+  }
+  change({expectedHref:href,href:next});
+  const edited={...first,href:next};
+  assert.deepEqual(picture(s),edited);assert.equal(text(s),href);
+  assert.ok(rels().includes(href)&&rels().includes(next));
+  const reopened=open(name,s.save());
+  assert.deepEqual(picture(reopened),edited);assert.equal(text(reopened),href);
+  assert.deepEqual((await reopened.validateSchema()).issues.map(i=>i.xpath),baseline);
+  reopened.close();
+  change({expectedHref:next,href:null});
+  assert.equal(picture(s),undefined);assert.equal(text(s),href);
+  assert.ok(rels().includes(href)&&!rels().includes(next));
+  s.undo();assert.deepEqual(picture(s),edited);s.redo();assert.equal(picture(s),undefined);
+  s.close();
+});
+
 test('DOCX core B28 D52 M156 — resources read directly from the exact unsaved Strict snapshot', () => {
   const s = sample(strict);
   const p = s.ast().word.blocks.find(b => b.type === 'paragraph' && b.text);
@@ -515,7 +549,7 @@ test('DOCX-K-018 the service and AST enforce the same selector kinds',()=>{
   const selection={start:{paragraphId:p.id,offset:0},end:{paragraphId:p.id,offset:2}};
   rememberDocxLayout(ast,key,{serial:1,environment:'contract',pages:[{label:'1',spans:[{paragraphId:p.id,start:0}]}],selection});
   const results={};
-  assert.equal(new Set(docxReadScopes).size,26);
+  assert.equal(new Set(docxReadScopes).size,27);
   assert.deepEqual(wordReadSelectorSchema.properties.scope.enum,docxReadScopes);
   noArchive(capture(()=>{
     for(const scope of docxReadScopes){

@@ -1,4 +1,4 @@
-import { pictureExportNames } from '@mokrew/pptx-shared/pptx-picture-export';
+import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';

@@ -1,7 +1,7 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { type Caption } from '@mokrew/workbench/ui/values';
-import { type Fields, stringValue } from '@mokrew/contracts/field-values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { type Fields, stringValue } from '@mokrew/contracts/field-values';
 
 export type Values = Record<string,string>;
 export type WordSettingsDraft = { page:number; values:Values };
@@ -29,6 +29,7 @@ export type Field = {
 export type Page = {
   name:Caption; fields:Field[]; initial?:boolean; footer?:boolean; submitName?:Caption; requireChanges?:boolean;
   insert?:{name:Caption; disabled?:boolean};
+  footerAction?:{name:Caption; open:(owner:HTMLButtonElement)=>void};
   submitDisabled?:(values:Values)=>boolean;
   sequence?: { current:number; count:number; previous:Caption; next:Caption; fields:(index:number)=>Field[] };
   options?: { name:Caption; pages?:(fields:Field[])=>Page[]; title?:Caption; footer?:boolean; fields:Field[]; disabled?:(values:Values)=>boolean };
@@ -261,6 +262,13 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
       }
       show(current);
     }
+    const action=page.footerAction;
+    if(action){
+      const trigger=button(text(action.name),()=>action.open(trigger));
+      trigger.dataset.wordSettingsPage='';
+      trigger.setAttribute('aria-haspopup','dialog');
+      footer.prepend(trigger);
+    }
     const options = page.options;
     if (options) {
       for (const spec of options.fields) draft[spec.key] = stringValue(spec.value);
@@ -369,7 +377,7 @@ export function wordLauncher(tools:OfficeTools, caption:Caption, open:(anchor:HT
   return trigger;
 }
 
-export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption; value?:number; disabled?:boolean; update:(pt:number)=>Fields }[],
+export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption; value?:number; disabled?:boolean; wheel?:boolean; update:(pt:number)=>Fields }[],
   enabled:boolean, increment=.01) {
   const rows = element('div','word-centimeters');
   for (const item of items) {
@@ -380,14 +388,23 @@ export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption
     control.disabled = !enabled || !!item.disabled;
     if (!control.disabled && item.value === undefined) control.placeholder = tools.label(['混合','Mixed']);
     control.dataset.officeCommand = label;
+    const step = (direction:number) => {
+      const value = control.valueAsNumber || 0;
+      control.value = String(Number(Math.min(352,Math.max(0,value+direction*increment)).toFixed(2)));
+      control.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    if (item.wheel) control.addEventListener('wheel',event => {
+      if (document.activeElement !== control || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+          Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      event.preventDefault();
+      if (control.value && control.validity.valid) step(-Math.sign(event.deltaY));
+    },{passive:false});
     control.addEventListener('keydown',event => {
       if(event.isComposing)return;
-      if(increment!==.01 && (event.key==='ArrowUp'||event.key==='ArrowDown') && !event.isComposing) {
+      if(increment!==.01 && (event.key==='ArrowUp'||event.key==='ArrowDown')) {
         event.preventDefault();
         event.stopPropagation();
-        const value=control.valueAsNumber || 0;
-        control.value=String(Number(Math.min(352,Math.max(0,value+(event.key==='ArrowUp'?increment:-increment))).toFixed(2)));
-        control.dispatchEvent(new Event('change',{bubbles:true}));
+        step(event.key==='ArrowUp'?1:-1);
         return;
       }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); control.value = saved; control.blur() }

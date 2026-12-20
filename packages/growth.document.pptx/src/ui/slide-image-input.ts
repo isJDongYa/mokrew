@@ -5,13 +5,16 @@ import { blobBase64, decodeBase64 } from '@mokrew/workbench/ui/values';
 import type { PictureSession } from './slide-picture-session.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { slideDimensions } from './slide-player.js';
-import { openSlideCapture, showSlideOcr } from './slide-capture.js';
+import { button, element, field } from '@mokrew/workbench/ui/elements';
+import { openOfficeCapture } from '@mokrew/document/ui/office-capture';
 import { slideTitle } from './slide-navigation.js';
 import { slidePictureResources } from './slide-picture-sources.js';
 
 export function createSlideImageInput(session: PictureSession, raster: (deck: Fields, page: Fields) => Promise<Blob>) {
   const { context, host, local, sourceFor } = session;
   const { app, currentSlide, currentSlideSurface } = context;
+
+  const textLabel = local(['插入为文本框', 'Insert as text box']);
 
   function insertText(slideId: string, value: string, fromPicture?: Fields) {
     const { width, height } = slideDimensions(context.presentation, currentSlide());
@@ -66,7 +69,7 @@ export function createSlideImageInput(session: PictureSession, raster: (deck: Fi
     let source: Blob;
     if (screenSource) {
       let bytes:Uint8Array<ArrayBuffer>|undefined;
-      try { bytes = await window.mokrew?.presentationCapture?.(screenSource === 'hidden'); }
+      try { bytes = await window.mokrew?.captureScreen?.(screenSource === 'hidden'); }
       catch (error) { restore(); throw error }
       if (!bytes || signal.aborted) { restore(); return }
       source = new Blob([bytes], { type: 'image/png' });
@@ -74,7 +77,11 @@ export function createSlideImageInput(session: PictureSession, raster: (deck: Fi
     await guard();
     const { width, height } = slideDimensions(deck, page);
     const name = safeFilename(slideTitle(page), 'slide') + '-capture.png';
-    await openSlideCapture(app, { signal, source, recognize: recognizeSlideImage, save: image => downloadFile(image, name),
+    await openOfficeCapture(app, {
+      title: local(['幻灯片截图', 'Slide screenshot']),
+      insertLabel: local(['插入当前页', 'Insert onto current slide']),
+      textLabel,
+      signal, source, recognize: recognizeSlideImage, save: image => downloadFile(image, name),
       insertText: async value => {
         await guard();
         await insertText(slideId, value);
@@ -94,6 +101,41 @@ export function createSlideImageInput(session: PictureSession, raster: (deck: Fi
         await context.edit({ kind: 'presentation.addImage', slideId, name, mimeType: 'image/png', dataBase64, bounds });
       },
     });
+  }
+
+  function showSlideOcr(recognized: string, signal: AbortSignal,
+    insert?: (value: string) => Promise<void>): void {
+    if (signal.aborted) return;
+    const title = local(['图片识别文字', 'Recognized image text']);
+    const dialog = element('dialog', 'office-slide-ocr');
+    dialog.setAttribute('aria-label', title);
+    const area = element('textarea');
+    area.value = recognized;
+    area.rows = 9;
+    area.placeholder = local(['没有识别到文字', 'No text detected']);
+    const close = () => dialog.close();
+    dialog.append(field(title, area), button(local(['复制结果', 'Copy result']), () => app.act(() => navigator.clipboard.writeText(area.value))));
+    if (insert) {
+      const submit = button(textLabel, () => app.act(async () => {
+        if (!area.value.trim() || signal.aborted || !dialog.open) return;
+        area.readOnly = submit.disabled = true;
+        try {
+          await insert(area.value);
+          close();
+        } finally { area.readOnly = submit.disabled = false; }
+      }));
+      submit.disabled = !area.value.trim();
+      area.addEventListener('input', () => { submit.disabled = !area.value.trim(); });
+      dialog.append(submit);
+    }
+    dialog.append(button(app.tr('close'), close));
+    dialog.addEventListener('close', () => {
+      signal.removeEventListener('abort', close);
+      dialog.remove();
+    }, { once: true });
+    signal.addEventListener('abort', close, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
   }
 
   async function recognizeSlidePicture(shape: Fields): Promise<void> {
@@ -121,7 +163,7 @@ export function createSlideImageInput(session: PictureSession, raster: (deck: Fi
     const result = await recognizeSlideImage(plain ? new Blob([original], { type: asset.mime })
       : await exportOfficeObjectImage(node, surface), signal);
     await checkSource();
-    showSlideOcr(app, result, signal, !context.editable ? undefined : async value => {
+    showSlideOcr(result, signal, !context.editable ? undefined : async value => {
       await checkSource();
       if (!context.editable) throw new Error(local(['文稿已变为只读。', 'The presentation is now read-only.']));
       await insertText(slideId, value, fromPicture);

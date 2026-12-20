@@ -79,7 +79,8 @@ export function docxClipboardFragment(ast:Data,range:Data,resource:(name:string)
     const style=styles.get(block.styleId);
     const paragraphStyle=style?.type==='paragraph'
       ? { name:style.name,runFormat:style.runFormat,paragraphFormat:style.paragraphFormat } : undefined;
-    paragraphs.push({runs,paragraphStyle,numberingId:block.numberingId,numberingLevel:block.numberingLevel,numberingDefinition:block.numberingDefinition});
+    paragraphs.push({runs,paragraphStyle,numberingId:block.numberingId,numberingLevel:block.numberingLevel,
+      listValue:block.listMarker?.fieldCounters?.[block.numberingLevel??0],numberingDefinition:block.numberingDefinition});
   }
   const marks=[];
   for(const b of bookmarks){
@@ -91,7 +92,9 @@ export function docxClipboardFragment(ast:Data,range:Data,resource:(name:string)
   // A text-only selection still needs its per-script fonts and run boundaries.
   // HTML contains the projected glyph fonts, which can differ from the source AST.
   if(!paragraphs.length)return;
-  const result={paragraphs,tables,images,marks};
+  const completeList=start.offset===0 && end.offset===b.paragraph.text.length && !tables.length
+    && paragraphs.length>1 && paragraphs.every(p=>p.numberingId && p.numberingDefinition);
+  const result={paragraphs,tables,images,marks,...(completeList?{completeList:true}:{})};
   if(JSON.stringify(result).length>16_000_000)return;
   return structuredClone(result);
 }

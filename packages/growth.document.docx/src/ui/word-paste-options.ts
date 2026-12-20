@@ -6,17 +6,10 @@ import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements'
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { wordFragmentStart, wordFragmentEnd, wordTextPoint } from './word/render/word-paragraph-flow.js';
 import { wordPasteCommands } from './word-clipboard.js';
-
-const modes = [
-  ['source', ['保留源格式', 'Keep source formatting']],
-  ['destination', ['匹配目标格式', 'Match destination formatting']],
-  ['plain', ['仅保留文本', 'Keep text only']],
-] as const;
-const settingsKey = (app: Workbench) => app.storage(':docx-default-paste');
+import { wordPreferences, wordPasteChoices } from './word-preferences.js';
 
 export function defaultWordPaste(app: Workbench): OfficePasteMode {
-  const stored = localStorage.getItem(settingsKey(app));
-  return stored === 'plain' || stored === 'destination' ? stored : 'source';
+  return wordPreferences(app).paste();
 }
 
 export function showWordPasteResult(app: Workbench, documentRoot: HTMLElement, choice: OfficePasteMode,
@@ -25,7 +18,7 @@ export function showWordPasteResult(app: Workbench, documentRoot: HTMLElement, c
   const toolbar = element('div', 'word-paste-result');
   toolbar.append(button(officeLabel(app, ['粘贴选项', 'Paste options']), event => {
     const at = (event.currentTarget as HTMLButtonElement).getBoundingClientRect();
-    app.popups.menu(at, modes.map(([mode, title]) => ({
+    app.popups.menu(at, wordPasteChoices.map(([mode, title]) => ({
       label: officeLabel(app, title), checked: choice === mode, disabled: choice === mode,
       run: () => app.act(() => replace(mode)),
     })));
@@ -177,9 +170,9 @@ export async function openWordPasteMenu(options: PasteMenu) {
     items.push({
       label: local(['设置默认粘贴…', 'Set default paste…']), icon: 'settings', run: () => {
         if (!valid()) return;
-        app.popups.menu(rect, modes.map(([mode, title]) => ({
+        app.popups.menu(rect, wordPasteChoices.map(([mode, title]) => ({
           label: local(title), checked: mode === defaultWordPaste(app), run: () => {
-            if (valid()) localStorage.setItem(settingsKey(app), mode);
+            if (valid()) wordPreferences(app).setPaste(mode);
           },
         })), { onClose: restore });
       }

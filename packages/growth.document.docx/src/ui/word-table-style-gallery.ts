@@ -63,7 +63,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     rows.forEach((row,y)=>{
       const items=records(row.cells);
       const exception = object(row.rowExceptionProperties).look;
-      const rowLook = exception ? object(exception) : look;
+      const rowLook = exception ? object(exception) : undefined;
       items.forEach((cell,x)=>{
         const col=numeric(cell.gridColumnIndex);
         const last=Array.isArray(table.columnWidths) && table.columnWidths.length
@@ -119,8 +119,9 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     });
     return control;
   };
-  const shortlist=styles.slice(0,6), active=styles.find(s=>s.id===table.styleId);
-  if(active&&!shortlist.includes(active))shortlist[5]=active;
+  const neutral=styles.filter(s=>!/-Accent[1-6]$/u.test(stringValue(s.id)));
+  const shortlist=(neutral.length?neutral:styles).slice(0,12), active=styles.find(s=>s.id===table.styleId);
+  if(active&&!shortlist.includes(active))shortlist[Math.min(shortlist.length,11)]=active;
   for (const style of shortlist) quick.append(tile(style));
   const more=tools.action(['全部表格样式','All table styles'],'table-properties',anchor=>{
     origin=anchor.closest('.document-pane')??origin;

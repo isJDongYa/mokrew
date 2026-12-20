@@ -1,8 +1,6 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { officeLabel } from '@mokrew/workbench/ui/values';
-import { stringValue } from '@mokrew/contracts/field-values';
-import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { wordFragmentEnd, wordFragmentStart, wordSourceOffset, wordTextPoint } from './word/render/word-paragraph-flow.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -529,5 +527,12 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       choice(['删除全部批注','Delete all comments'],threads),
     ]);
   }
-  return { pane, mount, select, refreshFilter, deleteCurrent, deleteMenu, toggle: () => setOpen(pane.hidden), step, enabled, get open() { return !pane.hidden } };
+  function balloonAnchors() {
+    return threads.flatMap(thread => {
+      if (!thread.marker || !visible(thread) || !options.visible(thread.comment)) return [];
+      return [{ comment: thread.comment, marker: thread.marker,
+        range: () => thread.ranges[0] && commentRange(thread.ranges[0]) }];
+    });
+  }
+  return { pane, mount, select, refreshFilter, balloonAnchors, deleteCurrent, deleteMenu, toggle: () => setOpen(pane.hidden), step, enabled, get open() { return !pane.hidden } };
 }

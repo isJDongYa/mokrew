@@ -22,6 +22,18 @@ export function controlFormattingPermission(properties: Node) {
     return wordBoolean(getOoxmlAttribute(lock,formatLock,'formattingAllowed'),namespace);
 }
 
+// CT_SdtRepeatedSection uses w15 element names with WML CT_String and
+// CT_OnOff attributes. Read the same qualified properties in the writer.
+export function wordRepeatedSection(properties: Node) {
+    const section = officeChild(properties, w15, 'repeatingSection');
+    const locked = officeChild(section, w15, 'doNotAllowInsertDeleteSection');
+    const namespace = properties?.name.namespaceUri ?? OOXML_NAMESPACE.wordprocessingml;
+    return {
+        ...defined({ title: val(officeChild(section, w15, 'sectionTitle'), namespace) }),
+        allowInsertDelete: !locked || wordBoolean(val(locked, namespace), namespace) === false,
+    };
+}
+
 export function wordControlFeatures(properties: Node, checkbox: Node) {
     if (!properties) return {};
     const appearance = val(officeChild(properties, w15, 'appearance'), w15);
@@ -59,6 +71,12 @@ export function wordOpenType(node: Node) {
     return Object.keys(features).length ? { openType: features } : {};
 }
 
+// MS-DOCX 2.5.1.2 uses the WordprocessingML CT_OnOff attribute on a w15 element.
+export function chartTrackingRefBased(root: Node) {
+    const field = officeChild(root, w15, 'chartTrackingRefBased');
+    return field && enabled(val(field, root.name.namespaceUri));
+}
+
 type Compatibility = { uri: string; name: string; value: string };
 export function wordOfficeSettings(root: Node, compatibility: Compatibility[]) {
     const properties: Record<string, unknown> = {};
@@ -66,6 +84,8 @@ export function wordOfficeSettings(root: Node, compatibility: Compatibility[]) {
         const id = val(officeChild(root, ns, 'docId'), ns);
         if (id !== undefined) properties[key] = id;
     }
+    const track = chartTrackingRefBased(root);
+    if (track !== undefined) properties.chartTrackingRefBased = track;
     const dpi = wordDecimal(val(officeChild(root, w14, 'defaultImageDpi'), w14));
     if (dpi !== undefined) properties.defaultImageDpi = dpi;
     for (const name of ['conflictMode', 'discardImageEditingData']) {
@@ -75,7 +95,11 @@ export function wordOfficeSettings(root: Node, compatibility: Compatibility[]) {
     }
     const flags = new Map(compatibility.filter(item => item.uri === 'http://schemas.microsoft.com/office/word')
         .map(({ name, value }) => [name, wordBoolean(value, OOXML_NAMESPACE.wordprocessingml)]));
-    if (flags.has('enableOpenTypeFeatures')) properties.enableOpenTypeFeatures = flags.get('enableOpenTypeFeatures');
+    for (const flag of ['enableOpenTypeFeatures','overrideTableStyleFontSizeAndJustification',
+        'differentiateMultirowTableHeaders','doNotFlipMirrorIndents','allowTextAfterFloatingTableBreak']) {
+        const value = flags.get(flag);
+        if (value !== undefined) properties[flag] = value;
+    }
     // MS-DOCX 2.3.7–8. The missing legacy switch means move the line, unlike
     // an explicit false. Preserve both source switches in compatibility.
     if (flags.has('allowHyphenationAtTrackBottom') || flags.has('useWord2013TrackBottomHyphenation')) {

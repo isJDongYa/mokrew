@@ -1,5 +1,6 @@
 import { installed, documentCheck } from '../document-check.mjs';
 const checkFiles = documentCheck('docx', 'structural-commands');
+import {checkDiagramTree} from '../docx-diagram-proof.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -122,7 +123,7 @@ function checkDiagram(items, s) {
   };
   const cacheId = extension(paths.data,'dataModelExt').attributes.find(a=>a.name.localName==='relId').value;
   assert.equal(links.find(r=>r.id===cacheId).resolvedTarget,paths.drawing);
-  extension(paths.drawing,'spTree');
+  checkDiagramTree(extension(paths.drawing,'spTree'),d.diagram);
   for (const [name,path] of Object.entries(paths)) {
     const target=links.filter(r=>r.resolvedTarget===path && r.targetMode==='Internal');
     assert.equal(target.length,1);
@@ -420,4 +421,23 @@ test('LD-01 / WC-180–183 editor and document_edit share one current, authorize
     else process.env.MOKREW_DEFAULT_WORKSPACE_DIR=oldHome;
     rmSync(temp,{recursive:true,force:true});
   }
+});
+
+test('a local diagram remains editable beside a strict main part at the package root',async()=>{
+  const source=copy(readFileSync(join(fixtures,'docx-37-canal-service-notice-strict.docx')));
+  const items=entries('mind',2),layout='mind';
+  source.apply({kind:'word.insertDiagram',afterParagraphId:body(source)[0].id,layout,items});
+  const [{id}]=source.read({scope:'drawings'}).word.items;
+  const read=s=>s.read({scope:'drawings',id}).word.item.diagram;
+  const initial=read(source);
+  assert.match(initial.parts.data,/^diagrams\/mokrew-data/u);
+  items[1].text='Inside branch';
+  source.apply({kind:'word.editLocalDiagram',drawingId:id,layout,items});
+  assert.ok(source.undo());assert.deepEqual(read(source),initial);
+  assert.ok(source.redo());
+  const cold=copy(source.save());
+  assert.deepEqual(read(cold),read(source));
+  assert.equal(read(cold).cachedDrawing.filter(n=>n.label).at(-1).label.text,'Inside branch');
+  assert.deepEqual((await cold.validateSchema()).issues,[]);
+  cold.close();source.close();
 });

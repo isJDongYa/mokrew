@@ -862,7 +862,7 @@ async function checkPublishedFiles(context, protection) {
       return text&&!text.startsWith('正在输出')&&!(await get('开始输出','disabled'))&&text;
     },tag+' publication',60000);
     assert.equal(result,'已输出 '+count,tag+' '+result);
-    const paths=await evaluate('Array.from(document.querySelectorAll(".pptx-publish .pptx-assembly-results .text-button"),n=>n.title)');
+    const paths=await evaluate('Array.from(document.querySelectorAll(".pptx-publish[open] .pptx-assembly-results .text-button"),n=>n.title)');
     const windows=await evaluate(`Array.from(document.querySelectorAll('dialog.pptx-publish'), dialog => ({
       open:dialog.open, names:[...dialog.querySelectorAll('.pptx-assembly-results .text-button')].map(node=>node.title)
     }))`);

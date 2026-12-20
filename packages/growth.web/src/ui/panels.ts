@@ -7,7 +7,7 @@ import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { archivedSessionTreeRows, tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import type { Anchor } from '@mokrew/workbench/ui/elements';
+import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { createEditorPanel } from './editor.js';
 import { createFilePanel, createSearchPanel } from './explorer.js';
 import { createApprovalsPanel } from './approvals-panel.js';
@@ -16,7 +16,12 @@ import { createBrowserView, createTerminalView } from './hosted-views.js';
 import { createImageView, unsupportedFile } from './image-view.js';
 import type { Workbench } from './web.js';
 
+export interface WordTabPosition {
+  id:string; revision:number; mode:string; layout:string; top:number; left:number;
+}
 export interface Panel {
+  wordWindowPosition?: (target:Tab) => WordTabPosition | undefined;
+  wordWindowChanged?: () => void;
   key: string;
   header?: HTMLElement;
   headerAction?: HTMLButtonElement;
@@ -25,10 +30,13 @@ export interface Panel {
   pendingWordExit?: () => Promise<'ready'|'draft'|'composing'>;
   preserveCloseSelection?: () => (() => void) | undefined;
   saveWordTab?: (asCopy: boolean) => void;
+  exportWordTabImages?: (tab:Tab) => void;
+  inspectWordTab?: (page: 'properties' | 'history') => void;
+  wordTemplateChoice?: () => MenuAction;
   restoreViewport?: () => void;
   restoreLayoutFocus?: () => void;
   preserveViewport?: () => (() => void) | undefined;
-  flushEdits?: (reason?: 'close' | 'workspace') => Promise<void>;
+  flushEdits?: (reason?: 'close' | 'workspace' | 'tab') => Promise<void>;
   dispose?: () => void;
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;

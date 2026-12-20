@@ -47,3 +47,89 @@
 .word-file-menu button .icon { flex: none; color: var(--text) }
 .word-color-sample { position: fixed; z-index: 2050; inset: auto auto 16px 16px; inline-size: max-content; block-size: fit-content; padding: 6px 9px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px #0002; pointer-events: none }
 .word-color-sample::before { content: ''; display: inline-block; inline-size: 14px; block-size: 14px; margin-inline-end: 6px; border: 1px solid var(--line); vertical-align: text-bottom; background-color: var(--word-picked, transparent) }
+
+.word-command-heading { display:block; padding:6px 6px 3px; color:var(--muted); font-size:12px }
+.word-command-heading ~ .office-command-result { align-items:center; text-align:start; padding-block:6px }
+.word-command-heading ~ .office-command-result small { margin-inline-start:auto }
+
+.word-file-menu .word-file-recent button.word-file-refresh { inline-size: 26px; min-block-size: 26px; padding: 5px }
+
+.word-phonetic-preview, .word-two-lines-preview {
+  grid-column: 1 / -1; text-align: center; padding: 14px 8px; line-height: 1.4;
+  border: 1px solid var(--line); border-radius: 4px; max-block-size: 155px; overflow: auto;
+}
+.word-character-icon {
+  display: inline-grid; place-content: center; flex: 0 0 20px; white-space: pre;
+  line-height: 10px; font-size: 11px; font-weight: 550; text-align: center;
+}
+
+.word-picture[data-word-pick-transparent],.word-picture[data-word-pick-transparent] * { cursor:crosshair!important; user-select:none }
+
+/* Shared by the two local Insert galleries. The results scroll separately. */
+.menu.word-insert-gallery {
+  inline-size: min(406px,calc(100vw - 16px)); padding: 9px; gap: 7px; overflow: auto;
+  font-size: var(--ui-font-small); overscroll-behavior: contain;
+}
+.word-insert-gallery > * { flex: 0 0 auto; min-inline-size: 0 }
+.word-insert-gallery [hidden] { display: none }
+.word-insert-header, .word-insert-footer { display: flex; align-items: center; gap: 6px }
+.word-insert-header > input { flex: 1 1 0; min-inline-size: 0 }
+.word-insert-header > button, .word-insert-footer > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-block-size: 28px; padding: 4px 7px; font-size: inherit; white-space: nowrap;
+}
+.word-insert-tabs { display: flex; align-items: stretch; flex-wrap: wrap; gap: 2px; border-block-end: 1px solid var(--line) }
+.word-insert-tabs > button {
+  flex: 1 0 auto; padding: 5px 4px; font-size: inherit; border-radius: 3px 3px 0 0;
+  border-block-end: 2px solid transparent; white-space: nowrap;
+}
+.word-insert-tabs > button[aria-selected=true] { color: var(--focus); border-block-end-color: currentColor; font-weight: 600 }
+.word-insert-gallery button:enabled:hover, .word-insert-gallery button[aria-pressed=true] { background-color: var(--accent-fill) }
+.word-insert-gallery button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
+.word-insert-gallery .word-insert-grid {
+  display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); grid-auto-rows: 46px; gap: 4px;
+  padding: 2px; max-block-size: min(246px,37vh); min-block-size: 50px; flex: 0 1 auto;
+  overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+}
+.word-insert-gallery .word-insert-grid[hidden] { display: none }
+.word-insert-grid > button, .word-icon-cell > [data-icon-name] {
+  display: grid; place-items: center; border-radius: 5px; padding: 2px; min-inline-size: 0;
+  background: #f5f9fb;
+}
+.word-insert-grid > button:hover, .word-icon-cell > [data-icon-name]:hover { box-shadow: inset 0 0 0 1px var(--focus) }
+.word-insert-grid button > svg { max-inline-size: 100%; max-block-size: 100%; pointer-events: none }
+.word-icon-cell { position: relative; display: grid; min-inline-size: 0 }
+.word-insert-gallery .word-icon-cell > [data-icon-name]:hover { background-color: #e2f1f6 }
+.word-icon-cell .word-icon-save {
+  position: absolute; inset-block-start: 0; inset-inline-end: 0; inline-size: 18px; block-size: 18px;
+  min-inline-size: 0; min-block-size: 0; padding: 2px; background: var(--raised); opacity: 0;
+}
+.word-icon-cell .word-icon-save .icon { inline-size: 13px; block-size: 13px }
+.word-icon-cell:is(:hover,:focus-within) .word-icon-save, .word-icon-save[aria-pressed=true] { opacity: 1 }
+.word-icon-save[aria-pressed=true] .icon { color: var(--focus); fill: currentColor }
+.word-insert-empty { text-align: center; padding: 32px 4px; color: var(--secondary) }
+.word-icon-quick { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 3px; border-block-start: 1px solid var(--line) }
+.word-icon-quick > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 3px }
+.word-icon-quick button { font-size: inherit; padding: 3px; min-inline-size: 0 }
+.word-icon-quick button:disabled { grid-column: 1/-1; color: var(--secondary); opacity: 1 }
+.word-icon-quick button:enabled { display: grid; place-items: center; background: #eef5f8 }
+.word-icon-quick img { width: 21px; height: 21px; pointer-events: none }
+.word-icon-name { flex: 1; min-inline-size: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.word-icon-favorites[aria-pressed=true] .icon { fill: currentColor }
+.word-insert-gallery > .menu.word-box-commands {
+  position: static; flex-direction: row; flex-wrap: wrap; gap: 2px;
+  padding: 0 0 6px; border: 0; border-block-end: 1px solid var(--line); border-radius: 0;
+  box-shadow: none; background: transparent; overflow: visible;
+}
+.menu.word-box-commands > button { flex: 1 0 auto; justify-content: center; gap: 4px; font-size: inherit }
+.word-insert-gallery .word-box-filters { border: 0 }
+.word-insert-gallery .word-box-filters > button { border: 0; border-radius: 5px; padding: 4px }
+.word-insert-gallery .word-box-filters > button[aria-selected=true] { background-color: var(--accent-fill) }
+.word-insert-gallery[data-word-gallery=boxes] .word-insert-grid {
+  grid-template-columns: repeat(3,minmax(0,1fr)); grid-auto-rows: 85px; gap: 6px;
+  max-block-size: min(271px,38vh); min-block-size: 90px;
+}
+.word-insert-grid > button[data-box-preset] { padding: 7px; background: #fbfcfd; grid-template: minmax(0,1fr)/minmax(0,1fr) }
+.word-insert-grid > button[data-box-preset] > svg { inline-size: 100%; block-size: 100% }
+.menu.word-box-directions { min-inline-size: 110px }
+.word-box-directions button { justify-content: space-between }

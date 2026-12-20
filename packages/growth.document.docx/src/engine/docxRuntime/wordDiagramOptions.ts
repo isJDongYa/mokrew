@@ -2,6 +2,7 @@ import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import type { NativeElement as Element } from './ast/wordNodes.js';
+import { inspectDrawingOptions, type DrawingOption } from './wordDrawingOptions.js';
 import { diagramContainers, diagramFields, diagramTokens, type DiagramField } from './wordDiagramFields.js';
 
 export const diagramSources = [
@@ -149,11 +150,75 @@ function unit(binding:Binding,value:string) {
   if (binding.rule.type==='coordinate') return 'emu';
 }
 
+const diagram2010='http://schemas.microsoft.com/office/drawing/2010/diagram';
+const numbering='http://schemas.microsoft.com/office/drawing/2016/11/diagram';
+const formatting='http://schemas.microsoft.com/office/drawing/2016/12/diagram';
+const bullets=new Map([
+  ['buNone','TextNoBullet'], ['buAutoNum','TextAutonumberBullet'],
+  ['buChar','TextCharBullet'], ['buBlip','TextBlipBullet'],
+]);
+
+// These properties belong to the data model. A presentation point or a
+// similarly named element in the cached drawing cannot supply them.
+function modelOptions(root:Element,strict:boolean):DrawingOption[] {
+  const dgm=root.name.namespaceUri;
+  const a=strict?ns.strictDrawingml:ns.drawingml;
+  const result:DrawingOption[]=[];
+  const add=(node:Element,key:string,type:string)=>{
+    for (const option of inspectDrawingOptions({root:node,key,type},strict)) result.push(option);
+  };
+  const read=(node:Element,key:string,name:string,type:string,initial?:string)=>{
+    const raw=attr(node,name),value=raw??initial;
+    const accepted=type==='StorageType' ? value==='sibTrans'||value==='parTrans' : value!==undefined&&valid(type,value,strict);
+    const issue=value===undefined?'missing':!accepted?'invalid':undefined;
+    result.push({key:key+'@'+name,type,value,readOnly:true,...(issue?{issue}:{}),
+      ...(raw===undefined && initial!==undefined?{defaulted:true}:{})});
+  };
+  const extensions=elements(one(root,dgm,'extLst')).filter(n=>n.name.namespaceUri===a && n.name.localName==='ext');
+  extensions.forEach((ext,i)=>{
+    const children=elements(ext);
+    const uri=attr(ext,'uri');
+    if (children.length!==1 || !uri) return;
+    const node=children[0]!, {namespaceUri,localName}=node.name;
+    const key='data.ext['+i+'].'+localName;
+    if (namespaceUri===diagram2010) {
+      if (localName==='cNvPr' && uri==='{E40237B7-FDA0-4F09-8148-C483321AD2D9}') add(node,key,'NonVisualDrawingProps');
+      if (localName==='recolorImg' && uri==='{C62137D5-CB1D-491b-B009-E17868A290BF}') read(node,key,'val','boolean','false');
+    } else if (namespaceUri===formatting) {
+      if (localName==='lstStyle') add(node,key,'TextListStyle');
+      if (localName==='spPr') add(node,key,'ShapeProperties');
+    } else if (namespaceUri===numbering && localName==='autoBuNodeInfoLst') {
+      elements(node).forEach((info,j)=>{
+        if (info.name.namespaceUri!==numbering || info.name.localName!=='autoBuNodeInfo') return;
+        const prefix=key+'.autoBuNodeInfo['+j+']';
+        read(info,prefix,'lvl','unsignedInt');
+        read(info,prefix,'ptType','StorageType');
+        const props=one(info,numbering,'buPr');
+        if (!props) return;
+        if (attr(props,'prefix')!==undefined) read(props,prefix+'.buPr','prefix','string');
+        if (attr(props,'leadZeros')!==undefined) read(props,prefix+'.buPr','leadZeros','boolean');
+        const items=elements(props);
+        const bullet=items.length===1?items[0]:undefined;
+        const type=bullet && bullets.get(bullet.name.localName);
+        if (bullet && bullet.name.namespaceUri===a && type) add(bullet,prefix+'.buPr.'+bullet.name.localName,type);
+      });
+    }
+  });
+  for (const pt of elements(one(root,dgm,'ptLst'))) {
+    if (pt.name.namespaceUri!==dgm || pt.name.localName!=='pt') continue;
+    const id=attr(pt,'modelId');
+    const shape=one(pt,dgm,'spPr');
+    if (id && valid('ModelId',id,strict) && shape && elements(shape).length)
+      add(shape,'data.point['+id+'].spPr','ShapeProperties');
+  }
+  return result;
+}
+
 export function diagramDefinition(root:Element|undefined,source:Source,namespace:string) {
   if (!root || root.name.namespaceUri!==namespace || root.name.localName!==source.root) {
     return {part:source.part,issue:'diagram-definition-root',options:[]};
   }
-  const options=bindings(root,source).map(binding=>{
+  const options:DrawingOption[]=bindings(root,source).map(binding=>{
     const value=binding.raw??binding.rule.initial;
     const issue=value===undefined?'missing':!accepts(binding,value,namespace===strictDgm)?
       binding.rule.type==='ParameterVal'?'unsupported-parameter':'invalid':undefined;
@@ -163,6 +228,7 @@ export function diagramDefinition(root:Element|undefined,source:Source,namespace
       ...(binding.rule.readOnly?{readOnly:true}:{}),
       ...(binding.raw===undefined && !issue?{defaulted:true}:{})};
   });
+  if (source.part==='data') return {part:source.part,options:options.concat(modelOptions(root,namespace===strictDgm))};
   return {part:source.part,options};
 }
 

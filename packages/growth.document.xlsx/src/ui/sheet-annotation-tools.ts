@@ -4,7 +4,6 @@ import { button, element, field, input, type MenuAction } from '@mokrew/workbenc
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { RangePicker } from './sheet-page-setup.js';
-import { readWordFieldProfile } from '@mokrew/document/ui/word-field-profile';
 
 type Label=(zh:string,en:string)=>string;
 type Read=(request:Fields)=>Promise<Fields>;
@@ -182,7 +181,7 @@ export function sheetAnnotationTools(tools:OfficeTools,selected:()=>SheetSelecti
         timer=window.setTimeout(async()=>{
           try{
             const result=await insertNotes(read,snapshot,sheetId,target.value,source.value,existing.value==='replace',
-              readWordFieldProfile().name?.slice(0,255)||'mokrew',t);
+              'mokrew',t);
             if(ticket===generation)render(result);
           }catch(e){if(ticket===generation)error(e)}
         },100);

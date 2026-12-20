@@ -334,9 +334,12 @@ export function editThemeDrawingOptions(root:ThemeNode,changes:unknown) {
 // without enabling single-child commands or resolving external links.
 export function groupDrawingOptions(root:Element) {
   const strict=root.name.namespaceUri===ns.strictLockedCanvas||root.name.namespaceUri===ns.strictWordprocessingDrawing;
-  const namespace=strict?ns.strictDrawingml:ns.drawingml;
   const key=root.name.localName;
   const type=key==='wpc'?'WPCanvas':key==='wgp'?'WPGroup':key==='wsp'?'WordShape':'GvmlGroupShape';
-  const fields=collect([{root,type,key}],namespace,true);
-  return fields.map(field=>({...project(field,strict),readOnly:true as const}));
+  return inspectDrawingOptions({root,type,key},strict);
+}
+
+export function inspectDrawingOptions(target:Target,strict:boolean) {
+  const namespace=strict?ns.strictDrawingml:ns.drawingml;
+  return collect([target],namespace,true).map(field=>({...project(field,strict),readOnly:true as const}));
 }

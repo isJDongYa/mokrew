@@ -4,7 +4,7 @@ import { officeLabel } from '@mokrew/workbench/ui/values';
 import { stringValue, records as items, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { printOfficePages, printableClone, type PrintedImage } from '@mokrew/document/ui/office-print';
-import { exportWordPrintImages, exportWordPrintPdf, printWordPagesWithSettings } from './word-print-output.js';
+import { exportWordPrintImages, exportWordPrintPdf, prepareWordPrintPdf, printWordPagesWithSettings } from './word-print-output.js';
 import { wordPrintSides } from './word-print-layout.js';
 import type { WordPrintBinding, WordPrintLayout, WordPrintPaper, WordPrintSide } from './word-print-layout.js';
 import { createPageControls } from '@mokrew/document/ui/document-pages';
@@ -12,8 +12,10 @@ import { wordPrintThumbnails } from './word-print-thumbnails.js';
 import { wordCommentAnchor, wordCommentThreads } from './word-comments.js';
 import { copyWordShapeGeometry, projectWordDrawingConnections } from './word-shape-connections.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-
 import {wordPdfControls,type WordPdfSource} from './word-pdf-export.js';
+import { wordImageControls, type WordImageTarget } from './word-print-images.js';
+import { wordPdfProtection, type WordPdfProtection } from './word-pdf-protection.js';
+import { wordPdfFolders } from './word-pdf-folders.js';
 
 type Scope = 'between' | 'all' | 'current' | 'range' | 'odd' | 'even' | 'section' | 'selection';
 const paperSizes = new Map<string, readonly [number,number]>([
@@ -81,13 +83,18 @@ type WordPrintSource = {
   comments: readonly Fields[];
   prepare?: (indices: readonly number[]) => Promise<void>;
 };
-type PrintOptions = {
+export type WordPrintOptions = {
+  folder?:{
+    workspace?:string;path:string;
+    save:(path:string,name:string,base64:string,plan:PrintedPage[],signal:AbortSignal,protection?:WordPdfProtection)=>Promise<string>;
+  };
+  files?:{name:string;path:string;load:(signal:AbortSignal)=>Promise<WordPrintOptions>}[];
   directPrint?:boolean;
   quickPrint?:boolean;
   manualDuplex?: boolean;
   exportPdf?: boolean;
   pdfSource?: WordPdfSource;
-  exportImages?: boolean;
+  imageTarget?: WordImageTarget;
   bookmarks?: readonly Fields[];
   name: string;
   current: number;
@@ -102,7 +109,7 @@ type PrintOptions = {
   fieldsAvailable?:boolean;
   sectionIds?:string[];
   read: (markup: boolean, signal: AbortSignal, projection:Projection) => Promise<WordPrintSource>;
-  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>;
+  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal, protection?:WordPdfProtection) => Promise<string>;
   images: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedImage[]>;
 };
 type PrintThread = { id: string; messages: Fields[]; paragraph: HTMLElement };
@@ -265,10 +272,10 @@ function isolatePrintLinks(papers: readonly WordPrintPaper[], bookmarks: readonl
   }
 }
 
-export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTMLDialogElement {
+export function openWordPrintPreview(app: Workbench, options: WordPrintOptions): HTMLDialogElement {
   const title = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const dialog = element('dialog', 'office-print-preview word-print-preview');
-  const caption = options.quickPrint ? title('直接打印','Quick print') : options.exportImages ? title('导出页面图片','Export page images') : options.exportPdf ? title('导出 PDF','Export PDF') : options.directPrint ? title('打印','Print') : app.tr('printPreview');
+  const caption = options.quickPrint ? title('直接打印','Quick print') : options.imageTarget ? title('导出页面图片','Export page images') : options.exportPdf ? title('导出 PDF','Export PDF') : options.directPrint ? title('打印','Print') : app.tr('printPreview');
   dialog.setAttribute('aria-label', caption);
   const toolbar = element('div', 'panel-toolbar');
   const settings = element('div', 'word-print-settings');
@@ -339,7 +346,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   for (const name of paperSizes.keys()) outputPaper.add(new Option(name, name));
   outputPaper.addEventListener('change', render);
   settings.append(field(title('输出纸张', 'Output paper'), outputPaper));
-  const desktop = !options.exportPdf && Boolean(window.mokrew?.wordPrinters && window.mokrew?.wordPrint);
+  const desktop = !options.exportPdf && !options.imageTarget && Boolean(window.mokrew?.wordPrinters && window.mokrew?.wordPrint);
   const printer = element('select');
   printer.dataset.wordPrintDevice = '';
   printer.add(new Option(title('系统打印对话框', 'System print dialog'), ''));
@@ -372,7 +379,8 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   const notes = toggle('comments', title('包含批注', 'Include comments'), false, !options.hasComments);
   const background = toggle('background', title('打印背景', 'Print background'), false);
   const hiddenText = toggle('hidden',title('包含隐藏文字','Include hidden text'),false);
-  const updateFields = toggle('fields',title('仅在输出时更新域','Update fields for output only'),false,!options.fieldsAvailable);
+  const updateFields = toggle('fields',title('仅在输出时更新域','Update fields for output only'),
+    Boolean(options.exportPdf && options.fieldsAvailable),!options.fieldsAvailable);
   const layout = element('select');
   layout.dataset.wordPrintLayout = '';
   for (const [value, label] of [
@@ -406,7 +414,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   if (exportPdf) exportPdf.dataset.wordPrintExportPdf = '';
   if (exportPdf && options.exportPdf) exportPdf.classList.add('primary-button');
   if (exportImages) exportImages.dataset.wordPrintExportImages = '';
-  if (exportImages && options.exportImages) exportImages.classList.add('primary-button');
+  if (exportImages && options.imageTarget) exportImages.classList.add('primary-button');
   const controls = [print, exportPdf, exportImages].filter(control => Boolean(control));
   if (options.quickPrint && desktop) {
     settings.replaceChildren(field(title('打印机','Printer'),printer),
@@ -421,8 +429,37 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
     close);
 
   let task:AbortController|undefined;
+  const images=options.imageTarget&&exportImages
+    ? wordImageControls(app,options.imageTarget,settings,rangeMode,range,render) : undefined;
+  if(images){
+    dialog.dataset.wordImageExport='';
+    print.remove();exportPdf?.remove();
+  }
+  const protection=options.exportPdf&&app.localRuntime?wordPdfProtection(title):undefined;
   const pdf=options.exportPdf&&exportPdf?wordPdfControls(title,options.name,rangeMode,range,settings,exportPdf,notes,revisions,
-    render,()=>task?.abort(),options.pdfSource):undefined;
+    render,()=>task?.abort(),options.pdfSource,
+    options.folder?()=>wordPdfFolders(app,dialog,options,async(file,signal)=>{
+      const content=await file.read(false,signal,{selection:false,updateFields:false,includeHidden:false});
+      return {
+        count:content.pages.length,
+        select:value=>wordPrintRange(value,content.pages.length),
+        save:async(indices,name,path,quality,signal)=>{
+          await content.prepare?.(indices);
+          signal.throwIfAborted();
+          const logical=indices.map(index=>previewPage(content.pages[index-1]!,index,true,false,[],''));
+          isolatePrintLinks(logical,file.bookmarks??[]);
+          const stage=element('div','document-body office-print-measure');
+          stage.setAttribute('aria-hidden','true');
+          stage.append(...logical.map(page=>page.node));
+          dialog.append(stage);
+          try{
+            await projectWordDrawingConnections(stage,signal);
+            const {base64,plan}=await prepareWordPrintPdf(name,logical,signal,undefined,quality,[]);
+            return await file.folder!.save(path,name,base64,plan,signal,protection?.read());
+          }finally{stage.remove()}
+        },
+      };
+    }):undefined,protection?.panel):undefined;
   if(pdf){
     dialog.dataset.wordPdfExport='';
     print.remove();exportImages?.remove();
@@ -510,10 +547,15 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
     status.textContent = kind === 'print' ? title('准备打印…', 'Preparing print…')
       : kind === 'pdf' ? title('正在生成 PDF…', 'Creating PDF…') : title('正在生成图片…', 'Creating images…');
     try {
-      if (kind === 'image') await exportWordPrintImages(options.name, papers, controller.signal, options.images);
+      if (kind === 'image') {
+        images?.lock(true);
+        const result=await exportWordPrintImages(options.name,papers,signal,options.images,images?.output());
+        if(result&&!signal.aborted)images?.complete(result);
+      }
       else if (kind === 'pdf') {
         const name=pdf?.name()??options.name;
-        await exportWordPrintPdf(name, papers, signal, options.finalize,pdf?.scanned()?options.images:undefined,pdf?.quality(),pdf?.metadata(papers));
+        await exportWordPrintPdf(name, papers, signal, (bytes,plan,abort)=>options.finalize(bytes,plan,abort,protection?.read()),
+          pdf?.scanned()?options.images:undefined,pdf?.quality(),pdf?.metadata(papers));
         signal.throwIfAborted();
         pdf?.created(name);
         pdf?.report('complete',title('已生成 ','Created ')+name);
@@ -525,9 +567,11 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
       if(pdf&&!controller.signal.aborted){
         if(signal.aborted)pdf.report('cancelled',title('已取消输出','Export cancelled'));
         else pdf.report('failed',error instanceof Error?error.message:String(error));
-      }else if (!controller.signal.aborted) throw error;
+      }else if (images&&!controller.signal.aborted) images.failed(error);
+      else if (!controller.signal.aborted) throw error;
     } finally {
       task=undefined;
+      images?.lock(false);
       busy = false;
       if (!controller.signal.aborted) render();
     }
@@ -556,6 +600,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   dialog.addEventListener('close', () => {
     controller.abort();
     size.disconnect();
+    protection?.dispose();
     thumbnails.dispose();
     dialog.remove();
   }, { once: true });
@@ -716,6 +761,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
         comments.get(index - 1) ?? [], title('未知作者', 'Unknown author')));
       isolatePrintLinks(logical,options.bookmarks??[]);
       pdf?.decorate(logical);
+      images?.decorate(logical);
       papers = wordPrintSides(logical, paperLayout, binding.value as WordPrintBinding, options.pagesPerBooklet);
       if (reverse.checked && paperLayout === 'booklet') {
         const sheetOrder = new Map<number, WordPrintSide[]>();

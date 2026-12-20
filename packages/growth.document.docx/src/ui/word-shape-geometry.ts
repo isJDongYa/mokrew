@@ -1,10 +1,10 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { mountWordPathPoints, type WordPathPoint } from './word-path-points.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
+import { lineMarker, svg } from '@mokrew/document/ui/office-svg';
 import { rememberWordShape } from './word-shape-connections.js';
 import { mountWordDrawingControls, type WordDrawingControls } from './word-picture.js';
 
@@ -36,6 +36,10 @@ export function wordShapeOutline(source: Fields): SVGSVGElement | undefined {
   }
   const fill = stringValue(source.fill) || '#4472c4';
   const stroke = stringValue(source.stroke) || '#344d6a';
+  const defs=svg('defs');
+  const head=lineMarker(defs,object(source.headEnd),stroke);
+  const tail=lineMarker(defs,object(source.tailEnd),stroke);
+  if(head||tail)vector.append(defs);
   const thickness = (numeric(source.strokeWidth) || 9_525).toString();
   for (const command of paths) {
     const outline = document.createElementNS(svgNamespace,'path');
@@ -46,11 +50,53 @@ export function wordShapeOutline(source: Fields): SVGSVGElement | undefined {
       ? 'color-mix(in srgb, ' + fill + ', ' + shade[0] + ' ' + shade[1] + '%)' : fill;
     if (command.stroke !== false && stroke !== 'transparent') {
       outline.style.stroke = stroke;
+      if(head)outline.setAttribute('marker-start',head);
+      if(tail)outline.setAttribute('marker-end',tail);
       outline.setAttribute('stroke-width',thickness);
     }
     vector.append(outline);
   }
   return vector;
+}
+
+export function wordShapePreview(host:HTMLElement,preset:string,signal:AbortSignal,tail?:string){
+  let paint:((w:number,h:number)=>void)|undefined;
+  let width=0,height=0;
+  void import('@mokrew/document/drawing/shape-geometry-core').then(({resolveDrawingShapeGeometry})=>{
+    if(signal.aborted)return;
+    paint=(w,h)=>{
+      const detail=resolveDrawingShapeGeometry({kind:'preset',preset,adjustments:[]},Math.round(w*12700),Math.round(h*12700));
+      if(!('paths' in detail))return;
+      const graph=wordShapeOutline({geometryDetail:detail,tailEnd:{type:tail},strokeWidth:12700,stroke:'currentColor',fill:'var(--word-selection-fill)'});
+      if(graph)host.replaceChildren(graph);
+    };
+    if(width&&height)paint(width,height);
+  });
+  return (w:number,h:number)=>{
+    if(w===width&&h===height)return;
+    width=w;height=h;paint?.(w,h);
+  };
+}
+
+export function appendWordShapeCaption(frame:HTMLElement,drawing:Fields) {
+  const model=object(drawing.geometryDetail);
+  const label=object(drawing.shapeLabel);
+  if(label.text){
+    const bounds=object(model.textBounds),view=object(model.view),insets=object(label.insets);
+    const caption=element('span','word-native-shape-label',stringValue(label.text));
+    const x=(n:number)=>n/numeric(view.width)*100+'%';
+    const y=(n:number)=>n/numeric(view.height)*100+'%';
+    Object.assign(caption.style,{
+      left:x(numeric(bounds.left)),right:x(numeric(view.width)-numeric(bounds.right)),
+      top:y(numeric(bounds.top)),bottom:y(numeric(view.height)-numeric(bounds.bottom)),
+      padding:['top','right','bottom','left'].map(side=>numeric(insets[side])+'pt').join(' '),
+      color:stringValue(label.color),fontSize:(numeric(label.fontSize)||11)+'pt',
+      fontFamily:stringValue(label.fontFamily),fontWeight:label.bold?'bold':'normal',fontStyle:label.italic?'italic':'normal',
+      transform:'scale('+(drawing.flipH?-1:1)+','+(drawing.flipV?-1:1)+')',
+    });
+    if(frame.hasAttribute('aria-label'))frame.setAttribute('aria-label',frame.getAttribute('aria-label')+' '+caption.textContent);
+    frame.append(caption);
+  }
 }
 
 export function renderWordShape(drawing: Fields, fallback: string, selectable: boolean, edit?: {
@@ -79,6 +125,7 @@ export function renderWordShape(drawing: Fields, fallback: string, selectable: b
   if (graph) {
     frame.style.pointerEvents = 'none';
     frame.append(graph);
+    appendWordShapeCaption(frame,drawing);
     rememberWordShape(frame, graph, drawing);
     if (edit?.transform) mountWordDrawingControls(frame, frame, drawing, width, height, edit.transform);
     if (edit && drawing.noAdjustHandles !== true) void mountWordShapeAdjustments(frame, graph, model, edit);
@@ -127,6 +174,17 @@ async function mountWordShapeAdjustments(frame: HTMLElement, vector: SVGSVGEleme
     }
   };
   place(points);
+  // Adjustment diamonds stay on the native path. If one covers a resize
+  // grip, move only that grip just beyond the frame. Resizing uses deltas.
+  for(const grip of frame.querySelectorAll<HTMLElement>('[data-word-resize]')){
+    const [x=0,y=0]=grip.dataset.wordResize!.split(',').map(Number);
+    const left=width*(x+1)/2,top=height*(y+1)/2;
+    if(!points.some((p,i)=>handles[i]&&Math.hypot(numeric(p.x)-left,numeric(p.y)-top)<12*9525))continue;
+    const offset=(n:number)=>'calc('+n*17+'px / var(--word-page-zoom, 1))';
+    const nearRotation=x===0&&y===-1;
+    grip.style.marginLeft=offset(nearRotation?1:x);
+    grip.style.marginTop=offset(nearRotation?0:y);
+  }
   for (const [index, grip] of handles.entries()) {
     if (!grip) continue;
     const point = points[index]!;

@@ -1066,6 +1066,130 @@ async function verifyReview(context,d,label,changes,comments){
   await d.count(0);
   return rows;
 }
+export const reviewBalloons=[D008,D036];
+const balloonModes=['在批注框中显示修订内容','以嵌入方式显示所有修订','在批注框中显示修订者信息','仅在批注框中显示批注与格式设置'];
+const balloonDetails=['显示审阅者','显示审阅者头像','显示日期','显示时间','显示批注底纹'];
+async function balloonChoice(context,d,mode,selected,flags=[true,true,true,true,true]){
+  await d.click(action('显示标记'));
+  await d.click(menuItem('使用批注框')+'[aria-haspopup=menu]');
+  const radio=name=>'[role=menuitemradio][aria-label="'+name+'"]';
+  await d.observe(radio(balloonModes[mode])+'[aria-checked=true] .menu-check-indicator .icon');
+  const values=await context.evaluate('('+function(){
+    const panel=document.querySelector('.menu-check-indicator .icon').closest('[role="menu"]');
+    return Array.from(panel.querySelectorAll('button'),b=>[b.ariaLabel,b.role,b.ariaChecked,b.disabled]);
+  }+')()');
+  await d.step('balloon menu',{values,selected});
+  assert.deepEqual(values,[...balloonModes.map((name,i)=>[name,'menuitemradio',String(mode===i),false]),
+    ...balloonDetails.map((name,i)=>[name,'menuitemcheckbox',String(flags[i]),false])]);
+  await d.click(selected<4?radio(balloonModes[selected]):checkItem(balloonDetails[selected-4]));
+}
+function readBalloons(){
+  const doc=document.querySelector('.document-body'),side=document.querySelector('.word-review-balloons');
+  const del=doc.querySelector('[data-word-revision="410"]'),insert=doc.querySelector('[data-word-revision="411"]');
+  const p=del.closest('p'),sheet=p.closest('.office-page');
+  const box=sheet.getBoundingClientRect(),style=getComputedStyle(sheet);
+  const range=new Range();range.selectNodeContents(p);
+  const lines=Array.from(range.getClientRects(),rect=>[rect.x-box.x,rect.y-box.y,rect.width,rect.height]);
+  const cards=Array.from(document.querySelectorAll('[data-word-balloon]'),e=>{
+    const k=e.dataset.wordBalloon,leader=side.querySelector('[data-word-balloon-line="'+k+'"]');
+    const rect=e.getBoundingClientRect();
+    return {k,visible:!e.hidden,line:leader.getAttribute('d'),text:e.querySelector('.word-balloon-text').textContent,
+      name:e.querySelector('strong')?.textContent??'',avatar:e.querySelector('.word-balloon-avatar')?.textContent??'',
+      timestamp:e.querySelector('time')?.dateTime??'',time:e.querySelector('time')?.textContent??'',
+      top:rect.top,bottom:rect.bottom,left:rect.left};
+  });
+  return {frame:[box.width,box.height,style.paddingLeft,style.paddingRight,p.offsetWidth],lines,cards,
+    right:box.right,mode:doc.dataset.wordReviewBalloons??'inline',width:side?.offsetWidth??0,
+    deletion:[del.textContent,del.getBoundingClientRect().width],insertion:[insert.textContent,insert.getBoundingClientRect().width],
+    shade:getComputedStyle(p,'::highlight(word-comment-mark)').backgroundColor};
+}
+export async function checkReviewBalloons(context){
+  const d0=await start(context,D008,'balloon-empty');
+  await balloonChoice(context,d0,1,0);
+  assert.ok(!await context.evaluate('!!document.querySelector(".word-review-balloons")'));
+  await verifyReview(context,d0,'empty',[],[]);
+  await balloonChoice(context,d0,0,1);
+  await context.toggleMax(false);
+  const d=await start(context,D036,'balloon-marks'),all=ids(d.original);
+  const state=async stage=>{
+    await d.paint();
+    const data=await context.evaluate('('+readBalloons.toString()+')()');
+    await d.step(stage,data);
+    return data;
+  };
+  const base=await state('inline');
+  assert.equal(base.mode,'inline');assert.equal(base.width,0);assert.deepEqual(base.cards,[]);
+  assert.equal(base.deletion[0],'Dawn window 06:10');assert.ok(base.deletion[1]>0);
+  assert.equal(base.insertion[0],'Midday window 11:45');assert.ok(base.insertion[1]>0);
+  const verify=async(stage,mode,ids,linked)=>{
+    const row=await state(stage);
+    assert.equal(row.mode,mode);assert.ok(row.width>0);assert.deepEqual(row.frame,base.frame);
+    const expect=[...ids.map(id=>'change:'+id),'comment:0'];
+    assert.deepEqual(sorted(row.cards.map(n=>n.k)),sorted(expect));
+    const shown=row.cards.filter(n=>n.visible).sort((a,b)=>a.top-b.top);
+    for(const key of linked){
+      const node=shown.find(n=>n.k===key);
+      assert.ok(node?.line,key+' linked');assert.match(node.line,/^M -[\d.]+ [\d.]+ H -[\d.]+ L 5 [\d.]+$/u);
+      assert.ok(node.left>row.right,key+' outside the page');
+    }
+    shown.forEach((node,i)=>{if(i)assert.ok(node.top>=shown[i-1].bottom)});
+    assert.ok(row.cards.find(c=>c.k==='comment:0').text.includes(d.original.comments[0].text));
+    await context.shot('balloon-'+stage);
+    return row;
+  };
+  await context.shot('balloon-inline');
+  await balloonChoice(context,d,1,0);
+  const content=await verify('content','content',['410','412','414','415','417'],['change:410','comment:0']);
+  assert.deepEqual(content.deletion,[base.deletion[0],0]);assert.deepEqual(content.insertion,base.insertion);
+  assert.ok(content.cards.find(n=>n.k==='change:410').text.includes(base.deletion[0]));
+  assert.notDeepEqual(content.lines,base.lines);
+  const target=d.original.blocks.find(b=>b.id===d.original.revisions.find(r=>r.id==='411').paragraphId);
+  const offset=target.text.indexOf(base.insertion[0])+7;
+  await d.clickGlyph(line(target.id),offset);await d.paint();
+  const point=await d.cursor();await d.step('after collapsed deletion',{point});
+  assert.equal(point.id,target.id);assert.equal(point.offset,offset);
+  await balloonChoice(context,d,0,2);
+  const authors=await verify('authors','authors',all,['change:410','change:411','comment:0']);
+  assert.deepEqual(authors.lines,base.lines);
+  const first=row=>row.cards.find(n=>n.k==='change:410');
+  const original=first(authors);
+  assert.equal(original.name,'Marta Chen');assert.equal(original.avatar,'MC');
+  assert.equal(original.timestamp,d.original.revisions.find(r=>r.id==='410').date);
+  assert.ok(original.time);assert.ok(!original.text.includes(base.deletion[0]));
+  const flags=balloonDetails.map(()=>true);
+  for(const i of [0,1,2,3,4,2,3,1,0,4]){
+    await balloonChoice(context,d,2,4+i,flags);flags[i]=!flags[i];
+    const current=await state('detail '+i+' '+flags[i]),row=first(current);
+    assert.equal(row.name,flags[0]?original.name:'');assert.equal(row.avatar,flags[1]?original.avatar:'');
+    assert.equal(row.timestamp,flags[2]||flags[3]?original.timestamp:'');
+    assert.equal(!!row.time,flags[2]||flags[3]);
+    if(flags[2]!==flags[3])assert.ok(original.time.includes(row.time)&&original.time!==row.time);
+    assert.equal(current.shade,flags[4]?authors.shade:'rgba(0, 0, 0, 0)');
+  }
+  assert.notEqual(authors.shade,'rgba(0, 0, 0, 0)');
+  await d.click('[data-word-balloon="change:411"]');await d.observe(rev('411')+locate);
+  assert.equal((await d.marks()).selected,base.insertion[0]);
+  await balloonChoice(context,d,2,3);
+  const format=await verify('format','format',['415','417'],['comment:0']);
+  assert.deepEqual(format.lines,base.lines);
+  await markupChoice(d,'格式设置',true);
+  assert.deepEqual((await state('format filter')).cards.map(n=>n.k),['comment:0']);
+  await markupChoice(d,'格式设置',false);
+  await context.evaluate('document.querySelector("[data-word-revision=\\"417\\"]").scrollIntoView({block:"center"})');
+  await context.until(()=>context.evaluate('Boolean(document.querySelector(\'[data-word-balloon-line="change:417"][d]\'))'),
+    'connect the visible formatting mark to its balloon after scrolling');
+  await verify('format-located','format',['415','417'],['change:417']);
+  await d.click('[data-word-balloon="change:417"]');await d.observe(rev('417')+locate);
+  assert.equal((await d.marks()).selected,'signal plate');
+  await balloonChoice(context,d,3,1);
+  const done=await state('inline restored');
+  assert.equal(done.mode,'inline');assert.equal(done.width,0);assert.deepEqual(done.cards,[]);
+  assert.deepEqual(done.lines,base.lines);assert.deepEqual(done.frame,base.frame);
+  await verifyReview(context,d,'unchanged after every display choice',all,['0']);
+  assert.deepEqual((await d.word()).blocks,d.original.blocks);
+  context.passed('UI-L111');
+}
+
 export async function checkReviewMarkup(context){
   const d=await start(context,D036,'review-markup'),all=ids(d.original);
   const format=['415','417'],words=all.filter(id=>!format.includes(id));

@@ -33,7 +33,12 @@ function seed(context,key,tables,extraStyles=''){
   const styles=strFromU8(parts['word/styles.xml']).replace('</w:styles>',extraStyles+'</w:styles>');
   assert.ok(styles.includes(extraStyles));
   parts['word/styles.xml']=strToU8(styles);
-  writeFileSync(file,zipSync(parts));
+  const input=zipSync(parts);
+  writeFileSync(file,input);
+  const keep=(stage,data)=>{
+    if(context.savedChecklistSamples)writeFileSync(join(context.savedChecklistSamples,key+'-'+stage+'.docx'),data);
+  };
+  keep('input',input);
   const d=localDocxDriver(context);
   const report={source,fixture:name,build:buildId(),seed:sha(readFileSync(file))};
   const note=(tag,v)=>{ report[tag]=v;d.record(key,null,report) };
@@ -49,6 +54,7 @@ function seed(context,key,tables,extraStyles=''){
     await context.reopenSavedOffice(name,page);
     assert.notEqual(await context.activeDocument(),prior);
     const saved=readFileSync(file);
+    keep('saved',saved);
     assert.equal(sha(readFileSync(fixture)),source);
     const content=unzipSync(saved);
     assert.equal(strFromU8(content['word/styles.xml']),styles);

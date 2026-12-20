@@ -52,7 +52,11 @@ export function assertDocxDocumentAst(ast) {
 }
 
 function annotateBlocks(blocks, documentPart) {
-  return Object.freeze(blocks.map(({ sourceSpan, ...block }) => {
+  return Object.freeze(blocks.map(source => {
+    // Inline images may also appear as top-level display blocks. Keep the
+    // already frozen object shared with its run and its deferred source.
+    if (source.type === 'image' && !source.sourceSpan) return source;
+    const { sourceSpan, ...block } = source;
     if (block.type === 'paragraph') return Object.freeze({ ...block, meta: nodeMeta(`docx:${block.id}`, documentPart, sourceSpan) });
     if (block.type !== 'table') return freezeDocxTree(structuredClone(block));
     return Object.freeze({
@@ -77,6 +81,12 @@ function nodeMeta(nodeId, locator, sourceSpan) {
 
 export function freezeDocxTree(value) {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  for (const nested of Object.values(value)) freezeDocxTree(nested);
+  // Image accessors publish frozen metadata on demand. Walking those
+  // values here would decompress the whole archive during an overview.
+  if (value.type === 'image') {
+    for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(value))) freezeDocxTree(descriptor.value);
+  } else {
+    for (const nested of Object.values(value)) freezeDocxTree(nested);
+  }
   return Object.freeze(value);
 }

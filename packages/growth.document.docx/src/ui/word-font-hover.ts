@@ -1,3 +1,4 @@
+import { paintGlyphEffects } from './word-format-settings.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, solidColor, type Fields } from '@mokrew/contracts/field-values';
 
@@ -34,6 +35,7 @@ export function paintWordFontHover(range: Range, format: Fields): (() => void) |
       const line=object(format.glyphOutline);
       sample.style.webkitTextStroke=numeric(line.width)>0 ? line.width+'pt '+(solidColor(line.color)||'currentColor') : '0 transparent';
     }
+    if (Object.keys(format).some(key=>key.startsWith('glyph'))) paintGlyphEffects(sample,format);
     const before = document.createTextNode(node.data.slice(0, first));
     const after = document.createTextNode(node.data.slice(last));
     node.replaceWith(before, sample, after);

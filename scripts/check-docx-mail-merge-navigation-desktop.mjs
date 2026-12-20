@@ -1,9 +1,9 @@
+import { installed } from './document-check.mjs';
 // D008 and D101. Keep the fixture body and section properties, add a short
 // merge line below the first paragraph and connect a private UTF-8 table.
 import assert from 'node:assert/strict';
 import {mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
 import {setup} from './check-docx-region-transfer-desktop.mjs';
 import {clickWordRibbon} from './docx-ribbon-controls.mjs';
@@ -21,22 +21,21 @@ const active='.document-body .office-page p[data-paragraph]';
 const paperLine=(c,line)=>c.until(()=>c.evaluate('Array.from(document.querySelectorAll('+JSON.stringify(active)+')).some(p=>p.innerText.trim()==='+JSON.stringify(line)+')'),'render '+line);
 const ready=c=>c.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
 async function session(){
-  const tree=process.env.MOKREW_DOCUMENT_TREE??join(process.cwd(),'dist/tree');
-  return (await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js')))).createDocxDocumentSession;
+  return (await installed('growth.document.docx/dist/engine/docxRuntime/session.js')).createDocxDocumentSession;
 }
 async function openCase(c,i,tag) {
-  if(i)await c.toggleMax(false);
+  if(i && tag!=='envelope')await c.toggleMax(false);
   const open=await session(),name=stations[i];
   // D101 also contains SKIPIF, NEXTIF and address fields. Keep their authored
   // instructions and provide the additional columns for materialized outputs.
-  const complete=i===1 && ['print','output'].includes(tag);
+  const complete=i===1 && ['print','output','directory','envelope'].includes(tag);
   const tableBytes=complete?Buffer.from('站点,编号,Status,Recipient,Dispatch note,Advance,Company,Address 1,City,First Name\r\n'+
     values.map(([station,number])=>[station,number,'Active',station,'Note','no','Unit','One','北湾',station].join(',')).join('\r\n')):csv;
   const d=await setup(c,name,tag+'-'+i,bytes=>{
     const p=unzipSync(bytes),main='word/document.xml';
     // D008 omits the required zoom percentage. Use a schema-valid derived
     // input for export tests, without modifying the supplied fixture.
-    if(tag==='output' && i===0){
+    if(['output','directory'].includes(tag) && i===0){
       const path='word/settings.xml';
       p[path]=strToU8(strFromU8(p[path]).replace('<w:zoom w:val="bestFit"/>','<w:zoom w:val="bestFit" w:percent="100"/>'));
     }
@@ -304,7 +303,9 @@ async function chooseSource(c,d,filename,cancel=false) {
   await d.observe(address);
   if(cancel)await c.mouseClick(picker+' [aria-label="取消"]');
   else {
+    await d.observe(picker+' .path-picker-list[aria-busy=false]');
     await c.evaluate('(()=>{const path='+get(address)+';path.value='+JSON.stringify(c.project)+';path.form.requestSubmit()})()');
+    await c.waitForFolder(c.project);await ready(c);
     const row=picker+' .path-picker-row[data-path='+JSON.stringify(join(c.project,filename))+']';
     await d.observe(row);await c.mouseClick(row);await d.observe(row+'[aria-selected=true]');
     await c.mouseClick(picker+' .path-picker-accept:enabled');
@@ -522,4 +523,182 @@ export async function mergeGreeting(c) {
   assert.equal((await greeting()).mergeField.fallback,defaultGreeting);
   assert.equal((await d.word()).fields.find(f=>f.paragraphId===ids[0]).instruction,'ADDRESSBLOCK');
   c.passed('UI-T315');
+}
+
+// Derive the third sheet from a local test workbook. Numeric codes use a
+// custom display format. Do not substitute formatted strings for these cells.
+function workbookSource(c) {
+  const path=join(c.mediaFixture,'__echoink_document_fixtures__','xlsx','xlsx-01-operations-workbook.xlsx');
+  const original=readFileSync(path),parts=unzipSync(original);
+  const styles='xl/styles.xml',workbook='xl/workbook.xml';
+  parts[styles]=strToU8(strFromU8(parts[styles]).replace('formatCode="0.00"','formatCode="000"'));
+  parts[workbook]=strToU8(strFromU8(parts[workbook]).replace('name="Readings"','name="Readings" state="hidden"'));
+  const text=(ref,v)=>'<x:c r="'+ref+'" t="inlineStr"><x:is><x:t>'+v+'</x:t></x:is></x:c>';
+  const row=(n,left,right)=>'<x:row r="'+n+'">'+text('C'+n,left)+right+'</x:row>';
+  parts['xl/worksheets/sheet3.xml']=strToU8(
+    '<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData>'+
+    row(3,'站点',text('D3','编号'))+values.map(([label],i)=>row(4+i,label,
+      '<x:c r="D'+(4+i)+'" s="7"><x:v>'+(1+i)+'</x:v></x:c>')).join('')+'</x:sheetData></x:worksheet>');
+  const data=Buffer.from(zipSync(parts));
+  const filename='local-merge-stations.xlsx';
+  writeFileSync(join(c.project,filename),data,{flag:'wx'});
+  if(c.savedChecklistSamples)writeFileSync(join(c.savedChecklistSamples,filename),data,{flag:'wx'});
+  return {filename,verify(){
+    assert.deepEqual(readFileSync(path),original);
+    assert.deepEqual(readFileSync(join(c.project,filename)),data);
+  }};
+}
+
+export async function mergeWorkbook(c) {
+  const {filename,verify}=workbookSource(c);
+  const open=await session();
+  for(const [i,name] of stations.entries()){
+    if(i)await c.toggleMax(false);
+    const d=await setup(c,name,'workbook-'+i,i?bytes=>{
+      const s=open(name,bytes);
+      try{
+        if(s.ast().word.mailMergeSource)s.apply({kind:'word.setMailMergeSource',clear:true});
+        return s.save();
+      }finally{s.close()}
+    }:undefined);
+    const p=d.original.blocks.find(b=>b.id && b.text?.length>2);
+    await d.clickGlyph('.document-body p[data-paragraph="'+p.id+'"]',1);
+    d.action=label=>clickWordRibbon(c,'button[aria-label="'+label+'"]:enabled');
+    await c.mouseClick('[data-office-tab="reference"]');await d.action('打开邮件合并');
+    const disconnect=selector('断开收件人数据源');
+    const unchanged=async()=>{
+      await d.count(0);assert.equal((await d.status()).dirty,false);
+      assert.equal((await d.word()).mailMergeSource,undefined);await d.observe(disconnect+':disabled');verify();
+    };
+    await unchanged();await chooseSource(c,d,filename,true);await unchanged();await d.step('file cancelled');
+    const form='.form-popover form',field=form+' select[aria-label="工作表"]';
+    for(const cancel of [true,false]){
+      await chooseSource(c,d,filename);await d.observe(field);
+      const sheets=await c.evaluate('Array.from('+get(field)+'.options,o=>[o.textContent,o.value])');
+      assert.deepEqual(sheets.map(([name])=>name),['Summary','Stations']);
+      await c.valueOf(field,sheets[1][1]);await c.shot('worksheets-'+i+'-'+cancel);
+      if(cancel){
+        await d.press('Escape','Escape',27);
+        await c.until(()=>c.evaluate('!'+get(field)),'cancel worksheet picker');
+        await unchanged();await d.step('worksheet cancelled',{sheets});
+      }else await c.mouseClick(form+' button[type=submit]');
+    }
+    const verifyTable=async()=>{
+      const x=(await d.word()).mailMergeSource;
+      assert.deepEqual(x.columns,['站点','编号']);assert.deepEqual(x.records,values);verify();
+      await d.step('snapshot from numeric IDs',{columns:x.columns,records:x.records});
+    };
+    await d.count(1);await verifyTable();await d.observe(disconnect+':enabled');
+    await d.back('撤销',0);await unchanged();await d.back('重做',1);await verifyTable();
+    await d.action('收件人表');await d.observe(menu);
+    assert.deepEqual(await c.evaluate('Array.from(document.querySelectorAll("[data-word-merge-recipient]"),r=>[r.cells[2].textContent,r.cells[3].textContent])'),values);
+    await c.shot('workbook-records-'+i);await d.press('Escape','Escape',27);
+    const saved=await d.save(allowed);await verifyTable();
+    assert.equal(Object.keys(saved).filter(p=>p.startsWith('word/mailMerge/')).length,1);
+    assert.ok(!Object.keys(saved).some(p=>/\.xlsx$/iu.test(p)));
+    assert.ok(!strFromU8(saved['word/settings.xml']).includes(c.project));
+    assert.deepEqual(saved['word/document.xml'],d.before['word/document.xml']);
+  }
+  c.passed('UI-S001');
+}
+
+export async function mergeDirectory(c){
+  for (const i of [0,1]) {
+    const d=await selectedTemplate(c,i,'directory'),path=join(c.project,d.name),bytes=readFileSync(path);
+    const folder=join(c.project,'separate-'+i),name=n=>d.name.replace(/\.docx$/u,'-recipient-'+n+'.docx');
+    mkdirSync(folder);
+    // Simulate a prior recipient file, then run the same export twice.
+    const existing=name(1),unchanged=Buffer.from('untouched');
+    writeFileSync(join(folder,existing),unchanged,{flag:'wx'});
+    const picker='.path-picker[open]',address=picker+' .path-picker-toolbar input';
+    const complete=async cancel=>{
+      await d.action('合并到不同新文档');await d.observe(address);
+      await d.observe(picker+' .path-picker-list[aria-busy=false]');
+      await c.evaluate('(()=>{const path='+get(address)+';path.value='+JSON.stringify(folder)+';path.form.requestSubmit()})()');
+      await c.waitForFolder(folder);
+      await c.shot('directory-'+i+'-'+cancel+'-'+readdirSync(folder).length);
+      await c.mouseClick(picker+(cancel?' [aria-label="取消"]':' .path-picker-accept:enabled'));
+      await c.until(()=>c.evaluate('!'+get(picker)),'close merge directory picker');
+      assert.deepEqual(readFileSync(path),bytes);
+      assert.deepEqual(readFileSync(join(folder,existing)),unchanged);
+      assert.equal((await d.status()).dirty,false);await exclusion(d);
+    };
+    await complete(true);assert.deepEqual(readdirSync(folder),[existing]);
+    await d.step('cancel to directory',{files:readdirSync(folder)});
+    const contents=new Map();
+    for(const round of [1,2]){
+      await complete(false);
+      const files=readdirSync(folder).sort();
+      assert.equal(files.length,1+2*round);
+      const results=[];
+      for(const [file,data] of contents)assert.deepEqual(readFileSync(join(folder,file)),data);
+      for(const recipient of [1,3]){
+        const index=round+(recipient===1?1:0);
+        const file=name(recipient).replace(/\.docx$/u,(index===1?'':'-'+index)+'.docx');
+        const data=readFileSync(join(folder,file));
+        const doc=d.open(file,data);
+        try{
+          const {word}=doc.ast();
+          const lines=word.blocks.map(p=>p.text).filter(t=>t?.startsWith('站点：'));
+          assert.deepEqual(lines,['站点：'+values[recipient-1].join(' / ')]);
+          assert.equal(word.mailMergeSource,undefined);
+          assert.deepEqual((await doc.validateSchema()).issues,[]);
+          assert.ok(!Object.keys(unzipSync(data)).some(p=>p.startsWith('word/mailMerge/')));
+          contents.set(file,data);results.push({file,lines});
+          if(c.savedChecklistSamples)writeFileSync(join(c.savedChecklistSamples,file),data,{flag:'wx'});
+        }finally{doc.close()}
+      }
+      await d.step('separate documents',{round,files,results});
+    }
+    await complete(true);
+    assert.equal(readdirSync(folder).length,5);
+    for(const [file,data] of contents)assert.deepEqual(readFileSync(join(folder,file)),data);
+    await d.step('cancel without extra files',{files:readdirSync(folder).sort()});
+  }
+  c.passed('UI-S012');
+}
+
+export async function mergeEnvelope(c){
+  const d=await selectedTemplate(c,1,'envelope');
+  const src=join(c.project,d.name),initial=readFileSync(src);
+  const line='.document-body p[data-paragraph="'+d.point.id+'"]';
+  await d.clickGlyph(line,2);await ready(c);
+  const caret=await d.cursor();
+  assert.equal(caret.offset,2);assert.equal(caret.id,d.point.id);
+  await d.action('预览合并结果');await d.verify(0,1,2);
+  await d.action('下一收件人');await d.verify(2,2,2);
+  await c.shot('selected-envelope');
+  const form='.form-popover form',sender=form+' textarea[aria-label="寄件地址"]';
+  await captureMergeDownloads(c.evaluate);
+  try{
+    await d.action('生成信封');await d.observe(sender);
+    await c.valueOf(sender,'北湾总部\n一号楼');
+    await c.mouseClick(form+' button[type=submit]');
+    const output=await c.until(()=>c.evaluate('window.__mergeDownloads[0]'),'envelope DOCX');
+    const bytes=Buffer.from(output.base64,'base64'),name='local-station-envelope.docx';
+    writeFileSync(join(c.savedChecklistSamples??c.project,name),bytes,{flag:'wx'});
+    const s=d.open(name,bytes);
+    try {
+      const {word}=s.ast(),texts=word.blocks.map(p=>p.text),size=word.sections[0].pageLayout;
+      await d.step('generated envelope',{texts,size});
+      assert.deepEqual(texts,['北湾总部\n一号楼','丙站\nUnit\nOne\n北湾']);
+      assert.deepEqual([size.width,size.height],[684,297]);
+      assert.match(strFromU8(unzipSync(bytes)['word/document.xml']),/<w:pgSz w:w="13680" w:h="5940"/u);
+      assert.deepEqual((await s.validateSchema()).issues,[]);
+    }finally{s.close()}
+  }finally{await c.evaluate('window.__restoreMergeDownload()')}
+  await d.action('预览合并结果');await d.template();
+  const dialog='dialog.word-print-preview[open]',pages=dialog+' .word-print-sheets .office-page';
+  await d.action('打印所选收件人');await d.observe(pages);
+  const rows=await c.evaluate('Array.from(document.querySelectorAll('+JSON.stringify(pages)+'),p=>[...p.querySelectorAll("p[data-paragraph]")].map(n=>n.innerText.trim()).filter(t=>t.startsWith("站点：")))');
+  assert.deepEqual(rows.flat(),['站点：甲站 / 001','站点：丙站 / 003']);
+  assert.ok(rows.filter(r=>r.length).length===2);await c.shot('envelope-print-order');
+  await c.mouseClick(dialog+' button[aria-label="关闭"]');
+  await c.until(()=>c.evaluate('!'+get(dialog)),'cancel without printing');
+  await d.template();await exclusion(d);await ready(c);
+  const focus=await d.cursor();await d.step('print closed',{rows,caret,focus});
+  assert.equal(focus?.id,caret.id);assert.equal(focus?.offset,caret.offset);
+  assert.equal(focus?.visible,true);assert.equal((await d.status()).dirty,false);
+  assert.deepEqual(readFileSync(src),initial);
+  c.passed('UI-T318');
 }

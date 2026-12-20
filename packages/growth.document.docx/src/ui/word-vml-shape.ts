@@ -1,10 +1,15 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { flag, openWordSettings, unit } from './word-settings.js';
 
 const editableShapes = new WeakMap<Element, Fields>();
+
+function positioned(shape: Fields): boolean {
+  const anchor = object(shape.anchor);
+  return shape.placement==='floating' && !object(anchor.horizontal).align && !object(anchor.vertical).align
+    && Number.isFinite(shape.horizontalOffset) && Number.isFinite(shape.verticalOffset);
+}
 
 function paint(color: unknown, opacity: unknown, fallback: string): string {
   const value=stringValue(color);
@@ -29,6 +34,9 @@ export function renderWordVmlShape(drawing: Fields, label: string, editable=fals
     border:drawing.stroked===false ? '0' : (numeric(drawing.strokeWidth)||0.75)+'pt solid '+paint(drawing.strokeColor,drawing.strokeOpacity,'#000000'),
     transform:'rotate('+angle+'deg) scale('+(drawing.flipHorizontal ? -1 : 1)+','+(drawing.flipVertical ? -1 : 1)+')',
   });
+  // A behind-text shape must not intercept pointer selection in the story.
+  const behind=object(drawing.anchor).behindText===true;
+  if (behind) frame.style.pointerEvents='none';
   if (drawing.geometry === 'line') {
     const [a,b] = records(drawing.points);
     frame.style.border = 'none';
@@ -50,6 +58,12 @@ export function renderWordVmlShape(drawing: Fields, label: string, editable=fals
   } else if (editable && drawing.drawingId && !drawing.parentDrawingId
     && numeric(drawing.width)>0 && numeric(drawing.height)>0) {
     editableShapes.set(frame,drawing);
+    if (positioned(drawing) && !behind) {
+      frame.dataset.wordVmlMove='';
+      frame.tabIndex=0;
+      frame.contentEditable='false';
+      frame.style.cursor='move';
+    }
   }
   return frame;
 }
@@ -57,16 +71,18 @@ export function renderWordVmlShape(drawing: Fields, label: string, editable=fals
 export function wordVmlResize(target:Element, tools:OfficeTools, owner:HTMLElement, valid:()=>boolean) {
   const shape = editableShapes.get(target);
   if (!shape) return;
-  const anchor = object(shape.anchor);
   const width=numeric(shape.width), height=numeric(shape.height);
-  const center = shape.placement==='floating' && !object(anchor.horizontal).align && !object(anchor.vertical).align
-    && Number.isFinite(shape.horizontalOffset) && Number.isFinite(shape.verticalOffset);
+  const center = positioned(shape);
   return () => openWordSettings(tools,owner,['图形大小与旋转','Shape size and rotation'],[{
     name:['大小','Size'],requireChanges:true,fields:[
       {...unit('width',['宽度 (磅)','Width (pt)'],width,0.001,169093),required:true},
       {...unit('height',['高度 (磅)','Height (pt)'],height,0.001,169093),required:true},
       {...unit('rotation',['旋转 (度)','Rotation (degrees)'],numeric(shape.rotation),-360000,360000),required:true},
-      ...(center ? [flag('center',['保持中心位置','Keep center fixed'],true)] : []),
+      ...(center ? [
+        flag('center',['保持中心位置','Keep center fixed'],true),
+        {...unit('horizontalOffset',['水平位置 (磅)','Horizontal position (pt)'],numeric(shape.horizontalOffset),-169093,169093),required:true},
+        {...unit('verticalOffset',['垂直位置 (磅)','Vertical position (pt)'],numeric(shape.verticalOffset),-169093,169093),required:true},
+      ] : []),
     ],
   }], (values,dirty) => {
     if (!valid()) throw new Error(tools.label(['文档已更改，请重新选择图形','The document changed. Select the shape again.']));
@@ -81,6 +97,8 @@ export function wordVmlResize(target:Element, tools:OfficeTools, owner:HTMLEleme
       if (resize) command.verticalOffset=numeric(shape.verticalOffset)+(height-Number(values.height))/2;
     }
     if (dirty.has('rotation')) command.rotation=Number(values.rotation);
+    if (dirty.has('horizontalOffset')) command.horizontalOffset=Number(values.horizontalOffset);
+    if (dirty.has('verticalOffset')) command.verticalOffset=Number(values.verticalOffset);
     return Object.keys(command).length>2 ? command : undefined;
   });
 }

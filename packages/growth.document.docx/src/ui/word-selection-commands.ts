@@ -1,3 +1,4 @@
+import { wordReading } from './word-reading.js';
 import { wordContextMenu, type WordQuickSelection } from './word-context-menu.js';
 import { wordPasteFormats, createWordCopySelection } from './word-clipboard.js';
 import { isWordTextEditable, wordRangePermission, wordSimilarText, wordRangeAllowed, wordRunFormatting, wordSelectionFormatBar, type WordFormatRange } from './word-format-controls.js';
@@ -22,6 +23,8 @@ import type { WordTablePen, wordTableBorderPreview } from './word-table-border-p
 
 export type WordInteractionHost = {
   wordView: WordWorkbench;
+  restoreFile(): () => void;
+  menuCommands(): import('./word-native-menu.js').WordMenuEntry[];
   reading: HTMLElement;
   navigation: HTMLElement;
   properties: HTMLElement;
@@ -127,13 +130,11 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       end:{paragraphId:text(last.id),offset:text(last.text).length} },true);
   }
 
-  function editCollectedWordRanges(ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font' | 'replace', value?:string): (() => Promise<void>) | undefined {
-    const word = context.model;
-    const protection = obj(obj(word.settings).documentProtection);
-    const guarded = protection.enforcement === true;
-    if (!ranges.length || !context.document || !wordEditable() || word.trackChanges === true ||
-      guarded && (protection.edit !== 'readOnly' || action !== 'delete' && action!=='replace' && protection.formatting)) return;
-    const revision = context.document!.revision;
+  function collectedWordTarget(ranges:readonly Range[],additive=false) {
+    const word=context.model;
+    const protection=obj(obj(word.settings).documentProtection);
+    if (!ranges.length || !wordEditable() || word.trackChanges===true ||
+        additive && protection.enforcement && (protection.edit!=='readOnly' || protection.formatting)) return;
     const parts: WordFormatRange[] = [];
     for (const range of ranges) {
       const start = wordPaperPoint(documentRoot, range.startContainer, range.startOffset);
@@ -145,13 +146,29 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       parts.push({ paragraph, start: start.offset, end: end.offset });
     }
     if (!wordRangeAllowed(word,parts)) return;
-    const first = parts[0]!;
-    const id = text(first.paragraph?.id);
     const collected=parts.map((part,index)=>({
       ...wordParagraphSelection(text(part.paragraph?.id),part.start,part.end),
       backward:copySelection.backward(ranges[index]!),active:copySelection.active(ranges[index]!),
     }));
-    const captured={...(collected.find(item=>item.active)??collected[0]!),collected};
+    const captured={...(collected.find(item=>item.active)??collected[0]!),collected,additive};
+    return {parts,captured};
+  }
+  function activeWordRanges() {
+    const ranges=copySelection.formattingRanges();
+    return ranges && collectedWordTarget(ranges,true);
+  }
+  function editCollectedWordRanges(ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font' | 'replace', value?:string): (() => Promise<void>) | undefined {
+    const word = context.model;
+    const protection = obj(obj(word.settings).documentProtection);
+    const guarded = protection.enforcement === true;
+    if (!ranges.length || !context.document || !wordEditable() || word.trackChanges === true ||
+      guarded && (protection.edit !== 'readOnly' || action !== 'delete' && action!=='replace' && protection.formatting)) return;
+    const revision = context.document!.revision;
+    const target=collectedWordTarget(ranges);
+    if (!target) return;
+    const {parts,captured}=target;
+    const first=parts[0]!;
+    const id=text(first.paragraph?.id);
     const replacement=action==='replace'?value??'':'';
     const command: Fields | undefined = action==='font' ? wordRunFormatting(parts).patch({fontFamily:value})
       : action !== 'delete' && action!=='replace' ? wordRunFormatting(parts).toggle(action)
@@ -169,30 +186,8 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       await context.write({ command }, { before: captured, after });
     };
   }
-  let utterance:SpeechSynthesisUtterance|undefined;
-  const stopReading=()=>{
-    if(!utterance)return;
-    utterance=undefined;
-    window.speechSynthesis.cancel();
-  };
-  context.lifetime.addEventListener('abort',stopReading,{once:true});
-  function readSelectedWord(value:string){
-    const synth=window.speechSynthesis;
-    const voices=synth?.getVoices().filter(voice=>voice.localService)??[];
-    const preferred=/\p{Script=Han}/u.test(value)?'zh':navigator.language.split('-')[0]!;
-    const voice=voices.find(v=>v.lang.startsWith(preferred))??voices.find(v=>v.default)??voices[0];
-    if(!voice){
-      app.alert(local(['本机没有可用的离线朗读声音。','No offline voice is available on this device.']));
-      return;
-    }
-    stopReading();
-    const next=new SpeechSynthesisUtterance(value);
-    next.voice=voice;
-    next.lang=voice.lang;
-    next.onend=next.onerror=()=>{if(utterance===next)utterance=undefined};
-    utterance=next;
-    synth.speak(next);
-  }
+  const readerVoice=wordReading(context.lifetime,()=>app.alert(
+    local(['本机没有可用的离线朗读声音。','No offline voice is available on this device.'])));
 
   async function prepareWordQuickAction(selection: WordQuickSelection): Promise<boolean> {
     await context.commitInline();
@@ -220,7 +215,10 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const sample = part?.paragraph && wordFormatSample(part.paragraph,part.start,part.end);
     if (sample) return () => app.act(async () => {
       if (persistent && wordEditing.painter.current?.persistent && !wordEditing.painter.current.marker) { wordEditing.painter.set(); return }
-      if (await prepareWordQuickAction(selection)) wordEditing.painter.set({ ...sample, persistent });
+      if (!await prepareWordQuickAction(selection)) return;
+      app.popups.closeAll();
+      documentRoot.focus({ preventScroll: true });
+      wordEditing.painter.set({ ...sample, persistent });
     });
   }
 
@@ -230,7 +228,9 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       context.formatBar?.();
       if (await prepareWordQuickAction(selected)) await operation();
     });
-    return wordSelectionFormatBar(wordQuickTools(selected, true), selected.parts, word, {
+    const joined=activeWordRanges();
+    const formatted=joined ? {...selected,range:joined.captured,parts:joined.parts} : selected;
+    return wordSelectionFormatBar(wordQuickTools(formatted, true), formatted.parts, word, {
       ribbon:tools, typography:wordView.wordTypography, previewFont:context.selection.preview.previewWordFont,
       previewColor:context.selection.preview.previewWordColor, hold:context.selection.preview.holdWordColorTarget,
       copy:() => app.act(() => wordEditing.clipboard.copy(selected.plain, selected.html, selected.range)),
@@ -296,8 +296,9 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const cell=wordCell(target);
     if (!cell || cell.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable!==wordTarget.table.id) return;
     const selection = !wordTarget.cellRange && wordSurface.read();
-    if (selection && selection.plain.trim() && selection.parts.length === 1
-      && selection.parts[0]?.paragraph?.id === wordTarget.paragraph?.id && wordRangeAllowed(word, selection.parts)) {
+    const paragraphs = new Set(list(wordTarget.cell.blocks).filter(block=>block.type==='paragraph').map(block=>block.id));
+    if (selection && selection.plain.trim() && selection.parts.every(part=>paragraphs.has(part.paragraph?.id))
+      && wordRangeAllowed(word, selection.parts)) {
       const textBar = wordQuickFormatToolbar(selection, word);
       if (textBar) {
         textBar.style.position = 'static';
@@ -332,6 +333,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const cells = target.closest('[data-word-cell-selected]') ? wordTarget.cellRange : undefined;
     context.selection.selectWord(target, retained ? undefined : window.getSelection(), retained, cells);
     return wordContextMenu(event, target, {
+      graphics: context.graphics, menuCommands: ops.menuCommands,
       view: wordView, root: documentRoot, word: context.model, current: wordTarget,
       nodes: wordNodes, controlParagraphs: wordControlParagraphs, selection,
       revision: () => context.document?.revision, editable: wordEditable, selectionTools: wordQuickTools,
@@ -343,8 +345,8 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
         prepare: prepareWordQuickAction, paste: wordEditing.clipboard.paste,
         special: (selected, point) => wordEditing.clipboard.special(documentRoot, false, selected, point),
         painter: selectionPainter, persistent: () => !!wordEditing.painter.current?.persistent && !wordEditing.painter.current.marker,
-        stopReading: utterance ? stopReading : undefined, read: readSelectedWord,
-        followLink: followWordLink, paragraph: wordSurface.bodyParagraph, spelling: wordEditing.proofing.active, replace: wordEditing.proofing.replace,
+        reading: readerVoice, restoreFile: ops.restoreFile,
+        followLink: followWordLink, paragraph: wordSurface.bodyParagraph, proofing: wordEditing.proofing,
       },
       picture: {
         drawings: context.pictures, crop: ops.crop, select: context.selection.selectWord,
@@ -402,7 +404,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
   }
 
   return {
-    selectWordScope, copySelection, prepareWordQuickAction, wordQuickTools, showWordFormatBar, focusMissingReference,
+    stopReading: readerVoice.stop, selectWordScope, copySelection, activeWordRanges, collectedWordTarget, prepareWordQuickAction, wordQuickTools, showWordFormatBar, focusMissingReference,
     followWordLink, editWordTextBox, openMenu, openKeyboardMenu,
   };
 }

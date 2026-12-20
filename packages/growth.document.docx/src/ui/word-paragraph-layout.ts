@@ -1,9 +1,10 @@
-import { wordParagraphInsets } from './word/render/word-paragraph-width.js';
+import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { WordMarkOptions } from './word-formatting-marks.js';
 
 type LayoutState = { id: string; block: Fields; siblings: Fields[]; selected: Fields[]; word: Fields; grid: boolean;
   storyCommand?: Fields };
@@ -19,13 +20,11 @@ const alignment = [
   ['distribute','分散对齐','Distributed','move-horizontal'],
 ] as const;
 
-function measureParagraph(block:Fields) {
+function measureParagraph(block:Fields,paragraph?:HTMLElement) {
   const props = object(block.paragraphFormat);
   const rtl = props.bidi === true;
-  const start = props.startIndent !== undefined || props.startChars!==undefined ? 'startIndent' : rtl ? 'rightIndent' : 'leftIndent';
-  const end = props.endIndent !== undefined || props.endChars!==undefined ? 'endIndent' : rtl ? 'leftIndent' : 'rightIndent';
   const size = numeric(records(block.runs)[0]?.fontSize) || 11;
-  const {start:left,end:right,first}=wordParagraphInsets(props,size);
+  const {start:left,end:right,first,startKey:start,endKey:end}=wordDisplayedInsets(props,size,paragraph);
   const leading = props.lineRule==='exact' ? numeric(props.lineSpacing) :
     props.lineRule==='atLeast' ? Math.max(size*1.2,numeric(props.lineSpacing)) : size*1.2*(numeric(props.lineSpacing)||1);
   const signed = (n:number) => n < 0 ? {hangingIndent:-n} : {firstLineIndent:n};
@@ -46,6 +45,15 @@ function measureParagraph(block:Fields) {
   return {rtl, first, start:left, value, format};
 }
 
+export function wordStylePriorityOrder(word: Fields) {
+  const method = object(object(word.settings).values).stylePaneSortMethod;
+  return method === 'priority' || method === '0001';
+}
+
+export function wordStylePriority(style?: Fields) {
+  return typeof style?.priority === 'number' ? style.priority : Infinity;
+}
+
 export function wordStyleShortcuts(word: Fields): { id: string; name: string; level?: number; format: Fields }[] {
   const definitions = records(object(word.styleSheet).styles);
   const styles = records(word.styles).filter(item => item.type === 'paragraph' && item.id).flatMap(item => {
@@ -56,6 +64,10 @@ export function wordStyleShortcuts(word: Fields): { id: string; name: string; le
     const level = match ? Number(match[1]) - 1 : typeof item.outlineLevel === 'number' ? item.outlineLevel : undefined;
     return [{ id, name, level, format: object(definition?.runFormat) }];
   });
+  if (wordStylePriorityOrder(word)) {
+    const priorities=new Map(definitions.map(item=>[item.id,wordStylePriority(item)]));
+    return styles.sort((a,b)=>(priorities.get(a.id)??Infinity)-(priorities.get(b.id)??Infinity));
+  }
   const rank = (item: typeof styles[number]) => /^(?:normal|正文)$/iu.test(item.name) || item.id === 'Normal' ? -1 : item.level ?? 10;
   return styles.sort((a,b) => rank(a) - rank(b));
 }
@@ -135,7 +147,10 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
     choices.push({id,name:stringValue(style.name) || id,format:object(style.runFormat)});
   }
   if (!choices.length) return { control:gallery };
-  const cards = choices.map(card).sort((a,b)=>a.order-b.order);
+  const byPriority = wordStylePriorityOrder(word);
+  const cards = choices.map(card).sort((a,b) => byPriority
+    ? wordStylePriority(definitions.get(a.id)) - wordStylePriority(definitions.get(b.id))
+    : a.order - b.order);
   const seen = new Set<string>();
   for (const card of cards) {
     if (seen.has(card.name)) card.name+=' ('+card.id+')';
@@ -215,7 +230,7 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
 // The controls are siblings of the editor. They never become editable content, copied text or printed marks.
 export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, tools: OfficeTools, signal: AbortSignal,
   refresh: (activate: boolean) => void, go: (id: string) => void,
-  reserveSelectionBand: (paragraph: HTMLElement, grip: HTMLElement) => void) {
+  reserveSelectionBand: (paragraph: HTMLElement, grip: HTMLElement) => void, marks: () => WordMarkOptions) {
   const caption: Caption = ['段落布局', 'Paragraph layout'];
   const layer = element('div', 'word-paragraph-overlay');
   layer.hidden = true;
@@ -276,6 +291,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     tools.app.popups.toolbar(() => state?.id === target && grip.isConnected && !layer.hidden ? grip.getBoundingClientRect() : undefined,
       strip, undefined, grip, root);
   }, 'grip-vertical', 'word-paragraph-grip');
+  const layout = button(label(caption),start,'align-left','word-paragraph-layout-button');
   const band = element('div','word-paragraph-band');
   const otherBands:HTMLElement[] = [];
   const fragmentsOf = (id:string) => [...root.querySelectorAll<HTMLElement>('p[data-paragraph="' + CSS.escape(id) + '"]')]
@@ -283,7 +299,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
   const exit = button(label(['关闭段落布局','Close paragraph layout']),close,'x','word-layout-exit');
   const value = element('output','word-layout-value');
   value.hidden = true;
-  layer.append(grip, band, exit, value);
+  layer.append(grip, layout, band, exit, value);
   layer.addEventListener('pointerdown', event => event.preventDefault());
   function anchor() {
     if (!state) return;
@@ -311,7 +327,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       if (!direction) return;
       event.preventDefault();
       if (!state) return;
-      const measure = measureParagraph(state.block);
+      const measure = measureParagraph(state.block,anchor());
       const reverse = side==='rightIndent' || measure.rtl && (side==='firstLineIndent'||side==='hangingIndent');
       const next = measure.value(side) + direction * (reverse?-1:1) * (event.shiftKey?10:1);
       patch(measure.format(side,Math.max(side==='firstLineIndent'?-measure.start:0,next)));
@@ -321,7 +337,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       if (!paragraph || !state || event.button !== 0) return;
       event.preventDefault();
       cancelDrag?.();
-      const measure = measureParagraph(state.block);
+      const measure = measureParagraph(state.block,anchor());
       const startValue = measure.value(side);
       const fragments = fragmentsOf(state.id).map(p=>({p,indent:p.style.textIndent,left:p.style.marginLeft,right:p.style.marginRight,
         start:p.style.marginInlineStart,end:p.style.marginInlineEnd}));
@@ -412,7 +428,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     const x = box.left-view.left, y = box.top-view.top, right = x+box.width, bottom = y+box.height;
     const mid = x + box.width / 2;
     const scale = box.width / Math.max(1,paragraph.offsetWidth) / .75;
-    const measure = measureParagraph(state!.block);
+    const measure = measureParagraph(state!.block,paragraph);
     const extra = active ? fragmentsOf(state!.id).filter(p=>p!==paragraph && p.getClientRects().length) : [];
     while (otherBands.length>extra.length) otherBands.pop()?.remove();
     for (const [i,node] of extra.entries()) {
@@ -423,7 +439,8 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       mark.style.width=rect.width+'px';
       mark.style.height=rect.height+'px';
     }
-    grip.hidden = active;
+    grip.hidden = active || !marks().marginShown('grip');
+    layout.hidden = active || !marks().marginShown('layout');
     // Keep the cell's entry point outside the row-selection band and resize handles.
     const table = paragraph.closest('table');
     const fold = paragraph.querySelector<HTMLElement>('[data-word-paper-heading-toggle]')?.getBoundingClientRect();
@@ -469,6 +486,17 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       locate(grip, Math.min(root.clientWidth - 22, outer), y);
     }
     if (!table && !grip.hidden) reserveSelectionBand(paragraph, grip);
+    if (!layout.hidden) {
+      // Stay on the outer side of the grip, clear of text, resize handles and column dividers.
+      const group = flow || table || paragraph;
+      const bounds = group.getBoundingClientRect();
+      const gx = parseFloat(grip.style.left);
+      const left = Math.min(gx - 23, bounds.left - view.left - 56);
+      const right = Math.max(gx + 23, bounds.right - view.left + 10);
+      if (left >= 1) locate(layout,left,y);
+      else if (right+22 <= root.clientWidth) locate(layout,right,y);
+      else layout.hidden=true;
+    }
     for (const item of [exit,band,...handles.values()]) item.hidden = !active;
     if (!active) return;
     locate(band,x,y);
@@ -532,7 +560,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
         return tools.action(name,by === 1 ? 'chevron-down' : 'chevron-up',() => go(stringValue(other?.id)),{disabled:!other});
       };
       const props = vals();
-      const measure = measureParagraph(block);
+      const measure = measureParagraph(block,anchor());
       const bindNumber = (node:HTMLInputElement, change:(value:number)=>Fields) => {
         const original = node.value;
         node.addEventListener('keydown',event=>{

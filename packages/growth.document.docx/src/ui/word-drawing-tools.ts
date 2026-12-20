@@ -1,3 +1,5 @@
+import { newWordParagraphId, wordParagraphSelection } from './word-paragraphs.js';
+import { wordShapePreview } from './word-shape-geometry.js';
 import { wordGroupSelection } from './word-grouping.js';
 import { wordPictureCrop } from './word-picture.js';
 import { wordTableBorderPreview } from './word-table-border-panel.js';
@@ -44,14 +46,16 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
   let wordTableBorderMode: WordTableBorderMode | undefined;
   const wordTablePen:WordTablePen = {start:()=>setWordTableBorderMode('draw')};
   let pictureCrop: { drawingId: string; frame: HTMLElement; editor: NonNullable<ReturnType<typeof wordPictureCrop>> } | undefined;
-  // Position in viewport pixels so zoom and horizontal scrolling do not hide the four actions.
+  // Position in viewport pixels so zoom and horizontal scrolling do not hide the picture actions.
   function placePictureTools(frame: HTMLElement) {
     const box = frame.getBoundingClientRect(), viewport = documentRoot.getBoundingClientRect();
     const left = viewport.left + 5, right = viewport.left + documentRoot.clientWidth - 5;
     const top = viewport.top + 5, bottom = viewport.top + documentRoot.clientHeight - 5;
     const onLeft = box.right + 31 > right && box.left - 31 >= left;
     const x = onLeft ? box.left - 31 : Math.max(left, Math.min(box.right + 9, right - 22));
-    const y = Math.min(bottom - 100, Math.max(top,box.top - 14));
+    const extra=frame.querySelector('.word-picture-fold')?26:0;
+    const buttons=frame.querySelectorAll(':scope > .word-picture-layout-handle, :scope > .word-picture-more').length;
+    const y = Math.min(bottom - (26*buttons-4), Math.max(top+extra,box.top - 14));
     frame.toggleAttribute('data-tools-left', onLeft);
     frame.toggleAttribute('data-tools-outside', box.bottom < top || box.top > bottom || box.right < left || box.left > right);
     frame.style.setProperty('--word-tool-x', (x - box.left) + 'px');
@@ -148,7 +152,7 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
     cancelWordObjectBox();
     documentRoot.focus({ preventScroll: true });
   }, { signal: context.lifetime });
-  function placeWordTextBox(vertical=false,drawing?:Fields): void {
+  function placeWordTextBox(vertical=false,drawing?:Fields,repeat=false): void {
     const mode = drawing ? text(drawing.kind) : vertical?'vertical':'horizontal';
     if (wordBoxTool) {
       const same = !drawing && documentRoot.dataset.wordPlaceTextBox === mode;
@@ -165,8 +169,31 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
     const controller = wordBoxTool = new AbortController();
     controller.signal.addEventListener('abort', () => { wordBoxTool = undefined; }, { once: true });
     beginWordPlacement({
-      root: documentRoot, controller, viewSignal, vertical, drawing, mode,
-      label: local, anchorAt, commit: change => app.act(() => context.write(change)),
+      root: documentRoot, controller, viewSignal, vertical, drawing, mode, repeat,
+      label: local, anchorAt, preview: wordShapePreview,
+      table: (afterParagraphId, columnWidth, rowHeight, indent) => app.act(async () => {
+        const firstParagraphId = newWordParagraphId();
+        await context.write({ command: { kind: 'word.insertTable', rows: 1, columns: 1,
+          afterParagraphId, firstParagraphId, tableSizing: 'fixed', columnWidth, rowHeight, indent } },
+          { after: wordParagraphSelection(firstParagraphId, 0, 0) });
+        if (context.lifetime.aborted || !wordEditable() || wordTarget.paragraph?.id !== firstParagraphId) return;
+        officeRibbon.activate('table');
+        setWordTableBorderMode('draw');
+      }),
+      commit: change => app.act(async () => {
+        await context.write(change);
+        if (context.lifetime.aborted || !wordEditable()) return;
+        const canvasId = text(change.command.canvasId);
+        if (canvasId && !repeat) {
+          const frame = documentRoot.querySelector<HTMLElement>('[data-word-canvas][data-word-group-member="' + CSS.escape(canvasId) + '"]');
+          if (frame) {
+            context.selection.selectWord(frame);
+            const child = [...frame.querySelectorAll<HTMLElement>('[data-word-group-child]')].at(-1);
+            if (child) grouping.chooseChild(frame, child.dataset.wordGroupChild!, false);
+          }
+        }
+        if (repeat && !wordBoxTool) placeWordTextBox(vertical, drawing, true);
+      }),
     });
   }
 

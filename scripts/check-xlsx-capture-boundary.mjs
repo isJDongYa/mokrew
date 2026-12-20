@@ -27,7 +27,7 @@ test('no desktop screenshot action in worksheet commands, menus or shortcuts',()
 
 test('the XLSX desktop bridge exposes neither screen capture nor recording settings',()=>{
   const preload=source(join(desktop,'assets/desktop-preload.cjs'));
-  const windows=source(join(desktop,'dist/sheet-windows.js'));
+  const windows=source(join(desktop,'dist/office-windows.js'));
   assert.match(preload,/sheetWindow/);
   assert.match(windows,/mokrew\/sheet-window/);
   assert.doesNotMatch(preload,/sheetCapture|mokrew\/sheet-capture/iu);

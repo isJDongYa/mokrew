@@ -46,11 +46,18 @@ export function localDiagramParts(kind:LocalDiagramKind,items:Entry[],drawingId:
       n('dsp:spPr',{},[n('a:xfrm',{},[n('a:off',{x,y}),n('a:ext',{cx,cy})]),n('a:prstGeom',{prst:geometry},[n('a:avLst')]),fill(paint),
         n('a:ln',{},[n('a:noFill')])]),...(label?[text('dsp:txBody',label)]:[])]);
   }
-  function connector(r:Rect,parent:number){
+  let modelOrder=0;
+  function presentation(association:string,name:string){
+    const id=uid();
+    points.push(n('dgm:pt',{modelId:id,type:'pres'},[n('dgm:prSet',{presAssocID:association,presName:name})]));
+    edges.push(edge('presParOf',view,id,modelOrder++));
+    return id;
+  }
+  function connector(r:Rect,parent:number,transition:string){
     const source=boxes[parent];if(!source)return;
     const left=source.x+source.w,mid=left+(r.x-left)/2;
     const y=source.y+source.h/2,end=r.y+r.h/2;
-    const line=(x:number,y:number,w:number,h:number)=>lines.push(shape(uid(),'rect',{x,y,w,h},'7992A9'));
+    const line=(x:number,y:number,w:number,h:number)=>lines.push(shape(presentation(transition,'parTrans'),'rect',{x,y,w,h},'7992A9'));
     line(left,y,mid-left,16600);line(mid,Math.min(y,end),16600,Math.abs(end-y)+16600);
     line(mid,end,r.x-mid,16600);
   }
@@ -61,7 +68,7 @@ export function localDiagramParts(kind:LocalDiagramKind,items:Entry[],drawingId:
       n('dgm:pt',{modelId:par,type:'parTrans',cxnId:link}),n('dgm:pt',{modelId:sib,type:'sibTrans',cxnId:link}),
       n('dgm:pt',{modelId:label,type:'pres'},[n('dgm:prSet',attrs)]));
     edges.push(edge('parOf',nodes[parent]??root,id,orders[i]!,{modelId:link,parTransId:par,sibTransId:sib}),
-      edge('presOf',id,label,0),edge('presParOf',view,label,i*2));
+      edge('presOf',id,label,0),edge('presParOf',view,label,modelOrder++));
     let r:Rect;
     if(kind==='mind'){
       const column=width/depthCount;
@@ -69,14 +76,12 @@ export function localDiagramParts(kind:LocalDiagramKind,items:Entry[],drawingId:
       const row=items.slice(0,i).filter(item=>item.depth===entry.depth).length;
       const h=Math.min(480000,height/rows*.76);
       r={x:column*(entry.depth+.06),y:height*(row+.5)/rows-h/2,w:column*.88,h};
-      connector(r,parent);
+      connector(r,parent,par);
     }else{
       const gap=width/items.length;
       r={x:(i+.075)*gap,y:height*.22,w:gap*.85,h:height*.56};
       if(i<items.length-1){
-        const arrow=uid();
-        points.push(n('dgm:pt',{modelId:arrow,type:'pres'},[n('dgm:prSet',{presAssocID:sib,presName:'sibTrans'})]));
-        edges.push(edge('presParOf',view,arrow,i*2+1));
+        const arrow=presentation(sib,'sibTrans');
         lines.push(shape(arrow,'rightArrow',{x:r.x+r.w,y:height*.42,w:gap*.15,h:height*.16},'708DA6'));
       }
     }

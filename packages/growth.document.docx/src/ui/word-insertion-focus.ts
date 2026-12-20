@@ -44,12 +44,13 @@ export function planWordInsertion(context: WordEditingContext, data: Fields, mut
     const local = (caption: Caption) => officeLabel(app, caption);
     let placed: WordHistorySelection | undefined;
     function place(id: string, offset = 0, dialog?: Element | null) {
+      if (dialog !== undefined && !wordNodes.has(id)) return;
       const after = wordParagraphSelection(id, offset, offset);
       placed = after;
       const focus = () => {
         if (!lifetime.aborted && context.document?.revision === revision && wordEditable() && wordNodes.has(id)) context.place(after,true);
       };
-      if (dialog) dialog.addEventListener('close', focus, { once: true });
+      if (dialog) dialog.addEventListener('close', focus, { once: true, signal: lifetime });
       else if (dialog === null) focus();
       else context.place(after,true);
     }
@@ -64,7 +65,7 @@ export function planWordInsertion(context: WordEditingContext, data: Fields, mut
       if (newNote) {
         const entry = list(context.model[newNote.type+'s']).find(note => !newNote.previous.has(note.id));
         const id = entry && wordNoteParagraphId(newNote.type, text(entry.id), 0);
-        if (id && wordNodes.has(id)) place(id, text(wordNodes.get(id)?.text).length, settings());
+        if (id) place(id, text(wordNodes.get(id)?.text).length, settings());
       }
       const operations = mutation.kind === 'document.batch' ? list(mutation.commands) : [mutation];
       const field = operations.at(-1);
@@ -72,6 +73,13 @@ export function planWordInsertion(context: WordEditingContext, data: Fields, mut
       if (field?.kind === 'word.insertField' && typeof field.offset === 'number' && typeof field.result === 'string'
           && operations.slice(0, -1).every(item => item.kind === 'word.insertBookmark')) {
         place(text(field.paragraphId), field.offset + field.result.length, settings());
+      }
+      if (field?.kind === 'word.insertHeadingContents' && !field.manual && !field.contentsPage) {
+        if (operations.length === 1 && field.before) place(text(field.afterParagraphId), 0, settings());
+        const prior = operations[0];
+        if (operations.length === 2 && prior?.kind === 'word.splitAtSelection' && prior.paragraphId === field.afterParagraphId) {
+          place(text(prior.newParagraphId), 0, settings());
+        }
       }
     }
 
@@ -130,7 +138,7 @@ export function planWordInsertion(context: WordEditingContext, data: Fields, mut
         window.getSelection()?.removeAllRanges();
         context.selection.selectWord(frame);
         frame.focus({preventScroll:true});
-        if (frame.hasAttribute('data-word-group-member') && mutation.kind==='word.insertShape') context.chooseGroup(frame);
+        if (frame.hasAttribute('data-word-group-member') && ['word.insertShape', 'word.insertCanvas'].includes(text(mutation.kind))) context.chooseGroup(frame);
         else {
           context.activateDrawing(frame.hasAttribute('data-word-picture') ? 'picture' : 'word-text-box');
         }

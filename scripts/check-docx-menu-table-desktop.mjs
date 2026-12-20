@@ -31,6 +31,10 @@ async function titleMenu(c,d,rows){
 }
 export async function checkNativeTable(c){
   const key=process.env.MOKREW_DOCX_SCENARIO,mode=key.substring('nativeGrid'.length);
+  if(['Draw','Rectangle','Diagonal','Headers','Guides','Properties'].includes(mode)){
+    const {gridTools}=await import('./check-docx-grid-tools-desktop.mjs');
+    return gridTools(c,mode);
+  }
   if(mode==='Fit'||mode==='Distribute'){
     const ids=mode==='Fit'?{'UI-B060':259,'UI-B061':260}:{'UI-B063':262,'UI-B064':263};
     return runNativeMenu(c,key,(press,rows)=>(mode==='Fit'?checkAuto:checkDistribute)({...c,

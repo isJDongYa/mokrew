@@ -1,20 +1,15 @@
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
-import { installed, packageFile } from '../../document-check.mjs';
+import { XsdValidator, XmlDocument } from '../../docx-declarations.mjs';
+import { installed } from '../../document-check.mjs';
+import {sampleWav} from '../../docx-shared-resources.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync,strFromU8,strToU8} from 'fflate';
-import {source,main,open,append,out,pack,sha,record,edit,at,attr,tree,exact} from './fixture.mjs';
+import {source,main,open,append,out,pack,sha,record,edit,at,tree,exact} from './fixture.mjs';
 import {makePackage,paragraph} from '../../docx-wml-roots.mjs';
 const { readOoxmlArchive } = await installed('document/dist/opc/opc/package.js');
 const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
 const { validateOoxmlSchema,ooxmlSchemaProfile,readOoxmlSchemaDefinition } = await installed('document/dist/opc/ooxml/schemaValidation.js');
-// The schema resolver is registered in the installed document module's
-// WASM instance. A second copy cannot resolve the imports in a wrapper XSD.
-const resolveDependency = createRequire(packageFile('document/package.json')).resolve;
-const { XsdValidator, XmlDocument } = await import(pathToFileURL(resolveDependency('libxml2-wasm')));
-
 const xsi='http://www.w3.org/2001/XMLSchema-instance',custom='urn:sample:typed-drawing';
 const guid='{12345678-ABCD-0099-0000-000000000001}';
 const control='<u:control xsi:type="a:CT_AnimationElementChoice"><a:chart bldStep="series" seriesIdx="4"/></u:control>';
@@ -35,7 +30,7 @@ function fixture(family,fragment,misplaced=false){
    '<Relationship Id="music" Type="'+rel+'/audio" Target="https://example.invalid/music.wav" TargetMode="External"/>'+
    '<Relationship Id="video" Type="'+rel+'/video" Target="https://example.invalid/movie.mp4" TargetMode="External"/>'+
    '<Relationship Id="wave" Type="'+rel+'/audio" Target="media/sample.wav"/></Relationships>');
- content['word/media/sample.wav']=Buffer.from('524946462600000057415645666d74201000000001000100401f0000401f00000100080064617461020000008080','hex');
+ content['word/media/sample.wav']=sampleWav();
  content['[Content_Types].xml']=strToU8(strFromU8(content['[Content_Types].xml']).replace('</Types>','<Override PartName="/word/media/sample.wav" ContentType="audio/wav"/></Types>'));
  return pack(content);
 }

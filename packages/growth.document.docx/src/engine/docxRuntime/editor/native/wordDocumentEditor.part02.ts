@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { replaceBookmarkTarget } from '@mokrew/docx-shared/bookmark-fields';
+import {wordFieldBookmark} from '@mokrew/docx-shared/field-syntax';
 import { commentDurableId as normalizeDurableId } from '../../wordDurableId.js';
 import { docxStage } from '../../diagnostics.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part02.mjs
@@ -259,15 +259,22 @@ function deleteWordBookmark(context, bookmarkId, rename?: string) {
         const name=validatedWordBookmarkName(rename);
         const ns=context.wordNamespace;
         const previous=getOoxmlAttribute(starts[0],ns,'name');
-        const replace = code => replaceBookmarkTarget(code, target =>
-            target.toLowerCase() === previous?.toLowerCase() ? name : undefined);
+        const reference=code=>{
+            const target=wordFieldBookmark(code);
+            return target?.name.toLowerCase()===previous?.toLowerCase()?target:undefined;
+        };
         setOoxmlAttribute(starts[0],wordName(context,'name'),name);
         for(const [kind,key] of [['hyperlink','anchor'],['fldSimple','instr']]) {
             for(const element of findOoxmlElements(context.root,ns,kind)) {
                 const value=getOoxmlAttribute(element,ns,key);
-                const next=kind==='hyperlink'
-                    ? value && value.toLowerCase()===previous?.toLowerCase() ? name : value
-                    : value && replace(value);
+                if (!value) continue;
+                if (kind==='hyperlink' && element.attributes.some(a=>a.name.localName==='id' &&
+                    [OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes].includes(a.name.namespaceUri))) continue;
+                const target=kind==='hyperlink'
+                    ? value.toLowerCase()===previous?.toLowerCase()?{start:0,end:value.length}:undefined
+                    : reference(value);
+                if (!target) continue;
+                const next=value.slice(0,target.start)+name+value.slice(target.end);
                 if(next!==value) setOoxmlAttribute(element,wordName(context,key),next);
             }
         }
@@ -275,8 +282,15 @@ function deleteWordBookmark(context, bookmarkId, rename?: string) {
             let parts=[];
             const flush=()=>{
                 const code=parts.map(n=>n.value).join('');
-                const next=replace(code);
-                if (next!==code) parts.forEach((n,i)=>n.value=i===0?next:'');
+                const target=reference(code);
+                let at=0;
+                if (target) for (const part of parts) {
+                    const end=at+part.value.length;
+                    if (target.start<end && target.end>at)
+                        part.value=(target.start>=at?part.value.slice(0,target.start-at)+name:'')+
+                            part.value.slice(Math.max(0,target.end-at));
+                    at=end;
+                }
                 parts=[];
             };
             // Generated TOCs put PAGEREF runs inside w:hyperlink. A field

@@ -1,4 +1,5 @@
-import { findBackground, pictureCorrection, sharpenPicture, stampPicture } from '@mokrew/pptx-shared/pptx-picture-effects';
+import { findBackground, pictureCorrection, sharpenPicture } from '@mokrew/document/drawing/picture-effects';
+import { stampPicture } from '@mokrew/pptx-shared/pptx-picture-effects';
 import type { Image, SKRSContext2D } from '@napi-rs/canvas';
 import { PPTX_PICTURE_MAXIMUM_AXIS } from '../ast/pictureBatch.js';
 import { decodePptxStaticPicture, pptxPictureCanvas } from './pictureRaster.js';

@@ -233,7 +233,7 @@ for (const [name, adjustment] of Object.entries({
 }
 
 test('Automatic deskew estimates opposite angles separately and leaves a blank unchanged', async () => {
-  const { pictureCorrection } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/pptx-shared/dist/pptx-picture-effects.js')));
+  const { pictureCorrection } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/drawing/picture-effects.js')));
   for (const angle of [-14, -6.4, 0, 3.7, 18, null]) {
     const ctx = createCanvas(600, 420).getContext('2d');
     ctx.fillStyle = 'white'; ctx.fillRect(0,0,600,420);

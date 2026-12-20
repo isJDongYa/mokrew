@@ -52,9 +52,17 @@ export function saveOfficeVersionCopy(app: Workbench, scope: Fields, source: Sou
     kind: 'save', path: source.path, name: source.name.replace(/(\.[^.]+)$/u, suffix + '$1'),
     workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined, title: label, accept: label,
     async confirm([path]) {
-      saved = await app.api('document.save', {
-        ...scope, path, copy: kind, revision: source.revision, ...(backup ? { version: backup.version } : {}),
-      }, signal);
+      if (kind==='word-backup' && path===source.path)
+        throw new Error(local(['请选择与当前文档不同的副本路径。','Choose a different path for the recovered copy.']));
+      try {
+        saved = await app.api('document.save', {
+          ...scope, path, copy: kind, revision: source.revision, ...(backup ? { version: backup.version } : {}),
+        }, signal);
+      } catch(error) {
+        if (kind==='word-backup' && error instanceof Error && /\bEEXIST\b/u.test(error.message))
+          throw new Error(local(['已有同名文件。请更换副本名称或保存位置。','A file with this name already exists. Choose another name or location.']));
+        throw error;
+      }
     },
     async accepted() { if (saved) await opened(saved.path) },
   });
@@ -67,7 +75,7 @@ export type VersionPreview = (context: {
 
 export function openOfficeFileVersions(app: Workbench, scope: Fields, source: Source, signal: AbortSignal,
   opened: (path: string) => Promise<void>, options: 'xlsx' | 'pptx' |
-    { format: 'docx'; compare: (version: string) => void; page?: WordVersionPage; preview: VersionPreview }): HTMLDialogElement | undefined {
+    { format: 'docx'; compare?: (version: string) => void; page?: WordVersionPage; preview: VersionPreview }): HTMLDialogElement | undefined {
   const { format, compare, page, preview } = typeof options === 'string' ? { format: options } : options;
   if (signal.aborted || document.querySelector('.word-file-versions[open]')) return;
   const local = (label: Caption) => officeLabel(app, label);

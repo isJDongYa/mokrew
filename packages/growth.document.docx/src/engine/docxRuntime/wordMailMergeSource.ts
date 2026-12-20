@@ -13,11 +13,13 @@ export const wordRecipientRoles = [
 type RecipientRole = typeof wordRecipientRoles[number];
 type WordMergeTable = { columns: string[]; records: string[][] };
 type MergeMappings = Record<string, string>;
+type HeaderProblem = { field: number; column: number; reason: 'missing-column' | 'different-name' };
 export type WordMailMergeSource = { kind: 'missing' | 'external' | 'unsupported'; sourceName: string } | {
+  headerProblems?: HeaderProblem[];
   kind: 'table'; sourceName: string; partPath: string; columns: string[]; records: string[][]; mappings: MergeMappings; recipientProblem?: WordRecipientProblem; recipientRules?: WordRecipientRule[]; excludedRecords?: number[];
 };
 type WordPackage = WordMergePartReader & { readBuffer(path: string): Uint8Array | null };
-type NativeMergeSettings = { odso?: { recipientProblem?: WordRecipientProblem; fieldMappings?: Array<{ name?: string; column?: number; mappedName?: string }> } };
+type NativeMergeSettings = { headerSource?: { id: string }; odso?: { recipientProblem?: WordRecipientProblem; fieldMappings?: Array<{ name?: string; column?: number; mappedName?: string }> } };
 const knownRoles = new Set<string>([...wordRecipientRoles, 'Courtesy Title']);
 
 const roleAliases: Partial<Record<RecipientRole, string[]>> = {
@@ -144,22 +146,32 @@ export function parseWordMailMergeSource(pkg: WordPackage, settingsRoot: any, se
   try { table = parseWordMergeTable(bytes, sourceName, delimiter); } catch { return { kind: 'unsupported', sourceName }; }
   const mappings = defaultWordMergeMappings(table.columns);
   const native = merger.odso?.fieldMappings ?? [];
+  const headerProblems: HeaderProblem[] = [];
   const olderEchoMapping = native.length === 24 && native[0]?.mappedName === 'Title';
   for (const [index, entry] of native.entries()) {
     const named = table.columns.find(column => columnKey(column) === columnKey(entry.name ?? ''));
-    const column = named ?? (typeof entry.column === 'number' ? table.columns[entry.column] : undefined);
+    const positional = typeof entry.column === 'number' ? table.columns[entry.column] : undefined;
+    // An explicitly attached header is never fetched on open. Compare the
+    // declared field positions with the table already supplied in the package.
+    if (merger.headerSource && entry.column !== undefined) {
+      if (positional === undefined) headerProblems.push({field:index,column:entry.column,reason:'missing-column'});
+      else if (entry.name && named !== positional) headerProblems.push({field:index,column:entry.column,reason:'different-name'});
+    }
+    const column = named ?? positional;
     const role = olderEchoMapping && entry.mappedName === 'Courtesy Title' ? 'Courtesy Title'
       : predefinedRole.get(matchingRoleKey(entry.mappedName ?? '')) ?? wordRecipientRoles[index] ?? entry.mappedName;
     if (!role) continue;
     if (column) mappings[role] = column;
     else if (Object.hasOwn(mappings, role)) delete mappings[role];
   }
+  const parsed = { kind: 'table' as const, sourceName, partPath, ...table, mappings,
+    ...(headerProblems.length ? { headerProblems } : {}) };
   if (merger.odso?.recipientProblem) {
-    return { kind: 'table', sourceName, partPath, ...table, mappings, recipientProblem: merger.odso.recipientProblem };
+    return { ...parsed, recipientProblem: merger.odso.recipientProblem };
   }
   const recipientRules = parseWordRecipientRules(pkg, settingsPart, odso);
   const excludedRecords = wordExcludedRecipients(table.records, recipientRules);
-  return { kind: 'table', sourceName, partPath, ...table, mappings,
+  return { ...parsed,
     ...(recipientRules.length ? { recipientRules, excludedRecords } : {}) };
 
 }

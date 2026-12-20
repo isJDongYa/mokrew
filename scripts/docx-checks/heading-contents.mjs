@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
-import { headingContents, headingContentsFixtures, previousContents } from '../docx-heading-contents-cases.mjs';
+import { headingContents, headingContentsFixtures, previousContents, linkedContentsPages } from '../docx-heading-contents-cases.mjs';
 
 const checkFiles = documentCheck('docx', 'heading-contents');
 const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
@@ -70,7 +70,7 @@ test('DOCX-E208 inserts a native multi-paragraph contents field from Heading 1â€
   }
   const xml = verifyNativeParts(archive);
   assert.match(xml, /<w:docPartGallery w:val="Table of Contents"\/>/u);
-  assert.match(xml, /w:instr="PAGEREF _Toc[0-9A-F]+"|w:instr="PAGEREF _Toc[0-9A-F]+ \\h"/u);
+  assert.deepEqual(linkedContentsPages(xml), headingContents.map(([, page]) => page));
   writeFileSync(join(savedRoot, 'heading-contents-native-saved.docx'), archive);
 });
 
@@ -110,4 +110,43 @@ test('DOCX-E210 rebuilds the existing native TOC from current outline entries us
   assert.ok(word.blocks.some(block => block.text === 'Published contents'));
   assert.ok(word.blocks.some(block => block.text === 'Appendix alarm contacts'));
   assert.doesNotMatch(verifyNativeParts(archive), /Tide board instructions \(old\)|Permit issuing procedure \(old\)/u);
+});
+
+test('TOC layout previews a collapsed paragraph split and inserts at that point in one transaction',()=>{
+  const session=open(file,bytes);
+  const before=session.ast(),source=before.word.blocks.find(block=>block.text==='Placement for new contents');
+  const offset='Placement '.length;
+  const split={kind:'word.splitAtSelection',paragraphId:source.id,startOffset:offset,endOffset:offset,newParagraphId:'word:para:CDCDA011'};
+  const insert={kind:'word.insertHeadingContents',afterParagraphId:source.id,depth:2,pagination:pages(session)};
+  const batch=(...commands)=>({kind:'document.batch',commands});
+  for(const rejected of [batch(split),batch({...split,endOffset:offset+1},insert),batch(split,{...insert,before:true}),
+    batch(split,{...insert,afterParagraphId:before.word.blocks[0].id}),batch(split,insert,insert),
+    batch(split,{kind:'word.setParagraph',paragraphId:source.id,text:'BAD'})]){
+    assert.throws(()=>session.previewWordFieldLayout(rejected),/pagination field/u);
+    assert.equal(session.ast(),before);
+  }
+  const command=batch(split,insert);
+  const verify=word=>{
+    const start=word.blocks.findIndex(p=>p.id===source.id);
+    const end=word.blocks.findIndex(p=>p.id===split.newParagraphId);
+    assert.equal(word.contentsTables.length,2);
+    assert.equal(word.blocks[start].text,source.text.slice(0,offset));
+    assert.equal(word.blocks[end].text,source.text.slice(offset));
+    assert.ok(end>start+1);
+    assert.deepEqual(word.blocks.slice(start+1,end).map(p=>p.id),word.contentsTables[1].paragraphIds);
+    return word.blocks.map(p=>[p.styleId,p.text]);
+  };
+  const staged=verify(session.previewWordFieldLayout(command).word);
+  assert.equal(session.ast(),before);assert.deepEqual(session.serialize(),bytes);
+  assert.throws(()=>session.apply(batch(split,{...insert,depth:10})),/depth/u);
+  assert.equal(session.ast(),before);assert.equal(session.state().cursor,0);
+  session.apply(command);
+  assert.equal(session.state().cursor,1);
+  assert.deepEqual(verify(session.ast().word),staged);
+  assert.ok(session.undo());assert.deepEqual(session.serialize(),bytes);
+  assert.ok(session.redo());const saved=session.serialize();
+  const reopened=open(file,saved);
+  assert.deepEqual(verify(reopened.ast().word),staged);
+  verifyNativeParts(saved);
+  reopened.close();session.close();
 });

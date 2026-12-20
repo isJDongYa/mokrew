@@ -134,6 +134,30 @@ function renderSelection(options: Inspector): void {
         fields.append(row);
         numericField(valueCaption, offset, { min: -100_000, max: 100_000, precision: 1000 }, valid, commitPosition);
       }
+      if (picture.compatibilityMode !== 'vml') {
+        const origin = documentRoot.querySelector('[data-word-floating-origin="' + CSS.escape(id) + '"]');
+        for (const [key,caption] of [
+          ['allowOverlap', ['允许重叠', 'Allow overlap']],
+          ['layoutInCell', ['单元格内布局', 'Layout in table cell']],
+        ] as const) {
+          const field = element('input');
+          const label = local(caption);
+          field.type = 'checkbox';
+          field.setAttribute('aria-label',label);
+          field.dataset.wordAnchorOption = key;
+          field.checked = anchor[key] !== false;
+          field.disabled = disabled || (key === 'layoutInCell' && !origin?.closest('td,th'));
+          field.addEventListener('change', () => {
+            const next = field.checked;
+            field.checked = anchor[key] !== false;
+            if (!valid() || !current() || field.disabled) return;
+            app.act(() => apply({ kind: 'word.setImageProperties', drawingId: id, [key]: next }));
+          });
+          const row = element('label','word-inspector-reference setting-checkbox');
+          row.append(element('span','',label),field);
+          fields.append(row);
+        }
+      }
       const wrap = button(local(['图片环绕方式', 'Picture wrapping']), event => {
         if (current() && valid()) app.popups.menu(event.currentTarget as HTMLElement, wordPictureWrapActions(wordView, picture, true));
       }, 'text-wrap');
@@ -230,7 +254,7 @@ export function renderWordInspector(options: Inspector): void {
   for (const item of list(wordPackage.invalidExternalUris).slice(0, 5)) {
     property(['外部关系的 URI 无效', 'Invalid external relationship URI'], [item.part, item.id, item.target].map(text).filter(Boolean).join(' · '));
   }
-  wordAuxiliaryProperties(wordPackage, property, local);
+  wordAuxiliaryProperties(wordPackage, word, property, local);
   const editableRanges = list(word.editableRanges);
   for (const range of editableRanges) {
     const start = obj(range.start), end = obj(range.end);
@@ -262,9 +286,6 @@ export function renderWordInspector(options: Inspector): void {
   for (const revision of list(word.legacyNumberingRevisions).slice(0, 10)) {
     property(['旧式编号修订', 'Legacy numbering revision'], [revision.original, revision.author].map(text).filter(Boolean).join(' · '));
   }
-  property(['邮件合并数据源', 'Mail merge data source'], text(obj(settings.mailMerge).dataSourcePartPath));
-  property(['邮件合并表头源', 'Mail merge header source'], text(obj(settings.mailMerge).headerSourcePartPath));
-  property(['Web 设置部件', 'Web settings part'], text(obj(word.webSettings).partPath));
   for (const item of list(settings.documentVariables).slice(0, 10)) {
     const name = text(item.name);
     if (name) property([name, name], text(item.value));

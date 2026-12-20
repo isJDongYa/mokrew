@@ -15,6 +15,7 @@ import { bindWordPaperKeys, type WordKeyActions } from './word-paper-keys.js';
 
 export type SelectionHost = TargetHost & FormatPreviewHost & TableNavigationHost & TextDropHost & {
   keys: WordKeyActions;
+  extend(event:PointerEvent): ((end:PointerEvent)=>void) | undefined;
   wordCarets: WeakMap<HTMLElement, number>;
   readonly story: boolean;
   readonly composing: boolean;
@@ -80,6 +81,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
     if (object.dataset.wordPicture) host.activate('picture');
   }
 
+  let extendWordSelection: ReturnType<SelectionHost["extend"]>;
   let wordPointerCell: HTMLTableCellElement | undefined;
   let lastPaperClick: { id: number; x: number; y: number } | undefined;
   documentRoot.addEventListener('pointerdown', event => {
@@ -92,6 +94,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
     if ((event.button === 2 || event.altKey) && wordFloatingObjectsAt(event.clientX, event.clientY)
       .some(object => object.hasAttribute('data-selected'))) event.preventDefault();
     if (event.button !== 0) return;
+    extendWordSelection = wordEditable() && !host.story && !host.brush && !host.composing ? host.extend(event) : undefined;
     host.beginPointer(Boolean(event.target.closest('[data-word-story]')), event.target);
     lastPaperClick = { id: event.pointerId, x: event.clientX, y: event.clientY };
     const target = wordCell(event.target);
@@ -124,6 +127,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
   const cancelTablePreview = () => {
     clearTablePreview();
     wordPointerCell = undefined;
+    extendWordSelection = undefined;
     lastPaperClick = undefined;
   };
   view.addEventListener('pointerup', event => {
@@ -137,6 +141,9 @@ export function mountWordPaperSelection(host: SelectionHost) {
     if (event.button !== 0) return;
     const start = lastPaperClick;
     lastPaperClick = undefined;
+    const extend=extendWordSelection;
+    extendWordSelection=undefined;
+    if (wordEditable()) extend?.(event);
     const paragraph = wordInputTarget(event.target);
     if (paragraph) {
       const range = paper.caretRangeFromPoint(event.clientX, event.clientY);
@@ -192,7 +199,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
       if (blank && !page) {
         host.formatBar?.();
         clearWordInactiveSelection();
-        if (host.focus.equation || wordTarget.picture || wordTarget.chart || wordTarget.diagram || wordTarget.shape || wordTarget.textBox || wordTarget.cellRange) {
+        if (host.focus.equation || wordTarget.picture || wordTarget.attachment || wordTarget.chart || wordTarget.diagram || wordTarget.shape || wordTarget.textBox || wordTarget.cellRange) {
           host.focus.equation = undefined;
           for (const key of Object.keys(wordTarget) as (keyof WordSelection)[]) delete wordTarget[key];
           documentRoot.querySelectorAll(':is([data-word-picture],[data-word-graphic],[data-word-equation-ordinal])[data-selected]')

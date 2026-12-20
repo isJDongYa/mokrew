@@ -1,9 +1,8 @@
+import { wordReviewBalloons } from './word-review-balloons.js';
 import { wordRevisionAuthors, wordRevisionForMember, wordRevisionMembers, wordLogicalRevisions } from '@mokrew/docx-shared/revision-selection';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { officeLabel } from '@mokrew/workbench/ui/values';
-import { stringValue, records, object } from '@mokrew/contracts/field-values';
-import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { stringValue, records, object, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export const wordReviewModes = [
@@ -106,6 +105,8 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     }
     return color;
   }
+
+  const balloons = wordReviewBalloons(app,doc,kind=>label(kinds[kind]??['修订','Change']),colorFor,changeVisibility);
 
   function paint(node: HTMLElement, printMarkup = false): void {
     const author = node.dataset.wordRevisionAuthor ?? '';
@@ -339,6 +340,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
         run:()=>showAuthors(anchor,revisions,comments,refresh)},
       {label:label(['审阅时间','Review dates']),disabled:!canFilterDates(revisions),
         run:()=>showDates(anchor,revisions,refresh)},
+      balloons.menu(),
       {label:label(['显示所有标记','Show all markup']),separated:true,run:()=>{
         hidden.clear();hiddenKinds.clear();fromDate=toDate='';
         save();repaint(revisions,refresh);
@@ -383,7 +385,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   const title=element('strong');
   const header=element('header');
   const sizes = new Map<string,string>();
-  const hidePane=()=>{pane.remove();orientation=undefined};
+  const hidePane=()=>{pane.remove();balloons.close();orientation=undefined};
   const setOrientation=(value:typeof orientation)=>{
     if (orientation) sizes.set(orientation,orientation==='horizontal'?pane.style.height:pane.style.width);
     if (!value) hidePane();
@@ -398,7 +400,8 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     button(label(['水平','Horizontal']),()=>setOrientation('horizontal'),'panel-bottom'),
     button(label(['关闭审阅窗格','Close reviewing pane']),()=>setOrientation(undefined),'x'));
   pane.append(header,list);
-  function renderPane(workspace:HTMLElement,center:HTMLElement,revisions:Fields[],jump:(id:string,members:string[])=>void) {
+  function renderPane(workspace:HTMLElement,center:HTMLElement,revisions:Fields[],jump:(id:string,members:string[])=>void,
+    commentAnchors:()=>Parameters<typeof balloons.render>[2]) {
     if (mode === 'original-markup') {
       const ids = new Set(revisions.filter(visible).map(item => stringValue(item.id)));
       for (const node of doc.querySelectorAll<HTMLElement>('[data-word-original-changes]')) {
@@ -407,6 +410,8 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
         if (!shown) node.removeAttribute('data-word-revision-located');
       }
     }
+    if (balloons.active && marked()) balloons.render(center,revisions.filter(visible),commentAnchors(),jump);
+    else balloons.close();
     if (!orientation || !marked()) {pane.remove();return}
     const filtered=wordLogicalRevisions(revisions).filter(visible);
     pane.dataset.orientation=orientation;

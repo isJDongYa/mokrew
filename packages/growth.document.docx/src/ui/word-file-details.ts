@@ -1,8 +1,9 @@
+import { wordVersionPreview } from './word-version-preview.js';
+import { openOfficeFileVersions } from '@mokrew/document/ui/office-file-versions';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
-import { officeLabel } from '@mokrew/workbench/ui/values';
-import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Info = {
@@ -12,8 +13,8 @@ type Info = {
 };
 
 export function openWordFileDetails(app: Workbench, source: Info, content: Fields, signal: AbortSignal,
-  page: 'protection' | 'properties', encryptCopy: () => void, review?: () => void,
-  actions?: { diskSize?:()=>Promise<unknown>; rename?:(value:string)=>Promise<void> }): HTMLDialogElement | undefined {
+  page: 'protection' | 'properties', encryptCopy: (() => void) | undefined, review?: () => void,
+  actions?: { workspace?:string; rename?:(value:string)=>Promise<void> }): HTMLDialogElement | undefined {
   if (signal.aborted || document.querySelector('.word-file-details[open]')) return;
   const t = (label: Caption) => officeLabel(app, label);
   const pkg = object(content.wordPackage);
@@ -48,10 +49,13 @@ export function openWordFileDetails(app: Workbench, source: Info, content: Field
   ]);
   const footer = element('footer');
   if (page === 'properties') {
+    general.append(element('dt','muted',t(['格式','Format'])),
+      element('dd','',stringValue(pkg.expectedExtension).slice(1).toUpperCase() || '—'));
     const size=element('dd','','—');
     size.dataset.wordFileBytes='';
     general.append(element('dt','muted',t(['磁盘大小','Size on disk'])),size);
-    if (actions?.diskSize) void actions.diskSize().then(value=>{
+    if (source.path) void invoke(app,'file_inspect',{path:source.path},actions?.workspace,signal).then(result=>{
+      const value=object(result.value).size;
       if (!signal.aborted && size.isConnected && typeof value==='number' && Number.isSafeInteger(value) && value>=0) {
         size.dataset.wordFileBytes=String(value);
         size.textContent=value.toLocaleString()+' '+t(['字节','bytes']);
@@ -100,7 +104,7 @@ export function openWordFileDetails(app: Workbench, source: Info, content: Field
   if (page === 'protection') {
     body.append(element('p', 'muted', t(['设置打开密码会另存一份加密副本，当前文件保持原样。','An open password is applied to a separate copy. The current file stays intact.'])));
     if (review) footer.append(textButton(t(['前往审阅','Go to Review']), () => { dialog.close(); review() }, 'file-pen-line'));
-    footer.append(textButton(t(['密码加密','Encrypt with password']), () => { dialog.close(); encryptCopy() }, 'lock'));
+    if (encryptCopy) footer.append(textButton(t(['密码加密','Encrypt with password']), () => { dialog.close(); encryptCopy() }, 'lock'));
   }
   footer.append(button(t(['取消','Cancel']), () => dialog.close(), undefined, 'flat-button'));
   dialog.append(header, body, footer);
@@ -110,4 +114,11 @@ export function openWordFileDetails(app: Workbench, source: Info, content: Field
   document.body.append(dialog);
   dialog.showModal();
   return dialog;
+}
+
+export function inspectBackgroundWord(app: Workbench, scope: Fields & {workspace?: string}, source: Info & {revision: number},
+  content: Fields, signal: AbortSignal, page: 'properties' | 'history', open: (path: string) => Promise<void>) {
+  return page === 'properties'
+    ? openWordFileDetails(app, source, content, signal, page, undefined, undefined, {workspace: scope.workspace})
+    : openOfficeFileVersions(app, scope, source, signal, open, {format:'docx', preview:wordVersionPreview, page});
 }

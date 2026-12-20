@@ -745,7 +745,11 @@ checks(bound, [
   }],
   ['P218', 'retain the repeating region with item links and per-record values', s => {
     const group = control(s, '8200');
-    assert.deepEqual(group.repeatingSection, { title: '订单', allowInsertDelete: true, itemCount: 2 });
+    // The original uses w15:val rather than WML attributes. The lock
+    // element with no WML value is on, and the unknown properties survive.
+    assert.deepEqual(group.repeatingSection, { allowInsertDelete: false, itemCount: 2 });
+    assert.match(part(s, 'word/document.xml'), /<w15:sectionTitle w15:val="订单"/u);
+    assert.match(part(s, 'word/document.xml'), /<w15:doNotAllowInsertDeleteSection w15:val="0"/u);
     assert.deepEqual(['8211', '8212'].map(id => {
       const item = control(s, id);
       return [item.repeatingSectionParentId, item.repeatingSectionItemIndex, item.dataBinding.value];

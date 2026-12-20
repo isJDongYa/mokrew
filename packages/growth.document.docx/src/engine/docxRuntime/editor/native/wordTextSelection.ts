@@ -9,6 +9,7 @@ import { cloneOoxmlNode, cloneWordElement, containsNode, descendantFieldControlT
 import { requireParagraph, requireTable } from './wordDocumentEditor.part04.js';
 import { createEditableRunNode, createParagraph, deletedWordRun, revisionRuns, usedWordRevisionIds, validatedRevisionMetadata,
   wordRevisionElement, wordVisibleTextValue } from './wordDocumentEditor.part05.js';
+import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
 import { directWordChild, ensureWordChild, findParent, insertAfter, isWord, removeNode, requireWordDrawing, wordAttribute, wordElement } from './wordDocumentEditor.part09.js';
 
@@ -282,56 +283,126 @@ function replaceFoundRanges(context, command) {
   }
 }
 function phoneticGuide(context, source, props, command) {
-  const range = split(context, source, command.startOffset, command.endOffset);
-  const base = range.selection.map(wordVisibleTextValue).join('');
-  const guide = typeof command.guide === 'string' ? command.guide.trim() : '';
-  if (!base || !guide || base.length > 512 || guide.length > 512 || /[\r\n\t]/u.test(base + guide)) {
+  const {startOffset:start,endOffset:end}=command;
+  // A reading is not a second editable interval. Address it by the complete
+  // base range and leave all of its authored base runs in place.
+  let offset=0, existing;
+  for(const run of childOoxmlElements(source)){
+    const next=offset+wordVisibleTextLength(run);
+    const ruby=isWord(run,'r') && directWordChild(run,'ruby');
+    if(ruby && start<next && offset<end){
+      if(start!==offset || end!==next || childOoxmlElements(run).some(child=>child!==ruby&&!isWord(child,'rPr')))
+        throw new Error('请完整选择一组带注音的文字');
+      const base=directWordChild(ruby,'rubyBase');
+      if(!base || !childOoxmlElements(base).every(plainRun))throw new Error('此注音含有复杂基字内容');
+      existing={run,ruby,base};
+      break;
+    }
+    offset=next;
+  }
+  if(command.remove===true){
+    if(!existing || command.guide!==undefined)throw new TypeError('请完整选择要删除注音的文字');
+    source.children.splice(source.children.indexOf(existing.run),1,...existing.base.children);
+    return;
+  }
+  const range=existing?undefined:split(context,source,start,end,{keepAnchors:true});
+  const base=existing?wordVisibleTextValue(existing.base):range.selection.map(wordVisibleTextValue).join('');
+  const guide=typeof command.guide==='string'?command.guide.trim():'';
+  if(!base || !guide || base.length>512 || guide.length>512 || /[\r\n\t]/u.test(base+guide)) {
     throw new TypeError('Select one piece of Word text and provide its phonetic guide');
   }
-  const language = Intl.getCanonicalLocales(command.language || 'zh-CN')[0];
-  const run = createEditableRunNode(context, { text: base, ruby: {
-    alignment: command.alignment ?? 'center', fontSize: command.fontSize ?? 8, raise: command.raise ?? 0,
-    baseFontSize: command.baseFontSize ?? 11, language, annotationRuns: [{ text: guide }], baseRuns: [{ text: base }],
-  } });
-  const rubyBase = directWordChild(directWordChild(run, 'ruby'), 'rubyBase');
-  rubyBase.children = range.selection.filter(node => isWord(node, 'r'));
-  source.children = [...(props ? [props] : []), ...range.before, run, ...range.after];
+  const current=existing && directWordChild(existing.ruby,'rubyPr');
+  const val=key=>current && getOoxmlAttribute(directWordChild(current,key),context.wordNamespace,'val');
+  const half=(key,fallback)=>val(key)===undefined?fallback:Number(val(key))/2;
+  const language=Intl.getCanonicalLocales(command.language || val('lid') || 'zh-CN')[0];
+  const run=createEditableRunNode(context,{text:base,ruby:{
+    alignment:command.alignment ?? val('rubyAlign') ?? 'center',fontSize:command.fontSize ?? half('hps',8),
+    raise:command.raise ?? half('hpsRaise',0),baseFontSize:command.baseFontSize ?? half('hpsBaseText',11),
+    language,annotationRuns:[{text:guide}],baseRuns:[{text:base}],
+  }});
+  const ruby=directWordChild(run,'ruby');
+  if(existing){
+    const rt=directWordChild(existing.ruby,'rt');
+    const [annotation,extra]=rt?childOoxmlElements(rt):[];
+    const target=annotation && directWordChild(annotation,'t');
+    if(!current || !target || extra || !plainRun(annotation)
+      || childOoxmlElements(annotation).some(node=>node!==target&&!isWord(node,'rPr')))
+      throw new Error('复杂注音不能用单行读音覆盖');
+    const next=directWordChild(ruby,'rubyPr');
+    for(const [field,key] of [['alignment','rubyAlign'],['fontSize','hps'],['raise','hpsRaise'],['baseFontSize','hpsBaseText'],['language','lid']]){
+      if(command[field]===undefined)continue;
+      const prop=directWordChild(current,key);
+      if(!prop)throw new Error('注音属性不完整');
+      const value=getOoxmlAttribute(directWordChild(next,key),context.wordNamespace,'val');
+      setOoxmlAttribute(prop,ooxmlName(context.wordPrefix,'val',context.wordNamespace),value);
+    }
+    target.children=[{kind:'text',value:guide}];
+    return;
+  }
+  directWordChild(ruby,'rubyBase').children=range.selection.filter(node=>isWord(node,'r'));
+  source.children=[...(props?[props]:[]),...range.before,run,...range.after];
 }
 
 function dropCap(context, source, props, command) {
   const parent = findParent(context.root, source);
-  const lines = command.lines;
-  const variant = command.variant;
-  const spacing = command.spacing;
-  if (!parent || parent !== context.body || directWordChild(props ?? {children:[]}, 'framePr')
-    || !['drop','margin'].includes(variant) || !Number.isSafeInteger(lines) || lines < 2 || lines > 6
-    || !Number.isFinite(spacing) || spacing < 0 || spacing > 72) {
-    throw new TypeError('Word drop cap requires an ordinary body paragraph, 2–6 lines and 0–72 points of spacing');
+  const { lines, variant, spacing, fontFamily } = command;
+  if (!parent || parent !== context.body || props && directWordChild(props,'framePr')) {
+    throw new TypeError('Select the body paragraph following a drop cap or an ordinary body paragraph');
   }
-  const previous = childOoxmlElements(parent)[childOoxmlElements(parent).indexOf(source) - 1];
-  if (previous && isWord(previous,'p') && directWordChild(directWordChild(previous,'pPr') ?? {children:[]},'framePr')) {
-    throw new Error('This Word paragraph already has a framed initial');
+  assertStableWordParagraphMark(source);
+  const siblings = childOoxmlElements(parent);
+  const previous = siblings[siblings.indexOf(source)-1];
+  const frameProps = previous && isWord(previous,'p') && directWordChild(previous,'pPr');
+  const existing = frameProps && directWordChild(frameProps,'framePr');
+  if (existing) {
+    const type=getOoxmlAttribute(existing,context.wordNamespace,'dropCap');
+    if (!['drop','margin'].includes(type) || directWordChild(frameProps,'sectPr')
+      || childOoxmlElements(previous).some(node=>node!==frameProps && !plainRun(node))) {
+      throw new Error('The preceding frame is not an editable drop cap');
+    }
+    assertStableWordParagraphMark(previous);
+    if (variant==='none') {
+      const leading=directWordChild(frameProps,'pageBreakBefore');
+      if (leading && !directWordChild(ensureWordChild(context,source,'pPr',0),'pageBreakBefore')) {
+        insertWordPropertyChild(context,directWordChild(source,'pPr'),leading);
+      }
+      const initial=childOoxmlElements(previous).filter(plainRun);
+      source.children.splice(directWordChild(source,'pPr')?1:0,0,...initial);
+      removeNode(parent,previous);
+      return;
+    }
   }
-  const visible = wordVisibleTextValue(source);
-  const first = new Intl.Segmenter(undefined, {granularity:'grapheme'}).segment(visible)[Symbol.iterator]().next().value?.segment;
-  if (!first || !/^\p{L}/u.test(first) || first.length >= visible.length) {
-    throw new Error('A drop cap requires a paragraph beginning with a letter followed by text');
+  if (!['drop','margin'].includes(variant) || !Number.isSafeInteger(lines) || lines<2 || lines>10
+    || !Number.isFinite(spacing) || spacing<0 || spacing>72) {
+    throw new TypeError('Word drop cap requires 2–10 lines and 0–72 points of spacing');
   }
-  const range = split(context, source, 0, first.length);
-  const frame = createParagraph(context, [], undefined, command.frameParagraphId);
-  const frameProps = props ? cloneOoxmlNode(props) : wordElement(context,'pPr');
-  frameProps.children = frameProps.children.filter(node => !isWord(node,'sectPr'));
-  const attributes = { dropCap: variant, lines: String(lines), wrap: 'around', vAnchor: 'text', hAnchor: 'text',
-    hSpace: String(Math.round(spacing * 20)), x: '0', y: '0' };
-  const properties = wordElement(context,'framePr',Object.entries(attributes).map(([name,value]) => wordAttribute(context,name,value)));
-  frameProps.children.splice(directWordChild(frameProps,'pStyle') ? 1 : 0,0,properties);
-  if (props) {
-    const pageBreak = directWordChild(props,'pageBreakBefore');
+  if (fontFamily!==undefined) validateWordRunFormat({fontFamily});
+  let frame=previous, properties=existing;
+  if (!properties) {
+    const visible=wordVisibleTextValue(source);
+    const first=new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(visible)[Symbol.iterator]().next().value?.segment;
+    if (!first || !/^[\p{L}\p{N}\p{P}]/u.test(first) || first.length>=visible.length) {
+      throw new Error('A drop cap needs an initial letter, number or punctuation followed by text');
+    }
+    const range=split(context,source,0,first.length);
+    frame=createParagraph(context,[],undefined,command.frameParagraphId);
+    const style=props?cloneOoxmlNode(props):wordElement(context,'pPr');
+    style.children=style.children.filter(node=>!isWord(node,'sectPr'));
+    properties=ensureWordChild(context,style,'framePr');
+    for (const [name,value] of [['wrap','around'],['vAnchor','text']]) properties.attributes.push(wordAttribute(context,name,value));
+    const pageBreak=props && directWordChild(props,'pageBreakBefore');
     if (pageBreak) removeNode(props,pageBreak);
+    frame.children.push(style,...range.selection);
+    source.children=[...(props?[props]:[]),...range.before,...range.after];
+    parent.children.splice(parent.children.indexOf(source),0,frame);
   }
-  frame.children.push(frameProps, ...range.selection);
-  source.children = [...(props ? [props] : []), ...range.before, ...range.after];
-  parent.children.splice(parent.children.indexOf(source),0,frame);
+  for (const [name,value] of Object.entries({dropCap:variant,lines:String(lines),hSpace:String(Math.round(spacing*20)),
+    hAnchor:variant==='margin'?'page':'text'})) {
+    setOoxmlAttribute(properties,ooxmlName(context.wordPrefix,name,context.wordNamespace),value);
+  }
+  if (fontFamily!==undefined) for (const run of childOoxmlElements(frame).filter(plainRun)) {
+    patchRunProperties(context,ensureWordChild(context,run,'rPr',0),{fontFamily});
+  }
 }
 
 // The markup story keeps the old runs. Deleted paragraph marks join only in
@@ -501,6 +572,15 @@ function transformText(context, source, props, command) {
     }
     const range = split(context, source, startOffset, endOffset, { allowAnnotations: true, expectedLength: text.length });
     if (range.annotations.length) throw new Error('带书签或批注的段落不支持带圈字符。');
+    if (command.fontSize !== undefined) {
+      const format={fontSize:command.fontSize};
+      validateWordRunFormat(format);
+      for (const run of range.selection.filter(plainRun)) {
+        const properties=directWordChild(run,'rPr') ?? wordElement(context,'rPr');
+        if (!run.children.includes(properties)) run.children.unshift(properties);
+        patchRunProperties(context,properties,format);
+      }
+    }
     const field = wordElement(context,'fldSimple',[
       wordAttribute(context,'instr', ' EQ \\o\\ac(' + symbol + ',' + selected + ') '),
     ],range.selection);

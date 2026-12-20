@@ -1,3 +1,5 @@
+import { wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
+import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { checkDocxReadScope,type DocxReadAccess } from './access.js';
 import { wordLogicalRevisions, wordRevisionMembers } from '@mokrew/docx-shared/revision-selection';
 import { docxReadScopes as scopes, docxReviewModes, wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
@@ -20,6 +22,13 @@ const sha256Hex = (data: string | Uint8Array) => createHash('sha256').update(dat
 type Fields = Record<string, unknown>;
 
 type Run = Fields & { text: string; image?: DocxAgentDrawing; revision?: { id?: string; type?: string } };
+type ListLevel = Fields & {index:number};
+type ListSource = {
+  partPath:string;
+  instances:readonly {id:string;abstractId:string;linkedNumberingId?:string;
+    overrides:readonly {index:number;level?:ListLevel;startOverride?:number}[]}[];
+  abstracts:readonly {id:string;levels:readonly ListLevel[];numberingStyleLink?:string}[];
+};
 type Paragraph = Fields & {
   type: 'paragraph'; id: string; text: string; runs: readonly Run[];
   outlineLevel?: number; styleId?: string; paragraphFormat?: Fields;
@@ -27,7 +36,7 @@ type Paragraph = Fields & {
 type Cell = {
   id: string; parentContentControlId?: string; gridColumnIndex: number; colSpan?: number; verticalMerge?: string; blocks: readonly Block[];
 };
-type Row = { id: string; paraId?: string; parentContentControlId?: string; repeatHeader?: boolean; gridBefore?: number; gridAfter?: number; cells: readonly Cell[] };
+type Row = { id: string; paraId?: string; textId?: string; parentContentControlId?: string; repeatHeader?: boolean; gridBefore?: number; gridAfter?: number; cells: readonly Cell[] };
 type Table = {
   type: 'table'; id: string; parentContentControlId?: string; caption?: string; columnWidths: readonly number[]; rows: readonly Row[];
 };
@@ -42,6 +51,7 @@ export type DocxReadAst = DocxPackageView & {
   container: Parameters<typeof wordStories>[1];
   word: Omit<DocxAgentObjectWord, 'blocks'> & {
     blocks: readonly Block[]; sections: readonly Section[]; trackChanges?: boolean; revisions?: readonly unknown[];
+    numbering?:ListSource;
     editableRanges?: readonly (Fields & {editor?:string})[];
     settings?: { legacyCompatibility?: Record<string,boolean>; documentProtection?: { enforcement?: boolean; edit?: string } };
   };
@@ -54,18 +64,44 @@ type LocatedNode = { kind: 'paragraph'; node: Paragraph; location: Location }
 
 const identifiers = new Set(['section', 'paragraph', 'table', 'cell']);
 const paragraphProperties = ['alignment', 'leftIndent', 'rightIndent', 'startIndent', 'endIndent', 'firstLineIndent',
-  'hangingIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepWithNext', 'keepLines', 'widowControl', 'contextualSpacing', 'spaceBeforeAuto', 'spaceAfterAuto',
+  'hangingIndent', 'mirrorIndents', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepWithNext', 'keepLines', 'widowControl', 'contextualSpacing', 'spaceBeforeAuto', 'spaceAfterAuto',
   'spaceBeforeLines', 'spaceAfterLines', 'leftChars', 'rightChars', 'startChars', 'endChars', 'hangingChars', 'firstLineChars', 'bidi', 'wordWrap', 'kinsoku', 'overflowPunctuation', 'pageBreakBefore',
+  'topLinePunctuation', 'autoSpaceEastAsianLatin', 'autoSpaceEastAsianNumber', 'suppressAutoHyphens',
   'numberingId', 'numberingLevel', 'tabStops', 'borders', 'shading', 'textDirection', 'dropCap', 'suppressLineNumbers'];
 const textProperties = ['bold', 'italic', 'strike', 'underline', 'underlineStyle', 'underlineColor', 'fontFamily', 'fontSize',
   'asciiFont', 'highAnsiFont', 'eastAsiaFont', 'complexScriptFont', 'complexScriptFontSize', 'fontHint', 'rightToLeft',
   'color', 'themeColor', 'themeShade', 'themeTint', 'highlight', 'highlightName', 'styleId', 'href', 'linkTip', 'linkHistory', 'fieldId',
   'verticalAlign', 'complexBold', 'complexItalic', 'complexScript', 'hidden', 'capitalization', 'snapToGrid',
   'language', 'eastAsiaLanguage', 'bidiLanguage', 'characterSpacing', 'characterScale', 'position', 'kerning', 'openType', 'openTypeEnabled',
-  'scaling', 'fitWidth', 'emphasis', 'doubleStrike', 'glyphFill', 'glyphOutline', 'glyphShadow', 'glyphReflection', 'glyphGlow', 'glyphDepth'];
+  'scaling', 'fitWidth', 'border', 'eastAsianLayout', 'emphasis', 'doubleStrike', 'glyphFill', 'glyphOutline', 'glyphShadow', 'glyphReflection', 'glyphGlow', 'glyphDepth'];
 
 function pickProperties(record: Fields | undefined, keys: readonly string[]): Fields {
   return Object.fromEntries(keys.flatMap(key => record?.[key] === undefined ? [] : [[key, record[key]]]));
+}
+
+// Report only the requested level. A start override and a replacement
+// definition are separate sources, even when they occur on the same list.
+function listSources(sheet:ListSource|undefined, paragraph:Paragraph) {
+  if (!sheet || !paragraph.numberingId) return;
+  const index = paragraph.numberingLevel ?? 0;
+  const instance = sheet.instances.find(item=>item.id===paragraph.numberingId);
+  if (!instance) return;
+  const level = (item?:ListLevel) => item && ({
+    ...pickProperties(item,['index','format','customFormat','levelText','start','restartAfterLevel','legal',
+      'suffix','alignment','paragraphStyleId','legacy']),
+    paragraphFormat:pickProperties(item.paragraphFormat as Fields|undefined,paragraphProperties),
+    textStyle:pickProperties(item.textStyle as Fields|undefined,textProperties),
+    ...(item.picture?{picture:pickProperties(item.picture as Fields,['id','resourceId','width','height'])}:{}),
+  });
+  const abstract = sheet.abstracts.find(item=>item.id===instance.abstractId);
+  const override = instance.overrides.find(item=>item.index===index);
+  return {
+    partPath:sheet.partPath, abstractId:instance.abstractId, linkedNumberingId:instance.linkedNumberingId,
+    numberingStyleLink:abstract?.numberingStyleLink,
+    base:level(abstract?.levels.find(item=>item.index===index)),
+    override:override && {start:override.startOverride, level:level(override.level)},
+    effective:level(paragraph.numberingDefinition as ListLevel|undefined),
+  };
 }
 
 function isParagraph(block: Block): block is Paragraph {
@@ -165,16 +201,17 @@ function *headings(word: DocxReadAst['word']) {
   for (const entry of walkBody(word)) {
     if (entry.kind !== 'paragraph' || entry.node.outlineLevel === undefined ||
       entry.node.outlineLevel < 0 || entry.node.outlineLevel >= 9 || !entry.node.text.trim()) continue;
-    yield { ...summarizeBlock(entry.node), ...entry.location };
+    yield { ...summarizeBlock(entry.node), ...entry.location,
+      ...(entry.node.listMarker ? {listMarker:pickProperties(entry.node.listMarker as Fields,['kind','text','chapterNumber'])} : {}) };
   }
 }
 
 // A positive result must be usable with word.replaceFoundRanges. Controls,
 // restricted stories and structured runs require their own editing routes.
-function textRestriction(node:Paragraph, word:DocxReadAst['word'], reviewMode:unknown) {
+function textRestriction(node:Paragraph, word:DocxReadAst['word'], reviewMode:unknown, permitted=false) {
   if (reviewMode === 'original' || reviewMode === 'final') return 'review-view';
   const protection = word.settings?.documentProtection;
-  if (protection?.enforcement && protection.edit !== 'none') return 'document-protected';
+  if (!permitted && protection?.enforcement && protection.edit !== 'none') return 'document-protected';
   if (node.parentContentControlId || node.runs.some(run => run.contentControl)) return 'content-control';
   if (node.reviewContainers || node.reviewMarkers ||
     node.runs.some(run => run.revision || run.href || run.fieldId || run.image || run.math || run.equation || run.noteReference))
@@ -191,23 +228,22 @@ function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, sig
   return undefined;
 }
 
-function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], query: string, reviewMode:unknown, signal?: AbortSignal) {
-  const literal = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu');
+function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], request: Fields, signal?: AbortSignal) {
+  const permissions=wordReadOnlyPermission(word);
+  const exactWidth = request.exactWidth !== false;
+  const literal = literalWordSearch(request.query as string, request.matchCase === true, exactWidth);
   for (const entry of nodes) {
     signal?.throwIfAborted();
     if (entry.kind !== 'paragraph') continue;
     const { id, text } = entry.node;
-    for (const match of text.matchAll(literal)) {
-      signal?.throwIfAborted();
-      const startOffset = match.index;
-      const endOffset = startOffset + match[0].length;
+    for (const {start:startOffset,end:endOffset} of wordSearchRanges(text,literal,{exactWidth},signal)) {
+      const value = text.slice(startOffset,endOffset);
       const { tableId, rowId, cellId, storyId = 'word:story:body' } = entry.location;
       const before = Math.max(0, startOffset - 40), after = Math.min(text.length, endOffset + 40);
-      const editableBoundary = graphemeBoundary(text,startOffset) && graphemeBoundary(text,endOffset);
-      const restriction = !editableBoundary ? 'grapheme' : storyId !== 'word:story:body' ? 'story'
-        : textRestriction(entry.node,word,reviewMode);
-      yield { paragraphId: id, storyId, ...entry.location, startOffset, endOffset, text: match[0],
-        offsetUnit:'utf-16', expectedText:match[0], editableBoundary,
+      const restriction = storyId !== 'word:story:body' ? 'story'
+        : textRestriction(entry.node,word,request.reviewMode,permissions?.allows(id,startOffset,endOffset)) ?? (word.trackChanges ? 'track-changes' : undefined);
+      yield { paragraphId: id, storyId, ...entry.location, startOffset, endOffset, text: value,
+        offsetUnit:'utf-16', expectedText:value, editableBoundary:true,
         replacementCandidate: !restriction, ...(restriction ? { restriction } : {}),
         target: { kind: 'paragraph', storyId, tableId, rowId, cellId },
         prefix: text.slice(before + Number(splitsCharacter(text, before)), startOffset),
@@ -271,6 +307,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     });
   }
   return {
+    ...pickProperties(paragraph, ['paraId','textId']),
     type: paragraph.type, id: paragraph.id, styleId: paragraph.styleId, outlineLevel: paragraph.outlineLevel,
     interval: 'half-open', length: text.length, startOffset: offset, endOffset, text: text.slice(offset, endOffset),
     nextOffset: endOffset < text.length ? endOffset : undefined, runs,
@@ -278,7 +315,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     offsetUnit: 'utf-16', directParagraphFormat: paragraph.directParagraphFormat,
     drawingId: paragraph.drawingId, ordinal: paragraph.ordinal, parentContentControlId: paragraph.parentContentControlId,
     ...(paragraph.numberingId!==undefined?{numberingId:paragraph.numberingId,numberingLevel:paragraph.numberingLevel,
-      listMarker:pickProperties(paragraph.listMarker as Fields|undefined,['kind','text','numberFormat','referenceNumbers','chapterNumber'])}:{}),
+      listMarker:pickProperties(paragraph.listMarker as Fields|undefined,['kind','text','numberFormat','customNumberFormat','referenceNumbers','chapterNumber'])}:{}),
     paragraphFormat: pickProperties(paragraph.paragraphFormat, paragraphProperties),
     formatSources: wordFormatSources(paragraph, undefined, paragraphProperties),
   };
@@ -301,7 +338,7 @@ function readTable(table: Table, offset: number, limit: number, column?: number,
       } : {column,columnWidth:table.columnWidths[column-1]}),
     },
     ...arrayPage(table.rows, offset, limit, (row, index) => ({
-      ...(row.paraId ? {paraId:row.paraId} : {}),
+      ...pickProperties(row,['paraId','textId']),
       ...(row.parentContentControlId ? { parentContentControlId:row.parentContentControlId } : {}),
       id: row.id, row: index + 1, repeatHeader:row.repeatHeader===true, gridBefore: row.gridBefore, gridAfter: row.gridAfter,
       ...pickProperties(row,['height','heightRule','cantSplit']),
@@ -397,16 +434,23 @@ function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normal
 function describeObject(object: Fields, location: Location, equation: boolean) {
   const kind = equation ? 'equation' : String(object.drawingKind ?? (object.type === 'image' ? 'image' : 'retained'));
   const box=object.box as Fields | undefined;
+  const diagram=object.diagram as Fields | undefined;
   const commands: Record<string, string[]> = {
     image: ['word.setImageProperties','word.replaceImage'],
-    chart: ['word.updateChart'], diagram: ['word.updateDiagram','word.refreshDiagramDrawing'],
+    chart: ['word.updateChart'], diagram: ['word.updateDiagram',...(diagram?.cachedDrawing?['word.refreshDiagramDrawing']:[]),
+      ...(diagram?.canAppendNode||diagram?.hierarchy?['word.insertDiagramNode']:[]),
+      ...(diagram?.hierarchy?['word.changeDiagramLevel','word.deleteDiagramNode']:[])],
     ink: ['word.updateInk'],
+    model3d: object.drawingExtensions && !(object.anchor as Fields|undefined)?.locked ? ['word.setImageProperties'] : [],
     'text-box': ['word.updateDrawing', ...(box?.simple ? ['word.setTextBoxText'] : []),
       ...(box?.editable ? ['word.editTextBoxParagraph'] : []),
       ...(box && !box.wordArtPreset && !box.continuation ? ['word.setTextBoxDirection','word.linkTextBoxes'] : [])],
-    'shape-group': (object.group as Fields | undefined)?.kind==='shape-group'
+    'word-canvas': (object.anchor as Fields|undefined)?.locked ? [] : ['word.insertShape','word.setImageProperties','word.transformGroupMembers'],
+    'shape-group': (object.group as Fields | undefined)?.gvml
+      ? (object.drawingExtensions && !(object.anchor as Fields|undefined)?.locked?['word.setImageProperties']:[])
+      : (object.group as Fields | undefined)?.kind==='shape-group'
       ? ['word.transformGroupMembers',...(object.placement==='floating'?['word.ungroupShapes']:[])] : [],
-    shape: object.shapeVisibility ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],
+    shape: object.shapeVisibility || object.geometryDetail ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],
     equation: ['word.editMathSlot', ...(typeof object.linear === 'string' ? ['word.writeMathLinear'] : [])],
     'embedded-object': [...(object.previewResourceId ? ['word.setEmbeddedObjectPreview'] : []),
       ...(object.attachmentName?['word.replaceFileAttachment']:[])],
@@ -634,7 +678,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   if (objectScope) return readDocxAgentObjects(word, objectScope, id as string | undefined, offset, limit);
   if (scope === 'overview') return {
     ...pickProperties(word as Fields,['pageBackground','pageBackgroundTheme','pageBackgroundGradient','pageBackgroundImage']),
-    ...((word as Fields).themePalette?{themePalette:pickProperties((word as Fields).themePalette as Fields,['colorName','fontName','palette','formats'])}:{}),
+    ...((word as Fields).themePalette?{themePalette:pickProperties((word as Fields).themePalette as Fields,['colorName','fontName','palette','mappings','formats','family','obsoleteId'])}:{}),
     ...contentsOverview(word as Fields,offset,limit),
     firstEditablePosition:firstEditablePosition(word,request.reviewMode,signal),
     blockCount: word.blocks.length, trackChanges: word.trackChanges === true, revisionCount: word.revisions?.length ?? 0,
@@ -649,7 +693,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   };
   if (scope === 'body') return arrayPage(word.blocks, offset, limit, summarizeBlock);
   if (scope === 'outline') return scanPage(headings(word), offset, limit);
-  if (scope === 'search') return scanPage(matches(walkSelected(ast, storyId as string | undefined,access), word, query as string,request.reviewMode,signal), offset, limit);
+  if (scope === 'search') return scanPage(matches(walkSelected(ast, storyId as string | undefined,access), word, request,signal), offset, limit);
   const normalized = (id as string).toLowerCase();
   if (scope === 'section') {
     const index = word.sections.findIndex(section => section.id.toLowerCase() === normalized);
@@ -686,7 +730,8 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
       }
       const characters=Array.from(new Set(slice.runs.map(run=>(run as Fields).styleId).filter(Boolean)),path);
       const owners=wordFormatOwners(entry.node,entry.location.partPath??ast.container.documentPart,word.styleSheet,slice);
-      return {...entry.location,...slice,format:{paragraph:path(entry.node.styleId),characters,common,mixed,owners}};
+      return {...entry.location,...slice,format:{paragraph:path(entry.node.styleId),characters,common,mixed,owners,
+        numbering:listSources(word.numbering,entry.node)}};
     }
     if (entry.kind === 'cell') {
       const grid=wordLogicalGrid(entry.table);
@@ -754,6 +799,10 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
     if (!Object.hasOwn(wordReadSelectorSchema.properties,key))
       throw new TypeError('未知 Word 读取参数 ' + key);
   }
+  for (const key of ['matchCase','exactWidth']) {
+    if (request[key] !== undefined && (request.scope !== 'search' || typeof request[key] !== 'boolean'))
+      throw new TypeError('Word ' + key + ' 仅用于 search 查询，需为布尔值');
+  }
   if (request.reviewMode !== undefined && !docxReviewModes.some(mode => mode === request.reviewMode))
     throw new TypeError('Word reviewMode 只允许 ' + docxReviewModes.join('、'));
   checkDocxReference(request.nodeRef,snapshotKey,request.scope as string,request.id,request.storyId,request.reviewMode);
@@ -780,7 +829,7 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
   }
   let cellOffset=0;
   const cursorFor = (offset: number,cell=0) => String(offset) + (cell?'.'+cell:'') + '.' + sha256Hex(Buffer.from(JSON.stringify([
-    snapshotKey, ...(access?[access.id,access.scopes]:[]), request.scope, request.id, request.storyId, request.reviewMode, request.query, request.column, request.page,
+    snapshotKey, ...(access?[access.id,access.scopes]:[]), request.scope, request.id, request.storyId, request.reviewMode, request.query, request.matchCase, request.exactWidth, request.column, request.page,
     request.viewId, layout?.fingerprint, request.scope === 'selection' ? layout?.selection : undefined, offset, cell, request.dependencies,request.explainFormat,request.commentText,
     ...(request.plotIndex === undefined ? [] : [request.plotIndex, request.seriesIndex]),
   ])));

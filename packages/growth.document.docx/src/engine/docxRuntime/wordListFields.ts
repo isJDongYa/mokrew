@@ -1,5 +1,5 @@
-import { formatListCounter } from './parser/word.part04.js';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
+import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 type ListLevel = {
   index: number; start: number; format: string; levelText: string; customFormat?: string; legal?: boolean;
@@ -95,7 +95,7 @@ export function createWordListFieldCounter(numbering: FieldNumbering | undefined
       if (index > level) return '';
       const source = byLevel.get(index);
       const value = counter.values.get(index) ?? source?.start ?? 1;
-      const format = definition.legal && index < level ? 'decimal' : source?.format ?? 'decimal';
+      const format = definition.legal ? 'decimal' : source?.format ?? 'decimal';
       return formatListCounter(value, format, source?.customFormat);
     });
   };

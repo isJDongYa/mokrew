@@ -2,7 +2,7 @@ import { wordFragmentEnd, wordFragmentStart, wordInlinePictureBoundary, wordSour
 
 export type WordPaperPoint = { paragraphId: string; offset: number; inlinePicture?: WordInlinePictureBoundary; fragmentEnd?: boolean; repeatedOnPage?: number };
 export type WordPaperRange = { start: WordPaperPoint; end: WordPaperPoint; backward?: boolean };
-export type WordHistorySelection = WordPaperRange & { collected?: (WordPaperRange & {active:boolean})[] };
+export type WordHistorySelection = WordPaperRange & { additive?:boolean; collected?: (WordPaperRange & {active:boolean})[] };
 export type WordPaperInput = { type: string; text: string; composed?: boolean; range: WordPaperRange; targetRange?: WordPaperRange };
 
 export function wordPaperPoint(root: HTMLElement, node: Node, offset: number): WordPaperPoint | undefined {

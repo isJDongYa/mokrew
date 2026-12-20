@@ -4,6 +4,19 @@ import { fileURLToPath } from 'node:url';
 // Files consuming another suite's output, a desktop receipt or a separate
 // standards catalog cannot be invoked with the ordinary fixture arguments.
 const prerequisites = new Map([
+  ['border-surfaces', 'iso'],
+  ['drawing-editions', 'iso'],
+  ['extension-corpus', 'source manifest'],
+  ['extension-editions', 'iso'],
+  ['extension-images', 'iso'],
+  ['extension-text', 'iso'],
+  ['image-text', 'local Vision OCR'],
+  ['linked-settings', 'source manifest'],
+  ['pdf-conversion', 'printed PDF sample'],
+  ['preset-annex', 'ISO attachment and desktop placements'],
+  ['required-hosts', 'iso'],
+  ['semantic-constraints', 'iso'],
+  ['simple-domains', 'iso'],
   ['cache-handover', 'wordProfile'], ['note-revision', 'noteRevision'], ['story-revisions', 'storyRevisions'],
   ['cell-declarations', 'table-look'], ['table-bands', 'table-look'], ['table-metrics', 'table-look'],
   ['table-members', 'table-look'], ['edition-labels', 'schema-editions'],

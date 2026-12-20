@@ -1,18 +1,18 @@
+import { wordPermissionOrder, wordPublicRanges, wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import type { WordRevisionRange } from '@mokrew/docx-shared/revision-selection';
 import { paragraphStyleCreator, wordStyleSetStorage, type WordStyleSource } from './word-style-controls.js';
-import { wordStyleLabels, wordStylePreview, wordStyleShortcuts } from './word-paragraph-layout.js';
+import { wordStyleLabels, wordStylePreview, wordStyleShortcuts, wordStylePriorityOrder } from './word-paragraph-layout.js';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { alignments, fontSizes, typefaces } from '@mokrew/document/ui/office-workbench';
 import { wordColorPalette, wordColorPicker } from './word-color-picker.js';
-import { type OfficeTypography } from '@mokrew/document/ui/office-typography';
 import { wordRangeFamily } from './word-typography.js';
 import { decorateWordRun, quickUnderlines } from './word-run-decoration.js';
 import { wordFragmentStart, wordFragmentEnd, wordTextPoint } from './word/render/word-paragraph-flow.js';
 import { wordFontCombo, type WordThemeFontChoice } from './word-font-combo.js';
+import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
 
 export const isWordTextEditable = (runs: Fields[]) => runs.every(run => !run.resourceId && !run.image && !run.field && !run.revision && !run.contentControl
   && !run.reviewMarkers && !run.href && !run.lastRenderedPageBreak && (!run.break || object(run.break).kind === 'line') && !run.ruby && !run.noteReference && !run.drawing && !run.dynamicBlock && !run.math);
@@ -132,6 +132,7 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
     const sheet = records(object(word.styleSheet).styles);
     const definitions = new Map(sheet.map(style=>[stringValue(style.id),style]));
     const {card}=wordStyleLabels(tools,definitions);
+    const prioritized=wordStylePriorityOrder(word);
     const styles = wordStyleShortcuts(word).map(sample => {
       const style=definitions.get(sample.id);
       const {name,order}=card(sample);
@@ -139,15 +140,16 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
       const priority=sample.id==='Caption' && !style?.customStyle ? 9.5 :
         order>4 && order<10 && style?.semiHidden ? 16 : order;
       return {id:sample.id, name, style, format, level, priority, original:sample.name};
-    }).sort((a,b)=>a.priority-b.priority);
+    });
+    if(!prioritized)styles.sort((a,b)=>a.priority-b.priority);
     const firstPage = 25;
     // Reserve the final slot for resetting explicit paragraph formatting.
     const active=styles.findIndex(item=>item.id===current);
-    if(active>=firstPage-1)styles.splice(1,0,...styles.splice(active,1));
+    if(!prioritized && active>=firstPage-1)styles.splice(1,0,...styles.splice(active,1));
     const reset = tools.label(['默认段落样式','Default paragraph style']);
     styles.splice(firstPage-1,0,{id:'',name:reset,original:reset,style:undefined,format:{},level:undefined,priority:0});
     // Let the initial list scroll. More exposes semi-hidden headings as well.
-    const initial=styles.filter(s=>s.priority!==16 || s.id===current).length;
+    const initial=prioritized?styles.length:styles.filter(s=>s.priority!==16 || s.id===current).length;
     const panel = element('div', 'menu word-style-gallery word-paragraph-gallery');
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', tools.label(caption));
@@ -311,21 +313,6 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
   return action;
 }
 
-function wordPermissionOrder(word: Fields) {
-  const order=new Map<string,number>();
-  const visit=(blocks:Fields[])=>{
-    for(const block of blocks){
-      if(block.type==='paragraph') order.set(stringValue(block.id),order.size);
-      if(block.type==='table') for(const row of records(block.rows)) for(const cell of records(row.cells)) visit(records(cell.blocks));
-    }
-  };
-  visit(records(word.blocks));
-  return order;
-}
-
-const wordPublicRanges = (word: Fields) => records(word.editableRanges)
-  .filter(r => r.group === 'everyone' && !r.editor && r.colFirst === undefined && r.colLast === undefined);
-
 // Paint only public exceptions recognized by the same range predicate as the ribbon.
 // A highlight has no DOM text or hit area and never enters the document or print tree.
 export function markWordEditableRanges(word: Fields, paragraphs: Map<string, HTMLElement[]>, signal: AbortSignal): void {
@@ -367,19 +354,7 @@ export function markWordEditableRanges(word: Fields, paragraphs: Map<string, HTM
 export function wordRangePermission(word:Fields) {
   const protection=object(object(word.settings).documentProtection);
   if (protection.enforcement && protection.edit==='comments') return () => false;
-  if (!protection.enforcement || protection.edit!=='readOnly') return undefined;
-  const order = wordPermissionOrder(word);
-  const allowed=wordPublicRanges(word);
-  return (paragraphId:string,from:number,to:number)=>{
-    const index=order.get(paragraphId);
-    if(index===undefined) return false;
-    return allowed.some(range=>{
-      const first=object(range.start),last=object(range.end);
-      const a=order.get(stringValue(first.paragraphId)),b=order.get(stringValue(last.paragraphId));
-      return a!==undefined && b!==undefined && (a<index || a===index && Number(first.offset)<=from)
-        && (b>index || b===index && to<=Number(last.offset));
-    });
-  };
+  return wordReadOnlyPermission(word)?.allows;
 }
 export function wordRangeAllowed(word:Fields, ranges:WordFormatRange[]) {
   const permits=wordRangePermission(word);
@@ -450,7 +425,8 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
     ? { kind: 'word.setTypingFormat', paragraphId: first.paragraphId, offset: first.start, format: changes }
     : canFormat ? batch(selections.map(({ paragraphId, start, end }) =>
       ({ kind: 'word.setRunFormat', paragraphId, startOffset: start, endOffset: end, format: changes }))) : undefined;
-  const uniform = (key: string) => formats.every(item => item[key] === format[key]);
+  const uniform = (key: string) => formats.every(item => item[key] === format[key]
+    || key.startsWith('glyph') && JSON.stringify(item[key])===JSON.stringify(format[key]));
   const pressed = (key: string) => formats.length > 0 && formats.every(item => item[key] === true);
   // Toggle a mixed bold selection using the first selected character
   // in document order. Keep the toolbar's mixed indicator independent of it.
@@ -504,7 +480,8 @@ export function lastWordFormat(tools:OfficeTools):LastFormat {
 
 export function wordFontControls(tools: OfficeTools, formatting: ReturnType<typeof wordRunFormatting>, floating = false,
   word: Fields = {}, previewColor?: (color?: string) => void, holdColorTarget?: () => (() => void) | undefined,
-  previewFont?: (format?: Fields) => void, typography?: OfficeTypography, split=false, moreUnderlines?:(anchor:HTMLElement)=>void) {
+  previewFont?: (format?: Fields) => void, typography?: OfficeTypography, split=false, moreUnderlines?:(anchor:HTMLElement)=>void,
+  sample?:import('./word-color-sample.js').WordColorSampler) {
   const { canFormat, format, formats, patch, pressed, toggle, uniform } = formatting;
   const mixed = tools.label(['混合', 'Mixed']);
   const valueFor = (key: string) => key === 'fontFamily'
@@ -599,12 +576,12 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
         return chip;
       }};
     }) : [], true, anchor);
-  const mixedColor = !uniform('color') || !uniform('themeColor');
-  const color = wordColorPicker(tools, word, mixedColor ? undefined : format.color,
+  const mixedColor = !uniform('color') || !uniform('themeColor') || !uniform('glyphFill');
+  const color = wordColorPicker(tools, word, mixedColor ? undefined : format.glyphFill??format.color,
     canFormat ? values => {
       last.color=values;
       tools.app.act(() => tools.dispatch(patch(values)!));
-    } : undefined, previewColor, holdColorTarget,split,undefined,format.themeColor);
+    } : undefined, previewColor, holdColorTarget,split,undefined,format.themeColor,sample);
   if (mixedColor) {
     color.dataset.wordMixedColor = '';
     color.setAttribute('aria-description', tools.label(['混合', 'Mixed']));

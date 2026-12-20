@@ -8,7 +8,6 @@
   },
   "mokrew": { "linkedExports": true, "browserDirectory": "dist/ui", "browserBundles": ["office-print"] },
   "exports": {
-    "./drawing/shapePresets": { "types": "./src/drawing/shapePresets.ts", "default": "./dist/drawing/shapePresets.js" },
     "./ui/document-inline": { "types": "./src/ui/document-inline.ts", "default": "./dist/ui/document-inline.js" },
     "./ui/document-search": { "types": "./src/ui/document-search.ts", "default": "./dist/ui/document-search.js" },
     "./ui/selection-history": { "types": "./src/ui/selection-history.ts", "default": "./dist/ui/selection-history.js" },
@@ -34,7 +33,8 @@
     "./ui/word-art": { "types": "./src/ui/word-art.ts", "default": "./dist/ui/word-art.js" },
     "./ui/office-clipboard": { "types": "./src/ui/office-clipboard.ts", "default": "./dist/ui/office-clipboard.js" },
     "./ui/office-selection-review": { "types": "./src/ui/office-selection-review.ts", "default": "./dist/ui/office-selection-review.js" },
-    "./ui/word-field-profile": { "types": "./src/ui/word-field-profile.ts", "default": "./dist/ui/word-field-profile.js" },
+    "./ui/office-capture": { "types": "./src/ui/office-capture.ts", "default": "./dist/ui/office-capture.js" },
+    "./ui/office-svg": { "types": "./src/ui/office-svg.ts", "default": "./dist/ui/office-svg.js" },
     "./ui/office-file-versions": { "types": "./src/ui/office-file-versions.ts", "default": "./dist/ui/office-file-versions.js" },
     "./ui/word-ink": { "types": "./src/ui/word-ink.ts", "default": "./dist/ui/word-ink.js" },
     "./ui/office-math": { "types": "./src/ui/office-math.ts", "default": "./dist/ui/office-math.js" },
@@ -107,6 +107,22 @@
     "./drawing/hierarchy-diagram": {
       "types": "./src/drawing/hierarchyDiagram.ts",
       "default": "./dist/drawing/hierarchyDiagram.js"
+    },
+    "./drawing/drawing-line": {
+      "types": "./src/drawing/drawing-line.ts",
+      "default": "./dist/drawing/drawing-line.js"
+    },
+    "./drawing/glyph-defaults": {
+      "types": "./src/drawing/glyph-defaults.ts",
+      "default": "./dist/drawing/glyph-defaults.js"
+    },
+    "./drawing/picture-effects": {
+      "types": "./src/drawing/picture-effects.ts",
+      "default": "./dist/drawing/picture-effects.js"
+    },
+    "./drawing/picture-export": {
+      "types": "./src/drawing/picture-export.ts",
+      "default": "./dist/drawing/picture-export.js"
     },
     "./drawing/shape-geometry-core": {
       "types": "./src/drawing/shape-geometry-core.ts",

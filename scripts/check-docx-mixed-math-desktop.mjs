@@ -126,9 +126,13 @@ export async function checkMathObjectWindow(c){
     return body(xml,flow+extra+section());
   });
   const take=async(label,root=page)=>{
-    await c.until(()=>c.evaluate('Boolean(document.querySelector('+JSON.stringify(root+' img')+')?.naturalWidth)'),'load the inline picture '+label);
+    // The last font load may replace the page that owned the first
+    // decoded image. Verify the image belonging to the measured page.
     await settle(c);
-    const data=await read(c,objects,root);
+    const data=await c.until(async()=>{
+      const frame=await read(c,objects,root);
+      return frame.src.every(n=>n>0)&&frame;
+    },'load the inline picture '+label);
     t.report(label,data);
     return data;
   };

@@ -78,15 +78,9 @@ export function moveWordPaperBoundary(root: HTMLElement, event: KeyboardEvent): 
   const forward = (event.key === 'ArrowRight') !== (style.direction === 'rtl');
   const point = wordPaperPoint(root, focus, selection.focusOffset);
   const text = owner.textContent ?? '';
-  if (point && /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}]/u.test(text)) {
-    const next=visualWordCaret(owner,selection,point.offset,event.key==='ArrowRight',forward,text);
-    if (next) {
-      if(event.shiftKey && selection.anchorNode) selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, next.node, next.offset);
-      else selection.collapse(next.node,next.offset);
-      revealCaret(root,owner,next.node,next.offset);
-      event.preventDefault();
-      return owner;
-    }
+  if (point && hasRtlText(text)) {
+    const moved=moveVisualCaret(root,owner,selection,event,point.offset,forward,text);
+    if(moved)return moved;
   } else if (point && /[\p{M}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d]/u.test(text) &&
       !owner.querySelector('br,[data-word-inline-length],ruby,[hidden]')) {
     // Chromium can stop at a formatting edge inside a grapheme. Keep native
@@ -111,6 +105,22 @@ export function moveWordPaperBoundary(root: HTMLElement, event: KeyboardEvent): 
 }
 
 const clusters=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+
+function hasRtlText(text:string) {
+  return /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}]/u.test(text);
+}
+
+function moveVisualCaret(root:HTMLElement,owner:HTMLElement,selection:Selection,event:KeyboardEvent,
+  offset:number,forward:boolean,text:string) {
+  const next=visualWordCaret(owner,selection,offset,event.key==='ArrowRight',forward,text);
+  if (next) {
+    if(event.shiftKey && selection.anchorNode) selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, next.node, next.offset);
+    else selection.collapse(next.node,next.offset);
+    revealCaret(root,owner,next.node,next.offset);
+    event.preventDefault();
+    return owner;
+  }
+}
 
 // In a mixed line Chromium's "right" selection command can advance the
 // logical offset while the caret moves left. Compare shaped caret rectangles
@@ -235,6 +245,11 @@ function moveInsideBox(root: HTMLElement, owner: HTMLElement, selection: Selecti
   const start = wordFragmentStart(owner);
   const end = wordFragmentEnd(owner);
   if (alongText && !byLine) {
+    const text=owner.textContent??'';
+    if(horizontal && (style.direction==='rtl'||hasRtlText(text))){
+      const moved=moveVisualCaret(root,owner,selection,event,point.offset,forward,text);
+      if(moved)return moved;
+    }
     const offset = point.offset - start;
     const segment = clusters.segment(owner.textContent ?? '')
       .containing(forward ? offset : offset - 1);
@@ -255,7 +270,7 @@ function moveInsideBox(root: HTMLElement, owner: HTMLElement, selection: Selecti
   }
   const box = owner.closest<HTMLElement>('[data-word-text-box]');
   if (!box) return;
-  const link = box.dataset.textBoxStory;
+  const link = box.dataset.wordLinkIssue ? undefined : box.dataset.textBoxStory;
   const frames = link === undefined ? [box] : [...root.querySelectorAll<HTMLElement>('[data-text-box-story="'+CSS.escape(link)+'"]')]
     .sort((a,b)=>Number(a.dataset.textBoxSequence)-Number(b.dataset.textBoxSequence));
   const rows = frames.flatMap(frame=>[...frame.querySelectorAll<HTMLElement>('[data-word-paper-text]')]);

@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { documentCheck, installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -80,4 +81,38 @@ test('DOCX-E194 replaces just the selected object picture even if another shape 
     [before.name, before.partPath, before.objectResourceId, before.width, before.height]);
   assertUpdatedFallback(bytes, original, read(fallbackImage));
   assert.deepEqual((await again.validateSchema()).issues, []);
+});
+
+test('a Word file link keeps a passive preview and never embeds a second package',async()=>{
+  const session=source(),fileName='docx-72-berth-conditions.txt',linkPath=join(dir,fileName);
+  const command={kind:'word.insertFileAttachment',fileName,linkPath,previewImage:picture,drawAspect:'icon'};
+  session.apply(command);
+  const read=doc=>doc.read({scope:'drawings'}).word.items.map(({id})=>doc.read({scope:'drawings',id}).word.item).find(o=>o.objectType==='link');
+  const inserted=read(session);
+  assert.equal(inserted.linkTarget,pathToFileURL(linkPath).href);
+  assert.equal(inserted.name,fileName);assert.ok(!inserted.attachmentName&&!inserted.objectPartPath);
+  assert.ok(session.undo());assert.deepEqual(session.serialize(),original);
+  assert.ok(session.redo());
+  const [restored,bytes]=reopen(session,'file-link');
+  const archive=unzipSync(bytes);
+  const embedded=parts=>Object.keys(parts).filter(p=>p.startsWith('word/embeddings/'));
+  assert.deepEqual(embedded(archive),embedded(unzipSync(original)));
+  assert.match(Buffer.from(archive['word/document.xml']).toString(),/Type="Link"[^>]+UpdateMode="OnCall"/u);
+  assert.deepEqual(read(restored),inserted);
+  assert.deepEqual((await restored.validateSchema()).issues,[]);
+  restored.apply({kind:'word.deleteDrawing',drawingId:inserted.id});
+  const after=unzipSync(restored.serialize());
+  assert.ok(!Buffer.from(after['word/_rels/document.xml.rels']).toString().includes(inserted.linkTarget));
+  assert.deepEqual(embedded(after),embedded(archive));assert.ok(restored.undo());
+  assert.deepEqual(read(restored),inserted);
+});
+
+test('a file link accepts one local source and rejects conflicting attachment payloads or invalid modes',()=>{
+  const session=source(),fileName='docx-72-berth-conditions.txt',linkPath=join(dir,fileName);
+  const command={kind:'word.insertFileAttachment',fileName,linkPath,previewImage:picture};
+  for(const change of [{base64:'AA=='},{linkPath:'https://example.invalid/'+fileName},
+    {linkPath:'//example.invalid/'+fileName},{fileName:'wrong.txt'},{drawAspect:'auto'}]){
+    assert.throws(()=>session.apply({...command,...change}));
+    assert.deepEqual(session.serialize(),original);
+  }
 });

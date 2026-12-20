@@ -1,0 +1,75 @@
+import type { WordTabPosition } from '@mokrew/growth.web/ui/web';
+import type { WordEditorHost } from './word-editor.js';
+import type { WordHistorySelection } from './word-paper-input.js';
+import { preserveWordSettings } from './word-settings.js';
+
+type Session = Pick<WordEditorHost, 'app' | 'host' | 'documentRoot' | 'layout' | 'document' | 'disposed' | 'pending'>;
+interface Selection {
+  editable(): boolean;
+  range(visibleFallback?: boolean): WordHistorySelection | undefined;
+  place(range: WordHistorySelection, focus?: boolean): void;
+  remember(revision: number): void;
+  composing(): boolean;
+  equationChanged(): boolean;
+}
+
+export function wordWindowState(session: Session, selection: Selection) {
+  const { app, host, documentRoot: root } = session;
+  let dock: { revision: number; top: number; left: number; range?: WordHistorySelection; settings?: () => void } | undefined;
+
+  function preserveDockLayout() {
+    const source = session.document;
+    if (!source) return;
+    if (root.isConnected) {
+      dock = { revision: source.revision, range: selection.range(), top: root.scrollTop, left: root.scrollLeft,
+        settings: preserveWordSettings(host) };
+    }
+    return () => {
+      if (session.disposed || !root.isConnected) return;
+      const location = dock;
+      dock = undefined;
+      location?.settings?.();
+      if (!location || location.revision !== session.document?.revision) return;
+      if (location.range && !location.settings) selection.place(location.range);
+      root.scrollTo({ top: location.top, left: location.left, behavior: 'instant' });
+    };
+  }
+  function preserveCloseSelection() {
+    const revision = session.document?.revision;
+    const range = selection.range(true);
+    if (!range) return;
+    return () => {
+      if (!session.disposed && root.isConnected && session.document?.revision === revision && selection.editable())
+        selection.place(range, true);
+    };
+  }
+  function position(remember = false): WordTabPosition | undefined {
+    const source = session.document;
+    if (!source) return;
+    if (remember && selection.editable()) selection.remember(source.revision);
+    return { id: source.id, revision: source.revision, mode: source.mode, layout: session.layout, top: root.scrollTop, left: root.scrollLeft };
+  }
+  function restore(prior?: WordTabPosition) {
+    const source = session.document;
+    if (!source) return;
+    const detached = app.officeWindow;
+    const fromWindow = detached?.position?.id === source.id ? detached.position : undefined;
+    if (detached && fromWindow) delete detached.position;
+    const saved = prior ?? fromWindow;
+    // Apply scroll coordinates only after pagination and caret restoration.
+    if (saved && saved.id === source.id && saved.revision === source.revision &&
+        saved.mode === source.mode && saved.layout === session.layout)
+      root.scrollTo({ top: saved.top, left: saved.left, behavior: 'instant' });
+  }
+  async function pendingExit() {
+    await session.pending;
+    // Leave the native input client attached until composition has ended.
+    if (selection.composing()) return 'composing' as const;
+    return selection.equationChanged() ? 'draft' as const : 'ready' as const;
+  }
+  return {
+    position, restore, preserveDockLayout,
+    get preserveCloseSelection() { return selection.editable() ? preserveCloseSelection : undefined },
+    get pendingExit() { return session.document ? pendingExit : undefined },
+  };
+}

@@ -23,9 +23,12 @@ export async function checkNativeInsert(c){
     assert.equal(await d.select(q,q,start,end),p.text.slice(start,end));await t.idle();
     const row=await t.read('selected');assert.equal(row.at,p.id);return row;
   };
+  // List editing moves focus between the paper, dialog and ribbon. Resolve
+  // each native press against the isolated app's active window.
+  if(id==='Lists')return checkFormat(c,t,select,name=>runNativeMenu(c,key,press=>press('格式菜单',name)),id);
   await runNativeMenu(c,key,async(press,rows,send)=>{
     const direct=name=>press('插入菜单',name);
-    if(['Font','Paragraph','Script','Stops','Initial','Style','Case','Columns','Borders','Asian','Lists','Direction','PaperInk'].includes(id))return checkFormat(c,t,select,name=>press('格式菜单',name),id,send,press,rows);
+    if(['Font','Paragraph','Script','Stops','Initial','Style','Case','Columns','Borders','Asian','HeadingList','Direction','PaperInk'].includes(id))return checkFormat(c,t,select,name=>press('格式菜单',name),id,send,press,rows);
     if(id==='History')return formExit(c,t,select,direct);
     if(['Bookmark','Link','CellLink'].includes(id))return bookmarks(c,t,select,direct,id);
     if(id==='Date'||id==='Dynamic')return date(c,t,select,direct,id==='Dynamic');

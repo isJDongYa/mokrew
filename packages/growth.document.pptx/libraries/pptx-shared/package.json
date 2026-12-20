@@ -11,10 +11,6 @@
       "types": "./src/drawing-frame.ts",
       "default": "./dist/drawing-frame.js"
     },
-    "./drawing-line": {
-      "types": "./src/drawing-line.ts",
-      "default": "./dist/drawing-line.js"
-    },
     "./pptx-chart-types": {
       "types": "./src/pptx-chart-types.ts",
       "default": "./dist/pptx-chart-types.js"
@@ -30,10 +26,6 @@
     "./pptx-picture-effects": {
       "types": "./src/pptx-picture-effects.ts",
       "default": "./dist/pptx-picture-effects.js"
-    },
-    "./pptx-picture-export": {
-      "types": "./src/pptx-picture-export.ts",
-      "default": "./dist/pptx-picture-export.js"
     },
     "./pptx-placeholders": {
       "types": "./src/pptx-placeholders.ts",

@@ -80,18 +80,18 @@ export class NativeFormat implements DocumentEngine {
           else native.apply(command);
         }
         if (source.history.length === source.cleanCursor) native.restoreCleanCursor();
-        // Older journals can contain a redo tail larger than the live XLSX
+        // A recovered journal can contain a redo tail larger than the current
         // undo budget. Never silently reopen at a later position. Restore
         // the prefix, then replay one journal record per explicit redo.
-        if (this.format==='xlsx' && native.historyInfo && native.replay && source.cursor>=0 &&
+        if (native.historyInfo && native.replay && source.cursor>=0 &&
             native.historyInfo().undo < source.history.length - source.cursor) {
           native.close();
           const prefix = await this.load({...source, history:source.history.slice(0,source.cursor)}, signal);
           return {source, native:prefix.native, deferredRedo:source.cursor};
         }
         for (let i = source.history.length; i > source.cursor; i--) {
-          if (!native.undo() && this.format==='xlsx')
-            throw new Error('XLSX journal cannot restore the requested position');
+          if (!native.undo() && native.historyInfo && native.replay)
+            throw new Error(this.format.toUpperCase()+' journal cannot restore the requested position');
         }
       } catch (error) { native.close(); throw error }
     }
@@ -138,7 +138,7 @@ export class NativeFormat implements DocumentEngine {
     native.assertEditable?.();
     this.reviews.get(this.get(id))?.invalidate();
     const result = this.format === 'docx' ? native.apply(command, context) : this.format==='pdf' && native.applyDerived ? native.applyDerived(command) : native.apply(command);
-    if (this.format==='xlsx' && result && typeof result==='object' && 'changed' in result && result.changed)
+    if (native.replay && result && typeof result==='object' && 'changed' in result && result.changed)
       delete this.get(id).deferredRedo;
     return result;
   }

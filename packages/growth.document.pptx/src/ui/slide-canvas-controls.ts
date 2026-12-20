@@ -1,6 +1,6 @@
 import { previewFrame, pointerSurfaceDeactivated, trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/pptx-shared/drawing-line';
+import { isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';

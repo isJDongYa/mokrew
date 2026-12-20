@@ -1,8 +1,10 @@
+import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { countWordText, hiddenFromWordCount, omittedFromWordCount, wordStatistics, type CountPart } from '@mokrew/docx-shared/word-statistics';
-export { countWordText, wordStatistics };
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { type Fields, records, stringValue, object } from '@mokrew/contracts/field-values';
-import { type OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
+export { countWordText, wordStatistics };
 
 type TextCursor = Pick<Range, 'endContainer' | 'endOffset'>;
 type PageRoot = HTMLElement | DocumentFragment;
@@ -115,7 +117,7 @@ function sourceText(paragraph: HTMLElement): Text[] {
 
 export function findWordText(roots: readonly PageRoot[], query: string, previous?: TextCursor,
   reveal?: (paragraph: HTMLElement) => void): Range | undefined {
-  const expression = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu');
+  const expression = literalWordSearch(query);
   let waitingForCursor = Boolean(previous);
   let first: { start: Text; end: Text; from: number; to: number; source: HTMLElement } | undefined;
   for (const root of roots) for (const source of root.querySelectorAll<HTMLElement>('p')) {
@@ -126,18 +128,17 @@ export function findWordText(roots: readonly PageRoot[], query: string, previous
       value += node.data;
       return { node, start };
     });
-    expression.lastIndex = 0;
     const cursor = waitingForCursor && chunks.find(({ node }) => node === previous?.endContainer);
-    if (cursor) {
-      waitingForCursor = false;
-      expression.lastIndex = cursor.start + previous!.endOffset;
+    const from = cursor ? cursor.start + previous!.endOffset : 0;
+    if (cursor) waitingForCursor = false;
+    let match;
+    for (const hit of wordSearchRanges(value, expression, {exactWidth:true})) {
+      if (hit.start >= from) { match = hit; break }
     }
-    const match = expression.exec(value);
     if (!match) continue;
-    const lastIndex = match.index + match[0].length;
-    const start = chunks.findLast(chunk => chunk.start <= match.index)!;
-    const end = chunks.findLast(chunk => chunk.start < lastIndex)!;
-    const found = { start: start.node, end: end.node, from: match.index - start.start, to: lastIndex - end.start, source };
+    const start = chunks.findLast(chunk => chunk.start <= match.start)!;
+    const end = chunks.findLast(chunk => chunk.start < match.end)!;
+    const found = { start: start.node, end: end.node, from: match.start - start.start, to: match.end - end.start, source };
     first ??= found;
     if (!waitingForCursor) return range(found);
   }

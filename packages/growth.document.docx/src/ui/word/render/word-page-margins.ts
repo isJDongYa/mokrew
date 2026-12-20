@@ -1,7 +1,6 @@
-import type {WordPageState} from './word-continuation.js';
+import type { WordPageState } from './word-continuation.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { numeric, object, type Fields } from '@mokrew/contracts/field-values';
 import { predefinedWordPageBorder } from '../../word-page-art-borders.js';
 
 type Paper = {
@@ -38,8 +37,8 @@ function drawPageBorder(paper: Paper, flags:Fields, loadImage?: BorderImage): vo
       return [name, imageResource(edge[name]) || stock] as const;
     });
     const bordersArt = image || corners.some(([,id]) => id);
-    const width = bordersArt ? Math.max(1, Math.min(96, numeric(edge.sizeValue) || 12))
-      : pattern ? Math.max(.25, Math.min(12, numeric(edge.size) || .5)) : 0;
+    const width = bordersArt ? Math.max(1, Math.min(31, numeric(edge.sizeValue ?? 12)))
+      : pattern ? Math.max(.25, Math.min(12, numeric(edge.size ?? .5))) : 0;
     const distance = width ? Math.max(0, Math.min(31, numeric(edge.space))) : 0;
     let limit=paper.margin[side];
     if (side==='top' || side==='bottom') {
@@ -79,7 +78,8 @@ function drawPageBorder(paper: Paper, flags:Fields, loadImage?: BorderImage): vo
     border.style.setProperty(side, inset + 'px');
     if (!width) continue;
     border.setAttribute('data-border-' + side, style);
-    const color = typeof edge.color === 'string' && /^[\dA-F]{6}$/iu.test(edge.color) ? '#' + edge.color : 'currentColor';
+    const ink = edge.resolvedColor ?? edge.color;
+    const color = typeof ink === 'string' && /^[\dA-F]{6}$/iu.test(ink) ? '#' + ink : 'currentColor';
     if (pattern && !image) border.style.setProperty('border-' + side, width + 'pt ' + pattern + ' ' + color);
     const horizontal = side === 'top' || side === 'bottom';
     const extent = width + 'pt';

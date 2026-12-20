@@ -13,6 +13,7 @@ export async function checkFormat(c,t,select,press,id,send,menu,rows){
   const cancel=async()=>{await t.click(dialog+' button[aria-label="取消"]');await t.idle();assert.equal((await d.status()).cursor,0);assert.deepEqual(snapshot(await d.word()),snapshot(t.word))};
   const font=async p=>{await select(p,2,5);await press('字体…');await d.observe(control('fontSize'));await t.idle()};
   const paragraph=async p=>{await select(p,1,2);await press('段落…');await d.observe(control('alignment'));await t.idle()};
+  if(id==='HeadingList')return headingList(c,t,select,press);
   if(id==='Lists')return lists(c,t,select,press);
   if(id==='Direction')return direction(c,t,select,press);
   if(id==='PaperInk')return paperInk(c,t,select,menu,rows);
@@ -246,7 +247,8 @@ async function asian(c,t,select,menu,rows){
   const open=async i=>{
     await select(p,2,5);await menu('中文版式',names[i]);
     assert.deepEqual(rows('中文版式').filter(row=>row.visible).map(row=>[row.route.at(-1),row.enabled]),names.map(n=>[n,true]));
-    if(i===0||i===3)await d.observe(submit);
+    if(i===0)await d.observe(popup+'button[type=submit]:disabled');
+    else if(i===3)await d.observe(submit);
     else{
       await d.observe(control('action'));assert.equal(await t.property(control('action'),'value'),i===1?'enclose':'combine');
     }
@@ -255,8 +257,8 @@ async function asian(c,t,select,menu,rows){
   for(let i=0;i<names.length;i++){
     await open(i);
     if(i===1){
-      await t.click(dialog+' button[type=submit]');
-      const error=await t.property(dialog+' .word-settings-error','textContent');
+      assert.equal(await t.property(dialog+' button[type=submit]','disabled'),true);
+      const error=await t.property(dialog+' .word-settings-preview','textContent');
       t.log('enclosure',{error});assert.match(error,/一至两个/);
       await t.shot('guard');
     }
@@ -312,6 +314,44 @@ async function borders(c,t,select,press){
   for(const key of ['top','bottom','left','right'])assert.equal(section.blocks[1].paragraphFormat.borders[key]?.color,'#123399');
   assert.equal(section.blocks[1].paragraphFormat.shading.fill,'#DDEEFF');
   await t.shot('both-results');await t.cold('borders',model);c.passed('UI-N086');
+}
+
+async function headingList(c,t,select,press){
+  const title=t.word.blocks[0],target=line(title);
+  const rows=w=>w.blocks.filter(p=>p.type==='paragraph').map(p=>[
+    p.id,p.styleId,p.text,p.numberingId,p.numberingLevel,p.listMarker?.text,
+    p.paragraphFormat?.leftIndent,p.paragraphFormat?.hangingIndent]);
+  const before=rows(t.word);
+  assert.equal(title.styleId,'Title');
+  assert.equal(before.filter(([,style])=>style==='ListBullet').length>=3,true);
+  const open=async()=>{
+    await select(title,2);
+    await press('项目符号和编号…');await t.d.observe(control('list'));
+    await set(c,t,'list','bullet');await t.shot('bullet');
+    await set(c,t,'list','multi');await set(c,t,'start','4');await t.shot('multilevel');
+  };
+  await open();await t.click(dialog+' button[aria-label="取消"]');await t.idle();
+  assert.deepEqual(rows(await t.d.word()),before);assert.equal((await t.d.status()).cursor,0);
+  await open();
+  const changed=await t.step('title-number',t.d.submit,rows);
+  const verify=async(w,stage)=>{
+    assert.deepEqual(rows(w).slice(1),before.slice(1));
+    const first=w.blocks[0];
+    assert.equal(first.styleId,'Title');assert.equal(first.text,title.text);
+    assert.deepEqual([first.numberingLevel,first.paragraphFormat.leftIndent,first.paragraphFormat.hangingIndent],[0,24,18]);
+    const marker=first.listMarker.text;
+    assert.equal(marker,'4');
+    const check=()=>c.evaluate('(()=>{const p=document.querySelector('+JSON.stringify(target)+');return '+
+      '[p?.querySelector(".word-list-marker")?.dataset.listMarker,p?.style.marginLeft]})()');
+    await c.until(async()=>(await check())[0]===marker,'title number '+stage);
+    const view=await check();assert.deepEqual(view,[marker,'24pt']);
+    const ast=await t.test.read({scope:'paragraph',id:title.id,explainFormat:true});
+    assert.equal(ast.listMarker.text,marker);assert.equal(ast.format.numbering.effective.start,4);
+    t.log(stage,{view,source:ast.format.numbering});await t.shot(stage);
+  };
+  await verify(changed,'title-visible');
+  const {w}=await t.cold('heading-list',rows);await verify(w,'title-reopened');
+  c.passed('UI-F088');
 }
 
 async function lists(c,t,select,press){

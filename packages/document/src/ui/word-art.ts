@@ -1,48 +1,6 @@
 import { drawingTextWarpPaths } from '../drawing/shape-geometry-core.js';
-import { object, numeric, records, stringValue } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeOption, OfficeTab } from './office-ribbon.js';
-import type { OfficeView } from './office-workbench.js';
-
-const presets: readonly OfficeOption[] = [
-  ['textArchUp', ['上弧', 'Arch up']],
-  ['textArchDown', ['下弧', 'Arch down']],
-  ['textWave1', ['波浪', 'Wave']],
-];
-
-export function wordInsertArtTool(view: OfficeView, disabled: boolean, afterParagraphId: string) {
-  const { tools } = view;
-  return tools.form(['插入艺术字', 'Insert WordArt'], 'type', [
-    { id: 'text', label: ['艺术字正文', 'WordArt text'] },
-    { id: 'preset', label: ['形态', 'Transform'], options: presets, value: presets[0]![0] },
-    { id: 'color', label: ['文字颜色', 'Text color'], type: 'color', value: '#125a7c' },
-    { id: 'effect', label: ['文字效果', 'Text effects'], options: [
-      ['plain', ['无效果', 'None']], ['outlineShadow', ['轮廓与阴影', 'Outline and shadow']],
-    ], value: 'plain' },
-  ], disabled ? undefined : ({ effect, ...values }) => ({ kind: 'word.insertWordArt', ...values,
-    ...(effect === 'outlineShadow' ? { effect } : {}),
-    name: tools.label(['艺术字', 'WordArt']), ...(afterParagraphId ? { afterParagraphId } : {}) }));
-}
-
-export function wordArtRibbon(view: OfficeView, drawing: Fields, readOnly: boolean): OfficeTab {
-  const { tools } = view;
-  const box = object(drawing.box);
-  const drawingId = stringValue(drawing.drawingId);
-  const paragraph=records(box.paragraphs)[0];
-  const value = stringValue(paragraph?.text);
-  const preset=stringValue(box.wordArtPreset);
-  const color=stringValue(records(paragraph?.runs)[0]?.color).toLowerCase() || '#125a7c';
-  const tab = tools.tab('word-text-box', ['艺术字格式', 'WordArt format'],
-    tools.group(['文本', 'Text'], tools.form(['编辑艺术字', 'Edit WordArt text'], 'square-pen',
-      [{ id: 'text', label: ['艺术字正文', 'WordArt text'], value },
-       { id: 'preset', label: ['形态','Transform'],options:presets,value:preset },
-       { id: 'color', label: ['文字颜色','Text color'],type:'color',value:color }],
-      !readOnly && drawingId && box.simple === true
-        ? values => ({ kind: 'word.setTextBoxText', drawingId,text:values.text,
-          ...(values.preset!==preset ? {preset:values.preset} : {}),
-          ...(values.color!==color ? {color:values.color} : {}) }) : undefined)));
-  return { ...tab, contextual: true };
-}
+import { glyphDefaults } from '../drawing/glyph-defaults.js';
+import { object, numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 function wordArtPath(preset: string, width: number, height: number): string | undefined {
   const left = width * 0.045, right = width - left, middle = width / 2;
@@ -85,11 +43,12 @@ export function renderWordArt(box: Fields, width: number, height: number): SVGSV
   const size = Math.min(height * 0.33, numeric(run.fontSize) || 28);
   words.setAttribute('font-family', family);
   words.setAttribute('font-size', String(size));
-  words.setAttribute('fill', stringValue(run.color) || '#125a7c');
+  words.setAttribute('fill', run.glyphFill==='none'?'none':stringValue(run.glyphFill)||stringValue(run.color) || '#125a7c');
   words.setAttribute('font-weight', run.bold ? '700' : '400');
   words.setAttribute('font-style', run.italic ? 'italic' : 'normal');
   words.setAttribute('text-anchor', 'middle');
-  const outline = object(run.glyphOutline), shadow = object(run.shadowProperties);
+  const outline = object(run.glyphOutline);
+  const shadow=object(run.shadowProperties ?? (run.glyphShadow ? glyphDefaults.glyphShadow:{}));
   if (outline.color && numeric(outline.width) > 0) {
     words.setAttribute('stroke', stringValue(outline.color));
     words.setAttribute('stroke-width', String(numeric(outline.width)));
@@ -103,6 +62,11 @@ export function renderWordArt(box: Fields, width: number, height: number): SVGSV
     words.style.filter = 'drop-shadow(' + distance * Math.cos(radians) + 'px ' + distance * Math.sin(radians) +
       'px ' + numeric(shadow.blur) / 2 + 'px ' + color + ')';
   }
+  if(run.glyphGlow) {
+    const glow=object(run.glyphGlow===true?glyphDefaults.glyphGlow:run.glyphGlow);
+    const color=stringValue(glow.color)+Math.round(255*numeric(glow.alpha)).toString(16).padStart(2,'0');
+    words.style.filter+=' drop-shadow(0 0 '+numeric(glow.radius)/2+'px '+color+')';
+  }
   const measure = document.createElement('canvas').getContext('2d');
   if (measure) {
     measure.font = (run.italic ? 'italic ' : '') + (run.bold ? 'bold ' : '') + size + 'px ' + JSON.stringify(family);
@@ -113,5 +77,43 @@ export function renderWordArt(box: Fields, width: number, height: number): SVGSV
   }
   words.append(source);
   svg.append(path, words);
+  if(run.glyphReflection)reflectWordArt(svg,words,width,height);
   return svg;
+}
+
+// Reference the painted text once. Mirroring the entire SVG would put
+// the reflection outside the document's fixed-size text-box viewport.
+function reflectWordArt(svg:SVGSVGElement,words:SVGTextElement,width:number,height:number) {
+  const ns='http://www.w3.org/2000/svg';
+  const uid=svg.querySelector('path')!.id;
+  words.id=uid+'-text';
+  const defs=document.createElementNS(ns,'defs');
+  const fade=document.createElementNS(ns,'linearGradient');
+  fade.id=uid+'-fade';
+  fade.setAttribute('x1','0');fade.setAttribute('x2','0');fade.setAttribute('y1','0');fade.setAttribute('y2','1');
+  for(const [offset,alpha] of [['0.25','0'],['1','0.5']] as const){
+    const stop=document.createElementNS(ns,'stop');
+    stop.setAttribute('offset',offset);stop.setAttribute('stop-color','white');stop.setAttribute('stop-opacity',alpha);
+    fade.append(stop);
+  }
+  const mask=document.createElementNS(ns,'mask');
+  mask.id=uid+'-mask';mask.setAttribute('maskContentUnits','objectBoundingBox');
+  const rect=document.createElementNS(ns,'rect');
+  rect.setAttribute('width','1');rect.setAttribute('height','1');rect.setAttribute('fill','url(#'+fade.id+')');
+  mask.append(rect);defs.append(fade,mask);
+  const mirror=document.createElementNS(ns,'use');
+  mirror.setAttribute('aria-hidden','true');mirror.setAttribute('href','#'+words.id);
+  mirror.setAttribute('mask','url(#'+mask.id+')');
+  svg.append(defs,mirror);
+  const place=(top:number,h:number)=>{
+    mirror.setAttribute('transform','translate(0 '+(2*(top+h)+1)+') scale(1 -1)');
+    const span=Math.max(height,h*1.85+2);
+    svg.setAttribute('viewBox',[0,top+h*.9-span/2,width,span].join(' '));
+  };
+  place(height*.26,height*.34);
+  requestAnimationFrame(()=>{
+    if(!svg.isConnected)return;
+    const box=words.getBBox();
+    if(box.height>0)place(box.y,box.height);
+  });
 }

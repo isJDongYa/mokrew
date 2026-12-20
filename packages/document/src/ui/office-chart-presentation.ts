@@ -76,11 +76,11 @@ export function chartDataLabelOptions(series: Fields, plot: Fields) {
 }
 
 export function paintChartDataLabels(context: CanvasRenderingContext2D, series: ChartSeries, xAt: (index: number) => number,
-  scale: Scale, top: number, formatCategory: (value: string | undefined) => string | undefined) {
+  scale: Scale, top: number, formatCategory: (value: string | undefined) => string | undefined, color = '#253549') {
   const labels = series.dataLabels;
   const overrides = new Map(records(labels.points).map(point => [point.index, point]));
   if (labels.hidden || !overrides.size && !labels.showValue && !labels.showCategory && !labels.showSeries) return [];
-  context.fillStyle = '#253549';
+  context.fillStyle = color;
   context.font = '12px sans-serif';
   const results: string[] = [];
   for (const [index, value] of series.values.entries()) {

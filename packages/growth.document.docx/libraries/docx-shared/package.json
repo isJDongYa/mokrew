@@ -23,6 +23,18 @@
       "types": "./src/clipboard-paste.ts",
       "default": "./dist/clipboard-paste.js"
     },
+    "./cover-pages": {
+      "types": "./src/cover-pages.ts",
+      "default": "./dist/cover-pages.js"
+    },
+    "./field-syntax": {
+      "types": "./src/field-syntax.ts",
+      "default": "./dist/field-syntax.js"
+    },
+    "./list-numbering": {
+      "types": "./src/list-numbering.ts",
+      "default": "./dist/list-numbering.js"
+    },
     "./note-numbering": {
       "types": "./src/note-numbering.ts",
       "default": "./dist/note-numbering.js"
@@ -35,9 +47,17 @@
       "types": "./src/pagination.ts",
       "default": "./dist/pagination.js"
     },
+    "./permissions": {
+      "types": "./src/permissions.ts",
+      "default": "./dist/permissions.js"
+    },
     "./positions": {
       "types": "./src/positions.ts",
       "default": "./dist/positions.js"
+    },
+    "./reference-entries": {
+      "types": "./src/reference-entries.ts",
+      "default": "./dist/reference-entries.js"
     },
     "./reference-number": {
       "types": "./src/reference-number.ts",
@@ -51,13 +71,29 @@
       "types": "./src/revision-selection.ts",
       "default": "./dist/revision-selection.js"
     },
+    "./search": {
+      "types": "./src/search.ts",
+      "default": "./dist/search.js"
+    },
     "./static-svg": {
       "types": "./src/static-svg.ts",
       "default": "./dist/static-svg.js"
     },
+    "./table-designs": {
+      "types": "./src/table-designs.ts",
+      "default": "./dist/table-designs.js"
+    },
     "./table-formula": {
       "types": "./src/table-formula.ts",
       "default": "./dist/table-formula.js"
+    },
+    "./word-art": {
+      "types": "./src/word-art.ts",
+      "default": "./dist/word-art.js"
+    },
+    "./word-art-borders": {
+      "types": "./src/word-art-borders.ts",
+      "default": "./dist/word-art-borders.js"
     },
     "./word-statistics": {
       "types": "./src/word-statistics.ts",

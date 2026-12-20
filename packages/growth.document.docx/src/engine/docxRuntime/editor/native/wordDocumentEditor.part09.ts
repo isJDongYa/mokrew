@@ -196,6 +196,9 @@ function patchDrawingExtent(placement, width, height) {
     if (height !== undefined)
         setOoxmlAttribute(extent, ooxmlName('', 'cy', ''), String(pointsToEmu(height)));
     const graphicData = descendantElementsByLocalName(placement, 'graphicData')[0];
+    // Word canvases clip their local coordinates. Their extent does not
+    // transform the shape extents inside the container.
+    if (graphicData && childOoxmlElements(graphicData,OOXML_NAMESPACE.wordprocessingCanvas,'wpc').length) return;
     const group = graphicData && childOoxmlElements(graphicData).find(node => node.name.localName === 'wgp');
     const groupTransform = group && childOoxmlElements(group)
         .find(node => node.name.localName === 'grpSpPr');
@@ -440,8 +443,8 @@ function removeContentTypeOverride(partChanges, partName) {
     if (!root)
         throw new Error('OOXML content types root is missing');
     const override = findContentTypeOverride(root, partName);
-    if (override)
-        removeNode(root, override);
+    if (!override) return;
+    removeNode(root, override);
     partChanges.write(partPath, document);
 }
 
@@ -450,7 +453,7 @@ function removeContentTypeOverride(partChanges, partName) {
 export function reusableWordPicture(entries, directory, mimeType, bytes, partChanges) {
     let types;
     for (const file of entries.keys()) {
-        if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g)$/iu.test(path.posix.basename(file))) continue;
+        if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g|svg)$/iu.test(path.posix.basename(file))) continue;
         const data = entries.get(file);
         if (data?.byteLength !== bytes.byteLength || Buffer.compare(data, bytes) !== 0) continue;
         if (!types) {

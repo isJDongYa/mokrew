@@ -1,6 +1,6 @@
 import { buildId } from './document-check.mjs';
 import assert from 'node:assert/strict';
-import {copyFileSync,readFileSync,statSync} from 'node:fs';
+import {copyFileSync,readFileSync,renameSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
@@ -47,12 +47,14 @@ async function batch(context,key,size){
       active:tabs.find(t=>t.active)?.name??null,surface:!!document.querySelector('.document-body .office-page'),
       workspace:!!document.querySelector('#activity'),empty:!tabs.length?editor?.innerText.slice(0,240):undefined};
   }+')('+JSON.stringify(modal)+')');
+  const initial=await ui();
   const snapshot=async(step,open,active,dirty)=>{
     const state=await ui();note(step,{...state,hashes:names.map((_,i)=>disk(i))});
     assert.deepEqual(state.tabs.map(t=>t.name),open.map(i=>files[i]));
-    assert.deepEqual(state.allTabs,['mokrew',...open.map(i=>files[i])]);
+    assert.deepEqual(state.allTabs,[...initial.allTabs,...open.map(i=>files[i])]);
     assert.deepEqual(state.tabs.filter(t=>t.dirty).map(t=>t.name),dirty.map(i=>files[i]));
     assert.equal(state.active,files[active]??null);
+    assert.equal(state.activeTitle,files[active]??initial.activeTitle);
     assert.deepEqual(state.tabs.map(t=>t.id),open.map(i=>ids[i]));
     assert.ok(state.workspace);assert.equal(state.prompt,null);
     await shot(key+'-'+step);
@@ -144,6 +146,107 @@ async function batch(context,key,size){
   return {add,run,right,reply,verify,snapshot,inspect,live,finish,ui,d,note};
 }
 
+export async function checkNativeIdentity(context){
+  const key='nativeFileIdentity';
+  const {runNativeMenu}=await import('./check-docx-menu-pages-desktop.mjs');
+  await runNativeMenu(context,key,async(send,rows,helper)=>{
+    const {add,ui,d,note,inspect,snapshot,run,right,reply,finish}=await batch(context,key,2);
+    const {call,activeDocument,evaluate,until,project,shot}=context;
+    const ids=[],points=[];
+    // Check receipt independently of the visible result. Choosing an
+    // already active recent document deliberately keeps its current view.
+    await evaluate('window.fileIdentityMenu=[];window.mokrew.onWordMenu((_token,version,index)=>window.fileIdentityMenu.push([version,index]));true');
+    const press=async(...args)=>{
+      const n=await evaluate('window.fileIdentityMenu.length');
+      await send(...args);
+      await until(()=>evaluate('window.fileIdentityMenu.length==='+ (n+1)),'native command received '+args[1]);
+      note('native command',{group:args[0],title:args[1],events:await evaluate('window.fileIdentityMenu')});
+    };
+    const position=async(i,offset)=>{
+      const p=(await d.word()).blocks[1];
+      const s=paragraph(p);
+      await d.clickGlyph(s,offset);await d.select(s,s,offset,offset);
+      const point=await d.cursor();
+      assert.equal(point.id,p.id);assert.equal(point.offset,offset);assert.ok(point.visible);
+      ids[i]=await activeDocument();points[i]=point;
+      note('file position',{i,point,id:ids[i]});
+    };
+    const recent=()=>rows('文件').map(r=>r.route[1]).filter(s=>/^[12] /u.test(s));
+    const open=()=>rows('工作区').map(r=>[r.route[1],r.checked,r.enabled]);
+    const check=async(i,stage,count=2)=>{
+      await helper('document/focus');
+      const title=files[i]+' · mokrew';
+      const names=files.slice(0,count);
+      const order=[i,1-i].slice(0,ids.length).map((n,index)=>(index+1)+' '+files[n]);
+      const workspace=names.map(name=>[name,name===files[i],true]);
+      await until(async()=>{
+        if(await activeDocument()!==ids[i])return false;
+        return JSON.stringify(open())===JSON.stringify(workspace)&&JSON.stringify(recent())===JSON.stringify(order)&&
+          await evaluate('document.title')===title;
+      },stage+' menu, title, recent order and document identity').catch(async error=>{
+        note(stage+' timeout',{recent:recent(),workspace:open(),tabs:await ui(),id:await activeDocument(),
+          title:await evaluate('document.title'),commands:await evaluate('window.fileIdentityMenu||[]'),
+          focus:await evaluate('({active:document.hasFocus(),dialog:!!document.querySelector("dialog[open]"),element:document.activeElement?.className})')});
+        throw error;
+      });
+      await d.observe('.document-body .office-page');
+      await until(async()=>{
+        const p=await d.cursor();
+        return p?.id===points[i].id&&p.offset===points[i].offset&&p.visible;
+      },stage+' restore editable insertion point');
+      const point=await d.cursor(),tabs=await ui(),status=await d.status();
+      const {targetInfo}=await call('Target.getTargetInfo');
+      note(stage,{recent:recent(),workspace:open(),point,tabs,title:targetInfo.title,id:status.id});
+      assert.equal(targetInfo.title,title);assert.equal(tabs.active,files[i]);
+      assert.equal(status.id,ids[i]);assert.equal(status.path,join(project,files[i]));assert.ok(status.dirty);
+      assert.deepEqual(tabs.tabs.map(t=>t.id),ids.slice(0,count));
+      assert.deepEqual(point,points[i]);
+      const p=(await d.word()).blocks[1];assert.ok(p.text.endsWith(tag(i)));
+      await shot('native-identity-'+stage);
+      // An edit, a page focus and a tab switch can each replace the native
+      // menu. Do not start an AX traversal across two menu generations.
+      const path=join(context.savedChecklistSamples,'menu-items.json');
+      let generation,stableSince;
+      await until(async()=>{
+        const stamp=statSync(path).mtimeMs;
+        if(stamp!==generation) {generation=stamp;stableSince=performance.now();return false}
+        return performance.now()-stableSince>=200&&await evaluate('document.hasFocus()')&&
+          JSON.stringify(open())===JSON.stringify(workspace)&&JSON.stringify(recent())===JSON.stringify(order);
+      },stage+' stable foreground menu');
+
+    };
+    await add(0);await position(0,4);await check(0,'first',1);
+    await add(1);await position(1,11);await check(1,'second');
+    for(const i of [0,1]){
+      await press('工作区',files[i],{[files[i]]:false,[files[1-i]]:true});
+      await check(i,'workspace-'+i);
+    }
+    await press('文件','1 '+files[1]);
+    await check(1,'current');
+
+    for(const i of [0,1]){
+      await press('文件','2 '+files[i]);
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+      note('after recent '+i,{id:await activeDocument(),tabs:await ui(),recent:recent(),workspace:open(),title:await evaluate('document.title'),notice:await evaluate('document.getElementById("notice").textContent')});
+      await check(i,'recent-'+i);
+    }
+    await right(1,'close-second');await run('关闭');await reply(1,'保存','save-second',[0,1]);
+    await check(0,'first-again',1);await inspect(1,true);
+    const path=join(project,files[1]),moved=path+'.moved';
+    renameSync(path,moved);
+    try{
+      await press('文件','2 '+files[1]);
+      const feedback=await until(()=>evaluate('document.getElementById("notice").textContent||false'),'missing recent file');
+      note('missing file',{feedback,point:await d.cursor()});
+      assert.equal(feedback,'文件已移走或无法读取。');
+      await check(0,'missing',1);
+    }finally{renameSync(moved,path)}
+    await inspect(1,true);await inspect(0,false);
+    await snapshot('only-first',[0],0,[0]);finish('UI-N029');
+    context.passed('UI-N124');
+  });
+}
+
 export async function checkSingle(context){
   const {add,run,right,reply,snapshot,live,inspect,finish}=await batch(context,'z033',2);
   await add(0);await add(1);
@@ -183,27 +286,35 @@ export async function checkAll(context){
   await snapshot('after-cancel',[2],2,[2]);await live(2);
   await inspect(0,true);await inspect(1,false);await inspect(2,false);
   await right(2,'retry');await run('关闭全部');await reply(2,'保存','save-third',[2]);
-  const end=await snapshot('empty',[],null,[]);assert.equal(end.surface,false);assert.equal(end.activeTitle,'mokrew');
+  const end=await snapshot('empty',[],null,[]);assert.equal(end.surface,false);
   await verify(0,true);await verify(1,false);await verify(2,true);
   finish('UI-Z036');
 }
 
 
-async function withPins(context,key){
-  const controls=await batch(context,key,4),{ui,d,run,right}=controls;
+async function withPins(context,key,size=4){
+  const controls=await batch(context,key,size),{ui,d,run,right}=controls;
   const {evaluate,until,mouseClick}=context;
   const tick=()=>evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   const order=async indices=>{
     const names=indices.map(i=>files[i]);
     await until(async()=>JSON.stringify((await ui()).tabs.map(t=>t.name))===JSON.stringify(names),'visible document order '+names.join(' / '));
   };
-  const switchPin=async(i,pin,step)=>{
+  const switchPin=async(i,pin,step,others=false,rightward=false)=>{
     const options=await right(i,step),command=pin?'固定标签':'取消固定';
     assert.equal(options[command],true);assert.ok(!((pin?'取消固定':'固定标签') in options));
-    if(!pin){assert.equal(options['关闭'],false);assert.equal(options['关闭其他'],false);assert.equal(options['关闭右侧'],false);assert.equal(options['关闭全部'],false)}
+    if(!pin){
+      assert.equal(options['关闭'],false);assert.equal(options['关闭其他'],others);
+      assert.equal(options['关闭右侧'],rightward);assert.equal(options['关闭全部'],others);
+    }
     await run(command);await tick();await pinState(i,pin,step+'-state');
   };
   const pinState=async(i,pin,step)=>{
+    // Inactive tabs expose their close button on hover or keyboard focus.
+    if(!pin){
+      await context.call('Input.dispatchMouseEvent',{type:'mouseMoved',...await context.mousePoint(title(files[i]))});
+      await tick();
+    }
     const state=await evaluate('('+function(selector){
       const node=document.querySelector(selector).closest('.tab');
       const visible=b=>!!b&&!!b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden'&&Number(getComputedStyle(b).opacity)>0;
@@ -251,6 +362,73 @@ async function withPins(context,key){
     await tick();
   };
   return {...controls,order,switchPin,pinState,move,clearIcon,closeRight};
+}
+
+// Z026 separately verifies the Finder selection. Keep this check in-app.
+export async function checkTabContext(context){
+  const {add,right,run,d,ui,reply,note,live,inspect,verify,snapshot,switchPin,finish}=await withPins(context,'tab-context',2);
+  const {until,mouseClick,evaluate,waitForFolder,project}=context;
+  await add(0);await add(1);
+  const before=await snapshot('two-drafts',[0,1],1,[0,1]);
+  const commands=['保存','另存为','打开文件位置','输出转换','历史版本','属性','固定标签','在新文稿窗口中打开','关闭','关闭其他','关闭右侧','关闭全部'];
+  for(const i of [1,0]){
+    const path=join(project,files[i]);
+    const options=await right(i,'target-'+i);
+    assert.deepEqual(Object.keys(options),commands);
+    assert.deepEqual(Object.values(options),commands.map(name=>name!=='关闭右侧'||i===0));
+    const unchanged=async()=>{
+      const current=await ui();
+      assert.deepEqual(current.tabs,before.tabs);assert.equal(current.active,files[1]);
+    };
+    const close=async(s,text='关闭')=>{
+      await mouseClick(label(s,text));
+      await until(()=>evaluate('!document.querySelector('+JSON.stringify(s)+')'),'dismiss '+s);
+      await unchanged();
+    };
+    await run('另存为');await waitForFolder(project);
+    const picker=d.picker+' .path-picker-details input';await d.observe(picker);
+    const name=await evaluate('document.querySelector('+JSON.stringify(picker)+').value');
+    note('save as '+i,{name});assert.equal(name,files[i]);
+    await close(d.picker,'取消');
+    for(const [command,panel] of [['属性','.word-file-details[open]'],['历史版本','.word-file-versions[open]']]){
+      await right(i,command+'-'+i);await run(command);
+      await d.observe(panel+' dt');
+      const data=await evaluate('Object.fromEntries([...document.querySelectorAll('+JSON.stringify(panel+' dt')+')].map(dt=>[dt.innerText,dt.nextElementSibling.innerText]))');
+      note(command,{i,data});assert.equal(data[command==='属性'?'位置':'文件来源'],path);
+      await close(panel);
+    }
+    await right(i,'conversion-'+i);
+    await context.call('Input.dispatchMouseEvent',{type:'mouseMoved',...await context.mousePoint(label(menu,'输出转换'))});
+    await d.observe(label(menu,'转换为图片'));await run('转换为图片');
+    const pane='.word-print-preview[data-word-image-export][open]';
+    await d.observe(pane+' [data-word-print-export-images]:enabled');
+    const result=await evaluate('('+function(pane){
+      const node=document.querySelector(pane);
+      return {source:node.querySelector('.word-image-source').title,text:node.querySelector('.word-print-sheets .word-print-paper').innerText};
+    }+')('+JSON.stringify(pane)+')');
+    note('image preview',{i,result});assert.equal(result.source,path);
+    assert.ok(result.text.includes(tag(i))&&!result.text.includes(tag(1-i)));
+    await close(pane);
+    await switchPin(i,true,'pin-'+i);
+    await switchPin(i,false,'unpin-'+i,true,i===0);
+    await unchanged();
+    await right(i,'close-'+i);await run('关闭');await reply(i,'取消','keep-'+i,[0,1]);
+    await unchanged();
+  }
+  for(const [i,command,target] of [[1,'关闭其他',0],[0,'关闭右侧',1],[1,'关闭全部',0]]){
+    await right(i,command);await run(command);await reply(target,'取消',command+'-cancel',[0,1]);
+    assert.deepEqual((await ui()).tabs,before.tabs);
+  }
+  await right(0,'save-background');await run('保存');
+  await until(async()=>!(await ui()).tabs[0].dirty,'only background saved');
+  await inspect(0,true);await inspect(1,false);await snapshot('after-save',[0,1],1,[1]);
+  await right(1,'close-active');await run('关闭');await reply(1,'保存','save-active',[0,1]);
+  await snapshot('survivor',[0],0,[]);await live(0);
+  await inspect(0,true);await inspect(1,true);
+  await right(0,'close-last');await run('关闭');
+  await until(async()=>!(await ui()).tabs.length,'last document closed');
+  await snapshot('empty',[],null,[]);await verify(0,true);await verify(1,true);
+  finish('UI-F005');
 }
 
 export async function checkPin(context){

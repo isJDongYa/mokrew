@@ -1,6 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { readWordFieldProfile } from '@mokrew/document/ui/word-field-profile';
 import { bindSheetWindow, nativeSheetGroup } from './sheet-window-state.js';
 import { connectSheetPresence } from './sheet-presence.js';
 import type { WorkbookContext } from './sheet-workbench.js';
@@ -48,7 +47,7 @@ export function connectWorkbookSession(shared: WorkbookContext & { remoteRevisio
     request: (fields, leave) => app.api('document.sheetPresence', { ...scope, ...fields, windowGroup: nativeSheetGroup() }, undefined, leave),
     view: () => shared.document && shared.grid && !lifetime.aborted ? {
       revision: shared.document.revision, selection: shared.grid.selectionAnchor(),
-      name: app.state?.account?.profile?.name ?? readWordFieldProfile().name,
+      name: app.state?.account?.profile?.name,
     } : undefined,
     paint: peers => shared.grid?.setParticipants(peers),
     changed,

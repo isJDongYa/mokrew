@@ -1,3 +1,12 @@
+import { wordWindowState } from './word-window-state.js';
+import { wordConversationAnchor, revealWordAnchor } from './word-conversation.js';
+import { wordFileCommands } from './word-file-commands.js';
+import { createWordFileSession } from './word-file-session.js';
+import { wordMergeActions } from './word-merge-actions.js';
+import { wordTemplateMenu } from './word-template-menu.js';
+import { wordPreferences } from './word-preferences.js';
+import { wordFieldProfile } from './word-field-profile.js';
+import { wordMenuCommands } from './word-ribbon-menu.js';
 import { wordRibbon } from './office-word.js';
 import { createWordBlockRenderer } from './word-block-renderer.js';
 import { createWordComments } from './word-comments.js';
@@ -25,7 +34,6 @@ import { mountWordPaperSelection } from './word-paper-selection.js';
 import { mountWordPaperTools } from './word-paper-tools.js';
 import { createWordParagraphLayout } from './word-paragraph-layout.js';
 import { wordBoxParagraphId, wordParagraphSelection, type WordParagraphIndex } from './word-paragraphs.js';
-import { wordPictureWrapActions } from './word-picture.js';
 import { showWordSelectionSlides, wordSelectionSlides } from './word-presentation-preview.js';
 import { createWordPrinter } from './word-printer.js';
 import { wordQuickAccess } from './word-quick-access.js';
@@ -49,9 +57,9 @@ import { object as obj, records as list, numeric as number, stringValue as text,
 
 type WordLayout = 'pages' | 'web' | 'outline';
 type WindowActions = Parameters<typeof createWordWindowCommands>[2];
-type WordEditorHost = Pick<WordEditingContext, 'app' | 'host' | 'tab' | 'documentRoot' | 'ribbon' | 'scope' | 'lifetime'
+export type WordEditorHost = Pick<WordEditingContext, 'app' | 'host' | 'tab' | 'documentRoot' | 'ribbon' | 'scope' | 'lifetime'
   | 'images' | 'typography' | 'markupRevision' | 'pending' | 'read' | 'paintSignal' | 'scheduleRibbon'> &
-  Pick<WindowActions, 'officeRibbon' | 'undo' | 'redo' | 'fileCommands' | 'wordTemplateChoice' | 'encryptCopy'> & {
+  Pick<WindowActions, 'officeRibbon' | 'undo' | 'redo' | 'fileCommands'> & {
     view: OfficeView;
     printPreviews: ReturnType<typeof createPrintPreviews>;
     readonly document?: NonNullable<WordEditingContext['document']> & { cursor: number };
@@ -98,9 +106,9 @@ type WordEditorHost = Pick<WordEditingContext, 'app' | 'host' | 'tab' | 'documen
     toggleTint(): void;
     toggleWordBreakRules(): void;
     referenceAction(target: Element, separated?: boolean): MenuAction | undefined;
-    chooseWordComparison(): void;
     finalPrompt(mark: boolean): void;
-    wordDetails(page: 'protection' | 'properties'): () => void;
+    importPdf?: (render: (word: Fields, viewport: HTMLElement) => HTMLElement[]) => void;
+    readOfficeFile(path: string, extensions: readonly string[]): Promise<import('@mokrew/document/ui/office-workbench').OfficeFile>;
     fieldSource: OfficeView['file'];
     panelReady(id: string): Promise<void> | undefined;
     found(value: string): void;
@@ -113,7 +121,7 @@ export function createWordEditor(shell: WordEditorHost) {
     inspector, reading, workspace, status, actions, wordCountStatus, wordPageStatus, wordDirtyStatus, wordStatusTools,
     wordFontWarning, content, syncDisplay, syncRibbon, scheduleRibbon, flushWordRibbon, refreshWordSelection,
     renderInspector, command, applyCommand, commitInput, beginWriting, toggleWordBreakRules, referenceAction,
-    chooseWordComparison, finalPrompt, wordDetails, wordTemplateChoice, fileCommands, encryptCopy } = shell;
+    finalPrompt, fileCommands } = shell;
   const { tools, pageTools, show, toggle } = view;
   const { id } = scope;
   const local = (caption: Caption) => officeLabel(app, caption);
@@ -201,10 +209,10 @@ export function createWordEditor(shell: WordEditorHost) {
     } catch { /* Invalid persisted presentation metadata is ignored. */ }
   }
   function currentWordRange(): WordHistorySelection | undefined {
-    if (!wordEditable() || wordTarget.picture || wordTarget.chart || wordTarget.diagram || wordTarget.shape) return undefined;
+    if (!wordEditable() || wordTarget.picture || wordTarget.attachment || wordTarget.chart || wordTarget.diagram || wordTarget.shape) return undefined;
     const range = wordPaperSelection(documentRoot) ?? wordSurface.visibleTextRange();
     if (wordTarget.textBox && !wordTextBoxParagraphs.has(text(wordTarget.paragraph?.id))) return;
-    if (range) return range;
+    if (range) return wordActions.activeWordRanges()?.captured ?? range;
     if (wordTarget.revisionRange) return { ...wordTarget.revisionRange, backward:wordTarget.backward };
     const id = text(wordTarget.paragraph?.id);
     if (id) return wordParagraphSelection(id,wordTarget.start ?? 0,wordTarget.end ?? 0);
@@ -304,6 +312,7 @@ export function createWordEditor(shell: WordEditorHost) {
   });
   pagination = createWordPagination(wordSession, wordEditing, {
     savedWord, wordFocus, wordPageStatus, wordStatusTools, pageTools, flushWordRibbon, content, wordCountStatus,
+    preserveEquationFocus: () => equations.preserveFocus(),
     get blockingTool() { return !!(drawing.placing || drawing.crop || drawing.borderMode || drawing.grouping.boxActive()) },
     get ribbonPaints() { return shell.ribbonPaints },
     invalidateText() {
@@ -325,11 +334,16 @@ export function createWordEditor(shell: WordEditorHost) {
     refreshStatus: () => wordStatus?.refresh(),
     restore: anchor => { wordViewportToRestore = anchor },
   });
-  const printWordDocument = createWordPrinter(wordSession, printPreviews);
+  const printWordDocument = createWordPrinter(wordSession, printPreviews, {
+    input: wordEditing.typing.events, showingCodes: () => wordFields.codes || wordFields.indexMarks,
+    restoreFile: () => wordWorkspace.wordFileReturn(),
+  });
   wordFields = createWordFieldController(wordSession, {
     wordFocus, content, syncRibbon,
     focusMissingReference: field => wordActions.focusMissingReference(field),
   });
+  const files = createWordFileSession(shell, wordEditable, () => wordWorkspace.wordFileReturn());
+  const { encryptCopy, wordDetails, chooseWordComparison } = files;
   wordWorkspace = createWordWorkspace(wordSession, wordEditing, {
     view, navigation, properties, workspace, wordPreferenceKey, officeRibbon, syncDisplay, syncRibbon,
     get nav() { return wordNav },
@@ -344,12 +358,23 @@ export function createWordEditor(shell: WordEditorHost) {
     },
     toggleBox: drawing.toggleBox,
     goto: () => wordSearch.advanced(false, true, true),
+    openDocument: files.openLocalWordDocument,
+    importPdf: shell.importPdf && (() => shell.importPdf!((word, viewport) => pagination.renderWordPapers(word, viewport, false, true, true))),
     fieldSource: shell.fieldSource,
     exportPdf: () => printWordDocument(undefined, 'pdf'),
   });
   const wordView = wordWorkspace.wordView;
+  const templates = wordTemplateMenu(wordSession, wordWorkspace.wordFileReturn);
+  const preferences = wordPreferences(app);
+  const canMarkFinal = () => !tab.readOnly && wordReview.mode === 'markup' && !wordMailMerge?.previewing && !wordFormsProtected();
+  const fileMenu = wordFileCommands(shell, files, {
+    workspace: wordWorkspace, print: printWordDocument, templates, preferences,
+    editable: wordEditable, finalized: wordFinal, canMarkFinal,
+    get reviewCaption() { return wordReview.caption },
+  });
   wordActions = createWordSelectionCommands(wordSession, wordEditing, {
-    wordView, reading, navigation, properties, pen: drawing.pen, reference: referenceAction,
+    menuCommands: () => { flushWordRibbon(); return wordMenuCommands(app, officeRibbon.commands) },
+    wordView, restoreFile: () => wordWorkspace.wordFileReturn(), reading, navigation, properties, pen: drawing.pen, reference: referenceAction,
     settleFields: wordFields.settle, crop: drawing.startCrop, closeStory: closeWordPageStory,
     resource: resource => app.api('document.resource', { ...scope, resource }, shell.paintSignal),
     get signal() { return shell.paintSignal },
@@ -413,6 +438,7 @@ export function createWordEditor(shell: WordEditorHost) {
     layout() { syncRibbon(); paragraphLayout.startStory(); },
   });
   wordNav = createWordNavigation({
+    documentName:()=>shell.document!.name, paragraphId:()=>text(wordTarget.paragraph?.id),
     app, host, navigation, navContent, documentRoot, savedWord, wordEditable, currentWordRange,
     selectWordCells: (cell, range) => paperSelection.selectWordCells(cell, range),
     edit: (command, range) => applyCommand({ command }, { word: range && { before: range, after: range } }),
@@ -422,7 +448,9 @@ export function createWordEditor(shell: WordEditorHost) {
   });
   officeRibbon.attachWord(wordQuickAccess);
   paperSelection = mountWordPaperSelection({
+    extend: event => wordActions.copySelection.extend(event, ranges => !!wordActions.collectedWordTarget(ranges, true)),
     keys: {
+      joined: () => wordActions.activeWordRanges()?.parts,
       view: wordView,
       get markup() { return wordReview.mode === 'markup' },
       get typing() { return wordEditing.typing.current?.format },
@@ -544,7 +572,7 @@ export function createWordEditor(shell: WordEditorHost) {
       clipboardStyles: wordEditing.clipboard.styles, controls: wordPaperControls(wordSession, { view: wordView, design: wordFields.design }),
       boxParagraphId: wordBoxParagraphId,
       selectedPicture: () => text(wordTarget.picture?.drawingId), crop: drawing.startCrop,
-      wrapActions: image => wordPictureWrapActions(wordView, image, true), anchorParagraphAt: drawing.anchorAt,
+      view: wordView, anchorParagraphAt: drawing.anchorAt,
       math: equations.render,
     },
   });
@@ -559,6 +587,7 @@ export function createWordEditor(shell: WordEditorHost) {
   });
   workspace.append(wordComments.pane);
   wordPair = createWordPairedView(app,center,documentRoot,savedWord+':second-view',tab,{
+    mountWebSplit: (viewport,signal) => pagination.mountWebSplit(viewport,signal),
     render: (viewport,other) => pagination.renderWordPapers(other ?? obj(shell.snapshot.word),viewport,other ? true : wordReview.mode === 'markup',true,true),
     async readOther(other,signal) {
       await shell.panelReady(other.resource!);
@@ -600,25 +629,8 @@ export function createWordEditor(shell: WordEditorHost) {
     if(target==='number')wordWorkspace.locateWordTarget(anchor);
     else wordView.wordNavigationPane?.(target==='section'?'sections':'outline');
   },wordWorkspace.openWordCount,wordWorkspace.wordFileReturn,wordEditing.proofing.live);
-  wordMailMerge = createWordMailMerge(wordView, {
-    shadeFields: visible => documentRoot.toggleAttribute('data-word-merge-shading',visible),
-    rememberSelection: () => {
-      const range=currentWordRange(), revision=shell.document?.revision;
-      if (!range) return;
-      return ()=>requestAnimationFrame(()=>{
-        if (!shell.disposed && shell.document?.revision===revision && wordEditable()) wordTargets?.place(range,true);
-      });
-    },
-    snapshot: () => obj(shell.snapshot.word),
-    revision: () => shell.document?.revision,
-    reload: shell.reload,
-    export: async request => {
-      commitInput();
-      await shell.pending;
-      return (await shell.read({ view: 'word-mail-merge-export', ...request })).content;
-    },
-    print: projected => printWordDocument(projected),
-  });
+  wordMailMerge = createWordMailMerge(wordView,
+    wordMergeActions(wordSession, shell.readOfficeFile, projected => printWordDocument(projected)));
   paragraphLayout = createWordParagraphLayout(host, documentRoot, tools, lifetime, activate => {
     syncRibbon();
     if (activate) officeRibbon.activate('paragraph-layout');
@@ -633,7 +645,7 @@ export function createWordEditor(shell: WordEditorHost) {
     }
   }, (paragraph, grip) => {
     if (!shell.disposed && shell.document?.format === 'docx') reserveSelectionBand(paragraph, grip);
-  });
+  }, wordMarks);
   outlineTools = createWordOutlineTools(documentRoot, tools, toggleOutline, anchor=>{
     const tables=list(obj(shell.snapshot.word).contentsTables);
     const visit=(table:Fields)=>{
@@ -651,8 +663,9 @@ export function createWordEditor(shell: WordEditorHost) {
     app.popups.menu(anchor,tables.map((table,i)=>({label:local(['目录 ','Contents '])+(i+1)+' · '+text(table.instruction),run:()=>visit(table)})));
   });
   wordWindowCommands = createWordWindowCommands(wordSession, wordEditing, {
+    drawing, wordPair, wordVersions: files.wordVersions, openLocalWordDocument: files.openLocalWordDocument,
     wordView, wordSearch, wordReview, wordPageEditor, stylesPane: wordWorkspace.stylesPane, officeRibbon, undo, redo,
-    fileCommands, wordTemplateChoice, properties: wordDetails('properties'), encryptCopy,
+    fileCommands, wordTemplateChoice: templates.choice, properties: wordDetails('properties'), encryptCopy,
     selectAll: () => wordActions.selectWordScope('all'), compare: chooseWordComparison,
     closeStory: closeWordPageStory, showFootnote: wordWorkspace.showWordFootnote,
     flush: flushWordRibbon, syncRibbon,
@@ -722,6 +735,7 @@ export function createWordEditor(shell: WordEditorHost) {
       wordPageEditor.open, locateWordReview, {compare:chooseWordComparison, protect:wordDetails('protection')}, equations.ribbon(wordFocus.equation), wordPair, wordMailMerge, {
         count: wordWorkspace.openWordCount,
         select: wordActions.selectWordScope,
+        formatting: wordActions.activeWordRanges()?.parts,
         copy: wordActions.copySelection.open, collected: wordActions.copySelection.summary(),
         presentation: anchor => {
           const selection = currentWordRange();
@@ -735,13 +749,14 @@ export function createWordEditor(shell: WordEditorHost) {
         } },
       drawing.placeTextBox, paperSelection.preview.previewWordColor, { pen:drawing.pen, mode: drawing.borderMode,
         toggle: mode => drawing.setBorder(drawing.borderMode === mode ? undefined : mode), preview: drawing.preview },wordMarks(),wordPageEditor.numbers);
-    wordReview.renderPane(workspace, center, list(obj(shell.snapshot.word).revisions), locateWordReview);
+    wordReview.renderPane(workspace, center, list(obj(shell.snapshot.word).revisions), locateWordReview, wordComments.balloonAnchors);
     return tabs;
   }
   function propertiesPanel(property: (caption: Caption, value: string, parent?: HTMLElement) => void) {
     const active = window.document.activeElement;
     const focusInInspector = active instanceof HTMLElement && inspector.contains(active);
-    if (!shell.document || properties.hidden || focusInInspector
+    const anchorOption = focusInInspector && active instanceof HTMLInputElement ? active.dataset.wordAnchorOption : undefined;
+    if (!shell.document || properties.hidden || focusInInspector && !anchorOption
       && (shell.document.format !== 'docx' || !wordObjectInspector || active.matches('input,select,textarea'))) return;
     const heading = propertiesTitle.querySelector('span');
     if (heading) heading.textContent = local(shell.document.format === 'docx' && wordObjectInspector ? ['选择窗格', 'Selection pane']
@@ -777,6 +792,7 @@ export function createWordEditor(shell: WordEditorHost) {
           }
         },
       });
+      if (anchorOption) inspector.querySelector<HTMLInputElement>('[data-word-anchor-option="'+CSS.escape(anchorOption)+'"]')?.focus({preventScroll:true});
     }
   }
 
@@ -806,6 +822,7 @@ export function createWordEditor(shell: WordEditorHost) {
     wordSession.formatBar?.();
     drawing?.closeCrop(false);
     const groupedObjects = drawing?.grouping.ids() ?? [], groupedMembers = drawing?.grouping.childIds() ?? [];
+    const resumeChildFocus = groupedMembers.length && window.document.activeElement?.hasAttribute('data-word-group-selected');
     const resumeGroupTab = groupedObjects.length && officeRibbon.snapshot().current==='word-shapes';
     drawing?.grouping.clear();
 
@@ -835,7 +852,7 @@ export function createWordEditor(shell: WordEditorHost) {
     documentRoot.dataset.wordReviewMode = wordReview.displayMode;
     paperTools = mountWordPaperTools(wordSession, wordEditing, {
       signal, editable, ruler, center, officeRibbon, wordActions, wordTablePen: drawing.pen,
-      marks: wordMarks(), anchorAt: drawing.anchorAt, syncRibbon, exitBorderMode: drawing.setBorder,
+      snap: wordWorkspace.drawingGrid.snap, marks: wordMarks(), anchorAt: drawing.anchorAt, syncRibbon, exitBorderMode: drawing.setBorder,
       get borderMode() { return drawing.borderMode },
       get section() { return wordFocus.section },
       get story() { return wordStoryEdit },
@@ -863,6 +880,8 @@ export function createWordEditor(shell: WordEditorHost) {
     wordPair.rebuild();
     return () => {
       if (resumeGroupTab && drawing.grouping.ids().length) officeRibbon.activate('word-shapes');
+      if (resumeChildFocus && drawing.grouping.childIds().length && window.document.activeElement === window.document.body)
+        documentRoot.querySelector<HTMLElement>('[data-word-group-selected]')?.focus({ preventScroll: true });
     };
   }
 
@@ -870,6 +889,7 @@ export function createWordEditor(shell: WordEditorHost) {
     beforeToggle, tabs, propertiesPanel, beforeReset, mount, holdWordRefresh,
     prepareRibbon() {
       wordWindowCommands.sync();
+      wordEditing.proofing.checkPanel();
       if (!wordEditable()) wordWorkspace.stylesPane.close();
     },
     hideRibbon() { paragraphLayout.update(); wordReview.hidePane() },
@@ -884,11 +904,34 @@ export function createWordEditor(shell: WordEditorHost) {
       wordActions?.copySelection.clear();
       if (wordEditing?.proofing.suggestionsOpen) app.popups.close();
     },
+    files: { ...files, ...fileMenu }, templates, preferences, stopReading: wordActions.stopReading,
+    canMarkFinal,
+    saved: (source: NonNullable<WordEditorHost['document']>, updated: NonNullable<WordEditorHost['document']>) =>
+      wordFieldProfile(app,source).saved(updated),
     editing: wordEditing, surface: wordSurface, editable: wordEditable, finalized: wordFinal, finalProperty,
     equations, search: wordSearch, review: wordReview, mailMerge: wordMailMerge, workspace: wordWorkspace,
     pagination, mode: wordMode, commands: wordWindowCommands, pair: wordPair, pairButton: wordPairButton,
     comments: wordComments, navigation: wordNav, fold: wordFold, status: wordStatus, target: wordTarget,
-    print: printWordDocument, menu: wordActions.openMenu, select: paperSelection.selectWord,
+    print: printWordDocument, menu: wordActions.openMenu,
+    paperRange: () => wordPaperSelection(documentRoot),
+    references: {
+      capture: (target: Element) => wordConversationAnchor(target, documentRoot, wordTarget, wordReview.projection),
+      reveal(anchor: Parameters<typeof revealWordAnchor>[0]) {
+        const node = revealWordAnchor(anchor, documentRoot, shell.openPage);
+        if (!node) return false;
+        if (wordEditable()) paperSelection.selectWord(node, window.getSelection());
+        return true;
+      },
+    },
+    windowState: wordWindowState(shell, {
+      editable: wordEditable, composing: () => wordEditing.typing.events.composing,
+      equationChanged: () => equations.changed,
+      remember: revision => rememberWordRange(revision, currentWordRange()),
+      range: visibleFallback => wordEditable()
+        ? wordPaperSelection(documentRoot) ?? (visibleFallback ? wordSurface.visibleTextRange() : undefined)
+        : wordSurface.visibleTextRange(),
+      place: (range, focus) => wordTargets?.place(range, focus),
+    }),
     currentRange: currentWordRange, recover: recoverWordRange, remember: rememberWordRange,
     get targets() { return wordTargets },
     get inStory() { return Boolean(wordStoryEdit) },

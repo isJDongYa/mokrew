@@ -1,5 +1,5 @@
 import type { BibliographySource, WordBibliography, WordBibliographyStyle } from './wordBibliography.js';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 type CitationReference = { tag: string; switches: Map<string, string | true> };
 const citationValueSwitches = ['f', 'l', 'm', 'p', 's', 'v'];

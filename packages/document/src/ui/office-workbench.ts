@@ -5,7 +5,7 @@ import type { OfficeTools } from './office-ribbon.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
 export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'fieldShading' | 'layers' | 'notes';
-export type OfficeFile = { sourceSha256?: string; path: string; name: string; mime: string; base64: string };
+export type OfficeFile = { sourceSha256?: string; sourceAddress?: string; confirmSource?: () => Promise<void>; path: string; name: string; mime: string; base64: string };
 export type OfficeView = {
   tools: OfficeTools;
   pageTools: HTMLElement;

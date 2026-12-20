@@ -1,4 +1,4 @@
-import { findBackground } from '@mokrew/pptx-shared/pptx-picture-effects';
+import { findBackground } from '@mokrew/document/drawing/picture-effects';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import { encodedPicture, pictureBitmap, pictureSurface } from '@mokrew/workbench/ui/picture';

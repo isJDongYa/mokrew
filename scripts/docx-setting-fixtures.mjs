@@ -84,7 +84,15 @@ export function settingParts(parts,variant='normal'){
   if(variant==='strict'){
     const strict='http://purl.oclc.org/ooxml/wordprocessingml/main';
     parts[settings]=strToU8(element('settings',display.replace('w:percent="125"','w:percent="125%"'),strict));
-    parts[web]=strToU8(element('webSettings',webContent,strict));
+    // The main story and its relationship attributes must use the
+    // same vocabulary as the web settings they own.
+    const strictRel='http://purl.oclc.org/ooxml/officeDocument/relationships';
+    for(const path of Object.keys(parts)) {
+      if(!/\.(?:rels|xml)$/u.test(path))continue;
+      const xml=strFromU8(parts[path]);
+      const revised=xml.replaceAll(ns,strict).replaceAll(rel,strictRel);
+      if(xml!==revised)parts[path]=strToU8(revised);
+    }
   }
 }
 export function settingSeed(variant){

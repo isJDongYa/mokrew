@@ -1,21 +1,22 @@
 // @ts-nocheck
+import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
 import { bindingChecksumNamespace } from '../../wordBindingChecksum.js';
-import { controlFormattingPermission } from '../../parser/wordOfficeFeatures.js';
+import { controlFormattingPermission, wordRepeatedSection } from '../../parser/wordOfficeFeatures.js';
+import { sliceWordPages } from './wordPageSlice.js';
 import { removeControlLinks } from '../../wordControlLinks.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { wordControlBinding } from '../../wordControlBinding.js';
-import { writeLocalWordDiagram, deleteWordDrawingPlacement, changeWordDiagramLevel, insertWordDiagramNode,
-  refreshWordDiagramDrawing, updateWordDiagram, insertWordInk, updateWordInk, deleteWordInkDrawing,
-  updateWordLegacyDrawing, deleteWordLegacyDrawing, removeRelationshipAndUnusedPart } from './wordDocumentEditor.part08.js';
-import { wordSettingsContext, writeWordSettingsPart, activeWordElements, resolveWordRevision,
-  wordTrackChangesEnabled, setWordTrackChanges, setWordDocumentProtection, ensureWordSettingsPart,
-  parseWordAst, wordParagraphs, requireParagraph, requireTable, tableRows, requireTableRowIndex,
-  requireTableCellPosition, replaceWordText, setWordLastRenderedPageBreaks,
-  ensureStableParagraphIdentifiers, ensureStableContextStructuralIdentifiers,
+import { writeLocalWordDiagram, deleteWordDrawingPlacement, refreshWordDiagramDrawing, updateWordDiagram, insertWordInk,
+  updateWordInk, deleteWordInkDrawing, updateWordLegacyDrawing, deleteWordLegacyDrawing,
+  removeRelationshipAndUnusedPart, editWordDiagramTree } from './wordDocumentEditor.part08.js';
+import { wordSettingsContext, writeWordSettingsPart, activeWordElements, resolveWordRevision, wordTrackChangesEnabled,
+  setWordTrackChanges, setWordDocumentProtection, ensureWordSettingsPart, parseWordAst, wordParagraphs,
+  requireParagraph, requireTable, tableRows, requireTableRowIndex, requireTableCellPosition, replaceWordText,
+  setWordLastRenderedPageBreaks, ensureStableParagraphIdentifiers, ensureStableContextStructuralIdentifiers,
   replaceEditableParagraphContent, replaceTrackedParagraphContent, assertWordNoteReferencesPreserved,
-  assertWordDynamicBlocksPreserved, assertWordLastRenderedPageBreaksPreserved,
-  isWordLastRenderedPageBreakContainer, wordDynamicBlockKeysFromNode, isWordDynamicBlockContainer,
-  wordNoteReferenceKeysFromNode, isWordNoteReferenceContainer } from './wordDocumentEditor.part04.js';
+  assertWordDynamicBlocksPreserved, assertWordLastRenderedPageBreaksPreserved, isWordLastRenderedPageBreakContainer,
+  wordDynamicBlockKeysFromNode, isWordDynamicBlockContainer, wordNoteReferenceKeysFromNode,
+  isWordNoteReferenceContainer, paragraphId } from './wordDocumentEditor.part04.js';
 import { insertWordSetting } from './wordSettingsOrder.js';
 import { writeWordPermissionRange } from './writeWordPermissionRange.js';
 import { wordBoolean } from '../../parser/wordSchemaValues.js';
@@ -74,10 +75,10 @@ import { ensurePartRelationship, relationshipTargetById, partRelationshipById, e
   removeWordDocumentSetting, ensureContentTypeOverride, patchValChild, ensureWordChild, directWordChild,
   wordElement, wordValElement, wordAttribute, wordName, attribute, wordRelationshipNamespace,
   ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, visit,
-  descendantElementsByLocalName, uniquePartPath, assertGridSize, randomWordId } from './wordDocumentEditor.part09.js';
+  descendantElementsByLocalName, uniquePartPath, assertGridSize } from './wordDocumentEditor.part09.js';
 import { writeWordTheme } from './wordThemeEditing.js';
 
-import { writeWordLinkedFieldCache } from './wordLinkedFieldNative.js';
+import { markLinkedFieldRefresh, writeWordLinkedFieldCache } from './wordLinkedFieldNative.js';
 
 import { writeWordDatabaseCache } from './wordDatabaseNative.js';
 
@@ -113,6 +114,8 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings' || command.kind === 'word.writeMailMergeRecipientRules') {
         return writeWordMailMergeSettings(entries, partPath, context, command);
     }
+    if (command.kind === 'word.extractPages') return sliceWordPages(context, command.range);
+    if (command.kind === 'word.appendPages') return insertWordDocument(entries,partPath,context,command);
     if (command.kind === 'word.flattenMailMergeFields') {
         ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
         flattenWordMailMergeFields(context, command.edits);
@@ -139,8 +142,8 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     if (command.kind === 'word.editLocalDiagram') return writeLocalWordDiagram(partPath,context,command);
     if (command.kind === 'word.updateDiagram') return updateWordDiagram(partPath, context, command);
     if (command.kind === 'word.refreshDiagramDrawing') return refreshWordDiagramDrawing(partPath, context, command);
-    if (command.kind === 'word.changeDiagramLevel') return changeWordDiagramLevel(partPath, context, command);
-    if (command.kind === 'word.insertDiagramNode') return insertWordDiagramNode(partPath, context, command);
+    if (['word.changeDiagramLevel','word.insertDiagramNode','word.deleteDiagramNode'].includes(command.kind))
+        return editWordDiagramTree(partPath, context, command);
     // Editing note text does not move the reference. Materializing structural
     // IDs in the main story here would rewrite an otherwise untouched part.
     if (command.kind === 'word.editNoteRange' || (command.kind === 'word.updateNote' && command.moveTo === undefined))
@@ -627,6 +630,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         writeWordHeadingContents(context, command);
     }
     else if (command.kind === 'word.applyFieldEdits' || command.kind === 'word.applyBibliographyStyle') {
+        if (command.reference) markLinkedFieldRefresh(context, {...command.reference,revisionDate:command.revisionDate});
         applyWordFieldEdits(context, command.edits);
     }
     else if (command.kind === 'word.updateField') {
@@ -826,7 +830,13 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     }
     let kind;
     let content;
-    if (command.controlType === 'text') kind = wordElement(context, 'text');
+    if (command.multiline !== undefined && (typeof command.multiline !== 'boolean' || command.controlType !== 'text'))
+        throw new TypeError('Only plain text controls have a multiLine flag');
+    if (command.controlType === 'text') {
+        if (!command.multiline && /[\r\n]/u.test(command.value))
+            throw new TypeError('This DOCX content control accepts one line of text');
+        kind = wordElement(context, 'text', command.multiline ? [wordAttribute(context, 'multiLine', '1')] : []);
+    }
     else if (command.controlType === 'rich-text') kind = wordElement(context, 'richText');
     else if (command.controlType === 'checkbox') {
         if (typeof command.checked !== 'boolean') throw new TypeError('DOCX checkbox requires a checked state');
@@ -842,6 +852,24 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     else if (command.controlType === 'picture') {
         kind = wordElement(context, 'picture');
         content = [addWordImage(entries, documentPart, context, command)];
+    }
+    else if (command.controlType === 'building-block' && command.emptyPrompt !== undefined) {
+        if (command.glossaryName !== undefined || command.value || !command.title.trim())
+            throw new TypeError('Choose a named prompt or an existing document part');
+        const prompt = validateControlPrompt(command.emptyPrompt);
+        used.add(id);
+        const child = nextNumericId(used, 1);
+        const properties = wordElement(context, 'sdtPr', [], [
+            wordValElement(context, 'alias', command.title), wordValElement(context, 'id', child),
+            wordElement(context, 'showingPlcHdr'), wordElement(context, 'text'),
+        ]);
+        const slot = wordElement(context, 'sdt', [], [properties,
+            wordElement(context, 'sdtContent', [], [createParagraph(context,[{text:prompt}])])]);
+        if (!contentControlPlaceholder(entries,pkg,context,{sdt:slot},properties,prompt))
+            throw new Error('Unable to store the document part prompt');
+        kind = wordElement(context, 'docPartObj', [], [wordValElement(context,'docPartGallery','Quick Parts'),
+            wordValElement(context,'docPartCategory','General')]);
+        content = [createParagraph(context,[{text:command.title,bold:true}]),slot];
     }
     else if (command.controlType === 'building-block') {
         const glossary = parseRelationships(pkg, documentPart);
@@ -900,7 +928,29 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     const properties = wordElement(context, 'sdtPr', [], [wordValElement(context, 'alias', command.title), wordValElement(context, 'id', id), kind]);
     const prompt = !command.value && ['text','rich-text','date'].includes(command.controlType) && command.emptyPrompt
         ? validateControlPrompt(command.emptyPrompt) : '';
-    if (prompt) properties.children.splice(properties.children.indexOf(kind),0,wordElement(context,'showingPlcHdr'));
+    if (command.showingPlaceholder!==undefined && (typeof command.showingPlaceholder!=='boolean' || command.controlType!=='picture'))
+        throw new TypeError('Only a picture control can mark the inserted drawing as its placeholder');
+    if (prompt || command.showingPlaceholder)
+        properties.children.splice(properties.children.indexOf(kind),0,wordElement(context,'showingPlcHdr'));
+    if (command.controlType==='rich-text' && command.firstParagraphId!==undefined) {
+        // Retain the original paragraphs and runs. Wrapping cannot move a
+        // section break, field, tracked edit or existing control boundary.
+        const siblings=context.body.children;
+        const from=siblings.indexOf(requireParagraph(context,command.firstParagraphId));
+        const to=siblings.indexOf(requireParagraph(context,command.lastParagraphId));
+        const blocks=siblings.slice(from,to+1);
+        if (from<0 || to<from || blocks.some(p=>p.kind==='element' && (
+            !isWord(p,'p') || wordParagraphHasUnresolvedTextRevision(context,p) ||
+            childOoxmlElements(p).some(node=>isWord(node,'pPr')
+                ? directWordChild(node,'sectPr') || directWordChild(node,'pPrChange')
+                : !isWord(node,'r') || childOoxmlElements(node).some(part=>
+                    !['rPr','t','tab','br','cr'].some(name=>isWord(part,name)) || directWordChild(part,'rPrChange'))))))
+            throw new Error('选取不含分节、修订、域、标记或对象的普通段落。');
+        siblings.splice(from,blocks.length,wordElement(context,'sdt',[],[
+            properties,wordElement(context,'sdtContent',[],blocks),
+        ]));
+        return;
+    }
     const contents = wordElement(context, 'sdtContent', [], content ?? [createParagraph(context, [{ text: prompt || command.value }])]);
     insertBodyBlock(context, command.afterParagraphId, wordElement(context, 'sdt', [], [properties, contents]));
 }
@@ -1240,7 +1290,7 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     if (type === 'rich-text' && binding?.name.namespaceUri === OOXML_NAMESPACE.word2012) {
         throw new Error('暂不支持同步绑定到 XML 的富文本控件，原文和数据源已保留。');
     }
-    if (type === 'repeating-section' || type === 'repeating-section-item' || type === 'group') {
+    if (type === 'repeating-section' || type === 'repeating-section-item' || type === 'group' || type === 'building-block') {
         throw new Error(`DOCX ${type} content is edited through its child controls`);
     }
     if (type === 'picture')
@@ -1262,6 +1312,16 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
         throw new Error('Select an editable text content control');
     }
     const selection = edit ? controlRangeOwner(content,multiline,edit) : undefined;
+    if (edit?.newParagraphId!==undefined) {
+        if (type!=='rich-text' || !isWord(selection.owner,'p') || binding || edit.formatOnly || edit.text ||
+            typeof edit.newParagraphId!=='string' || command.value!==undefined || command.checked!==undefined ||
+            directWordChild(properties,'showingPlcHdr'))
+            throw new Error('Select an editable rich-text paragraph to split');
+        writeWordTextSelectionEdit(mainContext,{kind:'word.splitAtSelection',startOffset:selection.range.startOffset,
+            endOffset:selection.range.endOffset,newParagraphId:edit.newParagraphId},selection.owner);
+        target.write();
+        return;
+    }
     if (edit?.formatOnly === true) {
         if (type !== 'rich-text') throw new Error('Select a rich text content control to change formatting');
         formatWordRunRange(mainContext, selection.owner, selection.range, false);
@@ -1271,6 +1331,8 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     const current = selection?.current ?? '';
     let storedValue = command.value ?? '';
     if (multiline && type === 'plain-text') storedValue = storedValue.replace(/\r\n?/gu, '\n');
+    if (!multiline && type === 'plain-text' && /[\r\n]/u.test(storedValue))
+        throw new Error('This DOCX content control accepts one line of text');
     if (edit) {
         const start = validatedTextOffset(edit.startOffset, current.length, 'startOffset');
         const end = validatedTextOffset(edit.endOffset, current.length, 'endOffset');
@@ -1415,9 +1477,13 @@ function insertWordRepeatingSectionItem(pkg, mainContext, command) {
     const clone = cloneOoxmlNode(sourceItem);
     renumberClonedContentControls(target.root, clone);
     ensureIgnorableNamespace(target.root, 'w14', OOXML_NAMESPACE.word2010);
-    for (const paragraph of findOoxmlElements(clone, clone.name.namespaceUri, 'p')) {
-        setOoxmlAttribute(paragraph, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), randomWordId());
-    }
+    visit(clone, node => {
+        if (isWord(node,'p') || isWord(node,'tr')) reidentifyWordText(node);
+        if (node.name.namespaceUri === clone.name.namespaceUri && ['tbl','tr','tc'].includes(node.name.localName)
+            && getOoxmlAttribute(node,OOXML_NAMESPACE.mokrewWordIdentifiers,'id'))
+            setOoxmlAttribute(node,ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers), nextDocumentIdentifierBytes(16).toString('hex'));
+        reidentifyWordDrawing(node);
+    });
     if (command.copy!==undefined && typeof command.copy!=='boolean') throw new TypeError('Invalid repeating section copy option');
     if (command.copy!==true) clearClonedRepeatingSectionItem(clone);
     // Media relationships may be shared. Drawing identities must remain unique.
@@ -1430,7 +1496,6 @@ function insertWordRepeatingSectionItem(pkg, mainContext, command) {
         while(used.has(String(next)))next++;
         setOoxmlAttribute(n,attr.name,String(next++));
     }
-    visit(clone,reidentifyWordDrawing);
     remapCopiedDrawingExtensions([clone]);
     const sourceIndex = repeating.content.children.indexOf(sourceItem);
     repeating.content.children.splice(sourceIndex + (command.position === 'after' ? 1 : 0), 0, clone);
@@ -1515,7 +1580,7 @@ function wordContentControlType(properties) {
         ['text', 'plain-text'], ['richText', 'rich-text'], ['checkbox', 'checkbox'],
         ['date', 'date'], ['dropDownList', 'dropdown'], ['comboBox', 'combo-box'],
         ['picture', 'picture'], ['group', 'group'], ['citation', 'citation'],
-        ['equation', 'equation'], ['repeatingSection', 'repeating-section'],
+        ['equation', 'equation'], ['docPartObj', 'building-block'], ['repeatingSection', 'repeating-section'],
         ['repeatingSectionItem', 'repeating-section-item'],
     ];
     if (!properties)
@@ -1698,12 +1763,7 @@ function wordRepeatingSectionItems(content) {
 }
 
 function assertRepeatingSectionItemMutationAllowed(properties) {
-    const repeating = childOoxmlElements(properties).find(({ name }) => name.localName === 'repeatingSection');
-    const lock = repeating
-        ? childOoxmlElements(repeating).find(({ name }) => name.localName === 'doNotAllowInsertDeleteSection')
-        : undefined;
-    const value = getOoxmlAttribute(lock, undefined, 'val')?.toLowerCase();
-    if (lock && (value === undefined || !['0', 'false', 'off'].includes(value))) {
+    if (!wordRepeatedSection(properties).allowInsertDelete) {
         throw new Error('DOCX repeating section is locked against item insertion and deletion');
     }
 }
@@ -1765,7 +1825,7 @@ function clearClonedRepeatingSectionItem(item) {
             continue;
         const properties = directWordChild(sdt, 'sdtPr');
         const type = wordContentControlType(properties);
-        if (['repeating-section-item','repeating-section','group','picture'].includes(type)) continue;
+        if (['repeating-section-item','repeating-section','group','picture','building-block'].includes(type)) continue;
         if (type === 'checkbox') {
             const {text,font} = patchWordCheckbox(properties, false);
             replaceWordContentControlText(sdt, text);

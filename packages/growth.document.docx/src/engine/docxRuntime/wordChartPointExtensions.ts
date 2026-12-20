@@ -1,6 +1,6 @@
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import {sheetRange} from '@mokrew/document/sheet-layout';
-import { getOoxmlAttribute, ooxmlName, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
+import {sheetRange, sheetSeriesCell} from '@mokrew/document/sheet-layout';
+import { getOoxmlAttribute, setOoxmlAttribute, ooxmlName, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import type {NativeElement as Element} from './ast/wordNodes.js';
 
 const c15='http://schemas.microsoft.com/office/drawing/2012/chart';
@@ -27,6 +27,36 @@ const drop=(p:Element,n:Element)=>{
   p.children.splice(at,1);
 };
 const keyName=(node:Element)=>node.name.localName;
+
+// A source edit retains only overrides whose original worksheet cell is
+// still present. Moving a label also moves its rich text and local extensions.
+export function moveChartPointOverrides(series: Element, before: string, after: string) {
+  const ns = series.name.namespaceUri;
+  const from = sheetRange(before), to = sheetRange(after);
+  if (!from?.sheet || !to?.sheet) throw new Error('Chart tracking requires local cell ranges');
+  const sameSheet = from.sheet.toLowerCase() === to.sheet.toLowerCase();
+  const move = (parent: Element, name: string) => {
+    const used = new Set<number>();
+    for (const point of named(parent, ns, name)) {
+      const node = single(point, ns, 'idx');
+      const raw = value(node)?.trim();
+      const index = raw && /^\+?\d+$/u.test(raw) ? Number(raw) : -1;
+      if (!node || used.has(index) || !sheetSeriesCell(from, index))
+        throw new Error('Chart point index is ambiguous or outside its source range');
+      used.add(index);
+      const row = from.start.row + (from.start.row === from.end.row ? 0 : index);
+      const column = from.start.column + (from.start.column === from.end.column ? 0 : index);
+      if (!sameSheet || row < to.start.row || row > to.end.row || column < to.start.column || column > to.end.column) {
+        drop(parent, point);
+      } else {
+        const next = row - to.start.row + column - to.start.column;
+        if (index !== next) setOoxmlAttribute(node, ooxmlName('', 'val', ''), String(next));
+      }
+    }
+  };
+  move(series, 'dPt');
+  for (const labels of named(series, ns, 'dLbls')) move(labels, 'dLbl');
+}
 
 type Index={index:number;uid:string};
 export type ValueLookup=(sheet:string,row:number,col:number)=>unknown;

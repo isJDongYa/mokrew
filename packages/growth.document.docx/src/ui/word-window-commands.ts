@@ -1,7 +1,11 @@
-import { object as obj } from '@mokrew/contracts/field-values';
+import { object as obj, records as list } from '@mokrew/contracts/field-values';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
+import { wordDocumentMenus } from './word-open-document.js';
+import { wordCanvasDrawing } from './word-shape-menu.js';
+import type { createWordPairedView } from './word-paired-view.js';
+import type { createWordDrawingTools } from './word-drawing-tools.js';
 import { wordMenuCommands } from './word-ribbon-menu.js';
 import { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
 import { wordPaperSelection } from './word-paper-input.js';
@@ -15,6 +19,10 @@ import type { createWordPageEditor } from './word-page-editor.js';
 import type { wordStylePane } from './word-style-pane.js';
 
 type WindowCommands = {
+  wordPair: ReturnType<typeof createWordPairedView>;
+  drawing: Pick<ReturnType<typeof createWordDrawingTools>, 'placeTextBox' | 'toggleBox'>;
+  openLocalWordDocument(path: string): Promise<void>;
+  wordVersions(page: 'backup' | 'manage'): () => void;
   wordView: WordWorkbench;
   wordSearch: ReturnType<typeof createWordSearch>;
   wordReview: ReturnType<typeof createWordReview>;
@@ -39,8 +47,8 @@ type WindowCommands = {
 export function createWordWindowCommands(context: WordEditingContext, wordEditing: ReturnType<typeof createWordEditing>, ops: WindowCommands) {
   const { app, documentRoot, host, lifetime, ribbon, tab, wordSurface, wordTarget, wordEditable } = context;
   const { wordView, wordSearch, wordReview, wordPageEditor, stylesPane, officeRibbon, undo, redo,
-    fileCommands, wordTemplateChoice, syncRibbon } = ops;
-  const { show, toggle } = wordView;
+    fileCommands, wordTemplateChoice, wordPair, drawing, wordVersions, syncRibbon } = ops;
+  const { show, toggle, tools } = wordView;
   const local = (caption: Caption) => officeLabel(app, caption);
 
   function showWordShortcuts(){
@@ -87,6 +95,9 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
       {...wordTemplateChoice(),section:files},
       {section:files,label:local(['属性…','Properties…']),run:ops.properties},
       {section:files,label:local(['文件加密…','Encrypt file…']),run:ops.encryptCopy},
+      {section:files,label:local(['本地备份…','Local backup…']),run:wordVersions('backup')},
+      {section:files,label:local(['备份管理…','Manage backups…']),run:wordVersions('manage')},
+      {section:local(['工具','Tools']),label:local(['本地备份…','Local backup…']),run:wordVersions('backup')},
       ...app.wordFileCommands(tab).map(action=>({...action,section:files})),
       {section:files,label:local(['设置…','Settings…']),run:()=>app.openWordSettings()},
       {section:local(['帮助','Help']),label:local(['查找命令','Find command']),run:()=>{
@@ -134,10 +145,38 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
       };
       nativeInsert(['日期和时间','Date and time'],['日期和时间…','Date and time…']);
       nativeInsert(['域','Field'],['域…','Field…']);
+      nativeInsert(['分式','Fraction'],['公式','Equation']);
+      nativeInsert(['插入LaTeX','Insert LaTeX'],['LaTeX 公式…','LaTeX equation…']);
+      nativeInsert(['公式','Equation'],['线性公式…','Linear equation…']);
       nativeInsert(['特殊符号','Symbol'],['符号…','Symbol…']);
       nativeInsert(['批注','Comment'],['批注','Comment']);
       nativeInsert(['插入文件内容','Insert text from file'],['文件…','File…']);
+      const pictures:Caption=['图片','Picture'];
+      nativeInsert(pictures,['本地图片…','Local picture…'],pictures);
+      const shapes=commands.find(item=>item.section===insert && item.label===local(['插入形状','Insert shape']));
+      if (shapes) entries.push({section:insert,group:local(pictures),label:local(['插入画布…','Insert canvas…']),
+        disabled:shapes.disabled,run:()=>drawing.placeTextBox(false,wordCanvasDrawing(tools))});
+      nativeInsert(['插入艺术字','Insert WordArt'],['艺术字','WordArt'],pictures);
+      const word=context.model;
+      const tableSection=local(['表格','Table']);
+      const locked=word.trackChanges===true||obj(obj(word.settings).documentProtection).enforcement===true;
+      const draw=local(['绘制表格','Draw table']);
+      entries.push(
+        {section:tableSection,label:draw,disabled:locked||!!wordTarget.table||!!wordTarget.textBox||!wordTarget.paragraph,
+          run:()=>drawing.placeTextBox(false,{kind:'word.insertTable',name:draw})},
+        {section:tableSection,label:local(['虚框选择表格','Select table by rectangle']),disabled:locked,run:()=>drawing.toggleBox('cells')},
+        {section:tableSection,label:local(['显示虚框','Show gridlines']),checked:show('grid'),run:()=>toggle('grid')},
+      );
+      const watermark=local(['水印','Watermark']);
+      const gallery=commands.find(item=>item.section===local(['设计','Design']) && item.label===watermark);
+      if (gallery) {
+        const hasMarks=list(word.sections).some(section=>list(section.headers).some(header=>list(header.watermarks).length));
+        entries.push({...gallery,section:insert,group:watermark,label:local(['插入水印…','Insert watermark…'])},
+          {section:insert,group:watermark,label:local(['删除文档中的水印','Remove document watermarks']),
+            disabled:gallery.disabled||!hasMarks,run:()=>app.act(()=>tools.dispatch({kind:'word.setSectionWatermark',watermark:'remove'}))});
+      }
       nativeInsert(['插入图表','Insert chart'],['图表…','Chart…']);
+      nativeInsert(['插入对象','Insert object'],['对象…','Object…']);
       nativeInsert(['书签','Bookmark'],['书签…','Bookmark…']);
       nativeInsert(['链接','Link'],['超链接…','Hyperlink…']);
       const references:Caption=['引用','References'];
@@ -221,17 +260,17 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
       });
       native(['标尺','Ruler'],show('ruler'),()=>toggle('ruler'));
       native(['显示段落标记','Show paragraph marks'],show('marks'),()=>toggle('marks'));
-      const word=context.model;
-      const restricted=!!word.trackChanges||!!obj(obj(word.settings).documentProtection).enforcement;
-      const storyUnavailable=restricted||!wordEditable()||mode !== 'pages'||wordEditing.typing.events.composing;
+
+      const storyUnavailable=locked||!wordEditable()||mode !== 'pages'||wordEditing.typing.events.composing;
       native(['页眉页脚','Header and footer'],inStory,()=>{
         if(inStory)ops.closeStory();
         else wordPageEditor.open('header',false,true);
       },storyUnavailable);
       entries.push({section,label:local(['脚注','Footnote']),run:ops.showFootnote,
         disabled:storyUnavailable||inStory});
-      native(['网格线','Gridlines'],host.hasAttribute('data-word-screen-grid'),()=>{
-        host.toggleAttribute('data-word-screen-grid');syncRibbon();
+      native(['显示脚注和尾注分隔线','Show footnote and endnote separators'],!documentRoot.hasAttribute('data-word-hide-note-rules'),()=>{
+        documentRoot.toggleAttribute('data-word-hide-note-rules');
+        syncRibbon();
       },mode !== 'pages');
       const markup=commands.find(item=>item.section===section&&item.label===local(['标记','Markup']));
       if(markup) entries.push({...markup,group:undefined});
@@ -243,6 +282,15 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
         local(['护眼模式','Paper tint']),local(['显示格式标记','Show formatting marks'])]);
       entries.push(...commands.filter(item=>!promoted.has(item)&&item!==markup&&(item.section!==section||!direct.has(item.label))));
     }
+    entries.push(...wordDocumentMenus(app, tab.workspaceId, context.scope.id, ops.openLocalWordDocument));
+    const windows=local(['窗口','Window']);
+    entries.push(...wordPair.workspaceCommands().map(action=>({...action,section:windows})));
+    const group=local(['拆分窗口','Split window']);
+    entries.push(...wordPair.splitCommands().map(action=>({...action,section:windows,group})));
+    entries.push({section:windows,label:local(['并排查看…','View side by side…']),
+      checked:wordPair.comparing(),disabled:!wordPair.canCompare(),run:()=>wordPair.compare()});
+    entries.push({section:windows,label:local(['同步滚动','Synchronous scrolling']),
+      checked:wordPair.linked(),disabled:!wordPair.comparing(),run:wordPair.sync});
     const keys=new Set<string>();
     return entries.filter(e=>{
       const key=JSON.stringify([e.section,e.group,e.subgroup,e.label]);

@@ -1,8 +1,7 @@
 import { recordWordBreak, recordWordPlacement } from './word-page-metrics.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { measureWordFloatingTable, paintWordFloatingTable } from './word-floating-table.js';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Point = { x: number; y: number };
 type Edges = { left: number; top: number; right: number; bottom: number };
@@ -156,7 +155,7 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
             y: y + height / 2 + a * Math.sin(rotation) + b * Math.cos(rotation) };
         });
         const distance = (side: string) => px(object(anchor.distances)[side]) + px(object(anchor.effect)[side]);
-        resolved.push({ id, page: index, x, y, width, height, rotation, displacement:y-preferred, blocked, anchor, anchorParagraph: paragraph.dataset.paragraph ?? id,
+        resolved.push({ id, page: index, x, y, width, height, rotation, displacement:y-preferred, blocked, anchor, anchorParagraph: paragraph.dataset.paragraph ?? table?.dataset.wordFloatingTableSource ?? id,
           referenceX, referenceY, defaultX: columnX, defaultY, anchorPoint: { x: Math.max(4, localX(p.left) - 24), y: paragraphY[0] },
           ...(table ? { tableOrigin: { node: origin, x: localX(pointer.x), y: localY(pointer.y) } } : {}),
           outline, distances: { left: distance('left'), top: distance('top'), right: distance('right'), bottom: distance('bottom') } });

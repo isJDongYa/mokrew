@@ -481,6 +481,25 @@ export async function checkWidths(context) {
   const narrow=pages.flatMap(p=>p.metrics.decisions).find(d=>d.reason==='insufficient-line-width');
   assert.ok(narrow && narrow.available<narrow.required);
   await context.shot('docx-k122-width');
+  const id=rows[2].id,events=[];
+  const verify=async(stage,left)=>{
+    const model=await test.read({scope:'paragraph',id});
+    assert.equal(model.paragraphFormat.leftIndent,left);
+    const current=await context.until(async()=>{
+      const row=(await measure(context,selector)).find(p=>p.id===id);
+      return row?.indent===left*4/3&&row;
+    },stage+' cell indent '+left);
+    assert.ok(Math.abs(current.width+current.indent-rows[2].width-rows[2].indent)<.25);
+    assert.ok(current.glyphs.every(g=>g.x>=-.05&&g.x+g.w<current.width+.1));
+    events.push({stage,left,current});
+  };
+  await test.edit({kind:'word.setParagraphFormat',paragraphId:id,paragraphFormat:{leftIndent:18}});
+  await verify('edit',18);
+  await test.history('撤销');await verify('undo',12);
+  await test.history('重做');await verify('redo',18);
+  await test.reopen();await verify('reopened',18);
+  test.report('widths-history',events);
+  await context.shot('docx-k122-width-reopened');
   context.passed('DOCX-K-122');
 }
 

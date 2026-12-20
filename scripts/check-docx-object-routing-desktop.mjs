@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import {probe} from './check-docx-page-geometry-desktop.mjs';
 import { pictures } from './check-docx-picture-alignment-desktop.mjs';
 import { installMemoryClipboard } from './docx-memory-clipboard.mjs';
 import { buttons,ribbon,tab,para,q } from './check-docx-table-surface-desktop.mjs';
@@ -675,4 +676,85 @@ export async function checkArt(c){
   assert.match(source,/<a:prstTxWarp prst="textArchUp"/u);
   for(const term of ['shadow','textOutline'])assert.equal(source.split('<w14:'+term+' ').length,2);
   assert.deepEqual((await painted('j068-reopened',changed)).model,large.model);c.passed('UI-J068');
+}
+
+export async function treeActions(c){
+  const d=await open(c,140),t=probe(c,d.name);
+  writeFileSync(join(c.savedChecklistSamples,'input-'+d.name),readFileSync(d.path));
+  const [{id}]=(await t.read({scope:'drawings'})).items;
+  const model=async()=>(await t.read({scope:'drawings',id})).item.diagram;
+  const labels=m=>m.hierarchy.map(node=>node.title).filter(Boolean).sort();
+  const verify=async tag=>{
+    const m=await model(),view=await activeDiagram(d,tag);
+    assert.deepEqual(view.labels.filter(Boolean).sort(),labels(m));
+    const ids=new Set(m.nodes.map(node=>node.id));
+    for(const e of m.connections)assert.ok(ids.has(e.sourceId)&&ids.has(e.destinationId));
+    const lines=m.cachedDrawing.filter(i=>i.vectorPaths?.length).length;
+    assert.equal(lines,m.hierarchy.length-1);
+    const read=await t.read({scope:'diagrams',id,limit:100});
+    for(const row of m.hierarchy.filter(n=>n.parentId)){
+      const node=read.items.find(item=>item.id===row.id);
+      assert.equal(node.parentId,row.parentId);
+      assert.equal(node.order,m.hierarchy.filter(n=>n.parentId===row.parentId).indexOf(row));
+    }
+    t.report('tree-'+tag,{read,model:m,lines});
+    return m;
+  };
+  const pick=async(tag,title)=>{
+    await wholeDiagram(d,tag+'-whole');await selectNode(d,tag+'-node',title);await editMode(d);
+  };
+  async function act(tag,title,button,value){
+    await pick(tag,title);
+    const before=await model(),depth=(await d.status()).cursor;
+    await d.tool(button);
+    if(value!==undefined){
+      const entry=form+' [aria-label="节点文字"]';
+      await d.observe(entry);await c.valueOf(entry,value);await apply(d);
+    }else if(button==='移动分支'){
+      const field=form+' select[aria-label="新父节点"]';await d.observe(field);
+      const ids=await d.node(field,'Array.from(n.options,o=>o.value)');
+      for(const name of [title,'Gauge audit','Intake'])assert.ok(!ids.includes(nodeTitle(before.hierarchy,name).id));
+      await d.change(field,nodeTitle(before.hierarchy,'Spillway').id);await apply(d);
+    }else if(button==='提升层级'||button==='降低层级'){
+      await d.observe(form+' select[aria-label="节点"]');await apply(d);
+    }
+    await c.until(async()=>(await d.status()).cursor===depth+1,tag+' one edit');await d.idle();
+    const after=await verify(tag);
+    await c.shot(tag+'-links');assert.notDeepEqual(after,before);
+    await d.roundtrip(w=>JSON.stringify(diagramModel(w))===JSON.stringify(before),
+      w=>JSON.stringify(diagramModel(w))===JSON.stringify(after));
+    assert.deepEqual(await model(),after);
+    return after.hierarchy;
+  }
+  const original=await verify('input');
+  const node=(list,label)=>nodeTitle(list,label),parent=(list,title)=>node(list,title).parentId;
+  const intake=node(original.hierarchy,'Intake').id,spillway=node(original.hierarchy,'Spillway').id;
+  const first=await act('child','Intake','添加子节点','Release');
+  const added=node(first,'Release').id;
+  assert.equal(parent(first,'Release'),intake);
+  const earlier=await act('earlier','Release','节点前移');
+  assert.deepEqual(earlier.filter(n=>n.parentId===intake).map(n=>n.title),['Flow check','Release','Gauge log']);
+  const up=await act('up','Release','提升层级');
+  assert.equal(parent(up,'Release'),node(up,'Shift lead').id);
+  const down=await act('down','Release','降低层级');
+  assert.equal(parent(down,'Release'),intake);
+  const moved=await act('branch','Gauge log','移动分支');
+  assert.equal(parent(moved,'Gauge log'),spillway);
+  assert.equal(parent(moved,'Gauge audit'),node(moved,'Gauge log').id);
+  const deleted=await act('remove','Flow check','删除节点');
+  assert.ok(!deleted.some(n=>n.title==='Flow check'));
+  assert.equal(node(deleted,'Release').id,added);
+  await pick('sync','Release');const depth=(await d.status()).cursor;
+  await d.tool('刷新图形');await d.idle();
+  const fresh=await verify('synced');
+  assert.deepEqual(fresh.hierarchy,deleted);
+  assert.equal((await d.status()).cursor,depth);
+  d.note('refresh',{before:depth,after:(await d.status()).cursor});
+  await splitBack(d,'exit-tree');
+  const saved=await d.save('tree',diagram,diagramChange,['word/diagrams/data1.xml','word/diagrams/drawing1.xml']);
+  for(const [part,value] of Object.entries(fresh.parts))if(['layout','quickStyle','colors'].includes(part))
+    assert.deepEqual(saved[value],d.zip[value]);
+  assert.deepEqual(await verify('cold'),fresh);
+  await pick('cold-branch','Gauge audit');
+  c.passed('UI-T402 native SmartArt subtree actions and cache');
 }

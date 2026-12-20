@@ -1,10 +1,12 @@
+import { wordPublicRanges, wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import { canStopWordRestriction } from './editRestriction.js';
 
 type Point = { paragraphId: string; offset: number };
 type PermissionRange = { id: string; group?: string; editor?: string; colFirst?: number; colLast?: number; start: Point; end: Point };
-type Block = { type?: string; id?: string; text?: string; rows?: Array<{ cells?: Array<{ blocks?: Block[] }> }> };
+type Block = { runs?:Array<{fieldId?:string;text?:string}>; type?: string; id?: string; text?: string; rows?: Array<{ cells?: Array<{ blocks?: Block[] }> }> };
 type Word = {
   blocks: Block[];
+  fields?: Array<{id:string;sourcePartPath:string;paragraphId:string;ordinal:number;result?:string;hiddenByParent?:boolean;nestedFieldIds?:string[]}>;
   contentControls?: Array<{ contentControlId?: string; type?: string; lock?: string }>;
   editableRanges?: PermissionRange[];
   settings?: { documentProtection?: { edit?: string; enforcement?: boolean; formatting?: boolean; hash?: string; hashValue?: string } };
@@ -39,34 +41,68 @@ export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void 
   }
   if (protection.edit !== 'readOnly') return;
   if (command.kind === 'word.setDocumentProtection' && canStop) return;
+  // Field changes use their evaluated targets. This check runs before
+  // evaluation, so the planner must validate its actual writes below.
+  if (command.kind === 'word.refreshFields' && wordPublicRanges(word).length) return;
+  const permissions=wordReadOnlyPermission(word)!;
+  if (command.kind === 'word.applyComparisonEdits') {
+    if (!Array.isArray(command.edits) || !command.edits.length || command.edits.length>10000 ||
+      !command.edits.every(edit=>edit && permissions.comparison(edit))) throw new Error('比较结果超出了允许编辑的区间');
+    return;
+  }
+  if (command.kind === 'word.replaceFoundRanges') {
+    if (!Array.isArray(command.ranges) || !command.ranges.length || command.ranges.length>20000 ||
+      !command.ranges.every(r=>r && permissions.allows(r.paragraphId,r.startOffset,r.endOffset)))
+      throw new Error('替换结果超出了允许编辑的区间');
+    return;
+  }
   if (command.kind !== 'word.editTextSelection' && command.kind !== 'word.setRunFormat') {
     throw new Error('此 Word 文档已启用只读保护。请先停止保护，或在允许编辑的文本区间中修改。');
   }
   if (command.kind === 'word.setRunFormat' && protection.formatting) throw new Error('此 Word 文档已限制格式修改');
-  const paragraphId = typeof command.paragraphId === 'string' ? command.paragraphId : '';
-  const startOffset = Number(command.startOffset);
-  const endOffset = Number(command.endOffset);
-  if (!paragraphId || !Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset)
-    || startOffset < 0 || endOffset < startOffset) throw new Error('请在允许编辑的区间中选择文本');
-  const order = new Map<string, number>();
-  function orderParagraphs(blocks: Block[]): void {
+  if ((command.endParagraphId!==undefined && command.endParagraphId!==command.paragraphId)
+    || !permissions.allows(command.paragraphId,command.startOffset,command.endOffset)) {
+    throw new Error('选区超出了允许编辑的区间');
+  }
+}
+
+type Write={paragraphId:string;ordinal:number};
+export function assertWordFieldPermissions(word:Word,part:string,writes:Write[],selected?:string[]) {
+  if (!writes.length && !selected?.length) return;
+  const permission=wordReadOnlyPermission(word);
+  if (!permission) return;
+  // The evaluator may include dependencies beyond the explicitly selected
+  // fields. Check the complete batch against this AST before compiling.
+  const bodyFields=new Map((word.fields??[]).filter(f=>f.sourcePartPath===part)
+    .map(f=>[f.paragraphId+'/'+f.ordinal,f]));
+  const requested = new Set(selected);
+  const checked = new Set(writes.map(w=>w.paragraphId+'/'+w.ordinal));
+  for (const [key,field] of bodyFields) if(requested.has(field.id)) checked.add(key);
+  const targets=new Set([...checked].map(key=>bodyFields.get(key)?.paragraphId));
+  const spans=new Map<string,{from:number;to:number;text:string}>();
+  function visit(blocks:Block[]) {
     for (const block of blocks) {
-      if (block.type === 'paragraph' && block.id) order.set(block.id, order.size);
-      if (block.type === 'table') for (const row of block.rows ?? []) for (const cell of row.cells ?? []) orderParagraphs(cell.blocks ?? []);
+      if(block.id && targets.has(block.id)){
+        let at=0;
+        for(const run of block.runs??[]){
+          const text=run.text??'';
+          if (run.fieldId){
+            const previous=spans.get(run.fieldId);
+            spans.set(run.fieldId,{from:previous?.from??at,to:at+text.length,text:(previous?.text??'')+text});
+          }
+          at+=text.length;
+        }
+      }
+      for (const row of block.rows??[]) for(const cell of row.cells??[]) visit(cell.blocks??[]);
     }
   }
-  orderParagraphs(word.blocks);
-  const rank = (point: Point) => order.get(point.paragraphId);
-  const inside = (min: Point, current: Point, max: Point) => {
-    const low = rank(min), selected = rank(current), high = rank(max);
-    if (low === undefined || selected === undefined || high === undefined) return false;
-    return (low < selected || low === selected && min.offset <= current.offset)
-      && (selected < high || selected === high && current.offset <= max.offset);
-  };
-  if (!(word.editableRanges ?? []).some(range => range.group === 'everyone' && !range.editor
-    && range.colFirst === undefined && range.colLast === undefined
-    && inside(range.start, { paragraphId, offset: startOffset }, range.end)
-    && inside(range.start, { paragraphId, offset: endOffset }, range.end))) {
-    throw new Error('选区超出了允许编辑的区间');
+  visit(word.blocks);
+  for (const key of checked) {
+    const field=bodyFields.get(key);
+    const span=field && spans.get(field.id);
+    if (!field || field.hiddenByParent || field.nestedFieldIds?.length || !span || !span.text ||
+        span.text!==field.result || span.to-span.from!==span.text.length ||
+        !permission.allows(field.paragraphId,span.from,span.to))
+      throw new Error('域结果超出了允许编辑的区间');
   }
 }

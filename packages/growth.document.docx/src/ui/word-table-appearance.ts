@@ -1,11 +1,10 @@
-import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records } from '@mokrew/contracts/field-values';
 import { officePoints as points } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
-import { wordVerticalParagraph } from './word/render/word-typography-layout.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
+import { docxVerticalParagraph } from '@mokrew/docx-shared/reflow';
 
 export function wordTableDirectionOption(value: unknown) {
-  const flow = wordVerticalParagraph(String(value));
+  const flow = docxVerticalParagraph(String(value));
   if (!flow) return 'lrTb';
   if (flow.reverse) return 'btLr';
   if (flow.mode === 'vertical-lr') return 'tbLrV';
@@ -48,8 +47,10 @@ export function wordTableSize(table: HTMLTableElement, block: Fields, columns: r
     table.append(group);
   }
   if (typeof block.indent === 'number') table.style.marginInlineStart = points(block.indent);
+  const rtl = block.bidiVisual === true;
+  if (rtl && block.alignment !== 'left') table.style.marginInlineEnd = 'auto';
   if (block.alignment === 'center') table.style.marginInline = 'auto';
-  else if (block.alignment === 'right') table.style.marginInlineStart = 'auto';
+  else if (block.alignment === (rtl ? 'left' : 'right')) table.style.marginInlineStart = 'auto';
   else if (!fixed && !block.floatingPosition && numeric(block.indent) > 0 &&
       (width.type === 'auto' || width.type === 'percent' && numeric(width.value) <= 100)) {
     // CSS percentages use the entire containing block. AutoFit must also
@@ -96,7 +97,7 @@ export function wordTableCellContent(cellNode: HTMLTableCellElement, cell: Field
   if (cell.verticalAlign === 'center') cellNode.style.verticalAlign = 'middle';
   else if (cell.verticalAlign === 'bottom' || cell.verticalAlign === 'top') cellNode.style.verticalAlign = cell.verticalAlign;
   if (typeof cell.textDirection === 'string') cellNode.dataset.wordTextDirection = cell.textDirection;
-  const flow = wordVerticalParagraph(String(cell.textDirection));
+  const flow = docxVerticalParagraph(String(cell.textDirection));
   if (flow) {
     const vertical = element('div', 'word-vertical-cell');
     vertical.style.writingMode = flow.mode;

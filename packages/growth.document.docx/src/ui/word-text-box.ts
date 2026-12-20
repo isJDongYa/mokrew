@@ -1,15 +1,16 @@
-import type { WordWorkbench } from './word-workbench.js';
-import { directionTitle,wordDirectionDialog } from './word-direction.js';
+import { directionTitle, wordDirectionDialog } from './word-direction.js';
 import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordSplitButton } from './word-split-button.js';
-import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
+import { wordShapeOutline } from './word-shape-geometry.js';
+import { wordTextBoxGallery } from './word-text-box-gallery.js';
+import { paintWordParagraphWidth, paintWordRunDirection, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
-import { renderWordArt, wordInsertArtTool, wordArtRibbon } from '@mokrew/document/ui/word-art';
-export { wordInsertArtTool };
+import type { WordWorkbench } from './word-workbench.js';
+import { renderWordArt } from '@mokrew/document/ui/word-art';
+import { wordArtRibbon } from './word-art-tools.js';
 
 type TextBoxFragment = {
   paragraph: Fields;
@@ -42,7 +43,9 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
       for (const run of records(block.runs)) {
         const drawing = object(run.image);
         const box = object(drawing.box);
-        if (typeof box.story !== 'number' || !boxId(drawing)) continue;
+        if (!boxId(drawing)) continue;
+        if (box.invalidLink)flows.issues.set(boxId(drawing),'文本框链接无效 / Invalid text box link');
+        if (typeof box.story !== 'number') continue;
         const boxes = chain.get(box.story) ?? [];
         boxes.push(drawing);
         chain.set(box.story, boxes);
@@ -56,7 +59,8 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
   if (!painter) return flows;
   for (const boxes of chain.values()) {
     const ordered = boxes.toSorted((a, b) => numeric(object(a.box).sequence) - numeric(object(b.box).sequence));
-    if (ordered.some((item,index)=>object(item.box).sequence!==index||Boolean(object(item.box).continuation)!==(index>0))) {
+    if (ordered.some((item,index)=>flows.issues.has(boxId(item)) || object(item.box).sequence!==index ||
+        Boolean(object(item.box).continuation)!==(index>0))) {
       for(const item of ordered)flows.issues.set(boxId(item),'文本框链有断点或重复序号 / Missing or duplicate text box in chain');
       continue;
     }
@@ -163,10 +167,19 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   const width = numeric(drawing.width) || 240, height = numeric(drawing.height) || 90;
   frame.style.width = measure(width);
   frame.style.height = measure(height);
-  frame.style.backgroundColor = stringValue(authored.fill) || 'transparent';
-  frame.style.border = measure(numeric(authored.lineWidth)) + ' solid ' + (stringValue(authored.border) || 'transparent');
+  const fill = stringValue(authored.fill) || 'transparent';
+  const stroke = stringValue(authored.border) || 'transparent';
+  const outline = authored.geometryDetail && wordShapeOutline({ geometryDetail: authored.geometryDetail,
+    fill, stroke, strokeWidth: numeric(authored.lineWidth) * 12700 });
+  if (outline instanceof SVGSVGElement) {
+    frame.append(outline);
+    frame.dataset.wordBoxGeometry = stringValue(authored.geometry);
+  } else {
+    frame.style.backgroundColor = fill;
+    frame.style.border = measure(numeric(authored.lineWidth)) + ' solid ' + stroke;
+  }
   frame.style.padding = ['top', 'right', 'bottom', 'left'].map(edge => measure(numeric(insets[edge]))).join(' ');
-  frame.style.borderRadius = authored.geometry === 'roundRect' ? '7%' : '';
+  if (!outline && authored.geometry === 'roundRect') frame.style.borderRadius='7%';
   frame.setAttribute('role', 'group');
   frame.setAttribute('aria-label', stringValue(drawing.alt || drawing.name) || 'Text box');
   if (typeof authored.story === 'number') frame.dataset.textBoxStory = String(authored.story);
@@ -210,6 +223,7 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
       paragraph.alignment,fragment.offset>0);
     for (const run of records(paragraph.runs)) {
       const span = element('span', '', stringValue(run.text));
+      paintWordRunDirection(span,run.rightToLeft,run.text);
       span.style.fontSize = measure(size(run));
       if (run.fontFamily) span.style.fontFamily = stringValue(run.fontFamily);
       if (run.color) span.style.color = stringValue(run.color);
@@ -241,11 +255,8 @@ export function wordInsertTextBox(view: WordWorkbench, disabled: boolean, afterP
     const trigger = tools.action(caption, 'square-pen', ()=>place(vertical), { disabled });
     trigger.dataset.wordInsertTextBox = '';
     if (vertical) return trigger;
-    const options = tools.menu(['文本框', 'Text box'], 'chevron-down', disabled ? [] : [
-      { label: tools.label(['横向', 'Horizontal']), icon: 'align-left', run: () => place(false) },
-      { label: tools.label(['竖向', 'Vertical']), icon: 'arrow-down', run: () => place(true) },
-      { label: tools.label(['多行文字', 'Multiline text']), icon: 'rows-3', run: () => place(false) },
-    ], true, 'position');
+    const options = tools.action(['文本框','Text box'],'chevron-down',
+      anchor => wordTextBoxGallery(tools,anchor,afterParagraphId,place), {disabled,compact:true});
     options.dataset.wordInsertTextBox = '';
     return wordSplitButton(trigger, options);
   }

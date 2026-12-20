@@ -26,6 +26,7 @@ type Comparison = {
 const comparisons = new WeakMap<Tab,Comparison>();
 export function createWordPairedView(app: Workbench, center: HTMLElement, primary: HTMLElement, key: string, tab: Tab, handlers: {
   render: (viewport: HTMLElement, other?: Fields) => HTMLElement[];
+  mountWebSplit: (viewport: HTMLElement, signal: AbortSignal) => boolean;
   readOther: (other: Tab, signal: AbortSignal) => Promise<Fields>;
   readAsset: (resource: string, signal: AbortSignal, other?: Tab) => Promise<Asset>;
   available: () => boolean;
@@ -157,7 +158,10 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
 
   // Only the active side owns the editor, document commands and native history.
   function swap(caret?: Caret, suspend?:()=>boolean) {
-    if (!dual()) return;
+    if (!dual()) {
+      if(app.wordWindows.length>1)activateWindow('next');
+      return;
+    }
     const before = layout;
     const other = peer();
     app.act(async()=>{
@@ -260,21 +264,29 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     activate.hidden = !dual();
     const mount = (source?: Fields) => {
       if (signal.aborted) return;
-      const pages = handlers.render(viewport,source);
-      const page = dual() ? 1 : Math.max(1, Number(localStorage.getItem(key+':page')) || 1);
-      const papers = pages.map(paper => ({ width:parseFloat(paper.style.inlineSize), height:parseFloat(paper.style.minBlockSize), label:paper.dataset.pageLabel }));
-      let stream: ReturnType<typeof wordPageWindow> | undefined;
-      secondaryPages = mountWordPages(app,viewport,controls,pages,{
-        initial:page,signal,modeKey:key+(dual()?':pane-mode':':page-mode'),papers,
-        select(index) {
-          if (!dual()) localStorage.setItem(key+':page',String(index));
-          stream?.select(index);
-          section.dataset.wordSecondaryPage = String(index);
-        },
-      });
-      stream = wordPageWindow(pages,viewport,undefined,(resource,abort)=>handlers.readAsset(resource,abort,other),app.tr('retryDocumentPage'),signal);
-      stream.select(Number(section.dataset.wordSecondaryPage) || 1);
+      if (layout==='split' && handlers.mountWebSplit(viewport,signal)) {
+        section.dataset.wordSecondaryPage = '1';
+      } else {
+        const pages = handlers.render(viewport,source);
+        const page = dual() ? 1 : Math.max(1, Number(localStorage.getItem(key+':page')) || 1);
+        const papers = pages.map(paper => ({ width:parseFloat(paper.style.inlineSize), height:parseFloat(paper.style.minBlockSize), label:paper.dataset.pageLabel }));
+        let stream: ReturnType<typeof wordPageWindow> | undefined;
+        secondaryPages = mountWordPages(app,viewport,controls,pages,{
+          initial:page,signal,modeKey:key+(dual()?':pane-mode':':page-mode'),papers,
+          select(index) {
+            if (!dual()) localStorage.setItem(key+':page',String(index));
+            stream?.select(index);
+            section.dataset.wordSecondaryPage = String(index);
+          },
+        });
+        stream = wordPageWindow(pages,viewport,undefined,(resource,abort)=>handlers.readAsset(resource,abort,other),app.tr('retryDocumentPage'),signal);
+        stream.select(Number(section.dataset.wordSecondaryPage) || 1);
+      }
+      // Page mounting initially scrolls to its first page. Restore before
+      // enabling the scroll listener so an immediate second edit cannot
+      // adopt that transient location as the inactive pane's position.
       const top = secondaryScroll;
+      if (layout==='split') viewport.scrollTop=top;
       mounted = true;
       cancelAnimationFrame(ready);
       // A second update can rebuild this pane before the first frame runs.
@@ -382,14 +394,17 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     if (layout==='split') { close(); return }
     splitAs('horizontal');
   }
-  function splitOptions(anchor:HTMLElement) {
-    app.popups.menu(anchor,[
+  function splitCommands() {
+    return [
       {label:local(['水平拆分','Split horizontally']),icon:'rows-2',checked:layout==='split'&&!vertical(),run:()=>splitAs('horizontal')},
       {label:local(['垂直拆分','Split vertically']),icon:'columns-2',checked:layout==='split'&&vertical(),run:()=>splitAs('vertical')},
       {label:local(['取消拆分','Remove split']),separated:true,disabled:layout!=='split',run:close},
-    ]);
+    ];
   }
-  function compare(anchor: HTMLElement) {
+  function splitOptions(anchor:HTMLElement) {
+    app.popups.menu(anchor,splitCommands());
+  }
+  function compare(anchor?: HTMLElement) {
     if (pair) { close(); return }
     const others=peers();
     const start=(other:Tab)=>{
@@ -401,8 +416,18 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       comparisons.set(other,pair);
       set('compare');
     };
-    if (others.length===1) start(others[0]!);
-    else if (others.length) app.popups.menu(anchor,others.map(other=>({label:other.path??other.name,run:()=>start(other)})));
+    if (anchor && others.length===1) start(others[0]!);
+    else if (others.length) {
+      // A native command has no ribbon anchor. Place its chooser within the
+      // current document, even while the corresponding ribbon tab is hidden.
+      const bounds=center.getBoundingClientRect();
+      const target=anchor??new DOMRect(bounds.left+bounds.width/2,bounds.top,0,0);
+      const labels=others.map(other=>other.name);
+      app.popups.menu(target,others.map(other=>({
+        label:labels.indexOf(other.name)===labels.lastIndexOf(other.name)?other.name:other.localFile??other.path??other.name,
+        run:()=>start(other),
+      })));
+    }
   }
   function sync() {
     if (!pair) return;
@@ -597,21 +622,41 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       if(detached&&native)await native(action,detached.frame);
     });
   }
+  function activateWindow(action:'vertical'|'horizontal'|'cascade'|'reset'|'next'|'previous'|'focus',id?:number){
+    app.act(async()=>{
+      await handlers.prepare();
+      if(!stopped)await window.mokrew?.wordWorkspace?.(action,id);
+    });
+  }
+  const modes=[['tile','vertical',['垂直平铺','Tile vertically']],['stack','horizontal',['水平平铺','Tile horizontally']],['cascade','cascade',['层叠','Cascade']]] as const;
+  const workspaceLayouts=()=>modes.map(([,action,name])=>({label:local(name),run:()=>activateWindow(action),disabled:app.wordWindows.length<2}));
   function arrange(anchor:HTMLElement){
     const others=peers();
-    const modes=[['tile',['垂直平铺','Tile vertically']],['stack',['水平平铺','Tile horizontally']],['cascade',['层叠','Cascade']]] as const;
-    const items=(other?:Tab)=>modes.map(([action,name])=>({label:local(name),run:()=>tile(action,other)}));
-    app.popups.menu(anchor,[...items(detached?.other),...others.filter(other=>other!==detached?.other).map(other=>({
+    const items=(other?:Tab)=>modes.map(([action,,name])=>({label:local(name),run:()=>tile(action,other)}));
+    app.popups.menu(anchor,[...(app.wordWindows.length>1?workspaceLayouts():items(detached?.other)),...others.filter(other=>other!==detached?.other).map(other=>({
       label:other.name,children:items(other),run:()=>{},
     }))]);
   }
   function reset(){
-    if(hasWindow())tile('reset');
+    if(app.wordWindows.some(w=>w.current&&w.arranged))activateWindow('reset');
+    else if(hasWindow())tile('reset');
     if(dual()){reversed=pair?.right===tab;resize(50)}
   }
   let otherCount=peers().length;
   return {
-    open,split,splitOptions,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow(),
+    open,split,splitOptions,splitCommands,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow()||app.wordWindows.some(w=>w.current&&w.arranged),
+    workspaceCommands(){
+      if(!native||!window.mokrew?.wordWorkspace)return [];
+      return [
+        {label:local(['新建窗口','New window']),run:()=>app.act(()=>openWindow())},
+        {label:local(['关闭窗口','Close window']),run:()=>app.closeWordTab(tab),
+          disabled:app.wordFileCommands(tab)[0]?.disabled},
+        {label:local(['显示上一个窗口','Previous window']),disabled:app.wordWindows.length<2,run:()=>activateWindow('previous')},
+        {label:local(['显示下一个窗口','Next window']),disabled:app.wordWindows.length<2,run:()=>activateWindow('next')},
+        app.wordMoveAction(tab),...workspaceLayouts(),
+        ...app.wordWindows.map((w,i)=>({label:(i+1)+' '+w.title,checked:w.current,separated:i===0,run:()=>activateWindow('focus',w.id)})),
+      ];
+    },
     newWindow:native?()=>app.act(()=>openWindow()):undefined,
     hasWindow,closeWindow:()=>{closeWindow();handlers.changed()},
     splitting:()=>layout==='split',

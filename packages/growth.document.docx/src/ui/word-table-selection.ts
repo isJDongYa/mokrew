@@ -143,7 +143,19 @@ export function wordCellClearPlan(word: Fields, table: Fields, ids: ReadonlySet<
 
 // Pick only visible logical cells, then read their values from the AST. The
 // paper may repeat a header or split one cell across several page fragments.
-export function wordTableClipboard(root: HTMLElement, table: Fields, range: WordCellRange) {
+// A partial selection must never authorize moving the entire table. Merged
+// continuation cells are represented by the visible cell that spans them.
+export function wordWholeTableSelected(root:HTMLElement,table:Fields,range:WordCellRange):boolean {
+  if (range.gridColumn!==undefined || range.gridRowId!==undefined) return false;
+  const selected=new Set(wordTableCells(root,stringValue(table.id))
+    .filter(c=>c.hasAttribute('data-word-cell-selected')).map(c=>c.dataset.wordCell));
+  return selected.has(range.startCellId) && selected.has(range.endCellId)
+    && records(table.rows).every(r=>records(r.cells).every(c=>c.verticalMerge==='continue'||selected.has(stringValue(c.id))));
+}
+
+// Pick only visible logical cells, then read their values from the AST. The
+// paper may repeat a header or split one cell across several page fragments.
+export function wordTableClipboard(root: HTMLElement, table: Fields, range: WordCellRange, moveKey?:string) {
   const ids = selectedCellIds(root, table, range);
   if (!ids) return;
   const html = document.createElement('table');
@@ -174,6 +186,7 @@ export function wordTableClipboard(root: HTMLElement, table: Fields, range: Word
   const grid = simple && width > 1 && width <= 63 && lines.length <= 1000 && lines.length * width <= 20000
     && plain.length <= 1000000 && lines.every(row => row.length === width);
   html.dataset.mokrewWordCells = grid ? 'grid' : 'text';
+  if (moveKey) html.dataset.mokrewWordMove=moveKey;
   return { plain, html: html.outerHTML };
 }
 
@@ -183,7 +196,7 @@ export function wordAdjacentTableCell(cells: HTMLTableCellElement[], rowIds: rea
   const row = rowId(active);
   if (key === 'ArrowLeft' || key === 'ArrowRight') {
     const neighbors = cells.filter(cell => rowId(cell) === row);
-    const rtl = getComputedStyle(active).direction === 'rtl';
+    const rtl = getComputedStyle(active.closest('table') ?? active).direction === 'rtl';
     return neighbors[neighbors.indexOf(active) + ((key === 'ArrowRight') !== rtl ? 1 : -1)];
   }
   const start = rowIds.indexOf(row);

@@ -190,4 +190,3 @@ export const freePaths:Record<string,Vertex[]>={
 export const worksheetWordArt=['textArchUp','textArchDown','textWave1','textWave2','textDoubleWave1','textCircle',
   'textButton','textTriangle','textTriangleInverted','textChevron','textChevronInverted','textRingInside','textRingOutside',
   'textCanUp','textCanDown','textInflate','textDeflate','textFadeRight','textFadeLeft','textSlantUp','textSlantDown','textCascadeUp','textCascadeDown'];
-export { resolveWorksheetShapeGeometry } from './worksheet-presets.js';

@@ -4,61 +4,20 @@ const checkFiles = documentCheck('docx', 'history-resources');
 import assert from 'node:assert/strict';
 import { readFileSync,writeFileSync,mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
-import { crc32 } from 'node:zlib';
 import { unzipSync } from 'fflate';
 const { createDocxDocumentSession: open } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
 const { readChartWorkbookValues } = await installed('document/dist/drawing/chartWorkbook.js');
+const { create } = await installed('growth.document.docx/dist/format.js');
+import { name,donor,historySample } from '../docx-history-sample.mjs';
 
 const samples=checkFiles.fixtures;
 const out=checkFiles.output;
 mkdirSync(out,{recursive:true});
-const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-const name='docx-14-embedded-font-and-paragraph-flow.docx',donor='docx-23-valve-marker-pictures.docx';
-const source=readFileSync(join(samples,name)),media=readFileSync(join(samples,donor));
-const original=Buffer.from(unzipSync(media)['word/media/image1.png']);
-const int=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b};
-function picture(n){
-  const chunk=Buffer.concat([Buffer.from('tEXtVersion\0'),Buffer.alloc(16*1024,65+n)]);
-  return Buffer.concat([original.subarray(0,-12),int(chunk.length-4),chunk,int(crc32(chunk)),original.subarray(-12)]);
-}
-const images=Array.from({length:10},(_,n)=>picture(n));
-const initial=open(name,source);
-const file=n=>'round-'+n+'.png';
-const mediaArgs=n=>({fileName:file(n),mimeType:'image/png',base64:images[n].toString('base64')});
-initial.apply({kind:'word.insertImage',paragraphId:initial.ast().word.blocks[1].id,offset:0,width:54,height:36,...mediaArgs(0)});
-const values=n=>[10+n,20+n,30+n];
-initial.apply({kind:'word.insertChart',title:'Gauge history',chartType:'pie',series:[
-  {name:'Total',categories:['Intake','Check','Return'],values:values(0)},
-]});
-const prepared=initial.save();
-initial.close();
-const seed=open(name,prepared);
-const target=s=>s.ast().word.blocks.find(b=>b.text==='Gauge verification');
-const drawings=s=>s.ast().word.blocks.flatMap(b=>(b.runs??[]).map(r=>r.image).filter(Boolean));
-const chart=s=>drawings(s).find(r=>r.chart);
-const image=s=>drawings(s).find(r=>!r.chart&&r.resourceId);
-const font=s=>s.ast().word.fonts.find(f=>f.embeddings.length===4);
-const series=s=>chart(s).chart.plots[0].series[0];
-const workbook=chart(seed).chart.workbook.partPath;
-const fontName=font(seed).name,photoId=image(seed).drawingId,chartId=chart(seed).drawingId;
-const sizes=images[0].length;
-const fontMap=s=>font(s).embeddings.map(entry=>{
-  const bytes=s.readPreviewResource(entry.resourceId).bytes;
-  return {id:entry.resourceId,style:entry.style,raw:sha(s.readPart(entry.partPath)),decoded:sha(bytes)};
-});
-const fonts=fontMap(seed);
-assert.equal(new Set(fonts.map(f=>f.decoded)).size,4);
+const {sha,source,media,original,images,file,mediaArgs,values,prepared,target,drawings,chart,image,series,
+  workbook,fontName,photoId,chartId,sizes,fontMap,fonts,change}=historySample(samples);
 const report={build:buildId(),source:sha(source),donor:sha(media),prepared:sha(prepared),
   fontName,fonts,workbook,imageBytes:sizes,operations:[]};
 writeFileSync(join(out,'input.docx'),prepared);
-seed.close();
-const change=(s,n)=>({kind:'document.batch',commands:[
-  {kind:'word.replaceImage',drawingId:photoId,...mediaArgs(n)},
-  {kind:'word.updateChart',drawingId:chartId,embeddedSeries:{plotIndex:0,seriesIndex:0,values:values(n)}},
-  {kind:'word.setRunFormat',paragraphId:target(s).id,startOffset:0,endOffset:5,
-    format:{asciiFont:fontName,bold:!!(n&1),italic:!!(n&2)}},
-]});
 function inspect(s,n,pack=false){
   const item=image(s),path=item.resourceId;
   assert.equal(item.drawingId,photoId);
@@ -98,7 +57,7 @@ for(const [caseName,limit,cap] of [['by-count',3,8],['by-size',8,2]]){
   const depth=Math.min(limit,cap);
   for(let i=1;i<=6;i++){
     const old=image(s).resourceId;
-    s.apply(change(s,i));
+    s.apply(change(i));
     assert.throws(()=>s.readPreviewResource(old));
     const current=checkpoint(s,i,caseName+'-'+i,i===5);
     // The first undo targets the original package and adds no charge.
@@ -120,7 +79,7 @@ for(const [caseName,limit,cap] of [['by-count',3,8],['by-size',8,2]]){
   }
   assert.equal(s.redo(),false);
   assert.equal(s.undo(),true);assert.equal(s.undo(),true);
-  s.apply(change(s,8));assert.equal(s.redo(),false);
+  s.apply(change(8));assert.equal(s.redo(),false);
   const branch=checkpoint(s,8,caseName+'-branch',true);
   assert.equal(branch.retainedBytes,sizes*(depth-1));
   assert.equal(branch.redo,0);
@@ -173,8 +132,8 @@ for(const [caseName,limit,cap] of [['by-count',3,8],['by-size',8,2]]){
   const decoded=s.readPreviewResource(fonts[0].id).bytes;
   decoded[0]^=255;
   assert.deepEqual(fontMap(s),fonts);
-  s.apply(change(s,1));assert.equal(s.historyUsage().undo,1);
-  s.apply(change(s,2));assert.equal(s.undo(),false);
+  s.apply(change(1));assert.equal(s.historyUsage().undo,1);
+  s.apply(change(2));assert.equal(s.undo(),false);
   const usage=checkpoint(s,2,'under-budget',true);
   assert.equal(usage.retainedBytes,0);assert.equal(usage.undo,0);
   s.close();
@@ -183,7 +142,7 @@ for(const [caseName,limit,cap] of [['by-count',3,8],['by-size',8,2]]){
   // Prune the original insertion path, then remove the chart carrying
   // unsaved workbook edits. Undo must revive both its cache and the XLSX.
   const s=open(name,prepared,{maxUndoEntries:1});
-  s.apply(change(s,3));
+  s.apply(change(3));
   s.apply({kind:'word.deleteDrawing',drawingId:chartId});
   const gone=()=>{
     const bytes=s.save(),entries=unzipSync(bytes),cold=open(name,bytes);
@@ -199,6 +158,36 @@ for(const [caseName,limit,cap] of [['by-count',3,8],['by-size',8,2]]){
   assert.ok(s.redo());
   report.chartRemoval={removed,redone:gone()};
   s.close();
+}
+// Recovery can carry more redo steps than the native snapshot suffix.
+// Start before that suffix, replay exactly one command per redo and branch.
+report.recovery=[];
+for(const [mode,options] of [['count',{maxUndoEntries:2}],['bytes',{maxUndoResourceBytes:sizes*2}]]) {
+  const adapter=create(undefined,options),id='recovery-'+mode;
+  const history=Array.from({length:6},(_,i)=>change(i+1));
+  const source={id,name,path:name,bytes:prepared,history,cleanCursor:0,revision:history.length};
+  const verify=async (n,undo,redo,discarded)=>{
+    const info=adapter.historyInfo(id);
+    assert.deepEqual(info,{undo,redo,discarded});
+    const bytes=await adapter.serialize(id,false);
+    const cold=open(name,bytes);
+    try {inspect(cold,n,true)} finally {cold.close()}
+    report.recovery.push({mode,n,info,output:sha(bytes)});
+  };
+  await adapter.open({...source,cursor:1});
+  await verify(1,1,5,0);
+  assert.ok(adapter.redo(id));await verify(2,2,4,0);
+  assert.ok(adapter.undo(id));await verify(1,1,5,0);
+  assert.ok(adapter.redo(id));assert.ok(adapter.redo(id));
+  adapter.apply(id,change(9));
+  assert.equal(adapter.redo(id),false);
+  await verify(9,2,0,2);
+  adapter.close(id);
+  await adapter.open({...source,cursor:6});
+  await verify(6,2,0,4);
+  assert.ok(adapter.undo(id));assert.ok(adapter.undo(id));assert.equal(adapter.undo(id),false);
+  await verify(4,0,2,4);
+  adapter.close(id);
 }
 assert.equal(sha(readFileSync(join(samples,name))),report.source);
 assert.equal(sha(readFileSync(join(samples,donor))),report.donor);

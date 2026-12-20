@@ -38,6 +38,10 @@ export function wordFootnotesRestartByPage(word: Fields, sections: readonly Fiel
 
 export function cjkListCounter(value: number, format: string): string {
   if (!Number.isSafeInteger(value) || value < 0) return String(value);
+  // ST_NumberFormat uses individual digits from 100 onward for the plain
+  // counting styles. Their Thousand variants continue to emit place names.
+  if ((format === 'chineseCounting' || format === 'taiwaneseCounting') && (!value || value >= 100))
+    return String(value).replace(/\d/gu, digit => '○一二三四五六七八九'.charAt(Number(digit)));
   if (value >= 1_000_000) return '';
   const simplified = format === 'chineseLegalSimplified';
   const traditional = format === 'ideographLegalTraditional';
@@ -63,7 +67,7 @@ export function cjkListCounter(value: number, format: string): string {
   };
   if (value < 10_000) return local(value, !legal, japanese) || digits[0]!;
   const tail = value % 10_000;
-  const group = local(Math.floor(value / 10_000), !legal, japanese) + (format.startsWith('chineseCounting') ? '万' : '萬');
+  const group = local(Math.floor(value / 10_000), !legal, japanese) + (format.startsWith('chinese') || japanese ? '万' : '萬');
   return !tail ? group : group + (tail < 1000 && !japanese ? digits[0]! : '') + local(tail, false, japanese);
 }
 

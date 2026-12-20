@@ -513,7 +513,12 @@ test('DOCX fitted widths share one group across different runs and survive effec
   assert.equal(runs[1].italic,true);assert.equal(runs[1].fitWidth,44);
   assert.ok(runs[0].fitGroup);assert.equal(runs[0].fitGroup,runs[1].fitGroup);
   assert.equal(runs[0].glyphOutline.transparency,30);assert.equal(runs[0].glyphFill.transparency,20);
-  for(const k of ['glyphShadow','glyphGlow','glyphDepth','glyphReflection'])assert.equal(runs[1][k],true,k);
+  for(const run of runs){
+    assert.equal(run.glyphDepth,true);
+    assert.deepEqual(run.glyphShadow,{color:'#000000',direction:45,distance:2,blur:3,alpha:.45});
+    assert.deepEqual(run.glyphGlow,{color:'#5385D4',radius:5,alpha:.65});
+    assert.deepEqual(run.glyphReflection,{distance:1,alpha:.5,extent:.9});
+  }
   assert.throws(()=>patch({glyphFill:{color:'#112233',transparency:101}}));
   patch({fitWidth:null});assert.ok(reload(s).blocks.at(-1).runs.every(run=>run.fitWidth===undefined));
   s.undo();assert.equal(reload(s).blocks.at(-1).runs[0].fitWidth,44);

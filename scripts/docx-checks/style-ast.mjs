@@ -327,3 +327,61 @@ test('DOCX direct RGB, theme and automatic colors replace the whole inherited co
   cleared.close();
   witness('73-direct-font-colors.docx',saved);
 });
+
+test('Style priorities keep linked, table, numbering and companion data independent',async()=>{
+  const {stylePrioritySample,linkedStyles,styleParts,checkStyleParts}=await import('../docx-style-priority-sample.mjs');
+  const name='docx-18-named-style-inheritance.docx';
+  for(const method of ['priority','0001']){
+    const entries=unzipSync(source(name));stylePrioritySample(entries,method);
+    const bytes=Buffer.from(zipSync(entries)),session=open(name,bytes);
+    const style=(doc,id)=>doc.read({scope:'styles',id}).word.style;
+    const before=session.ast();
+    assert.equal(before.word.settings.values.stylePaneSortMethod,method);
+    assert.equal(style(session,'TransferNote').priority,46);
+    for(const priority of [0.5,NaN,'1',Number.MAX_SAFE_INTEGER+1]){
+      assert.throws(()=>session.apply({kind:'word.updateStyle',styleId:'TransferNote',priority}),/priority/u);
+      assert.strictEqual(session.ast(),before);
+    }
+    for(const styleId of linkedStyles)assert.throws(()=>session.apply({kind:'word.deleteStyle',styleId}),/in use/u);
+    const priorities=[-8,0,16,403];
+    session.apply({kind:'document.batch',commands:linkedStyles.map((styleId,i)=>({kind:'word.updateStyle',styleId,priority:priorities[i]}))});
+    const updated=session.ast();
+    assert.deepEqual(updated.word.latentStyles,before.word.latentStyles);
+    assert.deepEqual(updated.word.numbering,before.word.numbering);
+    assert.equal(style(session,'TransferNote').link,'ReadingEmphasis');
+    assert.equal(style(session,'ReadingEmphasis').link,'TransferNote');
+    assert.deepEqual(linkedStyles.map(id=>style(session,id).priority),priorities);
+    session.apply({kind:'word.updateStyle',styleId:'TransferNote',priority:null});
+    assert.equal(style(session,'TransferNote').priority,46);
+    assert.ok(session.undo());assert.strictEqual(session.ast(),updated);
+    assert.ok(session.undo());assert.strictEqual(session.ast(),before);
+    assert.ok(session.redo());
+    const saved=nativePackage(session,bytes,updated,styleParts),reopened=open(name,saved);
+    checkStyleParts(unzipSync(saved),priorities);
+    assert.deepEqual(linkedStyles.map(id=>style(reopened,id).priority),priorities);
+    assert.deepEqual(reopened.ast().word.numbering,before.word.numbering);
+    assert.deepEqual(reopened.ast().word.latentStyles,before.word.latentStyles);
+    reopened.close();
+  }
+});
+
+test('Updating uiPriority moves only the requested out-of-order style property',async()=>{
+  const name='docx-98-wps-vendor-text-box.docx',bytes=source(name),session=open(name,bytes);
+  const stylePart=source=>raw(unzipSync(source)['word/styles.xml']);
+  const byId=(xml,id)=>xml.match(new RegExp('<w:style\\b[^>]*w:styleId="'+id+'".*?</w:style>','su'))?.[0];
+  const initial=stylePart(bytes);
+  assert.deepEqual(session.serialize(),bytes);
+  const ids=['1','3','2'];
+  for(const [index,styleId]of ids.entries()){
+    session.apply({kind:'word.updateStyle',styleId,priority:index+7});
+    const xml=stylePart(session.serialize());
+    for(const untouched of ids.slice(index+1))assert.equal(byId(xml,untouched),byId(initial,untouched));
+    const node=byId(xml,styleId);
+    assert.match(node,/<w:uiPriority\b[^>]*\/>.*?<w:(?:qFormat|semiHidden)/su);
+  }
+  const bytesOut=nativePackage(session,bytes,session.ast(),['word/styles.xml']);
+  const cold=open(name,bytesOut);
+  assert.deepEqual(ids.map(id=>cold.read({scope:'styles',id}).word.style.priority),[7,8,9]);
+  assert.deepEqual((await cold.validateSchema()).issues,[]);
+  cold.close();
+});

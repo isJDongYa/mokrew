@@ -47,10 +47,35 @@ test('a paragraph join stays in a single undo transaction and cannot cross a con
   assert.deepEqual(command.commands.map(c=>c.kind),['word.editTextSelection','word.editTextSelection','word.joinParagraphs']);
   assert.deepEqual(after,range('0',3,3));
   wordControlParagraphs.set('0',{type:'rich-text',contentControlId:'a'});
-  assert.throws(()=>edit(selection,'deleteContentBackward'),/content control/u);
+  // A boundary key with no selection must leave both paragraphs untouched.
+  assert.equal(edit(selection,'deleteContentBackward'),undefined);
+  assert.equal(edit(range('0',3,3),'deleteContentForward'),undefined);
+  // An explicit cross-control selection still reports the rejected edit.
+  const span={start:{paragraphId:'0',offset:2},end:{paragraphId:'1',offset:1}};
+  for(const type of ['deleteContentBackward','deleteContentForward','insertText'])
+    assert.throws(()=>edit(span,type,'x'),/content control/u);
   const change=edit(range('0',1,1),'insertParagraph');
   assert.equal(change.command.kind,'word.updateContentControl');
   assert.equal(change.command.range.text,'\n');
+});
+
+test('control boundaries protect both directions and a rich block split has a new caret target',()=>{
+  const {state,edit,wordControlParagraphs}=paper('left','bounded','right');
+  const control={type:'rich-text',level:'block',contentControlId:'cc',storyOffset:5};
+  wordControlParagraphs.set('1',control);
+  const before=structuredClone(state.word);
+  for (const [id,offset,key] of [['0',4,'Forward'],['1',0,'Backward'],['1',7,'Forward'],['2',0,'Backward']])
+    assert.equal(edit(range(id,offset,offset),'deleteContent'+key),undefined);
+  assert.deepEqual(state.word,before);
+  const {command,after}=edit(range('1',2,4),'insertParagraph');
+  assert.equal(command.kind,'word.updateContentControl');
+  assert.equal(command.contentControlId,'cc');
+  const next=command.range.newParagraphId;
+  assert.ok(next&&!state.paragraphs.wordNodes.has(next));
+  assert.deepEqual(command.range,{startOffset:7,endOffset:9,newParagraphId:next});
+  assert.deepEqual(after,range(next,0,0));
+  wordControlParagraphs.set('1',{contentControlId:'cc',type:'plain-text',multiline:false});
+  assert.equal(edit(range('1',3,3),'insertParagraph'),undefined);
 });
 
 test('split targets retain the logical story and paragraph identity',()=>{

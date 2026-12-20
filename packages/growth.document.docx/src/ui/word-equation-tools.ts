@@ -1,9 +1,10 @@
-import { unicodeFromLatex,latexFromUnicode } from './equation-latex.js';
+import { unicodeFromLatex, latexFromUnicode } from './equation-latex.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { WordEquationAddress } from './word-equation-mode.js';
+import { pythagorean, unitCircle } from './word-equation-library.js';
 import { openWordSettings } from './word-settings.js';
 
 export function equationHandles(span:HTMLElement,local:(name:Caption)=>string,select:()=>void,options:(anchor:HTMLElement)=>void,
@@ -89,8 +90,8 @@ const catalog:[Caption,string,Fields][]=[
   [['绝对值','Absolute value'],'|□|',{kind:'delimiter',open:'|',close:'|',expression:''}],
   [['求积','Product'],'∏ᵢ □',{kind:'nary',operator:'product',upper:'',lower:'',operand:''}],
   [['平均值','Mean'],'x̄',{kind:'accent',accent:'bar',base:'x'}],
-  [['勾股定理','Pythagorean theorem'],'a²+b²=c²',{kind:'text',text:'a²+b²=c²'}],
-  [['单位圆','Unit circle'],'x²+y²=1',{kind:'text',text:'x²+y²=1'}],
+  [['勾股定理','Pythagorean theorem'],'a²+b²=c²',pythagorean],
+  [['单位圆','Unit circle'],'x²+y²=1',unitCircle],
   [['差商','Difference quotient'],'Δy/Δx',{kind:'fraction',numerator:'Δy',denominator:'Δx'}],
 ];
 
@@ -144,9 +145,10 @@ export function wordMathSymbols(tools:OfficeTools,at:Fields,enabled:boolean,term
   },{disabled:!enabled});
 }
 
-export function wordLatexForm(tools:OfficeTools,anchor:HTMLElement,address:WordEquationAddress,original:unknown) {
+export function wordLatexForm(tools:OfficeTools,anchor:HTMLElement,address:WordEquationAddress|{paragraphId:string;offset:number},original?:unknown) {
   let latex='';
-  try {
+  const editing='ordinal' in address;
+  if (editing) try {
     if (typeof original!=='string') throw new Error();
     latex=latexFromUnicode(original);
   } catch {
@@ -154,14 +156,21 @@ export function wordLatexForm(tools:OfficeTools,anchor:HTMLElement,address:WordE
     return;
   }
   const invalid=tools.label(['请检查分式、根式、上下标和成对花括号。','Check fractions, roots, scripts and matching braces.']);
-  openWordSettings(tools,anchor,['LaTeX 输入','LaTeX input'],[{name:['当前公式','Current equation'],fields:[
+  const preview=(value:string)=>{
+    try {return unicodeFromLatex(value)}
+    catch {return undefined}
+  };
+  openWordSettings(tools,anchor,['LaTeX 输入','LaTeX input'],[{
+    name:editing?['当前公式','Current equation']:['插入公式','Insert equation'],
+    submitDisabled:values=>!preview(values.tex!),fields:[
     {key:'tex',title:['LaTeX 表达式','LaTeX expression'],value:latex,required:true},
   ]}],values=>{
     if (latex===values.tex) return;
-    try {return {kind:'word.writeMathLinear',...address,expected:original,text:unicodeFromLatex(values.tex!)}}
-    catch {throw new Error(invalid)}
+    const text=unicodeFromLatex(values.tex!);
+    return editing?{kind:'word.writeMathLinear',...address,expected:original,text}:
+      {kind:'word.insertMath',...address,expression:{kind:'unicodeMath',text}};
   },(node,values)=>{
-    try {node.textContent='UnicodeMath   '+unicodeFromLatex(values.tex!)}
-    catch {node.textContent=invalid}
+    const value=preview(values.tex!);
+    node.textContent=value?'UnicodeMath   '+value:invalid;
   });
 }

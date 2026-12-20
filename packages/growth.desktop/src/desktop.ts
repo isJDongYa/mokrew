@@ -1,12 +1,13 @@
 import { bindWordMenu } from './word-menu.js';
 import {checkPictureExport,savePictureFiles} from './sheet-picture-export.js';
-import {installSheetWindows} from './sheet-windows.js';
+import {installOfficeWindows} from './office-windows.js';
 import { spawn } from 'node:child_process';
 import { installPresentationMenu } from './presentation-menu.js';
 import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, screen, shell, systemPreferences } from 'electron';
@@ -21,7 +22,7 @@ import { macConvertChinese, macCheckSpelling, macCheckWordGrammar, macWordDictio
 let runtime: InteractiveRuntime | undefined;
 let window: BrowserWindow | undefined;
 let localFileWindow: BrowserWindow | undefined;
-let sheets:ReturnType<typeof installSheetWindows>|undefined;
+let officeWindows:ReturnType<typeof installOfficeWindows>|undefined;
 let closing = false;
 let finished = false;
 const browser = new DesktopBrowser();
@@ -109,7 +110,7 @@ async function launch(): Promise<void> {
   const trustedFrame = (event: IpcMainInvokeEvent) => event.senderFrame && !event.senderFrame.parent
     && new URL(event.senderFrame.url).origin === origin;
   const authorize = (event: IpcMainInvokeEvent): BrowserWindow => {
-    const owner = [window, localFileWindow,...(sheets?.children.keys()??[])].find(candidate => candidate && !candidate.isDestroyed() && candidate.webContents === event.sender);
+    const owner = [window, localFileWindow,...(officeWindows?.children.keys()??[])].find(candidate => candidate && !candidate.isDestroyed() && candidate.webContents === event.sender);
     if (!owner || !trustedFrame(event)) {
       throw new Error('窗口身份无效');
     }
@@ -200,7 +201,7 @@ async function launch(): Promise<void> {
     recordingIntent.set(owner, { mode, expires: Date.now() + 5000 });
   });
   primary.webContents.session.setDisplayMediaRequestHandler((request, respond) => {
-    const owner = [primary, localFileWindow].find(candidate => candidate && !candidate.isDestroyed()
+    const owner = [primary, localFileWindow,...(officeWindows?.children.keys()??[])].find(candidate => candidate && !candidate.isDestroyed()
       && candidate.webContents.mainFrame === request.frame);
     const valid = () => owner && !owner.isDestroyed() && request.frame && !request.frame.detached
       && owner.webContents.mainFrame === request.frame && !request.frame.parent
@@ -276,7 +277,7 @@ async function launch(): Promise<void> {
       return {video};
     })().then(respond, () => respond(null));
   });
-  ipcMain.handle('mokrew/presentation-capture', (event,hideWindow:unknown)=>{
+  ipcMain.handle('mokrew/capture-screen', (event,hideWindow:unknown)=>{
     const owner=authorize(event);
     if (typeof hideWindow!=='boolean' || !owner.isFocused())return;
     const prior=capturing.get(owner);
@@ -289,7 +290,7 @@ async function launch(): Promise<void> {
     capturing.set(owner,capture);
     return capture.token;
   });
-  ipcMain.handle('mokrew/presentation-capture-end',(event,token:unknown)=>{
+  ipcMain.handle('mokrew/capture-screen-end',(event,token:unknown)=>{
     const owner=authorize(event);
     const capture=capturing.get(owner);
     if (!capture || token!==capture.token)return;
@@ -299,6 +300,19 @@ async function launch(): Promise<void> {
       throw new Error('无法截取屏幕，请在系统设置中检查屏幕录制权限。');
     }
     return 'closed';
+  });
+  ipcMain.handle('mokrew/reveal-word-file', async (event, id: unknown) => {
+    const owner = authorize(event);
+    if (!connection.local || !fileReady.get(owner) || typeof id !== 'string' || !id) throw new Error('当前窗口不能查看本机路径');
+    // Only the local document session can supply a path to the system file browser.
+    const doc = await connection.client.call<{ format: string; path?: string }>('document.status', { id });
+    if (doc.format !== 'docx') throw new Error('请输入文字文稿标识');
+    if (!doc.path) return 'unsaved';
+    if (!isAbsolute(doc.path) || !/^\.do[ct][xm]$/iu.test(extname(doc.path)) ||
+        !await stat(doc.path).then(file => file.isFile(), () => false)) return 'missing';
+    if (!fileReady.get(owner) || authorize(event) !== owner) throw new Error('窗口已关闭');
+    shell.showItemInFolder(doc.path);
+    return 'shown';
   });
   const choosingPresentationPath = new Set<BrowserWindow>();
   ipcMain.handle('mokrew/presentation-save-path', async (event, candidate: unknown, chinese: unknown) => {
@@ -343,7 +357,7 @@ async function launch(): Promise<void> {
   ipcMain.handle('mokrew/connection', event => {
     const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
     const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);
-    return { token: connection.token, local: connection.local,sheetWindow:sheets?.children.get(owner),
+    return { token: connection.token, local: connection.local,officeWindow:officeWindows?.children.get(owner),
       browserHostToken: owner === primary ? connection.desktopHostToken : undefined,
       scope: owner === primary && connection.local ? scope : undefined };
   });
@@ -615,14 +629,14 @@ async function launch(): Promise<void> {
       recipient.webContents.send('mokrew/local-files-pending');
     }
   };
-  sheets=installSheetWindows(primary,authorize,createWorkbenchWindow,async child=>{
+  officeWindows=installOfficeWindows(primary,authorize,createWorkbenchWindow,async child=>{
     configureWorkbench(child);await child.loadURL(url);
   },flushWindow,reveal,headless,()=>finished);
   configureWorkbench(primary);
   primary.on('close', event => {
     if (finished) return;
     event.preventDefault();
-    if(sheets?.children.size){void sheets.hidePrimary().catch(fileWindowError);return}
+    if(officeWindows?.children.size){void officeWindows.hidePrimary().catch(fileWindowError);return}
     void shutdown();
   });
   primary.on('session-end', () => { void shutdown(true) });
@@ -657,9 +671,14 @@ async function shutdown(system = false): Promise<void> {
   if (closing || finished) return;
   closing = true;
   const owner=BrowserWindow.getFocusedWindow();
-  if (!system && !headless && owner && (owner===window || owner===localFileWindow) && owner.isVisible()) {
+  const wordChildren=[...(officeWindows?.children??[])].filter(([,frame])=>frame.kind==='word').map(([w])=>w);
+  const targets=new Set([owner,...wordChildren,...(wordChildren.length?[window]:[])]);
+  if (!system && !headless) for(const target of targets) {
+    if(!target||target.isDestroyed()||target!==window&&target!==localFileWindow&&!wordChildren.includes(target))continue;
+    if(!target.isVisible()&&!wordChildren.length)continue;
     try {
-      const proceed=await owner.webContents.executeJavaScript('window.confirmMokrewWordExit?.()');
+      if(!target.isFocused())reveal(target);
+      const proceed=await target.webContents.executeJavaScript('window.confirmMokrewWordExit?.()');
       if(proceed===false){closing=false;return}
     } catch(error) {
       closing=false;
@@ -674,7 +693,7 @@ async function shutdown(system = false): Promise<void> {
     if (answer.response !== 1) { closing = false; return }
   }
   try {
-    const flush = Promise.allSettled([flushWindow(window), flushWindow(localFileWindow), ...[...(sheets?.children.keys()??[])].map(flushWindow)]);
+    const flush = Promise.allSettled([flushWindow(window), flushWindow(localFileWindow), ...[...(officeWindows?.children.keys()??[])].map(flushWindow)]);
     await Promise.race([flush, delay(1500)]);
     await runtime?.close();
   } catch (error) {

@@ -4,9 +4,8 @@ import {test,after} from 'node:test';
 import {createHash} from 'node:crypto';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {SaxesParser} from 'saxes';
 import {unzipSync,zipSync,strToU8,strFromU8} from 'fflate';
-import {copy,capture,independent} from '../check-docx-compile-inputs.mjs';
+import {copy,capture,independent,xmlDigest,astDigest} from '../check-docx-compile-inputs.mjs';
 
 const checkFiles = documentCheck('docx', 'compile-fidelity');
 // SV-04. Never call session.entries(), serialize() or save() to seed a compiler:
@@ -35,40 +34,6 @@ after(()=>{
   writeFileSync(join(output,'compile-fidelity.json'),JSON.stringify(report,null,2)+'\n');
 });
 
-// Independent Saxes reader. Compare node order, qualified and expanded names,
-// namespace scopes, exact whitespace, comments, PI and CDATA with the XML AST.
-function fingerprint(){
-  const digest=createHash('sha256');
-  return {
-    add:(...row)=>digest.update(JSON.stringify(row)+'\n'),
-    start:(name,uri,attrs)=>digest.update(JSON.stringify(['+',name,uri,
-      attrs.sort(([a],[b])=>a<b?-1:a>b?1:0)])+'\n'),
-    end:()=>digest.digest('hex'),
-  };
-}
-function xmlDigest(bytes){
-  const d=fingerprint(),p=new SaxesParser({xmlns:true});
-  p.on('opentag',n=>d.start(n.name,n.uri,Object.values(n.attributes).map(a=>[a.name,a.uri,a.value])));
-  p.on('closetag',n=>d.add('-',n.name));
-  p.on('processinginstruction',n=>d.add('processing-instruction',n.target,n.body));
-  for(const k of ['comment','text','cdata','doctype'])p.on(k,v=>d.add(k,v));
-  const encoding=bytes[0]===254||bytes[0]===0?'utf-16be':bytes[0]===255||bytes[1]===0?'utf-16le':'utf-8';
-  p.write(new TextDecoder(encoding,{fatal:true}).decode(bytes)).close();
-  return d.end();
-}
-function astDigest(xml){
-  const d=fingerprint();
-  const visit=node=>{
-    if(node.kind==='element'){
-      d.start(node.name.qualifiedName,node.name.namespaceUri,node.attributes.map(a=>[a.name.qualifiedName,a.name.namespaceUri,a.value]));
-      for(const child of node.children)visit(child);
-      d.add('-',node.name.qualifiedName);
-    }else if(node.kind==='processing-instruction')d.add(node.kind,node.target,node.value);
-    else if(node.kind!=='text'||node.value)d.add(node.kind,node.value);
-  };
-  for(const node of xml.children)visit(node);
-  return d.end();
-}
 function verifyArchive(snapshot,mode,bytes,original){
   const {xml,resources,ast}=snapshot;
   const entries=readOoxmlArchive(bytes);

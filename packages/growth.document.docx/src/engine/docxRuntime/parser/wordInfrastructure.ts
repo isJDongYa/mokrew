@@ -19,6 +19,7 @@ const DOCUMENT_SETTING_FLAGS = new Map([
     ['embedTrueTypeFonts', 'embedTrueTypeFonts'],
     ['evenAndOddHeaders', 'evenAndOddHeaders'],
     ['saveInvalidXml', 'saveInvalidXml'],
+    ['useXSLTWhenSaving', 'useXSLTWhenSaving'],
     ['embedSystemFonts', 'embedSystemFonts'],
     ['saveSubsetFonts', 'saveSubsetFonts'],
     ['saveFormsData', 'saveFormsData'],
@@ -91,7 +92,7 @@ export function wordInfrastructureAst(element) {
         }),
     };
 }
-export function parseWordDocumentSettings(partPath, root, relationships, pkg, addResource) {
+export function parseWordDocumentSettings(partPath, root, relationships, pkg) {
     const flags = {};
     const values = {};
     for (const child of infrastructureChildren(root)) {
@@ -101,7 +102,8 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
         const valueName = DOCUMENT_SETTING_VALUES.get(child.name.localName);
         const value = valueAttribute(child);
         if (valueName && value !== undefined)
-            values[valueName] = numericOrText(value);
+            // ST_StyleSort includes four-digit tokens in Transitional documents.
+            values[valueName] = valueName === 'stylePaneSortMethod' ? value : numericOrText(value);
     }
     const viewMode = valueAttribute(directChild(root, 'view'));
     const zoom = directChild(root, 'zoom');
@@ -124,9 +126,30 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
     const protection = directChild(root, 'documentProtection');
     const writeProtection = directChild(root, 'writeProtection');
     const mailMerge = directChild(root, 'mailMerge');
-    const template = referenceTo(childOoxmlElements(root, root.name.namespaceUri, 'attachedTemplate')[0], relationships, '/attachedTemplate');
-    const transformElement = childOoxmlElements(root, root.name.namespaceUri, 'saveThroughXslt')[0];
-    const transform = referenceTo(transformElement, relationships, '/transform');
+    const diagnostics = [];
+    if (zoom && !zoomValid) diagnostics.push({ part: partPath, code: zoomToken === undefined
+        ? 'missing-zoom-percent' : 'invalid-zoom-percent', ...optional('source', zoomToken) });
+    // These are references, not preview resources. In particular the XSL
+    // preference applies only to an optional single-XML export.
+    const external = (element, role, report = true) => {
+        if (!element) return;
+        const namespace = strict ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
+        const id = getOoxmlAttribute(element, namespace, 'id');
+        const reference = id && relationships.get(id);
+        const links = pkg.relationshipsBySource?.get(partPath)?.filter(item => item.id === id);
+        const code = !reference || links && links.length !== 1 ? 'missing-relationship'
+            : reference.type !== namespace + '/' + role || reference.targetMode !== 'External' ? 'invalid-relationship'
+            : links?.[0]?.diagnostic;
+        if (code) {
+            if (report) diagnostics.push({ part: partPath, code, role, id });
+            return;
+        }
+        return { id, type: reference.type, target: reference.target, targetMode: reference.targetMode };
+    };
+    const template = external(directChild(root, 'attachedTemplate'), 'attachedTemplate', false);
+    const transformElement = directChild(root, 'saveThroughXslt');
+    const transform = external(transformElement, 'transform');
+    const header = mailMerge && external(directChild(mailMerge, 'headerSource'), 'mailMergeHeaderSource');
     const colors = directChild(root, 'clrSchemeMapping');
     const compat = infrastructureChildren(directChild(root, 'compat'));
     const compatibility = compat.filter(({ name }) => name.localName === 'compatSetting').flatMap(element => {
@@ -155,16 +178,13 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
         values,
         ...(proof ? {proofState} : {}),
         ...(revision ? {revisionView} : {}),
-        ...(zoom && !zoomValid ? {diagnostics:[{part:partPath, code:zoomToken===undefined
-            ? 'missing-zoom-percent':'invalid-zoom-percent', ...optional('source',zoomToken)}]} : {}),
+        ...(diagnostics.length ? { diagnostics } : {}),
         ...wordOfficeSettings(root, compatibility),
         legacyCompatibility: Object.fromEntries(compat.filter(node => compatibilityFlags.has(node.name.localName)).map(node => [node.name.localName, toggle(node)])),
         ...(mode !== undefined ? { compatibilityMode: mode } : {}),
         ...(Object.keys(lineBreaking).length ? { lineBreaking } : {}),
         ...(template ? { template } : {}),
-        ...(transform ? { saveTransform: { ...transform, ...optional('solutionId', localAttribute(transformElement, 'solutionID')),
-            ...(transform.targetMode === 'Internal' && pkg.hasPart(transform.target) ? { resourceId: addResource(transform.target) } : {}),
-        } } : {}),
+        ...(transform ? { saveTransform: { ...transform, ...optional('solutionId', localAttribute(transformElement, 'solutionID')) } } : {}),
         ...(colors ? { colorSchemeMapping: Object.fromEntries(colors.attributes.filter(attribute => attribute.name.namespaceUri === colors.name.namespaceUri)
             .map(attribute => [attribute.name.localName, attribute.value])) } : {}),
         ...(protection ? { documentProtection: {
@@ -185,7 +205,11 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
             return name !== undefined && value !== undefined ? [{ name, value }] : [];
         }),
         compatibility,
-        ...(mailMerge ? { mailMerge: parseMailMerge(mailMerge, relationships, pkg, partPath) } : {}),
+        ...(mailMerge ? { mailMerge: {
+            ...parseMailMerge(mailMerge, relationships, pkg, partPath),
+            ...optional('headerSource', header),
+            ...optional('dataSource', external(directChild(mailMerge, 'dataSource'), 'mailMergeSource', false)),
+        } } : {}),
     };
 }
 
@@ -197,18 +221,6 @@ function passwordHints(protection) {
         const value = localAttribute(protection, name);
         return value === undefined ? [] : [[name, value]];
     })), ...['cryptAlgorithmSid', 'cryptSpinCount', 'spinCount'].map(name => optional(name, numberAttribute(protection, name))));
-}
-
-function referenceTo(element, relationships, type) {
-    if (!element) return;
-    const namespace = element.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml
-        ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
-    const id = getOoxmlAttribute(element, namespace, 'id');
-    const reference = id && relationships.get(id);
-    if (!reference || reference.type !== namespace + type) return;
-    const targetMode = reference.targetMode ?? 'Internal';
-    if (type === '/attachedTemplate' && targetMode !== 'External') return;
-    return { id, type: reference.type, target: reference.target, targetMode };
 }
 
 export function parseWordNoteNumbering(root) {

@@ -101,17 +101,18 @@ export function wordSelectionTarget(host: TargetHost) {
     }
     const pictureElement = node.closest<HTMLElement>('[data-word-picture]');
     const graphicElement = node.closest<HTMLElement>('[data-word-graphic]');
-    const anchor = (pictureElement ?? graphicElement)?.dataset.wordFloatingAnchor;
+    const anchor = (pictureElement ?? graphicElement)?.dataset.wordFloatingAnchor ?? graphicElement?.dataset.wordEmbeddedAnchor;
     const owner = node.closest<HTMLElement>('[data-paragraph]');
     const selected = anchor && !wordTextBoxParagraphs.has(owner?.dataset.paragraph ?? '')
       ? documentRoot.querySelector<HTMLElement>('[data-paragraph="' + CSS.escape(anchor) + '"]') : owner;
     const paragraph = selected?.dataset.paragraph ?? '';
-    const block = wordNodes.get(paragraph);
+    const block = wordNodes.get(paragraph || anchor || '');
     const find = (key: string) => wordNodes.get(node.closest<HTMLElement>('[data-word-' + key + ']')?.getAttribute('data-word-' + key) ?? '');
     const table = find('table'); const row = find('row'); const cell = find('cell');
     const picture = wordPictures.get(pictureElement?.dataset.wordPicture ?? '');
     const graphic = wordGraphics.get(graphicElement?.dataset.wordGraphic ?? '');
     const chart = graphic?.drawingKind === 'chart' ? graphic : undefined;
+    const attachment = graphic?.drawingKind === 'embedded-object' ? graphic : undefined;
     const selectedNodeId = graphicElement?.dataset.wordDiagramNode;
     // Selecting a SmartArt node fires both the drawing click and a later
     // selectionchange. Reuse the target for that second notification so it
@@ -128,7 +129,7 @@ export function wordSelectionTarget(host: TargetHost) {
     const floatingPeers = floatPlane
       ? [...floatPlane.querySelectorAll<HTMLElement>('[data-word-picture]')].map(frame => frame.dataset.wordPicture!)
       : undefined;
-    if (!block && !table) return;
+    if (!block && !table && !attachment) return;
     const equation = host.equationAt(node);
     const equationElement = equation && node.closest<HTMLElement>('[data-word-equation-ordinal]');
     const equationChanged = equation?.paragraphId !== host.focus.equation?.paragraphId || equation?.ordinal !== host.focus.equation?.ordinal;
@@ -169,7 +170,7 @@ export function wordSelectionTarget(host: TargetHost) {
     const section = host.surface.sectionAt(node) || host.focus.section;
     const editingBoxText = wordTextBoxParagraphs.has(paragraph);
     const activeObject = pictureElement ?? (editingBoxText ? undefined : graphicElement) ?? equationElement;
-    if (!equationChanged && wordTarget.paragraph === block && wordTarget.picture === picture && wordTarget.chart === chart && wordTarget.diagram === diagram
+    if (!equationChanged && wordTarget.paragraph === block && wordTarget.picture === picture && wordTarget.chart === chart && wordTarget.attachment === attachment && wordTarget.diagram === diagram
       && wordTarget.shape === shape && wordTarget.textBox === textBox
       && wordTarget.table === table && wordTarget.cell === cell && wordTarget.start === start && wordTarget.end === end
       && wordTarget.backward === backward
@@ -204,10 +205,10 @@ export function wordSelectionTarget(host: TargetHost) {
     // when the active DOM node survives an incremental text projection.
     const sameBodyCaret = selection?.isCollapsed && !equationChanged && !activeObject && !graphicElement
       && !cellRange && !table && !wordTarget.cellRange && !wordTarget.table && !wordTarget.picture
-      && !wordTarget.chart && !wordTarget.diagram && !wordTarget.shape && !wordTarget.textBox
+      && !wordTarget.attachment && !wordTarget.chart && !wordTarget.diagram && !wordTarget.shape && !wordTarget.textBox
       && wordTarget.paragraph?.id === paragraph && selected?.classList.contains('office-active-object')
       && selected.matches('.office-page > p[data-word-paper-text]');
-    Object.assign(wordTarget, { paragraph: block, picture, chart, diagram, shape, textBox,
+    Object.assign(wordTarget, { paragraph: block, picture, chart, attachment, diagram, shape, textBox,
       textBoxes: textBox ? [...wordGraphics.values()].filter(item => item.drawingKind === 'text-box') : undefined,
       floatingPeers, table, row, cell, start, end, listRange, cellRange, revisionRange, backward,
       nestedTextRange: revisionRange && [revisionRange.start,revisionRange.end].some(({paragraphId}) =>

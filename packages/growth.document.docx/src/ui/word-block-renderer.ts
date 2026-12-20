@@ -1,16 +1,21 @@
-import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { object as obj, records as list, stringValue as text, numeric as number, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, officeLinkTarget, officePoints as points, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { DocxLayoutProfile } from '@mokrew/docx-shared/reflow';
+import { docxLineRules, docxVerticalParagraph, type DocxLayoutProfile } from '@mokrew/docx-shared/reflow';
 import type { WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 import { officeFontFamily, type OfficeTypography } from '@mokrew/document/ui/office-typography';
 import { renderWordInk } from '@mokrew/document/ui/word-ink';
+import { wordIndexColumns } from '@mokrew/docx-shared/reference-entries';
+import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
+import { alignRuby } from './word-phonetic.js';
+import { columnizeWordIndexes } from './word-index.js';
+import { openWordPictureStyle } from './word-picture-style.js';
+import type { WordWorkbench } from './word-workbench.js';
 import { renderWordTable } from './word-table-render.js';
-import { wordTableIdeographicLine, paintWordAutospace, paintWordEmphasis, paintWordHangingPunctuation, paintWordRunFonts } from './word-typography.js';
+import { wordTableIdeographicLine, paintWordAutospace, paintWordEmphasis, paintWordPunctuation, paintWordRunFonts } from './word-typography.js';
 import { setWordClipboardStyle } from './word-clipboard.js';
-import { docxLineRules } from '@mokrew/docx-shared/reflow';
-import { isWordFillControl, isFormatOnlyControl } from './word-control-design.js';
+import { isWordFillControl, isFormatOnlyControl, wordTextControlOwner } from './word-control-design.js';
 import { renderWordChart } from './word-chart.js';
 import { bindDiagramNodes, renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
 import { renderWordEmbeddedObject } from './word-embedded-object.js';
@@ -23,7 +28,7 @@ import { wordCanGroup } from './word-grouping.js';
 import { renderWordListMarker } from './word-list-marker.js';
 import { renderWordMath, wordFormulaFont, wordMathFont } from '@mokrew/document/ui/office-math';
 import { wordPaperPoint } from './word-paper-input.js';
-import { mountWordDrawingControls, renderWordPicture, type WordDrawingControls } from './word-picture.js';
+import { mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureTurns, wordPictureWrapActions, type WordDrawingControls } from './word-picture.js';
 import { type createWordReview } from './word-review.js';
 import { decorateWordRun } from './word-run-decoration.js';
 import { renderWordShape } from './word-shape-geometry.js';
@@ -31,12 +36,12 @@ import { renderWordTextBox, type wordTextBoxFlows } from './word-text-box.js';
 import { renderWordVmlShape } from './word-vml-shape.js';
 import { wordFloatingOffset, wordFloatingPlacement, type WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { paintWordShading, prepareWordParagraphSurface } from './word/render/word-paragraph-surface.js';
-import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
+import { paintWordParagraphWidth, wordParagraphEnd, paintWordRunDirection } from './word/render/word-paragraph-width.js';
 import { prepareWordTabs } from './word/render/word-tabs.js';
-import { fitWordText, scaleWordText, paintWordEastAsianLayout, wordVerticalParagraph } from './word/render/word-typography-layout.js';
+import { fitWordText, scaleWordText, paintWordEastAsianLayout, paintWordCombinedRuns, type WordCombinedRun } from './word/render/word-typography-layout.js';
 
 export type WordRender = { word: Fields; markup: boolean; printing: boolean; deferredImages: boolean; floats: Map<string, WordFloatingFrame>;
-  textBoxFlows: ReturnType<typeof wordTextBoxFlows>; webLayout?: boolean; missingReferences?:Map<string,string>; intrinsicFields?:Map<string,Fields> };
+  typography?: OfficeTypography; textBoxFlows: ReturnType<typeof wordTextBoxFlows>; webLayout?: boolean; missingReferences?:Map<string,string>; intrinsicFields?:Map<string,Fields> };
 
 type Picture = (resource: string, width?: number, height?: number, fallback?: string) => HTMLImageElement;
 type BlockHost = {
@@ -88,7 +93,7 @@ type BlockEditor = {
   boxParagraphId(id: string, index: number): string;
   selectedPicture(): string | undefined;
   crop(id: string): void;
-  wrapActions(image: Fields): MenuAction[];
+  view: WordWorkbench;
   anchorParagraphAt(x: number, y: number): HTMLElement | undefined;
   math: {
     linear(address: WordEquationAddress): HTMLInputElement | undefined;
@@ -123,22 +128,25 @@ export function createWordBlockRenderer(host: BlockHost) {
         ...(xReference ? { horizontalRelativeFrom: xReference } : {}),
         ...(yReference ? { verticalRelativeFrom: yReference } : {}),
       } : {};
-      return editor.applyCommand({ command: { kind: 'word.setImageProperties', drawingId, width, height, ...position } });
+      const orientation=displacement?.flipH===undefined ? {} : {flipH:displacement.flipH,flipV:displacement.flipV};
+      return editor.applyCommand({ command: { kind: 'word.setImageProperties', drawingId, width, height, ...position, ...orientation } });
     };
     return {
       label: local(shape ? ['调整形状大小', 'Resize shape'] : ['调整图片大小', 'Resize picture']),
       rotationLabel: local(shape ? ['旋转形状', 'Rotate shape'] : ['旋转图片', 'Rotate picture']),
       signal, floating: Boolean(floating), rotatedFrame: shape,
-      resize: shape && drawing.noResize === true ? undefined : resize,
+      resize: shape && (drawing.noResize === true || isDrawingLinePreset(drawing.geometry) && drawing.noEditPoints===true)
+        ? undefined : resize,
       rotate: shape && drawing.noRotate === true ? undefined
         : rotation => editor.applyCommand({ command: { kind: 'word.setImageProperties', drawingId, rotation } }),
       failed: error => app.act(() => { throw error }),
     };
   }
 
-  function wordBlocks(blocks: Fields[], render: WordRender, story = false, cell = false, autoCellHeight = false): HTMLElement[] {
+  function wordBlocks(blocks: Fields[], render: WordRender, story = false, cell = false, autoCellHeight = false, sectionLayout?: Fields): HTMLElement[] {
     const { editing, pages, wordTypography, wordLayoutProfile, wordFieldCodes, wordIndexMarks, wordDesignMode,
       previewing, marks } = host.settings();
+    const typography = render.typography ?? wordTypography;
     const signal = host.signal();
     const compatibility = obj(obj(render.word.settings).legacyCompatibility);
     const { word, markup, printing, deferredImages, floats } = render;
@@ -151,7 +159,20 @@ export function createWordBlockRenderer(host: BlockHost) {
       else node.prepend(...badges);
     };
     return blocks.filter(block => block.inParagraph !== true).map(block => {
-      if (block.drawingKind === 'embedded-object') return renderWordEmbeddedObject(block, picture, local);
+      if (block.drawingKind === 'embedded-object') {
+        const frame = renderWordEmbeddedObject(block, picture, local);
+        const id = text(block.drawingId);
+        if (editor && !story && !printing && id && wordEditable()) {
+          frame.dataset.wordGraphic = id;
+          frame.dataset.wordEmbeddedAnchor = text(block.anchorParagraphId);
+          frame.contentEditable = 'false';
+          frame.tabIndex = 0;
+          frame.setAttribute('role','img');
+          frame.setAttribute('aria-label',frame.title);
+          editor.index.wordGraphics.set(id,block);
+        }
+        return frame;
+      }
       if (block.drawingKind === 'retained') {
         const placeholder = element('div', 'word-preserved-object');
         placeholder.contentEditable = 'false';
@@ -174,7 +195,8 @@ export function createWordBlockRenderer(host: BlockHost) {
       }
       if (block.type === 'table') return renderWordTable(block, {
         story, printing, nested: cell, wordNodes, appendReview,
-        children: (blocks, auto) => wordBlocks(blocks, render, story, true, auto),
+        children: (blocks, auto) => wordBlocks(blocks, render, story, true, auto,
+          obj(block.wordPageLayout ?? sectionLayout ?? word.pageLayout)),
       });
       const paragraph = element('p');
       if (typeof block.wordAltChunkPath === 'string') paragraph.dataset.wordAltChunk = block.wordAltChunkPath;
@@ -185,7 +207,7 @@ export function createWordBlockRenderer(host: BlockHost) {
       const dropCap = obj(style.dropCap);
       if (dropCap.variant === 'drop' || dropCap.variant === 'margin') {
         paragraph.dataset.wordDropCap = dropCap.variant;
-        paragraph.dataset.wordDropCapLines = String(number(dropCap.lines) || 3);
+        paragraph.dataset.wordDropCapLines = String(number(dropCap.lines) || 1);
         paragraph.dataset.wordDropCapSpacing = String(number(dropCap.spacing));
       }
       if (style.keepLines === true) paragraph.dataset.wordKeepLines = '';
@@ -203,19 +225,21 @@ export function createWordBlockRenderer(host: BlockHost) {
           ? points(style.lineSpacing) : String(style.lineSpacing);
         paragraph.dataset.wordLineRule = text(style.lineRule || 'auto');
       }
-      const paper = obj(block.wordPageLayout ?? word.pageLayout);
+      const paper = obj(block.wordPageLayout ?? sectionLayout ?? word.pageLayout);
       const direction = text(style.textDirection ?? paper.textDirection);
-      const vertical = wordVerticalParagraph(direction);
+      const vertical = docxVerticalParagraph(direction);
       const grid = obj(paper.grid);
       // Snap only the rendered end of horizontal lines. The authored indent
       // stays available for the dialog and ruler. Resolve percentages in the
       // current column so that a resize or page split can reflow the margin.
       if (!vertical && style.adjustRightIndent!==false && (grid.type==='linesAndChars'||grid.type==='snapToChars')) {
         const cell=sizePt+number(grid.characterSpace)/4096;
-        const {end}=wordParagraphInsets(style,sizePt);
-        if (cell>0) paragraph.style.marginInlineEnd='calc(100% - round(down, 100% - '+end+'pt, '+cell+'pt))';
+        const end=wordParagraphEnd(style,sizePt);
+        if (cell>0) paragraph.style.marginInlineEnd='calc(100% - round(down, 100% - '+end+', '+cell+'pt))';
       }
-      const gridPitch = style.snapToGrid !== false && ['lines','linesAndChars','snapToChars'].includes(text(grid.type))
+      // Section line pitch and per-run character spacing have independent switches.
+      const gridPitch = (!cell || compatibility.adjustLineHeightInTable === true)
+        && style.snapToGrid !== false && ['lines','linesAndChars','snapToChars'].includes(text(grid.type))
         && style.lineRule !== 'exact' ? number(grid.linePitch) : 0;
       if (gridPitch > 0) {
         const minimum = style.lineRule === 'atLeast' ? number(style.lineSpacing) : gridPitch;
@@ -269,6 +293,8 @@ export function createWordBlockRenderer(host: BlockHost) {
         paragraph.style.setProperty('hanging-punctuation','none');
       prepareWordParagraphSurface(paragraph, style);
       const runs = list(block.runs);
+      let indexColumns:Map<string,number>|undefined;
+      const combinedRuns:WordCombinedRun[]=[];
       const parentControl = !story && block.parentContentControlId
         ? list(word.contentControls).find(control => control.contentControlId === block.parentContentControlId) : undefined;
       const blockWidget = parentControl && ['dropdown', 'combo-box', 'date', 'checkbox'].includes(text(parentControl.type))
@@ -307,11 +333,23 @@ export function createWordBlockRenderer(host: BlockHost) {
         if (intrinsic) {
           span.dataset.wordInlineLength=String(text(run.text).length);
           if (intrinsic.fixedLine) span.style.lineHeight='0';
+          if (intrinsic.equation && !run.fieldContinuation) {
+            const math = renderWordMath({ast:intrinsic.equation});
+            if (math) {
+              paragraph.dataset.wordContainsMath='';
+              math.setAttribute('aria-label',text(intrinsic.text));
+              span.replaceChildren(math);
+            }
+          }
         }
         if (obj(run.storyReferenceMark).brackets) span.hidden=true;
         if (style.textAlignment && style.textAlignment !== 'auto') span.style.verticalAlign = 'var(--word-text-align)';
         const enclosure = !fieldCodeVisible && /^\s*EQ\s+\\o\\ac\(([○□△◇]),/iu.exec(instruction);
         if (enclosure) span.dataset.wordEnclosure = enclosure[1];
+        else if (!printing && !fieldCodeVisible && !intrinsic && !run.fieldLocked && /^\s*EQ\s/iu.test(instruction)) {
+          span.title = local(['未能转换旧式公式，已保留原指令和域结果。','Could not convert this EQ field. Kept its code and saved result.']);
+          span.setAttribute('aria-description',span.title);
+        }
         if (obj(run.break).kind === 'line') span.dataset.wordSoftBreak = '';
         if (run.positionalTab) {
           const tab = obj(run.positionalTab);
@@ -324,6 +362,10 @@ export function createWordBlockRenderer(host: BlockHost) {
         }
         if (typeof run.fieldId === 'string') {
           span.dataset.wordFieldId = run.fieldId;
+          if(!fieldCodeVisible && !run.fieldContinuation && /^INDEX\s/iu.test(instruction)){
+            const count=wordIndexColumns(instruction);
+            if(count>1)(indexColumns??=new Map()).set(run.fieldId,count);
+          }
           if (!printing && /^MERGEFIELD(?:\s|$)/iu.test(instruction.trimStart())) span.dataset.wordMergeField = '';
           if (!printing && !fieldCodeVisible && instruction.trimStart().startsWith('=') && run.text === '#DIV/0!') {
             span.title = local(['公式的除数不能为零', 'Cannot divide by zero']);
@@ -378,12 +420,7 @@ export function createWordBlockRenderer(host: BlockHost) {
           appearance.strike === true, appearance.doubleStrike === true);
         if (appearance.capitalization === 'small-caps') span.style.fontVariantCaps = 'small-caps';
         if (appearance.capitalization === 'uppercase') span.style.textTransform = 'uppercase';
-        if (typeof appearance.rightToLeft === 'boolean') {
-          span.dir = appearance.rightToLeft ? 'rtl' : 'ltr';
-          // Word's run flag does not start a new embedding level.
-          const marksOnly = /^[\p{P}\p{Zs}]+$/u.test(text(run.text));
-          span.style.unicodeBidi = appearance.rightToLeft && marksOnly ? 'bidi-override' : 'normal';
-        }
+        paintWordRunDirection(span,appearance.rightToLeft,run.text);
         if (color(appearance.color)) span.style.color = color(appearance.color);
         paintWordShading(span, obj(appearance.shading));
         if (color(appearance.highlight)) {
@@ -399,7 +436,7 @@ export function createWordBlockRenderer(host: BlockHost) {
           span.dataset.wordRunBorder = JSON.stringify(border);
         }
         if (typeof appearance.characterSpacing === 'number') span.style.letterSpacing = points(appearance.characterSpacing);
-        if (gridPitch > 0 && appearance.snapToGrid !== false && (grid.type === 'linesAndChars'
+        if (appearance.snapToGrid !== false && (grid.type === 'linesAndChars'
           || grid.type === 'snapToChars' && /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\s]+$/u.test(text(run.text)))) {
           const adjustment = number(grid.characterSpace) / 4096;
           if (adjustment) span.style.letterSpacing = points(number(appearance.characterSpacing) + adjustment);
@@ -451,18 +488,25 @@ export function createWordBlockRenderer(host: BlockHost) {
         if ((appearance.hidden === true && (printing ? word.includeHiddenText!==true : !wordEditable() || !marks)) || (appearance.webHidden === true && render.webLayout)) span.hidden = true;
         if (appearance.hidden && !span.hidden && !printing) span.style.borderBottom = '1px dotted currentColor';
         if (appearance.emphasis) paintWordEmphasis(span, appearance.emphasis);
-        paintWordRunFonts(span, appearance, wordTypography);
+        paintWordRunFonts(span, appearance, typography);
         if (autoCellHeight && !vertical && !gridPitch && style.lineRule==='auto' && compatibility.useFELayout
             && !compatibility.noLeading && !compatibility.adjustLineHeightInTable && !compatibility.spacingInWholePoints) {
-          const line=wordTableIdeographicLine(appearance,wordTypography);
+          const line=wordTableIdeographicLine(appearance,typography);
           if (line) {
             span.style.lineHeight=points(line*(number(style.lineSpacing)||1));
             paragraph.dataset.wordEastAsianCellLine='';
           }
         }
+        const contentControl = obj(run.contentControl);
+        const controlRun = text(contentControl.id) || blockWidget;
         const ruby = obj(run.ruby);
         if (!list(ruby.annotationRuns).length) {
-          paintWordEastAsianLayout(span, obj(appearance.eastAsianLayout), Boolean(vertical), ['lrTbV', 'tbV'].includes(direction));
+          const east=obj(appearance.eastAsianLayout);
+          if(east.combine===true && Number.isSafeInteger(east.id) && size>0 && !span.hidden && !span.childElementCount
+            && !run.href && !run.fieldId && !run.image && !run.math && !controlRun && !run.revision
+            && !appearance.fitWidth && !appearance.scaling && span.textContent && !/[\t\r\n]/u.test(span.textContent))
+            combinedRuns.push({node:span,layout:east,size});
+          else paintWordEastAsianLayout(span, east, Boolean(vertical), ['lrTbV', 'tbV'].includes(direction));
           if(!vertical && typeof appearance.fitWidth==='number' && !fieldCodeVisible && !run.image && !run.math) {
             fitWordText(span,appearance.fitWidth,text(appearance.fitGroup));
           } else if(!vertical && typeof appearance.scaling==='number' && !fieldCodeVisible && !run.image && !run.math)
@@ -473,8 +517,7 @@ export function createWordBlockRenderer(host: BlockHost) {
           annotation.lang = text(ruby.language);
           if (number(ruby.fontSize)) annotation.style.fontSize = points(ruby.fontSize);
           const base = element('ruby');
-          base.style.setProperty('ruby-align', ruby.alignment === 'left' ? 'start' : ruby.alignment === 'right' ? 'end'
-            : ruby.alignment === 'distributeSpace' ? 'space-around' : ruby.alignment === 'distributeLetter' ? 'space-between' : 'center');
+          alignRuby(base,text(ruby.alignment));
           if (number(ruby.baseFontSize)) base.style.fontSize = points(ruby.baseFontSize);
           const baseRuns = list(ruby.baseRuns);
           if (!baseRuns.length) base.append(...span.childNodes);
@@ -486,7 +529,7 @@ export function createWordBlockRenderer(host: BlockHost) {
             if (color(native.color)) part.style.color = color(native.color);
             decorateWordRun(part, native.underline ? { style: text(native.underlineStyle), color: color(native.underlineColor) } : undefined,
               native.strike === true, native.doubleStrike === true);
-            paintWordRunFonts(part, native, wordTypography);
+            paintWordRunFonts(part, native, typography);
             base.append(part);
           }
           base.append(annotation);
@@ -502,7 +545,7 @@ export function createWordBlockRenderer(host: BlockHost) {
         if (math) {
           paragraph.dataset.wordContainsMath='';
           const family = wordFormulaFont(obj(run.math))||wordMathFont(obj(word.mathSettings));
-          if (family) math.style.fontFamily = officeFontFamily(family, wordTypography) + ', var(--word-math-fallback)';
+          if (family) math.style.fontFamily = officeFontFamily(family, typography) + ', var(--word-math-fallback)';
           const ordinal = obj(run.math).ordinal;
           const paragraphId = text(block.id);
           let linear: HTMLInputElement | undefined;
@@ -543,10 +586,16 @@ export function createWordBlockRenderer(host: BlockHost) {
         const legacyDrawing = image.compatibilityMode === 'vml';
         const legacyShape = legacyDrawing && image.drawingKind === 'shape';
         const legacyPicture = legacyDrawing && !legacyShape;
-        const graphic = chartDrawing || diagramDrawing || textBoxDrawing || nativeShape || groupDrawing || inkDrawing;
+        const modelDrawing = image.drawingKind === 'model3d';
+        const graphic = chartDrawing || diagramDrawing || textBoxDrawing || nativeShape || groupDrawing || inkDrawing || modelDrawing;
         const graphicId = graphic ? text(image.drawingId) : '';
         const pictureId = image.inParagraph === true && !graphic && !legacyShape ? text(image.drawingId) : '';
         const canEditPicture = editor && pictureId && !legacyPicture && !story && !printing && wordEditable();
+        const holder=pictureId && contentControl.type==='picture'
+          ? list(word.contentControls).find(control=>control.contentControlId===contentControl.id)
+          : parentControl?.type==='picture'?parentControl:undefined;
+        const protectedPicture=holder?.lock==='content'||holder?.lock==='both';
+        const selectedPicture=holder ? {...image,controlId:holder.contentControlId,contentLocked:protectedPicture}:image;
         const canEditGraphic = editor && graphicId && !story && !printing && wordEditable();
         const floatingId = pictureId || graphicId || (legacyShape ? text(image.drawingId) : '');
         const float = !story && (printing || editing || pages)
@@ -583,19 +632,32 @@ export function createWordBlockRenderer(host: BlockHost) {
               transform: !image.connector && (image.noResize !== true || image.noRotate !== true)
                 ? wordDrawingControls(editor, image, graphicId, float, true) : undefined,
             } : undefined)
-          : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']), !story && !printing && wordEditable())
-          : resource && image.inParagraph === true
-          ? renderWordPicture(image, picture(resource, undefined, undefined, text(image.fallbackResourceId)),
-            canEditPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
+          : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']), !story && !printing && wordEditable()
+            && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true)
+          : (resource || image.pictureUnavailable) && image.inParagraph === true
+          ? renderWordPicture(image, resource ? picture(resource, undefined, undefined, text(image.fallbackResourceId)) : element('img'),
+            canEditPicture && !protectedPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
             ...wordDrawingControls(editor, image, pictureId, float),
             ratio: () => image.lockAspect===true,
-            quick: {local, crop:()=>editor.crop(pictureId), rotate:()=>editor.command({command:{
+            quick: image.pictureUnavailable ? undefined : {local,
+              recognize:editor.view.wordImageText&&resource&&!image.vectorResourceId&&!obj(image.pictureSources).linked?()=>{
+                if(editor.selectedPicture()===pictureId&&wordEditable())editor.view.wordImageText?.('text',selectedPicture);
+              }:undefined,
+              crop:()=>editor.crop(pictureId), rotate:()=>editor.command({command:{
               kind:'word.setImageProperties', drawingId:pictureId, rotation:(number(image.rotation)+90)%360,
-            }})},
+            }}),more:anchor=>{
+              if(editor.selectedPicture()!==pictureId||!wordEditable())return;
+              app.popups.menu(anchor,[
+                {label:local(['替换图片','Replace picture']),icon:'image-up',run:()=>replaceWordPicture(editor.view,anchor,selectedPicture)},
+                {label:local(['图片样式…','Picture style…']),icon:'paintbrush',run:()=>openWordPictureStyle(editor.view.tools,image,anchor)},
+                {label:local(['旋转','Rotate']),icon:'rotate-cw',children:wordPictureTurns(editor.view,image),run:()=>{}},
+                {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:wordPictureWrapActions(editor.view,image,true),run:()=>{}},
+              ]);
+            }},
             layout: {
               label: local(['布局选项', 'Layout options']),
               open: anchor => {
-                if (editor.selectedPicture() === pictureId && wordEditable()) app.popups.menu(anchor, editor.wrapActions(image));
+                if (editor.selectedPicture() === pictureId && wordEditable()) app.popups.menu(anchor, wordPictureWrapActions(editor.view, image, true));
               },
             },
             ...(float ? { anchor: {
@@ -642,23 +704,61 @@ export function createWordBlockRenderer(host: BlockHost) {
             if (!block) return;
             const overflow = block.scrollWidth > block.clientWidth + 1 || block.scrollHeight > block.clientHeight + 1;
             frame.toggleAttribute('data-word-box-overflow', overflow);
-            if (overflow) frame.title = local(['文字溢出，请放大文本框或链接到空文本框','Text overflows. Enlarge the box or link to an empty box.']);
+            if (overflow) frame.title = [frame.dataset.wordLinkIssue,
+              local(['文字溢出，请放大文本框或链接到空文本框','Text overflows. Enlarge the box or link to an empty box.'])].filter(Boolean).join(' · ');
           });
         }
         if (legacyPicture) rendered.dataset.wordVmlImage = pictureId;
+        const inlineGroup=image.placement==='inline' && image.drawingId && ['shape-group','word-canvas'].includes(text(obj(image.group).kind));
         if (!story && !printing && wordEditable() && word.trackChanges !== true
-          && obj(obj(word.settings).documentProtection).enforcement !== true && wordCanGroup(image)) {
+          && obj(obj(word.settings).documentProtection).enforcement !== true && !obj(image.group).gvml && (wordCanGroup(image) || inlineGroup)) {
+          if (inlineGroup) rendered.dataset.wordGroupInline='';
           rendered.dataset.wordGroupMember = text(image.drawingId);
           rendered.dataset.wordGroupKind = text(image.drawingKind) || 'image';
           rendered.toggleAttribute('data-word-group-fixed-size', image.noResize === true);
+          rendered.toggleAttribute('data-word-locked-aspect',image.lockAspect===true);
           const anchor = obj(image.anchor);
           rendered.dataset.wordGroupLayer = [obj(anchor.horizontal).relativeFrom,obj(anchor.vertical).relativeFrom,
             anchor.wrap,anchor.behindText].join(':');
           rendered.tabIndex = 0;
         }
-        if (pictureId && !legacyPicture) {
+        if (modelDrawing) {
+          rendered.dataset.wordModel = graphicId;
+          const model=obj(image.model3d),camera=obj(model.camera),poster=obj(model.posterFrame);
+          const source=obj(model.source),motion=obj(model.embeddedAnimation);
+          const summary=[
+            text(image.name)||local(['三维模型','3D model']),
+            local(['静态预览','Static preview']),
+            source.status==='embedded'?local(['内嵌模型','Embedded model']):local(['模型不可用','Model unavailable']),
+            camera.projection==='perspective'?local(['视角','Field of view'])+' '+number(camera.fieldOfView)/60000+'°':local(['正交投影','Orthographic']),
+            local(['光源','Lights'])+' '+list(model.lights).length,
+            poster.frame!==undefined?local(['海报帧','Poster frame'])+' '+number(poster.frame)/1000+'%':'',
+            motion.status==='matched'?local(['动画','Animation'])+' '+text(obj(motion.clip).name):'',
+          ].filter(Boolean).join(' · ');
+          rendered.title=summary;
+          rendered.setAttribute('aria-description',summary);
+        }
+        if ((pictureId || modelDrawing) && !legacyPicture) {
+          if (image.pictureUnavailable) {
+            const message=image.pictureUnavailable==='linked-image'?local(['外部图片未加载','External picture not loaded']):
+              local(['图片资源缺失或损坏','Missing or damaged picture']);
+            const surface=rendered.querySelector<HTMLElement>('.word-picture-surface');
+            surface?.replaceChildren(element('span','word-picture-unavailable',message));
+            rendered.dataset.wordPictureIssue=text(image.pictureUnavailable);
+            rendered.setAttribute('aria-description',message);
+            rendered.title=message;
+          }
           rendered.dataset.wordPicture = pictureId;
-          if (canEditPicture) editor.index.wordPictures.set(pictureId, image);
+          if (canEditPicture && pictureId) {
+            editor.index.wordPictures.set(pictureId,selectedPicture);
+            if (holder?.showingPlaceholder && !protectedPicture && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement) {
+              const choose=button(local(['选择图片','Choose picture']),event=>{
+                event.preventDefault();event.stopPropagation();replaceWordPicture(editor.view,choose,selectedPicture);
+              },undefined,'word-picture-placeholder');
+              choose.onpointerdown=event=>event.stopPropagation();
+              rendered.append(choose);
+            }
+          }
         }
         if (canEditGraphic) {
           rendered.dataset.wordGraphic = graphicId;
@@ -675,8 +775,6 @@ export function createWordBlockRenderer(host: BlockHost) {
           rendered.tabIndex = 0;
           editor.index.wordGraphics.set(graphicId, image);
         }
-        const contentControl = obj(run.contentControl);
-        const controlRun = text(contentControl.id) || blockWidget;
         if (!printing && controlRun) {
           rendered.dataset.wordControlRun = controlRun;
         }
@@ -697,7 +795,7 @@ export function createWordBlockRenderer(host: BlockHost) {
         if (runChanges.length > (text(revision.id) ? 0 : 1)) {
           appendReview(paragraph, runChanges.slice(text(revision.id) ? 0 : 1), true);
         }
-        if (graphic || legacyShape || resource || math || span.dataset.wordPageField) rendered.dataset.wordInlineLength = String(text(run.text).length);
+        if (graphic || legacyShape || resource || image.pictureUnavailable || math || span.dataset.wordPageField) rendered.dataset.wordInlineLength = String(text(run.text).length);
         const href = fieldCodeVisible ? '' : text(run.href);
         const external = officeLinkTarget(href);
         const relativeFile=/^\.\.?\//u.test(href);
@@ -734,9 +832,12 @@ export function createWordBlockRenderer(host: BlockHost) {
           paragraph.append(rendered);
         }
       }
+      if (combinedRuns.length) paintWordCombinedRuns(combinedRuns);
+      if (indexColumns) columnizeWordIndexes(paragraph,indexColumns);
       if (!runs.length) paragraph.textContent = text(block.text);
-      if (typeof style.autoSpaceEastAsianLatin === 'boolean' || typeof style.autoSpaceEastAsianNumber === 'boolean') {
-        paintWordAutospace(paragraph,style.autoSpaceEastAsianLatin===true,style.autoSpaceEastAsianNumber===true);
+      if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text(block.text))
+        && /[\p{Script=Latin}0-9]/u.test(text(block.text))) {
+        paintWordAutospace(paragraph,style.autoSpaceEastAsianLatin!==false,style.autoSpaceEastAsianNumber!==false);
       }
       if (!printing && blockWidget && !runs.length) {
         const empty=element('span','',local(['请选择','Choose']));
@@ -750,16 +851,22 @@ export function createWordBlockRenderer(host: BlockHost) {
       appendReview(paragraph, paragraphChanges.filter(change => !text(change.type).startsWith('paragraph-')));
       appendReview(paragraph, paragraphChanges.filter(change => text(change.type).startsWith('paragraph-')), true);
       const start = number(block.wordSourceOffset);
-      const listMarker = !start && renderWordListMarker(block, style, wordTypography, picture);
+      const listMarker = !start && renderWordListMarker(block, style, typography, picture);
       if (listMarker) paragraph.prepend(listMarker);
       const sourceParagraph = block.wordSourceParagraph ? obj(block.wordSourceParagraph) : block;
       if (!story && typeof block.id === 'string') { paragraph.dataset.paragraph = block.id; if (!printing) wordNodes.set(block.id, sourceParagraph) }
       if (start) paragraph.dataset.wordFragmentStart = String(start);
       prepareWordTabs(paragraph, style, word);
-      if (style.overflowPunctuation === true) paintWordHangingPunctuation(paragraph);
+      paintWordPunctuation(paragraph,style.overflowPunctuation===true ||
+        style.overflowPunctuation===undefined && !compatibility.doNotWrapTextWithPunct,
+        style.topLinePunctuation===true,style.kinsoku===false);
       if (!printing && !story && wordEditable() && typeof block.id === 'string') {
         const ordinary = isWordTextEditable(list(sourceParagraph.runs));
-        if (ordinary || sourceParagraph.revision === undefined && list(sourceParagraph.runs).some(run => text(run.text) && isWordTextEditable([run]))) {
+        // A standalone editable equation still has insertion points on both
+        // sides. Only the surrounding paragraph participates in paper input.
+        if (ordinary || sourceParagraph.revision === undefined && (
+          paragraph.querySelector(':scope > [data-word-equation-ordinal]') ||
+          list(sourceParagraph.runs).some(run => text(run.text) && isWordTextEditable([run]) || obj(run.image).drawingKind==='word-canvas'))) {
           paragraph.dataset.wordPaperText = '';
         }
         // Keep Blink's editing host focused from the first key. A nested tab stop
@@ -773,8 +880,8 @@ export function createWordBlockRenderer(host: BlockHost) {
         delete paragraph.dataset.inlineEditable;
         for(const child of paragraph.querySelectorAll<HTMLElement>('[data-word-text-control]')) child.contentEditable='true';
       }
-      if (editor && !printing && editing && parentControl && ['text','plain-text','rich-text'].includes(text(parentControl.type))
-          && text(parentControl.text)===text(block.text) && typeof block.id==='string') {
+      const owner=!printing && editing && wordTextControlOwner(word,parentControl,sourceParagraph);
+      if (editor && parentControl && owner && typeof block.id==='string') {
         const label=text(parentControl.title)||text(parentControl.type);
         const controlId=text(parentControl.contentControlId);
         paragraph.dataset.wordControlId=controlId;
@@ -791,7 +898,7 @@ export function createWordBlockRenderer(host: BlockHost) {
           if(editor.formsProtected())paragraph.contentEditable='true';
           const source=wordNodes.get(block.id)??block;
           wordNodes.set(block.id,{...source,wordPlainTextControl:parentControl.type!=='rich-text'});
-          editor.index.wordControlParagraphs.set(block.id,parentControl);
+          editor.index.wordControlParagraphs.set(block.id,owner);
         } else {
           paragraph.contentEditable='false';
           delete paragraph.dataset.wordPaperText;

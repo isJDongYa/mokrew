@@ -1,9 +1,27 @@
-import type { WordWorkbench } from './word-workbench.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { WordWorkbench } from './word-workbench.js';
 
 export const wordFillControlTypes = new Set(['plain-text', 'text', 'rich-text', 'date', 'checkbox', 'dropdown', 'combo-box']);
 const bindingTypes = new Set(['plain-text', 'text', 'date', 'checkbox', 'dropdown', 'combo-box']);
+
+// Block controls use one story with a separator between paragraphs. Paper
+// selections are local to one paragraph, including when it spans two pages.
+export function wordTextControlOwner(word:Fields,control:Fields|undefined,source:Fields) {
+  if (!control || !['text','plain-text','rich-text'].includes(stringValue(control.type))) return;
+  if (stringValue(control.text)===stringValue(source.text)) return control;
+  if (control.type!=='rich-text' || control.dataBinding) return;
+  const blocks=records(word.blocks).filter(block=>block.parentContentControlId===control.contentControlId);
+  const index=blocks.findIndex(block=>block.id===source.id);
+  if (index<0 || blocks.some(block=>block.type!=='paragraph') || blocks.map(block=>stringValue(block.text)).join('\n')!==control.text) return;
+  return {...control,storyOffset:blocks.slice(0,index).reduce((n,block)=>n+stringValue(block.text).length+1,0)};
+}
+
+export function wordTextControlEdit(control:Fields,range:Fields) {
+  const base=Number(control.storyOffset??0);
+  return {kind:'word.updateContentControl',contentControlId:control.contentControlId,
+    range:{...range,startOffset:base+Number(range.startOffset),endOffset:base+Number(range.endOffset)}};
+}
 
 export function isWordFillControl(control: Fields) {
   return wordFillControlTypes.has(stringValue(control.type)) && !['content', 'both'].includes(stringValue(control.lock));
@@ -355,6 +373,7 @@ export function renderWordControlIcons({tools}:WordWorkbench, controls:WordContr
   // Disabled commands do not receive hover events. Give the hint its own
   // non-interactive anchor while leaving the actual button unavailable.
   for (const panel of [modern,embedded]) {
+    panel.dataset.hintGroup = '';
     for (const button of panel.querySelectorAll<HTMLButtonElement>('button:disabled')) {
       const anchor=element('span','word-control-limit');
       anchor.dataset.hint=button.dataset.hint;

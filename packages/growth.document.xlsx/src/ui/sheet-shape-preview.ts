@@ -1,4 +1,5 @@
-import { freePaths,resolveWorksheetShapeGeometry } from '@mokrew/xlsx-shared/worksheet-shapes';
+import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
+import { freePaths } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
@@ -14,7 +15,7 @@ export function shapePreview(preset:string,width:number,height:number,style:Fiel
   const box=preset==='textBox'||preset==='verticalTextBox';
   const custom=records(style.paths);
   const adjustments=records(style.adjustments).map(item=>({name:stringValue(item.name),formula:stringValue(item.formula)}));
-  const source=resolveWorksheetShapeGeometry(box?'rect':preset,width,height,adjustments);
+  const source=resolveDrawingShapeGeometry({kind:'preset',preset:box?'rect':preset,adjustments},width,height);
   const paths:Fields[]=custom.length ? custom : free ?
     [{d:free.map((p,i)=>(i===0?'M':preset==='curve'?i===1?'C':' ':'L')+(p.x*width/100)+' '+(p.y*height/100)).join(' ')+(preset==='freeform'?'Z':''),stroke:true}] :
     'paths' in source?source.paths:[];

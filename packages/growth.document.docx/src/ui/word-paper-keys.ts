@@ -1,3 +1,4 @@
+import { linkWordPicture } from './word-link-dialog.js';
 import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { SelectionHost } from './word-paper-selection.js';
@@ -24,7 +25,7 @@ export interface WordKeyActions {
   readonly markup: boolean;
   readonly typing?: Fields;
   readonly cropping?: { frame: HTMLElement; editor: NonNullable<ReturnType<typeof wordPictureCrop>> };
-  readonly equations: Pick<ReturnType<typeof createWordEquationEditor>, 'move' | 'editSlot' | 'switchView'>;
+  readonly equations: Pick<ReturnType<typeof createWordEquationEditor>, 'move' | 'editSlot' | 'switchView' | 'discardDraft'>;
   readonly storyEditor: Pick<ReturnType<typeof createWordPageEditor>, 'enter'>;
   readonly boxActive: boolean;
   selectAll(): void;
@@ -36,6 +37,7 @@ export interface WordKeyActions {
   print(action: 'print' | 'preview'): Promise<void>;
   target(range: WordHistorySelection): WordClipboardTarget | undefined;
   paste(selection: WordQuickSelection, target: WordClipboardTarget, special: boolean): Promise<void>;
+  joined(): WordQuickSelection['parts'] | undefined;
   quickTools(selection: WordQuickSelection): OfficeTools;
   closeFind(): boolean;
   clearCopy(): void;
@@ -54,7 +56,7 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (event.key === 'Escape') return host.place(wordParagraphSelection(anchor, 0, 0), true) ?? false;
     if (documentRoot.hasAttribute('data-word-floating-moving')
-      || !object.matches(':is([data-word-picture],[data-word-native-shape],[data-word-text-box]):not([data-word-connector])')) return false;
+      || !object.matches(':is([data-word-picture],[data-word-native-shape],[data-word-text-box],[data-word-canvas],[data-word-vml-move]):not([data-word-connector])')) return false;
     const word = host.model;
     if (word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true) return false;
     const position = wordFloatingPlacement(object);
@@ -67,7 +69,7 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
     const nextY = position.y + y * 4 / 3;
     const withinPage = x ? nextX >= 0 && nextX <= page.offsetWidth - position.width
       : nextY >= 0 && nextY <= page.offsetHeight - position.height;
-    if (withinPage && !event.repeat) command({ command: wordFloatingPositionCommand(position, x ? { x: nextX } : { y: nextY }) });
+    if (withinPage && !event.repeat) command({ command: wordFloatingPositionCommand(object, position, x ? { x: nextX } : { y: nextY }) });
     return true;
   }
 
@@ -140,9 +142,10 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
       }
       if (exclusive && !event.shiftKey &&
           (event.altKey ? key==='KeyM' : key==='KeyD'||key==='KeyK')) {
-        const selected=wordSurface.read();
+        const paragraph = key === 'KeyM';
+        const selected = wordSurface.read(paragraph ? 'caret' : undefined);
         const dialog = selected && wordEditable() && wordSelectionDialogs(
-          selected, keys.quickTools(selected), keys.view, host.model, wordNodes, documentRoot,
+          selected, keys.quickTools(selected), keys.view, host.model, wordNodes, documentRoot, paragraph,
         ).find(item => item.shortcut?.endsWith(key.slice(-1)));
         if (dialog) {
           event.preventDefault();
@@ -159,7 +162,8 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
       if (!selected) return true;
       const collapsed = selected.range.start.paragraphId === selected.range.end.paragraphId
         && selected.range.start.offset === selected.range.end.offset;
-      const formatting = wordRunFormatting(selected.parts, collapsed ? keys.typing ?? {} : undefined, wordRangeAllowed(host.model,selected.parts));
+      const parts = keys.joined() ?? selected.parts;
+      const formatting = wordRunFormatting(parts, collapsed ? keys.typing ?? {} : undefined, wordRangeAllowed(host.model,parts));
       const key = event.key.toLowerCase();
       event.preventDefault();
       event.stopPropagation();
@@ -176,6 +180,14 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
   }
 
   function objectKey(event: KeyboardEvent, object: HTMLElement): boolean {
+    if (object.dataset.wordPicture && event.code==='KeyK' && !event.altKey && !event.shiftKey
+      && (navigator.platform.startsWith('Mac') ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const picture=host.wordPictures.get(object.dataset.wordPicture);
+      if (picture && !event.repeat) linkWordPicture(keys.view,object,host.model,wordTarget,picture,wordEditable());
+      return true;
+    }
     if (object.dataset.wordDiagramNode && ['Escape', 'Delete', 'Backspace'].includes(event.key)) {
       event.preventDefault();
       event.stopPropagation();
@@ -213,7 +225,7 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
       command({ command: { kind: 'word.deleteDrawing', drawingId } });
       return true;
     }
-    const exitGraphic = event.key === 'Escape' && object.matches('[data-word-chart],[data-word-diagram]');
+    const exitGraphic = event.key === 'Escape' && object.matches('[data-word-chart],[data-word-diagram],[data-word-embedded-object]');
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || exitGraphic) {
       const right = event.key !== 'ArrowLeft';
       const paragraph = object.closest<HTMLElement>('[data-paragraph]');
@@ -236,7 +248,7 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
         host.place(wordParagraphSelection(anchor, offset, offset), true);
         return true;
       }
-      if (object.matches('[data-word-text-box],[data-word-chart],[data-word-diagram]')) {
+      if (object.matches('[data-word-text-box],[data-word-chart],[data-word-diagram],[data-word-embedded-object]')) {
         // A paragraph containing just an inline drawing may have no editable text of its own.
         event.preventDefault();
         const cell = object.closest('[data-word-cell]');
@@ -378,7 +390,7 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
       event.stopPropagation();
       return;
     }
-    const selectedObject = ':is([data-word-picture],[data-word-graphic],[data-word-equation-ordinal])[data-selected]';
+    const selectedObject = ':is([data-word-picture],[data-word-graphic],[data-word-equation-ordinal])[data-selected],[data-word-vml-move]:focus';
     const object = event.target instanceof Element && (event.target.closest<HTMLElement>(selectedObject)
       ?? (event.target === documentRoot && window.getSelection()?.isCollapsed ? documentRoot.querySelector<HTMLElement>(selectedObject) : null));
     if (object && !pictureCrop && object.hasAttribute('data-word-text-box')
@@ -446,10 +458,12 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
         }
       }
     }
-    if (event.key === 'Enter' && event.target instanceof HTMLElement && event.target.matches('.word-equation-linear')) {
+    if (['Enter', 'Escape'].includes(event.key) && event.target instanceof HTMLElement && event.target.matches('.word-equation-linear')) {
       event.preventDefault();
       const address = host.equationAt(event.target);
-      app.act(() => keys.equations.switchView(false, address));
+      if (!address) return;
+      if (event.key === 'Escape') keys.equations.discardDraft(address);
+      else app.act(() => keys.equations.switchView(false, address));
       return;
     }
     if (event.key === 'Enter' && event.target instanceof HTMLElement && event.target.hasAttribute('data-word-equation-ordinal')) {

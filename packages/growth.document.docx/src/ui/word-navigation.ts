@@ -1,6 +1,7 @@
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
-import { targetsBookmark } from '@mokrew/docx-shared/bookmark-fields';
+import { bookmarkActions } from './word-bookmark-controls.js';
+import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { navigationItem } from '@mokrew/document/ui/office-workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -20,13 +21,15 @@ interface WordNavigationHost {
   navContent: HTMLElement;
   documentRoot: HTMLElement;
   savedWord: string;
+  documentName(): string;
+  paragraphId(): string;
   wordEditable(): boolean;
   currentWordRange(): WordPaperRange | undefined;
   edit(command: Fields, preserve?: WordPaperRange): Promise<void>;
   selectWordCells(cell: HTMLTableCellElement, range: WordCellRange): void;
   placeWordRange(range: WordPaperRange): void;
   searchOpen(): boolean;
-  searchSource(state: WordFindState): Parameters<typeof wordNavigationFind>[2];
+  searchSource(state: WordFindState): Parameters<typeof wordNavigationFind>[3];
   advancedWordSearch(replace: boolean): void;
   dismissWordSearch(): void;
   focusMissingReference(field: HTMLElement): void;
@@ -71,6 +74,7 @@ export function createWordNavigation(options: WordNavigationHost) {
   let mounted: { openBookmark(name: string): void; select(page: number): void; invalidate?(page: number): void } | undefined;
   function mount(view: NavigationView) {
     const { word, wordPage, wordSection, signal, bodyParagraphs, pages, pictureUrl, pageOf, fragmentAt, jumpToParagraph, noteTarget } = view;
+    const web = pages[0]?.dataset.wordLayout === 'web';
     const canEdit = () => !signal.aborted && view.current() && wordEditable()
       && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true;
     const canEditNavigation = canEdit();
@@ -154,7 +158,11 @@ export function createWordNavigation(options: WordNavigationHost) {
       } : undefined);
       headings.append(tree.tree);
       markHeadingPage = page => tree.select(rows.findLast(heading => heading.page <= page)?.id ?? rows[0]!.id);
-      markHeadingPage(wordPage);
+      if (web) {
+        const positions = new Map(list(word.blocks).map((block, index) => [text(block.id), index]));
+        const at = positions.get(options.paragraphId()) ?? 0;
+        tree.select(rows.findLast(heading => (positions.get(heading.id) ?? Infinity) <= at)?.id ?? rows[0]!.id);
+      } else markHeadingPage(wordPage);
     }
     const namedBookmarks = bookmarks.filter(item => !text(item.name).startsWith('_'));
     if (namedBookmarks.length) headings.append(element('div', 'office-word-nav-caption', local(['书签', 'Bookmarks'])));
@@ -169,6 +177,8 @@ export function createWordNavigation(options: WordNavigationHost) {
         (page, label) => local(['缩略图  ', 'Thumbnail ']) + label + (label === String(page) ? '' : ' · ' + page),
         signal, pictureUrl);
       thumbs.select(wordPage);
+    }
+    if (thumbs || web) {
       const types = element('div', 'word-navigation-tabs');
       const sectionPane = element('div','word-navigation-sections');
       const sections = list(word.sections);
@@ -229,25 +239,14 @@ export function createWordNavigation(options: WordNavigationHost) {
         sectionRows.push(row);
         sectionPane.append(row);
       }
+      const bookmarkTools = canEditNavigation ? new OfficeTools(app, commit) : undefined;
       const bookmarkPane = element('div','word-navigation-bookmarks');
       if (!namedBookmarks.length) bookmarkPane.append(element('p','',local(['没有书签','No bookmarks'])));
       for (const bookmark of namedBookmarks) {
         const row = navigationItem(text(bookmark.name),String(pageOf(fragmentAt(text(bookmark.startParagraphId),number(bookmark.startOffset)))),()=>jumpToBookmark(bookmark));
         const actions=element('div','word-nav-actions');
         actions.append(row);
-        if (canEditNavigation) {
-          const name=text(bookmark.name);
-          actions.append(button(local(['重命名书签','Rename bookmark']),event=>{
-            app.form(event.currentTarget as HTMLElement,[{id:'name',label:local(['书签名','Bookmark name']),value:name}],
-              values=>commit({kind:'word.renameBookmark',bookmarkId:bookmark.id,name:values.name}));
-          },'pencil'),button(local(['删除书签','Delete bookmark']),event=>{
-            const refs = list(word.fields).filter(field => targetsBookmark(field.instruction, name)).length;
-            app.popups.menu(event.currentTarget as HTMLElement,[{
-              label:local(['确认删除，受影响的引用域','Confirm deletion, affected fields'])+' · '+refs,
-              run:()=>app.act(()=>commit({kind:'word.deleteBookmark',bookmarkId:bookmark.id})),
-            }],{caption:name});
-          },'trash-2'));
-        }
+        if (bookmarkTools) actions.append(...bookmarkActions(bookmarkTools, word, () => bookmark));
         bookmarkPane.append(actions);
       }
       const tabs = new Map<WordNavMode,{button: HTMLButtonElement; pane: HTMLElement}>();
@@ -263,7 +262,7 @@ export function createWordNavigation(options: WordNavigationHost) {
         localStorage.setItem(savedWord + ':nav-pane', mode);
         navigation.scrollTop = navScroll.get(mode) ?? 0;
       };
-      const findPane = wordNavigationFind(local,navFindState,searchSource(navFindState),advancedWordSearch,()=>showTab('outline'));
+      const findPane = wordNavigationFind(local,options.documentName(),navFindState,searchSource(navFindState),advancedWordSearch,()=>showTab('outline'));
       refreshNavFind = findPane.refresh;
       navContent.append(types);
       const add = (id: WordNavMode, title: Caption, pane: HTMLElement) => {
@@ -277,8 +276,9 @@ export function createWordNavigation(options: WordNavigationHost) {
       add('sections',['章节','Sections'],sectionPane);
       add('bookmarks',['书签','Bookmarks'],bookmarkPane);
       add('find',['查找','Find'],findPane.panel);
-      add('pages',['缩略图','Thumbnails'],thumbs.rail);
-      showTab(!headings.childElementCount && wordNavMode === 'outline' ? 'pages' : wordNavMode,true);
+      if (thumbs) add('pages',['缩略图','Thumbnails'],thumbs.rail);
+      const mode = tabs.has(wordNavMode) ? wordNavMode : 'outline';
+      showTab(thumbs && !headings.childElementCount && mode === 'outline' ? 'pages' : mode,true);
     } else navContent.append(headings);
     documentRoot.addEventListener('click', event => {
       if (event.target instanceof Element) {

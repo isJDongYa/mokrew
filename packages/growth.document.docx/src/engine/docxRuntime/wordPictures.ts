@@ -103,9 +103,42 @@ export function readWordPictureStyle(target) {
     result.borderColor=getOoxmlAttribute(color,'','val');
     result.borderWidth=Number(getOoxmlAttribute(line,'','w')??12700)/12700;
   }
-  if (drawingChild(effects,'outerShdw')) result.effect='shadow';
-  else if (drawingChild(effects,'glow')) result.effect='glow';
-  if (drawingChild(target.blip,'grayscl')) result.grayscale=true;
+  const shadow=drawingChild(effects,'outerShdw'),glow=drawingChild(effects,'glow');
+  if (shadow) {
+    result.effect='shadow';
+    result.shadowAngle=Number(getOoxmlAttribute(shadow,'','dir')??0)/60000;
+    result.shadowDistance=Number(getOoxmlAttribute(shadow,'','dist')??0)/12700;
+    result.shadowBlur=Number(getOoxmlAttribute(shadow,'','blurRad')??0)/12700;
+    result.rotateShadow=!['false','0'].includes(getOoxmlAttribute(shadow,'','rotWithShape'));
+  }
+  if (glow) {
+    result.effect=shadow?'both':'glow';
+    result.glowRadius=Number(getOoxmlAttribute(glow,'','rad')??0)/12700;
+    const source=drawingChild(glow,'srgbClr');
+    if (source) result.glowColor=getOoxmlAttribute(source,'','val');
+  }
+  const soft=drawingChild(effects,'softEdge'),reflection=drawingChild(effects,'reflection');
+  if (soft) result.softEdge=Number(getOoxmlAttribute(soft,'','rad'))/12700;
+  if (reflection) {
+    result.reflection=Number(getOoxmlAttribute(reflection,'','dist')??0)/12700;
+    result.reflectionOpacity=getOoxmlAttribute(reflection,'','stA')===undefined?100:percentage(reflection,'stA');
+    result.reflectionLength=getOoxmlAttribute(reflection,'','endPos')===undefined?100:percentage(reflection,'endPos');
+  }
+  const camera=drawingChild(drawingChild(properties,'scene3d'),'camera');
+  if (camera) {
+    const preset=getOoxmlAttribute(camera,'','prst');
+    if (['orthographicFront','perspectiveFront'].includes(preset)) {
+      const rotation=drawingChild(camera,'rot');
+      const turn=key=>{
+        const angle=rotation?Number(getOoxmlAttribute(rotation,'',key))/60000:0;
+        return angle>180?angle-360:angle;
+      };
+      result.camera={preset,latitude:turn('lat'),longitude:turn('lon'),revolution:turn('rev')};
+    }
+  }
+  const mono=drawingChild(target.blip,'biLevel');
+  if (mono) result.threshold=percentage(mono,'thresh');
+  else if (drawingChild(target.blip,'grayscl')) result.grayscale=true;
   if (light) {
     result.brightness=percentage(light,'bright');
     result.contrast=percentage(light,'contrast');
@@ -132,7 +165,13 @@ export function writeWordPictureStyle(target,changes) {
       parent.children.splice(index<0?parent.children.length:index,0,node);
     }
   }
-  const {borderWidth,borderColor,effect,grayscale,brightness,contrast,transparency}=changes;
+  const {borderWidth,borderColor,effect,grayscale,threshold,brightness,contrast,transparency,reflection,softEdge}=changes;
+  const value=n=>blip.name.namespaceUri===OOXML_NAMESPACE.strictDrawingml?n+'%':Math.round(n*1000);
+  const range=(n,max)=>{
+    if (!Number.isFinite(n)||n<0||n>max) throw new RangeError('Invalid drawing effect value');
+    return n;
+  };
+  const points=n=>Math.round(range(n,96)*12700);
   if (transparency!==undefined) {
     if (!Number.isFinite(transparency)||transparency<0||transparency>100) throw new RangeError('Invalid picture transparency');
     const remaining=100_000-Math.round(transparency*1000);
@@ -145,27 +184,57 @@ export function writeWordPictureStyle(target,changes) {
     const line=borderWidth?draw('ln',{w:Math.round(borderWidth*12700)},[draw('solidFill',{},[draw('srgbClr',{val:borderColor})])]):undefined;
     replace(props,'ln',line,['effectLst','effectDag','scene3d','sp3d','extLst']);
   }
-  if (effect!==undefined) {
-    if (!['none','shadow','glow'].includes(effect)) throw new Error('Invalid picture effect');
+  if (changes.camera!==undefined) {
+    const scene=drawingChild(props,'scene3d');
+    if (scene && !readWordPictureStyle(target)?.camera) throw new TypeError('Cannot replace a custom scene camera');
+    const camera=changes.camera;
+    if (camera===null) {
+      if (scene&&(drawingChild(scene,'backdrop')||drawingChild(props,'sp3d'))) throw new TypeError('Cannot remove a custom 3D scene');
+      replace(props,'scene3d');
+    } else {
+      if (!['orthographicFront','perspectiveFront'].includes(camera.preset)) throw new TypeError('Invalid camera preset');
+      const angle=n=>Math.round((range((n??0)+180,360)+180)*60000)%21600000;
+      const lens=draw('camera',{prst:camera.preset},[draw('rot',{
+        lat:angle(camera.latitude),lon:angle(camera.longitude),rev:angle(camera.revolution),
+      })]);
+      if (scene) replace(scene,'camera',lens,['lightRig']);
+      else replace(props,'scene3d',draw('scene3d',{},[lens,draw('lightRig',{rig:'threePt',dir:'t'})]),['sp3d','extLst']);
+    }
+  }
+  if (effect!==undefined||reflection!==undefined||softEdge!==undefined) {
+    if (effect!==undefined&&!['none','shadow','glow','both'].includes(effect)) throw new Error('Invalid picture effect');
     let effects=drawingChild(props,'effectLst');
     if (drawingChild(props,'effectDag')) throw new Error('This picture contains a custom effects graph');
-    if (!effects && effect!=='none') {
+    if (!effects) {
       effects=draw('effectLst');
       replace(props,'effectLst',effects,['scene3d','sp3d','extLst']);
     }
-    if (effects) {
-      const shade=(val,alpha)=>draw('srgbClr',{val},[draw('alpha',{val:alpha})]);
-      replace(effects,'glow',effect==='glow'?draw('glow',{rad:76200},[shade('6495ED',65000)]):undefined,
+    if (effect!==undefined) {
+      const shade=(val,alpha)=>{
+        if (!/^[a-f0-9]{6}$/iu.test(val)) throw new TypeError('Invalid effect color');
+        return draw('srgbClr',{val},[draw('alpha',{val:value(alpha)})]);
+      };
+      if (!changes.preserveGlow) replace(effects,'glow',effect==='glow'||effect==='both'?draw('glow',{rad:points(changes.glowRadius??6)},[shade(changes.glowColor??'6495ED',65)]):undefined,
         ['innerShdw','outerShdw','prstShdw','reflection','softEdge']);
-      replace(effects,'outerShdw',effect==='shadow'?draw('outerShdw',{blurRad:50800,dist:53882,dir:2700000,algn:'ctr',rotWithShape:'0'},
-        [shade('000000',35000)]):undefined,['prstShdw','reflection','softEdge']);
-      if (!childOoxmlElements(effects).length) replace(props,'effectLst');
+      if (!changes.preserveShadow) replace(effects,'outerShdw',effect==='shadow'||effect==='both'?draw('outerShdw',{
+        blurRad:points(changes.shadowBlur??4),dist:points(changes.shadowDistance??Math.sqrt(18)),
+        dir:Math.round(range(changes.shadowAngle??45,360)*60000)%21600000,algn:'ctr',
+        rotWithShape:changes.rotateShadow===false?'0':'1'},[shade('000000',35)]):undefined,['prstShdw','reflection','softEdge']);
     }
+    if (reflection!==undefined) replace(effects,'reflection',reflection===null?undefined:draw('reflection',{
+      dist:points(reflection),dir:5400000,fadeDir:5400000,sy:value(-100),algn:'bl',rotWithShape:'1',
+      stA:value(range(changes.reflectionOpacity??45,100)),endA:value(0),endPos:value(range(changes.reflectionLength??55,100)),
+    }),['softEdge']);
+    if (softEdge!==undefined) replace(effects,'softEdge',softEdge===0?undefined:draw('softEdge',{rad:points(softEdge)}));
+    if (!childOoxmlElements(effects).length) replace(props,'effectLst');
   }
-  if (grayscale!==undefined) replace(blip,'grayscl',grayscale?draw('grayscl'):undefined,['lum','extLst']);
+  if (threshold!==undefined || grayscale!==undefined) {
+    if (grayscale&&threshold!=null) throw new TypeError('Choose one picture color mode');
+    replace(blip,'grayscl',grayscale?draw('grayscl'):undefined,['lum','extLst']);
+    replace(blip,'biLevel',threshold==null?undefined:draw('biLevel',{thresh:value(range(threshold,100))}),['lum','extLst']);
+  }
   if (brightness!==undefined||contrast!==undefined) {
     if (![brightness,contrast].every(n=>Number.isFinite(n)&&Math.abs(n)<=100)) throw new Error('Invalid picture adjustments');
-    const value=n=>blip.name.namespaceUri===OOXML_NAMESPACE.strictDrawingml?n+'%':Math.round(n*1000);
     replace(blip,'lum',brightness||contrast?draw('lum',{bright:value(brightness),contrast:value(contrast)}):undefined,['extLst']);
   }
 }

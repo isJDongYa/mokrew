@@ -1,5 +1,6 @@
-import { extname } from 'node:path';
-import { parseWordFieldInstruction } from './wordFieldSyntax.js';
+import { extname, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 type LinkedField = {
   source: string;
@@ -12,7 +13,7 @@ const allowedSwitches = {
   INCLUDEPICTURE: new Set(['d', '*']),
   INCLUDETEXT: new Set(['!', '*']),
   LINK: new Set(['t', 'a', '*']),
-  RD: new Set(['f']),
+  RD: new Set(['f', 'p']),
 };
 const supportedPictureExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif']);
 const allowedTypes = new Set(['Word.Document.12', 'Word.Document.8']);
@@ -37,9 +38,12 @@ export function readWordLinkedField(instruction: string): LinkedField | undefine
   const { args, command, switches } = field;
   if (!(command === 'INCLUDEPICTURE' || command === 'INCLUDETEXT' || command === 'LINK' || command === 'RD')
     || [...switches.keys()].some(key => !allowedSwitches[command].has(key))) return undefined;
-  const source = command === 'LINK' ? args[1] : args[0];
-  if (!source || source.length > 2048 || /[\x00-\x1f]/u.test(source)
-    || !localFieldSource(source)) return undefined;
+  const raw = command === 'LINK' ? args[1] : args[0];
+  if (!raw || !localFieldSource(raw)) return undefined;
+  let source: string;
+  try { source = localFieldPath(raw) } catch { return undefined }
+  if (!source || source.length > 2048 || /[\x00-\x1f]/u.test(source) || !localFieldSource(source)) return undefined;
+  if (command === 'RD' && switches.has('p') && /^(?:[\\/]|[a-z]:)/iu.test(source)) return undefined;
   const name = source.split(/[\\/]/u).at(-1);
   if (!name || name.length > 255) return undefined;
   const extension = extname(name).toLowerCase();
@@ -55,11 +59,31 @@ export function readWordLinkedField(instruction: string): LinkedField | undefine
   return undefined;
 }
 
-export function readWordLinkedSource(field: LinkedField, name: unknown, base64: unknown) {
+function localFieldPath(value: string): string {
+  return /^file:/iu.test(value) ? fileURLToPath(value) : value;
+}
+
+// Compare the chosen location with the declaration without opening anything.
+// An in-memory source named by a bare filename has no directory component.
+export function checkFieldLocation(source: string, selected: unknown) {
+  const expected = localFieldPath(source);
+  if (selected === undefined && !/[\\/]/u.test(expected)) return;
+  const normalize = (value: string) => {
+    const path = posix.normalize(value.replaceAll('\\','/').normalize('NFC'));
+    return /^[a-z]:\//iu.test(path) ? path.toLowerCase() : path;
+  };
+  if (typeof selected !== 'string' || !selected || !localFieldSource(selected)
+      || normalize(expected) !== normalize(selected)) {
+    throw new Error('请选择与文档引用路径一致的本地源文件');
+  }
+}
+
+export function readWordLinkedSource(field: LinkedField, name: unknown, base64: unknown, address?: unknown) {
   if (typeof name !== 'string' || /[\\/\x00-\x1f]/u.test(name)
     || name.normalize('NFC').toLowerCase() !== field.name.normalize('NFC').toLowerCase()) {
     throw new Error('Choose the file named in the DOCX linked field');
   }
+  checkFieldLocation(field.source,address);
   if (typeof base64 !== 'string' || !base64.length || base64.length > Math.ceil(maxSize / 3) * 4
     || base64.length % 4 || !/^[a-z0-9+/]+={0,2}$/iu.test(base64)) {
     throw new TypeError('Invalid DOCX linked field file data');

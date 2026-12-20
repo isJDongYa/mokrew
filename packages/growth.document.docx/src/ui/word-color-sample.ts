@@ -1,7 +1,24 @@
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { element } from '@mokrew/workbench/ui/elements';
+import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export type WordColorSampler = (apply:(hex:string)=>void,release?:()=>void)=>void;
+
+// A color-managed screenshot can round a channel by one on an otherwise
+// uniform fill. Recover the authored RGB only on an opaque paper or paragraph
+// with matching, flat pixels. Keep the actual capture on art and gradients.
+function sampledRgb(canvas:HTMLCanvasElement,x:number,y:number,hit:Element,page:HTMLElement) {
+  const g=canvas.getContext('2d')!;
+  const rgb=[...g.getImageData(x,y,1,1).data.slice(0,3)];
+  if(hit!==page && !hit.matches('p[data-paragraph]') || x<1 || y<1 || x+1>=canvas.width || y+1>=canvas.height)return rgb;
+  const style=getComputedStyle(hit);
+  if(style.backgroundImage!=='none' || style.opacity!=='1' || hit===page && page.querySelector(':scope > .word-page-background-image'))return rgb;
+  const match=/^rgb\((\d+), (\d+), (\d+)\)$/u.exec(style.backgroundColor);
+  if(!match)return rgb;
+  const fill=match.slice(1).map(Number);
+  if(rgb.every((value,i)=>value===fill[i]) || rgb.some((value,i)=>Math.abs(value-fill[i]!)>1))return rgb;
+  const area=g.getImageData(x-1,y-1,3,3).data;
+  return area.every((value,i)=>value===(i%4===3?255:rgb[i%4])) ? fill : rgb;
+}
 
 // Only sample the visible paper. The desktop's existing page clip verifies
 // the renderer, the owner and the intersection before returning any pixels.
@@ -56,8 +73,9 @@ export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:OfficeTo
     return canvas;
   }
   function at(e:PointerEvent,commit:boolean){
-    const page=e.target instanceof Element&&e.target.closest<HTMLElement>('.office-page[data-word-section]');
-    if(!page||!root.contains(page)||e.button>0){
+    const hit=e.target instanceof Element?e.target:undefined;
+    const page=hit?.closest<HTMLElement>('.office-page[data-word-section]');
+    if(!hit||!page||!root.contains(page)||e.button>0){
       version++;
       if(commit)stop();
       else{tip.textContent=prompt;tip.style.removeProperty('--word-picked')}
@@ -82,8 +100,8 @@ export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:OfficeTo
         if(signal.aborted||request!==version)return;
         if(!valid()||!page.isConnected){stop();return}
         const pixel=(value:number,size:number)=>Math.max(0,Math.min(size-1,Math.floor(value*size)));
-        const rgb=canvas.getContext('2d')!.getImageData(pixel((clientX-x)/w,canvas.width),pixel((clientY-y)/h,canvas.height),1,1).data;
-        const color='#'+[...rgb.slice(0,3)].map(n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
+        const rgb=sampledRgb(canvas,pixel((clientX-x)/w,canvas.width),pixel((clientY-y)/h,canvas.height),hit,page);
+        const color='#'+rgb.map(n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
         if(commit){apply(color);stop();return}
         tip.textContent=color;
         tip.style.setProperty('--word-picked',color);

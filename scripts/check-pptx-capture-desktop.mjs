@@ -7,7 +7,7 @@ import { unzipSync } from 'fflate';
 const name = 'pptx-58-native-animation-cues-and-paragraphs.pptx';
 const ribbon = '.document-ribbon:not([hidden])';
 const page = '.slide-surface[data-document-page="1"]';
-const modal = '.office-slide-capture[open]';
+const modal = '.office-capture-dialog[open]';
 const canvas = modal + ' canvas';
 const button = label => modal + ' button[aria-label=' + JSON.stringify(label) + ']';
 const title = 'live dispatch cue board';

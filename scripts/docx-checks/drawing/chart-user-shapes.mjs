@@ -19,7 +19,8 @@ const anchor=(x,y,toX,toY,name)=>'<cdr:relSizeAnchor>'+point('from',x,y)+point('
 const first=anchor(.125,.125,.25,.375,'Gate'),last=anchor(.25,.25,.375,.5,'Intake');
 const second='<cdr:absSizeAnchor>'+point('from',0,1)+'<cdr:ext cx="127000" cy="254000"/>'+artist(46,'Datum')+'</cdr:absSizeAnchor>';
 const ids={ref:['GC-004','GC-210'],drawing:['GC-004','GC-209']};
-export async function chartDrawingCases({template,family,out,report,iso,otherPart,id,history,sha}){
+export {layer,point};
+export function chartLayer(template){
   const templateParts=unzipSync(template);
   const chart=strFromU8(templateParts[chartPart]);
   const uri=chart.match(/xmlns:c="([^"]+)"/u)[1],attr=chart.match(/xmlns:r="([^"]+)"/u)[1],main=chart.match(/xmlns:a="([^"]+)"/u)[1];
@@ -34,6 +35,10 @@ export async function chartDrawingCases({template,family,out,report,iso,otherPar
     '[Content_Types].xml':strToU8(strFromU8(templateParts['[Content_Types].xml']).replace('</Types>',
       '<Override PartName="/'+layer+'" ContentType="'+type+'"/></Types>')),
   };
+  return {uri,attr,main,svg,graphic,relsXml,chartXml,docXml,setup};
+}
+export async function chartDrawingCases({template,family,out,report,iso,otherPart,id,history,sha}){
+  const {uri,attr,main,svg,graphic,relsXml,chartXml,docXml,setup}=chartLayer(template);
   const localized=svg('').replace('<c:userShapes ','<c:userShapes r:id="overlay" ');
   const misplaced=link.replace('/>','><c:chart/></c:userShapes>');
   const examples=[

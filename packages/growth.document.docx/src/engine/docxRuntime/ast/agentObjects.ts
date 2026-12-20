@@ -1,3 +1,4 @@
+import type { BibliographySource, WordBibliography } from '../wordBibliography.js';
 import { fieldDependencies } from './fieldDependencies.js';
 
 type Fields = Record<string, unknown>;
@@ -43,6 +44,7 @@ export type DocxAgentObjectWord = {
   styleSheet?: { partPath?: string; styles: readonly Style[] };
   comments?: readonly Comment[];
   fields?: readonly WordField[];
+  bibliography?: WordBibliography;
   fieldDiagnostics?: readonly Fields[];
   databaseFields?: readonly WordField[];
   mailMergeSource?: Fields & { columns?: readonly string[]; records?: readonly unknown[] };
@@ -109,6 +111,7 @@ function summarizeControl(control: Control) {
   return {
     id: control.contentControlId, text: excerpt(control.text),
     ...compact(control, ['sourcePartPath', 'title', 'tag', 'type', 'lock', 'formattingAllowed', 'level', 'parentContentControlId', 'paragraphId', 'tableId', 'rowId', 'cellId', 'checked', 'selectedValue', 'showingPlaceholder', 'placeholderDocumentPart']),
+    ...(control.buildingBlock ? {buildingBlock:compact(control.buildingBlock as Fields,['gallery','category','unique'])} : {}),
     ...(control.webExtension ? {webExtension:compact(control.webExtension as Fields,['created','linked','state'])} : {}),
     choiceCount: control.listItems?.length ?? 0,
   };
@@ -116,6 +119,7 @@ function summarizeControl(control: Control) {
 
 function summarizeStyle(style: Style) {
   return { id: style.id, ...compact(style, ['name', 'type', 'basedOn', 'nextStyle', 'link', 'default', 'inheritanceCycle',
+    'priority', 'quickFormat', 'hidden', 'semiHidden', 'unhideWhenUsed', 'locked',
     'duplicateId', 'missingParent', 'invalidParentType', 'invalidNext', 'invalidLink']) };
 }
 
@@ -162,9 +166,29 @@ const summarizeField = (field: WordField) => ({
   ...(field.documentProperty ? {documentProperty:compact(field.documentProperty,['name','source','propertyId','valueType','available'])} : {}),
   ...(field.mergeField ? {mergeField:compact(field.mergeField,['kind','name','mapped','sourceColumn','unmatched','fallback'])} : {}),
   ...(field.cache?{cache:field.cache,operations:field.locked?[]:
-    [field.id.startsWith('word:database:')?'word.refreshDatabaseField':'word.refreshLinkedField']}:{}),
+    [field.id.startsWith('word:database:')?'word.refreshDatabaseField':/^RD(?:\s|$)/iu.test((field.instruction ?? "").trim())
+      ?'word.refreshReferencedContents':'word.refreshLinkedField']}:{}),
   ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'href', 'linkTip', 'locked', 'dirty', 'preserveReason', 'paragraphId', 'endParagraphId', 'ordinal', 'sourceStartOrder', 'sourceOrder', 'sourcePartPath']),
 });
+
+function readBibliography(model:WordBibliography | undefined, id:string | undefined, offset:number, limit:number) {
+  const sources = model?.sources ?? [];
+  const ambiguous = new Set(model?.ambiguousTags);
+  const summarize = (source:BibliographySource) => ({
+    id:source.tag, ambiguous:ambiguous.has(source.tag), authorCount:source.authors.length,
+    ...compact(source,['partPath','title','type','year','locale','corporateAuthor']),
+    ...compact(source.values,['Guid','Month','Day']),
+  });
+  if (id === undefined) {
+    const list = page(sources,offset,limit);
+    return {style:model?.style,...list,items:list.items.map(summarize)};
+  }
+  const source = requireObject(sources,id,item=>item.tag,'bibliography');
+  const authors = page(source.authors,offset,limit);
+  return {style:model?.style,source:{...summarize(source),
+    ...compact(source.values,['City','Publisher','JournalName','Volume','Issue','Pages','Edition'])},
+    ...authors,items:authors.items.map(person=>compact(person,['first','middle','last']))};
+}
 
 function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: number, limit: number) {
   const fields = word.databaseFields?.length?[...(word.fields??[]),...word.databaseFields]:word.fields??[];
@@ -186,6 +210,7 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
     const choices = field.interactive?.options && page(field.interactive.options,offset,limit);
     const entries = field.legacyForm?.options && page(field.legacyForm.options,offset,limit);
     return { ...(table?{tableFormula:table}:{}), field: { ...summarizeField(field), locked:field.locked===true,
+      ...(field.intrinsic?.equation ? {equation:field.intrinsic.equation} : {}),
       ...(field.interactive ? { interactive: { ...compact(field.interactive,['kind','prompt','bookmark','defaultValue','once','literal','style','tip']),
         ...(choices ? { options: { ...choices,items:choices.items.map(entry=>compact(entry,['id','name','category'])) } } : {}) } } : {}),
       ...(field.legacyForm ? { legacyForm: { ...compact(field.legacyForm,['type','name','enabled','calcOnExit','entryMacro','exitMacro','inputType','maxLength','format','checked','defaultValue','defaultIndex','selectedIndex']),
@@ -213,6 +238,7 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
   if (scope === 'diagrams') return readDiagrams(word, id, offset, limit);
   if (scope === 'comments') return readComments(word.comments ?? [], id, offset, limit);
   if (scope === 'fields') return readFields(word, id, offset, limit);
+  if (scope === 'bibliography') return readBibliography(word.bibliography, id, offset, limit);
   if (scope === 'charts') {
     const charts = [...wordDrawings(word.blocks)].filter((item): item is LocatedDrawing & { chart: Chart } => Boolean(item.chart));
     if (id === undefined) {
