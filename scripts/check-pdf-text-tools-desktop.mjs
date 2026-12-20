@@ -45,7 +45,10 @@ export function profile(ctx,compact) {
       if(!damaged||!error.message.includes('15 0 R'))throw error;
       return {error:error.message};
     });
-    const page=projection.content?.pages[0];
+    // A conversion test opens the published DOCX, XLSX or PPTX in its
+    // native editor. Those previews have no PDF pages or PDF AST revision.
+    const page=projection.content?.pages?.[0];
+    if(!page && !projection.error)assert.match(details.name??details.file??details.source,/\.(docx|xlsx|pptx)$/i);
     events.push({name,view,id,revision:status.revision,ast:projection.content?.astRevision,pageNumber:page?.pageNumber,
       rotation:page?(page.rotation??0):undefined,pageError:projection.error,cursor:status.cursor,dirty:status.dirty,where,details});
     writeFileSync(join(savedChecklistSamples,'trace.json'),JSON.stringify(events,null,2));

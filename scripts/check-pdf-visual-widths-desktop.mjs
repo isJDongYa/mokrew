@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isAbsolute,join} from 'node:path';
+import {basename,isAbsolute,join} from 'node:path';
 import {profile} from './check-pdf-text-tools-desktop.mjs';
 import {hash,press,benchTab} from './check-pdf-workbench-boundaries-desktop.mjs';
 import {key,exposePdfRibbonCommand as expose} from './check-pdf-local-desktop.mjs';
@@ -26,7 +26,11 @@ export async function replayAtWidth(ctx,routine,compact) {
     if(compact && name && fn===ctx.reopenSavedOffice)await ctx.toggleMax(true);
     await resize();
     await fn(file,...args);
-    name=file;initial=digest();point=undefined;
+    name=file;
+    // Extracted pages are reopened by their tree label under a subdirectory.
+    const opened=await activePath();
+    if(basename(opened)===basename(file))name=opened;
+    initial=digest();point=undefined;
     await checkSize();
     await capture(fn===ctx.openOffice?'opened':'reopened');
   };
