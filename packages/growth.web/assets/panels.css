@@ -1841,6 +1841,10 @@
 .pdf-page-import-status, .pdf-page-import-summaries { margin: 0; padding: 6px 12px }
 .pdf-page-import-summary { min-inline-size: 0; overflow-wrap: anywhere }
 .pdf-page-import-summary p { margin: 3px 0 }
+.pdf-page-import-summaries { overflow:auto; max-block-size:27vh }
+.pdf-import-order { display:inline-flex; gap:3px; vertical-align:middle; margin-inline-start:8px }
+.pdf-import-order button { min-inline-size:26px; min-block-size:26px }
+.pdf-import-order button:hover { background:var(--accent-fill) }
 .pdf-page-import-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   gap: 10px; min-block-size: 0; overflow: auto; list-style: none; margin: 0; padding: 10px 12px }
 .pdf-page-import-card { display: grid; justify-items: start; align-content: start; gap: 4px; min-inline-size: 0; overflow-wrap: anywhere }

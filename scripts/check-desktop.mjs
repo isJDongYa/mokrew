@@ -3158,6 +3158,7 @@ try {
       pdfDraftOverflow: ['./check-pdf-local-desktop.mjs','pdfLocalTextFixtures','checkDraftOverflow'],
       pdfSlantedSpacing: ['./check-pdf-local-desktop.mjs','pdfLocalTextFixtures','checkSlantedSpacing'],
       pdfInspectorSwitch: ['./check-pdf-local-desktop.mjs','pdfLocalPhotosFixtures','checkInspectorSwitch'],
+      pdfMergeSources: ['./check-pdf-local-desktop.mjs','pdfMergeSources','checkMergeSources'],
       pdfTopBounds: ['./check-pdf-vector-objects-desktop.mjs','pdfVectorFixtures','checkTopBounds'],
       pdfArrangeObjects: ['./check-pdf-vector-objects-desktop.mjs','pdfVectorFixtures','checkPdfArrangeDesktop'],
       vectorObjects: ['./check-pdf-vector-objects-desktop.mjs', 'pdfVectorFixtures', 'checkPdfVectorDesktop'],

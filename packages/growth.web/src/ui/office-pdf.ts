@@ -900,12 +900,14 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     });
   };
   const mergePdf: Caption = ['合并 PDF 文件', 'Merge PDF files'];
-  const mergeFiles = tools.action(mergePdf,'combine',()=>view.files(mergePdf,['pdf'],async sources=>{
-    if (!sources.length) return;
-    const imports=sources.map(source=>({name:source.name,edit:{operation:'importPages',dataBase64:source.base64}}));
-    if (review?.previewPageImport) review.previewPageImport(imports);
-    else await tools.dispatch({operation:'batch',edits:imports.map(entry=>entry.edit)});
-  }));
+  const chooseMergeFiles=(receive:(next:import('./pdf-page-import-preview.js').PdfPageImportSource[])=>void)=>
+    view.files(mergePdf,['pdf'],async sources=>{
+      if (sources.length) receive(sources.map(({name,path,base64})=>({
+        name,path,edit:{operation:'importPages',dataBase64:base64},
+      })));
+    });
+  const mergeFiles = tools.action(mergePdf,'combine',()=>chooseMergeFiles(imports=>
+    review?.previewPageImport?.(imports,chooseMergeFiles)),{disabled:!review?.previewPageImport});
   const stitch=tools.action(['拼接页面','Stitch pages'],'columns-2',anchor=>{
     const page=openView?.().pageNumber??pageNumber;
     const start=Math.max(1,Math.min(total-1,page));

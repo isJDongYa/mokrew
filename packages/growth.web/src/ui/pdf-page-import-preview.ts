@@ -3,7 +3,7 @@ import { officeLabel } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
-export type PdfPageImportSource = { name:string; edit:Fields };
+export type PdfPageImportSource = { name:string; path?:string; edit:Fields };
 export type PdfPageImportPreview = {
   pages: {file:string;source:number;destination:number;label:string;width:number;height:number;rotation:number}[];
   summaries: {file:string;links:number;bookmarks:number;tagged:boolean;renamed:[string,string][];replacement?:{label:string;anchors:{label:string}[];widgets:string[];fields:string[];linked:string[];retained:string[];removed:string[]}}[];
@@ -12,7 +12,8 @@ export type PdfPageImportPreview = {
 };
 
 export function showPdfPageImportPreview(app:Workbench,name:string,signal:AbortSignal,
-  project:(offset:number,signal:AbortSignal)=>Promise<PdfPageImportPreview>, apply:(position:number)=>Promise<void>, placement?:(destination:number)=>string) {
+  project:(offset:number,signal:AbortSignal)=>Promise<PdfPageImportPreview>, apply:(position:number)=>Promise<void>, placement?:(destination:number)=>string,
+  merge?:{items:PdfPageImportSource[];add:(receive:(next:PdfPageImportSource[])=>void)=>void}) {
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const title=local('预览 PDF 页面变更','Preview PDF page changes');
   const dialog=element('dialog','pdf-scan-preview pdf-page-import-preview');
@@ -46,6 +47,20 @@ export function showPdfPageImportPreview(app:Workbench,name:string,signal:AbortS
   }),undefined,'primary-button');
   commit.disabled=true;
   retry.hidden=more.hidden=true;
+  if (merge) {
+    const append=button(local('追加来源','Add source'),()=>{
+      if (busy) return;
+      merge.add(next=>{
+        if (cancelWork.aborted || busy) return;
+        const all=[...merge.items,...next];
+        if (all.length>16 || all.reduce((sum,i)=>sum+String(i.edit.dataBase64).length,0)>80*1024*1024)
+          throw new RangeError(local('合并来源最多 16 份，所选文件超过导入上限。','Merge up to 16 sources within the import size limit.'));
+        merge.items.push(...next);
+        reload();
+      });
+    },'file-plus');
+    controls.append(append);
+  }
   controls.append(more,retry,commit);
   dialog.append(heading,status,sources,grid,controls);
   const close=()=>{if (dialog.open) dialog.close()};
@@ -56,6 +71,21 @@ export function showPdfPageImportPreview(app:Workbench,name:string,signal:AbortS
     dialog.remove();
   },{once:true});
 
+  function reload() {
+    firstPage=undefined;
+    offset=0;
+    sources.replaceChildren();
+    grid.replaceChildren();
+    entries.clear();
+    more.hidden=true;
+    app.act(load);
+  }
+  function reorder(index:number,step:number) {
+    if (!merge || busy) return;
+    const item=merge.items.splice(index,1)[0]!;
+    if (step) merge.items.splice(index+step,0,item);
+    reload();
+  }
   async function load():Promise<void> {
     if (busy || cancelWork.aborted) return;
     busy=true;
@@ -69,9 +99,23 @@ export function showPdfPageImportPreview(app:Workbench,name:string,signal:AbortS
       if (!offset) {
         firstPage=result.pages[0]?.destination;
         if(firstPage && placement)sources.append(element('strong','pdf-import-placement',placement(firstPage)));
-        for (const {file,links,bookmarks,tagged,renamed,replacement} of result.summaries) {
+        for (const [index,{file,links,bookmarks,tagged,renamed,replacement}] of result.summaries.entries()) {
           const source=element('section','pdf-page-import-summary');
           source.append(element('strong','',file));
+          if (merge) {
+            const pages=result.pages.filter(page=>page.file===file);
+            const begin=pages[0]?.destination,end=pages.at(-1)?.destination;
+            source.append(element('span','muted',' · '+pages.length+local(' 页 → 第 ',' pages → page ')+
+              begin+(begin===end?'':'–'+end)+local(' 页','')));
+            const steps=element('span','pdf-import-order');
+            for (const [step,caption,glyph] of [[-1,local('上移来源','Move source up'),'arrow-up'],
+              [1,local('下移来源','Move source down'),'arrow-down'],[0,local('移除来源','Remove source'),'x']] as const) {
+              const control=button(caption+' '+(index+1),()=>reorder(index,step),glyph);
+              control.disabled=step===0 ? merge.items.length===1 : index+step<0 || index+step>=merge.items.length;
+              steps.append(control);
+            }
+            source.append(steps);
+          }
           if(replacement){
             const {label,anchors,fields,widgets,linked,retained,removed}=replacement;
             const show=(caption:string,values:string[])=>source.append(element('p','',caption+' '+(values.join('、')||local('无','None'))));

@@ -5003,17 +5003,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const initial = split ? selected.length>1 ? selected.join('；') : total>1 ? '1；2–'+total : '1'
       : selected.join('，') || String(pdf);
     const caption: Caption = split ? ['拆分范围（用分号分组）', 'Split ranges (separate groups with semicolons)'] : ['抽取页码范围', 'Pages to extract'];
+    const prefix = safeFilename(state.name.replace(/\.pdf$/iu,''),'document');
+    const namesLabel=local(['分组文件名（分号分隔，留空自动编号）','File names (semicolon separated, blank for automatic numbers)']);
+    const plan=(raw:string,titles:string)=>{
+      const groups=(split ? raw.split(/[;；]/u) : [raw]).map(part=>pdfPageRange(part,total,total));
+      const requested=titles.trim()?titles.split(/[;；]/u).map(n=>n.trim().replace(/\.pdf$/iu,'')):[];
+      const names=groups.map((_,i)=>(requested[i]||prefix+'-part-'+String(i+1).padStart(2,'0'))+'.pdf');
+      const error=groups.some(group=>!group.length) || split && groups.length<2
+        ? local(['请核对页码和分组。','Check page numbers and groups.'])
+        : requested.length && (requested.length!==groups.length || requested.some(n=>!n || n.includes('\\') || safeFilename(n,'')!==n))
+          ? local(['请为每组填写一个有效文件名，不含路径。','Enter one valid file name per group without paths.'])
+          : new Set(names.map(n=>n.normalize('NFC').toLowerCase())).size!==names.length
+            ? local(['文件名重复，请为每组使用不同的名称。','Duplicate file names. Choose a unique name for each group.']) : '';
+      return {groups,names,error};
+    };
     app.pdfForm(anchor, [{ id:'ranges', label:local(caption), value:initial },
+      ...(split?[{id:'names',label:namesLabel,value:''}]:[]),
       {id:'bookmarks',label:local(['指向未选页的书签','Bookmarks to excluded pages']),value:'stop',options:[
         {value:'stop',label:local(['停止并提示','Stop and report'])},
         {value:'omit',label:local(['从导出副本中移除','Omit from exported copies'])},
       ]}], async values => {
-      const raw = values.ranges ?? '';
-      const ranges = (split ? raw.split(/[;；]/u) : [raw]).map(range => pdfPageRange(range,total,total));
-      if (ranges.some(pages => !pages.length) || split && ranges.length < 2) {
-        throw new Error(local(['请输入有效的页码范围', 'Enter a valid page range']));
-      }
-      const prefix = safeFilename(state.name.replace(/\.pdf$/iu,''),'document');
+      const {groups:ranges,names,error}=plan(values.ranges??'',values.names??'');
+      if(error)throw new Error(error);
       const files: Record<string, Uint8Array<ArrayBuffer>> = {};
       for (const [index, pageNumbers] of ranges.entries()) {
         signal.throwIfAborted();
@@ -5021,7 +5032,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (result.document.revision !== state.revision || document?.revision !== state.revision) {
           throw new Error(local(['PDF 已修改，请重新选择页码', 'The PDF changed. Select the page range again.']));
         }
-        const name = split ? prefix + '-part-' + String(index + 1).padStart(2,'0') + '.pdf' : prefix + '-pages.pdf';
+        const name = split ? names[index]! : prefix + '-pages.pdf';
         const bytes = Uint8Array.from(atob(text(result.content.base64)), code => code.charCodeAt(0));
         files[name] = bytes;
         if (!split) downloadOfficeAsset(new Blob([bytes],{type:'application/pdf'}),name);
@@ -5030,17 +5041,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },undefined,undefined,form=>{
       const description=element('div','pdf-range-summary');
       description.setAttribute('aria-live','polite');
-      const range=form.querySelector('input')!;
+      const [range,names]=form.querySelectorAll('input');
       const display=()=>{
-        const groups=(split?range.value.split(/[;；]/u):[range.value]).map(part=>pdfPageRange(part,total,total));
-        const valid=groups.every(group=>group.length>0) && (!split || groups.length>1);
-        description.textContent=valid
-          ? groups.map((group,i)=>(split ? local(['文件 ','File '])+(i+1)+' · ' : '')+group.map(pdfPageCaption).join('、')).join('\n')
-          : local(['请核对页码和分组。','Check page numbers and groups.']);
-        form.querySelector('button')!.disabled=!valid;
+        const result=plan(range!.value,names?.value??'');
+        const rows=result.groups.map((group,i)=>(split ? result.names[i]+' · ' : '')+group.map(pdfPageCaption).join('、'));
+        if (split) rows.unshift(local(['组内重复页只取一次，跨组重复页分别保留。','Repeated pages appear once per group and separately in different files.']));
+        description.textContent=result.error || rows.join('\n');
+        form.querySelector('button')!.disabled=!!result.error;
       };
-      range.after(description);
-      range.addEventListener('input',display);range.addEventListener('change',display);display();
+      range!.after(description);
+      for (const input of [range,names]) for (const event of ['input','change']) input?.addEventListener(event,display);
+      display();
     });
   }
   const pdfExtractPages = button(local(['抽取选中页', 'Extract selected pages']), event => exportPdfPageRanges(event.currentTarget as HTMLElement,false), 'file-output');
@@ -8616,7 +8627,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         selectedPages:()=>pdfOrganizing?selectedPdfPages():[],
         pageSample:(page,signal)=>pdfReader?.pageSample(page,signal),
         reversePages:obj(snapshot.pdfAccess).assemble!==false ? reversePdfPages : undefined,
-        previewPageImport:sources=>{
+        previewPageImport:(sources,add)=>{
           const signal=request?.signal, owner=document;
           if (!signal || !owner) return;
           const check=(current:View)=>{
@@ -8626,7 +8637,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             }
           };
           showPdfPageImportPreview(app,owner.name,signal,async(offset,cancel)=>{
-            const result=await get({view:'page-import-preview',sources,offset},cancel);
+            const display=sources.map(({name,path,edit},index)=>{
+              const duplicate=sources.some((item,i)=>i!==index && item.name===name);
+              const parent=path?.split(/[\\/]/u).at(-2);
+              const label=duplicate ? (index+1)+' · '+(parent?parent+'/':'')+name : name;
+              return {name:label,edit};
+            });
+            const result=await get({view:'page-import-preview',sources:display,offset},cancel);
             check(result.document);
             return result.content as PdfPageImportPreview;
           },async position=>{
@@ -8639,7 +8656,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const before=position>1 ? local(['原页 ','Page '])+pdfPageCaption(position-1)+local([' 之后',' after']) : '';
             const after=position<=number(snapshot.pageCount) ? local(['原页 ','Page '])+pdfPageCaption(position)+local([' 之前',' before']) : '';
             return (sources.length>1?local(['合并为连续多页','Append separate pages']):local(['插入点','Insertion point']))+' · '+[before,after].filter(Boolean).join(' / ');
-          });
+          },add?{items:sources,add}:undefined);
         },
         pageViewRotation:()=>pdfReader?.location().rotation ?? 0,
         importFormData:obj(snapshot.pdfAccess).form!==false ? async (file,retry)=>{

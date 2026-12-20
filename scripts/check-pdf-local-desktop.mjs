@@ -5729,3 +5729,108 @@ export async function checkInspectorSwitch(ctx){
   await historyStep(ctx,'重做',1);assert.deepEqual(await stateOfPhotos(ctx),result);
   await saveCopy(ctx,F,'pdf-property-switch');assert.deepEqual(await stateOfPhotos(ctx),result);
 }
+
+const printed47='pdf-47-viewport-physical-scale.pdf';
+const blend56='pdf-56-native-transparency-compositing.pdf';
+export const pdfMergeSources=[printed47,C,blend56];
+export async function checkMergeSources(ctx){
+  const {project,evaluate,ui,until,hit,shot,call,valueOf,waitForForm,savedChecklistSamples}=ctx;
+  const {unzipSync}=await import('fflate');
+  const file=printed47;
+  const paths=['first','second'].map(n=>join(project,n,'same.pdf'));
+  for(const [i,path] of paths.entries()){
+    mkdirSync(join(project,i?'second':'first'),{recursive:true});
+    copyFileSync(join(project,i?blend56:C),path);
+  }
+  const original=readFileSync(join(project,file)),backup=paths.map(p=>readFileSync(p));
+  await editReady(ctx,file,1);
+  await hit('page tools',tab('页面'));
+  const pageMarker=()=>evaluate(ui('.pdf-page-status')+'.textContent');
+  const initialPage=await pageMarker();
+  const dialog='.pdf-page-import-preview[open] ';
+  const row=path=>'.path-picker[open] .path-picker-row[data-path='+JSON.stringify(path)+']';
+  const choose=async i=>{
+    const dir=join(project,i?'second':'first');
+    await until(()=>evaluate('!!'+ui(row(dir))),'show folder '+dir);
+    await evaluate(ui(row(dir))+'.dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))');
+    await hit('choose same.pdf in '+dir,row(paths[i]));
+    await hit('confirm source','.path-picker[open] '+action('确认')+':enabled');
+  };
+  const confirm=dialog+action('确认页面变更')+':enabled';
+  const sequence=async()=>{
+    await hit('merge the first same.pdf',ribbon('合并 PDF 文件'));
+    await choose(0);
+    await until(()=>evaluate('!!'+ui(confirm)),'preview 18');
+    await hit('append another file from a second directory',dialog+action('追加来源'));
+    await choose(1);
+    const summary=()=>evaluate('Array.from(document.querySelectorAll(".pdf-page-import-summary"),n=>n.textContent)');
+    await until(async()=> (await summary()).length===2&&await evaluate('!!'+ui(confirm)),'preview both files');
+    await hit('move second source before first',dialog+action('上移来源 2'));
+    const next=await until(async()=>{
+      const parts=await summary();
+      return parts.length===2&&parts[0].includes('second/same.pdf')&&await evaluate('!!'+ui(confirm))&&parts;
+    },'rebuild combined thumbnails in reordered sequence');
+    console.log('two names',next);
+    assert.match(next[0],/3 页.*4–6/u);assert.match(next[1],/first\/same.pdf.*2 页.*7–8/u);
+    await shot('pdf-reordered-same-name');
+  };
+  const count=async()=>(await preview(ctx)).pageCount;
+  await sequence();await hit('cancel combined edit',dialog+action('取消'));
+  assert.equal(await cursor(ctx),0);assert.equal(await count(),3);
+  assert.equal(await pageMarker(),initialPage);
+  assert.deepEqual(readFileSync(join(project,file)),original);
+  const dest=join(project,'pdf-overlap-split');
+  mkdirSync(dest,{recursive:true});
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:dest});
+  await hit('organize the original three pages',orgButton('组织页面'));
+  await hit('split the original',orgButton('按范围拆分'));
+  const range=prop('拆分范围（用分号分组）');
+  const names=prop('分组文件名（分号分隔，留空自动编号）');
+  const submit='.form-popover button[type=submit]';
+  const description=async()=>evaluate(ui('.form-popover .pdf-range-summary')+'.textContent');
+  await valueOf(range,'1-2,2；2-3');
+  await valueOf(names,'Chart；chart.pdf');
+  assert.match(await description(),/文件名重复/u);
+  assert.ok(await evaluate(ui(submit)+'.disabled'));
+  await shot('pdf-split-duplicate-name');
+  await key(ctx,'Escape',27);
+  const {readdirSync}=await import('node:fs');
+  assert.deepEqual(readdirSync(dest),[]);
+  assert.equal(await cursor(ctx),0);assert.equal(await count(),3);
+  assert.equal(await pageMarker(),initialPage);
+  await hit('split with repeated page in two outputs',orgButton('按范围拆分'));
+  await valueOf(range,'1-2,2；2-3');await valueOf(names,'one；two');
+  const summary=await description();
+  console.log('split overlap',summary);
+  assert.match(summary,/组内重复页只取一次，跨组重复页分别保留/u);
+  await shot('pdf-split-repeat-preview');
+  await hit('export two PDFs in one ZIP',submit+':enabled');
+  await waitForForm();
+  const zip=await until(()=>readdirSync(dest).find(n=>n.endsWith('.zip')),'split archive');
+  await call('Page.setDownloadBehavior',{behavior:'default'});
+  const files=unzipSync(readFileSync(join(dest,zip)));
+  assert.deepEqual(Object.keys(files),['one.pdf','two.pdf']);
+  for(const [name,bytes] of Object.entries(files))writeFileSync(join(savedChecklistSamples,name),bytes);
+  console.log(execFileSync(process.env.MOKREW_PDF_PYTHON,['-c',`
+import pymupdf as pdf,sys
+s,a,b=map(pdf.open,sys.argv[1:])
+assert len(s)==3 and len(a)==len(b)==2
+for page,part,out in [(0,a,0),(1,a,1),(1,b,0),(2,b,1)]:
+ assert s[page].get_pixmap().samples==part[out].get_pixmap().samples
+print("source 1,2 and 2,3 pixel match, including overlap")
+`,join(project,file),join(savedChecklistSamples,'one.pdf'),join(savedChecklistSamples,'two.pdf')],{encoding:'utf8'}));
+  assert.deepEqual(readFileSync(join(project,file)),original);
+  await sequence();await hit('confirm the reordered merge',confirm);
+  await until(async()=>await count()===8,'append two sources in one operation');
+  const verify=async()=>{
+    const text=async n=>(await read(ctx,n)).map(r=>r.text).join('');
+    assert.match(await text(4),/Page blend-mode array/u);
+    assert.match(await text(7),/Shipment review drawing/u);
+    assert.match(await text(8),/Handoff review/u);
+  };
+  await verify();
+  await historyStep(ctx,'撤销',0);assert.equal(await count(),3);
+  await historyStep(ctx,'重做',1);await verify();
+  await saveCopy(ctx,file,'pdf-merge-collision');await verify();
+  for(const [i,path] of paths.entries())assert.deepEqual(readFileSync(path),backup[i]);
+}
