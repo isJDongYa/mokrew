@@ -139,6 +139,10 @@ async function verify(output) {
   const manifest=JSON.parse(readFileSync(join(fixtures,'manifest.json'),'utf8'));
   const original=readFileSync(source);
   assert.equal(hash(original),manifest.sha256);
+  // Verify the exact stream in the immutable fixture, including its original
+  // producer comment. Regenerating it can change that comment and its length.
+  const originalScript=object(parsePdfDocumentModel(original),manifest.initRef).data;
+  assert.match(originalScript.toString(),/^\/\* [^\r\n]+ passive-document fixture \*\/\nvar gaugePresentationFixture = true;\n$/u);
   const signal=new AbortController().signal;
   const driver=create({context:async()=>({createCanvas,DOMMatrix,Image})},{existsSync,readFileSync},{spawn});
   mkdirSync(output,{recursive:true});
@@ -148,7 +152,7 @@ async function verify(output) {
     const sourceState=Buffer.from(parsedAsset.data);
     assert.equal(parsed.header.version,'2.0');
     assert.equal(parsedAsset.dict.entries.ColorSpace.value,'DeviceRGB');
-    assert.equal(object(parsed,manifest.initRef).data.toString(),script);
+    assert.deepEqual(object(parsed,manifest.initRef).data,originalScript);
     await driver.open({id,name:filename,bytes,history:[],cursor:0,cleanCursor:0});
     const projected=await driver.project(id,{page:1},signal);
     const results={};
@@ -162,7 +166,7 @@ async function verify(output) {
       assert.equal(details.initial.name,item.label);
       assert.equal(details.artworkColorSpace,'DeviceRGB');
       assert.deepEqual(details.resources,[{name:'Inspection reference',ref:manifest.resourceRef}]);
-      assert.deepEqual(details.initializationScript,{ref:manifest.initRef,storageBytes:Buffer.byteLength(script)});
+      assert.deepEqual(details.initializationScript,{ref:manifest.initRef,storageBytes:originalScript.length});
       assert.equal(details.controls.transparent,item.transparent);
       assert.equal(details.initial.overlayRef,item.id==='baseline' ? manifest.overlayRef : undefined);
       if (item.cut) assert.deepEqual(details.initial.cuts.map(cut=>[cut.showClipped,cut.capSection]),[item.cut]);
