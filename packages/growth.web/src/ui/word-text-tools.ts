@@ -12,7 +12,10 @@ const newId = () => 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]
 export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], aligned:Fields[], enabled:boolean,
   patch:(props:Fields)=>Fields|undefined,glyphSize:number) {
   const body = records(word.blocks);
-  const selectedBody=aligned.map(p=>body.find(current=>current.id===p.id)).filter((p):p is Fields=>p?.type==='paragraph');
+  // A range can include cells. Only direct body paragraphs are eligible and a table still
+  // separates its neighbouring paragraphs when planning a join or inserting a separator.
+  const selectedIds=new Set(aligned.map(p=>p.id));
+  const selectedBody=body.filter(p=>p.type==='paragraph' && selectedIds.has(p.id));
   const selected = parts.filter(p=>p.paragraph && p.start < p.end);
   const first = parts[0];
   const value = first && stringValue(first.paragraph?.text).slice(first.start,first.end) || '';
@@ -220,12 +223,12 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         ? tools.label([boundaries+' 处段落边界',boundaries+' paragraph boundaries'])+
           (breaks?tools.label([' · '+breaks+' 个换行符',' · '+breaks+' manual breaks']):'')
         : tools.label([count+' 段正文',count+' body paragraphs']);
-      node.textContent=summary + ' · ' + tools.label(['仅更改普通正文段落，跳过标题、列表、表格和对象。','Skip headings, lists, tables and objects.']) + ' ' +
+      node.textContent=summary + ' · ' + tools.label(['跳过标题、列表、表格、分节段落、内容控件和对象。','Skip headings, lists, tables, section breaks, content controls and objects.']) + ' ' +
         tools.label(['indent','hang'].includes(d.action!)?['更改段落属性','Paragraph formatting']:['更改文字或段落结构','Changes text or paragraph structure']);
     });
   };
   const cleanup=tools.action(clean,'list-restart',anchor=>openCleanup(anchor),{
-    disabled:!enabled || !aligned.length || selectedBody.length!==aligned.length,
+    disabled:!enabled || !selectedBody.length,
   });
   const preset=(name:Caption,value:string)=>({label:tools.label(name),disabled:cleanup.disabled,
     run:()=>openCleanup(cleanup,value)});
