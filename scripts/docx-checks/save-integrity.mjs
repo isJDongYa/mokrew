@@ -79,13 +79,17 @@ for (const action of ['unchanged', 'text', 'picture']) {
     try {
       const p = paragraph(doc);
       if (action === 'text') doc.apply(insert(p.id));
-      if (action === 'picture') doc.apply({kind:'word.replaceImage', drawingId:'1',
-        fileName:'replacement.png', mimeType:'image/png', base64:image.toString('base64')});
+      if (action === 'picture') {
+        const edit = stages(() => doc.apply({kind:'word.replaceImage', drawingId:'1',
+          fileName:'replacement.png', mimeType:'image/png', base64:image.toString('base64')}));
+        assert.ok(!edit.includes('inflate-media'));
+      }
       const calls = stages(() => { saved = doc.save() });
       assert.equal(doc.state().dirty, false);
       assert.equal(sha(saved) === sha(input), action === 'unchanged');
       const reused = calls.filter(stage => stage === 'reuse-media').length;
       if (action === 'text') assert.equal(reused, 5);
+      if (action === 'picture') assert.equal(reused, 4);
       assert.ok(!stages(() => assert.equal(sha(doc.serialize()), sha(saved))).includes('inflate-media'));
       cold = open(drawings, saved);
       assert.equal(read(cold, p.id), action === 'text' ? expected(p.text) : p.text);
@@ -100,7 +104,37 @@ for (const action of ['unchanged', 'text', 'picture']) {
   });
 }
 
-test('damaged deferred media rejects save twice and preserves the exact editable snapshot', () => {
+test('reuse checks actual contents and leaves unrelated equal-length pictures deferred', () => {
+  const source = sample(drawings);
+  const original = unzipSync(source);
+  const ids = [2, 3, 4, 5].map(i => 'word/media/image' + i + '.png');
+  assert.equal(new Set(ids.map(name => original[name].byteLength)).size, 1);
+  assert.equal(new Set(ids.map(name => sha(original[name]))).size, 4);
+  const target = ids.at(-1);
+  const doc = open(drawings, source);
+  let cold;
+  try {
+    const before = doc.ast();
+    const edit = stages(() => doc.apply({kind:'word.replaceImage', drawingId:'1',
+      fileName:'copy.png', mimeType:'image/png', base64:Buffer.from(original[target]).toString('base64')}));
+    assert.equal(edit.filter(stage => stage === 'inflate-media').length, 1);
+    const after = doc.ast();
+    assert.ok(doc.undo());
+    assert.strictEqual(doc.ast(), before);
+    assert.ok(doc.redo());
+    assert.strictEqual(doc.ast(), after);
+    const saved = doc.save();
+    const parts = unzipSync(saved);
+    assert.deepEqual(Object.keys(parts).filter(p => p.startsWith('word/media/')).sort(), ids);
+    for (const name of ids) assert.equal(sha(parts[name]), sha(original[name]));
+    cold = open(drawings, saved);
+    const pictures = cold.read({scope:'drawings', limit:100}).word.items;
+    assert.deepEqual(pictures.filter(item => item.resourceId === target).map(item => item.id).sort(), ['1','5']);
+    writeFileSync(join(output, 'shared.docx'), saved);
+  } finally { cold?.close(); doc.close() }
+});
+
+for (const action of ['text', 'picture']) test('damaged deferred media rejects two saves after ' + action + ' and preserves the snapshot', () => {
   const part = 'word/media/image5.png';
   const broken = Buffer.from(sample(drawings));
   const local = broken.indexOf(part) - 30;
@@ -112,7 +146,9 @@ test('damaged deferred media rejects save twice and preserves the exact editable
   const doc = open(drawings, broken);
   try {
     const original = doc.ast();
-    doc.apply(insert(paragraph(doc).id));
+    if (action === 'text') doc.apply(insert(paragraph(doc).id));
+    else doc.apply({kind:'word.replaceImage', drawingId:'1', fileName:'replacement.png',
+      mimeType:'image/png', base64:sample('docx-72-berth-route.png').toString('base64')});
     const current = doc.ast(), state = doc.state();
     assert.equal(state.dirty, true);
     for (let attempt = 0; attempt < 2; attempt++) {

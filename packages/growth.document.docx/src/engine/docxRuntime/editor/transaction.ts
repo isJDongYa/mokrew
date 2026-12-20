@@ -199,6 +199,14 @@ export function editDocxParts(
       if (parts.get(path)?.modified) throw new Error('Read editable DOCX XML through the part tree');
       return resources.get(path);
     },
+    matchResource(bytes: Uint8Array) {
+      const candidate = resources instanceof DocxPartStore ? resources.candidateFilter(bytes) : undefined;
+      return (path: string) => {
+        if (candidate && !candidate(path)) return false;
+        const current = this.get(path);
+        return current?.byteLength === bytes.byteLength && Buffer.compare(current, bytes) === 0;
+      };
+    },
     set(path: string, bytes: Uint8Array) {
       if (parts.has(path) || path === '[Content_Types].xml' || path.toLowerCase().endsWith('.rels'))
         throw new Error('Write DOCX XML through a part draft');

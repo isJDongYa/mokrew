@@ -27,6 +27,17 @@ export class DocxPartStore extends Map<string, Uint8Array> {
     super.set(path,new Uint8Array(0));
     this.pending.set(path,handle);
   }
+  // The pinned ZIP directory can rule a candidate out without decoding it.
+  // A matching checksum is never proof of equality. The caller still compares
+  // every byte. Save also validates all retained payloads, including rejects.
+  candidateFilter(bytes: Uint8Array) {
+    let checksum: number | undefined;
+    return (path: string) => {
+      const pending = this.pending.get(path);
+      return !pending || (pending.length === bytes.byteLength &&
+        pending.checksum === (checksum ??= crc32(bytes)));
+    };
+  }
   override get(path:string) {
     const handle=this.pending.get(path);
     if (!handle) return super.get(path);

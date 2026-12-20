@@ -451,11 +451,11 @@ function removeContentTypeOverride(partChanges, partName) {
 // Drawing identities, names and geometry belong to the individual instance.
 // Only share an OPC part when its bytes and effective declared media type match.
 export function reusableWordPicture(entries, directory, mimeType, bytes, partChanges) {
+    const matches = entries.matchResource(bytes);
     let types;
     for (const file of entries.keys()) {
         if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g|svg)$/iu.test(path.posix.basename(file))) continue;
-        const data = entries.get(file);
-        if (data?.byteLength !== bytes.byteLength || Buffer.compare(data, bytes) !== 0) continue;
+        if (!matches(file)) continue;
         if (!types) {
             const manifest = '[Content_Types].xml';
             const document = partChanges.read(manifest);
