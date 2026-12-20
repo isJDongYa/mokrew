@@ -754,6 +754,10 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         }
         return result;
       }
+      if (request.view==='page-source-copy') {
+        const {projectPdfPageSource}=await import('./page-source.js');
+        return projectPdfPageSource(request.input,drawing,engineOptions.environmentBonds,signal??new AbortController().signal);
+      }
       if (request.view==='page-import-preview') {
         if (!ast || protectedPdf || access?.assemble===false) throw new Error('请打开可编辑的未加密 PDF 以预览插页。');
         if (!Array.isArray(request.sources) || !request.sources.length) throw new Error('请选择来源 PDF。');

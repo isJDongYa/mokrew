@@ -900,6 +900,14 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       });
     });
   };
+  const insertSources: Caption=['从文件插入页面','Insert pages from files'];
+  const insertSourcePages=tools.action(insertSources,'file-input',anchor=>{
+    if(!review?.previewPageImport)return;
+    const preview=review.previewPageImport;
+    view.files(insertSources,['png','jpg','jpeg','webp','txt'],async files=>{
+      review.sourcePages?.(files,pageNumber,preview);
+    },anchor);
+  },{disabled:!review?.sourcePages||!review.previewPageImport});
   const mergePdf: Caption = ['合并 PDF 文件', 'Merge PDF files'];
   const chooseMergeFiles=(receive:(next:import('./pdf-page-import-preview.js').PdfPageImportSource[])=>void)=>
     view.files(mergePdf,['pdf'],async sources=>{
@@ -1263,7 +1271,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       movePage,
       deletePage,splitPage,stitch,tools.action(['整本逆序','Reverse all pages'],'list-end',anchor=>review?.reversePages?.(anchor),
         {disabled:total<2 || !review?.reversePages})),
-      tools.group(['其他 PDF 文件', 'Other PDF files'], sourcePages(false),sourcePages(true),mergeFiles),
+      tools.group(['来源文件', 'Source files'], sourcePages(false),insertSourcePages,sourcePages(true),mergeFiles),
       tools.group(['纸张与方向', 'Paper and orientation'], tools.select(['当前页角度', 'Current page angle'], String(numeric(size.rotation)), pageRotation,
         angle => tools.app.act(() => tools.dispatch(action('setPageGeometry', { rotation: Number(angle) })))),
       tools.form(['页面尺寸', 'Page size'], 'scaling', [

@@ -2948,6 +2948,7 @@ try {
       pdfSignedStamp: ['./check-pdf-custom-stamp-desktop.mjs','signedStampFixtures','checkSignedStamps'],
       pdfReaderState: ['./check-pdf-reader-state-desktop.mjs','readerStateFixtures','checkReaderState'],
       pdfScope: ['./check-pdf-scope-desktop.mjs','pdfScopeFixtures','checkPdfScopeDesktop'],
+      pdfSourcePages: ['./check-pdf-source-pages-desktop.mjs','sourcePageFixtures','checkSourcePages'],
       pdfCompression: ['./check-pdf-compression-desktop.mjs','pdfCompressionFixtures','checkPdfCompression'],
       pdfLocalHelp: ['./check-pdf-local-help-desktop.mjs','pdfLocalHelpFixtures','checkPdfLocalHelp'],
       pdfVisualErase: ['./check-pdf-visual-erase-desktop.mjs','pdfVisualEraseFixtures','checkVisualErase'],
