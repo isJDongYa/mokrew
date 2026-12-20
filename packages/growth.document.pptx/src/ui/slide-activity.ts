@@ -115,7 +115,7 @@ export function createSlideActivity(session: SlideEditorHost, cursor: SlideEdito
     nudge.finish();
     const previous = tasks.get('save');
     const pendingNote = notes.pending;
-    const prepared = session.commitInput(true);
+    const prepared = cursor.commitInput();
     if (previous && session.pending === reserved && !pendingNote) {
       return Promise.all([previous, prepared]).then(() => {});
     }

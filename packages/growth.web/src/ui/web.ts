@@ -2219,12 +2219,7 @@ export class Workbench {
         confirm:async([chosen])=>this.openPath(chosen,tab.workspaceId,undefined,tab),
       })});
       const panel=this.windows.get('editor')?.panel;
-      if (panel&&this.editorTabs()?.activeFile===key) {
-        const actions=panel.presentationFiles?.()??[];
-        const targets=[t('保存演示文稿副本','Save presentation copy'),t('输出为 PDF','Export to PDF'),
-          t('批量输出图片','Export images in batches'),t('文档属性','Document properties')];
-        extra.push(...actions.filter(item=>targets.includes(item.label)));
-      }
+      if (this.editorTabs()?.activeFile === key) extra.push(...panel?.fileTabActions?.() ?? []);
       extra.push({label:pinned?t('取消固定标签','Unpin tab'):t('固定标签','Pin tab'),icon:'pin',run:()=>{
         if (position<0 || files[position]!==tab) return;
         if (pinned) this.pinnedPresentations.delete(key);

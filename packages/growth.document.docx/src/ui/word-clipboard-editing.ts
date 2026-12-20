@@ -168,7 +168,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       app, anchor, rect, target: at, captured: Boolean(captured), showModes: modes,
       allowImages: !wordLocalPaste(range), allowRichText: !control || control.type === 'rich-text',
       styles: wordClipboardStyles, valid,
-      restore() { if (host.isConnected && !host.closest('[hidden]')) context.reveal(range); },
+      restore() { if (host.isConnected && !host.closest('[hidden]')) context.place(range,true); },
       apply: (mode, value) => pasteWord(mode, value, at, range),
     });
   }

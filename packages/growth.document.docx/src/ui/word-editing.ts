@@ -24,7 +24,7 @@ export type WordEditingContext = WordTypingHost & {
   commitInline(): Promise<void>;
   refreshStatus(): void;
   stopPlacement(): void;
-  hideFormatBar(): void;
+  formatBar?: () => void;
   app: Workbench;
   host: HTMLElement;
   documentRoot: HTMLElement;
@@ -47,7 +47,6 @@ export type WordEditingContext = WordTypingHost & {
   activateDrawing(tab: 'picture' | 'word-text-box'): void;
   wordEditable(): boolean;
   currentWordRange(): WordHistorySelection | undefined;
-  reveal(range: WordHistorySelection): void;
   refreshMenu(): void;
   read(request: Fields): Promise<{ document: { id: string; revision: number }; content: Fields }>;
   write(edit: { command: Fields; replaceWordPaste?: boolean },
@@ -71,7 +70,7 @@ export function createWordEditing(context: WordEditingContext) {
     wordFormatBrush = value;
     if (value) {
       documentRoot.dataset.wordFormatBrush = value.persistent ? 'persistent' : 'once';
-      context.hideFormatBar();
+      context.formatBar?.();
     }
     else delete documentRoot.dataset.wordFormatBrush;
     for (const control of ribbon.querySelectorAll('[data-office-command-id="Format painter"]')) {

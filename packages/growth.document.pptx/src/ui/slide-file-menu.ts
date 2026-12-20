@@ -32,7 +32,7 @@ export function createSlideFileMenu(session: SlideEditorHost, cursor: SlideEdito
       if (!id) return;
       if (settleSave) await cursor.flush();
       else {
-        await session.commitInput(true);
+        await cursor.commitInput();
         await session.pending;
       }
       const { document, signal } = session;
@@ -74,12 +74,19 @@ export function createSlideFileMenu(session: SlideEditorHost, cursor: SlideEdito
       (draft, selected) => presentationPropertyCommand(values, draft, selected));
   });
 
-  function actions(editable: boolean): MenuAction[] {
-    return [
-      { label: local(['输出为 PDF', 'Export to PDF']), icon: 'file-down', run: openPdf },
+  function menu(source: SlideEditorDocument) {
+    const { items: documents, copy } = pptxFileActions(app, tab, source, async () => {
+      await cursor.flush();
+      return session.document?.id === source.id ? session.document : undefined;
+    }, view.show, view.toggle);
+    const pdf: MenuAction = { label: local(['输出为 PDF', 'Export to PDF']), icon: 'file-down', run: openPdf };
+    const images: MenuAction = { label: local(['批量输出图片', 'Export images in batches']), icon: 'images',
+      run: () => app.act(() => output.publish('png')) };
+    const tools: MenuAction[] = [
+      pdf,
       { label: local(['输出为视频', 'Export video']), icon: 'video', run: () => output.video(commands.fileMenu) },
       { label: local(['其他输出格式', 'Other output formats']), icon: 'file-down', run: openPdf },
-      { label: local(['批量输出图片', 'Export images in batches']), icon: 'images', run: () => app.act(() => output.publish('png')) },
+      images,
       { label: local(['转图片演示文稿', 'Picture presentation']), icon: 'presentation', run: () => app.act(() => output.publish('pictures')) },
       { label: local(['导出幻灯片图片', 'Export slide images']), icon: 'image-down', run: () => app.act(output.images) },
       { label: local(['导出当前幻灯片图像', 'Export current slide image']), icon: 'image-down', run: () => app.act(output.page) },
@@ -105,20 +112,15 @@ export function createSlideFileMenu(session: SlideEditorHost, cursor: SlideEdito
       { label: local(['检查演示文稿封装', 'Inspect presentation package']), icon: 'clipboard-check',
         run: run(source => openPresentationPackageInspection(app, scope, source.name, lifetime,
           source.mode === 'edit' ? () => cursor.edit({ kind: 'document.removeDigitalSignatures' }) : undefined)) },
-      { label: local(['自定义属性', 'Custom properties']), icon: 'list-plus', disabled: !editable, run: properties },
+      { label: local(['自定义属性', 'Custom properties']), icon: 'list-plus', disabled: source.mode !== 'edit', run: properties },
       { label: local(['验证 XML 模式', 'Validate XML schema']), icon: 'file-check',
         run: run((source, signal) => openOfficeSchemaValidation(app, scope, source.name, signal, 'pptx')) },
     ];
+    return { documents, tools, tab: [copy, pdf, images] };
   }
 
   return {
-    actions, protectCopy, publishPdf,
-    documents(source: SlideEditorDocument) {
-      return pptxFileActions(app, tab, source, async () => {
-        await cursor.flush();
-        return session.document?.id === source.id ? session.document : undefined;
-      }, view.show, view.toggle);
-    },
+    menu, protectCopy, publishPdf,
     recent: () => recentPresentations(app, tab, cursor.flush),
   };
 }

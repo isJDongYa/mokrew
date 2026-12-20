@@ -34,7 +34,7 @@ export interface Panel {
   reveal?: () => void;
   selectPage?: (id: string) => void;
   runSheetAction?: (action: import('@mokrew/contracts/workbook-window').SheetTabAction) => Promise<void>;
-  presentationFiles?: () => import('@mokrew/workbench/ui/elements').MenuAction[];
+  fileTabActions?: () => import('@mokrew/workbench/ui/elements').MenuAction[];
 }
 
 function script(url: string): Promise<void> {

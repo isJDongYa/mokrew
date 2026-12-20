@@ -63,7 +63,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
     dialog.addEventListener('keydown',e=>e.stopPropagation());
     dialog.addEventListener('close',()=>{
       dialog.remove();
-      if(restore&&context.document?.revision===revision&&!lifetime.aborted&&wordEditable())context.reveal(restore);
+      if(restore&&context.document?.revision===revision&&!lifetime.aborted&&wordEditable())context.place(restore,true);
     },{once:true});
     root.body.append(dialog);dialog.showModal();
   }

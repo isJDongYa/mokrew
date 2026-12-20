@@ -286,7 +286,7 @@ export async function checkPptxFileHistoryDesktop(context) {
 
 export async function checkPptxFileTabsDesktop(context) {
   const {ui,evaluate,until,hit,activeDocument,host,shot,passed,project,resize,mouseClick}=context;
-  const {files,path,proof,mark,status,wait,gone,choose,select,nextFrame,edit}=await fileDriver(context,'fileTabs');
+  const {files,path,proof,mark,status,wait,gone,choose,select,nextFrame,cancel}=await fileDriver(context,'fileTabs');
   const sourceId=await activeDocument();
   const long='Production handover dashboard and daily inventory comparison December - loading station register.pptx';
   copyFileSync(path(second),path(long));
@@ -310,20 +310,39 @@ export async function checkPptxFileTabsDesktop(context) {
   assert(title.actual>title.width&&title.overflow==='ellipsis'&&title.title.endsWith(long),JSON.stringify(title));
   await shot('pptx-fileTabs-clipped');
   await resize(1620,980);await nextFrame();
-  const contextMenu=async(name,label)=>{
+  const tabCommands=['保存演示文稿副本','输出为 PDF','批量输出图片','文档属性'];
+  const selectTabAction=async(name,label)=>{
     await evaluate(`(()=>{
       const t=${ui(tab(name))},r=t.getBoundingClientRect();
       t.dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,clientX:r.left+15,clientY:r.top+15}));
     })()`);
     await wait('[role=menu] [role=menuitem]','show tab commands');
-    assert(await evaluate('Boolean('+ui(menuLabel(label))+')'),JSON.stringify(await evaluate('Array.from(document.querySelectorAll("[role=menu] [role=menuitem]"),x=>x.getAttribute("aria-label"))')));
+    const labels=await evaluate('Array.from(document.querySelectorAll("[role=menu] [role=menuitem]"),x=>x.getAttribute("aria-label"))');
+    const commands=labels.filter(item=>tabCommands.includes(item));
+    if (!label) {
+      assert.deepEqual(commands,[]);
+      await cancel();
+      await gone('[role=menu] [role=menuitem]');
+      return commands;
+    }
+    assert.deepEqual(commands,tabCommands);
+    assert(labels.includes(label),JSON.stringify(labels));
     await wait(menuLabel(label),'tab action '+label);await mouseClick(menuLabel(label));
+    return commands;
   };
   const order=()=>evaluate('Array.from(document.querySelectorAll("[data-editor-tabs] [data-document-id] button.title"),t=>t.title.split("/").pop())');
-  await contextMenu(long,'固定标签');
+  const inactive=await selectTabAction(source);
+  assert.equal(await activeDocument(),secondId);
+  const activeCommands=await selectTabAction(long,'保存演示文稿副本');
+  await wait(input,'copy the active presentation from its tab');
+  assert.equal(await evaluate(ui(input)+'.value'),long.replace(/\.pptx$/u,'-副本.pptx'));
+  await hit('dismiss the copy without saving',picker+' '+button('关闭'));
+  await gone(picker);
+  assert.equal(await activeDocument(),secondId);
+  await selectTabAction(long,'固定标签');
   await wait('.tab[data-presentation-pinned]','pin second document first');
   assert.deepEqual(await order(),[long,source]);
-  await contextMenu(long,'打开文件位置');
+  await selectTabAction(long,'打开文件位置');
   await wait(picker+' .path-picker-row[data-path='+JSON.stringify(path(long))+']','show containing folder and file');
   await hit('cancel opening another file',picker+' '+button('关闭'));
   await select(source);await wait(paper(2),'remember native page after switching');
@@ -333,21 +352,21 @@ export async function checkPptxFileTabsDesktop(context) {
   await wait(target,'restore native selection after switching');
   const selectedAfter=await evaluate(ui(target)+'.dataset.slideShape');
   assert.equal(selectedAfter,selected);
-  await select(long);await contextMenu(long,'关闭右侧标签');
+  await select(long);await selectTabAction(long,'关闭右侧标签');
   const modal='.editor-close-dialog[open]';
   await wait(modal,'dirty sibling prompt');
   assert((await evaluate(ui(modal)+'.textContent')).includes(source));
   await hit('cancel closing a dirty sibling',modal+' '+button('取消'));
   await gone(modal);assert.deepEqual(await order(),[long,source]);
   await shot('pptx-fileTabs-pinned');
-  await contextMenu(long,'取消固定标签');await gone('.tab[data-presentation-pinned]');
-  await contextMenu(long,'关闭右侧标签');await wait(modal,'dirty sibling prompt again');
+  await selectTabAction(long,'取消固定标签');await gone('.tab[data-presentation-pinned]');
+  await selectTabAction(long,'关闭右侧标签');await wait(modal,'dirty sibling prompt again');
   await hit('save sibling and close',modal+' '+button('保存并关闭'));await gone(tab(source));
   await files('打开演示文稿');await choose(source);await wait(active(source),'reopen prior page');
   await wait(paper(2),'restore native bookmark on reopen');
   assert.equal((await status()).dirty,false);
   await shot('pptx-fileTabs-reopen');
-  proof({source,long,title,sourceId,secondId,selected,selectedAfter,order:await order()});
+  proof({source,long,title,sourceId,secondId,selected,selectedAfter,activeCommands,inactive,order:await order()});
   passed('U-A01','U-A02');
 }
 

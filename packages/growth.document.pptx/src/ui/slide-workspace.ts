@@ -1,4 +1,5 @@
-import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
+import type { OfficeDisplay } from '@mokrew/document/ui/office-workbench';
+import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost, SlidePanelState } from './slide-editor-host.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { mountSlidePages, type SlideViewport } from './slide-pages.js';
@@ -9,7 +10,7 @@ import type { createSlideSearch } from './slide-search.js';
 import { rememberPresentation } from './pptx-file-actions.js';
 import { createSlideViewControls } from './slide-view-controls.js';
 import { mountSlideRulers } from './slide-ruler.js';
-import { mountSlideMasterView, type SlideMasterSelection } from './slide-master-view.js';
+import { mountSlideMasterView } from './slide-master-view.js';
 import { mountSlideNavigation, slideTitle, type SlideNavigation } from './slide-navigation.js';
 import { openSlideCompanion, openSlideSorter, type SlideWindowArrangement } from './slide-workbench-views.js';
 import { createSlideCanvas } from './slide-scene.js';
@@ -18,7 +19,8 @@ type PageEditor = {
   savedSlide: string;
   notes: HTMLElement;
   syncSummary(): void;
-  panes: { master?: SlideMasterSelection };
+  panes: SlidePanelState;
+  focusCurrentSlide(surface: HTMLElement | null): void;
   operations: ReturnType<typeof createSlideOperations>['pages'];
   slideSearch: ReturnType<typeof createSlideSearch>;
   slideFocus: ReturnType<typeof createSlideSelection>;
@@ -48,9 +50,10 @@ function deckDimensions(size: Fields) {
 // A file-only save may retain it, but an AST revision or a draft invalidates it.
 export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEditorCursor, editor: PageEditor) {
   const { app, tab, lifetime, view, syncDisplay } = session;
-  const { host, documentRoot, navigation, workspace, center, ruler, navContent } = session.panes;
+  const { host, documentRoot, navigation, workspace, center, ruler, navContent, navigationTitle,
+    rulerTrack, properties, propertiesTitle } = session.panes;
   const { pageTools, tools, file: chooseFile } = view;
-  const { syncRibbon, scheduleRibbon, mode, searchForm, printDocument, saveCurrentAs } = session.commands;
+  const { syncRibbon, scheduleRibbon, mode, printDocument, saveCurrentAs } = session.commands;
   const { currentSlide, thumbnails } = cursor;
   const { savedSlide, panes, slideSearch, slideFocus, operations, thumbnail,
     importSlidesFromFile, renderSlidePage, switchSlideMaster, renderSlideNotes, presentSlides } = editor;
@@ -80,9 +83,50 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
     mode.click();
   }, { signal: lifetime });
   const slideViews = createSlideViewControls(app, view, { ...session.panes, notes: editor.notes, signal: lifetime }, {
-    currentSlide, search: slideSearch, searchForm, printDocument, saveCurrentAs, presentSlides, showSlideSorter,
+    currentSlide, search: slideSearch, printDocument, saveCurrentAs, presentSlides, showSlideSorter,
     showSlideCompanion, comments: editor.comments,
   });
+
+  // Let a property editor commit on close before its focus returns to the
+  // canvas. The read-only controls return focus to the invoking button.
+  propertiesTitle.querySelector('button')?.addEventListener('pointerdown', event => {
+    const active = document.activeElement;
+    if (event.button === 0 && active instanceof HTMLInputElement && properties.contains(active)) event.preventDefault();
+  }, { signal: lifetime });
+
+  function closePane(area: 'navigation' | 'properties') {
+    const pane = area === 'navigation' ? navigation : properties;
+    const restoreFocus = pane.contains(document.activeElement);
+    view.toggle(area);
+    if (!restoreFocus || !pane.hidden) return;
+    if (cursor.editable) editor.focusCurrentSlide(cursor.currentSlideSurface());
+    else slideViews.restoreFocus(area);
+  }
+
+  function shown(area: OfficeDisplay) {
+    return session.display[area] ?? (cursor.editable && (area === 'navigation' || area === 'notes'));
+  }
+
+  function layout(showPropertiesWidth: (open: boolean) => void) {
+    const master = cursor.editable && Boolean(panes.master);
+    const reviewing = !master && panes.inspector === 'comments';
+    const close = navigationTitle.querySelector('button');
+    if (close) close.hidden = master;
+    const wasHidden = navigation.hidden;
+    navigation.hidden = !master && !shown('navigation');
+    if (wasHidden && !navigation.hidden && !panes.master) slideNavigationView?.sync(text(currentSlide().id), false);
+    properties.toggleAttribute('data-slide-format-pane', !master && panes.inspector === 'properties');
+    properties.hidden = !shown('properties') || !cursor.editable && !reviewing;
+    showPropertiesWidth(!properties.hidden);
+    rulerTrack.hidden = !master;
+    updateSlideRulers?.();
+    workspace.dataset.grid = String(cursor.editable && shown('grid'));
+    const notesHidden = editor.notes.hidden;
+    slideViews.sync(master, reviewing && !properties.hidden);
+    if (!editor.notes.hidden && mountedSlidePages && (notesHidden || slideViewport?.mode !== session.document?.mode)) {
+      renderSlideNotes();
+    }
+  }
 
   function rememberSelection() {
     const { shapes: ids, cell, cellEnd } = cursor;
@@ -379,12 +423,14 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
     resetControls(editable: boolean) {
       slideViews.reset(editable && !panes.master);
     },
-    syncNavigation(wasHidden: boolean) {
-      if (wasHidden && !navigation.hidden && !panes.master) slideNavigationView?.sync(text(currentSlide().id), false);
-    },
+    shown, layout, closePane,
     get section() { return slideSection },
     get sorting() { return Boolean(slideSorter?.dialog.open) },
-    get viewport() { return slideViewport },
+    preserveViewport() { return slideViewport?.preserve() },
+    leave() {
+      slideViewport?.remember();
+      slideViews.dismiss();
+    },
     refreshRulers() { updateSlideRulers?.() },
     clearMode() { slideModeViewport = undefined },
   };

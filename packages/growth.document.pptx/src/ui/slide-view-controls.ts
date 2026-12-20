@@ -17,7 +17,6 @@ type ViewPanes = {
 type ViewActions = {
   currentSlide(): Fields;
   search: ReturnType<typeof createSlideSearch>;
-  searchForm(anchor: HTMLElement): void;
   printDocument(): Promise<void>;
   saveCurrentAs(): void;
   comments(): void;
@@ -30,7 +29,7 @@ type ViewActions = {
 // overflow panels. Close the panel before changing their owning container.
 export function createSlideViewControls(app: Workbench, view: OfficeView, panes: ViewPanes, actions: ViewActions) {
   const { host, workspace, center, documentRoot, navigation, notes, reading, findField, find, signal } = panes;
-  const { currentSlide, search, searchForm, printDocument, saveCurrentAs, comments, presentSlides,
+  const { currentSlide, search, printDocument, saveCurrentAs, comments, presentSlides,
     showSlideSorter, showSlideCompanion } = actions;
   const { toggle, pageTools } = view;
   const local = (caption: Caption) => officeLabel(app, caption);
@@ -42,7 +41,7 @@ export function createSlideViewControls(app: Workbench, view: OfficeView, panes:
   const presentationFind = button(local(['全稿查找', 'Find in presentation']), event => {
     const anchor = event.currentTarget as HTMLElement;
     if (find.value.trim()) app.act(() => search.show(anchor, find.value.trim()));
-    else searchForm(anchor);
+    else search.prompt(anchor, find);
   }, 'list-filter');
   function copySlideReadingOrder(): void {
     const value = slideReadingText(currentSlide());

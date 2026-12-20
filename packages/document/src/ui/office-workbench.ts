@@ -17,6 +17,14 @@ export type OfficeView = {
   files: (caption: Caption, accept: readonly string[], run: (data: OfficeFile[]) => Promise<void>, anchor?: HTMLElement) => void;
 };
 
+export function blurOfficeInput(host: HTMLElement, extra?: string): void {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && host.contains(active) &&
+      (active.matches('.document-inline-input, .office-properties :is(input, textarea, select)') || extra && active.matches(extra))) {
+    active.blur();
+  }
+}
+
 export const typefaces = ['Aptos', 'Arial', 'Calibri', 'Cambria', 'Georgia', 'Helvetica', 'Times New Roman',
   'Courier New', '苹方-简', '微软雅黑', '宋体', '黑体'].map(name => [name, [name, name]] as const);
 

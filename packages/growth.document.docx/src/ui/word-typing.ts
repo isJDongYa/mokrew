@@ -25,7 +25,7 @@ export type WordTypingHost = {
   formsProtected(): boolean;
   overtype(): boolean;
   scheduleRibbon(): void;
-  restore(range: WordPaperRange): void;
+  place(range: WordHistorySelection, reveal?: boolean): boolean;
   history(direction: 'undo' | 'redo'): void;
   positions(revision: number): Promise<{ revision: number; wordPositionChanges?:readonly WordPositionChange[] }>;
   reload(movement?: {from: number; to: number; changes: readonly WordPositionChange[]}): Promise<void>;
@@ -74,7 +74,7 @@ export function createWordTyping(context: WordEditingContext, copy: (plain: stri
         start: { paragraphId: text(first.id), offset: 0 },
         end: { paragraphId: text(last.id), offset: text(last.text).length },
       } };
-      context.hideFormatBar();
+      context.formatBar?.();
     }
     const canType = () => wordEditable() || context.formsProtected() && wordControlParagraphs.has(input.range.start.paragraphId);
     if (context.document?.mode !== 'edit' || !canType()
@@ -178,7 +178,7 @@ export function createWordTyping(context: WordEditingContext, copy: (plain: stri
   }
   const events = bindWordPaperInput(documentRoot, context.lifetime, {
     input: key=>applyWordPaperInput(key,context.overtype()),
-    restore: range => { context.restore(range) },
+    restore: range => { context.place(range) },
     history: direction => context.history(direction),
   });
 

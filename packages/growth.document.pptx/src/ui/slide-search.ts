@@ -168,7 +168,20 @@ export function createSlideSearch(context: SlideEditorCursor) {
     })), { caption: local(['查找结果', 'Find results']) });
   }
 
+  function prompt(anchor: HTMLElement, field: HTMLInputElement) {
+    app.form(anchor, [{ id: 'query', label: app.tr('find'), value: field.value },
+      ...(editable() ? [{ id: 'queryMode', label: local(['查找范围', 'Look in']), options: [
+        { value: 'slide', label: local(['当前幻灯片', 'Current slide']) },
+        { value: 'all', label: local(['全部幻灯片', 'All slides']) },
+      ] }] : [])], async ({ query, queryMode }) => {
+      if (!query?.trim()) return;
+      field.value = query;
+      await search(query.trim(), queryMode === 'slide' ? context.page : undefined, anchor);
+    });
+  }
+
   return {
+    prompt,
     show: (anchor: HTMLElement, query: string, page?: number) => search(query, page, anchor),
     next(query: string, backwards = false) {
       const cycle = slideFindCycle;

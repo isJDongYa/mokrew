@@ -6,7 +6,6 @@ import type { OfficeDisplay, OfficeView } from '@mokrew/document/ui/office-workb
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
 import type { OutputHost } from '@mokrew/document/ui/document-output';
 import type { createSlideViewControls } from './slide-view-controls.js';
-import type { SlideTypography } from './slide-typography.js';
 import type { SlideInspector } from './slide-canvas-controls.js';
 import type { SlideInlineEditor, SlideTextEntry } from './slide-inline-text.js';
 import type { SlideMasterSelection } from './slide-master-view.js';
@@ -23,10 +22,11 @@ export type SlideEditorHost = OutputHost & {
   readonly document?: SlideEditorDocument;
   readonly pending: Promise<void>;
   readonly switchingMode: boolean;
-  readonly typography?: SlideTypography;
+  readonly loading: boolean;
   view: OfficeView;
   panes: Omit<Parameters<typeof createSlideViewControls>[2], 'signal' | 'notes'> & {
     properties: HTMLElement; propertiesTitle: HTMLElement; navContent: HTMLElement;
+    navigationTitle: HTMLElement; rulerTrack: HTMLElement;
     inspector: HTMLElement; ribbon: HTMLElement; ruler: HTMLElement; status: HTMLElement;
   };
   commands: {
@@ -38,7 +38,6 @@ export type SlideEditorHost = OutputHost & {
     scheduleRibbon(): void;
     cancelRibbon(): void;
     readonly ribbonPending: boolean;
-    searchForm(anchor: HTMLElement): void;
     found(query: string): void;
     printDocument(): Promise<void>;
     saveCurrentAs(): void;
@@ -57,7 +56,6 @@ export type SlideEditorHost = OutputHost & {
   read(fields?: Fields, signal?: AbortSignal): Promise<{ document: SlideEditorDocument; content: Fields }>;
   apply(data: Fields & SlideEditOptions): Promise<void>;
   command(data: Fields): void;
-  commitInput(waitForNotes?: boolean, keepRejectedText?: boolean): Promise<void> | undefined;
   reserveSave(prepare: (queued: Promise<void>) => Promise<void>): Promise<void>;
   pictureUrl(key: string): Promise<string>;
   download(resource: string, filename: string): Promise<void>;
@@ -72,6 +70,7 @@ export type SlidePanelState = {
 // Controllers read live selections from one cursor. Only undo entries,
 // pending commands and inactive pages keep snapshots.
 export type SlideEditorCursor = SlideCursor & Pick<SlideEditorHost, 'app' | 'lifetime' | 'document' | 'signal' | 'read'> & {
+  commitInput(wait?: boolean, keepRejectedText?: boolean): Promise<void> | undefined;
   flush(allowRetainedDraft?: boolean): Promise<void>;
   documentRoot: HTMLElement;
   ribbon: HTMLElement;

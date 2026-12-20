@@ -328,15 +328,19 @@ export async function checkPptxFormatControlsDesktop(context) {
       return {x:box.left+box.width*${fraction},y:box.top+box.height/2};
     }
   })()`);
-  const startHit = await glyphPoint(start,.12), endHit = await glyphPoint(end-1,.88);
-  await physical('mousePressed',startHit);
-  await physical('mouseMoved',endHit);
-  await rangeFocus();
-  await waitMs(80);
-  assert.equal(await evaluate('Boolean(' + ui(textTools) + ')'),false);
-  await physical('mouseReleased',endHit);
-  await until(() => evaluate('Boolean(' + ui(textTools) + ')'),'place the text toolbar when the real text-selection gesture finishes');
-  await rangeFocus();
+  const dragSelection = async () => {
+    const startHit = await glyphPoint(start,.12), endHit = await glyphPoint(end-1,.88);
+    await physical('mousePressed',startHit);
+    await physical('mouseMoved',endHit);
+    await rangeFocus();
+    await waitMs(80);
+    assert.equal(await evaluate('Boolean(' + ui(textTools) + ')'),false);
+    await physical('mouseReleased',endHit);
+    await until(() => evaluate('Boolean(' + ui(textTools) + ')'),'place the text toolbar when the real text-selection gesture finishes');
+    await rangeFocus();
+    return { startHit, endHit };
+  };
+  const { startHit, endHit } = await dragSelection();
   const selectionRect = await evaluate('window.getSelection().getRangeAt(0).getBoundingClientRect().toJSON()');
   const toolbarRect = await boxOf(textTools);
   assert.ok(toolbarRect.bottom < selectionRect.top-2 && Math.abs(toolbarRect.left-selectionRect.left)<3,
@@ -458,6 +462,13 @@ export async function checkPptxFormatControlsDesktop(context) {
   const afterStyle = runInfo(await note());
   passed('PPTX-UI-017 font, size and style filtering, keyboard navigation, viewport flip and reversible hover');
 
+  // Committing a style restores the range without reopening the floating tools.
+  // Their next activation belongs to a new gesture, at the reformatted glyphs.
+  await key('ArrowLeft', 37);
+  await until(() => evaluate(`document.activeElement === ${ui(editor)} && window.getSelection().isCollapsed`),
+    'collapse the previous range before starting a new selection');
+  await dragSelection();
+  await unchanged(base.cursor + 3);
   await until(() => evaluate(`Boolean(${ui(quickColor)})`), 'show the floating color action at the selected text');
   await mouseClick(quickColor);
   await focus(form + ' input[type=color]', 'move focus into the scoped font color popup');

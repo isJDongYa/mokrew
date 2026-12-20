@@ -26,7 +26,7 @@ export function confirmPresentationReplace(app:Workbench,path:string):Promise<bo
 type Source = { id:string; path?:string; revision:number; name:string };
 type Pane = 'navigation'|'notes';
 export function pptxFileActions(app:Workbench,tab:Tab,source:Source,
-    prepare:()=>Promise<Source|undefined>, shown:(area:Pane)=>boolean,toggle:(area:Pane)=>void):MenuAction[] {
+    prepare:()=>Promise<Source|undefined>, shown:(area:Pane)=>boolean,toggle:(area:Pane)=>void) {
   const workspace=tab.workspaceId;
   const scope={workspace,id:source.id,...toolOwnerArgs(tab)};
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
@@ -116,14 +116,22 @@ export function pptxFileActions(app:Workbench,tab:Tab,source:Source,
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();readOnly.focus();
   }
-  return [
+  const copy: MenuAction = {
+    label: copyLabel, icon: 'files',
+    run: () => app.act(async () => {
+      const active = await prepare();
+      if (active) save(active);
+    }),
+  };
+  const items: MenuAction[] = [
     {label:createLabel,icon:'presentation',run:()=>create()},
     {label:templateLabel,icon:'folder-open',run:()=>choose(templateLabel,path=>create(path))},
     {label:local('从默认模板新建','New from default template'),disabled:!stored,icon:'file-plus',run:()=>create(stored)},
     {label:openLabel,icon:'folder-open',run:()=>choose(openLabel,(path,readOnly)=>app.act(async()=>{if(await prepare())await open(path,readOnly)}),true)},
-    {label:copyLabel,icon:'files',run:()=>app.act(async()=>{const active=await prepare();if(active)save(active)})},
+    copy,
     {label:prefsLabel,icon:'settings-2',run:preferences},
   ];
+  return { items, copy };
 }
 
 const recentKey=(app:Workbench,tab:Tab)=>app.storage(':pptx-files:'+(tab.workspaceId??'')+':recent');

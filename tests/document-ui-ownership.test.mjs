@@ -1,7 +1,7 @@
 import { documentEditorFixture } from './document-editor-fixture.mjs';
 import { pdfConversationAnchor, revealPdfAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/ui/pdf-conversation.js';
 import { sheetConversationAnchor, revealSheetAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-conversation.js';
-import { slideConversationAnchor, revealSlideAnchor } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-conversation.js';
+import { createSlideReferences } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-conversation.js';
 import { createSlideSelection } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/ui/slide-selection.js';
 import { SelectionHistory } from '../dist/tree/node_modules/@mokrew/document/dist/ui/selection-history.js';
 import { captureDocumentRevision } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-output.js';
@@ -263,13 +263,14 @@ test('presentation references restore a table text range only on its own cell', 
   const capture = () => ({ slideId: '256', ids: ['7'], cell: 'a', range });
   const target = id => ({ closest: selector => selector.startsWith('.slide-surface')
     ? { dataset: { slideId: '256' } } : selector === '[data-slide-cell]' ? { dataset: { slideCell: id } } : null });
-  const ref = slideConversationAnchor(target('a'), { capture });
-  assert.deepEqual(ref.range, { shapeId: '7', start: 1, end: 4 });
-  assert.equal(slideConversationAnchor(target('b'), { capture }).range, undefined);
   let selection;
-  assert.equal(revealSlideAnchor(ref, { restore(value) { selection = value; return true } }), true);
+  const references = createSlideReferences({ capture, restore(value) { selection = value; return true } });
+  const ref = references.capture(target('a'));
+  assert.deepEqual(ref.range, { shapeId: '7', start: 1, end: 4 });
+  assert.equal(references.capture(target('b')).range, undefined);
+  assert.equal(references.reveal(ref), true);
   assert.deepEqual(selection.range, range);
-  assert.equal(revealSlideAnchor(ref, { restore: () => false }), false);
+  assert.equal(createSlideReferences({ capture, restore: () => false }).reveal(ref), false);
 });
 
 test('PDF references preserve AST addresses, area corners and native text offsets', () => {

@@ -11,7 +11,7 @@ import { openWordSpelling, wordSpellingIgnores, wordLiveSpelling, mountWordSpell
 const ignoredSpellings = new WeakMap<Tab, ReturnType<typeof wordSpellingIgnores>>();
 
 export function createWordProofing(context: WordEditingContext, selection: ReturnType<typeof createWordClipboard>['selection'], input: { readonly composing: boolean }) {
-  const { app, lifetime, tab, wordTarget, wordEditable, currentWordRange, reveal } = context;
+  const { app, lifetime, tab, wordTarget, wordEditable, currentWordRange, place } = context;
   const local = (caption: Caption) => officeLabel(app, caption);
   const ignored = ignoredSpellings.get(tab) ?? wordSpellingIgnores(app);
   const cache = new Map<string, string[] | null>();
@@ -35,7 +35,7 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
     const revision = context.document.revision;
     const valid = () => !lifetime.aborted && wordEditable() && context.document?.revision === revision;
     openWordSpelling(app, anchor, context.model, ignored, () => wordSpelling?.refresh(), valid,
-      target => reveal(wordParagraphSelection(target.paragraphId,target.start,target.end)),
+      target => place(wordParagraphSelection(target.paragraphId,target.start,target.end), true),
       async (matches, replacement) => {
         if (!valid() || !matches.length) return;
         const first=matches[0]!;
@@ -46,7 +46,7 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
         }))}},{before,after});
       },
       () => {
-        if (previous) reveal(previous);
+        if (previous) place(previous,true);
       });
   }
   function wordSuggestionTarget() {

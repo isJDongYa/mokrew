@@ -39,7 +39,7 @@ export function planWordInsertion(context: WordEditingContext, data: Fields, mut
     ? list(context.model.blocks).findIndex(item=>item.id===mutation.paragraphId) : -1;
 
   return function focusInsertion(revision: number, changed: boolean, explicit: boolean): WordHistorySelection | undefined {
-    const { wordEditable, app, lifetime, documentRoot, reveal } = context;
+    const { wordEditable, app, lifetime, documentRoot } = context;
     const { wordNodes } = context.paragraphs;
     const local = (caption: Caption) => officeLabel(app, caption);
     let placed: WordHistorySelection | undefined;
@@ -47,11 +47,11 @@ export function planWordInsertion(context: WordEditingContext, data: Fields, mut
       const after = wordParagraphSelection(id, offset, offset);
       placed = after;
       const focus = () => {
-        if (!lifetime.aborted && context.document?.revision === revision && wordEditable() && wordNodes.has(id)) reveal(after);
+        if (!lifetime.aborted && context.document?.revision === revision && wordEditable() && wordNodes.has(id)) context.place(after,true);
       };
       if (dialog) dialog.addEventListener('close', focus, { once: true });
       else if (dialog === null) focus();
-      else reveal(after);
+      else context.place(after,true);
     }
     const settings = () => host.querySelector('dialog.word-settings[open]');
     if (changed && !data.direction && !explicit) {

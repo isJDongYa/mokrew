@@ -1,0 +1,160 @@
+import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { element } from '@mokrew/workbench/ui/elements';
+import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
+import { readWordFieldProfile } from '@mokrew/document/ui/word-field-profile';
+import { wordFieldPagination, settleWordPagination, type WordPaginationReport } from './word/render/word-field-pagination.js';
+import type { WordControlSelection } from './word-control-design.js';
+import type { WordEditingContext } from './word-editing.js';
+import type { WordPaperFocus } from './word-selection-target.js';
+
+type FieldLayout = {
+  scope: Fields & { id: string; workspace?: string };
+  wordFocus: WordPaperFocus;
+  readonly pages: HTMLElement[];
+  readonly viewId: string;
+  renderWordPapers(word: Fields, viewport: HTMLElement, markup: boolean, printing: boolean, deferredImages: boolean): HTMLElement[];
+  content(): void;
+  syncRibbon(): void;
+  focusMissingReference(field: HTMLElement): void;
+};
+
+export function createWordFieldController(context: WordEditingContext, layout: FieldLayout) {
+  const { app, tab, host, documentRoot, wordEditable } = context;
+  const { scope, wordFocus, renderWordPapers, content, syncRibbon } = layout;
+  const local = (caption: Caption) => officeLabel(app, caption);
+  let codes = false;
+  let indexMarks = false;
+  let designMode = false;
+
+  function selectedWordControls() {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed || !documentRoot.contains(selection.anchorNode)
+        || !documentRoot.contains(selection.focusNode)) return [];
+    const range=selection.getRangeAt(0);
+    const targets=[...documentRoot.querySelectorAll<HTMLElement>('.office-page:not(.word-measure) [data-word-control-id]')];
+    return [...new Set(targets.filter(node=>range.intersectsNode(node)).map(node=>node.dataset.wordControlId!))];
+  }
+
+  function isWordPageField(field: Fields): boolean {
+    return /^(?:PAGE|PAGEREF|NUMPAGES|SECTION|SECTIONPAGES)(?:\s|$)/iu.test(text(field.instruction));
+  }
+
+  function measure(value: Fields, markup: boolean) {
+    const surface = element('div', 'document-body office-print-measure');
+    surface.style.width = '1640px';
+    surface.setAttribute('aria-hidden', 'true');
+    host.append(surface);
+    try {
+      const pages = renderWordPapers(value, surface, markup, true, true);
+      return wordFieldPagination(pages, list(value.sections));
+    } finally { surface.remove() }
+  }
+
+  async function settle(command: Fields): Promise<Fields> {
+    await context.commitInline();
+    const document = context.document;
+    if (!document || !wordEditable()) throw new Error(local(['请在编辑模式更新 Word 域', 'Update Word fields in editing mode']));
+    const word = context.model;
+    const fieldIds = Array.isArray(command.fieldIds) ? new Set(command.fieldIds) : undefined;
+    const affectedFields = list(word.fields).filter(field => isWordPageField(field) && (!fieldIds || fieldIds.has(field.id)));
+    if (command.kind === 'word.refreshFields' && !affectedFields.length) return command;
+    const rebuild = command.kind === 'word.insertHeadingContents' || command.kind === 'word.refreshReferencedContents'
+      || command.kind === 'word.updateHeadingContents' && command.scope === 'all';
+    const contentsRows = new Set(list(word.contentsTables).filter(table => table.id === command.tableId)
+      .flatMap(table => Array.isArray(table.paragraphIds) ? table.paragraphIds.map(text) : []));
+    const revision = document.revision;
+    const markup = context.review.mode === 'markup';
+    const initial = measure(word, markup);
+    let failure: WordPaginationReport | undefined;
+    const result = await settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
+      rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
+        const reply = await context.read({ view: 'word-field-layout', viewId:layout.viewId,command: candidate });
+        if (context.lifetime.aborted || reply.document.revision !== revision || context.document?.revision !== revision || !wordEditable()) {
+          throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
+        }
+        return measure(obj(reply.content.word), markup);
+      }, report => { if (report.status !== 'stable') failure=report });
+    if (!result) {
+      const pass = failure?.passes.at(-1);
+      const rounds = failure?.passes.length;
+      // Rebuilding the contents replaces its generated paragraphs. Report
+      // the source field, not just the first headings displaced by the loop.
+      const sourceIds = rebuild ? list(word.fields)
+        .filter(field => contentsRows.has(text(field.paragraphId)) && /^TOC(?:\s|$)/iu.test(text(field.instruction)))
+        .map(field => text(field.id)) : [];
+      const ids = [...new Set([...sourceIds, text(command.tableId), ...(pass?.fields ?? []),
+        ...(pass?.paragraphs ?? [])].filter(Boolean))].slice(0,3).join(', ');
+      const cause = failure?.status === 'cycle'
+        ? local(['分页出现周期为 ' + failure.cycleLength + ' 的循环', 'Page layout repeated every ' + failure.cycleLength + ' passes'])
+        : local(['分页尚未稳定', 'Pagination did not stabilize']);
+      const reason = local([cause + '，已试算 ' + rounds + ' 轮，域未保存。',
+        cause + ' after ' + rounds + ' passes. Field changes were not saved.']);
+      throw Object.assign(new Error(reason + (ids ? ' ' + ids : '')), { code:'docx-pagination-unstable', pagination:failure });
+    }
+    return result;
+  }
+
+  const design: WordControlSelection = {
+    get active() { return designMode },
+    selectedControl: () => wordFocus.control?.isConnected ? wordFocus.control.dataset.wordControlId : undefined,
+    selectedControls: selectedWordControls,
+    selectedGroup: () => wordFocus.group?.isConnected ? wordFocus.group.dataset.wordGroupId : undefined,
+    toggle: () => {
+      designMode = !designMode;
+      // Switching label visibility must not discard the caret, its owning
+      // control or the cell under edit by replacing the entire paper.
+      const controls = list(context.model.contentControls);
+      for (const node of documentRoot.querySelectorAll<HTMLElement>('[data-word-control-id]')) {
+        const owner = controls.find(c=>c.contentControlId===node.dataset.wordControlId);
+        if (designMode && owner) node.dataset.wordControlDesign=text(owner.title)||text(owner.type);
+        else delete node.dataset.wordControlDesign;
+      }
+      syncRibbon();
+    },
+  };
+
+  return {
+    get codes() { return codes },
+    get indexMarks() { return indexMarks },
+    design, isWordPageField, settle,
+    toggleIndex:()=>{indexMarks=!indexMarks;content()},
+    locateField(id: string) {
+      const field=documentRoot.querySelector<HTMLElement>('[data-word-field-id="'+CSS.escape(id)+'"]');
+      if (!field) return;
+      field.scrollIntoView({block:'center'});
+      if (field.dataset.wordMissingReference) layout.focusMissingReference(field);
+      else context.selection.selectWord(field);
+    },
+    toggle: () => { codes = !codes; content() },
+    chooseConcordance(apply: (source: Fields) => Promise<void>) {
+      const revision=context.document?.revision;
+      openPathPicker(app,{
+        kind:'file',title:local(['选择索引自动标记对照表','Choose index concordance']),workspace:scope.workspace,accept:app.tr('confirm'),
+        confirm:async ([path])=>{
+          if(!/\.docx$/iu.test(path))throw new Error(local(['请选择 DOCX 文档','Choose a DOCX document']));
+          const source=await app.api<{ id: string }>('document.open',{...scope,path,editor:Boolean(tab.localFile)});
+          if(source.id===scope.id)throw new Error(local(['请选择另一份 DOCX 文档','Choose another DOCX document']));
+          const result=await app.api<{content:Fields}>('document.preview',{...scope,id:source.id,reviewMode:'final'});
+          if(context.lifetime.aborted||!wordEditable()||revision!==context.document?.revision)
+            throw new Error(local(['文档已更改，请重新自动标记','Document changed. Restart AutoMark.']));
+          await apply(obj(result.content.word));
+        },
+      });
+    },
+
+    async paginateReference(source: Fields) {
+      const response = await context.read({ view: 'word-referenced-document', ...source });
+      return measure(obj(response.content.word), false);
+    },
+    refresh(ids?: string[]): Fields {
+      return {
+        kind: 'word.refreshFields',
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        userProfile: readWordFieldProfile(),
+        ...(ids ? { fieldIds: ids } : {}),
+        ...(layout.pages.length ? { pagination: wordFieldPagination(layout.pages, list(context.model.sections)) } : {}),
+      };
+    },
+  };
+}
