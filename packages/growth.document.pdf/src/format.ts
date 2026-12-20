@@ -285,7 +285,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if(access?.copy===false)throw new Error('当前 PDF 的用户权限不允许导出内容。');
         const frozen=ast??await readOnlyTree(source);
         const {exportPdfText}=await import('./engine/pdfRuntime/document/pdfTextExport.js');
-        return exportPdfText(frozen,request.pageNumbers,request.textFormat,{filePath:source.name,...engineOptions,signal});
+        return exportPdfText(frozen,request.pageNumbers,request.textFormat,{filePath:source.name,...engineOptions,signal},request.textOrder,request.nativeTextOnly);
       }
       if (request.view==='pdf-output-tables') {
         if(access?.copy===false) throw new Error('当前 PDF 的用户权限不允许导出内容。');

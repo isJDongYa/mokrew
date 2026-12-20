@@ -9,8 +9,10 @@ const maxBytes=48*1024*1024;
 
 // Source positions, glyph intervals and line separators are measured in the
 // same reading-order traversal. No extraction from serialized or displayed text.
-export async function exportPdfText(ast:Ast,selection:unknown,format:unknown,options:Options){
+export async function exportPdfText(ast:Ast,selection:unknown,format:unknown,options:Options,order:unknown='reading',nativeOnly:unknown=false){
   if(format!=='structured'&&format!=='plain')throw new RangeError('不支持的 PDF 文字导出格式');
+  if((order!=='reading'&&order!=='drawing'&&order!=='geometry')||typeof nativeOnly!=='boolean')
+    throw new RangeError('PDF 文字顺序或来源无效');
   const requested=selection??Array.from({length:ast.pages.length},(_,index)=>index+1);
   if(!Array.isArray(requested)||!requested.length||
      requested.some(page=>!Number.isSafeInteger(page)||page<1||page>ast.pages.length))throw new RangeError('PDF 文字导出页码无效');
@@ -20,7 +22,7 @@ export async function exportPdfText(ast:Ast,selection:unknown,format:unknown,opt
   for(const page of selected){
     if(pages.length||skipped.length)await new Promise<void>(resolve=>setImmediate(resolve));
     options.signal?.throwIfAborted();
-    const result=readPdfSemanticAst(ast,{scope:'text',page,glyphDetails:format==='structured'},
+    const result=readPdfSemanticAst(ast,{scope:'text',page,order,...(nativeOnly?{sourceType:'native'}:{}),glyphDetails:format==='structured'},
       {...options,readOnly:true,exportText:format});
     if(!('items' in result))throw new Error('PDF 文字导出没有返回页数据。');
     const data=rows(result.items)[0];
@@ -59,5 +61,5 @@ export async function exportPdfText(ast:Ast,selection:unknown,format:unknown,opt
     for(const data of pages)for(const block of rows(data.paragraphs))block.region=regions.get(data.page+'/'+String(block.id));
   }
   return {schema:'mokrew.pdf.text/1',format,documentId:ast.documentId,revision:ast.revision,sourceDigest:ast.source.digest,
-    offsetUnit:'utf16',order:'reading',selected,pages,skipped,unresolved,complete:!skipped.length&&!unresolved.length};
+    offsetUnit:'utf16',order,...(nativeOnly?{sourceType:'native'}:{}),selected,pages,skipped,unresolved,complete:!skipped.length&&!unresolved.length};
 }

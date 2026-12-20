@@ -306,6 +306,7 @@ import { createPdfOcrPanel, pdfPageRange, showPdfRegionText } from './pdf-ocr-pa
 import { showPdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfOcrBox, PdfOcrResult } from './pdf-ocr-panel.js';
+import { showPdfTextExport,type TextSelection } from './pdf-text-output.js';
 import { showPdfImageOutput, showPdfPageCapture } from './pdf-image-output.js';
 import { createPdfScanPanel } from './pdf-scan-panel.js';
 import type { ScanExport, ScanPrepared, ScanPreview } from './pdf-scan-panel.js';
@@ -8973,6 +8974,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           await flushPdfFieldValue();
           openPdfImageOutput([pdf],undefined,true);
         }),
+        extractText:obj(snapshot.pdfAccess).copy===false?undefined:async()=>{
+          await flushPdfFieldValue();
+          const owner=document,signal=request?.signal;
+          if(!owner||!signal)return;
+          const selected=selectedPdfPages();
+          showPdfTextExport(app,owner.name,selected.length?selected:[pdf],number(snapshot.pageCount),signal,async(params,cancel)=>{
+            const result=await get({view:'text',textFormat:'structured',...params},cancel);
+            if(owner.id!==document?.id||owner.revision!==document.revision||owner.revision!==result.document.revision)
+              throw new Error(local(['PDF 已修改，请重新提取。','The PDF changed. Extract text again.']));
+            return result.content as TextSelection;
+          },downloadOfficeAsset);
+        },
         exportPageText: () => {
           const pages = selectedPdfPages();
           return exportPdf('text', { pageNumbers: pages.length ? pages : [pdf] });

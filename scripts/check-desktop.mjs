@@ -2924,6 +2924,7 @@ try {
       pdfPlanSize: ['./check-pdf-page-plans-desktop.mjs','pageFixtures','size'],
       pdfPlanStitch: ['./check-pdf-page-plans-desktop.mjs','pageFixtures','stitch'],
       pdfPlanSplit: ['./check-pdf-page-plans-desktop.mjs','pageFixtures','split'],
+      pdfWordOutput: ['./check-pdf-word-output-desktop.mjs','wordFixtures','checkWordOutput'],
       pdfReaderState: ['./check-pdf-reader-state-desktop.mjs','readerStateFixtures','checkReaderState'],
       pdfScope: ['./check-pdf-scope-desktop.mjs','pdfScopeFixtures','checkPdfScopeDesktop'],
       pdfPageCapture: ['./check-pdf-page-capture-desktop.mjs','pdfPageCaptureFixtures','checkPdfPageCaptureDesktop'],

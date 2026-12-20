@@ -102,6 +102,7 @@ export type PdfReviewTools = {
   composeScan: () => void;
   scanCopy?: () => void;
   exportPageText: () => Promise<void>;
+  extractText?: () => Promise<void>;
   translateSelection?: () => void;
   cutSelection?: () => void;
   pasteText?: () => void;

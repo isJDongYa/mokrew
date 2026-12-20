@@ -1413,6 +1413,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         {disabled:!review?.previewOffice}),
       tools.action(['批量转换','Batch conversion'],'files',()=>review?.batchOutput?.('office'),{disabled:!review?.batchOutput}),
       tools.action(['当前页转图片', 'Export current page as image'], 'file-image', () => tools.app.act(() => output('page-image'))),
+      tools.action(['提取文字','Extract text'],'text-select',()=>tools.app.act(()=>review?.extractText?.()),{disabled:!review?.extractText}),
       tools.action(['导出全文纯文本', 'Export full text'], 'file-text', () => tools.app.act(() => output('text'))),
       tools.action(['导出结构化文字', 'Export structured text'], 'file-code', () => tools.app.act(() => output('structured'))),
       tools.action(['保存 PDF/A 副本', 'Save PDF/A copy'], 'archive', () => tools.app.act(() => review?.conformanceCopy?.()),
