@@ -852,6 +852,8 @@ try {
       qrBgGallery: ['./check-docx-background-desktop.mjs','normal','gallery'],
       qrBgPresets: ['./check-docx-background-desktop.mjs','normal','presets'],
       qrBgCustom: ['./check-docx-background-desktop.mjs','normal','custom'],
+      nativeInsertWatermark: ['./check-docx-background-desktop.mjs','normal','menuWatermark'],
+      nativeInsertRemoveWatermark: ['./check-docx-background-desktop.mjs','multi','remove'],
       qrBgRemove: ['./check-docx-background-desktop.mjs','multi','remove'],
       qrInputBreak: ['./check-docx-input-command-desktop.mjs','fixtures','qrInputBreak'],
       qrStopTest: ['./check-docx-restrictions-desktop.mjs','fixtures','qrStopTest'],

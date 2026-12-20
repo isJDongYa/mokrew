@@ -13,7 +13,10 @@ const close=(first,second,eps=.8)=>assert.ok(Math.abs(first-second)<eps,first+' 
 export async function checkCanvas(c){
   const key=process.env.MOKREW_DOCX_SCENARIO;
   const {d,t,note,draw,list,wait,history,bounds}=await session(c,key);
-  await c.resize(1730,995);
+  // Keep the native page's pointer capture when taking a shot during a drag.
+  if(key==='nativeInsertCanvas')await c.call('Emulation.clearDeviceMetricsOverride');
+  else await c.resize(1730,995);
+  await d.idle();
   const first=await list();
   const state=async()=>{
     const ids=await list(),added=ids.filter(id=>!first.includes(id));

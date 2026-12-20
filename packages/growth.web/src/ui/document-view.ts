@@ -4604,6 +4604,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (shapes) entries.push({section:insert,group:local(pictures),label:local(['插入画布…','Insert canvas…']),
         disabled:shapes.disabled,run:()=>placeWordTextBox(false,wordCanvasDrawing(tools))});
       nativeInsert(['插入艺术字','Insert WordArt'],['艺术字','WordArt'],pictures);
+      const word=obj(snapshot.word);
+      const watermark=local(['水印','Watermark']);
+      const gallery=commands.find(item=>item.section===local(['设计','Design']) && item.label===watermark);
+      if (gallery) {
+        const hasMarks=list(word.sections).some(section=>list(section.headers).some(header=>list(header.watermarks).length));
+        entries.push({...gallery,section:insert,group:watermark,label:local(['插入水印…','Insert watermark…'])},
+          {section:insert,group:watermark,label:local(['删除文档中的水印','Remove document watermarks']),
+            disabled:gallery.disabled||!hasMarks,run:()=>app.act(()=>tools.dispatch({kind:'word.setSectionWatermark',watermark:'remove'}))});
+      }
       nativeInsert(['插入图表','Insert chart'],['图表…','Chart…']);
       nativeInsert(['插入对象','Insert object'],['对象…','Object…']);
       nativeInsert(['书签','Bookmark'],['书签…','Bookmark…']);
@@ -4688,7 +4697,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       });
       native(['标尺','Ruler'],show('ruler'),()=>toggle('ruler'));
       native(['显示段落标记','Show paragraph marks'],show('marks'),()=>toggle('marks'));
-      const word=obj(snapshot.word);
       const restricted=!!word.trackChanges||!!obj(obj(word.settings).documentProtection).enforcement;
       const storyUnavailable=restricted||!wordEditable()||wordWebEditing||outlineTools.enabled()||paperInput.composing;
       native(['页眉页脚','Header and footer'],!!wordStoryEdit,()=>{

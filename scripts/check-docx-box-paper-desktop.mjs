@@ -48,7 +48,9 @@ async function open(context,id,memoryClipboard,fixture){
   const input=fixture?fixture(source):source,zip=unzipSync(input);
   if(fixture){writeFileSync(path,input);if(out)writeFileSync(join(out,'box-input.docx'),input)}
   const clip=memoryClipboard??await installMemoryClipboard(context);
-  await context.resize(1760,980);await d.scenario(name);
+  if(['nativeInsertHorizontal','nativeInsertVertical'].includes(process.env.MOKREW_DOCX_SCENARIO))await context.call('Emulation.clearDeviceMetricsOverride');
+  else await context.resize(1760,980);
+  await d.scenario(name);
   const original=await d.word(),records=[];
   const note=(step,extra={})=>{records.push({step,...extra});d.record('box-paper',null,{name,id,initialHash,records})};
   const key=async(k,modifiers=0)=>{await d.press(k,k,{Escape:27,Enter:13,ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,Backspace:8,Delete:46}[k],modifiers);await d.idle()};
