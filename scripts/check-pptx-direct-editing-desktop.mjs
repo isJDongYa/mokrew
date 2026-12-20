@@ -203,30 +203,46 @@ export async function checkPptxDirectEditingDesktop(context) {
   await shot('pptx-033-rotated-resize-cursors');
   passed('PPTX-033 rotated cursor and all eight resize handles');
 
-  await hit('reselect the rotated text shape', shape('4'));
-  const glyph = await evaluate(`(() => {
-    const run = ${ui(shape('4') + ' [data-slide-text-offset]')};
-    const node = run.firstChild;
-    const letter = document.createRange();
-    letter.setStart(node, 8);
-    letter.setEnd(node, 9);
-    const rect = letter.getBoundingClientRect();
-    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-    const caret = document.caretPositionFromPoint(x, y);
-    return { point: { x, y }, position: caret?.offsetNode === node ? caret.offset : -1 };
-  })()`);
-  assert.ok(glyph.position >= 7);
   const inline = shape('4') + ' ' + slideTextEditor;
-  await clickOn(shape('4'), glyph);
-  await shown(inline, 'a single click on a rotated glyph enters the inline editor');
-  assert.equal(await evaluate(`getComputedStyle(${ui(activeBorder)}).display`), 'none');
-  await until(() => evaluate(`document.activeElement === ${ui(inline)} && window.getSelection().isCollapsed
-    && window.getSelection().anchorOffset === ${glyph.position}`), 'anchor the typing caret to the clicked styled glyph');
+  const defocus = () => clickOn('.slide-status-tools:not([hidden]) input[data-zoom]');
+  // A click is delivered in whole CSS pixels. The exact middle of the glyph
+  // straddles two caret positions, especially on a rotated Retina surface.
+  // Exercise both halves with the same integer points for hit testing and input.
+  const enterGlyph = async (position, fraction) => {
+    await hit('reselect the rotated text shape', shape('4'));
+    const glyph = await evaluate(`(() => {
+      const node = ${ui(shape('4') + ' [data-slide-text-offset]')}.firstChild;
+      const caretCenter = offset => {
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.collapse(true);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      };
+      const start = caretCenter(8), end = caretCenter(9);
+      const x = Math.round(start.x + (end.x - start.x) * ${fraction});
+      const y = Math.round(start.y + (end.y - start.y) * ${fraction});
+      const caret = document.caretPositionFromPoint(x, y);
+      return { point: { x, y }, position: caret?.offsetNode === node ? caret.offset : -1 };
+    })()`);
+    assert.equal(glyph.position, position, JSON.stringify(glyph));
+    await clickOn(shape('4'), glyph);
+    await shown(inline, 'a single click on a rotated glyph enters the inline editor');
+    assert.equal(await evaluate(`getComputedStyle(${ui(activeBorder)}).display`), 'none');
+    await until(() => evaluate(`document.activeElement === ${ui(inline)} && window.getSelection().isCollapsed
+      && window.getSelection().anchorOffset === ${position}`), 'anchor the typing caret at offset ' + position);
+    return position;
+  };
+  await enterGlyph(8, .25);
+  await defocus();
+  await until(() => evaluate(`!${ui(inline)}`), 'leave the first caret without a change');
+  await settle();
+  const position = await enterGlyph(9, .75);
   const previous = (await object('4')).text;
-  const edited = previous.slice(0, glyph.position) + '✓' + previous.slice(glyph.position);
+  const edited = previous.slice(0, position) + '✓' + previous.slice(position);
   await call('Input.insertText', { text: '✓' });
   await shot('pptx-078-click-and-type');
-  await clickOn('.slide-status-tools:not([hidden]) input[data-zoom]');
+  await defocus();
   await until(async () => (await object('4')).text === edited, 'commit in-place typing at the original glyph offset');
   const history = action => hit(action, '.office-quick-actions button[aria-label="' + action + '"]:not(:disabled)');
   await history('撤销');
