@@ -5346,3 +5346,104 @@ export async function checkAuthorExchange(ctx){
   assert.ok(!named('nd-route')&&!named('nd-note-box'));
   await shot('pdf-xfdf-filtered-reopen');
 }
+
+export const singleSharedImage=[F];
+const placement=async ctx=>(await preview(ctx)).pages[0].images.map(image=>({
+  matrix:image.transform.map(v=>Number(v.toFixed(4))),opacity:image.opacity??1,
+}));
+async function pickLayerImage(ctx,x,y,file){
+  const [width,height]=file===A?[510,380]:[520,370];
+  await paperMouse(ctx,x,y,1,width,height);
+  await ctx.until(()=>ctx.evaluate('Boolean('+ctx.ui('.pdf-image-transform')+'&&'+ctx.ui(tab('图片格式'))+')'),'select an independent image occurrence');
+  await ctx.hit('picture format',tab('图片格式'));
+}
+export async function checkPictureAxis(ctx){
+  const {hit,shot}=ctx;
+  await editReady(ctx,A,1);
+  const before=await placement(ctx);
+  const labels=async()=>(await textItems(ctx)).map(({text,x,y,rotation})=>({text,x,y,rotation}));
+  const old=await labels();
+  const verify=async matrix=>{
+    const image=(await placement(ctx))[0];
+    console.log('PDF local axes',image);
+    assert.deepEqual(image.matrix,matrix);
+    assert.deepEqual(await labels(),old);
+  };
+  const rotated=[0,230,-60,0,177,67],flipped=[0,-230,-60,0,177,297];
+  await pickLayerImage(ctx,224,154,A);
+  await hit('rotate before flipping',ribbon('逆时针旋转图片')+':enabled');
+  await readyStep(ctx,1);await verify(rotated);
+  await shot('pdf-axis-rotated');
+  await pickLayerImage(ctx,145,120,A);
+  await hit('flip local horizontal axis',ribbon('水平翻转图片')+':enabled');
+  await readyStep(ctx,2);await verify(flipped);
+  await shot('pdf-axis-flipped');
+  await historyStep(ctx,'撤销',1);await verify(rotated);
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await placement(ctx),before);
+  await historyStep(ctx,'重做',1);await verify(rotated);
+  await historyStep(ctx,'重做',2);await verify(flipped);
+  await saveCopy(ctx,A,'pdf-local-axes');
+  await verify(flipped);
+  await shot('pdf-axis-reopen');
+}
+export async function checkPictureOpacity(ctx){
+  const {hit,until,evaluate,ui,valueOf,shot,project}=ctx;
+  await editReady(ctx,F,1);
+  const old=await placement(ctx),source=readFileSync(join(project,F));
+  const field=prop('不透明度（%）');
+  const pick=async(x,value)=>{
+    await pickLayerImage(ctx,x,210,F);
+    await until(()=>evaluate(ui(bar+'.pdf-context-summary')+'?.textContent.includes("不透明度 '+value+'%")'),'reflect the selected image in the context bar');
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    await hit('inspect image opacity',ribbon('图片不透明度')+':enabled');
+    await until(()=>evaluate(ui(field)+'?.valueAsNumber==='+value),'image opacity '+value);
+  };
+  await pick(83,100);
+  await valueOf(field,'40');
+  await key(ctx,'Escape',27);
+  assert.deepEqual(await placement(ctx),old);
+  assert.equal(await cursor(ctx),0);
+  assert.deepEqual(readFileSync(join(project,F)),source);
+  await pick(83,100);
+  await valueOf(field,'40');
+  await submitProperty(ctx);
+  await readyStep(ctx,1);
+  const expected=old.map((item,i)=>i?item:{...item,opacity:.4});
+  assert.deepEqual(await placement(ctx),expected);
+  await pick(293,100);
+  await shot('pdf-opacity-second-full');
+  await valueOf(field,'20');
+  await key(ctx,'Escape',27);
+  await pick(83,40);
+  await shot('pdf-opacity-first-40');
+  await key(ctx,'Escape',27);
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await placement(ctx),old);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await placement(ctx),expected);
+  await saveCopy(ctx,F,'pdf-local-opacity');
+  assert.deepEqual(await placement(ctx),expected);
+  await shot('pdf-opacity-reopen');
+}
+export async function checkImageCenter(ctx){
+  const {until,ui,evaluate,call,shot}=ctx;
+  await editReady(ctx,F,1);
+  const old=await placement(ctx);
+  await paperMouse(ctx,85,210,1,520,370);
+  await until(()=>evaluate('Boolean('+ui('.pdf-image-transform')+')'),'first image handles');
+  const r=await evaluate(ui(stage(1)+' .pdf-surface')+'.getBoundingClientRect().toJSON()');
+  const drag=(type,x)=>call('Input.dispatchMouseEvent',{type,x:r.left+r.width*x/520,y:r.top+r.height*(1-210/370),button:'left',
+    buttons:type==='mouseReleased'?0:1,clickCount:type==='mouseMoved'?0:1});
+  await drag('mousePressed',85);
+  await drag('mouseMoved',244);
+  await until(()=>evaluate('Boolean('+ui('.pdf-alignment-guides line[x1="500"][x2="500"]')+')'),'snap on the page center');
+  await shot('pdf-guide-page-center');
+  await drag('mouseReleased',244);
+  await until(()=>evaluate('!'+ui('.pdf-alignment-guides')),'clear alignment guide on release');
+  await readyStep(ctx,1);
+  const current=await placement(ctx);
+  assert.equal(current[0].matrix[4]+current[0].matrix[0]/2,260);
+  assert.deepEqual(current[1],old[1]);
+  await shot('pdf-guide-released');
+  await historyStep(ctx,'撤销',0);assert.deepEqual(await placement(ctx),old);
+  await historyStep(ctx,'重做',1);assert.deepEqual(await placement(ctx),current);
+  await saveCopy(ctx,F,'pdf-local-center');assert.deepEqual(await placement(ctx),current);
+}
