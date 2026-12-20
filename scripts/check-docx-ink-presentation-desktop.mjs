@@ -1,3 +1,4 @@
+import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,15 @@ export async function checkDocxInkPresentation(context) {
     await until(() => evaluate('Boolean(' + ui('.document-body[data-word-paper-editor]') + ')'), 'the reopened native paper is ready to select text');
     await hit('activate requested Word ribbon', `[role=tab][aria-label="${tab}"]`);
   };
-  async function verifyOrder() {
+  const d=localDocxDriver(context),orders=[];
+  const capture=()=>evaluate('('+function(){
+    const s=getSelection();
+    if(!s?.rangeCount)return;
+    const p=node=>node?.parentElement?.closest('[data-paragraph]')?.dataset.paragraph;
+    return {text:s.toString(),anchor:p(s.anchorNode),start:s.anchorOffset,focus:p(s.focusNode),end:s.focusOffset};
+  }+')()');
+  async function verifyOrder(stage) {
+    const original=readFileSync(path),before=await d.word(),cursor=await d.status();
     const points = await evaluate(`(() => {
       const paragraphs = [...document.querySelectorAll('${page} p[data-paragraph]')];
       const textNode = prefix => {
@@ -49,19 +58,34 @@ export async function checkDocxInkPresentation(context) {
       await shot('docx-presentation-selection-diagnostic');
       throw error;
     });
+    const selection=await capture();
+    assert.ok(selection.anchor&&selection.focus);
     await hit('open the selection presentation preview', '.document-ribbon button[aria-label="演示页序预览"]');
     await until(() => evaluate(`Boolean(${ui(preview + ' [data-word-presentation-page="1"]')})`), 'the first presentation page paints');
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${preview} [data-word-presentation-target]'), node => node.textContent)`),
       ['1. Survey intake', '2. Signal handover']);
     assert.equal(await evaluate(`${ui(preview + ' article p')}.textContent`), 'North embankment recorded');
+    await shot('order-'+stage+'-first');
     await click(preview + ' [data-word-presentation-target="2"]');
     assert.deepEqual(await evaluate(`Array.from(${ui(preview + ' article')}.children, node => node.textContent)`),
       ['Signal handover', 'Release approved']);
     assert.ok(!(await evaluate(`${ui(preview)}.textContent`)).includes('outside selection'));
-    await click(preview + ' button[aria-label="关闭"]');
+    await shot('order-'+stage+'-second');
+    if(stage==='initial')await click(preview+' button[aria-label="关闭"]');
+    else await d.press('Escape','Escape',27);
+    await until(()=>evaluate('!'+ui(preview)),'close local order preview');
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+    const after=await capture(),state=await d.status();
+    orders.push({stage,selection,after,cursor:state.cursor,dirty:state.dirty});
+    writeFileSync(join(savedChecklistSamples,'presentation-order.json'),JSON.stringify(orders,null,2)+'\n');
+    assert.deepEqual(after,selection);
+    assert.deepEqual([state.cursor,state.dirty,state.revision],[cursor.cursor,cursor.dirty,cursor.revision]);
+    assert.deepEqual((await d.word()).blocks,before.blocks);
+    assert.deepEqual(readFileSync(path),original);
+    await shot('order-'+stage+'-restored');
   }
   await openRibbon('视图');
-  await verifyOrder();
+  await verifyOrder('initial');
     await hit('Open command tab','[data-office-tab="review"]');
     await clickWordRibbon(context,'button[aria-label="画笔"]');
   await hit('show real pen surface', '.document-ribbon button[aria-label="插入墨迹"]');
@@ -158,7 +182,7 @@ export async function checkDocxInkPresentation(context) {
   await shot('docx-43-native-pen-reopened');
   passed('DOCX-E184','UI-J080');
   await openRibbon('视图');
-  await verifyOrder();
-  passed('DOCX-E288');
+  await verifyOrder('reopened');
+  passed('DOCX-E288','UI-T293');
   await toggleMax(false);
 }
