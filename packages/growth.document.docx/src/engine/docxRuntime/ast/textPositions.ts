@@ -5,9 +5,9 @@ export { mapWordPoint } from '@mokrew/document/docx/positions';
 type Command = { kind: string; paragraphId?: string; nextParagraphId?: string; newParagraphId?: string;
   startOffset?: number; endOffset?: number; text?: string; expectedText?: string;
   startParagraphId?: string; endParagraphId?: string; targetParagraphId?: string; targetOffset?: number;
-  replacement?: string; ranges?: readonly (Omit<Command, 'kind' | 'ranges'> & { expected?: string })[];
+  replacementCandidate?: boolean; replacement?: string; ranges?: readonly (Omit<Command, 'kind' | 'ranges'> & { expected?: string })[];
   target?: { storyId?: string; tableId?: string; rowId?: string; cellId?: string; kind?: string } };
-type Word = { blocks: readonly unknown[] };
+type Word = { blocks: readonly unknown[]; trackChanges?: boolean };
 const ranges = new Set(['word.editTextSelection', 'word.splitAtSelection', 'word.setRunFormat',
   'word.replaceTextAsRevision', 'word.transformText', 'word.joinParagraphs']);
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -38,9 +38,11 @@ export function graphemePageEnd(text:string, start:number, maximum:number) {
 export function checkTextTarget(word: Word, command: Command) {
   const { kind, startOffset: start, endOffset: end, target, expectedText } = command;
   if (kind === 'word.replaceFoundRanges') {
+    if (word.trackChanges) throw new Error('Stop tracking changes before replacing DOCX search results');
     if (!Array.isArray(command.ranges) || command.ranges.length > 20_000) throw new TypeError('Invalid Word replacement preview');
     for (const range of command.ranges) {
       if (!range || typeof range !== 'object') throw new TypeError('Invalid Word replacement range');
+      if (range.replacementCandidate === false) throw new Error('This DOCX search result is read-only');
       checkTextTarget(word, { kind:'word.editTextSelection', paragraphId:range.paragraphId, target:range.target,
         expectedText:range.expectedText, startOffset:range.startOffset, endOffset:range.endOffset, text:command.replacement });
     }

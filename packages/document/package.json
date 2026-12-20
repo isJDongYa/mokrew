@@ -163,6 +163,10 @@
       "types": "./src/docx/table-designs.ts",
       "default": "./dist/docx/table-designs.js"
     },
+    "./docx/search": {
+      "types": "./src/docx/search.ts",
+      "default": "./dist/docx/search.js"
+    },
     "./docx/word-statistics": {
       "types": "./src/docx/word-statistics.ts",
       "default": "./dist/docx/word-statistics.js"

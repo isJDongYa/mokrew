@@ -1,3 +1,4 @@
+import { wordSearchNeedle, wordSearchRanges, escapeWordSearch } from '@mokrew/document/docx/search';
 import { button, element, input } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
@@ -19,7 +20,6 @@ export const decodeWordFindQuery = (value: string) => value.replace(/\^([tpl^])/
   p: paragraphBreak, t: '\t', l: '\n', '^': '^',
 })[key.toLowerCase()]!);
 const matchedWord = (value: string) => /^[\p{L}\p{M}\p{N}_]$/u.test(value);
-const selectorEscape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 const displayMatch = (value: string) => value.replaceAll(paragraphBreak,' ¶ ').replace(/\t/gu,' ⇥ ').replace(/\n/gu,' ↵ ');
 
 export function wordFindFormatting(runs: { text: string; format: Fields }[], start: number, end: number): Fields | undefined {
@@ -43,27 +43,10 @@ function matchesFormat(source: WordSearchSource, start: number, end: number, for
   return Boolean(found && Object.keys(format).every(key => found[key] === format[key]));
 }
 
-// Keep both edges of every source grapheme. Combining marks may collapse
-// under NFC, and a wildcard must never leave half of an emoji selected.
-const graphemes = new Intl.Segmenter(undefined,{granularity:'grapheme'});
-function comparable(value: string, options: WordFindOptions, pattern = false) {
-  const starts:number[]=[], ends:number[]=[];
-  let text='';
-  for(const {segment:raw,index} of graphemes.segment(value)) {
-    if(options.skipSpaces && /^[\p{Zs}\u200b]$/u.test(raw))continue;
-    const ch=(!options.exactWidth && /^[\uff01-\uff5e\u3000]$/u.test(raw) ? raw.normalize('NFKC') : raw.normalize('NFC'));
-    if(options.skipPunctuation && /^\p{P}$/u.test(ch) && !(pattern && options.wildcard && '?*[]-'.includes(ch)))continue;
-    starts[text.length]=index;
-    text+=ch;
-    ends[text.length]=index+raw.length;
-  }
-  return {text,starts,ends};
-}
-
 function findExpression(needle: string, options: WordFindOptions) {
   // Wildcard mode disables the case checkbox but matches the pattern literally.
   const flags = options.wildcard || options.matchCase ? 'gu' : 'giu';
-  if (!options.wildcard) return new RegExp(selectorEscape(needle), flags);
+  if (!options.wildcard) return new RegExp(escapeWordSearch(needle), flags);
   let pattern = '', star = false;
   for (let i = 0; i < needle.length; i++) {
     const ch = needle[i]!;
@@ -81,13 +64,13 @@ function findExpression(needle: string, options: WordFindOptions) {
       pattern += '[' + values + ']';
       i = end;
     } else if (ch === ']') throw new RangeError(String(i + 1));
-    else pattern += selectorEscape(ch);
+    else pattern += escapeWordSearch(ch);
   }
   return new RegExp(pattern, flags);
 }
 
 export function wordFindMatches(groups: WordFindGroup[], query: string, options: WordFindOptions): WordFindHit[] {
-  const needle = comparable(decodeWordFindQuery(query), options, true).text;
+  const needle = wordSearchNeedle(decodeWordFindQuery(query),options);
   if (!needle || needle.length > 1024) return [];
   const result: WordFindHit[] = [];
   const matcher = findExpression(needle, options);
@@ -101,11 +84,7 @@ export function wordFindMatches(groups: WordFindGroup[], query: string, options:
     const content = group.paragraphs.map(source => source.text).join(paragraphBreak);
     let index = 0;
     let endIndex = 0;
-    const normalized = comparable(content, options);
-    for (const match of normalized.text.matchAll(matcher)) {
-      const start = normalized.starts[match.index];
-      const end = normalized.ends[match.index + match[0].length];
-      if(!match[0].length || start===undefined || end===undefined) continue;
+    for (const {start,end} of wordSearchRanges(content, matcher, options)) {
       if ((options.wholeWord || options.prefix) && matchedWord(content.slice(Math.max(0,start - 2), start).match(/.$/u)?.[0] ?? '')) continue;
       if ((options.wholeWord || options.suffix) && matchedWord(String.fromCodePoint(content.codePointAt(end) ?? 0))) continue;
       while (boundaries[index] && boundaries[index]!.end < start) index++;

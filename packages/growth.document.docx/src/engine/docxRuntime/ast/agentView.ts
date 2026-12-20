@@ -1,3 +1,4 @@
+import { literalWordSearch, wordSearchRanges } from '@mokrew/document/docx/search';
 import { checkDocxReadScope,type DocxReadAccess } from './access.js';
 import { wordLogicalRevisions, wordRevisionMembers } from '@mokrew/document/docx/revision-selection';
 import { docxReadScopes as scopes, docxReviewModes, wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
@@ -192,23 +193,21 @@ function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, sig
   return undefined;
 }
 
-function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], query: string, reviewMode:unknown, signal?: AbortSignal) {
-  const literal = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu');
+function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], request: Fields, signal?: AbortSignal) {
+  const exactWidth = request.exactWidth !== false;
+  const literal = literalWordSearch(request.query as string, request.matchCase === true, exactWidth);
   for (const entry of nodes) {
     signal?.throwIfAborted();
     if (entry.kind !== 'paragraph') continue;
     const { id, text } = entry.node;
-    for (const match of text.matchAll(literal)) {
-      signal?.throwIfAborted();
-      const startOffset = match.index;
-      const endOffset = startOffset + match[0].length;
+    for (const {start:startOffset,end:endOffset} of wordSearchRanges(text,literal,{exactWidth},signal)) {
+      const value = text.slice(startOffset,endOffset);
       const { tableId, rowId, cellId, storyId = 'word:story:body' } = entry.location;
       const before = Math.max(0, startOffset - 40), after = Math.min(text.length, endOffset + 40);
-      const editableBoundary = graphemeBoundary(text,startOffset) && graphemeBoundary(text,endOffset);
-      const restriction = !editableBoundary ? 'grapheme' : storyId !== 'word:story:body' ? 'story'
-        : textRestriction(entry.node,word,reviewMode);
-      yield { paragraphId: id, storyId, ...entry.location, startOffset, endOffset, text: match[0],
-        offsetUnit:'utf-16', expectedText:match[0], editableBoundary,
+      const restriction = storyId !== 'word:story:body' ? 'story'
+        : textRestriction(entry.node,word,request.reviewMode) ?? (word.trackChanges ? 'track-changes' : undefined);
+      yield { paragraphId: id, storyId, ...entry.location, startOffset, endOffset, text: value,
+        offsetUnit:'utf-16', expectedText:value, editableBoundary:true,
         replacementCandidate: !restriction, ...(restriction ? { restriction } : {}),
         target: { kind: 'paragraph', storyId, tableId, rowId, cellId },
         prefix: text.slice(before + Number(splitsCharacter(text, before)), startOffset),
@@ -657,7 +656,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   };
   if (scope === 'body') return arrayPage(word.blocks, offset, limit, summarizeBlock);
   if (scope === 'outline') return scanPage(headings(word), offset, limit);
-  if (scope === 'search') return scanPage(matches(walkSelected(ast, storyId as string | undefined,access), word, query as string,request.reviewMode,signal), offset, limit);
+  if (scope === 'search') return scanPage(matches(walkSelected(ast, storyId as string | undefined,access), word, request,signal), offset, limit);
   const normalized = (id as string).toLowerCase();
   if (scope === 'section') {
     const index = word.sections.findIndex(section => section.id.toLowerCase() === normalized);
@@ -762,6 +761,10 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
     if (!Object.hasOwn(wordReadSelectorSchema.properties,key))
       throw new TypeError('未知 Word 读取参数 ' + key);
   }
+  for (const key of ['matchCase','exactWidth']) {
+    if (request[key] !== undefined && (request.scope !== 'search' || typeof request[key] !== 'boolean'))
+      throw new TypeError('Word ' + key + ' 仅用于 search 查询，需为布尔值');
+  }
   if (request.reviewMode !== undefined && !docxReviewModes.some(mode => mode === request.reviewMode))
     throw new TypeError('Word reviewMode 只允许 ' + docxReviewModes.join('、'));
   checkDocxReference(request.nodeRef,snapshotKey,request.scope as string,request.id,request.storyId,request.reviewMode);
@@ -788,7 +791,7 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
   }
   let cellOffset=0;
   const cursorFor = (offset: number,cell=0) => String(offset) + (cell?'.'+cell:'') + '.' + sha256Hex(Buffer.from(JSON.stringify([
-    snapshotKey, ...(access?[access.id,access.scopes]:[]), request.scope, request.id, request.storyId, request.reviewMode, request.query, request.column, request.page,
+    snapshotKey, ...(access?[access.id,access.scopes]:[]), request.scope, request.id, request.storyId, request.reviewMode, request.query, request.matchCase, request.exactWidth, request.column, request.page,
     request.viewId, layout?.fingerprint, request.scope === 'selection' ? layout?.selection : undefined, offset, cell, request.dependencies,request.explainFormat,request.commentText,
     ...(request.plotIndex === undefined ? [] : [request.plotIndex, request.seriesIndex]),
   ])));
