@@ -33,10 +33,10 @@ export async function checkDocxDiagramHierarchy({ openOffice, reopenSavedOffice,
   const saved = readFileSync(join(project, name));
   const targets = ['word/diagrams/data1.xml', 'word/diagrams/drawing1.xml'];
   const artifacts = unzipSync(saved);
-  const writeProof = tag => {
+  const writeProof = (tag,previous) => {
     const bytes = readFileSync(join(project, name));
     const current = unzipSync(bytes);
-    for (const part of targets) assert.notDeepEqual(current[part], artifacts[part]);
+    for (const part of targets) assert.notDeepEqual(current[part], previous[part]);
     for (const part of ['word/diagrams/layout1.xml', 'word/diagrams/quickStyle1.xml', 'word/diagrams/colors1.xml']) {
       assert.deepEqual(current[part], artifacts[part]);
     }
@@ -44,6 +44,7 @@ export async function checkDocxDiagramHierarchy({ openOffice, reopenSavedOffice,
       mkdirSync(savedChecklistSamples, { recursive: true });
       writeFileSync(join(savedChecklistSamples, tag + '-' + name), bytes);
     }
+    return current;
   };
   async function edit() {
     await hit('Enter the native DOCX editor', 'button.document-mode[aria-label="编辑"]');
@@ -72,7 +73,7 @@ export async function checkDocxDiagramHierarchy({ openOffice, reopenSavedOffice,
   await change('提升层级', moving.id);
   await painted('Promotion visibly moves the branch and its named child to the two higher rows', promotePaint);
   await saveDocument();
-  writeProof('promoted');
+  const raisedParts=writeProof('promoted',artifacts);
   await reopenSavedOffice(name, paper);
   await painted('The higher levels and native connectors render after reopening the saved DOCX', promotePaint);
   const promoted = await diagram();
@@ -84,7 +85,9 @@ export async function checkDocxDiagramHierarchy({ openOffice, reopenSavedOffice,
   await change('降低层级', moving.id);
   await painted('Demotion visibly moves only the selected branch into the intended preceding sibling', demotePaint);
   await saveDocument();
-  writeProof('demoted');
+  // Returning to the original parent can restore the original semantic part byte-for-byte.
+  const restored=writeProof('demoted',raisedParts);
+  assert.deepEqual(restored[targets[0]],artifacts[targets[0]]);
   await reopenSavedOffice(name, paper);
   await painted('The original reporting structure renders again from the demoted native file', demotePaint);
   assert.deepEqual((await diagram()).hierarchy, initial.hierarchy);
