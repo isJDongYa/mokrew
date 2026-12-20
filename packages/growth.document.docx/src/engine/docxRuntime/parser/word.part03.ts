@@ -1160,6 +1160,7 @@ function parseParagraphProperties(node) {
         ...onOffProperty(directWordChild(node, 'autoSpaceDN'), 'autoSpaceEastAsianNumber'),
         ...onOffProperty(directWordChild(node, 'snapToGrid'), 'snapToGrid'),
         ...onOffProperty(directWordChild(node, 'adjustRightInd'), 'adjustRightIndent'),
+        ...onOffProperty(directWordChild(node, 'mirrorIndents'), 'mirrorIndents'),
         ...(tabStops.length > 0 ? { tabStops } : {}),
     };
 }

@@ -329,7 +329,7 @@ import { createSheetCompanion } from './sheet-companion.js';
 import type { SheetTrace } from './sheet-view.js';
 import type { Workbench } from './web.js';
 import { presentationSystemMenu } from './slide-mac-menu.js';
-import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
+import { paintWordParagraphWidth, wordDisplayedInsets, wordParagraphEnd } from './word/render/word-paragraph-width.js';
 import type { WordPageTransfer } from './word/render/word-continuation.js';
 import { wordPages, applyWordContextSpacing } from './word/render/word-pages.js';
 import { activateWordPaperControl, isWordFillControl, isFormatOnlyControl, wordTextControlOwner, wordTextControlEdit } from './word-control-design.js';
@@ -14021,8 +14021,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       // current column so that a resize or page split can reflow the margin.
       if (!vertical && style.adjustRightIndent!==false && (grid.type==='linesAndChars'||grid.type==='snapToChars')) {
         const cell=sizePt+number(grid.characterSpace)/4096;
-        const {end}=wordParagraphInsets(style,sizePt);
-        if (cell>0) paragraph.style.marginInlineEnd='calc(100% - round(down, 100% - '+end+'pt, '+cell+'pt))';
+        const end=wordParagraphEnd(style,sizePt);
+        if (cell>0) paragraph.style.marginInlineEnd='calc(100% - round(down, 100% - '+end+', '+cell+'pt))';
       }
       const gridPitch = style.snapToGrid !== false && ['lines','linesAndChars','snapToChars'].includes(text(grid.type))
         && style.lineRule !== 'exact' ? number(grid.linePitch) : 0;
@@ -21239,13 +21239,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const format = obj(paragraph.paragraphFormat);
             const rtl = format.bidi === true;
             const direction = rtl === (kind === 'right') ? 'ltr' as const : 'rtl' as const;
-            const startKey = format.startIndent !== undefined || format.startChars!==undefined ? 'startIndent' : rtl ? 'rightIndent' : 'leftIndent';
-            const endKey = format.endIndent !== undefined || format.endChars!==undefined ? 'endIndent' : rtl ? 'leftIndent' : 'rightIndent';
             const size = number(list(paragraph.runs)[0]?.fontSize) || 11;
-            const {start:left,end:right,first}=wordParagraphInsets(format,size);
-            const node = bodyParagraphs.get(id)?.find(fragment => !fragment.hasAttribute('data-word-fragment-start')
-              && !fragment.closest('[data-word-repeated-header]'));
+            const fragments=bodyParagraphs.get(id);
+            const node = fragments?.find(fragment => paper.contains(fragment) && !fragment.closest('[data-word-repeated-header]'))
+              ?? fragments?.find(fragment => !fragment.hasAttribute('data-word-fragment-start') && !fragment.closest('[data-word-repeated-header]'));
             const sheet = node?.closest<HTMLElement>('.office-page') ?? paper;
+            const {start:left,end:right,first,startKey,endKey}=wordDisplayedInsets(format,size,sheet);
             const style = getComputedStyle(sheet);
             const column = node?.closest<HTMLElement>('.word-column');
             const measure = (column?.clientWidth ?? (

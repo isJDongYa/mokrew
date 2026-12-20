@@ -369,6 +369,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
   }
   const specialNotes = items(word.noteSpecialStories);
   const settings = object(object(word.settings).flags);
+  const reverseMirror = object(object(word.settings).officeSettings).doNotFlipMirrorIndents === true;
   function labelReference(marker: HTMLAnchorElement, section: Fields): void {
     const key = marker.dataset.wordNoteRef!;
     if (!noteStories.has(key)) return;
@@ -472,6 +473,12 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       }
       const { margin, gutterSide } = paperMargin(layout, settings, completed + pages.length + 1);
       node.dataset.gutterSide = gutterSide;
+      // 17.3.1.18 uses the physical page ordinal, including blank pages.
+      // MS-DOCX 2.3.2 exchanges the authored inside and outside values.
+      const insideAtEnd = (completed + pages.length + 1) % 2 === 1;
+      if ((insideAtEnd !== reverseMirror) !== (layout.rightToLeftGutter === true)) {
+        node.style.setProperty('--word-swap-indents', '1');
+      }
       for (const side of ['top', 'bottom', 'left', 'right'] as const) {
         node.style.setProperty('--page-' + side, margin[side] + 'px');
       }

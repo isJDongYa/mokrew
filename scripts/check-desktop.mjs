@@ -274,6 +274,8 @@ try {
       vmlPosition: ['./check-docx-vml-position-desktop.mjs','files','vmlPosition'],
       vmlPreset: ['./check-docx-vml-position-desktop.mjs','files','vmlPreset'],
       vendorPreserve: ['./check-docx-legacy-ownership-desktop.mjs','vendor','vendorPreserve'],
+      mirrorOn: ['./check-docx-mirror-desktop.mjs','files','mirrorOn'],
+      mirrorOff: ['./check-docx-mirror-desktop.mjs','files','mirrorOff'],
       tableModern: ['./check-docx-table-compatibility-desktop.mjs','files','tableModern'],
       tableDefaults: ['./check-docx-table-compatibility-desktop.mjs','files','tableDefaults'],
       copyHistory: ['./check-docx-copy-history-desktop.mjs','fixtures','copyHistory'],

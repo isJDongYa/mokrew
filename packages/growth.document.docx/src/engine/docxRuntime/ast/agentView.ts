@@ -54,7 +54,7 @@ type LocatedNode = { kind: 'paragraph'; node: Paragraph; location: Location }
 
 const identifiers = new Set(['section', 'paragraph', 'table', 'cell']);
 const paragraphProperties = ['alignment', 'leftIndent', 'rightIndent', 'startIndent', 'endIndent', 'firstLineIndent',
-  'hangingIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepWithNext', 'keepLines', 'widowControl', 'contextualSpacing', 'spaceBeforeAuto', 'spaceAfterAuto',
+  'hangingIndent', 'mirrorIndents', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepWithNext', 'keepLines', 'widowControl', 'contextualSpacing', 'spaceBeforeAuto', 'spaceAfterAuto',
   'spaceBeforeLines', 'spaceAfterLines', 'leftChars', 'rightChars', 'startChars', 'endChars', 'hangingChars', 'firstLineChars', 'bidi', 'wordWrap', 'kinsoku', 'overflowPunctuation', 'pageBreakBefore',
   'topLinePunctuation', 'autoSpaceEastAsianLatin', 'autoSpaceEastAsianNumber', 'suppressAutoHyphens',
   'numberingId', 'numberingLevel', 'tabStops', 'borders', 'shading', 'textDirection', 'dropCap', 'suppressLineNumbers'];

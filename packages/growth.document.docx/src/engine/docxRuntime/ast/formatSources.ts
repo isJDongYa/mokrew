@@ -40,7 +40,7 @@ type Source = {partPath?:string; owner?:string; property:string; layer:string; r
 const paragraphNames:Record<string,string> = {
     lineSpacing:'spacing/@line',lineRule:'spacing/@lineRule',spaceBefore:'spacing/@before',spaceAfter:'spacing/@after',
     keepLines:'keepLines',keepWithNext:'keepNext',widowControl:'widowControl',pageBreakBefore:'pageBreakBefore',
-    bidi:'bidi',alignment:'jc',leftIndent:'ind/@left',rightIndent:'ind/@right',hangingIndent:'ind/@hanging',
+    bidi:'bidi',mirrorIndents:'mirrorIndents',alignment:'jc',leftIndent:'ind/@left',rightIndent:'ind/@right',hangingIndent:'ind/@hanging',
     firstLineIndent:'ind/@firstLine',numberingId:'numPr/numId',numberingLevel:'numPr/ilvl',
 };
 const runNames:Record<string,string> = {

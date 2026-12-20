@@ -1,4 +1,4 @@
-import { wordParagraphInsets } from './word/render/word-paragraph-width.js';
+import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { button, element, input } from './dom.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTab, OfficeTools } from './office-ribbon.js';
@@ -19,13 +19,11 @@ const alignment = [
   ['distribute','分散对齐','Distributed','move-horizontal'],
 ] as const;
 
-function measureParagraph(block:Fields) {
+function measureParagraph(block:Fields,paragraph?:HTMLElement) {
   const props = object(block.paragraphFormat);
   const rtl = props.bidi === true;
-  const start = props.startIndent !== undefined || props.startChars!==undefined ? 'startIndent' : rtl ? 'rightIndent' : 'leftIndent';
-  const end = props.endIndent !== undefined || props.endChars!==undefined ? 'endIndent' : rtl ? 'leftIndent' : 'rightIndent';
   const size = numeric(records(block.runs)[0]?.fontSize) || 11;
-  const {start:left,end:right,first}=wordParagraphInsets(props,size);
+  const {start:left,end:right,first,startKey:start,endKey:end}=wordDisplayedInsets(props,size,paragraph);
   const leading = props.lineRule==='exact' ? numeric(props.lineSpacing) :
     props.lineRule==='atLeast' ? Math.max(size*1.2,numeric(props.lineSpacing)) : size*1.2*(numeric(props.lineSpacing)||1);
   const signed = (n:number) => n < 0 ? {hangingIndent:-n} : {firstLineIndent:n};
@@ -311,7 +309,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       if (!direction) return;
       event.preventDefault();
       if (!state) return;
-      const measure = measureParagraph(state.block);
+      const measure = measureParagraph(state.block,anchor());
       const reverse = side==='rightIndent' || measure.rtl && (side==='firstLineIndent'||side==='hangingIndent');
       const next = measure.value(side) + direction * (reverse?-1:1) * (event.shiftKey?10:1);
       patch(measure.format(side,Math.max(side==='firstLineIndent'?-measure.start:0,next)));
@@ -321,7 +319,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       if (!paragraph || !state || event.button !== 0) return;
       event.preventDefault();
       cancelDrag?.();
-      const measure = measureParagraph(state.block);
+      const measure = measureParagraph(state.block,anchor());
       const startValue = measure.value(side);
       const fragments = fragmentsOf(state.id).map(p=>({p,indent:p.style.textIndent,left:p.style.marginLeft,right:p.style.marginRight,
         start:p.style.marginInlineStart,end:p.style.marginInlineEnd}));
@@ -412,7 +410,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     const x = box.left-view.left, y = box.top-view.top, right = x+box.width, bottom = y+box.height;
     const mid = x + box.width / 2;
     const scale = box.width / Math.max(1,paragraph.offsetWidth) / .75;
-    const measure = measureParagraph(state!.block);
+    const measure = measureParagraph(state!.block,paragraph);
     const extra = active ? fragmentsOf(state!.id).filter(p=>p!==paragraph && p.getClientRects().length) : [];
     while (otherBands.length>extra.length) otherBands.pop()?.remove();
     for (const [i,node] of extra.entries()) {
@@ -543,7 +541,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
         return tools.action(name,by === 1 ? 'chevron-down' : 'chevron-up',() => go(stringValue(other?.id)),{disabled:!other});
       };
       const props = vals();
-      const measure = measureParagraph(block);
+      const measure = measureParagraph(block,anchor());
       const bindNumber = (node:HTMLInputElement, change:(value:number)=>Fields) => {
         const original = node.value;
         node.addEventListener('keydown',event=>{
