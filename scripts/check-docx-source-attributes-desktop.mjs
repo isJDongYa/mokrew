@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 import { copyFileSync,mkdirSync,readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
@@ -89,6 +90,11 @@ export async function checkDocxSourceAttributes(context) {
   await valueOf('.form-popover textarea',amendment);
   await click('.form-popover button[type=submit]');
   await waitForForm();
+  const d=localDocxDriver(context);
+  const verify=n=>until(async ()=>(await d.word()).blocks.filter(b=>b.text===amendment).length===n,'inspection paragraph count '+n);
+  await verify(1);
+  await d.history('撤销');await verify(0);
+  await d.history('重做');await verify(1);
   await saveDocument();
   const saved=unzipSync(readFileSync(path));
   assert.deepEqual(Object.keys(original).filter(key=>!Buffer.from(original[key]).equals(Buffer.from(saved[key]))),[documentPart]);
