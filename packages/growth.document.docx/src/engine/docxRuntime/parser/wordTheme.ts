@@ -85,7 +85,22 @@ function themeFamily(root: WordThemeElement) {
   if (typeof name==='string' && id && variantId) return {name,id,variantId};
 }
 
-export function parseWordThemePalette(document: unknown, mapping: WordThemeElement | undefined): WordThemePalette {
+// The document maps references, never the slots displayed by the palette editor.
+// Resolve every destination against the original scheme, including swaps.
+const drawingRoles: Record<string,string> = {
+  text1:'tx1', background1:'bg1', text2:'tx2', background2:'bg2',
+  hyperlink:'hlink', followedHyperlink:'folHlink',
+};
+function drawingColors(palette:WordThemePalette['palette'], mappings:WordThemePalette['mappings']) {
+  const effective:Record<string,string> = {...palette};
+  for (const [role,destination] of Object.entries(mappings)) {
+    const slot = wordSlotNames[destination] ?? destination;
+    if (Object.hasOwn(palette,slot)) effective[drawingRoles[role] ?? role] = palette[slot as WordThemeSlot];
+  }
+  return effective;
+}
+
+export function parseWordThemePalette(document: unknown, mapping: WordThemeElement | undefined) {
   const palette = { ...wordDefaultPalette };
   const root = wordThemeRoot(document);
   const ns = root?.name.namespaceUri;
@@ -101,17 +116,20 @@ export function parseWordThemePalette(document: unknown, mapping: WordThemeEleme
   }
   const family = root && themeFamily(root);
   const obsoleteId = root && obsoleteThemeId(root);
-  return {
+  const mappings:Record<string,string> = Object.fromEntries(Object.entries(mappingKeys).flatMap(([name,key]) => {
+    const value = mapping && getOoxmlAttribute(mapping,mapping.name.namespaceUri,key);
+    return value ? [[name,value]] : [];
+  }));
+  const drawingPalette = drawingColors(palette,mappings);
+  const themePalette:WordThemePalette = {
     ...(family ? {family} : {}),
     ...(obsoleteId ? {obsoleteId} : {}),
     ...(root ? { drawingOptions:themeDrawingOptions(root) } : {}),
-    ...(format ? { formats:readThemeFormats(format,palette) } : {}),
+    ...(format ? { formats:readThemeFormats(format,drawingPalette) } : {}),
     palette, authored: Boolean(colors), colorName: getOoxmlAttribute(colors,undefined,'name'), fontName: getOoxmlAttribute(fonts,undefined,'name'),
-    mappings: Object.fromEntries(Object.entries(mappingKeys).flatMap(([name,key]) => {
-      const value = mapping && getOoxmlAttribute(mapping,mapping.name.namespaceUri,key);
-      return value ? [[name,value]] : [];
-    })),
+    mappings,
   };
+  return {themePalette,drawingPalette};
 }
 
 export function resolveWordThemeColor(theme: WordThemePalette | undefined, token: string | undefined, tint?: string, shade?: string): string | undefined {

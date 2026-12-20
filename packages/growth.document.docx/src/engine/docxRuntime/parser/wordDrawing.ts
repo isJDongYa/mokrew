@@ -357,7 +357,7 @@ export function parseWordDiagramContent(pkg, input) {
     const dataRoot = readWordDrawingPartRoot(pkg, input.data);
     if (!dataRoot)
         return undefined;
-    const cache = readWordDiagramCache(pkg, input.data, dataRoot, input.relationships ?? new Map(), input.size);
+    const cache = readWordDiagramCache(pkg, input.data, dataRoot, input.relationships ?? new Map(), input.size, input.palette);
     const listItems=(list,child)=>childElements(firstChild(dataRoot,list),child).filter(n=>n.name.namespaceUri===dataRoot.name.namespaceUri);
     const nodes = listItems('ptLst','pt').map(parseDiagramNode);
     const connections = listItems('cxnLst','cxn').map(parseDiagramConnection);

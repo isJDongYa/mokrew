@@ -551,9 +551,9 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const partPath = kind==='gvmlInk'?gvmlTarget(id):kind==='ink'?inkTarget(id):internalDocxTarget(relationships.get(id));
         if(kind==='gvmlInk' && context.pkg.partTypes?.get(partPath)?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml')return;
         if (!partPath || !context.pkg.hasPart(partPath)) return;
-        const model = kind === 'ink' || kind==='gvmlInk' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath, context.themeFonts?.themePalette?.palette);
+        const model = kind === 'ink' || kind==='gvmlInk' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath, context.themeFonts?.drawingPalette);
         return model ? { partPath, model } : undefined;
-    }, context.themeFonts?.themePalette?.palette, context.themeFonts?.themePalette?.formats,originalNode);
+    }, context.themeFonts?.drawingPalette, context.themeFonts?.themePalette?.formats,originalNode);
     if (group) return [{
         type: 'drawing',
         id: `word:drawing:${context.drawingIndex++}`,
@@ -761,7 +761,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
                 drawingId,relationshipId,recovery:'source-retained'});
             continue;
         }
-        const chartContent = partPath ? parseWordChartContent(context.pkg, partPath, context.themeFonts?.themePalette?.palette) : undefined;
+        const chartContent = partPath ? parseWordChartContent(context.pkg, partPath, context.themeFonts?.drawingPalette) : undefined;
         if (chartContent?.userShapes?.issue)
             context.partDiagnostics?.push({code:chartContent.userShapes.issue,part:chartContent.userShapes.partPath??partPath,
                 drawingId,relationshipId:chartContent.userShapes.relationshipId,recovery:'source-retained'});
@@ -801,6 +801,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const colorsRelationshipId = relationshipAttribute(relIds, 'cs');
         const diagramContent = parseWordDiagramContent(context.pkg, {
             namespace: relIds.name.namespaceUri,
+            palette: context.themeFonts?.themePalette?.authored ? context.themeFonts.drawingPalette : undefined,
             data: partPath,
             relationships,
             size: { width: (width ?? 0) * 12_700, height: (height ?? 0) * 12_700 },
@@ -838,7 +839,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         && output.length === 0
         && (descendantsByLocalName(run, 'wsp').length > 0 || descendantsByLocalName(run, 'sp').length > 0
             || descendantsByLocalName(run, 'cxnSp').length > 0)) {
-        const theme = context.themeFonts?.themePalette?.palette;
+        const theme = context.themeFonts?.drawingPalette;
         const story = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, child => {
             const placement = childOoxmlElements(child).find(n => ['anchor', 'inline'].includes(n.name.localName));
             if (wordPicturePart(placement)) return parseRunImages(child, relationships, context, sourcePartPath)[0];

@@ -264,8 +264,8 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     if (!settingsPart) checkUnboundSettings(pkg, relationships);
     const themePart = relatedPart(relationships, '/theme', pkg, 'word/theme/theme1.xml');
     const theme = themePart ? parsePart(pkg, themePart, schemaFamilies, {partNamespaces: [themeNamespace]}) : undefined;
-    const themePalette = parseWordThemePalette(theme,directWordChild(settingsRoot,'clrSchemeMapping'));
-    const themeFonts = { ...parseThemeFonts(theme), themePalette };
+    const {themePalette,drawingPalette} = parseWordThemePalette(theme,directWordChild(settingsRoot,'clrSchemeMapping'));
+    const themeFonts = { ...parseThemeFonts(theme), themePalette, drawingPalette };
     const { styleModel, numbering, companions, fontData } = wordDefinitions(pkg, documentPart, relationships, schemaFamilies,
         themeFonts, addResource, diagnostics);
     const mathNamespace = root.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml ? OOXML_NAMESPACE.strictMath : OOXML_NAMESPACE.math;
