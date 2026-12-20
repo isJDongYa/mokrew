@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {exposePdfRibbonCommand} from './check-pdf-local-desktop.mjs';
 
 const source = 'pdf-47-viewport-physical-scale.pdf';
 const navigationFixture = 'pdf-47-native-navigation-input.pdf';
@@ -437,7 +438,7 @@ export async function checkPdfNativeNavigationDesktop(context) {
   await openOffice(navigationFixture,canvas(1));
   await hit('enter the PDF editor',mode);
   await hit('show editing commands in the wide PDF ribbon',tab('编辑'));
-  const insert = `${ribbon} ${btn('添加文字')}:not(:disabled)`;
+  const insert = (await exposePdfRibbonCommand(context,'添加文字'))+':enabled';
   await until(()=>evaluate(`Boolean(${ui(insert)}) && !${ui(insert)}.closest('[inert]') && ${ui(canvas(1))}?.getBoundingClientRect().width>200`),
     'the canvas finishes repainting beside the usable wide editing ribbon');
   await shot('checklist-pdf-wide-ribbon-and-page');

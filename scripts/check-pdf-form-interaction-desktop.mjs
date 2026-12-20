@@ -57,6 +57,7 @@ export async function checkPdfFormInteractionDesktop(context) {
   await edit();
   await fill();
   const menu=choice('destination');
+  await shot('pdf-native-field-before-opening-the-choice');
   await mouseClick(menu);
   await key('ArrowDown','ArrowDown',40);
   await key('Escape','Escape',27);

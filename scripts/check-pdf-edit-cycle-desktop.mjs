@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
+import {exercisePdfEdit,resolvePdfFixture} from './pdf-edit-cycle.mjs';
+import {cases as navigation} from './pdf-navigation-cases.mjs';
+import {cases as annotations} from './pdf-review-cases.mjs';
+
+const source=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','pdf');
+const corpus=readdirSync(source);
+const fixture=id=>resolvePdfFixture(corpus,id);
+const selected=[...navigation,...annotations].filter(item=>!process.env.MOKREW_PDF_COMMAND_CASE ||
+  process.env.MOKREW_PDF_COMMAND_CASE.split(',').includes(item.id));
+assert.ok(selected.length,'select one or more PDF edit cases');
+const copyName=spec=>spec.id+'.pdf';
+export const editFixtures=selected.map(spec=>[fixture(spec.file),copyName(spec)]);
+
+export async function checkEditCycle(ctx) {
+  const {host,workspace,firstChat,activeDocument,openOffice,reopenSavedOffice,shot,resize,saveDocument,
+    project,savedChecklistSamples:out,tree,evaluate,until,ui,hit,toggleMax}=ctx;
+  const {parsePdfDocumentAst:parse}=await import(pathToFileURL(join(tree,
+    'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentAst.js')));
+  const sample=name=>readFileSync(join(source,name));
+  const save=(name,value)=>writeFileSync(join(out,name+'.json'),JSON.stringify(value,null,2));
+  const send=(method,args)=>host.runtime.dispatch(method,{workspace:workspace.id,...args});
+  const query=async(id,scope,params)=>{
+    let response=await send('tool.invoke',{name:'document_read',session:firstChat.id,input:{id,pdf:{scope,...params}}});
+    if(response.detailResource) response=JSON.parse(host.runtime.resources.bytes(response.detailResource));
+    assert.ok(response.ok,response.text);
+    return JSON.parse(response.text).content;
+  };
+  const canvas='canvas.pdf-page';
+  await resize(1460,980);
+  const chat='[data-session='+JSON.stringify(firstChat.id)+'] .tree-label';
+  if(!await evaluate('!!'+ui(chat))) await ctx.rail('sessions');
+  await until(()=>evaluate('!!'+ui(chat)),'select the isolated Agent session');
+  await ctx.selectChat(firstChat.id);
+  if(!await evaluate('!!'+ui('.file-list'))) await ctx.rail('files');
+  for(const [index,spec] of selected.entries()){
+    if(index) await toggleMax(false);
+    const name=copyName(spec);
+    const env={send,query,
+      async open(){
+        await openOffice(name,canvas);
+        await hit('edit the file-tree copy','button.document-mode[aria-label="编辑"]');
+        await until(()=>evaluate('!!'+ui('button.document-mode[aria-label="只读"]:not([aria-busy])')),'enter edit mode');
+        return {id:await activeDocument(),path:join(project,name)};
+      },
+      async observe(stage) {
+        await until(()=>evaluate('!!'+ui(canvas)+'?.width'),'paint the active PDF');
+        await shot('pdf-'+spec.id+'-'+stage);
+      },
+      async publish() {
+        await saveDocument();
+        await reopenSavedOffice(name,canvas);
+        return activeDocument();
+      }};
+    await exercisePdfEdit(env,spec,{fixture,sample,out,parse,save});
+    console.log('Verified',spec.id,fixture(spec.file),name);
+  }
+}

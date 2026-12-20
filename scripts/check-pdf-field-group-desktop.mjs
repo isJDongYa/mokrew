@@ -17,7 +17,7 @@ export async function checkPdfFormTabOrderDesktop({activeDocument,call,evaluate,
   const snapshot=async()=>{
     const content=await contents();
     const names=new Map(content.formFields.flatMap(field=>field.widgets.map(widget=>[widget.id,field.name])));
-    return content.annotationTabOrders.map(order=>({page:order.pageNumber,mode:order.mode,
+    return content.annotationTabOrders.map(order=>({page:order.pageNumber,declared:order.declaredMode,mode:order.mode,
       widgets:order.entries.map(entry=>names.get(entry.id)).filter(Boolean)}));
   };
   const tab=async(reverse=false)=>{
@@ -48,7 +48,14 @@ export async function checkPdfFormTabOrderDesktop({activeDocument,call,evaluate,
   const order=await until(async()=>{const found=await snapshot();return found[0]?.widgets[0]==='p1_c' && found},
     'observe the written order in the fresh document');
   assert.deepEqual(order[0].widgets,['p1_c','p1_a','p1_d','p1_b']);
-  assert.deepEqual(order.slice(1),originalOrder.slice(1));
+  // Page one requests /W, promoting the 1.3 catalog to 2.0. Other
+  // declarations stay identical and now determine the effective traversal.
+  const expected=(page,declared,mode,letters)=>({page,declared,mode,
+    widgets:[...letters].map(letter=>'p'+page+'_'+letter)});
+  const modes=['W','R','C','S'];
+  assert.deepEqual(originalOrder.slice(1),modes.map((mode,i)=>expected(i+2,mode,'A','dbca')));
+  assert.deepEqual(order.slice(1),modes.map((mode,i)=>expected(i+2,mode,mode,['dbca','abcd','acbd','bdac'][i])));
+  assert.deepEqual(order[0],expected(1,'W','W','cadb'));
   await hit('undo the custom field order','.office-quick-actions button[aria-label="撤销"]:enabled');
   await until(async()=>JSON.stringify(await snapshot())===JSON.stringify(originalOrder),'original field order');
   await hit('redo the custom field order','.office-quick-actions button[aria-label="重做"]:enabled');

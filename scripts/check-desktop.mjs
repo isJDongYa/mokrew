@@ -2913,6 +2913,7 @@ try {
       pdfPhysicalScreens: ['./check-pdf-viewport-desktop.mjs','pdfViewportFixtures','checkPdfScreensDesktop'],
       pdfNativeScrolling: ['./check-pdf-viewport-desktop.mjs', 'pdfViewportFixtures', 'checkPdfNativeScrollingDesktop'],
       pdfCompactDock: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfCompactDockDesktop'],
+      pdfEditCycle: ['./check-pdf-edit-cycle-desktop.mjs','editFixtures','checkEditCycle'],
       pdfPageReorder: ['./check-pdf-page-reorder-desktop.mjs', 'pdfPageReorderFixtures', 'checkPdfPageReorderDesktop'],
       pdfPageRotation: ['./check-pdf-page-rotation-desktop.mjs', 'pdfPageRotationFixtures', 'checkPdfPageRotationDesktop'],
       pdfPageCrop: ['./check-pdf-page-crop-desktop.mjs', 'pdfPageCropFixtures', 'checkPdfPageCropDesktop'],
@@ -12174,7 +12175,9 @@ try {
         control => control.getAttribute('aria-label').split('_').at(-1)).join('') === ${JSON.stringify(suffixes)}`),
         'PDF page ' + page + ' widget order is ' + suffixes);
       await order(1, 'dbca');
-      await order(5, 'bdac');
+      // The original 1.3 header cannot activate page five's declared /S.
+      // It becomes effective when writing /Tabs upgrades the catalog.
+      await order(5, 'dbca');
       await hit('configure the current PDF page annotation order', 'button[aria-label="字段制表顺序"]:not(:disabled)');
       await evaluate(`(() => {
         const choice = ${ui('.form-popover select[aria-label="顺序"]')};
@@ -12225,13 +12228,12 @@ try {
     await click('button.document-mode[aria-label="编辑"]');
     await hit('PDF pages ribbon', '[role=tab][aria-label="页面"]');
     await hit('PDF native page label editor', 'button[aria-label="设置页标签"]');
-    await evaluate(`(() => {
-      const form = ${ui('.form-popover form')};
-      form.querySelector('select').value = 'A';
-      form.querySelector('input[aria-label="前缀"]').value = 'QA-';
-      form.querySelector('input[type=number]').value = '3';
-      form.requestSubmit();
-    })()`);
+    await valueOf('.form-popover select[aria-label="编号方式"]','A');
+    await valueOf('.form-popover input[aria-label="前缀"]','QA-');
+    await valueOf('.form-popover input[aria-label="此页的起始编号"]','3');
+    await until(()=>evaluate(ui('.form-popover .pdf-range-summary')+'?.textContent.includes("QA-C")'),
+      'preview the new logical label before applying');
+    await hit('apply the page label preview','.form-popover form button:not(:disabled)');
     const labelId = await activeDocument();
     await until(async () => (await host.runtime.dispatch('document.preview', { id: labelId, page: 1 })).content.pageLabels[1].label === 'QA-C',
       'PDF labels are updated in the native AST');
@@ -12284,13 +12286,16 @@ try {
     const rotated = (await organizationSnapshot(5)).pages[0];
     assert.equal(rotated.rotation, 90);
     await until(async () => (await rasterRatio()) < 1, '90-degree Rotate renders a tall canvas on the wide original PDF sheet');
-    await hit('PDF page settings tab', '[role=tab][aria-label="页面"]');
-    const rotate = 'select[aria-label="旋转页面"]';
-    await until(() => evaluate(ui(rotate) + '?.value === "90"'), 'the native page rotation is displayed');
-    await valueOf(rotate, '180');
+    await hit('organize the relocated sheet',organize);
+    await hit('select only the rotated physical page',thumb(5));
+    await hit('display the rotation choices','.office-nav button[aria-label="旋转选中页"]:enabled');
+    assert.equal(await evaluate(ui('.pdf-delete-pages-summary')+'.textContent'),'永久旋转 5 · CAL-8');
+    await hit('rotate the original 90-degree sheet to 180 degrees','[role=menuitem][aria-label="顺时针旋转 90°"]');
     await until(async () => (await organizationSnapshot(5)).pages[0].rotation === 180, 'the new rotation is written in the document');
     await until(async () => (await rasterRatio()) > 1, '180-degree Rotate restores a wide horizontal raster');
     passed('PDF-R035');
+    await hit('leave page organization',organize);
+    await hit('PDF page settings tab', '[role=tab][aria-label="页面"]');
     await hit('edit the PDF media size without altering its crop', 'button[aria-label="页面尺寸"]');
     await evaluate(`(() => {
       const form = ${ui('.form-popover form')};
