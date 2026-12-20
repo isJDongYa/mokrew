@@ -106,6 +106,9 @@ try {
       math: ['./check-docx-math-desktop.mjs', 'mathFixtures', 'checkDocxMath'],
       layout: ['./check-docx-layout-desktop.mjs', 'layoutFixtures', 'checkDocxLayout'],
     } : docxBatch === '38' ? {
+      ocWrapRich: ['./check-docx-oc-controls-desktop.mjs','ocGridFixtures','ocWrapRich'],
+      ocSingleLine: ['./check-docx-oc-controls-desktop.mjs','ocGridFixtures','ocPasteText'],
+      ocMultiline: ['./check-docx-oc-controls-desktop.mjs','ocGridFixtures','ocPasteText'],
       ocText: ['./check-docx-oc-controls-desktop.mjs','ocTextFixtures','ocText'],
       ocDesign: ['./check-docx-oc-controls-desktop.mjs','ocDesignFixtures','ocDesign'],
       ocEntry: ['./check-docx-oc-controls-desktop.mjs','ocEntryFixtures','ocEntry'],

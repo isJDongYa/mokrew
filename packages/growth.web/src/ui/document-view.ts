@@ -332,7 +332,7 @@ import { presentationSystemMenu } from './slide-mac-menu.js';
 import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import type { WordPageTransfer } from './word/render/word-continuation.js';
 import { wordPages, applyWordContextSpacing } from './word/render/word-pages.js';
-import { activateWordPaperControl, isWordFillControl, isFormatOnlyControl } from './word-control-design.js';
+import { activateWordPaperControl, isWordFillControl, isFormatOnlyControl, wordTextControlOwner, wordTextControlEdit } from './word-control-design.js';
 import { createWordMailMerge, type WordMailMerge } from './word-mail-merge.js';
 import { wordFieldProfile } from './word-field-profile.js';
 import { settleWordPagination, wordFieldPagination, type WordPaginationReport } from './word/render/word-field-pagination.js';
@@ -1765,8 +1765,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const control = wordControlParagraphs.get(owner);
           if (control?.type !== 'rich-text' || item.kind !== 'word.setRunFormat') return item;
           const { startOffset, endOffset, format } = item;
-          return { kind:'word.updateContentControl', contentControlId:control.contentControlId,
-            range:{ startOffset, endOffset, format, formatOnly:true } };
+          return wordTextControlEdit(control,{startOffset,endOffset,format,formatOnly:true});
         };
         if (mutation.kind !== 'document.batch') mutation = resolveStory(mutation);
         else if (list(mutation.commands).every(item=>item.kind==='word.setRunFormat')) {
@@ -3476,7 +3475,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       else if (note) Object.assign(mutation,note,{kind:'word.editNoteRange'},attached.length ? {attached} : {});
       else if (control?.type==='rich-text') {
         const range={startOffset,endOffset,text:inserted,runs:mutation.runs,styleMode:mutation.styleMode};
-        edits=edits.map(edit=>edit===mutation?{kind:'word.updateContentControl',contentControlId:control.contentControlId,range}:edit);
+        edits=edits.map(edit=>edit===mutation?wordTextControlEdit(control,range):edit);
       }
     }
     const commands = [...(selected.joins ?? []), ...edits];
@@ -3504,9 +3503,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     if (wordLocalPaste(localRange)) {
       selected={...selected,expectedLength:text(wordNodes.get(selected.paragraphId)?.text).length};
-      if (wordControlParagraphs.has(selected.paragraphId) && wordControlParagraphs.get(selected.paragraphId)?.type!=='rich-text') {
+      const control=wordControlParagraphs.get(selected.paragraphId);
+      if (control && control.type!=='rich-text') {
         if (source.html || source.images?.length) app.alert(local(['当前内容控件只粘贴文字。','This content control accepts plain text only.']));
-        if (source.plain) applyWordPaperInput({type:'insertText',text:source.plain.replace(/\r\n?/gu,'\n'),range:localRange});
+        const value=source.plain.replace(/\r\n?|\n/gu,control.multiline?'\n':' ');
+        if (value) applyWordPaperInput({type:'insertText',text:value,range:localRange});
         return;
       }
       if (source.images?.length) app.alert(local(['此区域不支持图片，已忽略图片。','Pictures are unsupported in this region and were skipped.']));
@@ -3729,7 +3730,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   async function deleteWordSelection(selected: ClipboardTarget, before?: WordHistorySelection, keepEmptyFormat = false) {
     const { paragraphId, startOffset, endOffset } = selected;
     const control = wordControlParagraphs.get(paragraphId);
-    const edit = control ? {kind:'word.updateContentControl',contentControlId:control.contentControlId,range:{startOffset,endOffset,text:''}}
+    const edit = control ? wordTextControlEdit(control,{startOffset,endOffset,text:''})
       : { kind: 'word.editTextSelection', paragraphId, startOffset, endOffset, text: '', keepEmptyFormat,
         expectedLength:wordNoteParagraphs.has(paragraphId)||wordPageStoryParagraphs.has(paragraphId) ? text(wordNodes.get(paragraphId)?.text).length : undefined };
     const change = selected.joins ? { kind: 'document.batch', commands: [...selected.joins, edit] } : edit;
@@ -14580,8 +14581,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         delete paragraph.dataset.inlineEditable;
         for(const child of paragraph.querySelectorAll<HTMLElement>('[data-word-text-control]')) child.contentEditable='true';
       }
-      if (!printing && document?.mode==='edit' && parentControl && ['text','plain-text','rich-text'].includes(text(parentControl.type))
-          && text(parentControl.text)===text(block.text) && typeof block.id==='string') {
+      const owner=!printing && document?.mode==='edit' && wordTextControlOwner(word,parentControl,sourceParagraph);
+      if (parentControl && owner && typeof block.id==='string') {
         const label=text(parentControl.title)||text(parentControl.type);
         const controlId=text(parentControl.contentControlId);
         paragraph.dataset.wordControlId=controlId;
@@ -14598,7 +14599,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if(wordFormsProtected())paragraph.contentEditable='true';
           const source=wordNodes.get(block.id)??block;
           wordNodes.set(block.id,{...source,wordPlainTextControl:parentControl.type!=='rich-text'});
-          wordControlParagraphs.set(block.id,parentControl);
+          wordControlParagraphs.set(block.id,owner);
         } else {
           paragraph.contentEditable='false';
           delete paragraph.dataset.wordPaperText;
@@ -15596,6 +15597,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const byCharacter = input.type === 'deleteContentBackward' || input.type === 'deleteContentForward';
       const atBoundary = backward ? offset === 0 : offset === value.length;
       if (atBoundary) {
+        if (protectedControl) return;
         // Text box paragraphs belong to their logical story, including
         // fragments displayed in linked frames. Never join to the body
         // paragraph underneath a floating box.
@@ -15605,7 +15607,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const neighbor = owner
           ? wordNodes.get(wordBoxParagraphId(owner.drawingId, owner.index + step))
           : siblings?.[siblings.findIndex(item => item.id === paragraphId) + step];
-        if (neighbor?.type !== 'paragraph') return;
+        if (neighbor?.type !== 'paragraph' || neighbor.parentContentControlId || wordControlParagraphs.has(text(neighbor.id))) return;
         const first = backward ? neighbor : block;
         const last = backward ? block : neighbor;
         range = { start: { paragraphId: text(first.id), offset: text(first.text).length },
@@ -15666,10 +15668,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!value && (start.offset === end.offset || input.type === 'insertLineBreak')) return;
       const from = control.showingPlaceholder ? 0 : start.offset;
       const to = control.showingPlaceholder ? text(block.text).length : end.offset;
+      if (input.type==='insertParagraph' && control.type==='rich-text' && control.level==='block' && !control.showingPlaceholder) {
+        const next=newWordParagraphId();
+        return {command:wordTextControlEdit(control,{startOffset:from,endOffset:to,newParagraphId:next}),
+          after:wordParagraphSelection(next,0,0)};
+      }
       const endOffset = from + value.length;
-      return { command: { kind: 'word.updateContentControl', contentControlId: control.contentControlId,
-        range: { startOffset: from, endOffset: to, text: value, format: typingFormat } },
-      after: wordParagraphSelection(start.paragraphId, endOffset, endOffset) };
+      return { command: wordTextControlEdit(control,{startOffset:from,endOffset:to,text:value,format:typingFormat}),
+        after: wordParagraphSelection(start.paragraphId, endOffset, endOffset) };
     }
     if (box) {
       const finish=wordTextBoxParagraphs.get(end.paragraphId);

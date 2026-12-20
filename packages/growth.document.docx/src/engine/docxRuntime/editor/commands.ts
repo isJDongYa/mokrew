@@ -285,7 +285,14 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
           throw new Error('Select unbound, unlocked top-level DOCX controls to create a repeating section');
       }
     }
-    if (command.afterParagraphId !== undefined && ['text', 'rich-text'].includes(command.controlType)) {
+    if (command.firstParagraphId !== undefined || command.lastParagraphId !== undefined) {
+      const start=ast.word.blocks.findIndex(b=>b.id===command.firstParagraphId);
+      const end=ast.word.blocks.findIndex(b=>b.id===command.lastParagraphId);
+      if (command.controlType!=='rich-text'||command.afterParagraphId!==undefined||command.value||command.emptyPrompt||
+          ast.word.settings?.documentProtection?.enforcement||ast.word.trackChanges||start<0||end<start||
+          ast.word.blocks.slice(start,end+1).some(b=>b.type!=='paragraph'||b.parentContentControlId||b.revision))
+        throw new Error('选择正文中完整、未受保护的普通段落以创建富文本控件。');
+    } else if (command.afterParagraphId !== undefined && ['text', 'rich-text'].includes(command.controlType)) {
       const target = findParagraphLocation(ast.word.blocks, command.afterParagraphId);
       if (!target || target.container !== ast.word.blocks && (!target.cellId || target.paragraph.parentContentControlId))
         throw new Error('Select a body paragraph or an ordinary table cell for the text control');

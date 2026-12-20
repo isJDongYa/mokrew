@@ -153,9 +153,17 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const insert = (kind: string, extra: Fields = {}) => ({ kind: 'word.' + kind, ...(paragraphId && !target.table ? { afterParagraphId: paragraphId } : {}), ...extra });
   // A table text control belongs to the current cell. Never silently append
   // to the end of the document if a cell selection has no insertion point.
+  const protection = object(object(word.settings).documentProtection);
+  const richSelection = across && !crossesStory && permitted && !word.trackChanges && !protection.enforcement
+    && !!range && from!==undefined && to!==undefined && from>=0 && to>=from
+    && range.start.offset===0 && range.end.offset===stringValue(bodyBlocks[to]?.text).length
+    && bodyBlocks.slice(from,to+1).every(block=>block.type==='paragraph'&&!block.parentContentControlId&&!block.revision)
+    ? (values:Record<string,string>)=>({kind:'word.insertContentControl',controlType:'rich-text',title:values.title,value:'',
+        firstParagraphId:range.start.paragraphId,lastParagraphId:range.end.paragraphId}) : undefined;
   const insertControl = (controlType: 'text'|'rich-text') => !target.table || paragraphId && !target.cellRange
     ? (values: Record<string,string>) => insert('insertContentControl', { controlType, title: values.title, value: values.text,
         ...(target.table ? {afterParagraphId: paragraphId} : {}),
+        ...(controlType==='text'?{multiline:values.multiline==='true'}:{}),
         emptyPrompt:tools.label(['请在此处输入文字','Enter text here']) })
     : undefined;
   const section = (extra: Fields) => ({ kind: 'word.setSectionLayout', ...(sectionId ? { sectionId } : {}), ...extra });
@@ -165,7 +173,6 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const surfaceSection = stringValue(sections[sectionIndex]?.id ?? sections[0]?.id);
   const canChangePaper = !!surfaceSection && word.trackChanges !== true;
   const activeSection=sections[sectionIndex]??sections[0];
-  const protection = object(object(word.settings).documentProtection);
   const clearContents = clipboard && tools.action(['清除内容', 'Clear contents'], 'delete', clipboard.clear, {
     disabled: target.cellRange ? !!protection.enforcement || word.trackChanges === true : !clipboard.available || !range && end <= start,
   });
@@ -2096,10 +2103,12 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       ...(controlDesign ? [renderWordControlDesigner(view, word, controlDesign.active, controlDesign.toggle, controlDesign.selectedControl)] : []),
       ...(controlDesign?[renderWordControlProperties(view,word,controlDesign)]:[]),
       ...renderWordControlIcons(view, {
-        plain: tools.form(['文本控件', 'Text control'], 'text-cursor-input', [{ id: 'title', label: ['标题', 'Title'] }, textField(['初始内容', 'Initial text'])],
-          insertControl('text')),
-        rich: tools.form(['富文本控件', 'Rich text control'], 'type', [{ id: 'title', label: ['标题', 'Title'] }, textField(['初始内容', 'Initial text'], '', 'textarea')],
-          insertControl('rich-text')),
+        plain: tools.form(['文本控件', 'Text control'], 'text-cursor-input', [{ id: 'title', label: ['标题', 'Title'] }, textField(['初始内容', 'Initial text']),
+          {id:'multiline',label:['允许回车','Allow carriage returns'],options:[
+            ['false',['单行','Single line']],['true',['多行','Multiple lines']],
+          ]}],insertControl('text')),
+        rich: tools.form(['富文本控件', 'Rich text control'], 'type', [{ id: 'title', label: ['标题', 'Title'] },
+          ...(across?[]:[textField(['初始内容', 'Initial text'], '', 'textarea')])],across?richSelection:insertControl('rich-text')),
         date: tools.form(['日期控件', 'Date control'], 'calendar', [{ id: 'title', label: ['标题', 'Title'] }, textField(['日期', 'Date'], '', 'date'),
           {id:'format',label:['日期格式','Date format'],options:[
             ['yyyy-MM-dd',['2028-02-29','2028-02-29']],['yyyy年M月d日',['2028年2月29日','2028年2月29日']],

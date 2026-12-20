@@ -807,7 +807,13 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     }
     let kind;
     let content;
-    if (command.controlType === 'text') kind = wordElement(context, 'text');
+    if (command.multiline !== undefined && (typeof command.multiline !== 'boolean' || command.controlType !== 'text'))
+        throw new TypeError('Only plain text controls have a multiLine flag');
+    if (command.controlType === 'text') {
+        if (!command.multiline && /[\r\n]/u.test(command.value))
+            throw new TypeError('This DOCX content control accepts one line of text');
+        kind = wordElement(context, 'text', command.multiline ? [wordAttribute(context, 'multiLine', '1')] : []);
+    }
     else if (command.controlType === 'rich-text') kind = wordElement(context, 'richText');
     else if (command.controlType === 'checkbox') {
         if (typeof command.checked !== 'boolean') throw new TypeError('DOCX checkbox requires a checked state');
@@ -900,6 +906,25 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     const prompt = !command.value && ['text','rich-text','date'].includes(command.controlType) && command.emptyPrompt
         ? validateControlPrompt(command.emptyPrompt) : '';
     if (prompt) properties.children.splice(properties.children.indexOf(kind),0,wordElement(context,'showingPlcHdr'));
+    if (command.controlType==='rich-text' && command.firstParagraphId!==undefined) {
+        // Retain the original paragraphs and runs. Wrapping cannot move a
+        // section break, field, tracked edit or existing control boundary.
+        const siblings=context.body.children;
+        const from=siblings.indexOf(requireParagraph(context,command.firstParagraphId));
+        const to=siblings.indexOf(requireParagraph(context,command.lastParagraphId));
+        const blocks=siblings.slice(from,to+1);
+        if (from<0 || to<from || blocks.some(p=>p.kind==='element' && (
+            !isWord(p,'p') || wordParagraphHasUnresolvedTextRevision(context,p) ||
+            childOoxmlElements(p).some(node=>isWord(node,'pPr')
+                ? directWordChild(node,'sectPr') || directWordChild(node,'pPrChange')
+                : !isWord(node,'r') || childOoxmlElements(node).some(part=>
+                    !['rPr','t','tab','br','cr'].some(name=>isWord(part,name)) || directWordChild(part,'rPrChange'))))))
+            throw new Error('选取不含分节、修订、域、标记或对象的普通段落。');
+        siblings.splice(from,blocks.length,wordElement(context,'sdt',[],[
+            properties,wordElement(context,'sdtContent',[],blocks),
+        ]));
+        return;
+    }
     const contents = wordElement(context, 'sdtContent', [], content ?? [createParagraph(context, [{ text: prompt || command.value }])]);
     insertBodyBlock(context, command.afterParagraphId, wordElement(context, 'sdt', [], [properties, contents]));
 }
@@ -1261,6 +1286,16 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
         throw new Error('Select an editable text content control');
     }
     const selection = edit ? controlRangeOwner(content,multiline,edit) : undefined;
+    if (edit?.newParagraphId!==undefined) {
+        if (type!=='rich-text' || !isWord(selection.owner,'p') || binding || edit.formatOnly || edit.text ||
+            typeof edit.newParagraphId!=='string' || command.value!==undefined || command.checked!==undefined ||
+            directWordChild(properties,'showingPlcHdr'))
+            throw new Error('Select an editable rich-text paragraph to split');
+        writeWordTextSelectionEdit(mainContext,{kind:'word.splitAtSelection',startOffset:selection.range.startOffset,
+            endOffset:selection.range.endOffset,newParagraphId:edit.newParagraphId},selection.owner);
+        target.write();
+        return;
+    }
     if (edit?.formatOnly === true) {
         if (type !== 'rich-text') throw new Error('Select a rich text content control to change formatting');
         formatWordRunRange(mainContext, selection.owner, selection.range, false);
@@ -1270,6 +1305,8 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     const current = selection?.current ?? '';
     let storedValue = command.value ?? '';
     if (multiline && type === 'plain-text') storedValue = storedValue.replace(/\r\n?/gu, '\n');
+    if (!multiline && type === 'plain-text' && /[\r\n]/u.test(storedValue))
+        throw new Error('This DOCX content control accepts one line of text');
     if (edit) {
         const start = validatedTextOffset(edit.startOffset, current.length, 'startOffset');
         const end = validatedTextOffset(edit.endOffset, current.length, 'endOffset');

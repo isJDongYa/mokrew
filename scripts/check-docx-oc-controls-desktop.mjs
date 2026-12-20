@@ -515,3 +515,81 @@ export async function ocMetrics(c){
   }
   c.passed('DOCX-OC-METRICS');
 }
+
+export async function ocWrapRich(c){
+  const t=await start(c,book[0],'d014'),{d}=t,title='观测交接';
+  const [prior,first,second,following]=t.word.blocks.slice(3,7);
+  const owner=w=>info(w,title)?.contentControlId;
+  const group=w=>owner(w)?w.blocks.filter(b=>b.parentContentControlId===owner(w)):[];
+  const runs=p=>p.runs.map(r=>[r.text,!!r.bold,r.color]);
+  const project=w=>[model(w),group(w).map(b=>[b.id,b.text,runs(b)])];
+  const around=w=>w.blocks.filter(b=>[prior.id,following.id].includes(b.id)).map(b=>[b.id,b.text,b.parentContentControlId]);
+  await t.show(para(first));await d.clickGlyph(para(first),1);await t.to();
+  await d.select(para(first),para(second),0,second.text.length,true);await t.idle();
+  const made=await t.submit('富文本控件',{'标题':title},project);
+  assert.deepEqual(group(made).map(p=>p.id),[first.id,second.id]);
+  assert.deepEqual(group(made).map(runs),[runs(first),runs(second)]);
+  assert.deepEqual(group(made).map(p=>runs(p).map(r=>r[1])),[[true,false],[true,false]]);
+  assert.equal(info(made,title).text,first.text+'\n'+second.text);
+  await t.shot('wrapped');await t.to('home');
+  const offset=second.text.indexOf('读数');assert.ok(offset>1);
+  await d.clickGlyph(para(second),offset);assert.equal(await d.select(para(second),para(second),offset,offset+2),'读数');
+  await t.press('字体颜色选项','home');
+  const red='.word-font-palette[aria-label="字体颜色"] fieldset:nth-of-type(2) '+btn('#C00000');
+  const colored=await t.step('red',()=>t.click(red),project);
+  assert.deepEqual(runs(group(colored)[0]),runs(first));
+  const painted=w=>group(w).flatMap(runs).filter(r=>r[2]==='#C00000');
+  assert.deepEqual(painted(colored),[['读数',false,'#C00000']]);await t.shot('color');
+  const split=second.text.indexOf('整点');assert.ok(split>offset);
+  await d.clickGlyph(para(second),split);await d.select(para(second),para(second),split,split);
+  const changed=await t.step('split',()=>d.press('Enter','Enter',13),project);
+  assert.deepEqual(group(changed).map(b=>b.text),[first.text,second.text.slice(0,split),second.text.slice(split)]);
+  assert.equal(info(changed,title).text,group(changed).map(b=>b.text).join('\n'));
+  assert.deepEqual(painted(changed),painted(colored));assert.deepEqual(around(changed),around(t.word));
+  const last=group(changed).at(-1);
+  await d.clickGlyph(para(last),1);await d.select(para(last),para(last),0,0);
+  const typed=await t.step('third',()=>d.typing('核'),project);
+  assert.equal(group(typed)[2].text,'核'+last.text);
+  assert.deepEqual(painted(typed),painted(colored));await t.shot('third');
+  const {w}=await t.cold('rich',project);assert.deepEqual(around(w),around(t.word));
+  c.passed('UI-D014');
+}
+
+export async function ocPasteText(c){
+  const multi=process.env.MOKREW_DOCX_SCENARIO==='ocMultiline';
+  const t=await start(c,book[0],multi?'d015-multi':'d015-single'),{d}=t;
+  const title=multi?'多行观测':'单行观测',p=t.word.blocks[4];
+  const project=w=>[model(w),w.blocks.filter(b=>b.parentContentControlId).map(b=>[b.id,b.text,b.runs.map(r=>[r.text,!!r.bold,r.fontFamily])])];
+  const clip=await installMemoryClipboard(c);
+  try{
+    await d.clickGlyph(para(p),1);await t.to();
+    const created=await t.submit('文本控件',{'标题':title,'允许回车':String(multi)},project);
+    const x=info(created,title);assert.equal(!!x.multiline,multi);assert.ok(x.showingPlaceholder);
+    const s=node(x.contentControlId),text=multi?'北港\n值班':'北港 值班';
+    const check=async(label)=>{
+      await t.show(s);await d.clickGlyph(s,2);
+      await clip.write({'text/plain':'北港\r\n值班','text/html':'<b style="font-family:Georgia">北港</b><br><i style="font-family:Arial">值班</i>'});
+      const after=await t.step(label,()=>t.press('粘贴','home'),project);
+      assert.equal(info(after,title).text,text);assert.ok(!info(after,title).showingPlaceholder);
+      const b=after.blocks.find(b=>b.parentContentControlId===x.contentControlId);
+      assert.equal(b.text,text);assert.ok(b.runs.every(r=>!r.bold&&!r.italic));
+      assert.equal(new Set(b.runs.map(r=>r.fontFamily)).size,1);await t.shot(label);
+      return b;
+    };
+    const b=await check('paste');
+    const depth=(await d.status()).cursor;
+    for(const [offset,key,code] of [[0,'Backspace',8],[text.length,'Delete',46]]){
+      await d.clickGlyph(para(b),1);await d.select(para(b),para(b),offset,offset);
+      await d.press(key,key,code);await t.idle();assert.equal((await d.status()).cursor,depth);
+      assert.equal(info(await d.word(),title).text,text);t.log('boundary',{key,offset,depth});
+    }
+    await d.select(para(b),para(b),0,b.text.length);
+    const cleared=await t.step('clear',()=>d.press('Backspace','Backspace',8),project);
+    assert.ok(info(cleared,title).showingPlaceholder);assert.equal(info(cleared,title).text,x.text);
+    await t.shot('restored');await check('refill');
+    const {w}=await t.cold('text',project);
+    assert.equal(info(w,title).text,text);assert.equal(!!info(w,title).multiline,multi);
+    assert.deepEqual(w.blocks.filter(b=>!b.parentContentControlId).map(b=>b.text),t.word.blocks.map(b=>b.text));
+  }finally{await clip.dispose()}
+  c.passed('UI-D015-'+(multi?'multi':'single'));
+}
