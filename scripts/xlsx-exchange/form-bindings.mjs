@@ -499,3 +499,28 @@ test('Only verified visible forms can use a hidden drawing choice as their place
     assert.deepEqual(b.serialize(),original);
   });
 });
+
+test('C-108 shared control type survives reload and removal of a sibling, retaining unknown VML data',()=>{
+  const book=blank('hosts.xlsx');
+  const first=check(book),second=check(book,'Second','D5');
+  const again=fresh(book.serialize());
+  book.close();
+  apply(again,'deleteFormControl',{controlId:first});
+  round(again,'still-shared',(copy,parts)=>{
+    assert.equal(control(copy,second).id,second);
+    assert.match(text(parts,legacy(parts)),/id="_x0000_t201"/u);
+  });
+  const parts=unzipSync(again.serialize());
+  apply(again,'deleteFormControl',{controlId:second});
+  round(again,'last-private',(copy,parts)=>assert.equal(legacy(parts),undefined));
+  again.close();
+  const path=legacy(parts);
+  mutate(parts,path,'id="_x0000_t201"','id="_x0000_t201" xmlns:custom="urn:example" custom:owner="author"');
+  const foreign=fresh(zip(parts));
+  apply(foreign,'deleteFormControl',{controlId:second});
+  round(foreign,'foreign',(copy,parts)=>{
+    assert.equal(drawings(copy).length,0);
+    assert.match(text(parts,path),/custom:owner="author"/u);
+  });
+  foreign.close();
+});

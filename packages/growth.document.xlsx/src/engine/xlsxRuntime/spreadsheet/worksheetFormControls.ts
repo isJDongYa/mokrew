@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
+import { isDeepStrictEqual } from 'node:util';
 import { posix } from 'node:path';
 import { sheetAxes, sheetDrawingBox, sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -219,6 +220,44 @@ function controlBounds(entries, edit, start, rows) {
     return {origin,end,style};
 }
 
+// A worksheet control has two presentations. The native VML object needs
+// the host-control shape type even when its DrawingML peer is visible.
+const hostTypeId='_x0000_t201';
+function hostType(vp,op) {
+    const path=element(vp,vml,'path',{shadowok:'f',strokeok:'f',fillok:'f'});
+    setOoxmlAttribute(path,ooxmlName(op,'extrusionok',office),'f');
+    setOoxmlAttribute(path,ooxmlName(op,'connecttype',office),'rect');
+    const lock=element(op,office,'lock',{shapetype:'t'});
+    setOoxmlAttribute(lock,ooxmlName(vp,'ext',vml),'edit');
+    const type=element(vp,vml,'shapetype',{id:hostTypeId,coordsize:'21600,21600',path:'m,l,21600r21600,l21600,xe'},[
+        element(vp,vml,'stroke',{joinstyle:'miter'}),path,lock,
+    ]);
+    setOoxmlAttribute(type,ooxmlName(op,'spt',office),'201');
+    return type;
+}
+
+function formShapeType(root,vp) {
+    const id=hostTypeId;
+    const existing=childOoxmlElements(root,vml,'shapetype').filter(node=>attr(node,'id')===id);
+    if (existing.length) {
+        if (existing.length!==1 || attr(existing[0],'spt',office)!=='201')
+            throw Error('表单控件的形状类型重复或冲突，未添加控件。');
+    } else {
+        const op=scopedPrefix(root,office,'o');
+        root.children.push(hostType(vp,op));
+    }
+    return '#'+id;
+}
+
+// A type is shared by every host control in this drawing. Release the
+// private part only when the exact built-in definition is all that remains.
+// Retain unknown attributes, comments, extension nodes and foreign types.
+function containsVmlData(root) {
+    if (root.attributes.some(a=>a.name.namespaceUri!==OOXML_NAMESPACE.xmlns)) return true;
+    const items=root.children.filter(node=>node.kind!=='text'||node.value.trim());
+    return items.length>0 && (items.length!==1 || !isDeepStrictEqual(items[0],hostType('v','o')));
+}
+
 export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const ctx=contextOf(entries,edit.sheetId);
     if (ctx.ns!==OOXML_NAMESPACE.spreadsheetml) throw Error('Native legacy form controls require Transitional OOXML');
@@ -245,7 +284,7 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const legacyId='_x0000_s'+shapeId;
     const vp=scopedPrefix(legacy.root,vml,'v'), xp=scopedPrefix(legacy.root,excel,'x');
     const coords=p=>[p.column-1,p.columnOffset??0,p.row-1,p.rowOffset??0];
-    const checkbox=element(vp,vml,'shape',{id:legacyId,style,filled:'f',stroked:'f'},[
+    const checkbox=element(vp,vml,'shape',{id:legacyId,type:formShapeType(legacy.root,vp),style,filled:'f',stroked:'f'},[
         element(vp,vml,'textbox',{},[element('','','div',{},text(name))]),
         element(xp,excel,'ClientData',{ObjectType:type==='checkbox'?'Checkbox':formTypes[type]},[
             element(xp,excel,'MoveWithCells'),element(xp,excel,'Anchor',{},text([...coords(origin),...coords(end)].join(', '))),
@@ -366,7 +405,7 @@ export function deleteXlsxFormControl(entries,edit,removeDrawing) {
     if (shape) {
         legacy.root.children.splice(legacy.root.children.indexOf(shape),1);
         const graph=readXlsxPackageGraph(entries);
-        if (legacy.root.children.some(node=>node.kind!=='text' || node.value.trim()) ||
+        if (containsVmlData(legacy.root) ||
             graph.relationshipSets.some(set=>set.sourcePart===legacy.part)) {
             writeXlsxPartTree(entries,legacy.part,legacy.doc);
         } else {

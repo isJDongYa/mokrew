@@ -322,3 +322,28 @@ for(const kind of ['checkbox','radio']) test('Native '+kind+' writes worksheet e
     }
   });
 });
+
+test('A single VML host type serves the native controls without taking ownership of the note',t=>{
+  const b=workbook(t,source);
+  apply(b,'addFormControl',{controlType:'group',name:'Group',cell:'B5'});
+  apply(b,'addFormControl',{controlType:'radio',name:'Choice',cell:'B6'});
+  apply(b,'addFormControl',{controlType:'checkbox',name:'Enabled',cell:'H10'});
+  const path=Object.keys(unzipSync(source)).find(path=>path.endsWith('.vml'));
+  const note=text(unzipSync(source)[path]).match(/<v:shape\s[\s\S]*?<\/v:shape>/u)[0];
+  round(b,doc=>{
+    const legacy=text(unzipSync(doc.serialize())[path]);
+    assert.ok(legacy.includes(note));
+    const list=[...legacy.matchAll(/<v:shapetype\b[^>]*\sid="_x0000_t201"[^>]*>/gu)];
+    assert.equal(list.length,1);
+    assert.match(list[0][0],/\w+:spt="201"/u);
+    const host=legacy.slice(legacy.indexOf(list[0][0])).split('</v:shapetype>')[0];
+    assert.match(host,/\w+:extrusionok="f"/u);
+    assert.match(host,/\w+:connecttype="rect"/u);
+    assert.match(host,/<\w+:lock\b[^>]*shapetype="t"/u);
+    for(const c of controls(doc)){
+      const shape=[...legacy.matchAll(/<v:shape\s[^>]*>/gu)].find(([tag])=>tag.includes('id="_x0000_s'+c.id+'"'));
+      assert.ok(shape && shape[0].includes('type="#_x0000_t201"'));
+    }
+    assert.equal(controls(doc).length,3);
+  });
+});
