@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
 
 export const pptxTextRangeFixtures = ['pptx-21-text-ranges-symbols-and-fields.pptx', 'pptx-22-paragraph-properties-and-lists.pptx'];
 
@@ -103,6 +103,49 @@ export async function checkPptxTextRanges(context) {
     await until(async () => (await source('Evidence stamp')).text.endsWith('Ω')
       && await evaluate(`${ui(node(stamp.id))}.textContent.endsWith('Ω')`), 'the Insert Symbol character is saved and rendered');
     passed('PPTX-E127');
+    const stampEditor = node(stamp.id) + ' ' + slideTextEditor;
+    const fieldEdits = [];
+    for (const [caption, type] of [['页码字段','slidenum'], ['日期字段','datetime1']]) {
+      const prior = await source(stamp.name);
+      await evaluate(`(() => {
+        const shape = ${ui(node(stamp.id))};
+        shape.focus();
+        shape.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+      })()`);
+      await until(() => visible(stampEditor), 'enter the field owner');
+      await evaluate(selectSlideText(ui(stampEditor), prior.text.length));
+      await tab('插入');
+      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      const button = ':is(.document-ribbon,.office-group-popup) ' + control(caption);
+      const trigger = '.document-ribbon button.office-group-trigger[aria-label="文字与形状"]';
+      if (await evaluate(`Boolean(${ui(button)}?.closest('[inert]'))`)) {
+        if (await evaluate(`Boolean(${ui(trigger)}?.getClientRects().length && !${ui(trigger)}.closest('[inert]'))`)) await mouseClick(trigger);
+        else {
+          await mouseClick('.document-ribbon button.office-group-overflow:not([hidden])');
+          await mouseClick('[role=menuitem][aria-label="文字与形状"]');
+        }
+      }
+      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await shot('checklist-pptx-field-'+type);
+      await mouseClick(button);
+      const inserted = await until(async () => {
+        const run = (await source(stamp.name)).textBody.paragraphs[0].runs.at(-1);
+        return run.fieldType === type && run.fieldId
+          && await evaluate(`document.activeElement === ${ui(stampEditor)}
+            && ${ui(stampEditor)}.textContent === ${JSON.stringify(prior.text + run.text)}`) && run;
+      }, 'the canvas updates with the new field before continuing to type');
+      await call('Input.insertText', { text:'Q' });
+      await commitSlideText(context);
+      const typed = prior.text + inserted.text + 'Q';
+      await until(async () => {
+        const status = await host.runtime.dispatch('document.status', {id:documentId});
+        return (await source(stamp.name)).text === typed && await evaluate(
+          `!${ui(stampEditor)} && !${ui(node(stamp.id)+' [data-slide-text-committing]')}
+            && ${ui(paper)}?.dataset.documentRevision === ${JSON.stringify(String(status.revision))}
+            && ${ui(node(stamp.id))}?.textContent === ${JSON.stringify(typed)}`);
+      }, 'ordinary typing follows the field');
+      fieldEdits.push([inserted.fieldType,inserted.fieldId,inserted.text]);
+    }
     await action('日期字段');
     const field = node(stamp.id) + ' [data-slide-field="datetime1"]';
     await until(async () => await visible(field) && (await source('Evidence stamp')).textBody.paragraphs[0].runs.some(run =>
@@ -129,6 +172,9 @@ export async function checkPptxTextRanges(context) {
             && getComputedStyle(run).color === 'rgb(98, 61, 136)'));
         })()`);
     }, 'the reopened slide renders the selected rich characters and the native field');
+    const finalRuns = (await source(stamp.name)).textBody.paragraphs[0].runs;
+    assert.deepEqual(finalRuns.filter(run => run.fieldType).slice(0,2).map(run => [run.fieldType,run.fieldId,run.text]), fieldEdits);
+    assert.deepEqual(finalRuns.slice(-5,-1).map(run => run.fieldType ?? run.text), ['slidenum','Q','datetime1','Q']);
     await shot('checklist-pptx-rich-text-reopened');
     await toggleMax(false);
   }

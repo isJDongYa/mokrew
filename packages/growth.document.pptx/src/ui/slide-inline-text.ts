@@ -214,6 +214,20 @@ function writableRuns(paragraphs: Fields[], range: SlideTextOffsets) {
   return { line, runs, selected: collapsed ? matches.slice(0, 1) : matches };
 }
 
+// A field at the paragraph end has no writable run on its right.
+// Keep the field intact and create the following run only when text arrives.
+function typeAfterField(paragraphs: Fields[], range: SlideTextOffsets, value: string) {
+  if (!value || range.start !== range.end || /[\p{Cc}]/u.test(value)) return paragraphs;
+  const line = locateParagraphs(paragraphs).find(row => row.end === range.start);
+  const runs = line && paragraphRuns(line.paragraph);
+  const last = runs?.at(-1);
+  if (!line || !runs || !last?.fieldId || (last.fieldType !== 'slidenum' && last.fieldType !== 'datetime1')
+      || last.hyperlink || last.href || last.action || last.clickAction || last.hoverAction) return paragraphs;
+  const { field, fieldId, fieldType, id, ...style } = last;
+  return paragraphs.map((paragraph, index) => index === line.index
+    ? { ...paragraph, runs: [...runs, { ...style, text: value }] } : paragraph);
+}
+
 function replacePlainCharacters(paragraphs: Fields[], range: SlideTextOffsets, value: string): Fields[] {
   const target = writableRuns(paragraphs, range);
   if (!target || /[\n\v]/u.test(value)) return paragraphs;
@@ -254,13 +268,19 @@ export function sameSlideTextFormatting(original: Fields[], updated: Fields[]): 
 export function slideCharacterEdits(original: Fields[], updated: Fields[]) {
   return original.flatMap((paragraph, paragraphIndex) => {
     let runIndex = -1;
-    return paragraphRuns(paragraph).flatMap((run, index) => {
+    const runs = paragraphRuns(paragraph), next = paragraphRuns(updated[paragraphIndex]!);
+    const changes: Fields[] = runs.flatMap((run, index) => {
       if (run.math) return [];
       runIndex++;
       const expected = runText(run);
-      const text = runText(paragraphRuns(updated[paragraphIndex]!)[index]!);
+      const text = runText(next[index]!);
       return text === expected ? [] : [{ paragraphIndex, runIndex, expected, text }];
     });
+    const last = runs.at(-1), appended = next[runs.length];
+    if (last?.fieldId && appended && runText(appended)) {
+      changes.push({ paragraphIndex, runIndex, expected: runText(last), afterField: last.fieldId, text: runText(appended) });
+    }
+    return changes;
   });
 }
 
@@ -410,7 +430,8 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
     value = value.replace(/\r\n?/gu, '\n');
     if (range.start === range.end && !value) return;
     const style = range.start === range.end && range.start === insertion?.position ? insertion.style : undefined;
-    const next = replaceSlideText(draft, range, value, options.protectedRuns === true, style);
+    let next = replaceSlideText(draft, range, value, options.protectedRuns === true, style);
+    if (next === draft && options.protectedRuns && !options.nextCell) next = typeAfterField(draft, range, value);
     if (next === draft) return;
     closePaste();
     const contiguous = typed && range.start === range.end && !/\s/u.test(value);

@@ -17,7 +17,7 @@ import { previewCellStyle, tableStyleSample } from '../preview/spreadsheet.js';
 import { projectXlsxMerges } from '../ast/mergedRanges.js';
 import { describeXlsxMergeRange } from '../spreadsheet/mergedCellEditor.js';
 import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js';
-import { editableXlsxFormula } from '@mokrew/xlsx-shared/formula-entry';
+import { cellFormulaBar } from '../spreadsheet/formulaPresentation.js';
 import { planAutoSum } from '../ast/autoSum.js';
 import { formulaSnapshot, formulaContextKey, formulaIssue, previewFormula, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
 import { authorizedPreviewCell,formulaRestricted } from '../ast/protectionView.js';
@@ -332,8 +332,9 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
       const offlineFormula = formula.offline.get(key);
       const issue = formula.issues.get(key);
       const member = formula.shared.get(key);
-      const editable = member ? editableXlsxFormula('='+member)
-        : cell.formula && cell.formulaBarValue ? editableXlsxFormula(cell.formulaBarValue) : undefined;
+      const entry = member ?? (cell.formula && cell.formulaBarValue?.startsWith('=') ? cell.formulaBarValue.slice(1) : undefined);
+      const kind = member ? 'shared' : entry?.includes(':') && model ? cellAt(model.cells,cell)?.formula?.kind : undefined;
+      const editable = entry ? cellFormulaBar(entry,kind) : undefined;
       return hyperlink || offlineFormula || issue || editable && editable!==cell.formulaBarValue
         ? { ...cell, ...(hyperlink?{hyperlink}:{}), ...(offlineFormula?{offlineFormula}:{}),
             ...(issue?{calculationIssue:issue}:{}), ...(member?{formula:member}:{}), ...(editable?{formulaBarValue:editable}:{}) } : cell;

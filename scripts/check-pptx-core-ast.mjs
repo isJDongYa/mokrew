@@ -5449,6 +5449,51 @@ test('K183 K185 K187 manual and automatic events have stable logical times, inde
   assert.equal(noText[0].enabled,false);
 });
 
+test('P068 | continue after a page number or date without editing the field itself', () => {
+  const target = { slideId: '256', shapeId: '6' };
+  const runs = d => shape(d, '6').textBody.paragraphs[0].runs;
+  for (const token of [{kind:'slideNumber'}, {kind:'date',text:'02/28/2026'}]) {
+    const d = doc('21');
+    try {
+      const field = withoutArchives(() => {
+        const count = runs(d).length;
+        d.apply({kind:'presentation.insertTextToken', ...target, token});
+        assert.equal(runs(d).length, count + 1);
+        const field = runs(d).at(-1);
+        assert.ok(field.fieldId && field.text);
+        const append = { paragraphIndex:0, runIndex:count, expected:field.text, afterField:field.fieldId, text:' next 𐐷' };
+        const write = (...replacements) => d.apply({kind:'presentation.setShapeTextCharacters', ...target, replacements});
+        const state = d.state(), before = d.ast();
+        for (const change of [{afterField:undefined}, {afterField:'stale'}, {expected:'stale'},
+          {runIndex:0}, {text:''}, {text:'\u0301'}, {text:'\n'}, {paragraphProperties:{level:1}}]) {
+          assert.throws(() => write({...append, ...change}));
+        }
+        assert.throws(() => write(append, append));
+        assert.equal(d.ast(), before);
+        assert.deepEqual(d.state(), state);
+        write(append);
+        assert.throws(() => write(append));
+        assert.deepEqual(runs(d).at(-2), field);
+        assert.equal(runs(d).at(-1).fieldId, undefined);
+        assert.equal(runs(d).at(-1).text, append.text);
+        d.undo();
+        assert.deepEqual(runs(d).at(-1), field);
+        d.redo();
+        return field;
+      });
+      for (const mode of ['full','incremental']) {
+        const cold = reopen(d, mode);
+        try {
+          assert.deepEqual(runs(cold).at(-2), field);
+          assert.equal(runs(cold).at(-1).fontFamily, field.fontFamily);
+          assert.equal(runs(cold).at(-1).text, ' next 𐐷');
+          assert.equal(runs(cold).at(-1).fieldId, undefined);
+        } finally { cold.close(); }
+      }
+    } finally { d.close(); }
+  }
+});
+
 test('K100 K101 K113 paragraph boundaries keep numbering, hanging indents and native restart values',()=>{
   const d=doc('22'), target={slideId:'256',shapeId:'6'};
   const change=(kind,start,end=start)=>({kind:'presentation.insertTextToken',...target,token:{kind},range:{start,end}});

@@ -65,7 +65,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose editable cells: ${sheet.name}`);
-    const existingModel = parseXlsxWorksheetModel(entries, edit.sheetId);
+    const existingModel = parseXlsxWorksheetModel(entries, edit.sheetId, undefined, {workbook});
     const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
@@ -123,7 +123,9 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     if (existingCell?.formula?.kind === 'dynamicArray' && edit.formula?.kind !== 'dynamicArray') {
         cleanupUnusedXlsxDynamicArrayMetadata(entries, inspection);
     }
-    parseXlsxWorksheetModel(entries, edit.sheetId);
+    // Validate the edited worksheet against the original workbook. Its
+    // calculation chain is invalidated by the caller after this edit.
+    parseXlsxWorksheetModel(entries, edit.sheetId, undefined, {workbook});
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 function validateCellPropertiesEdit(edit) {

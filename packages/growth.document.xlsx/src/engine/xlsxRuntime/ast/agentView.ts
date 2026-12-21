@@ -1,7 +1,7 @@
 import { missingArrayIssue, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import {formulaRestricted} from './protectionView.js';
 import {branchSummary,gridSourceState} from './worksheetBranches.js';
-import {editableXlsxFormula} from '@mokrew/xlsx-shared/formula-entry';
+import {cellFormulaBar} from '../spreadsheet/formulaPresentation.js';
 import {parseXlsxFormula,visitXlsxFormula} from '@mokrew/document/xlsx/formula-language';
 import { xlsxFilterVisibility } from './worksheetFilters.js';
 import { pivotSubtotalRows } from '../spreadsheet/pivotSubtotalSettings.js';
@@ -324,7 +324,7 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
     ...(typeof scalar === 'string' && scalar.length > maxValue ? { valueLength: scalar.length } : {}),
     ...(visible ? { formula: formulaView(cell.formula!, detail ? 8192 : 360) } : {}),
     ...(detail && lexical ? {formulaForms:{stored:clipped(cell.formula!.text,8192),effective:clipped(lexical,8192),
-      readable:'='+clipped(lexical,8192),bar:editableXlsxFormula('='+clipped(lexical,8192)),...(display?{arrayDisplay:display}:{})}} : {}),
+      readable:'='+clipped(lexical,8192),bar:cellFormulaBar(clipped(lexical,8192),cell.formula!.kind),...(display?{arrayDisplay:display}:{})}} : {}),
     ...(detail && cell.content?.kind==='error' && cell.content.fallbackCode ? {errorEncoding:{
       legacy:cell.content.fallbackCode,type:cell.content.errorType,propagated:cell.content.propagated,
       propagatedPresent:cell.content.propagatedPresent,

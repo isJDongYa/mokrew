@@ -12,6 +12,15 @@ import type { SlideTextEntry } from './slide-inline-text.js';
 import type { SlideMasterSelection } from './slide-master-view.js';
 import type { SlideNavigationEdit } from './slide-navigation.js';
 
+// Only a slide number gets its displayed text from the document, not the command.
+export function slideReplacementEnd(command: Fields, presentation: Fields, slideIndex: number) {
+  const token = obj(command.token);
+  const first = obj(presentation.properties).firstSlideNumber;
+  const inserted = command.kind === 'presentation.replaceTextRange' ? text(command.text)
+    : token.kind === 'slideNumber' ? String((typeof first === 'number' ? first : 1) + slideIndex) : text(token.text);
+  return number(obj(command.range).start) + inserted.length;
+}
+
 export type SlideEditOptions = {
   slideNavigation?: SlideNavigationEdit;
   editInsertedTable?: boolean;
@@ -309,8 +318,7 @@ export function createSlideEditHistory(session: SlideEditorHost, cursor: SlideEd
     const range = cursor.range;
     if (!range || range.shapeId !== mutation.shapeId || range.slideId !== mutation.slideId) return;
     if (mutation.kind !== 'presentation.insertTextToken' && mutation.kind !== 'presentation.replaceTextRange') return;
-    const inserted = mutation.kind === 'presentation.replaceTextRange' ? mutation.text : obj(mutation.token).text;
-    const start = number(obj(mutation.range).start) + text(inserted).length;
+    const start = slideReplacementEnd(mutation, cursor.presentation, cursor.slide);
     cursor.range = { ...range, start, end: start };
   }
 

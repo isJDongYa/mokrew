@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { editableXlsxFormula } from '@mokrew/xlsx-shared/formula-entry';
+import { cellFormulaBar } from './formulaPresentation.js';
+import { aggregateFunctions, scalarRangeOperands, textAggregates } from './formulaResult.js';
 import { missingArrayCause } from './missingArray.js';
 import { hasSpillExpression } from '../compatibility/source.js';
 import { subtotalFunctions } from './subtotalFunctions.js';
@@ -55,11 +56,6 @@ import { dynamicXlsxFunctions, evaluateXlsxDynamicArray, valueRows } from './for
 
 const MAX_DENSE_CELLS = 1_000_000;
 const evaluatedErrors = new WeakSet();
-const textAggregates = new Map([['AVERAGEA', 'AVERAGE'], ['MAXA', 'MAX'], ['MINA', 'MIN'],
-    ['STDEVA', 'STDEV'], ['STDEVPA', 'STDEVP'], ['VARA', 'VAR'], ['VARPA', 'VARP']]);
-const aggregateFunctions = new Set(['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'PRODUCT', 'SUMSQ', 'MEDIAN',
-    'VAR', 'VAR.S', 'VARP', 'VAR.P', 'STDEV', 'STDEV.S', 'STDEVP', 'STDEV.P', 'DEVSQ', 'GEOMEAN', 'HARMEAN',
-    ...textAggregates.keys(), ...distributionStatistics]);
 const pairedSquares = new Map([
     ['SUMX2MY2', (x, y) => x === y ? 0 : (x - y) * (x + y)],
     ['SUMX2PY2', (x, y) => x ** 2 + y ** 2],
@@ -787,19 +783,9 @@ function spillReference(operand, current, context, names) {
     return [{ ...area, bottom: end.row, right: end.column }];
 }
 
-// A standalone range in a scalar cell denotes its row/column intersection.
-// External saves @A1:A4 as A1:A4. Argument previews, validation lists and
-// array formulas must keep the whole range. Do not rewrite source text.
 function evaluateCellExpression(ast, current, context, asCell) {
-    if (asCell) {
-        let operand = ast;
-        while (operand.kind === 'group') operand = operand.expression;
-        if (operand.kind === 'range' || operand.kind === 'axisRange') {
-            const value = implicitIntersection(operand, current, context);
-            return value.kind === 'blank' ? number(0) : value;
-        }
-    }
-    return evaluateAst(ast, current, context);
+    const operands = asCell ? scalarRangeOperands(ast) : undefined;
+    return evaluateAst(ast, current, { ...context, scalarRanges: operands });
 }
 
 function implicitIntersection(operand, current, context) {
@@ -844,6 +830,10 @@ function traceAst(ast,current,context) {
 }
 
 function evaluateAstNode(ast, current, context) {
+    if (context.scalarRanges?.has(ast)) {
+        const value = implicitIntersection(ast, current, { ...context, scalarRanges: undefined });
+        return value.kind === 'blank' ? number(0) : value;
+    }
     if (ast.kind === 'number') return number(ast.value);
     if (ast.kind === 'text' || ast.kind === 'cubeMember') return text(ast.value);
     if (ast.kind === 'boolean') return boolean(ast.value);
@@ -952,15 +942,19 @@ function readFormulaProperty({name,arguments:args},current,context) {
     const sheet=context.sheetById.get(sheetId)?.model;
     if(!sheet)return error('#REF!');
     const cell=cellAt(sheet.cells,{row:top,column:left});
-    if(name==='ISFORMULA')return boolean(!!cell?.formula);
-    if(!cell?.formula || sheet.protection?.sheet &&
-        sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.hidden)return error('#N/A');
-    const source=formulaText(cell);
-    // FORMULATEXT reads the editable expression, including translated
-    // shared references. Keep the original expression on the AST for writes.
+    if (name==='ISFORMULA') return boolean(!!cell?.formula);
+    // Fixed-array members display their master's expression. A dynamic
+    // spill follower has no expression. Respect protection at both cells.
+    const address = formatXlsxCellReference({ row: top, column: left });
+    const anchor = context.legacyArrayMembers?.get(cellKey(sheetId,address));
+    const owner = anchor && context.legacyArrays?.has(anchor) ? context.formulas.get(anchor)?.cell : cell;
+    if (!owner?.formula || sheet.protection?.sheet && [address,owner.reference].some(ref =>
+        sheet.cellPresentations?.get(ref)?.resolvedStyle?.protection?.hidden)) return error('#N/A');
+    const source = formulaText(owner);
     if (!source) return error('#N/A');
-    const visible = editableXlsxFormula('=' + source);
-    return visible.length - 1 <= 8192 ? text(visible) : error('#N/A');
+    const visible = cellFormulaBar(source,owner.formula.kind);
+    if (visible.length - 1 > 8192) return error('#N/A');
+    return text(owner.formula.kind==='array' ? '{'+visible+'}' : visible);
 }
 
 function createFormulaArray({name,arguments:args},current,context) {

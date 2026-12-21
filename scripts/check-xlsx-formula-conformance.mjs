@@ -840,6 +840,49 @@ test('B14 normal range results intersect, preserve syntax, and never collapse ar
   } finally {s.close();}
 });
 
+test('Scalar ranges keep the same intersection in displayed formulas, evaluation and formula text',()=>{
+  const s=blank(name,options);
+  const rows=[
+    ['K2','H2:H5+1','=@H2:H5+1',2],
+    ['K3','1+H2:H5','=1+@H2:H5',3],
+    ['K4','(H2:H5)+H2:H5','=(@H2:H5)+@H2:H5',4],
+    ['K5','-H2:H5','=-@H2:H5',-3],
+    ['K6','H2:H5%','=@H2:H5%','#VALUE!'],
+    ['K7','SUM(H2:H5)+H2:H5','=SUM(H2:H5)+@H2:H5','#VALUE!'],
+    ['K8','H2:H5="H2:H5"','=@H2:H5="H2:H5"','#VALUE!'],
+    ['K9','SUM(H2:H5+1)','=SUM(@H2:H5+1)','#VALUE!'],
+    ['K10','SUM(H2:H5)','=SUM(H2:H5)',8],
+    ['K11','H2:H5','=@H2:H5','#VALUE!'],
+    ['K12','Sheet1!H2:H5','=@Sheet1!H2:H5','#VALUE!'],
+    ['K13','H:H','=@H:H',0],
+    ['K14','H:I','=@H:I','#VALUE!'],
+    ['K15','2:3','=@2:3','#VALUE!'],
+    ['K16','H2:I2','=@H2:I2','#VALUE!'],
+    ['K17','SUMPRODUCT(H2:H5*2)','=SUMPRODUCT(H2:H5*2)',16],
+    ['K18','_xlfn.SINGLE(H2:H5)','=@H2:H5','#VALUE!'],
+  ];
+  try{
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'H2',values:[[1],[2],[2],[3]]},
+      ...rows.flatMap(([r,expr],i)=>[formula(r,expr),formula('M'+(i+2),'FORMULATEXT('+r+')')]));
+    const verify=(b,bytes)=>{
+      const saved=bytes && savedFormulas(bytes);
+      for(const [i,[r,expr,bar,value]]of rows.entries()){
+        const cell=read(b,r);
+        assert.equal(cell.formula.text,expr,r);
+        assert.equal(cell.formulaForms.bar,bar,r);
+        assert.equal(cell.value,value,r);
+        assert.equal(read(b,'M'+(i+2)).value,bar,r);
+        if (saved)assert.equal(saved.get(r),expr,r);
+      }
+    };
+    roundTrip(s,verify);
+    s.apply(formula('K11','@H2:H5'));
+    verify(s);
+    s.apply(set('H4',7));assert.equal(read(s,'K4').value,14);
+    assert.ok(s.undo());verify(s);assert.ok(s.redo());assert.equal(read(s,'K4').value,14);
+  } finally {s.close()}
+});
+
 test('B13 only edited dynamic anchors publish lower-case XLDAPR identifiers',()=>{
   const s=blank(name,options);
   const path='xl/metadata/formulas.xml';

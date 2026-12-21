@@ -6,7 +6,7 @@ import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-p
 import { blurOfficeInput } from '@mokrew/document/ui/office-workbench';
 import { createSlideReferences } from './slide-conversation.js';
 import { createSlideProjection } from './slide-projection.js';
-import { createSlideEditHistory } from './slide-edit-history.js';
+import { createSlideEditHistory, slideReplacementEnd } from './slide-edit-history.js';
 import { createSlideActivity } from './slide-activity.js';
 import { element, type Anchor } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -837,7 +837,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
       syncRibbon();
       return;
     }
-    const token = native.kind==='presentation.insertTextToken' && obj(native.token).kind==='symbol';
+    const token = native.kind === 'presentation.insertTextToken'
+      && ['symbol', 'slideNumber', 'date'].includes(text(obj(native.token).kind));
     const characterFormat = token || ['presentation.formatTextRange', 'presentation.clearTextFormatting',
       'presentation.setTextHyperlink', 'presentation.replaceTextRange', 'presentation.setShapeTextCharacters'].includes(text(native.kind));
     const paragraphFormat = native.kind === 'presentation.setParagraphProperties';
@@ -886,9 +887,9 @@ export function createPresentationEditor(session: SlideEditorHost) {
     const target = restoreCell ? activeSlideCell() : shape;
     const active = window.document.activeElement;
     if (target?.isConnected && (active === target || active === focus || active === window.document.body)) {
-      const replaced=native.kind==='presentation.replaceTextRange';
-      const offset=replaced?number(obj(native.range).start)+text(native.text).length:range.start+text(obj(native.token).text).length;
-      (restoreCell ? slideCellEditors : slideTextEditors).get(target)?.(token||replaced?{start:offset,end:offset}:range);
+      const offset = token || native.kind === 'presentation.replaceTextRange'
+        ? slideReplacementEnd(native, cursor.presentation, cursor.slide) : undefined;
+      (restoreCell ? slideCellEditors : slideTextEditors).get(target)?.(offset === undefined ? range : { start: offset, end: offset });
     }
   }
 

@@ -214,7 +214,7 @@ const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(tool
   ...['K2','E2','E3','H2','H3','B2'].map((a,i)=>formula('L'+(i+1),'FORMULATEXT('+a+')')));
  const verify=s=>{
   const k=cell(s,'K2'),a=cell(s,'E2');
-  check(s,{L1:'=1+2',L2:'=SEQUENCE(2,1,1)',L3:'#N/A',L4:'=TRANSPOSE({1,2})',L5:'#N/A',L6:'#N/A'});
+  check(s,{L1:'=1+2',L2:'=SEQUENCE(2,1,1)',L3:'#N/A',L4:'{=TRANSPOSE({1,2})}',L5:'{=TRANSPOSE({1,2})}',L6:'#N/A'});
   assert.equal(k.formulaForms.readable,'=1+2');
   assert.equal(a.formulaForms.arrayDisplay,'{=SEQUENCE(2,1,1)}');
   assert.equal(a.formulaForms.stored,'_xlfn.SEQUENCE(2,1,1)');
@@ -247,15 +247,16 @@ const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(tool
  assert.ok(b.undo());check(b,{L1:'=2+1'});assert.ok(b.redo());check(b,{L1:'#N/A'});
  assert.ok(b.undo());assert.ok(b.undo());verify(b);
  run(b,{kind:'sheet.setRangeStyle',sheetId:sid,range:'K2',style:{protection:{hidden:true,locked:true}}},
+  {kind:'sheet.setRangeStyle',sheetId:sid,range:'H2',style:{protection:{hidden:true,locked:true}}},
   {kind:'sheet.setProtection',sheetId:sid,protection:{sheet:true}});
- check(b,{L1:'#N/A'});
+ check(b,{L1:'#N/A',L4:'#N/A',L5:'#N/A'});
  results.hidden=cell(b,'K2');
  assert.equal(read(b,{scope:'syntax',sheetId:sid,cell:'K2'}).source,null);
  assert.equal(read(b,{scope:'search',sheetId:sid,target:'formula',query:'1+2'}).items.length,0);
  assert.equal(results.hidden.formulaForms,undefined);assert.equal(results.hidden.formula,undefined);
- verifyModes(b,s=>check(s,{L1:'#N/A'}));
+ verifyModes(b,s=>check(s,{L1:'#N/A',L4:'#N/A',L5:'#N/A'}));
  b.apply({kind:'sheet.setProtection',sheetId:sid,protection:null});
- check(b,{L1:'=1+2'});b.close();
+ verify(b);b.close();
  if(process.argv[4]){
   const shared=open('shared.xlsx',readFileSync(process.argv[4]),options);
   const id='workbook:sheet:2';

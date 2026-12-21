@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { cellFormulaBar } from './formulaPresentation.js';
 import { storedCellFormula } from '../compatibility/formulaEntry.js';
 import { cellAt, groupedFormulas } from '../ast/gridIndex.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
@@ -65,7 +66,10 @@ export function prepareXlsxSpillCommand(ast, command) {
     if (typeof formula?.text === 'string') {
         const model = ast.worksheets.get(source.id);
         const prior = model && cellAt(model.cells,parseXlsxCellReference(command.cell))?.formula;
-        const text = storedCellFormula(formula.text, prior?.text);
+        // Reconfirming the displayed intersection must preserve its storage spelling.
+        const sameIntersection = prior?.kind === 'normal' && prior.text?.includes(':') && formula.text.includes('@') &&
+            '=' + formula.text === cellFormulaBar(prior.text, prior.kind);
+        const text = sameIntersection ? prior.text : storedCellFormula(formula.text, prior?.text);
         // Confirming just the active formula is not a cache write. A local
         // calculation might not be available to regenerate imported results.
         if (survivor && command.kind === 'sheet.setCell' && command.value === null && !command.richTextEdits &&

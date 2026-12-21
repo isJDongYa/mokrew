@@ -1,13 +1,46 @@
 import { lexicalXlsxName, xlsxParameterName } from './formulaAreas.js';
 import { xlsxReturnsArray } from './functionSignatures.js';
+import { distributionStatistics } from './formulaStatistics.js';
+
+export const textAggregates = new Map([['AVERAGEA', 'AVERAGE'], ['MAXA', 'MAX'], ['MINA', 'MIN'],
+    ['STDEVA', 'STDEV'], ['STDEVPA', 'STDEVP'], ['VARA', 'VAR'], ['VARPA', 'VARP']]);
+export const aggregateFunctions = new Set(['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'PRODUCT', 'SUMSQ', 'MEDIAN',
+    'VAR', 'VAR.S', 'VARP', 'VAR.P', 'STDEV', 'STDEV.S', 'STDEVP', 'STDEV.P', 'DEVSQ', 'GEOMEAN', 'HARMEAN',
+    ...textAggregates.keys(), ...distributionStatistics]);
 
 // Shape analysis for newly entered formulas. Never evaluate a cell, call a
 // provider or infer ownership from cached values in the surrounding grid.
 type Expression = {
   kind:string; name?:string; namespace?:string; member?:unknown; sheet?:string; workbook?:number;
   callee?:Expression; expression?:Expression; arguments?:Expression[];
-  left?:Expression; right?:Expression;
+  left?:Expression; right?:Expression; operator?:string; operand?:Expression;
 };
+// Scalar cells select one item from a range. A direct argument of an
+// aggregate retains the entire area. Arithmetic in that argument still
+// uses scalar operands. Calls with their own array semantics are opaque.
+export function scalarRangeOperands(root:Expression) {
+  let ranges:Set<Expression>|undefined;
+  function visit(node:Expression, scalar:boolean):void {
+    switch (node.kind) {
+      case 'range': case 'axisRange':
+        if (scalar) (ranges ??= new Set()).add(node);
+        return;
+      case 'group': return visit(node.expression!,scalar);
+      case 'binary':
+        visit(node.left!,true);
+        return visit(node.right!,true);
+      case 'unary': case 'percent':
+        if (node.operator!=='@') visit(node.operand!,true);
+        return;
+      case 'call':
+        if (!node.namespace && !node.sheet && node.workbook===undefined && aggregateFunctions.has(node.name!))
+          for (const arg of node.arguments!) visit(arg,false);
+    }
+  }
+  visit(root,true);
+  return ranges;
+}
+
 type Result = 'array' | 'scalar' | { params:string[]; body:Expression; captured:Scope };
 type Scope = Map<string,Result>;
 

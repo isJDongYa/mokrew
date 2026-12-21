@@ -444,17 +444,21 @@ function textToken(command, context, template) {
     const id = [digest.slice(0, 8), digest.slice(8, 12), digest.slice(12, 16), digest.slice(16, 20), digest.slice(20)].join('-').toUpperCase();
     attributes.push({ name: plain('id'), value: '{' + id + '}' }, { name: plain('type'), value: values.kind === 'date' ? 'datetime1' : 'slidenum' });
   }
-  const properties = template && firstChild(template.node, 'rPr');
+  return textSibling(template?.node, attributes, values.text, profile);
+}
+
+function textSibling(template, attributes, value, profile) {
+  const properties = template && firstChild(template, 'rPr');
   const cloned = properties ? cloneOoxmlNode(properties) : undefined;
   if (cloned) {
     cloned.children = cloned.children.filter(item => !['hlinkClick', 'hlinkMouseOver'].includes(item.name?.localName));
     // A copied style can have had its namespace declarations on the old run.
-    for (const { name, value } of template.node.attributes) {
+    for (const { name, value } of template.attributes) {
       if (name.namespaceUri === OOXML_NAMESPACE.xmlns && attribute(cloned, name.localName) === undefined) setOoxmlAttribute(cloned, name, value);
     }
   }
-  const node = ooxmlElement(ooxmlName('a', values.kind === 'symbol' ? 'r' : 'fld', profile.drawingml), attributes,
-    [...(cloned ? [cloned] : []), textElement(values.text, profile)]);
+  const node = ooxmlElement(ooxmlName('a', attributes.length ? 'fld' : 'r', profile.drawingml), attributes,
+    [...(cloned ? [cloned] : []), textElement(value, profile)]);
   ns(node, profile);
   return node;
 }
@@ -786,7 +790,7 @@ function projectTextBodyMarkup(body, nativeSlide, sourceNodes, inactive) {
   return firstOoxmlElement(projected.children[0], body.name.namespaceUri, 'txBody');
 }
 
-export function replaceEditableCharacters(body, nativeSlide, profile, replacements, allowParagraphProperties = false) {
+export function replaceEditableCharacters(body, nativeSlide, profile, replacements, shapeText = false) {
   if (!Array.isArray(replacements) || !replacements.length) throw new TypeError('PPTX text replacements must be an array');
   const sourceNodes = new WeakMap();
   const effective = projectTextBodyMarkup(body, nativeSlide, sourceNodes);
@@ -808,6 +812,24 @@ export function replaceEditableCharacters(body, nativeSlide, profile, replacemen
     const run = effective === body ? projected : sourceNodes.get(projected);
     const properties = firstChild(run, 'rPr');
     const value = firstChild(run, 't');
+    if (replacement.afterField !== undefined) {
+      const row = map.paragraphs[paragraphIndex];
+      const paragraph = effective === body ? row?.paragraph : sourceNodes.get(row?.paragraph);
+      if (!shapeText || !run || run.name.localName !== 'fld' || !value || updated.has(run) || !text || !replacement.afterField
+          || !['slidenum','datetime1'].includes(attribute(run,'type')) || attribute(run,'id') !== replacement.afterField
+          || elementText(value) !== expected || replacement.paragraphProperties !== undefined || /[\p{Cc}]/u.test(text)
+          || row.runs.at(-1) !== segment || !paragraph || !paragraph.children.includes(run)
+          || elementChildren(paragraph).filter(node => node.name.namespaceUri !== profile.drawingml || node.name.localName !== 'endParaRPr').at(-1) !== run
+          || elementChildren(run).some(node => node.name.namespaceUri !== profile.drawingml || !['rPr','pPr','t'].includes(node.name.localName))
+          || properties && elementChildren(properties).some(node => node.name.namespaceUri !== profile.drawingml || !characterStyleChildren.has(node.name.localName))
+          || hasPptxTextOwners(run) || referencedPptxRelationshipIds(run).size
+          || !textBoundaries(expected + text).valid(expected.length, expected.length)) {
+        throw new Error('PPTX insertion requires the unchanged final page number or date field');
+      }
+      updated.add(run);
+      paragraph.children.splice(paragraph.children.indexOf(run) + 1, 0, textSibling(run, [], text, profile));
+      continue;
+    }
     if (run?.name.localName !== 'r' || !value || firstChild(properties, 'hlinkClick') || firstChild(properties, 'hlinkMouseOver')) {
       throw new Error('PPTX character replacement requires an editable text run');
     }
@@ -816,7 +838,7 @@ export function replaceEditableCharacters(body, nativeSlide, profile, replacemen
     if (expected !== text) setElementText(value, text);
     // Use the same pre-edit paragraph identity as the protected run. A range
     // computed after a preceding text change could select the wrong paragraph.
-    if (allowParagraphProperties && replacement.paragraphProperties !== undefined) {
+    if (shapeText && replacement.paragraphProperties !== undefined) {
       const visible = map.paragraphs[paragraphIndex].paragraph;
       const paragraph = effective === body ? visible : sourceNodes.get(visible);
       if (!paragraph || paragraphEdits.has(paragraph)) throw new Error('Ambiguous PPTX paragraph replacement');

@@ -196,6 +196,73 @@ for (const strict of [true,false]) {
       reject(parts);
     }
   });
+  function spillWithChain(suffix='') {
+    const s=start(sample(strict));
+    try {
+      const id=s.ast().workbook.sheets[0].id;
+      s.apply({kind:'sheet.setCell',sheet:id,cell:'E2',value:null,
+        formula:{kind:'dynamicArray',text:'SEQUENCE(2,2)',range:'E2:F3'}});
+      const parts=unzipSync(s.serializeForSave());
+      const familyNs=strict?'http://purl.oclc.org/ooxml/spreadsheetml/main':ns;
+      const familyRel=strict?'http://purl.oclc.org/ooxml/officeDocument/relationships':rel;
+      parts[chain]=strToU8('<calcChain xmlns="'+familyNs+'">'+address+'<c r="E2" i="1" a="1"/>'+suffix+'</calcChain>');
+      edit(parts,types,'</Types>','<Override PartName="/'+chain+'" ContentType="'+mime+'calcChain+xml"/></Types>');
+      edit(parts,rels,'</Relationships>','<Relationship Id="rOrder" Type="'+familyRel+'/calcChain" Target="plan/cells.xml"/></Relationships>');
+      return parts;
+    } finally {s.close()}
+  }
+  test(family+' clearing or replacing a dynamic owner invalidates its old chain before workbook revalidation',()=>{
+    const source=spillWithChain();
+    for(const clear of [true,false]) {
+      const s=start(source);
+      try {
+        const id=s.ast().workbook.sheets[0].id;
+        const at=cell=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:id,cell}}).xlsx.cell;
+        const data=()=>['E2','F2','E3','F3'].map(a=>at(a).value);
+        assert.deepEqual(data(),[1,2,3,4]);
+        assert.equal(at('F3').formulaMembership.masterCell,'E2');
+        const original=(model,parts)=>{
+          assert.deepEqual(parts[chain],source[chain]);
+          assert.deepEqual(parts[sheet],source[sheet]);
+          assert.deepEqual(model.calculationChain.cells.map(c=>c.cell),['A1','B1','C1','E2']);
+        };
+        const check=(model,parts)=>{
+          assert.equal(model.calculationChain,undefined);
+          assert.equal(parts[chain],undefined);
+          assert.doesNotMatch(xml(parts,rels),/\/calcChain"/u);
+          assert.doesNotMatch(xml(parts,types),/\.calcChain\+xml/u);
+          assert.equal(model.calculation.fullCalculationOnLoad,true);
+          assert.doesNotMatch(xml(parts,sheet),/SEQUENCE/u);
+          assert.match(xml(parts,sheet),/A1\+1/u);
+        };
+        const next=[clear?null:99,null,null,null];
+        const op=clear?{kind:'sheet.setCell',sheet:id,cell:'E2',value:null}:
+          {kind:'sheet.setTypedCell',sheetId:id,cell:'E2',content:{kind:'number',value:99}};
+        assert.throws(()=>s.apply({...op,cell:'F3'}),/spill|溢出/u);
+        s.apply(op); assert.deepEqual(data(),next); roundtrip(s,strict,check);
+        assert.ok(s.undo()); assert.deepEqual(data(),[1,2,3,4]); roundtrip(s,strict,original);
+        assert.ok(s.redo()); assert.deepEqual(data(),next); roundtrip(s,strict,check);
+      } finally {s.close()}
+    }
+  });
+  test(family+' dynamic owner edits preserve the original when the chain is malformed or has opaque data',()=>{
+    const malformed=spillWithChain('<c r="D1"/>');
+    assert.throws(()=>start(malformed),/calculation chain cell does not contain a formula/iu);
+    const parts=spillWithChain('<extLst><ext uri="urn:test"><keep xmlns="urn:test"/></ext></extLst>');
+    const s=start(parts);
+    try {
+      const state=s.state(),id=s.ast().workbook.sheets[0].id;
+      for (const value of [null,99]) {
+        assert.throws(()=>s.apply({kind:'sheet.setCell',sheet:id,cell:'E2',value}),{code:'XLSX_OPAQUE_CALCULATION_CHAIN'});
+        assert.deepEqual(s.state(),state);
+      }
+      roundtrip(s,strict,(model,saved)=>{
+        assert.equal(model.calculationChain.opaquePayload,true);
+        assert.deepEqual(saved[chain],parts[chain]);
+        assert.deepEqual(saved[sheet],parts[sheet]);
+      });
+    } finally {s.close()}
+  });
   // A fixed array can list a second dependency level, one entry per
   // physical result, ending at the master already listed in the first.
   const master='<c r="D1" i="1" a="1"/>';

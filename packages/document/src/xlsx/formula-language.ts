@@ -316,9 +316,10 @@ export function parseXlsxFormula(source) {
     return inspectXlsxFormula(source).expression;
 }
 
-export function inspectXlsxFormula(source) {
+export function inspectXlsxFormula(source, rangeStarts?: WeakMap<object, number>) {
     const tokens = tokenizeXlsxFormula(source);
     const parser = new FormulaParser(source, tokens);
+    parser.rangeStarts = rangeStarts;
     const ast = parser.expression(0);
     parser.expect('eof');
     formulaSources.set(ast, source);
@@ -492,6 +493,7 @@ class FormulaParser {
     expression(minimum, allowUnion = true, cubeMemberArray = false) {
         const start = this.current().start;
         let left = this.prefix(allowUnion, cubeMemberArray);
+        if (left.kind === 'axisRange') this.rangeStarts?.set(left, start);
         while (true) {
             const current = this.current();
             // The receiver is an actual expression. Visiting the argument list
@@ -541,6 +543,7 @@ class FormulaParser {
                 const kind = op === ':' ? 'range' : op === ' ' ? 'intersection' : 'union';
                 left = kind === 'range' ? node(kind, { start: left, end: right, ...(left.sheet === undefined ? {} : { sheet: left.sheet }) })
                     : node(kind, { left, right });
+                if (kind === 'range') this.rangeStarts?.set(left, start);
                 continue;
             }
             if (operator === '%') {
