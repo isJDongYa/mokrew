@@ -11,7 +11,7 @@ import { exportOfficePdf, printOfficePages, printWithDevice } from '@mokrew/docu
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { slideComments } from './slide-comments.js';
 import { slideTitle } from './slide-navigation.js';
-import { createNoteDraftText, noteDraftParagraphs, sameNoteParagraphs, slideNoteParagraphs, updateBreaks } from './slide-notes-pane.js';
+import { createNoteDraftText, noteDraftParagraphs, sameNoteParagraphs, slideNoteIssue, slideNoteParagraphs, updateBreaks } from './slide-notes-pane.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 const layouts: readonly [string, Caption][] = [
@@ -98,7 +98,7 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
   const numberParagraphs = records(object(numberTemplate?.textBody).paragraphs);
   const updatedParagraphs = records(notes.paragraphs);
   const editedBody = allowTextFallback && !hidden.has('body') && updatedParagraphs.length
-    ? elements.find(shape => placeholderRole(shape) === 'body' && shape.textBody) ?? elements.find(shape => shape.textBody)
+    ? elements.find(shape => placeholderRole(shape) === 'body')
     : undefined;
   const needsBodyBounds = (shape: Fields) => placeholderRole(shape) === 'body'
     && shape.hidden !== true && !positioned(object(shape.bounds));
@@ -127,7 +127,7 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
   thumb.style.cssText += `; position:absolute; margin:0; left:${width ? left : 12}%; top:${width ? top : 10}%; inline-size:${width || 76}%;`;
   if (!hidden.has('sldImg')) paper.prepend(thumb);
   const noteText = stringValue(notes.text);
-  if (allowTextFallback && !hidden.has('body') && noteText && !projected.some(element => stringValue(element.text))) {
+  if (allowTextFallback && !hidden.has('body') && noteText && !projected.some(element => placeholderRole(element) === 'body' && stringValue(element.text))) {
     const fallback = element('p', 'office-slide-print-note-text', noteText);
     fallback.style.cssText = 'position:absolute; inset:54% 12% 6%; white-space:pre-wrap; margin:0;';
     paper.append(fallback);
@@ -141,10 +141,11 @@ export function openSlideNotesPage(app: Workbench, slide: Fields, master: Fields
     guidePatch: Fields | undefined) => Promise<void>): HTMLDialogElement {
   const local = (caption: Caption) => officeLabel(app, caption);
   const notes = object(slide.notes);
+  const issue = slideNoteIssue(app, slide);
   const original = slideNoteParagraphs(slide);
   const draft = createNoteDraftText(original);
   const elements = records(notes.elements);
-  const body = elements.find(shape => placeholderRole(shape) === 'body' && shape.textBody) ?? elements.find(shape => shape.textBody);
+  const body = issue ? undefined : elements.find(shape => placeholderRole(shape) === 'body');
   const bounds = object(body?.bounds);
   const dialog = element('dialog', 'office-print-preview office-slide-notes-page');
   dialog.setAttribute('aria-label', local(['备注页', 'Notes page']));
@@ -229,8 +230,8 @@ export function openSlideNotesPage(app: Workbench, slide: Fields, master: Fields
     }
   }), 'check');
   const close = button(local(['关闭', 'Close']), () => dialog.close(), 'x');
-  toolbar.append(element('span', '', local(['备注页', 'Notes page'])), controls, commit, close);
-  if (!records(master?.elements).some(item => placeholderRole(item) === 'body' && item.hidden)) paper.append(editor);
+  toolbar.append(element('span', '', issue || local(['备注页', 'Notes page'])), controls, commit, close);
+  if (!issue && !records(master?.elements).some(item => placeholderRole(item) === 'body' && item.hidden)) paper.append(editor);
   else editor.readOnly = true;
   viewport.append(paper);
   dialog.append(toolbar, viewport);

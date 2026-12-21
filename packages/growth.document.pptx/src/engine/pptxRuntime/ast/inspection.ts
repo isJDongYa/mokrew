@@ -2,7 +2,7 @@ import { modelPerspective } from './model3d.js';
 import { chartTypes } from './chartSpecification.js';
 import { inspectChartAxisIds } from './chartAxisIds.js';
 import { effectivePptxRun } from './textCascade.js';
-import { masterPlaceholderType, matchPptxSlot, type PptxPlaceholder } from './placeholder.js';
+import { pptxLayoutBindings, type PptxPlaceholder } from './placeholder.js';
 import type { Shape, Slide, Presentation } from './agentView.js';
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -172,16 +172,8 @@ export function slideTemplate(presentation: Presentation, slide: Slide, layoutPa
     throw new Error('无法唯一匹配所选母版和版式。');
   }
   const current = layout !== undefined && slide.layout?.partPath === path;
-  const live = current ? slide.elements.filter(s => slot(s)) : [];
-  const definitions = (layout?.effectiveElements ?? layout?.elements ?? []).filter(s => slot(s));
-  const bindings = live.map(liveShape => ({ liveShape, match: matchPptxSlot(slot(liveShape)!, definitions, slot, 'layout') }));
-  const slots = definitions.map(shape => {
-    const info = slot(shape)!;
-    const matches = bindings.filter(item => item.match.shape === shape);
-    const ambiguous = matchPptxSlot(info, definitions, slot, 'layout').ambiguous.length > 0
-      || bindings.some(item => item.match.ambiguous.includes(shape)) || matches.length > 1;
-    const bound = ambiguous ? undefined : matches[0]?.liveShape;
-    const compatible = !bound || masterPlaceholderType(slot(bound)!.type) === masterPlaceholderType(info.type) || info.type === 'obj';
+  const bindings = pptxLayoutBindings(current ? slide.elements : [], layout?.effectiveElements ?? layout?.elements ?? [], slot);
+  const slots = bindings.map(({ shape, info, bound, ambiguous, compatible }) => {
     const status = ambiguous ? 'ambiguous' : !current ? 'template' : !compatible ? 'type-mismatch' : !bound ? 'empty' : 'bound';
     const locks = fields(bound?.locks);
     const restrictions = [

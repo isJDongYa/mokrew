@@ -1797,6 +1797,7 @@ function setNotesText(ast, command, charactersOnly = false) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
+  if (slide.notes?.bodyIssue) throw new Error('Cannot edit speaker notes: ' + slide.notes.bodyIssue + ' in ' + slide.notes.partPath);
   const previousParagraphs = slide.notes?.paragraphs ?? notesParagraphs(slide.notes);
   const plain = command.paragraphTexts !== undefined;
   let paragraphs, paragraphOrigins;
@@ -2167,8 +2168,7 @@ function freezeStyleValue(value) {
 }
 
 function notesParagraphs(notes) {
-  const body = notes?.elements?.find(({ placeholder, textBody }) => placeholder?.type === 'body' && textBody)
-    ?? notes?.elements?.find(({ textBody }) => textBody);
+  const body = notes?.elements?.find(({ placeholder, textBody }) => placeholder?.type === 'body' && textBody);
   if (body?.textBody?.paragraphs?.length) return body.textBody.paragraphs;
   return Object.freeze([{ runs: Object.freeze([{ text: notes?.text ?? '' }]), text: notes?.text ?? '' }]);
 }

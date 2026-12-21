@@ -12,6 +12,7 @@ import { masterPlaceholderType, matchPptxSlot } from '../ast/placeholder.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { pptxNotesBody } from './notesBody.js';
 import { readPptxMarkupPart, sourcePptxPictureMarkup, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
 import { parsePptxSlideTransition } from '../parser/transition.js';
 import { readShowExtensions, readSlideShowRecording } from './showExtensions.js';
@@ -657,13 +658,17 @@ function parseNotes(entries, readMarkup, packageModel, slideRecord, profile, add
   const drawing = projectPptxNotesDrawing(rawElements, master, relation.resolvedTarget, showMasterShapes);
   const { elements } = drawing;
   const bodyElements = elements.filter(({ placeholder }) => placeholder?.type === 'body');
-  const text = (bodyElements.length > 0 ? bodyElements : elements)
+  const shapeTree = firstChild(commonSlide, 'spTree');
+  const target = pptxNotesBody(shapeTree && sourcePptxPictureMarkup(shapeTree), profile.presentationml);
+  const bodyIssue = target.issue || (bodyElements.length !== Number(!!target.shape) ? 'unresolved-notes-body' : undefined);
+  const text = bodyElements
     .map((element) => element.text ?? '')
     .filter(Boolean)
     .join('\n');
   return Object.freeze({
     partPath: relation.resolvedTarget,
     text,
+    ...(bodyIssue ? { bodyIssue } : {}),
     ...drawing,
     directElements: rawElements,
     showMasterShapes,

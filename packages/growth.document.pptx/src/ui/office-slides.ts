@@ -1,3 +1,4 @@
+import { slideNoteIssue } from './slide-notes-pane.js';
 import { reviewBlocks } from './slide-review-text.js';
 import { pptxDrawing3dRibbon } from './pptx-drawing-3d-ribbon.js';
 import { slidePaletteCss, shapePaintShortcut, rememberSlideColor, slideColorPicker, slidePaletteColor } from './slide-color-picker.js';
@@ -2421,8 +2422,10 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           label: guideLabel(guide), disabled: guide.locked === true,
           run: () => runCommand(editView({ guides: guides.filter((_, index) => index !== at) })) })))),
       tools.group(['备注', 'Notes'], ...officeViewTools(view, ['notes']),
-        tools.form(['讲者备注', 'Speaker notes'], 'notebook-pen', [field('text', ['备注', 'Notes'], slide ? slideNotes(slide) : '', 'textarea')],
-        slideId ? values => slideCommand('setNotesText', { paragraphs: (values.text ?? '').split('\n').map(text => ({ runs: [{ text }] })) }) : undefined))),
+        slide && object(slide.notes).bodyIssue
+          ? tools.action(['讲者备注', 'Speaker notes'], 'notebook-pen', () => tools.app.alert(slideNoteIssue(tools.app, slide)))
+          : tools.form(['讲者备注', 'Speaker notes'], 'notebook-pen', [field('text', ['备注', 'Notes'], slide ? slideNotes(slide) : '', 'textarea')],
+            slideId ? values => slideCommand('setNotesText', { paragraphs: (values.text ?? '').split('\n').map(text => ({ runs: [{ text }] })) }) : undefined))),
     tools.tab('tools', ['工具', 'Tools'],
       tools.group(['导出', 'Export'], tools.action(['导出当前幻灯片图像', 'Export current slide image'], 'image-down', () => tools.app.act(canvas.exportSlide),
         { disabled: !slideId }), tools.action(['导出幻灯片图片', 'Export slide images'], 'image-down', () => tools.app.act(canvas.exportPageImages),

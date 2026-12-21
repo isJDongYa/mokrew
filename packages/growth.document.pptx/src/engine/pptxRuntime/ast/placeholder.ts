@@ -35,3 +35,23 @@ export function matchPptxSlot<T>(slot: PptxPlaceholder, shapes: readonly T[],
   return { shape: matches.length === 1 ? matches[0]!.shape : undefined,
     ambiguous: matches.length > 1 ? matches.map(match => match.shape) : [] };
 }
+
+// Layout inspection and reset must agree in both directions. A unique
+// layout match can still have multiple owners on the same slide.
+export function pptxLayoutBindings<T>(live: readonly T[], definitions: readonly T[],
+  describe: (shape: T) => PptxPlaceholder | undefined) {
+  const candidates = live.flatMap(shape => {
+    const info = describe(shape);
+    return info && info.index !== 0xffffffff ? [{ shape, match: matchPptxSlot(info, definitions, describe, 'layout') }] : [];
+  });
+  return definitions.flatMap(shape => {
+    const info = describe(shape);
+    if (!info) return [];
+    const owners = candidates.filter(({ match }) => match.shape === shape || match.ambiguous.includes(shape));
+    const ambiguous = owners.length > 1 || owners.some(({ match }) => match.ambiguous.length)
+      || matchPptxSlot(info, definitions, describe, 'layout').ambiguous.length > 0;
+    const bound = ambiguous ? undefined : owners[0]?.shape;
+    const compatible = !bound || info.type === 'obj' || masterPlaceholderType(describe(bound)!.type) === masterPlaceholderType(info.type);
+    return [{ shape, info, bound, ambiguous, compatible, owners: owners.map(owner => owner.shape) }];
+  });
+}

@@ -4035,6 +4035,100 @@ test('K085 | identical body roles keep idx bindings when reversed, duplicate idx
   assert.equal(ambiguous.placeholderSources.master, undefined);
 });
 
+test('K085 | reset follows a real layout slot to its master, preserves unbound frames and rejects competing owners', () => {
+  const parts = unzipSync(bytes('17')), page = 'ppt/slides/slide1.xml';
+  const original = Buffer.from(parts[page]).toString();
+  const move = { kind: 'presentation.resetSlidePlaceholders', slideId: '256' };
+  const mark = (xml, name, ph) => xml.replace(new RegExp('name="' + name + '"[^]*?<p:nvPr/>', 'u'),
+    match => match.replace('<p:nvPr/>', '<p:nvPr><p:ph ' + ph + '/></p:nvPr>'));
+  for (const idx of [77, 0xfffffffe, 0xffffffff]) {
+    parts[page] = Buffer.from(mark(original, 'TextBox 3', 'type="body" idx="' + idx + '"'));
+    const d = open('missing.pptx', zipSync(parts));
+    const body = shape(d, '4');
+    assert.equal(body.placeholder.index, idx);
+    assert.equal(body.placeholderSources?.layout, undefined);
+    assert.equal(shape(d, '2').placeholderSources.layout.shapeId, '2');
+    const initial = shape(d, '2').bounds;
+    astOnly(() => d.apply(move));
+    for (const check of [d, reopen(d), reopen(d, 'incremental')]) {
+      const title = shape(check, '2');
+      assert.notDeepEqual(title.bounds, initial);
+      assert.equal(title.placeholderSources.transform, 'master');
+      assert.deepEqual(shape(check, '4').bounds, body.bounds);
+      assert.equal(shape(check, '4').placeholder.index, idx);
+      assert.equal(shape(check, '4').placeholderSources?.transform ?? 'direct', 'direct');
+      if (check !== d) check.close();
+    }
+    d.close();
+  }
+  const rels = 'ppt/slides/_rels/slide1.xml.rels';
+  parts[rels] = Buffer.from(Buffer.from(parts[rels]).toString().replace('slideLayout6.xml', 'slideLayout2.xml'));
+  const slot = 'type="obj" idx="1"';
+  parts[page] = Buffer.from(mark(mark(original, 'TextBox 3', slot), 'Rectangle 2', slot));
+  const d = open('shared.pptx', zipSync(parts)), before = d.ast();
+  astOnly(() => {
+    const slots = read(d, { scope: 'template', page: 1 }).pptx.slots.items;
+    assert.equal(slots.find(item => item.index === 1).status, 'ambiguous');
+    assert.throws(() => d.apply(move), /Ambiguous PPTX placeholder.*slide1\.xml.*3, 4/u);
+    assert.equal(d.ast(), before);
+  });
+  d.close();
+});
+
+test('K085 | speaker notes have one role owner regardless of idx, never borrow the footer, and protect conflicting bodies', () => {
+  const parts = unzipSync(bytes('17')), part = 'ppt/notesSlides/notesSlide1.xml';
+  const original = Buffer.from(parts[part]).toString();
+  const body = original.match(/<p:sp><p:nvSpPr><p:cNvPr id="3".*?<\/p:sp>/su)[0];
+  const other = body.replace('id="3"', 'id="27"').replace(/<a:t>.*?<\/a:t>/su, '<a:t>Other text</a:t>');
+  const edit = { kind: 'presentation.setNotesText', slideId: '256', paragraphs: [{ runs: [{ text: 'Revised note' }] }] };
+  const notes = d => d.ast().presentation.slides[0].notes;
+  const edited = (markup, elements) => {
+    parts[part] = Buffer.from(original.replace(body, markup));
+    const d = open('notes.pptx', zipSync(parts));
+    assert.equal(notes(d).elements.length, elements);
+    const untouched = n => n.elements.filter(e => e.placeholder?.type !== 'body').map(e => [e.id, e.placeholder, e.text, e.bounds]);
+    const before = untouched(notes(d));
+    assert.doesNotMatch(notes(d).text, /Other text/u);
+    astOnly(() => d.apply(edit));
+    for (const mode of ['incremental', 'full']) {
+      const cold = reopen(d, mode);
+      const result = notes(cold);
+      assert.equal(result.text, 'Revised note');
+      assert.equal(result.elements.filter(e => e.placeholder?.type === 'body').length, 1);
+      assert.equal(new Set(result.elements.map(e => e.id)).size, result.elements.length);
+      assert.deepEqual(untouched(result), before);
+      cold.close();
+    }
+    d.close();
+  };
+  edited('', 2);
+  edited(other.replace('type="body"', 'type="ftr"'), 3);
+  edited(body.replace('idx="3"', 'idx="2"'), 3);
+  edited(body.replace('idx="3"', 'idx="4294967294"'), 3);
+  edited(body.replace(/<p:txBody>.*?<\/p:txBody>/su, ''), 3);
+  for (const conflict of [body + other, other.replace('idx="3"', 'idx="4"') + body]) {
+    parts[part] = Buffer.from(original.replace(body, conflict));
+    const d = open('conflicting-notes.pptx', zipSync(parts)), before = d.ast();
+    astOnly(() => {
+      const state = read(d, { scope: 'notes', page: 1 }).pptx.notes;
+      assert.equal(state.bodyIssue, 'ambiguous-notes-body');
+      assert.equal(state.lines.total, 2);
+      assert.throws(() => d.apply(edit), /ambiguous-notes-body.*notesSlide1\.xml/u);
+      assert.equal(d.ast(), before);
+      d.apply({ kind: 'presentation.setShapeText', slideId: '256', shapeId: '2', paragraphs: edit.paragraphs });
+    });
+    for (const mode of ['incremental','full']) {
+      const saved = d.serialize({ archiveMode: mode });
+      assert.deepEqual(Buffer.from(unzipSync(saved)[part]), parts[part]);
+      const cold = open('cold.pptx', saved);
+      assert.equal(shape(cold, '2').text, 'Revised note');
+      assert.equal(notes(cold).text, notes(d).text);
+      cold.close();
+    }
+    d.close();
+  }
+});
+
 test('K009/084 | explicit noFill suppresses fallback color and never leaks the old transparency', async () => {
   const { effectivePptxRun } = await runtime('ast/textCascade.js');
   const result = effectivePptxRun({ defaultRunProperties: { bold: true, color: '#863743', transparency: 25, textPaint: { kind: 'solid' } } },

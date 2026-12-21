@@ -15,6 +15,11 @@ type NoteDraft = NoteDraftText & {
   editable: boolean;
 };
 
+export function slideNoteIssue(app: Workbench, slide: Fields): string {
+  if (!object(slide.notes).bodyIssue) return '';
+  return officeLabel(app, ['无法唯一定位备注正文。本页备注只能阅读。', 'Cannot identify one speaker notes body. Notes on this slide are read-only.']);
+}
+
 export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
   apply: (id: string, paragraphTexts: readonly string[], expectedParagraphTexts: readonly string[]) => Promise<void>,
   signal: AbortSignal) {
@@ -172,6 +177,7 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
     if (task) app.act(() => task);
   }
 
+  editor.addEventListener('focus', () => { if (editor.title) app.alert(editor.title) }, { signal });
   editor.addEventListener('input', capture, { signal });
   editor.addEventListener('compositionstart', () => {
     capture();
@@ -211,6 +217,10 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
         resizeObserver.observe(pane.parentElement);
         size(height);
       }
+      const issue = slideNoteIssue(app, slide);
+      editor.title = issue;
+      editor.setAttribute('aria-description', issue);
+      editable = editable && !issue;
       const paragraphs = slideNoteParagraphs(slide);
       if (active?.id !== id) {
         leave();
@@ -231,10 +241,10 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
 
 export function slideNoteParagraphs(slide: Fields): string[] {
   const notes = object(slide.notes);
+  if (notes.bodyIssue) return stringValue(notes.text).split('\n');
   const direct = records(notes.paragraphs);
   const shapes = records(notes.elements);
-  const body = shapes.find(shape => object(shape.placeholder).type === 'body' && shape.textBody)
-    ?? shapes.find(shape => shape.textBody);
+  const body = shapes.find(shape => object(shape.placeholder).type === 'body' && shape.textBody);
   const paragraphs = direct.length ? direct : records(object(body?.textBody).paragraphs);
   return paragraphs.length ? paragraphs.map(paragraph => typeof paragraph.text === 'string' ? paragraph.text
     : records(paragraph.runs).map(run => stringValue(run.text)).join('')) : [stringValue(notes.text)];

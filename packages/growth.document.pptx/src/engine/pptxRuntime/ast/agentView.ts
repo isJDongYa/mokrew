@@ -113,7 +113,7 @@ export type Slide = TimingSlide & {
   readonly showRecording?: { readonly points:readonly Fields[]; readonly events:readonly Fields[]; readonly ambiguous?:boolean };
   readonly comments?: readonly Comment[];
   readonly modernComments?: readonly Comment[];
-  readonly notes?: { readonly partPath?: string; readonly text?: string };
+  readonly notes?: { readonly partPath?: string; readonly text?: string; readonly bodyIssue?: string };
   readonly layout?: { readonly partPath: string; readonly name?: string; readonly type?: string };
   readonly master?: { readonly partPath: string; readonly name?: string };
   readonly theme?: { readonly partPath: string; readonly name?: string; readonly fonts?: Fields };
@@ -849,7 +849,8 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   if (scope === 'comments') return result({ slide: info, ...commentSelection(slide, options, offset, limit) });
   if (scope === 'notes') {
     const lines = (slide.notes?.text ?? '').split('\n');
-    return result({ slide: info, notes: { sourcePart: slide.notes?.partPath, lines: window(lines, offset, limit, line => excerpt(line, 2000)) } });
+    return result({ slide: info, notes: { sourcePart: slide.notes?.partPath,
+      ...(slide.notes?.bodyIssue ? { bodyIssue: slide.notes.bodyIssue } : {}), lines: window(lines, offset, limit, line => excerpt(line, 2000)) } });
   }
   if (scope === 'timing') {
     const nodes = options.detail === true || typeof options.query === 'string'

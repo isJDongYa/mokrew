@@ -8,6 +8,7 @@ import {
   PPTX_DEFAULT_DESIGN_COLOR_MAP, PPTX_DEFAULT_DESIGN_COLORS, PPTX_DESIGN_FONT_FIELDS, PPTX_DESIGN_FONT_TOKENS,
   PPTX_DESIGN_MASTER_ID_MAX, PPTX_DESIGN_MASTER_ID_MIN, PPTX_LAYOUT_PLACEHOLDER_TYPES,
 } from '../ast/masterDesign.js';
+import { pptxLayoutBindings } from '../ast/placeholder.js';
 import { pptxAuthoredElementsForLayout } from '../ast/slideLayout.js';
 import { copyPptxThemeProjection, pptxTableStyleThemeKey } from '../presentation/drawingModel.js';
 import { relationshipPart, validateBounds } from '../presentation/editorXmlSupport.js';
@@ -540,8 +541,18 @@ function resetSlidePlaceholders(ast, command) {
   const direct = pptxAuthoredElementsForLayout(slide, layout, master, ast.dirtyFields);
   const dirtyFields = { ...ast.dirtyFields };
   const changes = [];
+  // A master can supply the geometry of a matched layout slot. Its role
+  // alone cannot establish which missing layout slot an orphan belonged to.
+  const targets = new Set();
+  for (const { bound, compatible, ambiguous, owners, shape } of pptxLayoutBindings(direct, layout?.elements ?? [], item => item.placeholder)) {
+    if (ambiguous && owners.some(item => item.transformExplicit)) {
+      throw new Error('Ambiguous PPTX placeholder: ' + slide.partPath + ', shapes ' + owners.map(item => item.id).join(', ')
+        + ', layout ' + layout.partPath + ', shape ' + shape.id);
+    }
+    if (bound && compatible && bound.transformExplicit) targets.add(bound);
+  }
   const updated = updateShapeTree(direct, shape => {
-    if (!shape.placeholder || !shape.transformExplicit) return shape;
+    if (!targets.has(shape)) return shape;
     const own = Object.freeze({ ...shape, bounds: Object.freeze({ x: 0, y: 0, width: 0, height: 0 }),
       rotation: 0, flipHorizontal: false, flipVertical: false, transformExplicit: false });
     const [inherited] = resolvePptxSlidePlaceholders([own], layout?.elements ?? [], master?.elements ?? []);

@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorTextTransition.mjs
 import * as path from 'node:path';
+import { pptxNotesBody } from './notesBody.js';
 import { localPptxFileAction } from '../ast/drawingAction.js';
 import { pairedModelDrawing, synchronizeModelFrame } from './editorXmlSupport.js';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
@@ -26,7 +27,7 @@ import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { writePptxDecorativeObject } from './decorativeObjects.js';
 import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
-import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
+import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
 import { duplicateSlide, cloneOwnedSlideParts, moveSlide, deleteSlide, isExclusivelyReferencedBy, ownedShapeRelationship, relationshipReferences, relationshipAttributeValue, removeDescendantsWhere, imageBytes, videoBytes, audioBytes, startsWithBytes, containsByteSequence, addSlide, setSlideHidden, setSlideLayout } from './editorSlideLifecycle.js';
 import { removeUnusedPptxResourceRelationship } from './editorShapesMedia.js';
 import { referencedPptxRelationshipIds } from './editorXmlSupport.js';
@@ -403,17 +404,40 @@ export function applyPptxShapesMetadataEdit(entries, command) {
 export function applyPptxNotesTextEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const paragraphs = validateParagraphs(command.paragraphs);
-  const relation = context.slide.relationships.find(({ type }) => type === `${context.inspection.profile.documentRelationships}/notesSlide`)
-    ?? createNotesSlide(entries, context, paragraphs);
+  const profile = context.inspection.profile;
+  const relation = context.slide.relationships.find(({ type }) => type === `${profile.documentRelationships}/notesSlide`);
+  if (!relation) return createNotesSlide(entries, context, paragraphs);
   const document = parseOoxmlXml(readArchiveText(entries, relation.resolvedTarget), relation.resolvedTarget);
   const notesRoot = root(document);
-  const shapeTree = firstDescendant(notesRoot, 'spTree');
-  const notesShape = elementChildren(shapeTree).find((shape) => placeholderType(shape) === 'body')
-    ?? elementChildren(shapeTree).find((shape) => firstDescendant(shape, 'txBody'));
-  if (!notesShape) throw new Error(`PPTX notes slide has no text body: ${relation.resolvedTarget}`);
-  const textBody = ensureTextBody(notesShape, context.inspection.profile);
-  replaceTextBodyParagraphs(textBody, paragraphs, context.inspection.profile, command.paragraphOrigins);
+  const commonSlide = firstChildInNamespace(notesRoot, 'cSld', profile.presentationml);
+  const tree = firstChildInNamespace(commonSlide, 'spTree', profile.presentationml);
+  const target = pptxNotesBody(tree, profile.presentationml);
+  if (target.issue) throw new Error('Cannot edit speaker notes: ' + target.issue + ' in ' + relation.resolvedTarget);
+  if (target.textBody) {
+    replaceTextBodyParagraphs(target.textBody, paragraphs, profile, command.paragraphOrigins);
+  } else if (target.shape) {
+    insertBeforeNamedChildren(target.shape, createTextBody(paragraphs, profile), ['extLst']);
+  } else {
+    const shape = notesPlaceholder(profile, paragraphs, allocateShapeId(notesRoot), target.index);
+    insertBeforeNamedChildren(tree, shape, ['extLst']);
+  }
   writeArchiveText(entries, relation.resolvedTarget, serializeOoxmlXml(document));
+}
+
+function notesPlaceholder(profile, paragraphs, id, index = 0) {
+  const p = profile.presentationml;
+  const attr = (key, value) => ({ name: ooxmlName('', key, ''), value: String(value) });
+  const role = [attr('type', 'body')];
+  if (index) role.push(attr('idx', index));
+  return ooxmlElement(ooxmlName('p', 'sp', p), [{ name: ooxmlName('xmlns', 'p', OOXML_NAMESPACE.xmlns), value: p }], [
+    ooxmlElement(ooxmlName('p', 'nvSpPr', p), [], [
+      ooxmlElement(ooxmlName('p', 'cNvPr', p), [attr('id', id), attr('name', 'Notes Placeholder')]),
+      ooxmlElement(ooxmlName('p', 'cNvSpPr', p), [attr('txBox', 1)]),
+      ooxmlElement(ooxmlName('p', 'nvPr', p), [], [ooxmlElement(ooxmlName('p', 'ph', p), role)]),
+    ]),
+    ooxmlElement(ooxmlName('p', 'spPr', p)),
+    createTextBody(paragraphs, profile),
+  ]);
 }
 
 function createNotesSlide(entries, context, paragraphs) {
@@ -440,15 +464,7 @@ function createNotesSlide(entries, context, paragraphs) {
               ooxmlElement(ooxmlName('p', 'nvPr', p)),
             ]),
             ooxmlElement(ooxmlName('p', 'grpSpPr', p), [], [transformElement({ x: 0, y: 0, width: 1, height: 1 }, profile)]),
-            ooxmlElement(ooxmlName('p', 'sp', p), [], [
-              ooxmlElement(ooxmlName('p', 'nvSpPr', p), [], [
-                ooxmlElement(ooxmlName('p', 'cNvPr', p), [{ name: ooxmlName('', 'id', ''), value: '2' }, { name: ooxmlName('', 'name', ''), value: 'Notes Placeholder' }]),
-                ooxmlElement(ooxmlName('p', 'cNvSpPr', p), [{ name: ooxmlName('', 'txBox', ''), value: '1' }]),
-                ooxmlElement(ooxmlName('p', 'nvPr', p), [], [ooxmlElement(ooxmlName('p', 'ph', p), [{ name: ooxmlName('', 'type', ''), value: 'body' }])]),
-              ]),
-              ooxmlElement(ooxmlName('p', 'spPr', p)),
-              createTextBody(paragraphs, profile),
-            ]),
+            notesPlaceholder(profile, paragraphs, 2),
           ]),
         ]),
         ooxmlElement(ooxmlName('p', 'clrMapOvr', p), [], [ooxmlElement(ooxmlName('a', 'masterClrMapping', a))]),
@@ -477,7 +493,6 @@ function createNotesSlide(entries, context, paragraphs) {
     targetMode: 'Internal',
   });
   updateOoxmlRelationships(entries, partPath, { upsert: notesRelationships });
-  return Object.freeze({ resolvedTarget: partPath, targetMode: 'Internal' });
 }
 
 export function applyPptxReplaceTextEdit(entries, command) {
