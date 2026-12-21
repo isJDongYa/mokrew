@@ -92,6 +92,46 @@ test('C-108 unbinding removes the three links without clearing the previous cell
   book.close();
 });
 
+test('C-108 only synchronized control names change their VML display id, preserving unrelated text and IDs',()=>{
+  const source=blank('captions.xlsx');
+  const names=['Delta','Base','Review','Site'];
+  for(const [i,controlType] of ['group','group','checkbox','combo'].entries())
+    apply(source,'addFormControl',{cell:['D3','K3','D9','D19'][i],name:names[i],controlType});
+  const ids=drawings(source).map(o=>o.control.id);
+  const parts=unzipSync(source.serialize()),vml=legacy(parts),path='xl/drawings/drawing1.xml';
+  source.close();
+  // Distinct stable spids. The third host has an independent local identifier.
+  for(const [i,alias] of ['Delta','Base','Host 52','Site'].entries())
+    mutate(parts,vml,'id="_x0000_s'+ids[i]+'"','id="'+alias+'" o:spid="_x0000_s'+ids[i]+'"');
+  mutate(parts,vml,'<div>Delta</div>','<div><font face="Arial"><b>De</b><span>lta</span></font><z:meta xmlns:z="urn:extra">keep</z:meta></div>');
+  mutate(parts,path,'<a:t>Delta</a:t>','<a:t>De</a:t></a:r><a:r><a:rPr b="1"/><a:t>lta</a:t>');
+  mutate(parts,path,'</xdr:spPr>','<a:extLst><a:ext uri="urn:extra"><z:meta xmlns:z="urn:extra"><a:t>keep</a:t></z:meta></a:ext></a:extLst></xdr:spPr>');
+  const book=fresh(zip(parts));
+  const rename=(i,name)=>apply(book,'setFormControlProperties',{controlId:ids[i],name});
+  for(const conflict of ['Base','base','Host 52','_x0000_s'+ids[1]]) {
+    const original=book.serialize();
+    assert.throws(()=>rename(0,conflict),/图形标识冲突/u);
+    assert.deepEqual(book.serialize(),original);
+  }
+  rename(0,'North');
+  assert.ok(book.undo());assert.equal(control(book,ids[0]).name,'Delta');
+  assert.ok(book.redo());assert.equal(control(book,ids[0]).name,'North');
+  rename(2,'Approved');rename(3,'Read status');
+  round(book,'host-names',(copy,after)=>{
+    assert.deepEqual(drawings(copy).map(d=>d.control.name),['North','Base','Approved','Read status']);
+    const legacyText=text(after,vml),drawing=text(after,path);
+    for(const [i,alias] of ['North','Base','Host 52','Read status'].entries())
+      assert.ok(legacyText.includes('id="'+alias+'" o:spid="_x0000_s'+ids[i]+'"'));
+    assert.match(legacyText,/<font face="Arial"><b>No<\/b><span>rth<\/span><\/font>/u);
+    assert.match(legacyText,/<z:meta[^>]*>keep<\/z:meta>/u);
+    assert.match(legacyText,/<div>Approved<\/div>/u);
+    assert.match(drawing,/<a:t>No<\/a:t><\/a:r><a:r><a:rPr b="1"\/><a:t>rth<\/a:t>/u);
+    assert.match(drawing,/<z:meta[^>]*><a:t>keep<\/a:t><\/z:meta>/u);
+    assert.doesNotMatch(drawing,/<a:t>Read status<\/a:t>/u);
+  });
+  book.close();
+});
+
 test('C-108 selector names stay accessible without covering choices or arrows',()=>{
   const book=blank('selectors.xlsx');
   const kinds=['list','combo','scroll','spin'];

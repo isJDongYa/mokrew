@@ -1403,14 +1403,12 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           field('max',['最大值','Maximum'],stringValue(formControl.max),'number'),field('step',['步长','Step'],stringValue(formControl.step),'number')]:[]),
         ...(list||number?[field('value',list?['选中项序号','Selected index']:['当前值','Current value'],stringValue(formControl.value),'number')]:[]),
       ];
-      const change=sheetProtected?undefined:(values:Record<string,string>)=>({kind:'document.batch',commands:[
+      const change=sheetProtected?undefined:(values:Record<string,string>)=>
         command('setFormControlProperties',{controlId:formControl.id,name:values.name,disabled:values.disabled==='1',
           // A displayed range is a snapshot. Sending it as literal items detaches the control from its cells.
           ...(list&&(!formControl.inputRange||values.items!==items)?{items:values.items?.split(/\r?\n/u)}:{}),
           ...(number?{min:Number(values.min),max:Number(values.max),step:Number(values.step)}:{}),
-          ...(list||number?{value:Number(values.value)}:{})}),
-        ...(!list&&!number&&values.name!==formControl.label?[command('setShapeText',{drawingId:id,text:values.name})]:[]),
-      ]});
+          ...(list||number?{value:Number(values.value)}:{})});
       const settings=tools.form(['控件属性','Control properties'],'settings',fields,change);
       const open=change?(anchor:HTMLElement)=>tools.app.form(anchor.getBoundingClientRect(),fields.map(spec=>({
         ...spec,label:tools.label(spec.label),step:spec.type==='number'?'any':undefined,

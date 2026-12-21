@@ -386,6 +386,42 @@ function formBinding(entries,edit,remove=false) {
     return {ctx,id,group,record,rel,part,document,props,presentation,legacy,shape,client,shared,edges};
 }
 
+// Keep existing run properties, wrapper elements and unrecognized extensions.
+function setCaptionText(nodes,name) {
+    const chars=Array.from(name);
+    for(const [index,node] of nodes.entries()) {
+        const count=index===nodes.length-1?chars.length:Array.from(node.value).length;
+        node.value=chars.splice(0,count).join('');
+    }
+}
+
+function renameVmlControl(root,shape,previous,name,caption) {
+    const spid=attr(shape,'spid',office);
+    // Only a shape with a separate, verified spid may use its id as the
+    // control name. Keep machine identifiers and independent aliases intact.
+    if(spid && previous && attr(shape,'id')===previous && previous!==spid) {
+        const key=value=>value?.normalize('NFC').toLowerCase();
+        const next=key(name);
+        if(/^_x0000_[st]\d+$/iu.test(name) || selectedXlsxVmlShapes(root).some(other=>
+            other!==shape && [attr(other,'id'),getXlsxVmlShapeId(other)].some(id=>key(id)===next)))
+            throw Error('控件名称与已有图形标识冲突。');
+        setOoxmlAttribute(shape,ooxmlName('','id',''),name);
+    }
+    const label=caption && firstOoxmlElement(shape,vml,'textbox');
+    if(!label)return;
+    const nodes=[];
+    function collect(parent) {
+        for(const node of parent.children) {
+            if(node.kind==='text' && node.value.trim())nodes.push(node);
+            if(node.kind==='element' && !node.name.namespaceUri &&
+                ['div','p','font','span','b','i','u','strong','em'].includes(node.name.localName))collect(node);
+        }
+    }
+    collect(label);
+    if(nodes.length)setCaptionText(nodes,name);
+    else if(!label.children.length)label.children=[element('','','div',{},text(name))];
+}
+
 function renameShape(entries,ctx,id,name,caption) {
     const link=firstOoxmlElement(ctx.root,ctx.ns,'drawing');
     const rel=link && ctx.rels.find(item=>item.id===attr(link,'id',ctx.r));
@@ -396,8 +432,13 @@ function renameShape(entries,ctx,id,name,caption) {
     if(shapes.length!==1) throw Error('控件的绘图引用不明确。');
     const props=findOoxmlElements(shapes[0],root.name.namespaceUri,'cNvPr')[0];
     setOoxmlAttribute(props,ooxmlName('','name',''),name);
-    const runs=findOoxmlElements(shapes[0],OOXML_NAMESPACE.drawingml,'t');
-    if(caption)for (const [index,run] of runs.entries()) run.children=text(index===0 ? name : '');
+    const body=caption && firstOoxmlElement(shapes[0],root.name.namespaceUri,'txBody');
+    if(body) {
+        const a=OOXML_NAMESPACE.drawingml;
+        const nodes=childOoxmlElements(body,a,'p').flatMap(p=>childOoxmlElements(p,a,'r'))
+            .flatMap(r=>childOoxmlElements(r,a,'t')).flatMap(t=>t.children.filter(n=>n.kind==='text'));
+        setCaptionText(nodes,name);
+    }
     writeXlsxPartTree(entries,rel.resolvedTarget,document);
 }
 
@@ -467,10 +508,13 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     if(configure) {
         if(edit.name!==undefined) {
             if(typeof edit.name!=='string'||!edit.name.trim()||edit.name.length>80||/[\x00-\x1F]/u.test(edit.name))throw Error('请填写有效控件名称。');
-            renameShape(entries,ctx,id,edit.name,hasXlsxControlCaption(type));
-            setOoxmlAttribute(record,ooxmlName('','name',''),edit.name);
-            const label=shape && firstOoxmlElement(shape,vml,'textbox');
-            if(label && hasXlsxControlCaption(type))label.children=[element('','','div',{},text(edit.name))];
+            const previous=attr(record,'name');
+            if(previous!==edit.name) {
+                const caption=hasXlsxControlCaption(type);
+                if(shape)renameVmlControl(legacy.root,shape,previous,edit.name,caption);
+                renameShape(entries,ctx,id,edit.name,caption);
+                setOoxmlAttribute(record,ooxmlName('','name',''),edit.name);
+            }
         }
         if(edit.disabled!==undefined) {
             if(!presentation || typeof edit.disabled!=='boolean') throw Error('无法设置控件禁用状态。');
