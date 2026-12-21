@@ -43,7 +43,7 @@ function title(value: unknown, fallback: string): string {
     return value.trim();
 }
 
-export function createWorksheetShape(edit: ShapeEdit, id: string, drawing: Name, art: Name) {
+export function createWorksheetShape(edit: ShapeEdit, id: string, drawing: Name, art: Name, caption?:'legend'|'label') {
     const box=edit.geometry==='textBox'||edit.geometry==='verticalTextBox';
     const connector=/^(?:straight|curved|bent)Connector/u.test(String(edit.geometry));
     const plain = edit.kind === 'sheet.addShape'&&!box, wordArt = edit.kind === 'sheet.addWordArt';
@@ -75,14 +75,14 @@ export function createWorksheetShape(edit: ShapeEdit, id: string, drawing: Name,
     if (text || box) {
         const properties = wordArt ? a('bodyPr',{wrap:'none',anchor:'ctr',fromWordArt:'1',lIns:'0',tIns:'0',rIns:'0',bIns:'0'},[
             a('prstTxWarp',{prst:preset},[a('avLst')]),a('noAutofit'),
-        ]) : a('bodyPr',{wrap:'square',anchor:plain ? 'ctr':'t',...((edit.vertical || edit.geometry==='verticalTextBox')?{vert:'eaVert'}:{})},[a('noAutofit')]);
+        ]) : a('bodyPr',{wrap:'square',anchor:plain && caption!=='legend' ? 'ctr':'t',...((edit.vertical || edit.geometry==='verticalTextBox')?{vert:'eaVert'}:{})},[a('noAutofit')]);
         const paragraphs = text.split(/\r\n?|\n/u).map(line => {
             const style = a('rPr',{sz:wordArt ? '2800':'1350',...(wordArt ? {b:'1'} : {})},[
                 solid(edit.color,wordArt ? '125A7C':'243845'),a('latin',{typeface:'Arial'}),
             ]);
             const value = a('t');
             value.children.push({kind:'text',value:line});
-            return a('p',{},[a('pPr',{algn:plain||wordArt ? 'ctr':'l'}),a('r',{},[style,value])]);
+            return a('p',{},[a('pPr',{algn:(plain && !caption)||wordArt ? 'ctr':'l'}),a('r',{},[style,value])]);
         });
         children.push(xdr('txBody',{},[properties,a('lstStyle'),...paragraphs]));
     }

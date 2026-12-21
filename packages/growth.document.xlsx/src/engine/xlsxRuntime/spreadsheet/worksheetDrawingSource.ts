@@ -231,7 +231,7 @@ export type DrawingSourceTree = { picture?:ReturnType<typeof readPictureSettings
   appearance?:ReturnType<typeof resolveShapeStyle>['fmt'];body?:ReturnType<typeof textBodyStyle>;
   adjustments?:{name:string;formula:string}[];matrix?:Affine;
   transform?: ReturnType<typeof transform>; shape?: string; fill?: string; stroke?: string; text?: string;
-  custom?:ReturnType<typeof readDrawingShapeGeometry>;marker?:string;vertical?:boolean; hidden?:boolean;
+  custom?:ReturnType<typeof readDrawingShapeGeometry>;emptyGeometry?:boolean;marker?:string;vertical?:boolean; hidden?:boolean;
   effects?:ReturnType<typeof effects>['effects'];rotation3d?:string;textRotation3d?:string;
   lineWidth?:number; opacity?:number; dash?:string; valign?:string;
   textBox?: boolean; wordArtPreset?: string; paragraphs?: ReturnType<typeof textParagraphs>;
@@ -252,6 +252,12 @@ export function readWorksheetShapeTree(object: Element,lookup?:Lookup,theme?:Dra
     return g.name.localName==='gd'&&name&&formula?[{name,formula}]:[];
   });
   const preset = attr(art(art(contents,'bodyPr'),'prstTxWarp'),'prst');
+  // An explicit empty path list has no painted surface. Keep the object,
+  // its anchor and its original visibility for the object pane and editor.
+  // A text body, preset, or unfamiliar path payload still needs rendering.
+  const paths=art(art(style,'custGeom'),'pathLst');
+  const emptyGeometry=object.name.localName==='sp' && !contents && !art(style,'prstGeom') &&
+    paths && paths.children.every(n=>n.kind==='text' && !n.value?.trim());
   const textBox = on(attr(child(child(object,'nvSpPr'),'cNvSpPr'),'txBox'));
 
   return { id: attr(properties, 'id'), name: attr(properties, 'name'), alt: attr(properties, 'descr'), title: attr(properties, 'title'),
@@ -262,6 +268,7 @@ export function readWorksheetShapeTree(object: Element,lookup?:Lookup,theme?:Dra
     shape: attr(art(style, 'prstGeom'), 'prst'),...(adjustments.length?{adjustments}:{}),
     ...(contents?{body:textBodyStyle(art(contents,'bodyPr'))}:{}),
     ...(art(style,'custGeom') && {custom:readDrawingShapeGeometry(style,100,100)}),
+    ...(emptyGeometry && {emptyGeometry:true}),
     ...(on(attr(properties,'hidden')) && {hidden:true}),
     ...(attr(art(contents,'bodyPr'),'vert')==='eaVert' && {vertical:true}),
     valign:attr(art(contents,'bodyPr'),'anchor'),

@@ -124,7 +124,7 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
     const extent = { x: numeric(geometry.childX), y: numeric(geometry.childY),
       width: numeric(geometry.childWidth) || numeric(geometry.width) || 1,
       height: numeric(geometry.childHeight) || numeric(geometry.height) || 1 };
-    for (const child of records(tree.children)) if(!child.hidden)visual.append(paintWorksheetShape(child,extent,undefined,picture));
+    for (const child of records(tree.children)) if(!child.hidden&&!child.emptyGeometry)visual.append(paintWorksheetShape(child,extent,undefined,picture));
   } else if(tree.storage==='pic') {
     const resource=stringValue(tree.resourceId);
     const image=resource&&picture?.(resource);

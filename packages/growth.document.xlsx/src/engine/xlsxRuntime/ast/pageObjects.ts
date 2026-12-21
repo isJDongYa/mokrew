@@ -4,11 +4,11 @@ type Line={index:number;size:number};
 type Page={rows:Line[];columns:Line[];scale:number;rightToLeft:boolean};
 type Point={column:number;row:number;columnOffset?:number;rowOffset?:number};
 type Anchor={from?:Point;to?:Point;x?:number;y?:number;width?:number;height?:number};
-type Drawing={tree?:unknown;chart?:unknown;id?:unknown;kind?:unknown;name?:unknown;anchor?:unknown;resourceId?:unknown;crop?:unknown;printObject?:unknown};
+type Drawing={emptyGeometry?:boolean;tree?:unknown;chart?:unknown;id?:unknown;kind?:unknown;name?:unknown;anchor?:unknown;resourceId?:unknown;crop?:unknown;printObject?:unknown};
 
 function printable(drawing:Drawing){
   const flags=(drawing as {anchorSource?:{printsWithSheet?:boolean}}).anchorSource;
-  return drawing.printObject!==false&&flags?.printsWithSheet!==false;
+  return !drawing.emptyGeometry&&drawing.printObject!==false&&flags?.printsWithSheet!==false;
 }
 
 // A floating drawing can extend past the last cell. The default print range

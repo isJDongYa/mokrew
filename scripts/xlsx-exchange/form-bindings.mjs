@@ -524,3 +524,45 @@ test('C-108 shared control type survives reload and removal of a sibling, retain
   });
   foreign.close();
 });
+
+test('A pathless custom shape retains its anchor but never covers the worksheet or a control',()=>{
+  const path='xl/drawings/drawing1.xml';
+  const original=blank('surface.xlsx');
+  check(original,'Underlying','D2');
+  apply(original,'addShape',{name:'Overlay',anchor:{kind:'oneCell',from:{row:1,column:1},width:640,height:350}});
+  const parts=unzipSync(original.serialize());
+  original.close();
+  mutate(parts,path,/<xdr:oneCellAnchor>.*?<\/xdr:oneCellAnchor>/su,fragment=>fragment.replace(
+    /<a:prstGeom\b.*?<\/a:prstGeom>/su,'<a:custGeom><a:avLst/><a:pathLst/></a:custGeom>'));
+  const source=fresh(zip(parts),true);
+  function verify(book){
+    const view=request=>book.readWorkbookView({sheet,...request});
+    const outline=view({view:'workbench'}).workbook.sheets[0];
+    const [button,overlay]=outline.drawings;
+    assert.equal(overlay.name,'Overlay');
+    assert.equal(overlay.emptyGeometry,true);
+    assert.equal(drawings(book)[1].hidden,false);
+    const frozen={row:0,column:0};
+    const viewport={frozen,zoom:1,width:1400,height:850,scrollX:0,scrollY:0};
+    const box=sheetDrawingBox(sheetAxes(outline.layout),button.anchor,frozen);
+    const point={x:box.start.x+box.width/2,y:box.start.y+box.height/2};
+    assert.equal(view({view:'drawing-hit',viewport,point}).hit?.id,button.id);
+    assert.equal(view({view:'drawing-hit',viewport,point:{x:10,y:10}}).hit,null);
+    const print=view({view:'print',page:1});
+    assert.ok(!print.objects?.some(o=>o.id===overlay.id));
+    const camera=view({view:'camera',source:"'"+outline.name+"'!A1:M20"});
+    assert.ok(!camera.cameraDrawings.some(o=>o.drawing.id===overlay.id));
+  }
+  verify(source);
+  type(source,'H14',2);
+  round(source,'pathless',(copy,after)=>{
+    verify(copy);
+    assert.deepEqual(after[path],parts[path]);
+  });
+  source.close();
+  mutate(parts,path,'</xdr:spPr></xdr:sp>','</xdr:spPr><xdr:txBody><a:bodyPr/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></xdr:txBody></xdr:sp>');
+  const label=fresh(zip(parts),true);
+  assert.equal(drawings(label)[1].tree.text,'Caption');
+  assert.ok(!drawings(label)[1].tree.emptyGeometry);
+  label.close();
+});

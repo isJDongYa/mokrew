@@ -409,6 +409,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             ...(drawing.rotation===undefined ? {} : {rotation:drawing.rotation}),
             ...(drawing.alt ? { alt: drawing.alt } : {}),
             ...(drawing.title ? { title: drawing.title } : {}),
+            ...(drawing.kind==='shape' && drawing.tree?.emptyGeometry && {emptyGeometry:true}),
             ...(drawing.tree ? { tree: drawingSource(drawing.tree,options.addResource) } : {}),
             ...(drawing.lockedCanvas ? { lockedCanvas:true } : {}),
             ...(drawing.control ? { control:{...drawing.control,label:drawing.control.name || drawing.tree?.text || drawing.name} } : {}),

@@ -345,5 +345,13 @@ test('A single VML host type serves the native controls without taking ownership
       assert.ok(shape && shape[0].includes('type="#_x0000_t201"'));
     }
     assert.equal(controls(doc).length,3);
+    const [legend,option,checkbox]=model(doc).drawings.filter(d=>d.control);
+    assert.equal(legend.tree.valign,'t');
+    assert.equal(option.tree.valign,'ctr');
+    assert.equal(checkbox.tree.valign,'ctr');
+    const parts=unzipSync(doc.serialize());
+    const drawing=text(parts['xl/drawings/drawing1.xml']);
+    assert.equal((drawing.match(/<a:pPr algn="l"/gu)??[]).length,3);
+    assert.doesNotMatch(legacy.match(/<x:ClientData ObjectType="GBox".*?<\/x:ClientData>/su)[0],/TextVAlign/u);
   });
 });

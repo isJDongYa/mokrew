@@ -656,7 +656,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     };
     const origin = point(capture.range.start);
     const cameraDrawings = view.outline.drawings.flatMap(drawing => {
-      if (drawing.id===request.drawingId || drawing.control) return [];
+      if (drawing.id===request.drawingId || drawing.control || drawing.emptyGeometry) return [];
       const anchor = drawing.anchor as {kind:string; x?:number; y?:number; from?:unknown;to?:unknown;width?:number;height?:number};
       const start = anchor.kind==='absolute' ? {x:anchor.x ?? 0,y:anchor.y ?? 0} : point(anchor.from);
       const end = point(anchor.to);
@@ -699,7 +699,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const drawings=view.outline.drawings;
     for(let i=drawings.length-1;i>=0;i--) {
       const drawing=drawings[i]!;
-      if (!drawing.anchor || drawing.hidden) continue;
+      if (!drawing.anchor || drawing.hidden || drawing.emptyGeometry) continue;
       const tree=drawing.tree as {transform?:{rotation?:number}}|undefined;
       const hit=sheetDrawingHit(view.axes,drawing.anchor as Parameters<typeof sheetDrawingHit>[1],
         Number(drawing.rotation??tree?.transform?.rotation??0),viewport,point);

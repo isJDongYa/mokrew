@@ -144,8 +144,10 @@ export function applyXlsxAddCheckboxEdit(entries, edit) {
         const a=OOXML_NAMESPACE.drawingml;
         const ap=ensureNamespace(drawing.root,'a',a);
         const ap14=ensureNamespace(drawing.root,'a14',OOXML_NAMESPACE.drawing2010);
+        const caption=command.controlType==='group'?'legend':
+            !command.controlType || ['checkbox','radio'].includes(command.controlType)?'label':undefined;
         const shape=createWorksheetShape({kind:'sheet.addShape',name:command.name,text:command.name,fill:'FFFFFF',stroke:'FFFFFF'},
-            id,{prefix:drawing.root.name.prefix,namespace:xdr},{prefix:ap,namespace:a});
+            id,{prefix:drawing.root.name.prefix,namespace:xdr},{prefix:ap,namespace:a},caption);
         const props=drawingObjectProperties(shape);
         const compat=ooxmlElement(ooxmlName(ap14,'compatExt',OOXML_NAMESPACE.drawing2010),[unqualified('spid','_x0000_s'+id)]);
         const extension=ooxmlElement(ooxmlName(ap,'ext',a),[unqualified('uri','{63B3BB69-23CF-44E3-9099-C40C66FF867C}')],[compat]);

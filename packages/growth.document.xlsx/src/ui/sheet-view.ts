@@ -4309,7 +4309,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const zones = new Map<string,HTMLElement>();
     const frozen = frozenPanes();
     for (const drawing of current?.sheet.drawings ?? []) {
-      if (drawing.hidden===true) continue;
+      if (drawing.hidden===true || drawing.emptyGeometry===true) continue;
       const anchor = object(drawing.anchor);
       const {start,width,height,fixedRow,fixedColumn} = sheetDrawingBox(axes,anchor,frozen);
       const node = element('div', 'worksheet-drawing');

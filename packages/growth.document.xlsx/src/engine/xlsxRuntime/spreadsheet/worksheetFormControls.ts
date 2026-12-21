@@ -288,7 +288,8 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
         element(vp,vml,'textbox',{},[element('','','div',{},text(name))]),
         element(xp,excel,'ClientData',{ObjectType:type==='checkbox'?'Checkbox':formTypes[type]},[
             element(xp,excel,'MoveWithCells'),element(xp,excel,'Anchor',{},text([...coords(origin),...coords(end)].join(', '))),
-            element(xp,excel,'TextHAlign',{},text('Left')),element(xp,excel,'TextVAlign',{},text('Center')),
+            element(xp,excel,'TextHAlign',{},text('Left')),
+            ...(type==='group'?[]:[element(xp,excel,'TextVAlign',{},text('Center'))]),
             ...(['checkbox','radio'].includes(type)?[element(xp,excel,'Checked',{},text(0))]:[]),
             ...(numericControl(type)?['Val','Min','Max','Inc'].map((n,i)=>element(xp,excel,n,{},text([0,0,100,1][i]))):[]),
             ...(choices(type)?[element(xp,excel,'Sel',{},text(1))]:[]),element(xp,excel,'NoThreeD'),
