@@ -699,6 +699,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
 
   function controls(): void {
     if (!document) return;
+    if (document.path && tab.path && (document.path !== tab.path || document.name !== tab.name)) {
+      app.syncDocumentFile(id, {name:document.name, path:document.path}, document.dirty);
+    }
     if (observedPath !== document.path) {
       observedPath = document.path;
       app.observeFiles(host, observedPath ? [{ kind: 'file', path: observedPath }] : []);

@@ -1514,6 +1514,34 @@ export class Workbench {
     }
   }
 
+  // Both the picker and another editor of this live document may move it.
+  // Use the binding, since a different file can have the same name.
+  syncDocumentFile(id: string, saved: {name: string; path: string}, dirty: boolean): void {
+    let moved = false;
+    for (const editor of Object.values(this.content.editors)) {
+      for (const tab of editor.files) {
+        if (tab.type !== 'document' || tab.resource !== id || tab.path === saved.path && tab.name === saved.name) continue;
+        const file = tab.localFile;
+        const previous = moveDocumentTab(editor, tab, saved);
+        const key = tabKey(tab);
+        this.dirtyDocuments.delete(previous);
+        if (dirty) this.dirtyDocuments.add(key);
+        if (this.pinnedPresentations.delete(previous)) this.pinnedPresentations.add(key);
+        const client = file && this.pptxEditors.get(file);
+        if (file && client && file !== saved.path) {
+          this.pptxEditors.delete(file);
+          this.pptxEditors.set(saved.path, client);
+        }
+        this.rememberWorkbook(tab);
+        moved = true;
+      }
+    }
+    if (moved) {
+      this.saveContent();
+      queueMicrotask(() => this.render());
+    }
+  }
+
   saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string; format?: string; revision?: number },
     accepted: () => void | Promise<void>, options?: {
       notice?: string;
@@ -1529,21 +1557,9 @@ export class Workbench {
         const saved = options?.write ? await options.write(path) : await this.api<{ name: string; path: string }>(
           'document.save', { ...scope, path, ...(document.format === 'pptx' ? { revision: document.revision } : {}) });
         if (!saved) return keepPathPickerOpen;
-        let moved = false;
-        for (const editor of Object.values(this.content.editors)) {
-          for (const tab of editor.files) {
-            if (tab.type !== 'document' || tab.resource !== scope.id || tab.path === saved.path && tab.name === saved.name) continue;
-            if (attachment && !tab.path && tab.resource) attachment.bindWorkbookFile(this, tab.resource, tab.workspaceId, saved.path);
-            const previous = moveDocumentTab(editor, tab, saved);
-            this.dirtyDocuments.delete(previous);
-            moved = true;
-            this.rememberWorkbook(tab);
-          }
-        }
-        if (moved) {
-          this.saveContent();
-          this.render();
-        }
+        if (!scope.id) return;
+        if (attachment) attachment.bindWorkbookFile(this, scope.id, scope.workspace, saved.path);
+        this.syncDocumentFile(scope.id, saved, false);
       }, accepted });
   }
 

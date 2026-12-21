@@ -140,7 +140,7 @@ export async function checkPublication(ctx, options, session) {
     }
   };
   await displayed(true);
-  const history=async (step,label,expected,dirty)=>{
+  const history=async (step,label,expected,dirty,version=saved.version)=>{
     const button='.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)';
     await ctx.until(()=>ctx.evaluate('Boolean('+ctx.ui(button)+')'),step+' action available');
     await ctx.hit(label,button);
@@ -149,7 +149,7 @@ export async function checkPublication(ctx, options, session) {
     assert.equal(state.dirty,dirty);
     assert.equal(state.historyNode,expected.historyNode);
     assert.equal(state.savedNode,first.historyNode);
-    assert.equal(digest(),saved.version);
+    assert.equal(digest(),version);
     await queuedRead({id},dirty);
     await displayed(dirty);
     record(step,{revision:state.revision,cursor:state.cursor,historyNode:state.historyNode,savedNode:state.savedNode,dirty});
@@ -186,7 +186,15 @@ export async function checkPublication(ctx, options, session) {
   await queuedRead({id},true);
   assert.equal((await status()).revision,resumed.revision);
   record('conflict-receipt-refused',{digestRejected:sha(abandoned.bytes),revision:resumed.revision});
-  const copy=await call('save',{revision:resumed.revision,path:nextPath});
+  // Reaching the old clean cursor must not discard the branch just because
+  // its destination was replaced while we were editing.
+  const base=await history('conflict-undo','撤销',first,false,beforeConflict);
+  const check=await call('status',{checkSource:true});
+  assert.equal(check.sourceState,'changed');
+  assert.equal(check.canRedo,true);
+  assert.equal(check.revision,base.revision);
+  const kept=await history('conflict-redo','重做',after,true,beforeConflict);
+  const copy=await invoke('document_save',{id,revision:kept.revision,path:nextPath});
   const staleBytes=readFileSync(join(out,'first.'+format));
   assert.throws(()=>provider.saved(id,staleBytes,firstReceipt),{code:'DOCUMENT_STALE_SAVE'});
   assert.equal((await status()).version,copy.version);
@@ -197,5 +205,8 @@ export async function checkPublication(ctx, options, session) {
   assert.equal(copy.savedNode,after.historyNode);
   assert.equal(digest(),beforeConflict);
   copyFileSync(nextPath,join(out,'later.'+format));
+  const title=ctx.ui('.tab[data-document-id="'+id+'"] button.title');
+  await ctx.until(()=>ctx.evaluate(title+'?.title==='+JSON.stringify(nextPath)),'saved tab location');
+  await shot('publication-copy');
   record('verified',{first:saved.version,output:sha(readFileSync(nextPath)),copy,final});
 }

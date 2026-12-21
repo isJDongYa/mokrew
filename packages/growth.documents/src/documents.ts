@@ -560,8 +560,15 @@ export class Documents {
     return JSON.stringify([path, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
   }
 
+  // Undo can return to a saved node while a newer local edit is still redoable.
+  // Auto-refreshing that node from disk would silently replace the whole history.
+  private retainLocalHistory(entry: DocumentEntry): boolean {
+    return entry.cursor !== entry.cleanCursor ||
+      (entry.format !== 'pdf' && entry.cursor < this.historyLength(entry) && this.engines.has(entry.id));
+  }
+
   private async refreshSource(entry: DocumentEntry): Promise<DocumentEntry> {
-    if (!entry.path || entry.pending || entry.cursor !== entry.cleanCursor) return entry;
+    if (!entry.path || entry.pending || this.retainLocalHistory(entry)) return entry;
     if (!this.files.existsSync(entry.path) && this.originals.has(entry.id)) return entry;
     const stamp = this.sourceStamp(entry.path);
     if (this.sourceStamps.get(entry.id) === stamp) return entry;
@@ -918,7 +925,7 @@ export class Documents {
     let pdfSourceChange:'modified'|'replaced'|'companion-missing'|'companion-changed'|undefined;
     if (checkSource && stored.path) {
       if (!this.files.existsSync(stored.path)) sourceState = 'missing';
-      else if ((keepDraft || stored.cursor !== stored.cleanCursor) && versionOf(this.files.readFileSync(stored.path)) !== stored.version) {
+      else if ((keepDraft || this.retainLocalHistory(stored)) && versionOf(this.files.readFileSync(stored.path)) !== stored.version) {
         sourceState = 'changed';
         if(stored.format==='pdf') {
           const stamp=this.sourceStamps.get(id);
