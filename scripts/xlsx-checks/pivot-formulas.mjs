@@ -5,7 +5,7 @@ import { withPivotOutputs } from '../xlsx-pivot-test-source.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
 import { activationCell, caseId, expectedCaseFormula, scalarCell, scalarSheetName } from '../xlsx-scalar-standard-cases.mjs';
 import { pivotFormulaCases, pivotFormulaFixtures } from '../xlsx-pivot-formula-cases.mjs';
 
@@ -87,4 +87,60 @@ test('GETPIVOTDATA respects visible cached worksheet outputs without recomputing
   assert.equal(value(after, 'E3', sheetId('Sales detail')), 7777);
   assert.deepEqual(after.ast().workbook.advancedData.pivotCacheDefinitions,
     source.ast().workbook.advancedData.pivotCacheDefinitions);
+});
+
+const missingAxis = (change = x => x, cells = x => x) => {
+  const parts = unzipSync(sourceBytes);
+  const report = 'xl/pivotTables/sales-report.xml', sheet = 'xl/worksheets/sheet3.xml';
+  const xml = strFromU8(parts[report]);
+  const compact = xml.replace(/<rowItems\b[\s\S]*?<\/rowItems>/u, '');
+  assert.notEqual(compact, xml);
+  parts[report] = strToU8(change(compact));
+  parts[sheet] = strToU8(cells(strFromU8(parts[sheet])));
+  return zipSync(parts);
+};
+
+test('a compact report with one selected page recovers only visible paths when the row index is omitted', t => {
+  const doc = open(path, missingAxis());
+  t.after(() => doc.close());
+  const verify = book => {
+    assert.ok(book.ast().workbook.advancedData.pivotTables[0].rowAxis.missingItems);
+    for (const [index, [, formula, expected]] of pivotFormulaCases.entries())
+      assert.equal(value(book, scalarCell(index)), expected, formula);
+  };
+  doc.apply(input(scalarSheetName, activationCell, 1));
+  verify(doc);
+  assert.ok(doc.undo());
+  assert.equal(value(doc, 'D5'), 'Pending');
+  assert.ok(doc.redo());
+  verify(doc);
+  for (const mode of ['incremental', 'full']) {
+    const again = open(path, doc.compile({ mode }).bytes);
+    try {
+      again.apply(input(scalarSheetName, 'N28', 73));
+      verify(again);
+    } finally { again.close(); }
+  }
+});
+
+for (const [title, part, before, after] of [
+  ['unselected page', 'report', ' item="0"', ''],
+  ['ambiguous page', 'report', ' h="1"', ''],
+  ['explicit empty row index', 'report', '</rowFields>', '</rowFields><rowItems count="0"/>'],
+  ['nonadditive measure', 'report', 'subtotal="sum"', 'subtotal="average"'],
+  ['changed page selection label', 'sheet', '>North<', '>South<'],
+  ['stale subtotal', 'sheet', '>30337<', '>30338<'],
+  ['stale total', 'sheet', 'r="B12" s="14" t="n"><x:v>49325<', 'r="B12" s="14" t="n"><x:v>49324<'],
+  ['incorrect hierarchy', 'sheet', '>February<', '>Produce<'],
+  ['calculated detail instead of literal', 'sheet', '<x:v>10201</x:v>', '<x:f>10201</x:f><x:v>10201</x:v>']
+]) test('missing compact row index refuses ' + title, t => {
+  const edit = xml => {
+    const updated = xml.replace(before, after);
+    assert.notEqual(updated, xml);
+    return updated;
+  };
+  const doc = open(path, missingAxis(part === 'report' ? edit : undefined, part === 'sheet' ? edit : undefined));
+  t.after(() => doc.close());
+  doc.apply(input(scalarSheetName, activationCell, 1));
+  for (const cell of ['D5', 'D7', 'D8', 'D12']) assert.equal(value(doc, cell), '#REF!', cell);
 });
