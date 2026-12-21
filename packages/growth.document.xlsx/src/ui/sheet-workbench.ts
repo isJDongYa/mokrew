@@ -78,4 +78,5 @@ export type SheetSelection = {
   style?: Fields;
   mixedStyles?: readonly string[];
   hyperlink?:Cell['hyperlink'];
+  cellControl?:Cell['cellControl'];
 };

@@ -633,6 +633,11 @@
 .worksheet-cell-content { position: absolute; inset: 0; overflow: clip }
 .worksheet-preview-original { opacity: 0 }
 .worksheet-cell-content.worksheet-style-preview { pointer-events: none }
+.worksheet-cell-content > input.worksheet-cell-checkbox {
+  position:absolute; inset:0; margin:auto; padding:0; inline-size:var(--checkbox-size); block-size:var(--checkbox-size);
+  min-inline-size:0; min-block-size:0; accent-color:currentColor; color:inherit; cursor:pointer;
+}
+.worksheet-cell-content > input.worksheet-cell-checkbox:disabled { cursor:default }
 .worksheet-error-check {
   position: absolute; z-index: 2; inset: 0 auto auto 0; inset-inline-start: 0; inset-inline-end: auto;
   min-inline-size: 0; min-block-size: 0; inline-size: 13px; block-size: 12px; padding: 0;

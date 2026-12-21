@@ -193,6 +193,25 @@ export async function checkInsertControls(ctx) {
   await roundtrip(1,100,value);
   await shot('xlsx-control-vertical-drag');
   await prove('U-D30',{placements:dimensions.slice(3),values,increments,lastChoice,vertical:{start,end,down:1,drag:await value()}});
+  const inlineCell=grid+' td[data-cell="H20"]';
+  const inline=inlineCell+' input[type=checkbox]';
+  const state=async()=>{
+    if(!await t.shown(inline))return 'absent';
+    const result=await evaluate('(()=>{const el='+ui(inline)+';return el.disabled?"disabled":el.indeterminate?"mixed":el.checked?"yes":"no"})()');
+    return result;
+  };
+  await t.select('H20');
+  await click(tab);await click(tool('单元格复选框'));await roundtrip('absent','no',state);
+  await click(inline);await roundtrip('no','yes',state);
+  await t.select('H20');await t.key(' ','Space',32);
+  await roundtrip('yes','no',state);
+  await click(tab);await click(tool('移除单元格复选框'));await roundtrip('no','absent',state);
+  assert.equal(await t.text(inlineCell),'FALSE');
+  await t.history('撤销');await until(async()=>await state()==='no','restore in-cell control');await t.painted();
+  await click(inline);await roundtrip('no','yes',state);
+  assert.equal(await count(),10);
+  await shot('xlsx-in-cell-checkbox');
+  await prove('inCellCheckbox',{ref:'H20',after:await state(),valueAfterRemoval:false,drawings:await count()});
   await t.finish(async native=>{
     const saved=native.drawings.filter(item=>item.control);
     assert.deepEqual(saved.map(d=>d.control.kind),[...kinds,'scroll']);
@@ -207,6 +226,11 @@ export async function checkInsertControls(ctx) {
     }
     await wait(field(3,'input'));
     assert.equal(await evaluate(ui(field(3,'input'))+'.checked'),true);
+    await wait(inline);
+    assert.equal(await state(),'disabled');
+    assert.equal(await evaluate(ui(inline)+'.checked'),true);
+    assert.equal(native.cellPresentations.get('H20').resolvedStyle.cellControl.kind,'checkbox');
+    assert.equal(native.cells.find(c=>c.reference==='H20').content.value,true);
     await shot('xlsx-controls-reopened');
     return saved.map(({name,control,anchor})=>({name,control,anchor}));
   });

@@ -1909,7 +1909,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       return true;
     }));
     const selection: SheetSelection = { writable:mayWrite, sheet: current.sheet.id, cell: id, range, row: active.row, column: active.column,
-      endRow: to.row, endColumn: to.column, hyperlink:cell?.hyperlink,value: cell?.formulaBarValue ?? scalar(cell?.value), style: cell?.style,
+      endRow: to.row, endColumn: to.column, hyperlink:cell?.hyperlink,cellControl:cell?.cellControl,value: cell?.formulaBarValue ?? scalar(cell?.value), style: cell?.style,
       ranges: selectedRanges,visibleRange:activeVisibleRange(),mixedStyles:mixedStyles.sort() };
     latestSelection = selection;
     paintFilterStatus();
@@ -3378,6 +3378,27 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       else if (otherWidth > ownWidth || tie && otherWidth === ownWidth) cell.style[side] = 'none';
     }
   }
+  function bindInlineCheckbox(td:HTMLTableCellElement,position:Address,model:Cell,sheet:Sheet) {
+    const box=td.querySelector<HTMLInputElement>('input.worksheet-cell-checkbox');
+    if(!box||!changeAxis||!options.editable||print||model.formula||pivotOwner(position)||!selectable(position))return;
+    if(!sheetCellWritable(sheet.protection?.sheet===true,sheet.protectedRanges??[],position.row,position.column,model.style?.locked!==false))return;
+    box.disabled=false;
+    box.ariaLabel=label('单元格复选框','Cell checkbox')+' '+model.ref;
+    box.onpointerdown=event=>event.preventDefault();
+    box.onclick=event=>{
+      // The next AST revision owns both the boolean and the check mark.
+      event.preventDefault();
+      event.stopPropagation();
+      if(entry||writing||composing||!box.isConnected||sheet!==current?.sheet)return;
+      const pane=paneAt(td);
+      if(!pane)return;
+      activePane=pane;
+      choose(position);
+      focusGrid();
+      if(!writable())return;
+      app.act(()=>changeAxis({kind:'sheet.setCellCheckbox',sheetId:sheet.id,cell:model.ref,checked:model.cellControl?.checked!==true}));
+    };
+  }
   function paintCell(td: HTMLTableCellElement, model: Cell | undefined, position: Address, size: SheetCellSize): void {
     const sheet = current?.sheet;
     const member = sheet?.tables?.flatMap(table=>{
@@ -3424,6 +3445,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       }
     }
     applySheetCell(td,model,{...size,width:textWidth});
+    if(model?.cellControl && sheet)bindInlineCheckbox(td,position,model,sheet);
     if (group) td.append(group);
     if (typeIcon) {
       const badge = element('span','worksheet-data-type-icon');
@@ -5852,6 +5874,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       return;
     }
     if (event.altKey) return;
+    if(event.key===' '&&!shortcut&&!event.shiftKey&&!entry&&latestSelection?.cellControl&&
+        latestSelection.range===latestSelection.cell&&selectedRanges.length===1){
+      const box=pane.surface.querySelector<HTMLInputElement>('td.worksheet-active-cell input.worksheet-cell-checkbox');
+      if(box){
+        event.preventDefault();
+        if(!event.repeat&&!box.disabled)box.click();
+        return;
+      }
+    }
     if (event.key === ' ' && (shortcut || event.shiftKey)) {
       event.preventDefault();
       selectGridAxis(shortcut ? 'column' : 'row', shortcut ? active.column : active.row);

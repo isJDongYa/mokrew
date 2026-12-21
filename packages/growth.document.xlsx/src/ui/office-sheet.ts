@@ -1637,6 +1637,9 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       tools.group(['附件','Attachments'],files.attachment),
       tools.group(['表单控件','Form controls'],
         insertion.forms,
+        tools.command(target?.cellControl ? ['移除单元格复选框','Remove in-cell checkbox'] : ['单元格复选框','In-cell checkbox'],'square-check',
+          target && target.writable && singleSortTarget && target.cell===target.range && !sheetProtected
+            ? command('setCellCheckbox',{cell:target.cell,...(target.cellControl?{remove:true}:{})}) : undefined),
         tools.action(['插入复选框','Insert checkbox'],'square-check',control => {
         const selection = selected();
         if (!selection) return;

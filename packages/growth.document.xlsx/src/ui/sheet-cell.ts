@@ -17,6 +17,7 @@ type ConditionalVisual =
   | { kind: 'colorScale'; color: string };
 export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formula?: string; formulaBarValue?: string; style?: CellStyle;
   textKind?: string; occupied?: boolean; richText?: SheetRichText;
+  cellControl?: {kind:'checkbox';checked:boolean|null;defaultChecked:boolean|null};
   temporal?: { kind:string; serial?:number; value?:{year:number;month:number;day:number;hour:number;minute:number;second:number;nanosecond?:number} };
   dataType?: { type: string; icon?: { value: string; visible: boolean } };
   styleDiagnostic?: { code:'invalid-style-index'; value:string; styleCount:number; fallback:number };
@@ -242,7 +243,21 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
   if (style.diagonalBorder) paintDiagonal(td, size, style.diagonalBorder, pageScale);
   const visuals = cell.conditionalFormatting?.visuals ?? [];
   const inset = Math.max(0, ...visuals.map(visual => paintConditionalVisual(content, visual, pageScale)));
-  if (scalar(cell.value) && !visuals.some(visual => visual.kind !== 'colorScale' && !visual.showValue)) {
+  const hidden=visuals.some(visual => visual.kind !== 'colorScale' && !visual.showValue);
+  if (!hidden && cell.cellControl?.kind==='checkbox' && (cell.cellControl.checked!==null || !cell.occupied)) {
+    const box=td.ownerDocument.createElement('input');
+    box.type='checkbox';
+    box.className='worksheet-cell-checkbox';
+    box.tabIndex=-1;
+    box.disabled=true;
+    box.checked=cell.cellControl.checked===true;
+    box.indeterminate=cell.cellControl.checked===null;
+    box.setAttribute('aria-label',cell.ref);
+    box.style.setProperty('--checkbox-size',Math.min(14*pageScale,Math.max(1,Math.min(size.height,size.width-inset)-2))+'px');
+    content.append(box);
+    return;
+  }
+  if (scalar(cell.value) && !hidden) {
     if (style.diagonalBorder?.down && !style.diagonalBorder.up && paintDiagonalLabels(content, cell, style, size, pageScale)) {
       td.dataset.cellDisplay='diagonal-header';
       return;

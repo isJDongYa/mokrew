@@ -37,6 +37,16 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
       && control.getAttribute('aria-label')===${JSON.stringify(checkboxLabel)};
   })()`),'paint the '+mode+' '+(checked?'checked':'unchecked')+' native control in cell B4');
 
+  // The linked cell in this workbook is itself an in-cell checkbox.
+  const returnValue=async(checked,readOnly=false)=>{
+    await gridValue('Survey return','C4',checked?'Accepted':'Pending');
+    const input=cell('B4')+' input.worksheet-cell-checkbox';
+    await until(()=>evaluate(`(() => {
+      const field=${ui(input)};
+      return field?.checked===${checked} && !field.indeterminate && field.disabled===${readOnly};
+    })()`),'linked B4 and the dependent formula agree');
+  };
+
   await resize(1680,1000);
   await openOffice(formCheckboxFixture,grid);
   assert.equal(await evaluate('Boolean('+ui(drawing)+')'),false);
@@ -60,31 +70,26 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   await valueOf(form('返回值单元格'),"'Survey return'!B4");
   await hit('bind checkbox to the workbook cell',submit);
   await waitForForm();
-  await gridValue('Survey return','B4','FALSE');
-  await gridValue('Survey return','C4','Pending');
+  await returnValue(false);
   await gridValue('Choice board','A4','Gate sample');
   await state(false);
   await mouseClick(checkbox);
   await state(true);
   await shot('xlsx-107-checked-form-control');
-  await gridValue('Survey return','B4','TRUE');
-  await gridValue('Survey return','C4','Accepted');
+  await returnValue(true);
   await shot('xlsx-107-native-return-cell-and-formula');
   await gridValue('Choice board','A4','Gate sample');
   await mouseClick(checkbox);
   await state(false);
-  await gridValue('Survey return','B4','FALSE');
-  await gridValue('Survey return','C4','Pending');
+  await returnValue(false);
   await gridValue('Choice board','A4','Gate sample');
   await mouseClick(checkbox);
   await state(true);
   await hit('undo changing the form checkbox','button[aria-label="撤销"]:not(:disabled)');
   await state(false);
-  await gridValue('Survey return','B4','FALSE');
-  await gridValue('Survey return','C4','Pending');
+  await returnValue(false);
   await hit('redo the binding and formula update','button[aria-label="重做"]:not(:disabled)');
-  await gridValue('Survey return','B4','TRUE');
-  await gridValue('Survey return','C4','Accepted');
+  await returnValue(true);
   await gridValue('Choice board','A4','Gate sample');
   await state(true);
   await saveDocument();
@@ -94,8 +99,7 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   await gridValue('Choice board','A4','Gate sample');
   await state(true,'readonly');
   await shot('xlsx-107-native-form-control-reopened');
-  await gridValue('Survey return','B4','TRUE');
-  await gridValue('Survey return','C4','Accepted');
+  await returnValue(true,true);
   await shot('xlsx-107-native-return-value-reopened');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});
@@ -111,8 +115,7 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   const blocked = async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const guarded = await blocked();
   await mouseClick(checkbox);
-  await gridValue('Survey return','B4','TRUE');
-  await gridValue('Survey return','C4','Accepted');
+  await returnValue(true);
   assert.equal((await blocked()).revision,guarded.revision);
   await gridValue('Choice board','A4','Gate sample');
   await hit('undo sheet protection',button('撤销'));
