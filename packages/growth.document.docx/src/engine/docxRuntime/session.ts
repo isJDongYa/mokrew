@@ -298,7 +298,9 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (!edit.changedParts.length) return { ...working, result: partChangeResult(command, []) };
     const ast = parseDocxDocumentAst(edit.entries, filePath,
       { xmlParts: edit.xmlParts, source: working.ast, embeddedWorkbooks: edit.embeddedWorkbooks });
-    const result = { ...partChangeResult(command, edit.changedParts), ...metadata, changed: true, ast };
+    const result = { ...partChangeResult(command, edit.changedParts), ...metadata,
+      ...(edit.diagnostics ? {diagnostics:Object.freeze([...(metadata.diagnostics??[]), ...edit.diagnostics])} : {}),
+      changed: true, ast };
     return { ast, sourceEntries: edit.entries, result: Object.freeze(result) };
   };
   const execute = (command, signal?) => {

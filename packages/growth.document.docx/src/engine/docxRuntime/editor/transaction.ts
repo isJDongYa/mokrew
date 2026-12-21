@@ -1,3 +1,4 @@
+import type { TextBoxWarning } from '../compatibility/textBoxAlternatives.js';
 import { reconcileWordNativeVersions } from './native/wordNativeVersions.js';
 import { assertProtectedControls } from './controlProtection.js';
 import { checkDerivedPlan } from './derivedPlan.js';
@@ -237,7 +238,9 @@ export function editDocxParts(
     }
     return part;
   };
+  const diagnostics:TextBoxWarning[] = [];
   const partChanges = {
+    report(warning:TextBoxWarning) { diagnostics.push(warning); },
     importCache,
     sourcePackage: ast.container,
     documentPart: ast.mainPart.path,
@@ -334,5 +337,6 @@ export function editDocxParts(
     applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
     partChanges.write(main.path, draft.tree);
   }
-  return { xmlParts: [...parts.values()], entries: resources, embeddedWorkbooks: Object.freeze([...embedded.values()]), changedParts: Object.freeze([...changedParts].sort()) };
+  return { ...(diagnostics.length ? {diagnostics:Object.freeze(diagnostics)} : {}),
+    xmlParts: [...parts.values()], entries: resources, embeddedWorkbooks: Object.freeze([...embedded.values()]), changedParts: Object.freeze([...changedParts].sort()) };
 }

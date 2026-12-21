@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { pairedShapeLabel } from '../../compatibility/shapeFallback.js';
+import { textBoxAlternatives } from '../../compatibility/textBoxAlternatives.js';
 import { pairedTextBoxStory } from '../../compatibility/textBoxStory.js';
 import { pairedTextBoxLayout } from '../../compatibility/textBoxLayout.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
@@ -34,7 +35,15 @@ export function isWordTextBoxCommand(command) {
 
 export function writeWordTextBoxCommand(context, command) {
     if (command.kind === 'word.insertCanvas' || command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') return insertTextBox(context, command);
-    const box = requireTextBox(context, command.drawingId);
+    const {box,verify} = requireTextBox(context, command.drawingId);
+    editTextBox(context,command,box);
+    if (command.kind==='word.editTextBoxParagraph' || command.kind==='word.setTextBoxText') {
+        const warning = verify?.();
+        if (warning) context.partChanges.report(warning);
+    }
+}
+
+function editTextBox(context, command, box) {
     if (command.kind === 'word.setTextBoxDirection') {
         const body = shapeChild(box,'bodyPr');
         const story = shapeChild(box,'txbx');
@@ -130,7 +139,7 @@ export function writeWordTextBoxCommand(context, command) {
         updatePeer?.();
         return;
     }
-    const target = requireTextBox(context, command.targetDrawingId);
+    const {box:target} = requireTextBox(context, command.targetDrawingId);
     if (wordArtPreset(box) || wordArtPreset(target)) throw new Error('WordArt is not a linked text box');
     if (command.unlink !== undefined && typeof command.unlink !== 'boolean') throw new TypeError('Unknown text box link action');
     const source = shapeChild(box, 'txbx');
@@ -189,7 +198,8 @@ function requireTextBox(context, id) {
         || !shapeChild(shapes[0], 'txbx') && !shapeChild(shapes[0], 'linkedTxbx')) {
         throw new Error('Select a single native Word text box');
     }
-    return shapes[0];
+    const box = shapes[0];
+    return {box,verify:textBoxAlternatives(context,box,id,{findAncestor,activeWordElements})};
 }
 
 function plainStory(context, box) {

@@ -665,3 +665,52 @@ test('ambiguous, locked, marked or non-text branches stay independent even when 
     s.close();
   }
 });
+
+test('text box edits address only the selected alternate and identify unsynchronized branches',()=>{
+  const s=layoutBox(xml=>xml.replace(/<mc:Choice .*?<\/mc:Choice>/su,main=>
+    main.replace('Requires="sh"', 'Requires="other sh"').replace('id="1"', 'id="39"')
+      .replace('Ready</w:t>', 'Hidden</w:t>') + main));
+  try {
+    const original=s.serialize(), before=s.ast(), state=s.state();
+    const command=boxRange(0,1,{text:'r'});
+    const hidden={...command,drawingId:'39'};
+    const change={kind:'word.setTextBoxText',drawingId:'39',text:'Lost'};
+    for (const op of [hidden,change,{kind:'document.batch',commands:[command,hidden]}]) {
+      assert.throws(()=>s.apply(op),/当前显示的文本框/);
+      assert.equal(s.ast(),before);
+      assert.deepEqual(s.state(),state);
+      assert.deepEqual(s.serialize(),original);
+    }
+    const raw=s.readPart(path).toString();
+    const first=xml=>xml.match(/<mc:Choice .*?<\/mc:Choice>/su)[0];
+    const notices=[{reason:'text-box-alternates-preserved',id:'1',selected:1,preserved:[0,'fallback']}];
+    assert.deepEqual(s.apply(command).diagnostics,notices);
+    const after=s.ast();
+    assert.ok(s.undo());assert.equal(s.ast(),before);
+    assert.ok(s.redo());assert.equal(s.ast(),after);
+    for (const bytes of [s.save(),compileDocxArchive(s.ast(),s.entries(),'full')]) {
+      const xml=strFromU8(unzipSync(bytes)[path]);
+      assert.equal(first(xml),first(raw));
+      assert.equal(fallbackXml(xml),fallbackXml(raw));
+      assert.ok(xml.includes('ready</w:t>'));
+      const cold=open(file,bytes);
+      try {
+        assert.throws(()=>cold.apply(hidden),/当前显示的文本框/);
+        const result=cold.apply({kind:'document.batch',commands:[boxRange(1,2,{text:'E'}),boxRange(2,3,{text:'A'})]});
+        assert.deepEqual(result.diagnostics,[...notices,...notices]);
+      } finally {cold.close()}
+    }
+  } finally {s.close()}
+});
+
+test('only independent text box stories need a preservation notice',()=>{
+  const matched=layoutBox();
+  const independent=layoutBox(xml=>xml.replace(fallbackXml(xml),fallbackXml(xml).replace('Ready</w:t>','Draft</w:t>')));
+  try {
+    const edit=boxRange(1,3,{format:{italic:true}});
+    assert.equal(matched.apply(edit).diagnostics,undefined);
+    const change=independent.apply(edit);
+    assert.deepEqual(change.diagnostics,[{reason:'text-box-alternates-preserved',id:'1',selected:0,preserved:['fallback']}]);
+    assert.ok(fallbackXml(independent.readPart(path).toString()).includes('Draft</w:t>'));
+  } finally {matched.close();independent.close()}
+});

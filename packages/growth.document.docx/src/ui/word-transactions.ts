@@ -14,7 +14,7 @@ type Update = {
   id: string;
   cursor: number;
   revision: number;
-  change?: { historyMerged?: boolean; selection?: WordHistorySelection };
+  change?: { historyMerged?: boolean; selection?: WordHistorySelection; warnings?: Fields[] };
 };
 
 export function createWordTransactions(context: WordEditingContext, closePaste: () => void) {
@@ -86,6 +86,12 @@ export function createWordTransactions(context: WordEditingContext, closePaste: 
 
       function accepted(previousCursor: number, update: Update) {
         if (sizeEdit && update.id === id && update.revision === sizeEdit.base + 1) sizeEdit.committed = update.revision;
+        if (!lifetime.aborted && !data.direction && update.id===id &&
+            update.change?.warnings?.some(w=>w.reason==='text-box-alternates-preserved')) {
+          context.app.alert(context.app.language==='en'
+            ? 'Edited the visible text box. Other versions were preserved and may show different text or formatting in another app.'
+            : '已修改当前文本框。文件中还有未同步的备用内容，其他应用显示的文字或格式可能不同。');
+        }
         const revisedWordPaste = data.replaceWordPaste === true;
         const mergedTyping = !!paperChange && update.change?.historyMerged===true;
         const movedWordCursor = (update.cursor !== previousCursor || mergedTyping);
