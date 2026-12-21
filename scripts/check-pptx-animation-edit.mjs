@@ -173,6 +173,29 @@ const effects = doc => doc.ast().presentation.slides[2].animations;
 const steps = doc => doc.preview({ view: 'pptx-agent-ast', selector: { scope: 'timing', slideId, detail: true } }).pptx.schedule.items;
 const slideXml = doc => Buffer.from(doc.entries().get(part)).toString();
 
+test('A grouped paragraph range has the same steps in the agent schedule as in the slideshow', () => {
+  let doc = createPptxDocumentSession(grouped, readFileSync(grouped));
+  const schedule = () => steps(doc).map(s => [s.paragraph, s.paragraphEnd, s.branch, s.start, s.end, s.enabled]);
+  try {
+    lines(doc, 'Title', 'First', 'Second', 'Footer');
+    appear(doc, { paragraphStart: 1, paragraphEnd: 2, delayMs: 125, durationMs: 700 });
+    const clicks = [[1, 1, 'click:1', 125, 825, true], [2, 2, 'click:2', 125, 825, true]];
+    assert.deepEqual(schedule(), clicks);
+    const bytes = doc.serialize();
+    doc.close();
+    doc = createPptxDocumentSession(grouped, bytes);
+    assert.deepEqual(schedule(), clicks);
+    const animationId = effects(doc)[0].id;
+    edit(doc, 'updateAnimation', { animationId, trigger: 'shapeClick', triggerShapeId: '6' });
+    assert.deepEqual(schedule(), [[1, 1, 'trigger:6', 125, 825, true], [2, 2, 'trigger:6', 825, 1525, true]]);
+    edit(doc, 'updateAnimation', { animationId, paragraphBuild: null });
+    assert.deepEqual(schedule(), [[1, 2, 'trigger:6', 125, 825, true]]);
+    assert.ok(doc.undo());
+    assert.ok(doc.undo());
+    assert.deepEqual(schedule(), clicks);
+  } finally { doc.close() }
+});
+
 test('Grouped text keeps one editable build and a real native click for each paragraph', async () => {
   let doc = createPptxDocumentSession(grouped, readFileSync(grouped));
   const current = () => doc.ast().presentation.slides[2].elements.find(item => item.id === '8');

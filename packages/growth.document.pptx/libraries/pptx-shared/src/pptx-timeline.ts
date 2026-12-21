@@ -55,13 +55,15 @@ export function pptxSlideSchedule(slide:Fields, enabled = true) {
     const paragraphs = (shape?.textBody as Fields | undefined)?.paragraphs;
     const count = Array.isArray(paragraphs) ? paragraphs.length : 0;
     const paragraph = effect.paragraphBuild === 'p' && effect.presetClass === 'entr';
-    if (!shape || paragraph && !count || typeof effect.paragraphStart === 'number' &&
-        (effect.paragraphStart < 0 || Number(effect.paragraphEnd ?? effect.paragraphStart) >= count)) {
+    const start = typeof effect.paragraphStart === 'number' ? effect.paragraphStart : undefined;
+    const first = start ?? 0;
+    const last = start !== undefined ? Number(effect.paragraphEnd ?? first) : count - 1;
+    if (!shape || (paragraph || start !== undefined) && (first < 0 || last < first || last >= count)) {
       expanded.push({effect,warning:!shape ? 'missing-target' : 'missing-paragraph'});
-    } else if (paragraph && effect.paragraphStart === undefined) {
-      for (let i=0;i<count;i++) {
-        const click = effect.trigger === 'onClick' || effect.trigger === 'clickEffect';
-        expanded.push({paragraph:i,effect:i && !click ? {...effect,
+    } else if (paragraph) {
+      const click = effect.trigger === 'onClick' || effect.trigger === 'clickEffect';
+      for (let i = first; i <= last; i++) {
+        expanded.push({paragraph:i,effect:i !== first && !click ? {...effect,
           ...(effect.trigger === 'shapeClick' ? {sequenceTrigger:'afterPrevious'} : {trigger:'afterPrevious'}),delayMs:0} : effect});
       }
     } else expanded.push({effect});

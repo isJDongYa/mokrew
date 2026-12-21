@@ -470,6 +470,15 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
       const { x: xSign, y: ySign } = resizeAxes(direction);
       const initialStyle = [node.style.left, node.style.top, node.style.width, node.style.height];
       const initialTransform = node.style.transform;
+      const children = shape.type === 'group' ? [...node.querySelectorAll<HTMLElement>('[data-slide-text-object^="slide:"]')]
+        .filter(child => child.style.transform).map(child => ({ child, transform: child.style.transform })) : [];
+      // Descendants use the group's scaled axes at every depth. Match slideDrawingTransform
+      // by changing the basis of each original matrix, never the previous pointer frame.
+      const scaleAxes = (ratio: number) => {
+        for (const { child, transform } of children) {
+          child.style.transform = ratio === 1 ? transform : 'scaleX(' + ratio + ') ' + transform + ' scaleX(' + 1 / ratio + ')';
+        }
+      };
       const toPercent = (value: number, axis: number) => value / (axis % 2 ? before.height : before.width) * parseFloat(initialStyle[axis % 2 + 2]!);
       const sheet = surface.getBoundingClientRect();
       const readout = slideGestureReadout(surface);
@@ -539,11 +548,13 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
         node.style.width = toPercent(bounds.width, 0) + '%';
         node.style.height = toPercent(bounds.height, 1) + '%';
         node.style.transform = crossX || crossY ? `${initialTransform} scale(${crossX ? -1 : 1},${crossY ? -1 : 1})` : initialTransform;
+        scaleAxes((bounds.width / before.width) / (bounds.height / before.height));
         reflow();
       };
       const restore = () => {
         [node.style.left, node.style.top, node.style.width, node.style.height] = initialStyle as [string, string, string, string];
         node.style.transform = initialTransform;
+        scaleAxes(1);
         if (measure) textBox?.dispatchEvent(new CustomEvent('slide-resize-frame'));
         reflow();
       };

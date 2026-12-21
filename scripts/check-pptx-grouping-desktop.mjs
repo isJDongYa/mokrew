@@ -45,7 +45,11 @@ export async function checkPptxGroupingDesktop(context) {
       return pointer('[role="menuitem"][aria-label=' + JSON.stringify(label) + ']:not(:disabled)', 'choose ' + label);
     }
     const trigger = 'button.office-group-trigger[aria-label="排列"]';
-    await pointer(trigger, 'open the compact Arrange ribbon');
+    if (await reachable(trigger)) await pointer(trigger, 'open the compact Arrange ribbon');
+    else {
+      await pointer('.document-ribbon:not([hidden]) .office-group-overflow:not([hidden])', 'open the ribbon overflow');
+      await pointer('[role=menuitem][aria-label="排列"]', 'open the Arrange group from the ribbon overflow');
+    }
     await pointer('.office-group-popup ' + control(label), 'click the actual ' + label + ' control').catch(async cause => {
       await shot('checklist-pptx-grouping-arrangement-diagnostic');
       const current = await evaluate(`(() => {
@@ -215,6 +219,32 @@ export async function checkPptxGroupingDesktop(context) {
   const beforeText = await measureText(2, childIds);
   await shot('checklist-pptx-ungrouping-shear-source');
   await selectGroup(2, distortedGroup);
+  const grip = drawing(2, distortedGroup.id) + ' > .office-slide-resize-handles > [data-direction="e"]';
+  await until(() => reachable(grip), 'reach the east grip on the mirrored group');
+  const start = await mousePoint(grip);
+  const end = { x: start.x + 100, y: start.y + 36 };
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
+  await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  const resizePreview = await measure(2, childIds);
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
+  const groupBounds = async () => (await deck()).slides[1].elements.find(item => item.id === distortedGroup.id).bounds;
+  const paintedCorners = async () => {
+    const { revision } = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+    await until(() => evaluate(ui(paper(2)) + '?.dataset.documentRevision === ' + JSON.stringify(String(revision))),
+      'paint the updated group geometry');
+    await hasFocus(2, [distortedGroup.id]);
+    return measure(2, childIds);
+  };
+  const original = distortedGroup.bounds;
+  await until(async () => (await groupBounds()).width < original.width, 'narrow the tilted group on its local axis');
+  assert.equal((await groupBounds()).height, original.height);
+  const resizeLive = await paintedCorners();
+  await hit('undo the group resize', '.office-quick-actions ' + control('撤销'));
+  await until(async () => (await groupBounds()).width === original.width, 'restore the original group width');
+  assert.deepEqual(await groupBounds(), original);
+  unchanged(shearBefore, await paintedCorners());
+  const resizeDelta = unchanged(resizePreview, resizeLive);
   await arrange('取消组合');
   const frameIds = await until(async () => {
     const page = (await deck()).slides[1];
@@ -376,6 +406,7 @@ export async function checkPptxGroupingDesktop(context) {
     writeFileSync(join(savedChecklistSamples, 'pptx-07-affine-table-desktop-cold.pptx'), tableBytes);
     writeFileSync(join(savedChecklistSamples, 'grouping-proof.json'), JSON.stringify({
       groupBefore, groupLive, groupCold, groupedDelta, groupColdDelta, ungroupBefore, ungroupLive, ungroupCold, ungroupedDelta,
+      resizePreview, resizeLive, resizeDelta,
       ungroupColdDelta, shearBefore, shearLive, shearDelta, shearMoved, shearCold, frameIds, beforeText, liveText,
       tableBefore, tableLive, tableCold, tableFrameId: tableFrame.id, originalCells,
       groupId: grouped.id, childIds, authoredRotation: sourceGroup.rotation, mirror: sourceGroup.flipHorizontal,
