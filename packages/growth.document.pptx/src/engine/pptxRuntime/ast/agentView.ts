@@ -1041,7 +1041,8 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     sourceCell ??= pointCell;
     return result({ slide: info, shape: target, chart: { type: shape.chartType, title: shape.title, titleFormula: shape.titleFormula, source: shape.sourceWorkbook,
       ...chartSharing(presentation, shape), ...(sourceCell ? { sourceCell } : {}),
-      ...(pointCell ? { pointSource: { ...pointCell, matchesCache: pointCell.value === series.values?.[position] } } : {}),
+      ...(pointCell ? { pointSource: { ...pointCell, matchesCache: pointCell.value === series.values?.[position]
+        || (!pointCell.formula && pointCell.value === undefined && series.values?.[position] === '') } } : {}),
       canChangeChartType: shape.canChangeChartType,
       ...(presentation.chartTrackingRefBased!==undefined ? {trackingRefBased:presentation.chartTrackingRefBased} : {}),
       ...(shape.stylePart ? {stylePart:shape.stylePart} : {}),

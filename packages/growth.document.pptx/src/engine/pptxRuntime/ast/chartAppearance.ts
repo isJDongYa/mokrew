@@ -192,5 +192,6 @@ export function canUsePptxLogScale(series: readonly Readonly<{ values: readonly 
   return scale !== undefined && (scale.min === undefined || positive(scale.min))
     && (scale.max === undefined || positive(scale.max))
     && (scale.min === undefined || scale.max === undefined || scale.min < scale.max)
-    && series.length > 0 && series.every(item => item.values.length > 0 && item.values.every(positive));
+    && series.length > 0 && series.every(item => item.values.some(positive)
+      && item.values.every(value => value === '' || positive(value)));
 }

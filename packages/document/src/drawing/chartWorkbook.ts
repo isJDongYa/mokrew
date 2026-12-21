@@ -3,7 +3,7 @@ import { parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart } from '../opc/o
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml,
   serializeOoxmlXml, setOoxmlAttribute } from '../opc/ooxml/xmlAst.js';
 import { readArchiveText, readOoxmlArchive, writeArchiveText, writeOoxmlArchive } from '../opc/opc/package.js';
-import { sheetColumn, sheetRange } from '../sheet-layout.js';
+import { sheetAddress, sheetColumn, sheetRange } from '../sheet-layout.js';
 
 type ChartNode = { children: readonly { kind: string; name?: { localName: string } }[] };
 type Relationship = { id: string; type: string; target: string; targetMode: string; resolvedTarget: string };
@@ -23,7 +23,7 @@ export function chartWorkbook(root: ChartNode | undefined, relationships: readon
   return { kind: 'embedded' as const, relationshipId: id, partPath: relationship.resolvedTarget };
 }
 
-type CellChange = { sheet: string; cell: string; value: string | number };
+type CellChange = { sheet: string; cell: string; value: string | number; insert?: true; clear?: true };
 export type ChartWorkbookCellValues = Readonly<Record<string, CellChange['value']>>;
 function readChartWorkbook(bytes: Uint8Array, embedded = false) {
   // A nested archive is expanded in addition to its parent. Keep the chart
@@ -128,9 +128,34 @@ export type ChartWorkbookAst = Readonly<{
   sheets: readonly Readonly<{
     name: string;
     protected: boolean;
+    insertableRows?: readonly number[];
     cells: Readonly<Record<string, Readonly<{ value?: number | string; formula: boolean }>>>;
   }>[];
 }>;
+
+// A missing point can be filled only in an existing, unambiguous row.
+// Never infer insertion locations from the chart cache or extend a table.
+function chartRows(root: XmlElement | undefined, namespace: string) {
+  if (!root) return;
+  const data = firstOoxmlElement(root, namespace, 'sheetData');
+  if (!data || firstOoxmlElement(root, namespace, 'mergeCells') || firstOoxmlElement(root, namespace, 'tableParts')) return;
+  const rows = new Map<number, XmlElement>();
+  let previous = 0;
+  for (const row of childOoxmlElements(data, namespace, 'row')) {
+    const index = Number(getOoxmlAttribute(row, '', 'r'));
+    if (!Number.isSafeInteger(index) || index <= previous) return;
+    previous = index;
+    let last = 0;
+    for (const cell of childOoxmlElements(row, namespace, 'c')) {
+      const ref = getOoxmlAttribute(cell, '', 'r');
+      const address = ref && sheetAddress(ref);
+      if (!address || address.row !== index || address.column <= last || ref !== sheetColumn(address.column) + index) return;
+      last = address.column;
+    }
+    if (last) rows.set(index, row);
+  }
+  return rows;
+}
 
 /** The native worksheet subset needed by an embedded chart. Package bytes,
  * XML, caches and other workbook features stay outside this value tree. */
@@ -159,8 +184,9 @@ export function parseChartWorkbookAst(bytes: Uint8Array,
         getOoxmlAttribute(formula,undefined,'t') ?? 'normal');
       cells[address] = Object.freeze({ ...lookup(row, column), formula: !!formula });
     }
+    const rows = chartRows(loaded.sheetRoot, namespace);
     return Object.freeze({ name, protected: ['1', 'true'].includes(getOoxmlAttribute(guard, undefined, 'sheet')),
-      cells: Object.freeze(cells) });
+      ...(rows && { insertableRows: Object.freeze([...rows.keys()]) }), cells: Object.freeze(cells) });
   });
   return Object.freeze({ kind: 'xlsx.chart-source', sheets: Object.freeze(sheets),
     signed: source.signed });
@@ -177,7 +203,8 @@ export function chartWorkbookAstSource(book: ChartWorkbookAst): ChartSourceSheet
   };
 }
 
-export function editChartWorkbookAst(book: ChartWorkbookAst, values: ChartWorkbookCellValues) {
+export function editChartWorkbookAst(book: ChartWorkbookAst, values: ChartWorkbookCellValues,
+  numericPoints?: ReadonlyMap<string, string | number>) {
   const pending = new Map<string, CellChange[]>();
   const changes: CellChange[] = [];
   for (const [key, value] of Object.entries(values)) {
@@ -186,11 +213,18 @@ export function editChartWorkbookAst(book: ChartWorkbookAst, values: ChartWorkbo
     const cell = key.slice(split + 1);
     const sheet = book.sheets.find(item => item.name.toLowerCase() === name);
     const original = sheet?.cells[cell];
+    const previous = numericPoints?.get(key);
+    if (previous !== undefined && previous !== (original?.value ?? ''))
+      throw new Error('The chart cache no longer matches the source cell: ' + cell);
     if (original && original.value === value) continue;
     if (book.signed) throw new Error('The chart workbook is digitally signed');
     if (sheet?.protected) throw new Error('The chart worksheet is protected: ' + name);
-    if (!sheet || !original || original.formula) throw new Error('The chart source is not a writable data cell: ' + cell);
-    const change = Object.freeze({ sheet: sheet.name, cell, value });
+    const insert = !original && previous === '' && Number.isFinite(value);
+    const clear = Number.isFinite(previous) && value === '';
+    if (!sheet || original?.formula || (!original && !(insert && sheet.insertableRows?.includes(sheetAddress(cell)?.row ?? 0))))
+      throw new Error('The chart source is not a writable data cell: ' + cell);
+    const change: CellChange = Object.freeze({ sheet: sheet.name, cell, value,
+      ...(insert && { insert: true as const }), ...(clear && { clear: true as const }) });
     changes.push(change);
     let batch = pending.get(name);
     if (!batch) pending.set(name, batch = []);
@@ -200,8 +234,8 @@ export function editChartWorkbookAst(book: ChartWorkbookAst, values: ChartWorkbo
   const sheets = book.sheets.map(sheet => {
     const updated = pending.get(sheet.name.toLowerCase());
     if (!updated) return sheet;
-    const cells = { ...sheet.cells };
-    for (const { cell, value } of updated) cells[cell] = Object.freeze({ formula: false, value });
+    const cells = Object.assign(Object.create(null), sheet.cells);
+    for (const { cell, value, clear } of updated) cells[cell] = Object.freeze({ formula: false, ...(!clear && { value }) });
     return Object.freeze({ ...sheet, cells: Object.freeze(cells) });
   });
   return { ast: Object.freeze({ ...book, sheets: Object.freeze(sheets) }), changes: Object.freeze(changes) };
@@ -309,23 +343,58 @@ function applyChartCells(source: ChartWorkbook, changes: readonly CellChange[], 
         data.children.push(row);
         last = index;
       }
+    }
+    const filling = updates.some(item => item.insert);
+    if (options.appendRows || filling) {
       const dimension = firstOoxmlElement(sheetRoot,namespace,'dimension');
       if (dimension) {
         const old = sheetRange(getOoxmlAttribute(dimension,undefined,'ref') ?? '');
         if (!old || old.sheet) throw new Error('Invalid chart worksheet dimension');
-        let lo = old.start.column, hi = old.end.column;
-        for(const {cell} of updates) {
-          const column = sheetRange(cell)!.start.column;
-          lo=Math.min(lo,column);
-          hi=Math.max(hi,column);
+        let lo = old.start.column, hi = old.end.column, top = old.start.row, bottom = old.end.row;
+        for (const {cell} of updates) {
+          const address = sheetAddress(cell);
+          if (!address) throw new Error('Invalid worksheet cell address');
+          lo = Math.min(lo,address.column);
+          hi = Math.max(hi,address.column);
+          top = Math.min(top,address.row);
+          bottom = Math.max(bottom,address.row);
         }
-        setOoxmlAttribute(dimension,ooxmlName('','ref',''),sheetColumn(lo)+old.start.row+':'+sheetColumn(hi)+Math.max(last,old.end.row));
+        setOoxmlAttribute(dimension,ooxmlName('','ref',''),sheetColumn(lo)+top+':'+sheetColumn(hi)+bottom);
+      }
+    }
+    if (filling) {
+      const rows = options.hostFormat === 'pptx' && chartRows(sheetRoot, namespace);
+      for (const {cell, insert, value} of updates) {
+        if (!insert) continue;
+        const address = sheetAddress(cell);
+        const row = address && rows && rows.get(address.row);
+        if (!row || !address || cells.has(cell) || !Number.isFinite(value) || cell !== sheetColumn(address.column) + address.row)
+          throw new Error('The chart source has no writable gap at ' + cell);
+        const node = ooxmlElement(ooxmlName(row.name.prefix, 'c', namespace));
+        setOoxmlAttribute(node, ooxmlName('', 'r', ''), cell);
+        const pos = row.children.findIndex(item => item.kind === 'element' && item.name && item.name.namespaceUri === namespace &&
+          (item.name.localName === 'extLst' || item.name.localName === 'c' &&
+            sheetAddress(getOoxmlAttribute(item, '', 'r'))!.column > address.column));
+        row.children.splice(pos < 0 ? row.children.length : pos, 0, node);
+        const spans = getOoxmlAttribute(row, '', 'spans');
+        if (spans && !spans.split(/\s+/u).some((span: string) => {
+          const [lo, hi] = span.split(':').map(Number);
+          return lo! <= address.column && hi! >= address.column;
+        })) setOoxmlAttribute(row, ooxmlName('', 'spans', ''), undefined);
+        cells.set(cell, node);
       }
     }
     for (const change of updates) {
       const cell = cells.get(change.cell);
       if (!cell || firstOoxmlElement(cell, namespace, 'f')) throw new Error('The chart source is not a writable data cell: ' + change.cell);
       if (validateOnly) continue;
+      if (change.clear && (options.hostFormat !== 'pptx' || change.value !== '')) throw new Error('Invalid chart point clear');
+      cell.children = cell.children.filter(node => node.kind !== 'element' || !node.name || node.name.namespaceUri !== namespace ||
+        !['v', 'is'].includes(node.name.localName));
+      if (change.clear) {
+        setOoxmlAttribute(cell, ooxmlName('', 't', ''), undefined);
+        continue;
+      }
       const tag = (localName: string) => ooxmlName(cell.name.prefix, localName, namespace);
       const value = { kind: 'text', value: String(change.value) };
       const isText = typeof change.value === 'string';
@@ -333,7 +402,6 @@ function applyChartCells(source: ChartWorkbook, changes: readonly CellChange[], 
       const replacement = { ...ooxmlElement(tag(isText ? 'is' : 'v')), children: isText ? [{
         ...ooxmlElement(tag('t')), children: [value], attributes: options.simpleText ? [] : [{ name: ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), value: 'preserve' }],
       }] : [value] };
-      cell.children = cell.children.filter(node => node.kind !== 'element' || !node.name || !['v', 'is'].includes(node.name.localName));
       cell.children.unshift(replacement);
     }
     if (!validateOnly) writeArchiveText(entries, part, serializeOoxmlXml(worksheet));

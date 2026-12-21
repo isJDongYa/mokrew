@@ -300,6 +300,82 @@ test('PPTX omitted plot size modes keep proportional geometry and selectable cha
   }
 });
 
+test('PPTX chart source gaps, cleared numbers and explicit zeros keep distinct identities across range edits',async()=>{
+  const session=open();
+  const initial=dataChart(session);
+  const address={slideId:session.ast().presentation.slides[1].id,shapeId:initial.id};
+  const part=initial.sourceWorkbook.partPath;
+  const update=(doc,index,values)=>doc.apply({kind:'presentation.setChartData',...address,
+    series:dataChart(doc).series.map(s=>s.index===index?{index,values}:{index:s.index,name:s.name})});
+  const point=(doc,index,i)=>doc.preview({view:'pptx-agent-ast',selector:{...address,scope:'chart',seriesIndex:index,pointIndex:i}}).pptx.chart;
+  function checkReopen() {
+    const saved=session.serialize({archiveMode:'full'}),cold=open(saved);
+    try {
+      const actual=dataChart(cold),live=dataChart(session);
+      for (const k of ['series','chartAppearance','workbookAst']) assert.deepEqual(actual[k],live[k],k);
+      assert.deepEqual(changedParts(bytes,saved).sort(),[initial.partPath,part].sort());
+      return saved;
+    } finally { cold.close() }
+  }
+  function dataTable() {
+    const {calls,scene}=render({...dataChart(session),displayBlanksAs:'gap'});
+    const box=scene.find(x=>x.target.kind==='plot').box;
+    return calls.filter(([op,,,y])=>op==='fillText'&&y>box.y+box.height).map(call=>call[1]);
+  }
+  try {
+    session.apply({kind:'presentation.setChartDataTable',...address,visible:true,keys:true});
+    session.apply({kind:'presentation.setEmbeddedWorkbookCells',...address,appendRows:true,changes:
+      [['A5','East Light'],['B5',48],['A6','South Rail']].map(([cell,value])=>({sheet:'Chart Data',cell,value,expected:null}))});
+    for(const seriesIndex of [0,1]) {
+      const col=seriesIndex?'C':'B';
+      session.apply({kind:'presentation.setChartSeriesSource',...address,seriesIndex,
+        categoryRange:"'Chart Data'!$A$2:$A$6",sourceRange:"'Chart Data'!$"+col+'$2:$'+col+'$6'});
+      const view=dataChart(session).chartAppearance;
+      assert.equal(view.canAddSeries,seriesIndex===1);
+      assert.equal(view.logScaleAllowed,true);
+      assert.deepEqual(view.series.map(x=>x.indices),[[0,1,2,3],[0,1,2]]);
+      checkReopen();
+    }
+    const source=checkReopen();
+    assert.equal(point(session,1,3).pointSource,undefined);
+    assert.deepEqual(dataTable().slice(0,14),['North Pier','Outer Bay','Tide Beacon','East Light','South Rail','Readings','42','38','50','48','Prior period','40','35','46']);
+    const withPoint=[40,35,46,0,''];
+    update(session,1,withPoint);
+    const zero=point(session,1,3).pointSource;
+    assert.deepEqual([zero.reference,zero.value,zero.writable,zero.matchesCache],['C5',0,true,true]);
+    assert.equal(point(session,1,4).pointSource,undefined);
+    assert.equal(dataChart(session).chartAppearance.logScaleAllowed,false);
+    assert.deepEqual(dataChart(session).chartAppearance.series[1].indices,[0,1,2,3]);
+    assert.deepEqual(dataTable().slice(10,15),['Prior period','40','35','46','0']);
+    checkReopen();
+    update(session,0,[42,'',50,48,32]);
+    const cleared=point(session,0,1).pointSource;
+    assert.deepEqual([cleared.reference,cleared.value,cleared.matchesCache],['B3',undefined,true]);
+    assert.deepEqual(dataChart(session).chartAppearance.series[0].indices,[0,2,3,4]);
+    assert.equal(point(session,0,2).pointSource.reference,'B4');
+    await validate(session,initial.partPath);
+    checkReopen();
+    for(const [needle,replacement,reason]of [
+      ['</x:sheetData>','</x:sheetData><x:mergeCells count="1"><x:mergeCell ref="B5:C5"/></x:mergeCells>'],
+      ['</x:sheetData>','</x:sheetData><x:tableParts count="1"/>'],
+      ['</x:sheetData>','</x:sheetData><x:sheetProtection sheet="1"/>'],
+      ['</x:row><x:row r="6">','<x:c r="C5"><x:f>B3</x:f><x:v>38</x:v></x:c></x:row><x:row r="6">',/no longer matches|not a writable|not editable/],
+      ['</x:row><x:row r="6">','<x:c r="C5"><x:v>55</x:v></x:c></x:row><x:row r="6">',/no longer matches/],
+      ['</x:row></x:sheetData>','<x:c r="D6"><x:f>C5+1</x:f><x:v>1</x:v></x:c></x:row></x:sheetData>',/C5/],
+    ]) {
+      const archive=unzipSync(source),book=unzipSync(archive[part]),sheet='xl/worksheets/sheet1.xml';
+      const xml=Buffer.from(book[sheet]).toString();assert.ok(xml.includes(needle),needle);
+      book[sheet]=Buffer.from(xml.replace(needle,replacement));archive[part]=zipSync(book);
+      const guarded=open(zipSync(archive));
+      try {
+        const before=guarded.ast();
+        assert.throws(()=>update(guarded,1,withPoint),reason??/protected|writable|editable/);
+        assert.equal(guarded.ast(),before);
+      } finally {guarded.close()}
+    }
+  } finally {session.close()}
+});
+
 test('PPTX selected data changes preserve category bindings and only rewrite chart series',async()=>{
   const session=open();
   try {

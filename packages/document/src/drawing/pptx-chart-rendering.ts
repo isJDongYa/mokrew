@@ -94,7 +94,9 @@ function paintDataTable(
     const labelOffset = table.keys ? 15 : 4;
     context.fillText(item.label,start+labelOffset,y,left-start-labelOffset-3);
     context.textAlign = 'center';
-    item.values.forEach((value,column) => context.fillText(String(value),left+step*(column+.5),y,step-6));
+    item.values.forEach((value,column) => {
+      if (!item.missing?.has(column)) context.fillText(String(value),left+step*(column+.5),y,step-6);
+    });
   }
   context.restore();
 }

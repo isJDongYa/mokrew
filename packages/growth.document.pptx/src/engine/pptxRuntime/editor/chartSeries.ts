@@ -23,6 +23,8 @@ type Series = Readonly<{
 }>;
 type Appearance = Readonly<{
   canAddSeries?: boolean;
+  filterIssue?: string;
+  plot?: string;
   hiddenSeries?: readonly number[];
   scale?: Readonly<{ min?: number; max?: number }>;
   series?: readonly Readonly<{ index: number; indices: readonly number[]; points: readonly unknown[]; trend?:unknown;
@@ -32,6 +34,7 @@ type ChartDrawing = Readonly<{
   type: string;
   graphicUri?: string;
   chartType: string;
+  plotOptions?: Readonly<{ grouping?: string }>;
   title?: string;
   titleFormula?: string;
   sourceWorkbook?: Readonly<{ kind: string; partPath?: string }>;
@@ -63,7 +66,7 @@ export function appendChartSourceRows(chart:ChartDrawing,changes:readonly RowCel
     valid.add(a.end.column);
   }
   const rows = new Map<number,Set<number>>();
-  const cells = {...sheet.cells};
+  const cells:Record<string, (typeof sheet.cells)[string]> = Object.assign(Object.create(null), sheet.cells);
   const target = changes.map(({sheet:name,cell,expected,value})=>{
     const range=typeof cell==='string' && sheetRange(cell);
     const address=range && range.start;
@@ -84,7 +87,8 @@ export function appendChartSourceRows(chart:ChartDrawing,changes:readonly RowCel
       throw new Error('Chart appends require consecutive rows with a category');
     }
   }
-  const next=Object.freeze({...sheet,cells:Object.freeze(cells)});
+  const next=Object.freeze({...sheet,cells:Object.freeze(cells),
+    ...(sheet.insertableRows && {insertableRows:Object.freeze([...sheet.insertableRows,...[...rows.keys()].sort((a,b)=>a-b)])})});
   return {book:Object.freeze({...book,sheets:Object.freeze(book.sheets.map(item=>item===sheet?next:item))}),
     changes:Object.freeze(target)};
 }
@@ -252,17 +256,50 @@ function trackPoints(chart:ChartDrawing,index:number,indices:readonly number[]) 
   return Object.freeze({...chart,chartAppearance:Object.freeze({...appearance,series:Object.freeze(series)})});
 }
 
+// Blank chart slots still occupy a worksheet address. Only a native cache
+// point is eligible for point formatting or selection.
+function chartPointIndices(item: Series) {
+  const points = item.sources?.values?.cache?.levels[0];
+  return Object.freeze(points ? points.map(point => point.index) :
+    item.values.flatMap((value, index) => value === '' ? [] : [index]));
+}
+
+export function dataSeriesAppearance(appearance: Appearance, series: readonly Series[]) {
+  const byIndex = new Map(series.map(item => [item.index, item]));
+  return Object.freeze({ ...appearance, logScaleAllowed:canUsePptxLogScale(series,appearance.scale),
+    ...(appearance.series && { series: Object.freeze(appearance.series.map(entry => {
+      const item = byIndex.get(entry.index);
+      return item ? Object.freeze({ ...entry, indices:chartPointIndices(item) }) : entry;
+    })) }) });
+}
+
+function sharedCategories(chart: ChartDrawing, series: readonly Series[]) {
+  const appearance = chart.chartAppearance;
+  const expected = appearance?.plot === 'column' ? 'clustered' : 'standard';
+  const first = series[0];
+  const reference = first?.sources?.categories;
+  const formula = reference?.formula;
+  const count = reference?.cache?.count;
+  const range = formula && sheetRange(formula);
+  return !!appearance?.plot && !appearance.filterIssue && (chart.plotOptions?.grouping ?? expected) === expected
+    && !!range && !!range.sheet && !!count && (range.start.row === range.end.row || range.start.column === range.end.column)
+    && range.end.row - range.start.row + range.end.column - range.start.column + 1 === count
+    && series.every(s => s.sources?.categories?.kind === reference?.kind && s.categoryFormula === formula
+      && s.sources?.categories?.cache?.count === count);
+}
+
 function withSeries(chart: ChartDrawing, series: readonly Series[], index: number): ChartDrawing {
   const drawing = { ...chart, series: Object.freeze(series) };
   const appearance = chart.chartAppearance;
   if (!appearance) return Object.freeze(drawing);
   const data = series.find(item => item.index === index)!;
   const previous = appearance.series?.find(item => item.index === index);
-  const selected = Object.freeze({ points: Object.freeze([]), ...previous, index, indices: Object.freeze(data.values.map((_, position) => position)) });
+  const selected = Object.freeze({ points: Object.freeze([]), ...previous, index, indices: chartPointIndices(data) });
   const existing = (appearance.series ?? []).map(item => item.index === index ? selected : item);
   const logScaleAllowed = canUsePptxLogScale(series, appearance.scale);
   return Object.freeze({ ...drawing, chartAppearance: Object.freeze({
     ...appearance, logScaleAllowed, series: Object.freeze(previous ? existing : [...existing, selected]),
+    canAddSeries: sharedCategories(chart, series),
     canFilterSeries: chart.graphicUri === OOXML_NAMESPACE.chart && series.length > 1,
   }) });
 }
@@ -310,7 +347,7 @@ export function pptxSeriesForWorkbookCells(chart: ChartDrawing, values: Readonly
       const value = values[key]!;
       const original = chart.workbookAst!.sheets.find(sheet => sheet.name.toLowerCase() === address.sheet.toLowerCase())
         ?.cells[address.reference]?.value;
-      if (before !== (asText ? String(original) : original)) {
+      if (before !== (asText ? String(original) : original ?? '')) {
         throw new Error('PPTX chart cache does not match the edited worksheet cell: ' + address.reference);
       }
       handled.add(key);
@@ -344,7 +381,8 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
     positions: ReadonlyMap<number, number>, titleFormula?: string, title?: string) {
   if (chart.sourceWorkbook?.kind !== 'embedded') return undefined;
   const cells: Record<string, string | number> = {};
-  const add = (formula: string | undefined, data: readonly (number | string)[], previous: readonly (number | string)[]) => {
+  const numericPoints = new Map<string, number | string>();
+  const add = (formula: string | undefined, data: readonly (number | string)[], previous: readonly (number | string)[], numeric = false) => {
     const range = formula ? sheetRange(formula) : undefined;
     if (!formula) return;
     if (!range?.sheet) throw new Error('PPTX chart workbook source must be a local cell range: ' + formula);
@@ -358,6 +396,9 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
       const address = sheetSeriesCell(range, offset)!.reference;
       const key = range.sheet.toLowerCase() + '!' + address;
       if (Object.hasOwn(cells, key) && cells[key] !== value) throw new Error('PPTX chart series have conflicting values at ' + address);
+      if (numeric && offset < previous.length && (value === '' || previous[offset] === '')) {
+        numericPoints.set(key,previous[offset]!);
+      }
       cells[key] = value;
     }
   };
@@ -375,11 +416,11 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
           throw new TypeError('Chart numeric categories require finite values');
         }
         add(previous.categoryFormula, data.map(Number), original.map(Number));
-      } else add(previous[sourceFields[key]], data, original);
+      } else add(previous[sourceFields[key]], data, original, key === 'values' && previous.sources?.values?.kind === 'numRef');
     }
   }
   if (title !== undefined && titleFormula) add(titleFormula, [title], []);
-  return Object.keys(cells).length ? Object.freeze(cells) : undefined;
+  return Object.keys(cells).length ? {values:Object.freeze(cells),numericPoints} : undefined;
 }
 
 function transposeSeries(chart:ChartDrawing, series:Series[]) {
@@ -456,9 +497,9 @@ function arrangeSeries(chart:ChartDrawing,command:SeriesAction & {slideId:string
   const styles=Object.freeze(series.map(item=>{
     const style=appearance.series!.find(entry=>entry.index===item.index);
     return Object.freeze({points:Object.freeze([]),...style,index:item.index,
-      indices:transposed?Object.freeze(item.values.map((_,i)=>i)):style!.indices});
+      indices:transposed?chartPointIndices(item):style!.indices});
   }));
-  const next=Object.freeze({...appearance,series:styles,canFilterSeries:chart.graphicUri===OOXML_NAMESPACE.chart&&series.length>1,
+  const next=Object.freeze({...appearance,series:styles,canAddSeries:sharedCategories(chart,series),canFilterSeries:chart.graphicUri===OOXML_NAMESPACE.chart&&series.length>1,
     logScaleAllowed:canUsePptxLogScale(series,appearance.scale)});
   const edit:PptxChartSourceEdit=Object.freeze({kind:'chartSeriesOrder',slideId:command.slideId,shapeId:command.shapeId,
     indices:Object.freeze(series.map(item=>item.index)),

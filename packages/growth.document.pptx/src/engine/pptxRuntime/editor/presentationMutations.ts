@@ -31,7 +31,7 @@ import { pptxMasterDesignCommands } from '../ast/masterDesign.js';
 import { SLIDE_SIZE_TYPES } from '../presentation/editorConstants.js';
 import { resizePptxFrames } from './slideSize.js';
 import { editPptxAuxiliaryPaper } from './auxiliaryPaper.js';
-import { appendChartSourceRows, pptxSeriesForWorkbookCells, capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
+import { dataSeriesAppearance, appendChartSourceRows, pptxSeriesForWorkbookCells, capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
 import { canUsePptxLogScale, isPptxChartAppearanceCommand } from '../ast/chartAppearance.js';
 import { editPptxAstChartAppearance } from './chartAppearance.js';
 import { addPptxAstChart } from './addChart.js';
@@ -1430,15 +1430,13 @@ function editChartOwner(ast, target, command, { detached, workbookPart, syncedBo
     title === target.element.title ? undefined : title);
   const workbook = target.element.workbookAst;
   if (changes && !workbook) throw new Error('PPTX chart requires an editable workbook inside the presentation');
-  const child = changes && editChartWorkbookAst(workbook, changes);
+  const child = changes && editChartWorkbookAst(workbook, changes.values, changes.numericPoints);
   if (child) checkWorkbookInputs(workbook,child.changes);
   const drawing = {
     ...target.element, title, series: nextSeries,
     ...(detached ? { detachedData: true } : {}),
     ...(syncedBook || child ? { workbookAst: syncedBook ?? child.ast } : {}),
-    ...(target.element.chartAppearance ? { chartAppearance: Object.freeze({ ...target.element.chartAppearance,
-      logScaleAllowed: canUsePptxLogScale(nextSeries, target.element.chartAppearance.scale),
-    }) } : {}),
+    ...(target.element.chartAppearance ? { chartAppearance: dataSeriesAppearance(target.element.chartAppearance,nextSeries) } : {}),
     ...(target.element.plots?.length ? {
       plots: Object.freeze([Object.freeze({ ...target.element.plots[0], series: nextSeries }), ...target.element.plots.slice(1)]),
     } : {}),
