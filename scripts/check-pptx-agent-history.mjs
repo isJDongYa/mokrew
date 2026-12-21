@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { documentCheck, installed } from './document-check.mjs';
-import { withAgentWorkspace, invokeDocumentTool } from './document-agent-fixture.mjs';
+import { withAgentWorkspace, invokeDocumentTool, invokeInTurn } from './document-agent-fixture.mjs';
 import { registerPptxAgentMediaCases } from './pptx-agent-media-cases.mjs';
 import { registerPptxAgentArrangementCases } from './pptx-agent-arrangement-cases.mjs';
 import { registerPptxAgentPaintCases } from './pptx-agent-paint-cases.mjs';
@@ -709,6 +709,60 @@ async function run(engine,workspace,area,entry,route,name,original) {
     if (reference) await call('discard',{id:reference});
   }
 }
+
+test('PPTX Agent validates nested drawing paths in the current authorized snapshot', () =>
+  withAgentWorkspace(output, async (dir, runtime) => {
+    const { id: workspace } = await runtime.dispatch('workspace.add', { path: dir });
+    const session = async name => (await runtime.dispatch('session.new', { workspace, name })).id;
+    const owner = await session('Editor'), other = await session('Reviewer');
+    const context = id => runtime.tree.startById('mokrew.documents').context({ workspace, session: id }, new AbortController().signal);
+    const editor = context(owner), reviewer = context(other);
+    const bytes = readFileSync(join(fixtures, file('85')));
+    const open = async (name, source) => {
+      const path = join(dir, name + '.pptx');
+      writeFileSync(path, source);
+      return (await runtime.dispatch('document.open', { workspace, path, session: owner })).id;
+    };
+    const id = await open('groups', bytes);
+    await runtime.dispatch('document.mode', { id, session: owner, edit: true });
+    let calls = 0;
+    const read = async (pptx, documentId = id, ctx = editor) => {
+      const turn = { ...ctx, turnId: 'read-groups', callId: 'query-' + ++calls };
+      return JSON.parse((await invokeInTurn(runtime, turn, 'document_read', { id: documentId, pptx })).text);
+    };
+    const page = { scope: 'slide', slideId: '258' };
+    const { content, document } = await read(page);
+    const query = shapeId => ({ scope: 'shape', slideId: page.slideId, snapshot: content.snapshot, shapeId, detail: true,
+      groupPath: content.pptx.shapes.items.find(s => s.shapeId === shapeId).groupPath });
+    const child = query('71');
+    const { groupPath: expectedPath, ...byId } = child;
+    assert.deepEqual(expectedPath, ['79', '78']);
+    const { shape } = (await read(child)).content.pptx;
+    assert.equal(shape.name, 'Blueprint intake');
+    assert.deepEqual(shape.groupPath, expectedPath);
+    assert.deepEqual((await read(byId)).content.pptx.shape, shape);
+    assert.deepEqual((await read(query('75'))).content.pptx.shape.groupPath, []);
+    await assert.rejects(read(child, id, reviewer), /不属于当前会话/u);
+    await assert.rejects(read({ ...child, groupPath: '79/78' }), /pptx\.groupPath/u);
+    for (const groupPath of [[], ['78'], ['78', '79'], ['79', '78', '71'], ['79', 78]]) {
+      await assert.rejects(read({ ...child, groupPath }), /组合路径/u);
+    }
+    await assert.rejects(read({ ...child, shapeId: 'missing' }), /不存在/u);
+    await runtime.dispatch('document.command', { id, session: owner, revision: document.revision,
+      command: cmd('setShapeName', { slideId: page.slideId, shapeId: child.shapeId, name: 'Revised intake' }) });
+    await assert.rejects(read(child), /快照/u);
+    const { snapshot } = (await read(page)).content;
+    assert.equal((await read({ ...child, snapshot })).content.pptx.shape.name, 'Revised intake');
+
+    // A group path is a precondition. It must never select one of two objects with the same ID.
+    const parts = unzipSync(bytes), part = 'ppt/slides/slide3.xml';
+    const xml = Buffer.from(parts[part]).toString('utf8').replace('<p:cNvPr id="73"', '<p:cNvPr id="76"');
+    parts[part] = Buffer.from(xml);
+    const duplicate = await open('duplicate', zipSync(parts));
+    const conflict = (await read(page, duplicate)).content;
+    assert.equal(conflict.pptx.shapes.items.filter(s => s.shapeId === '76').length, 2);
+    await assert.rejects(read({ ...query('76'), snapshot: conflict.snapshot }, duplicate), /形状 ID 重复/u);
+  }));
 
 test('PPTX live Agent reads after document.command and document_edit', async t => {
   await withAgentWorkspace(output, async (area, engine) => {
