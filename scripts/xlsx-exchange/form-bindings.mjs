@@ -449,6 +449,29 @@ test('C-108 list and combo track row and column input ranges, selected positions
   book.close();
 });
 
+test('a new scrollbar has one orientation in the AST, properties and legacy drawing after a linked edit',()=>{
+  for (const [name,size,horizontal] of [
+    ['default',null,true],['landscape',[240,20],true],['portrait',[20,240],false],
+  ]) {
+    const book=blank('track-'+name+'.xlsx');
+    const anchor=size?{kind:'oneCell',from:{column:4,row:3},width:size[0],height:size[1]}:undefined;
+    apply(book,'addFormControl',{name,controlType:'scroll',cell:'D3',...(anchor?{anchor}:{})});
+    const id=drawings(book)[0].control.id;
+    assert.equal(control(book,id).horizontal,horizontal);
+    apply(book,'setFormControlProperties',{controlId:id,min:2,max:14,step:2,value:6});
+    apply(book,'setFormControlLink',{controlId:id,linkedCell:'B16'});
+    apply(book,'setFormControlValue',{controlId:id,value:8});
+    round(book,'track-'+name,(copy,parts)=>{
+      const c=control(copy,id);
+      assert.deepEqual([c.kind,c.horizontal,c.value,c.step],['scroll',horizontal,8,2]);
+      assert.equal(cell(copy,'B16').content.value,8);
+      assert.equal(text(parts,controlPart).includes(' horiz="1"'),horizontal);
+      assert.equal(text(parts,legacy(parts)).includes('<x:Horiz'),horizontal);
+    });
+    book.close();
+  }
+});
+
 test('C-108 numeric bounds and input direction for spin and scroll',()=>{
   const book=blank('numeric.xlsx');
   for(const [i,name] of ['scroll','spin'].entries()) {

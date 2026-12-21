@@ -195,7 +195,7 @@ export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, col
 function controlBounds(entries, edit, start, rows) {
     if (!edit.anchor) return {
         origin:{row:start.row,column:start.column},end:{row:start.row+rows,column:start.column+2},
-        style:'position:absolute;width:100pt;height:15pt',
+        style:'position:absolute;width:100pt;height:15pt',wide:true,
     };
     const {kind,from,to}=edit.anchor;
     const offset=value=>Number.isSafeInteger(value)&&value>=0&&value<=1_000_000;
@@ -222,7 +222,7 @@ function controlBounds(entries, edit, start, rows) {
     const origin=kind==='twoCell'?from:marker(x,y),end=kind==='twoCell'?to:marker(x+width,y+height);
     if(origin.column!==start.column||origin.row!==start.row)throw Error('控件起点超出指定单元格。');
     const style='position:absolute;margin-left:'+x*.75+'pt;margin-top:'+y*.75+'pt;width:'+width*.75+'pt;height:'+height*.75+'pt';
-    return {origin,end,style};
+    return {origin,end,style,wide:width>=height};
 }
 
 // A worksheet control has two presentations. The native VML object needs
@@ -275,7 +275,10 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
 
     // Read the sheet geometry before creating a pending VML relationship.
     const rows=type==='list'||type==='group'?4:type==='button'?2:1;
-    const {origin,end,style}=controlBounds(entries,edit,start,rows);
+    const {origin,end,style,wide}=controlBounds(entries,edit,start,rows);
+    // Choose the track direction once on creation. Subsequent moves and
+    // value edits must preserve the orientation stored by the author.
+    const horizontal=type==='scroll' && wide;
     if(end.row>1048576)throw Error('控件超出工作表。');
     const anchor={kind:'twoCell',from:origin,to:end};
     const legacy=openVml(entries,ctx,true);
@@ -297,6 +300,7 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
             ...(type==='group'?[]:[element(xp,excel,'TextVAlign',{},text('Center'))]),
             ...(['checkbox','radio'].includes(type)?[element(xp,excel,'Checked',{},text(0))]:[]),
             ...(numericControl(type)?['Val','Min','Max','Inc'].map((n,i)=>element(xp,excel,n,{},text([0,0,100,1][i]))):[]),
+            ...(horizontal?[element(xp,excel,'Horiz')]:[]),
             ...(choices(type)?[element(xp,excel,'Sel',{},text(1)),...vmlItems(xp,['1','2'])]:[]),
             ...(type==='combo'?[element(xp,excel,'DropLines',{},text(8))]:[]),
             element(xp,excel,'NoThreeD'),
@@ -306,7 +310,7 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     writeXlsxPartTree(entries, legacy.part, legacy.doc);
 
     const ctrlPart=allocateXlsxPartPath(entries,posix.join(posix.dirname(ctx.pack.parts.workbook),'ctrlProps'),'ctrlProp');
-    const config=numericControl(type)?'min="0" max="100" inc="1" val="0"':choices(type)?'sel="1"':'';
+    const config=numericControl(type)?'min="0" max="100" inc="1" val="0"'+(horizontal?' horiz="1"':''):choices(type)?'sel="1"':'';
     const list=choices(type)?'<itemLst><item val="1"/><item val="2"/></itemLst>':'';
     writeXlsxTemplatePart(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="${formTypes[type]}" ${config} noThreeD="1">${list}</formControlPr>`);
     updateOoxmlContentTypes(entries,{overrides:{[ctrlPart]:controlsContentType}}, xlsxPartDrafts(entries));
