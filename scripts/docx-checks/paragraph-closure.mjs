@@ -242,6 +242,84 @@ test('WC-002 drag a complete bookmark to a downstream pre-deletion offset',()=>c
     }};
   }));
 
+for (const [from,to,drop,result] of [[1,3,6,'cdeabf'],[5,7,2,'aefbcd'],[2,4,6,'adebcf']]) {
+  const ref='<w:fldSimple w:instr=" REF Spot ">'+run('abcdef')+'</w:fldSimple>';
+  test('WC-002 keep a containing bookmark fixed when moving from '+from,()=>cycle('WC-002-within-'+from,'D011',
+    prepend('D011',p(run('X')+mark+run('abcdef')+end+run('Z'))+p(link(run('See'))+ref)),
+    async({ids,original,reject})=>{
+      const id=ids[0].id,bookmark=original.bookmarks.find(b=>b.name==='Spot');
+      assert.equal(bookmark.id,'344');
+      assert.deepEqual(spot(original,'abcdef'),[1,7]);
+      await reject(move(id,from,to,8),/bookmark/u);
+      await reject(move(id,from,to,0),/bookmark/u);
+      await reject(move(id,from,to,1,ids[1].id),/bookmark/u);
+      await reject(move(id,0,2,5),/bookmark/u);
+      return {command:move(id,from,to,drop),verify(w){
+        assert.equal(w.blocks[0].text,'X'+result+'Z');
+        assert.deepEqual(spot(w,result),[1,7]);
+        assert.deepEqual(w.bookmarks,original.bookmarks);
+        assert.equal(w.blocks[1].runs[0].href,'#Spot');
+        return {target:id,bookmark:bookmark.id,extent:result};
+      },xml:x=>{
+        assert.ok(x.includes(mark)&&x.includes(end));
+        assert.ok(x.includes('w:instr=" REF Spot "'));
+      }};
+    }));
+}
+
+test('WC-002 move a comment and inner bookmark within two enclosing bookmarks',()=>cycle('WC-002-nested','D012',
+  variant('D012',x=>x.replace('<w:commentRangeStart w:id="0"/>',mark+'<w:bookmarkStart w:id="345" w:name="Outer"/><w:commentRangeStart w:id="0"/>')
+    .replace(run('周五下午'),run('周')+'<w:bookmarkStart w:id="346" w:name="Day"/>'+run('五下')+'<w:bookmarkEnd w:id="346"/>'+run('午'))
+    .replace(' 完成，运维组会复核当前记录。</w:t></w:r>',' 完成，运维组会复核当前记录。</w:t></w:r><w:bookmarkEnd w:id="345"/>'+end)),
+  async({ids,original,reject})=>{
+    const id=ids[3].id,body=original.blocks[3].text;
+    await reject(move(id,8,10,14),/comment/u);
+    return {command:move(id,7,11,14),verify(w){
+      const expected=body.slice(0,7)+body.slice(11,14)+'周五下午'+body.slice(14);
+      assert.equal(w.blocks[3].text,expected);
+      for(const name of ['Spot','Outer']){
+        const b=w.bookmarks.find(b=>b.name===name);
+        assert.deepEqual(b,original.bookmarks.find(b=>b.name===name));
+        assert.deepEqual([b.startOffset,b.endOffset],[7,body.length]);
+      }
+      const inner=w.bookmarks.find(b=>b.name==='Day');
+      assert.deepEqual([inner.id,inner.startOffset,inner.endOffset],['346',11,13]);
+      const [note]=w.comments;
+      assert.equal(w.comments.length,1);
+      assert.deepEqual([note.id,note.startOffset,note.endOffset,note.referenceOffset],[original.comments[0].id,10,14,14]);
+      return {target:id,range:[10,14],inner:[11,13]};
+    }};
+  }));
+
+test('WC-002 reject ambiguous, nonlocal, protected and tracked bookmark moves',async()=>{
+  const content=mark+run('abcdef')+end;
+  const cases=[
+    ['duplicate-name',p(content)+p('<w:bookmarkStart w:id="345" w:name="sPOT"/>'+run('Other')+'<w:bookmarkEnd w:id="345"/>')],
+    ['duplicate-id',p(content)+p(mark.replace('Spot','Other')+run('Other')+end)],
+    ['extra-end',p(content)+p(end+run('Other'))],
+    ['spanning',p(mark+run('abcdef'))+p(run('Other')+end)],
+    ['column',p(content.replace('/>',' w:colFirst="0" w:colLast="1"/>'))],
+    ['displaced',p(content.replace('/>',' w:displacedByCustomXml="prev"/>'))],
+    ['simple-field',p(content+'<w:fldSimple w:instr=" REF Spot ">'+run('cache')+'</w:fldSimple>'),/field/u],
+    ['complex-field',p(content+'<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF Spot </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'),/field/u],
+    ['permission',p('<w:permStart w:id="11" w:edGrp="everyone"/>'+content+'<w:permEnd w:id="11"/>'),/protected/u],
+    ['revision',p(content+'<w:ins w:id="510" w:author="QA" w:date="2026-11-25T08:00:00Z">'+run('X')+'</w:ins>'),/revision/u],
+    ['tracking',p(content)]
+  ];
+  for(const [key,fragment,reason] of cases){
+    let bytes=prepend('D011',fragment);
+    if(key==='tracking'){
+      const parts=unzipSync(bytes),settings='word/settings.xml';
+      parts[settings]=Buffer.from(Buffer.from(parts[settings]).toString().replace('</w:settings>','<w:trackRevisions/></w:settings>'));
+      bytes=Buffer.from(zipSync(parts,{mtime:new Date(2001,0,1)}));
+    }
+    await cycle('WC-002-refuse-'+key,'D011',bytes,async({ids,original,reject})=>{
+      if(key==='tracking')assert.equal(original.trackChanges,true);
+      await reject(move(ids[0].id,0,2,5),reason??/bookmark/u);
+    });
+  }
+});
+
 const two=ids=>({kind:'word.setParagraphs',paragraphs:ids.slice(0,2).map(({id},i)=>({paragraphId:id,runs:runs('Changed '+i)}))});
 test('WC-004 set two paragraphs as a unit',()=>cycle('WC-004','D011',src('D011'),async({ids,reject})=>{
   const command=two(ids);

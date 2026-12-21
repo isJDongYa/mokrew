@@ -1233,7 +1233,7 @@ function validatedTextOffset(value, maximum, name) {
 
 // Validate both sides of each independent range. A drag may carry nested
 // ranges, but must not cut one, insert into another, or strand a reference.
-function checkInlineMoveRanges(context, paragraph, fromSource, toTarget, command, trackChanges) {
+function checkInlineMoveRanges(context, paragraph, fromSource, toTarget, command, trackChanges, fixed) {
     const names = ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'commentReference'];
     const markers = names.flatMap(name => findOoxmlElements(paragraph, context.wordNamespace, name));
     if (!markers.length) return;
@@ -1251,6 +1251,7 @@ function checkInlineMoveRanges(context, paragraph, fromSource, toTarget, command
         const role = name.endsWith('Start') ? 'start' : name.endsWith('End') ? 'end' : 'reference';
         if (!id || range[role] !== undefined) invalid();
         range[role] = offset;
+        if (!comment) range[role + 'Node'] = node;
         pending.delete(node);
         ranges.set(key, range);
     }
@@ -1267,18 +1268,44 @@ function checkInlineMoveRanges(context, paragraph, fromSource, toTarget, command
     }
     if (pending.size) invalid();
     const { startOffset, endOffset, targetOffset } = command;
-    for (const { start, end, reference, comment } of ranges.values()) {
+    for (const { start, end, reference, comment, startNode, endNode } of ranges.values()) {
         if (start === undefined || end === undefined || start > end || comment && reference !== end) invalid();
+        // Reordering entirely inside one bookmark keeps its extent. Leave
+        // either coincident edge at its original position, outside the cut.
+        if (!comment && fromSource && toTarget && start <= startOffset && endOffset <= end
+            && start < targetOffset && targetOffset < end) {
+            fixed.add(startNode);
+            fixed.add(endNode);
+            continue;
+        }
         if (fromSource && start < endOffset && end > startOffset && (start < startOffset || end > endOffset)) invalid();
         if (toTarget && start < targetOffset && targetOffset < end) invalid();
+    }
+    if (!fixed.size) return;
+    // Require one unambiguous, ordinary pair in the original part. A column
+    // range or displaced boundary cannot be interpreted as a text interval.
+    const ns = context.wordNamespace;
+    const id = node => Number(getOoxmlAttribute(node, ns, 'id'));
+    const name = node => getOoxmlAttribute(node, ns, 'name')?.toLowerCase();
+    const starts = findOoxmlElements(context.root, ns, 'bookmarkStart');
+    const ends = findOoxmlElements(context.root, ns, 'bookmarkEnd');
+    for (const node of fixed) {
+        if (getOoxmlAttribute(node, ns, 'displacedByCustomXml') !== undefined) invalid();
+        if (isWord(node, 'bookmarkEnd')) continue;
+        const key = id(node), label = name(node);
+        if (!/^\d+$/u.test(getOoxmlAttribute(node, ns, 'id')) || key > 2_147_483_647 || !label?.trim()
+            || getOoxmlAttribute(node, ns, 'colFirst') !== undefined
+            || getOoxmlAttribute(node, ns, 'colLast') !== undefined
+            || starts.some(other => other !== node && (id(other) === key || name(other) === label))
+            || ends.filter(other => id(other) === key).length !== 1) invalid();
     }
 }
 
 // The generic splitter leaves zero-width markers on the left. At either
 // selection boundary and at the destination, starts belong to the right.
 // Keep collapsed markers paired, and preserve their original document order.
-function alignMoveEdge(context, left, right) {
-    const starts = [];
+function alignMoveEdge(context, left, right, fixed) {
+    const transferred = [];
     const closed = new Set();
     for (let i = left.length - 1; i >= 0 && !wordVisibleTextLength(left[i]); i--) {
         const node = left[i];
@@ -1287,10 +1314,12 @@ function alignMoveEdge(context, left, right) {
         if (!['bookmarkStart','bookmarkEnd','commentRangeStart','commentRangeEnd'].includes(name)
             || node.name.namespaceUri !== context.wordNamespace) continue;
         const key = name.replace(/(?:Start|End)$/u,'') + ':' + getOoxmlAttribute(node,context.wordNamespace,'id');
-        if (name.endsWith('End')) closed.add(key);
-        else if (!closed.has(key)) starts.push(...left.splice(i,1));
+        if (fixed.has(node)) {
+            if (name === 'bookmarkEnd') transferred.push(...left.splice(i,1));
+        } else if (name.endsWith('End')) closed.add(key);
+        else if (!closed.has(key)) transferred.push(...left.splice(i,1));
     }
-    if (starts.length) right.unshift(...starts.reverse());
+    if (transferred.length) right.unshift(...transferred.reverse());
 }
 
 function moveWordText(context, command, trackChanges) {
@@ -1315,6 +1344,7 @@ function moveWordText(context, command, trackChanges) {
     if (source !== target && findParent(context.root, source) !== findParent(context.root, target)) {
         throw new Error('DOCX text move must stay in one block container');
     }
+    const fixed = new Set();
     for (const paragraph of new Set([source, target])) {
         if (wordParagraphHasUnresolvedTextRevision(context, paragraph)) {
             throw new Error('DOCX move touches a paragraph with unresolved text revisions');
@@ -1324,12 +1354,12 @@ function moveWordText(context, command, trackChanges) {
                 findOoxmlElements(paragraph, context.wordNamespace, name).length)) {
             throw new Error('DOCX text move touches a protected control, note or field');
         }
-        checkInlineMoveRanges(context, paragraph, paragraph === source, paragraph === target, command, trackChanges);
+        checkInlineMoveRanges(context, paragraph, paragraph === source, paragraph === target, command, trackChanges, fixed);
     }
     const sourcePrefix = splitWordChildrenAtOffset(context, source.children, startOffset);
     const sourceSelection = splitWordChildrenAtOffset(context, sourcePrefix.after, endOffset - startOffset);
-    alignMoveEdge(context, sourcePrefix.before, sourceSelection.before);
-    alignMoveEdge(context, sourceSelection.before, sourceSelection.after);
+    alignMoveEdge(context, sourcePrefix.before, sourceSelection.before, fixed);
+    alignMoveEdge(context, sourceSelection.before, sourceSelection.after, fixed);
     const selectedNodes = sourceSelection.before.filter(isEditableTextContainer);
     if (selectedNodes.length === 0
         || selectedNodes.map(wordVisibleTextValue).join('').length !== endOffset - startOffset) {
@@ -1343,13 +1373,13 @@ function moveWordText(context, command, trackChanges) {
                 ? targetOffset - (endOffset - startOffset)
                 : targetOffset;
             const destination = splitWordChildrenAtOffset(context, remainingSource, adjustedTargetOffset);
-            alignMoveEdge(context, destination.before, destination.after);
+            alignMoveEdge(context, destination.before, destination.after, fixed);
             source.children = [...destination.before, ...movedNodes, ...destination.after];
         }
         else {
             source.children = remainingSource;
             const destination = splitWordChildrenAtOffset(context, target.children, targetOffset);
-            alignMoveEdge(context, destination.before, destination.after);
+            alignMoveEdge(context, destination.before, destination.after, fixed);
             target.children = [...destination.before, ...movedNodes, ...destination.after];
         }
         return;
