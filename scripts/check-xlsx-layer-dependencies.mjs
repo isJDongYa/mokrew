@@ -46,11 +46,21 @@ for (const [layer, permitted] of allowed) {
       const dependency = path.split(sep)[0];
       if (dependency === 'compatibility' && layer !== dependency) {
         const [, rule] = /^compatibility\/([a-zA-Z]+)\.js$/u.exec(path.split(sep).join('/')) ?? [];
+        if (rule === 'formulaEntry') {
+          // The cell authoring adapter may encode new formula text. It has
+          // no access to the formula review or trial machinery.
+          assert.equal(relative(runtime,file),join('spreadsheet','dynamicSpillCommands.ts'));
+          continue;
+        }
         assert.ok(ruleImports.get(layer)?.has(rule), relative(runtime, file) + ' cannot use ' + path);
         continue;
       }
       if (layer === 'compatibility') {
         const owner = relative(runtime,file).split(sep).join('/');
+        if (owner === 'compatibility/formulaEntry.ts') {
+          assert.ok(['spreadsheet/formulaLanguage.js','spreadsheet/futureFunctionCatalog.js'].includes(path.split(sep).join('/')),
+            'Formula entry is limited to the formula language and namespace catalog');
+        }
         if (owner === 'compatibility/review.ts' && path === join('compiler','saveChecks.js')) continue;
         if (owner === 'compatibility/source.ts' && path === join('opc','partTrees.js')) continue;
       }

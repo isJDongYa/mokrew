@@ -1,4 +1,4 @@
-import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { tokenizeXlsxFormula, xlsxLocalNameTokens } from '@mokrew/document/xlsx/formula-language';
 
 export type FormulaSpan = { start: number; end: number };
 type Token = FormulaSpan & {
@@ -19,6 +19,7 @@ export function editableXlsxFormula(source:string):string {
   const tokens = tokensOf(source);
   if (!tokens) return source;
   const edits: {start:number;end:number;value:string}[] = [];
+  const localNames=/_xlpm\./iu.test(source) ? new Set(xlsxLocalNameTokens(source).map(t=>t.start)) : undefined;
   const calls:string[]=[];
   tokens.forEach((token,index)=>{
     const previous = tokens[index-1];
@@ -38,7 +39,7 @@ export function editableXlsxFormula(source:string):string {
     }
     if (token.type!=='identifier' || previous?.type==='sheet') return;
     const name = token.value;
-    if (/^_xlpm\./iu.test(name) && calls.some(fn=>fn==='LET'||fn==='LAMBDA')
+    if (/^_xlpm\./iu.test(name) && localNames?.has(token.start)
         || /^_xleta\./iu.test(name) && calls.some(fn=>['GROUPBY','PIVOTBY','BYROW','BYCOL','MAP','REDUCE','SCAN'].includes(fn))) {
       edits.push({...token,value:name.replace(/^_xl(?:pm|eta)\./iu,'')});
       return;

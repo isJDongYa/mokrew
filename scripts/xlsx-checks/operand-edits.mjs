@@ -9,9 +9,14 @@ const name='operands.xlsx',options={preview:false,formulaEnvironment:{locale:'zh
 const guard=expr=>'IF($A$1=1,'+expr+',-987654321)';
 // The editor qualifies newly authored extension functions at entry.
 // Test the exact persisted text, including the namespace, after every hop.
-const stored = expr => guard(/^(ROUNDBANK|SUBSTITUTES)\(/u.test(expr)
+const localExpressions = new Map([
+  ['LET(t,4,t*3)','_xlfn.LET(_xlpm.t,4,_xlpm.t*3)'],
+  ['LET(t,5,t*3)','_xlfn.LET(_xlpm.t,5,_xlpm.t*3)'],
+  ['LET(t,5,t+3)','_xlfn.LET(_xlpm.t,5,_xlpm.t+3)'],
+]);
+const stored = expr => guard(localExpressions.get(expr) ?? (/^(ROUNDBANK|SUBSTITUTES)\(/u.test(expr)
   ? xlsxStoredFormulaText(expr)
-  : expr.replace(/^(LET|NUMBERVALUE|PDURATION|PERCENTOF|TEXTAFTER|TEXTBEFORE|UNICHAR|UNICODE|VALUETOTEXT)\(/u,'_xlfn.$1('));
+  : expr.replace(/^(NUMBERVALUE|PDURATION|PERCENTOF|TEXTAFTER|TEXTBEFORE|UNICHAR|UNICODE|VALUETOTEXT)\(/u,'_xlfn.$1(')));
 const calls=(stage,column='P')=>cases.map(c=>formula(column+c.cell.slice(1),guard(c.expressions[stage])));
 const columns=['P','R','S','T'];
 const error=v=>['#NUM!', '#VALUE!', '#N/A'].includes(v);

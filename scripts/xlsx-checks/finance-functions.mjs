@@ -473,12 +473,12 @@ book('printed odd-last inputs and independent recalculation, irregular coupon sc
 });
 
 book('complete spilled amortization tables recompute, shrink and recover without stale followers',s=>{
-  const expression=name=>'_xlfn.MAP(_xlfn.SEQUENCE(B1),_xlfn.LAMBDA(k,'+name+'(A1,k,B1,C1,0,D1)))';
+  const expression=name=>'_xlfn.MAP(_xlfn.SEQUENCE(B1),_xlfn.LAMBDA(_xlpm.k,'+name+'(A1,_xlpm.k,B1,C1,0,D1)))';
   const cases=[
     ['F1',expression('IPMT')],['G1',expression('PPMT')],['H1','PMT(A1,B1,C1,0,D1)'],
     ['I1','SUM(_xlfn.ANCHORARRAY(G1))'],
   ];
-  install(s,cases);
+  install(s,cases.map(([r,text])=>[r,text.replaceAll('_xlpm.','')]));
   report.spill=[[.05,6,1000,0],[.08,4,600,1],[.05,6,1000,0]].map(inputs=>{
     batch(s,range('A1',[inputs]));
     const [r,n,pv,due]=inputs,plan=amortize(pv,r,n,due);

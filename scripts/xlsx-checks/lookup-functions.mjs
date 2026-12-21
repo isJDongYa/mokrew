@@ -324,14 +324,14 @@ scenario('grouping, subtotals and percent denominators, empty crossing versus ge
     ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,_xleta.SUM,0,0,,0)',[['','x','y'],['a',1,n],['b',2,'']]],
     ['_xlfn.GROUPBY(B1:B3,A1:A3,_xleta.SUM)',[['a',1+n],['b',2],['总计',3+n]]],
     ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,_xleta.SUM)',[['','x','y','总计'],['a',1,n,1+n],['b',2,'',2],['总计',3,n,3+n]]],
-    ['_xlfn.GROUPBY(B1:B3,A1:A3,_xlfn.LAMBDA(rr,SUM(rr)),0,0,,A1:A3>1)',[['a',n],['b',2]]],
+    ['_xlfn.GROUPBY(B1:B3,A1:A3,_xlfn.LAMBDA(_xlpm.rr,SUM(_xlpm.rr)),0,0,,A1:A3>1)',[['a',n],['b',2]]],
     ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,_xleta.SUM,0,0,-1,0,-1,A1:A3>1)',[['','y','x'],['b','',2],['a',n,'']]],
     ['_xlfn.GROUPBY(B1:C3,A1:A3,_xleta.SUM,0,2)',[['a','x',1],['a','y',n],['a','小计',n+1],['b','x',2],['b','小计',2],['总计','',3+n]]],
     ['_xlfn.GROUPBY(B8:B11,A8:A11,_xleta.SUM,3,-1,-2)',[['Group','Value'],['总计',9],['aa',6],['ab',3]]],
     ['_xlfn.GROUPBY(B9:C11,A9:A11,_xleta.SUM,0,0,2,,1)',[['ab',1,3],['aa',2,1],['aa',3,5]]],
     ['_xlfn.GROUPBY(B9:C11,A9:A11,_xleta.SUM,0,0,{1,-2},,0)',[['aa',3,5],['aa',2,1],['ab',1,3]]],
     ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,PERCENTOF,0,0,,0,,,0)',[['','x','y'],['a',1/3,1],['b',2/3,'']]],
-    ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,_xlfn.LAMBDA(part,all,SUM(part)/SUM(all)),0,0,,0,,,1)',[['','x','y'],['a',1/(n+1),n/(n+1)],['b',1,'']]],
+    ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,_xlfn.LAMBDA(_xlpm.part,_xlpm.all,SUM(_xlpm.part)/SUM(_xlpm.all)),0,0,,0,,,1)',[['','x','y'],['a',1/(n+1),n/(n+1)],['b',1,'']]],
     ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,PERCENTOF,0,0,,0,,,2)',[['','x','y'],['a',1/(n+3),n/(n+3)],['b',2/(n+3),'']]],
     ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,PERCENTOF,0,0,,0,,,3)',[['','x','y'],['a',1/(n+1),n/(n+1)],['b',1,'']]],
     ['_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,PERCENTOF,0,0,,0,,,4)',[['','x','y'],['a',1/3,1],['b',2/3,'']]],
@@ -352,7 +352,7 @@ scenario('grouping, subtotals and percent denominators, empty crossing versus ge
       ['SUM(_xlfn.PIVOTBY(B1:B3,C1:C3,A1:A3,_xleta.SUM,0,0,,0,,,,1))',bad]
     ])
   ];
-  install(s,cases(3));
+  install(s,cases(3).map(([r,text])=>[r,text.replaceAll('_xlpm.','')]));
   report.groups=[];
   for(const n of [3,7,3]){
     if(report.groups.length)s.apply(set('A3',n));

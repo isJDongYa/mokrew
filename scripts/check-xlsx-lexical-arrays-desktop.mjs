@@ -66,6 +66,7 @@ export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reope
   for (const [ref,value] of Object.entries({I15:23,K15:14,N14:4})) await shown(ref,value);
   await mutate('D22','=MAP(B3:B4,LAMBDA(reading,reading-10))');
   await shown('D22',30);
+  assert.equal(await evaluate(ui(formula)+'.value'),'=MAP(B3:B4,LAMBDA(reading,reading-10))');
   await shown('D23',3);
   assert.equal(await evaluate(ui(formula) + '?.readOnly'),true);
   await saveDocument();
@@ -76,6 +77,7 @@ export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reope
   }
   assert.deepEqual(written.ast().parseDiagnostics,[]);
   assert.equal(from(written,'D22').formula.range.reference,'D22:D23');
+  assert.equal(from(written,'D22').formula.text,'_xlfn.MAP(B3:B4,_xlfn.LAMBDA(_xlpm.reading,_xlpm.reading-10))');
   assert.equal(from(written,'D23').formulaMembership.masterCell,'D22');
   assert.equal(from(written,'I14').formula.text,from(initial,'I14').formula.text);
   assert.equal(from(written,'H17').formula.text,from(initial,'H17').formula.text);
@@ -84,6 +86,8 @@ export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reope
   await reopenSavedOffice(name,'.worksheet-grid td[data-cell]');
   await shown('A1','Basin sampling lab');
   for (const [ref,value] of Object.entries({H15:46,I15:23,K15:14,N14:4,D23:3})) await shown(ref,value);
+  await select('D22');
+  assert.equal(await evaluate(ui(formula)+'.value'),'=MAP(B3:B4,LAMBDA(reading,reading-10))');
   await shot('xlsx-76-reopened-array-closures');
   if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-76-native-lexical-arrays-reopened.xlsx'));
   passed('XLSX-V387','XLSX-V388','XLSX-V395','XLSX-V396','XLSX-V397');

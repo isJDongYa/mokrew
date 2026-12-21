@@ -120,15 +120,15 @@ test('all eight ERROR.TYPE codes, error propagation, NA and omitted LAMBDA argum
     ['ERROR.TYPE(123)',na],['ERROR.TYPE()',bad],['ERROR.TYPE(A1,A2)',bad],
     ...codes.map((v,i)=>['ERROR.TYPE('+v+')',i+1]),
     ['NA()',na],['ISNA(NA())',true],['NA(1)',bad],['IF(ISNA(NA()),"T","F")','T'],['IF(B1,NA(),7)',missing?na:7],
-    ['_xlfn.LAMBDA(xx,yy,_xlfn.ISOMITTED(yy))(1,)',true],
-    ['_xlfn.LAMBDA(xx,yy,_xlfn.ISOMITTED(yy))(1,"")',false],
-    ['_xlfn.LAMBDA(xx,yy,_xlfn.ISOMITTED(yy))(1,C1)',false],
-    ['_xlfn.LAMBDA(xx,yy,IF(_xlfn.ISOMITTED(yy),xx,xx+yy))(B2,)',missing?13:21],
-    ['_xlfn.LAMBDA(xx,yy,IF(_xlfn.ISOMITTED(yy),xx,xx+yy))(B2,5)',missing?18:26],
+    ['_xlfn.LAMBDA(_xlpm.xx,_xlpm.yy,_xlfn.ISOMITTED(_xlpm.yy))(1,)',true],
+    ['_xlfn.LAMBDA(_xlpm.xx,_xlpm.yy,_xlfn.ISOMITTED(_xlpm.yy))(1,"")',false],
+    ['_xlfn.LAMBDA(_xlpm.xx,_xlpm.yy,_xlfn.ISOMITTED(_xlpm.yy))(1,C1)',false],
+    ['_xlfn.LAMBDA(_xlpm.xx,_xlpm.yy,IF(_xlfn.ISOMITTED(_xlpm.yy),_xlpm.xx,_xlpm.xx+_xlpm.yy))(B2,)',missing?13:21],
+    ['_xlfn.LAMBDA(_xlpm.xx,_xlpm.yy,IF(_xlfn.ISOMITTED(_xlpm.yy),_xlpm.xx,_xlpm.xx+_xlpm.yy))(B2,5)',missing?18:26],
     ['_xlfn.ISOMITTED()',bad],['_xlfn.ISOMITTED(1,2)',bad],
   ]);
   try{
-    install(s,examples(2,true));
+    install(s,examples(2,true).map(([r,text])=>[r,text.replaceAll('_xlpm.','')]));
     report.errors=[];
     for(const [expr,code,missing] of [['1/0',2,true],['NA()',7,false],['1/0',2,true]]){
       batch(s,formula('A1',expr),set('B1',missing),set('B2',missing?13:21));

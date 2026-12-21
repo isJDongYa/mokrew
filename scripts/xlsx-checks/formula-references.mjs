@@ -217,8 +217,9 @@ test('C-062.2 Global and worksheet-local names resolve independently across LET 
     assert.equal(get(book,2,'D1').formula.text,'LocalCost');
     assert.equal(get(book,3,'D1').formula.text,'Cost');
     assert.deepEqual(refs.split(' ').map(ref=>get(book,1,ref).formula.text),[
-      'Cost','TaxDue',"'Q2''s Lab'!LocalCost",'_xlfn.LET(Price,7,Price+1)','_xlfn.LAMBDA(Price,Price*2)(3)',
-      '_xlfn.LET(mult,_xlfn.LAMBDA(x,x*Cost),mult(3))','_xlfn.LET(Price,Cost+1,_xlfn.LAMBDA(x,x+Price)(2))','"Price"&Cost','AddCost(5)',
+      'Cost','TaxDue',"'Q2''s Lab'!LocalCost",'_xlfn.LET(_xlpm.Price,7,_xlpm.Price+1)','_xlfn.LAMBDA(_xlpm.Price,_xlpm.Price*2)(3)',
+      '_xlfn.LET(_xlpm.mult,_xlfn.LAMBDA(_xlpm.x,_xlpm.x*Cost),_xlpm.mult(3))',
+      '_xlfn.LET(_xlpm.Price,Cost+1,_xlfn.LAMBDA(_xlpm.x,_xlpm.x+_xlpm.Price)(2))','"Price"&Cost','AddCost(5)',
     ]);
     assert.equal(book.ast().workbook.definedNames.find(n=>n.name==='TaxDue').formula,'Cost*2');
   };

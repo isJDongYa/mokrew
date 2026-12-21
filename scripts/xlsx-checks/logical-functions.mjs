@@ -59,22 +59,22 @@ scenario('toggle and restore all ten functions, elementwise decision and 1-based
       ['AND(A1,TRUE())',!!value],['OR(A1,FALSE())',!!value],['_xlfn.XOR(A1,TRUE())',!value],
       ['IF(A1,FALSE(),TRUE())',!value],['NOT(A1)',!value],['_xlfn.IFS(A1,3,TRUE(),4)',value?3:4],
       ['_xlfn.SWITCH(A1,0,8,1,6,4)',value?6:8],
-      ['INDEX(_xlfn.MAKEARRAY(2,2,_xlfn.LAMBDA(rr,cc,rr+cc)),2,2)',4],
-      ['SUM(_xlfn.MAKEARRAY(2,3,_xlfn.LAMBDA(rr,cc,rr+cc)))',21],
-      ['SUM(_xlfn.MAKEARRAY(0,2,_xlfn.LAMBDA(rr,cc,rr+cc)))',bad],
-      ['SUM(_xlfn.MAKEARRAY(2,-1,_xlfn.LAMBDA(rr,cc,rr+cc)))',bad],
-      ['SUM(_xlfn.MAKEARRAY(2,2,_xlfn.LAMBDA(rr,rr)))',bad],['SUM(_xlfn.MAKEARRAY(1,1))',bad],
+      ['INDEX(_xlfn.MAKEARRAY(2,2,_xlfn.LAMBDA(_xlpm.rr,_xlpm.cc,_xlpm.rr+_xlpm.cc)),2,2)',4],
+      ['SUM(_xlfn.MAKEARRAY(2,3,_xlfn.LAMBDA(_xlpm.rr,_xlpm.cc,_xlpm.rr+_xlpm.cc)))',21],
+      ['SUM(_xlfn.MAKEARRAY(0,2,_xlfn.LAMBDA(_xlpm.rr,_xlpm.cc,_xlpm.rr+_xlpm.cc)))',bad],
+      ['SUM(_xlfn.MAKEARRAY(2,-1,_xlfn.LAMBDA(_xlpm.rr,_xlpm.cc,_xlpm.rr+_xlpm.cc)))',bad],
+      ['SUM(_xlfn.MAKEARRAY(2,2,_xlfn.LAMBDA(_xlpm.rr,_xlpm.rr)))',bad],['SUM(_xlfn.MAKEARRAY(1,1))',bad],
       ['SUM(_xlfn.MAKEARRAY(1,1,3))',bad],['SUM(_xlfn.MAKEARRAY(1/0,1,3))',div],
-      ['SUM(_xlfn.MAKEARRAY(1,1,_xlfn.LAMBDA(rr,cc,{1,2})))','#CALC!']
+      ['SUM(_xlfn.MAKEARRAY(1,1,_xlfn.LAMBDA(_xlpm.rr,_xlpm.cc,{1,2})))','#CALC!']
     ]),
-    ['D1','_xlfn.MAKEARRAY(2,3,_xlfn.LAMBDA(rr,cc,rr*10+cc+A1))',11+value],
+    ['D1','_xlfn.MAKEARRAY(2,3,_xlfn.LAMBDA(_xlpm.rr,_xlpm.cc,_xlpm.rr*10+_xlpm.cc+A1))',11+value],
     ['D5','IF({TRUE,FALSE;FALSE,TRUE},{1,2;3,4},{5,6;7,8})',1],
     ['D8','_xlfn.IFS({TRUE;FALSE},{1,2},TRUE,{3,4})',1],
     ['D11','_xlfn.SWITCH({1,2;3,1},1,2,2,3,4)',2],['D14','NOT({TRUE,0;FALSE,#N/A})',false],
-    ['D17','_xlfn.MAKEARRAY(2,2,_xlfn.LAMBDA(rr,cc,IF(rr=cc,1/0,rr+cc)))',div]
+    ['D17','_xlfn.MAKEARRAY(2,2,_xlfn.LAMBDA(_xlpm.rr,_xlpm.cc,IF(_xlpm.rr=_xlpm.cc,1/0,_xlpm.rr+_xlpm.cc)))',div]
   ];
   const plan={D5:'D5:E6',D8:'D8:E9',D11:'D11:E12',D14:'D14:E15'};
-  batch(s,set('A1',1),...cases(1).map(([r,expr])=>plan[r]?{...set(r,null),formula:{kind:r==='D5'?'array':'dynamicArray',text:expr,range:plan[r]}}:formula(r,expr)));
+  batch(s,set('A1',1),...cases(1).map(([r,expr])=>plan[r]?{...set(r,null),formula:{kind:r==='D5'?'array':'dynamicArray',text:expr,range:plan[r]}}:formula(r,expr.replaceAll('_xlpm.',''))));
   report.edits=[];
   for(const value of [1,0,1]){
     if(report.edits.length)s.apply(set('A1',value));

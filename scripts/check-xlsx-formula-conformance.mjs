@@ -202,6 +202,57 @@ test('S-00 COUNTA counts nonblank values independently of argument positions',()
   }finally{s.close()}
 });
 
+test('S-44 authored local declarations preserve scope, source spelling and unedited stored names',async()=>{
+  const {qualifyLocalParameters}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/compatibility/formulaEntry.js');
+  const {editableXlsxFormula}=await installed('xlsx-shared/dist/formula-entry.js');
+  for(const [entry,stored] of [
+    ['LET(Rate,Rate+1,LaMbDa(Rate,Rate+Sheet1!Rate)(rAtE))',
+     'LET(_xlpm.Rate,Rate+1,LaMbDa(_xlpm.Rate,_xlpm.Rate+Sheet1!Rate)(_xlpm.rAtE))'],
+    ['LET(mult,LAMBDA(X,x*2),Mult(3))','LET(_xlpm.mult,LAMBDA(_xlpm.X,_xlpm.x*2),_xlpm.Mult(3))'],
+    ['LET(x,Price[x],"x"&_xlpm.Other&x)','LET(_xlpm.x,Price[x],"x"&_xlpm.Other&_xlpm.x)'],
+    ['LAMBDA(foo,"foo"&foo)("_xlpm.foo")','LAMBDA(_xlpm.foo,"foo"&_xlpm.foo)("_xlpm.foo")'],
+    ['LAMBDA(LeT,let(x,2,x))','LAMBDA(_xlpm.LeT,_xlpm.let(x,2,x))'],
+    ['LET(x,1,LAMBDA(x,x+1)(x)+X)','LET(_xlpm.x,1,LAMBDA(_xlpm.x,_xlpm.x+1)(_xlpm.x)+_xlpm.X)'],
+    ['LET(x,SUM(A1:B2),x+SUM(B2:C3))','LET(_xlpm.x,SUM(A1:B2),_xlpm.x+SUM(B2:C3))'],
+  ]){
+    assert.equal(qualifyLocalParameters(entry),stored);
+    assert.equal(qualifyLocalParameters(stored),stored);
+    assert.equal(editableXlsxFormula('='+stored),'='+entry);
+  }
+  assert.equal(qualifyLocalParameters('_XLfn.LaMbDa(Val,vAL+1)'), '_XLfn.LaMbDa(_xlpm.Val,_xlpm.vAL+1)');
+  for(const raw of ['_xludf.LET(x,2,x)','_xlfn._xlws.LET(x,2,x)','LET(x,1)','LAMBDA(A1,A1)',
+                    'LAMBDA(z,Z,z)','LET(x,2,','"LAMBDA(x,x)"','LAMBDA(xlpm.x,xlpm.x)',
+                    'LAMBDA(_xlop.x,_xlop.x)','_xlpm.NotBound','LAMBDA(c,c)']){
+    assert.equal(qualifyLocalParameters(raw),raw);
+  }
+  const s=blank(name,options),text='LET(Rate,2,LAMBDA(x,x*rate)(3))';
+  const stored='_xlfn.LET(_xlpm.Rate,2,_xlfn.LAMBDA(_xlpm.x,_xlpm.x*_xlpm.rate)(3))';
+  const check=expected=>(b,bytes)=>{
+    for(const addr of ['B1','C1']){
+      assert.equal(read(b,addr).value,6);
+      assert.equal(read(b,addr).formulaForms.bar,'='+text);
+      assert.equal(read(b,addr).formula.text,expected);
+      if(bytes) assert.equal(savedFormulas(bytes).get(addr),expected);
+    }
+  };
+  try {
+    batch(s,formula('B1',text),{kind:'sheet.setTypedCell',sheetId:sheet,cell:'C1',
+      content:{kind:'blank'},formula:{kind:'normal',text}});
+    roundTrip(s,check(stored));
+    for(const prefix of [/_xlpm\./gu,/_xlfn\./gu,/_(?:xlfn|xlpm)\./gu]){
+      const parts=unzipSync(s.serialize()),path='xl/worksheets/sheet1.xml';
+      parts[path]=Buffer.from(Buffer.from(parts[path]).toString().replace(prefix,''));
+      const bytes=Buffer.from(zipSync(parts)),prior=open(name,bytes,options);
+      try {
+        assert.deepEqual(Buffer.from(prior.serialize()),bytes);
+        prior.apply(set('Z1',17));
+        prior.apply(formula('B1',text));
+        roundTrip(prior,check(stored.replace(prefix,'')));
+      } finally {prior.close()}
+    }
+  } finally {s.close()}
+});
+
 test('S-44 standard names, unprefixed and qualified MS-XLSX names, scoped calls and unknowns',()=>{
   assert.equal(new Set(standardNames).size,356);
   assert.equal(xlsxFutureFunctionCases.length,159);
@@ -219,8 +270,8 @@ test('S-44 standard names, unprefixed and qualified MS-XLSX names, scoped calls 
     ['IF(FALSE, SORT( FILTER(A1:A3,B1:B3="a") ), "SORT(")',
      'IF(FALSE, _xlfn._xlws.SORT( _xlfn._xlws.FILTER(A1:A3,B1:B3="a") ), "SORT(")'],
     ['LET(UNICODE,LAMBDA(z,z&z),UNICODE("a")) & UNICODE("a")',
-     '_xlfn.LET(UNICODE,_xlfn.LAMBDA(z,z&z),UNICODE("a")) & _xlfn.UNICODE("a")'],
-    ['IF(FALSE,LAMBDA(UNICODE,UNICODE("a")),unichar(65))','IF(FALSE,_xlfn.LAMBDA(UNICODE,UNICODE("a")),_xlfn.unichar(65))']);
+     '_xlfn.LET(_xlpm.UNICODE,_xlfn.LAMBDA(_xlpm.z,_xlpm.z&_xlpm.z),_xlpm.UNICODE("a")) & _xlfn.UNICODE("a")'],
+    ['IF(FALSE,LAMBDA(UNICODE,UNICODE("a")),unichar(65))','IF(FALSE,_xlfn.LAMBDA(_xlpm.UNICODE,_xlpm.UNICODE("a")),_xlfn.unichar(65))']);
   const s=blank(name,options);
   try {
     batch(s,...pairs.map(([input],i)=>formula('D'+(i+1),input)));

@@ -36,6 +36,11 @@ export async function checkPptxSingleReplacementDesktop(context) {
   const initial = await status();
   const textIs = (model,value) => until(async () => (await model()).text === value,'project the exact native text ' + value);
   const formatting = model => model.textBody.paragraphs[0].runs.map(({text,...style})=>style);
+  const checkReplacement = model => {
+    const linked = item => item.textBody.paragraphs[0].runs.find(run=>run.hyperlink);
+    assert.equal(linked(originalText).text,'bration / ');
+    assert.deepEqual(linked(model),{...linked(originalText),text:'tion / '});
+  };
   async function command(name) {
     await g.tab('开始');
     await mouseClick(ribbon + ' button[aria-label="查找命令"]');
@@ -132,6 +137,7 @@ export async function checkPptxSingleReplacementDesktop(context) {
   const combined = secondText.replace('Before Calibration','Before Inspection');
   await textIs(current,combined);
   assert.deepEqual(formatting(await current()),formatting(originalText));
+  checkReplacement(await current());
   await g.history('撤销');
   await textIs(current,secondText);
   await g.history('重做');
@@ -159,6 +165,7 @@ export async function checkPptxSingleReplacementDesktop(context) {
   assert.equal((await current()).text,combined);
   assert.equal((await cell()).text,'Acceptance accepted');
   assert.deepEqual(formatting(await current()),formatting(originalText));
+  checkReplacement(await current());
   await g.present();
   await until(() => evaluate(ui(stage) + '?.textContent.includes("Inspection / Spectral after")'),'show the saved exact replacements in actual playback');
   await shot('pptx-121-reopened-replacement-in-show');

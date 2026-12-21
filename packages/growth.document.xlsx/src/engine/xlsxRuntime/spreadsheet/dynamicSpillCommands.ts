@@ -1,15 +1,10 @@
 // @ts-nocheck
-import { groupedFormulas } from '../ast/gridIndex.js';
+import { storedCellFormula } from '../compatibility/formulaEntry.js';
+import { cellAt, groupedFormulas } from '../ast/gridIndex.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
-import { parseXlsxFormula, xlsxStoredFormulaText } from './formulaLanguage.js';
-import { futureFunctionNamespaces } from './futureFunctionCatalog.js';
+import { parseXlsxFormula } from './formulaLanguage.js';
 import { dynamicXlsxFunctions } from './formulaDynamicArrays.js';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
-
-// Office functions used by local files outside the older MS-XLSX token list.
-// Qualify newly authored tokens only. Existing workbook spellings stay intact.
-const authoredNamespaces = new Map(futureFunctionNamespaces);
-for (const name of ['XMATCH','IMAGE','ENTITY','TRANSLATE','DETECTLANGUAGE','FORMATNUMBER','LONGTEXT']) authoredNamespaces.set(name,'_xlfn.');
 
 const localArrays = new Set(['XLOOKUP','MAKEARRAY','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME']);
 const lambdaArrayFunctions = new Set(['MAP','BYROW','BYCOL','SCAN']);
@@ -89,7 +84,10 @@ export function prepareXlsxSpillCommand(ast, command) {
     // Only authored edits receive the MS-XLSX namespaces. Do not rewrite imported
     // formulas on load, unrelated edits or recalculation.
     if (typeof formula?.text === 'string') {
-        const text = xlsxStoredFormulaText(formula.text, authoredNamespaces);
+        const text = storedCellFormula(formula.text, () => {
+            const model = ast.worksheets.get(source.id);
+            return model && cellAt(model.cells,parseXlsxCellReference(command.cell))?.formula?.text;
+        });
         if (text!==formula.text) {
             formula={...formula,text};
             command={...command,formula};

@@ -7703,3 +7703,65 @@ for (const {label,load,count} of [...staged,...largeInputs()]) test(label+' | st
     d.close();
   }
 });
+
+test('K096/111 | literal edits retain unchanged colored runs, no-op history and repeated grapheme boundaries', () => {
+  const d = open('mixed.pptx',readFileSync(join(fixtures,'arch07-P417-8c10f25f.pptx')));
+  const runs = doc => shape(doc, '2').textBody.paragraphs[0].runs;
+  const parts = doc => runs(doc).map(r => [r.text, r.color]);
+  try {
+    const [a,b] = parts(d).map(r => r[1]);
+    assert.ok(a && b && a !== b);
+    const first = d.state();
+    withoutArchives(() => {
+      assert.equal(d.apply(replace('ALPHA 417','ALPHA 417')).changed,false);
+      assert.deepEqual(d.state(), first);
+      for (const [next,l,r] of [
+        ['ALPHA 4172','ALPHA ','4172'],['ALPHA 418','ALPHA ','418'],
+        ['ALPHA 41','ALPHA ','41'],['NEW ALPHA 417','NEW ALPHA ','417'],
+        ['Alpha 417','Alpha ','417'],['ALPHA 4中17','ALPHA ','4中17'],
+      ]) {
+        d.apply(replace('ALPHA 417',next));
+        assert.deepEqual(parts(d),[[l,a],[r,b]]);
+        d.undo();
+        assert.deepEqual(parts(d),[['ALPHA ',a],['417',b]]);
+      }
+      d.apply(replace('ALPHA 417','ALPHA 4172'));
+      d.apply(replace('ALPHA 4172','ALPHA 4173'));
+      d.undo();
+      d.redo();
+      assert.deepEqual(parts(d),[['ALPHA ',a],['4173',b]]);
+      assert.equal(text(d),'ALPHA 4173');
+    });
+    for(const mode of ['full','incremental']) {
+      const cold = reopen(d,mode);
+      try { assert.deepEqual(parts(cold),parts(d)); } finally { cold.close(); }
+    }
+    withoutArchives(() => {
+      d.apply({ kind:'presentation.setShapeText',slideId:'256',shapeId:'2',
+        paragraphs:[{runs:[{text:'x👩🏽‍🔬',bold:true},{text:'e\u0301-x',italic:true},{text:'👩🏽‍🔬e\u0301'}]}] });
+      d.apply(replace('x👩🏽‍🔬e\u0301','x👩🏽‍🔬e\u0308'));
+      assert.deepEqual(runs(d).map(r=>r.text),['x👩🏽‍🔬','e\u0308-x','👩🏽‍🔬e\u0308']);
+    });
+  } finally { d.close(); }
+});
+
+test('K019/096 | replacing a complete phrase retains the link on unchanged text and the field boundary', () => {
+  const d = doc('13');
+  const runs = session => shape(session,'3').textBody.paragraphs[0].runs;
+  const keep = runs(d).map(r=>[r.text,r.hyperlink?.target,r.fieldType]);
+  const expected = structuredClone(keep);
+  expected[0][0]='After ';
+  try {
+    const before='Before Calibration', after='After Calibration';
+    withoutArchives(() => {
+      d.apply({kind:'presentation.replaceTextMatch',slideId:'256',shapeId:'3',paragraph:0,offset:0,
+        search:before,replacement:after,length:before.length});
+      assert.deepEqual(runs(d).map(r=>[r.text,r.hyperlink?.target,r.fieldType]),expected);
+    });
+    for(const mode of ['full','incremental']){
+      const cold = reopen(d,mode);
+      try { assert.deepEqual(runs(cold).map(r=>[r.text,r.hyperlink?.target,r.fieldType]),expected); }
+      finally {cold.close();}
+    }
+  } finally { d.close(); }
+});

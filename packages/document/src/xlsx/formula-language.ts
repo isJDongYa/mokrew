@@ -355,6 +355,26 @@ export function xlsxStoredFormulaText(source, functionNamespaces?: ReadonlyMap<s
     return result;
 }
 
+// Local declarations and references share the same scope as name rewrites.
+// Return exact token spans so a caller can preserve all other lexical content.
+export function xlsxLocalNameTokens(source:string): readonly {start:number;end:number;value:string}[] {
+    if (!/(?:LET|LAMBDA)\(/iu.test(source)) return [];
+    const found = [];
+    try {
+        const parser = new FormulaParser(source, tokenizeXlsxFormula(source));
+        parser.declarationVisitor = token => found.push(token);
+        parser.nameVisitor = (token, scope, call, bindings) => {
+            if (!scope.sheet && !scope.sheetEnd && !scope.workbook && bindings?.has(localNameKey(token.value)))
+                found.push(token);
+        };
+        parser.expression(0);
+        parser.expect('eof');
+    } catch { return []; }
+    return found;
+}
+
+const localNameKey = value => value.replace(/^_xlpm\./iu, '').toLocaleLowerCase('und');
+
 // Apply edits to lexical name tokens only, preserving all other spelling.
 // LET and LAMBDA declarations are visible after their initializer, so a
 // reference used in its own initializer still resolves in the outer scope.
@@ -363,10 +383,10 @@ export function rewriteXlsxFormulaNames(source, rewrite) {
     const parser = new FormulaParser(source, tokens);
     const edits = [];
     parser.nameVisitor = (token, scope, call, bindings) => {
-        if (scope.workbook || scope.sheetEnd || !scope.sheet && bindings?.has(token.value.toUpperCase())) return;
+        if (scope.workbook || scope.sheetEnd || !scope.sheet && bindings?.has(localNameKey(token.value))) return;
         const next = rewrite(token.value, scope.sheet, call);
         if (!next || next === token.value) return;
-        if (!scope.sheet && bindings?.has(next.toUpperCase()))
+        if (!scope.sheet && bindings?.has(localNameKey(next)))
             throw new Error(`改名后的引用会被局部变量 ${next} 遮蔽`);
         edits.push([token.start, token.end, next]);
     };
@@ -451,10 +471,20 @@ class FormulaParser {
                 // each parameter for the body. Local calls are never future functions.
                 if (bind && (functionName === 'LAMBDA' || args.length % 2 === 0)) {
                     const param = args[args.length - (functionName === 'LAMBDA' ? 1 : 2)];
-                    if (param.kind === 'name' && !param.sheet) this.localBindings.add(param.name.replace(/^_xlpm\./iu, '').toUpperCase());
+                    if (param.kind === 'name' && !param.sheet) this.localBindings.add(localNameKey(param.name));
                 }
                 this.expect('operator', ',');
             }
+        }
+        if (bind && this.declarationVisitor) {
+            const params = args.slice(0,-1).filter((_,i) => functionName === 'LAMBDA' || i%2 === 0);
+            if (args.length > 253 || !args.length || functionName === 'LET' && (args.length < 3 || args.length%2 !== 1) ||
+                params.some(p => p.kind !== 'name' || p.sheet || p.workbook))
+                formulaSyntax('Invalid local binding', this.current().start);
+            const keys = params.map(p => localNameKey(p.name));
+            if (new Set(keys).size !== keys.length ||
+                keys.some(key => key === 'r' || key === 'c' || key.includes('.') || !key || key.length > 255))
+                formulaSyntax('Unsupported local binding', this.current().start);
         }
         if (bind) this.localBindings = outerBindings;
         return Object.freeze(args);
@@ -561,15 +591,18 @@ class FormulaParser {
             // is an intersection, not a function invocation (P1 §18.17.2).
             if (!Object.keys(scope).length && current.end === following.start && this.match('(')) {
                 const functionName = parseFunctionName(current.value);
-                const prefix = !this.localBindings?.has(functionName.name) &&
+                const local = !functionName.namespace && this.localBindings?.has(localNameKey(current.value));
+                const prefix = !local &&
                     (this.functionNamespaces?.get(functionName.name) ?? storedNamespaces.get(functionName.name));
                 if (prefix && !functionName.namespace) this.storageEdits?.push([current.start,current.start,prefix]);
                 if (!functionName.namespace) this.nameVisitor?.(current, scope, true, this.localBindings);
-                return node('call', { ...functionName, arguments: this.arguments(functionName.name) });
+                const scoped = !functionName.namespace || functionName.namespace === '_xlfn.';
+                return node('call', { ...functionName, arguments: this.arguments(local || !scoped ? undefined : functionName.name) });
             }
             if (!Object.keys(scope).length && (upper === 'TRUE' || upper === 'FALSE'))
                 return node('boolean', { value: upper === 'TRUE' });
-            if (current !== this.declaration) this.nameVisitor?.(current, scope, false, this.localBindings);
+            if (current === this.declaration) this.declarationVisitor?.(current);
+            else this.nameVisitor?.(current, scope, false, this.localBindings);
             return node('name', { name: current.value, ...scope });
         }
         if (current.value === '+' || current.value === '-' || current.value === '@') {
