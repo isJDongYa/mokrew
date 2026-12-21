@@ -173,6 +173,9 @@ const effects = doc => doc.ast().presentation.slides[2].animations;
 const steps = doc => doc.preview({ view: 'pptx-agent-ast', selector: { scope: 'timing', slideId, detail: true } }).pptx.schedule.items;
 const slideXml = doc => Buffer.from(doc.entries().get(part)).toString();
 
+const nativeRanges = doc => [...slideXml(doc).matchAll(/<p:pRg st="(\d+)" end="(\d+)"\/>/gu)]
+  .map(match => match.slice(1).map(Number));
+
 test('A grouped paragraph range has the same steps in the agent schedule as in the slideshow', () => {
   let doc = createPptxDocumentSession(grouped, readFileSync(grouped));
   const schedule = () => steps(doc).map(s => [s.paragraph, s.paragraphEnd, s.branch, s.start, s.end, s.enabled]);
@@ -181,19 +184,75 @@ test('A grouped paragraph range has the same steps in the agent schedule as in t
     appear(doc, { paragraphStart: 1, paragraphEnd: 2, delayMs: 125, durationMs: 700 });
     const clicks = [[1, 1, 'click:1', 125, 825, true], [2, 2, 'click:2', 125, 825, true]];
     assert.deepEqual(schedule(), clicks);
+    assert.deepEqual(nativeRanges(doc), [[1, 1], [2, 2]]);
     const bytes = doc.serialize();
     doc.close();
     doc = createPptxDocumentSession(grouped, bytes);
     assert.deepEqual(schedule(), clicks);
+    assert.equal(effects(doc).length, 1);
     const animationId = effects(doc)[0].id;
     edit(doc, 'updateAnimation', { animationId, trigger: 'shapeClick', triggerShapeId: '6' });
     assert.deepEqual(schedule(), [[1, 1, 'trigger:6', 125, 825, true], [2, 2, 'trigger:6', 825, 1525, true]]);
+    assert.deepEqual(nativeRanges(doc), [[1, 2]]);
     edit(doc, 'updateAnimation', { animationId, paragraphBuild: null });
     assert.deepEqual(schedule(), [[1, 2, 'trigger:6', 125, 825, true]]);
     assert.ok(doc.undo());
     assert.ok(doc.undo());
     assert.deepEqual(schedule(), clicks);
+    assert.deepEqual(nativeRanges(doc), [[1, 1], [2, 2]]);
   } finally { doc.close() }
+});
+
+test('An explicit paragraph selection stays bounded after reopening, reflow and edits to other effects', () => {
+  let doc = createPptxDocumentSession(grouped, readFileSync(grouped));
+  try {
+    lines(doc, 'Title', 'First', 'Second');
+    appear(doc, { paragraphBuild: undefined });
+    const animationId = effects(doc)[0].id;
+    edit(doc, 'updateAnimation', { animationId, paragraphBuild: 'p', paragraphStart: 0, paragraphEnd: 2 });
+    const bytes = doc.serialize();
+    doc.close();
+    doc = createPptxDocumentSession(grouped, bytes);
+    assert.equal(effects(doc).length, 1);
+    assert.deepEqual(nativeRanges(doc), [[0, 0], [1, 1], [2, 2]]);
+    lines(doc, 'Title', 'First', 'Second', 'Footer');
+    assert.deepEqual(steps(doc).map(s => s.paragraph), [0, 1, 2]);
+    edit(doc, 'updateAnimation', { animationId, paragraphBuild: 'p', paragraphStart: 1, paragraphEnd: 2 });
+    assert.deepEqual(nativeRanges(doc), [[1, 1], [2, 2]]);
+    assert.ok(doc.undo());
+    assert.deepEqual(nativeRanges(doc), [[0, 0], [1, 1], [2, 2]]);
+    assert.ok(doc.redo());
+    lines(doc, 'New title', 'Title', 'First', 'Second', 'Footer');
+    appear(doc, { shapeId: '6', paragraphBuild: undefined });
+    assert.deepEqual(nativeRanges(doc), [[2, 2], [3, 3]]);
+    const edited = createPptxDocumentSession(grouped, doc.serialize());
+    try {
+      assert.deepEqual(effects(edited), effects(doc));
+      assert.deepEqual(steps(edited), steps(doc));
+    } finally { edited.close() }
+  } finally { doc.close() }
+});
+
+test('An authored native interval is not split by an unrelated timing edit or a changed duration', () => {
+  const session = createPptxDocumentSession(grouped, readFileSync(grouped));
+  try {
+    lines(session, 'Title', 'First', 'Second');
+    appear(session, { paragraphBuild: undefined, paragraphStart: 1, paragraphEnd: 2, delayMs: 140 });
+    const entries = unzipSync(session.serialize());
+    entries[part] = Buffer.from(slideXml(session)
+      .replace('nodeType="clickEffect"', 'nodeType="clickEffect" grpId="9"')
+      .replace('</p:timing>', '<p:bldLst><p:bldP spid="5" grpId="9" build="p"/></p:bldLst></p:timing>'));
+    const doc = createPptxDocumentSession(grouped, zipSync(entries));
+    try {
+      const [authored] = effects(doc);
+      assert.equal(authored.paragraphBuild, 'p');
+      appear(doc, { shapeId: '6', paragraphBuild: undefined });
+      assert.deepEqual(nativeRanges(doc), [[1, 2]]);
+      edit(doc, 'updateAnimation', { animationId: authored.id, durationMs: 775 });
+      assert.equal(effects(doc)[0].delayMs, 140);
+      assert.deepEqual(nativeRanges(doc), [[1, 2]]);
+    } finally { doc.close() }
+  } finally { session.close() }
 });
 
 test('Grouped text keeps one editable build and a real native click for each paragraph', async () => {
@@ -265,10 +324,8 @@ test('Grouped builds preserve independent ranges, foreign timing references and 
       assert.equal(slideXml(doc).split('<p:timing>')[1].split('</p:timing>')[0], changed.split('<p:timing>')[1].split('</p:timing>')[0]);
     } finally { doc.close() }
   };
-  try {
-    lines(session, 'First', 'Second');
-    appear(session);
-    const ranges = doc => assert.deepEqual(effects(doc).map(a => [a.targetShapeId, a.paragraphStart]), [['5', 0], ['5', 1]]);
+  const ranges = doc => assert.deepEqual(effects(doc).map(a => [a.targetShapeId, a.paragraphStart]), [['5', 0], ['5', 1]]);
+  const checkEdits = () => {
     check(xml => xml.replace(/(<p:cTn [^>]*nodeType="clickEffect"[^>]*>.*?<p:cond delay=")0"/u, (_match, prefix) => prefix + '115"'), doc => {
       ranges(doc);
       assert.equal(effects(doc)[0].delayMs, 115);
@@ -299,7 +356,14 @@ test('Grouped builds preserve independent ranges, foreign timing references and 
       assert.deepEqual(effects(doc).map(a => a.targetShapeId), ['6','5']);
       assert.equal(effects(doc)[0].paragraphBuild, undefined);
     });
-    edit(session, 'removeAnimation', { animationId: effects(session)[0].id });
+  };
+  try {
+    lines(session, 'First', 'Second');
+    for (const fields of [{}, { paragraphStart: 0, paragraphEnd: 1 }]) {
+      appear(session, fields);
+      checkEdits();
+      edit(session, 'removeAnimation', { animationId: effects(session)[0].id });
+    }
     for (const i of [0, 1]) appear(session, { paragraphStart: i, paragraphEnd: i });
     const hand = createPptxDocumentSession(grouped, session.serialize());
     try {

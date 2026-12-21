@@ -25,9 +25,11 @@ export function freezePptxTiming(node) {
 /** Keep source timing for the compiler and its effective compatibility branch for readers. */
 export function capturePptxTiming(source, effective, shapes) {
   const direct = isDeepStrictEqual(source, effective);
-  const timing = freezePptxTiming(direct && source && shapes ? readParagraphClicks(source, shapes) : source);
+  const bounded = new Set();
+  const timing = freezePptxTiming(direct && source && shapes ? readParagraphClicks(source, shapes, bounded) : source);
   const activeTiming = direct ? timing : freezePptxTiming(effective);
-  return { timing, activeTiming, animations: projectPptxAnimations(activeTiming), timingNodeIds: pptxTimingNodeIds(activeTiming) };
+  return { timing, activeTiming, animations: projectPptxAnimations(activeTiming), timingNodeIds: pptxTimingNodeIds(activeTiming),
+    ...(bounded.size ? { paragraphClickIds: Object.freeze([...bounded]) } : {}) };
 }
 
 export function pptxTimingNodeIds(timing) {

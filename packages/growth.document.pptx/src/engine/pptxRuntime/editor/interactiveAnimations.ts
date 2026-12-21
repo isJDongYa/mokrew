@@ -149,12 +149,23 @@ export function editPptxAstAnimation(ast, command) {
   if ((action === 'delete' && afterIndex >= 0) || (action === 'move' && afterIndex !== command.position)) {
     throw new Error(`PPTX timing edit could not preserve the active time-node structure: ${animationId}`);
   }
+  // A native pRg may be one authored click. Only an explicit paragraph
+  // build edit or an exactly reconstructed series authorizes expansion.
+  const bounded = new Set(slide.paragraphClickIds?.filter(id => known.has(id)));
+  if (animation?.paragraphBuild !== 'p' || !(animation.paragraphEnd > animation.paragraphStart)) {
+    bounded.delete(animationId);
+  } else if (command.paragraphBuild === 'p' && Number.isInteger(command.paragraphStart) && Number.isInteger(command.paragraphEnd) &&
+      (action === 'insert' || previous.paragraphBuild !== 'p' ||
+       previous.paragraphStart !== animation.paragraphStart || previous.paragraphEnd !== animation.paragraphEnd)) {
+    bounded.add(animationId);
+  }
   const slideNodeId = `pptx:slide:${slide.id}`;
   const nodeId = `pptx:animation:${slide.id}:${animationId}`;
   const structuralChange = changeDetails(action, nodeId, slideNodeId, beforeIndex, afterIndex, previous, animation);
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({
     ...slide, ...updatedTiming,
+    ...(bounded.size || slide.paragraphClickIds ? { paragraphClickIds: Object.freeze([...bounded]) } : {}),
     meta: dirtyNodeMeta(slide.meta),
   });
   const meta = dirtyNodeMeta(ast.meta);

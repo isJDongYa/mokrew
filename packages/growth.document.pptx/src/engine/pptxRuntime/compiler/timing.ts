@@ -70,7 +70,7 @@ export function writePptxTiming(entries, slide) {
     previous = effectiveSources.get(firstOoxmlElement(projected, projected.name.namespaceUri, 'timing'));
   }
   const timing = slide.timing && cloneOoxmlNode(slide.timing);
-  if (timing) writeParagraphClicks(timing, slide.elements);
+  if (timing) writeParagraphClicks(timing, slide.elements, new Set(slide.paragraphClickIds));
   if (previous) {
     const parent = findParent(target, previous);
     const generated = generatedTimingCarrier(target, parent, previous);

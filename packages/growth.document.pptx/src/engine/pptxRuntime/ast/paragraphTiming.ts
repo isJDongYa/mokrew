@@ -80,9 +80,38 @@ function mainGroups(timing: Node) {
     .map((owner: Node) => first(owner, 'childTnLst')).filter(Boolean) as Node[] : [];
 }
 
-function targetParagraph(step: NonNullable<ReturnType<typeof click>>, index: number) {
-  set(step.effect, 'bldLvl', '0');
+function referencesIn(timing: Node) {
+  const references = new Set(all(timing, 'tn').map(ref => pptxTimingNodeReference(ref, timing.name.namespaceUri)));
+  return (group: Node) => references.size > 0 &&
+    all(group, 'cTn').some(node => references.has(pptxLocalReferenceId(read(node, 'id'))));
+}
+
+type Click = NonNullable<ReturnType<typeof click>>;
+
+function paragraphRange(step: Click) {
+  const range = first(first(step.targets[0], 'txEl'), 'pRg');
+  const from = Number(read(range, 'st')), to = Number(read(range, 'end'));
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from) return;
   for (const target of step.targets) {
+    const text = first(target, 'txEl'), item = first(text, 'pRg');
+    if (target.children.length !== 1 || text?.attributes.length !== 0 || text.children.length !== 1 ||
+        item?.attributes.length !== 2 || item.children.length ||
+        read(item, 'st') !== String(from) || read(item, 'end') !== String(to)) return;
+  }
+  return { from, to };
+}
+
+function targetParagraph(step: Click, index: number, bounded: boolean) {
+  // A fixed selection has explicit paragraph targets, not a level build
+  // that grows when the user later appends a paragraph.
+  if (!bounded) set(step.effect, 'bldLvl', '0');
+  for (const target of step.targets) {
+    if (bounded) {
+      const range = first(first(target, 'txEl'), 'pRg');
+      set(range, 'st', String(index));
+      set(range, 'end', String(index));
+      continue;
+    }
     const name = (local: string) => ooxmlName(target.name.prefix, local, target.name.namespaceUri);
     const range = ooxmlElement(name('pRg'));
     set(range, 'st', String(index));
@@ -95,19 +124,25 @@ function targetParagraph(step: NonNullable<ReturnType<typeof click>>, index: num
 
 /** Materialize the click schedule on the compiler's private copy. Sibling
  * effects that follow the paragraph build stay attached to the final click. */
-export function writeParagraphClicks(timing: Node, shapes: readonly Shape[]) {
+export function writeParagraphClicks(timing: Node, shapes: readonly Shape[], boundedIds: ReadonlySet<string>) {
   if (!first(timing, 'bldLst')) return;
   const build = paragraphBuilds(timing), counts = paragraphCounts(shapes);
+  const referenced = boundedIds.size ? referencesIn(timing) : undefined;
   let last = all(timing, 'cTn').reduce((max, node) => Math.max(max, Number(read(node, 'id')) || 0), 0);
   let expanded = 0;
   for (const groups of mainGroups(timing)) {
     groups.children = groups.children.flatMap((group: Node) => {
       if (group.kind !== 'element' || group.name.localName !== 'par' || group.name.namespaceUri !== timing.name.namespaceUri) return group;
       const step = click(group);
-      if (!step || read(step.effect, 'bldLvl') !== undefined || step.targets.some(target => target.children.length) ||
+      if (!step || read(step.effect, 'bldLvl') !== undefined ||
           !plainBuild(build(step.shape, read(step.effect, 'grpId')))) return group;
-      const count = counts.get(pptxLocalReferenceId(step.shape)!);
-      if (!count) return group;
+      const total = counts.get(pptxLocalReferenceId(step.shape)!);
+      if (!total) return group;
+      const range = boundedIds.has(read(step.effect, 'id')) ? paragraphRange(step) : undefined;
+      if (range) {
+        if (range.to >= total || range.from === range.to || referenced?.(group)) return group;
+      } else if (step.targets.some(target => target.children.length)) return group;
+      const from = range?.from ?? 0, count = (range?.to ?? total - 1) - from + 1;
       expanded += count;
       if (expanded > 10_000) throw new RangeError('动画分段超过单页计算上限。');
       const clicks = [];
@@ -122,11 +157,11 @@ export function writeParagraphClicks(timing: Node, shapes: readonly Shape[]) {
             if (++last > 0xffffffff) throw new RangeError('PPTX timing node id space is exhausted');
             set(node, 'id', String(last));
           }
-          targetParagraph(click(copy)!, i);
+          targetParagraph(click(copy)!, from + i, !!range);
           clicks.push(copy);
         }
       }
-      targetParagraph(step, count - 1);
+      targetParagraph(step, from + count - 1, !!range);
       return [...clicks, group];
     });
   }
@@ -134,7 +169,7 @@ export function writeParagraphClicks(timing: Node, shapes: readonly Shape[]) {
 
 /** Fold only complete generated series. A hand-edited delay, range, order,
  * reference or competing target leaves the original native sequence intact. */
-export function readParagraphClicks(timing: Node, shapes: readonly Shape[]) {
+export function readParagraphClicks(timing: Node, shapes: readonly Shape[], boundedIds: Set<string>) {
   if (!first(timing, 'bldLst')) return timing;
   const ids = new Set<string>();
   let marked = false;
@@ -142,40 +177,58 @@ export function readParagraphClicks(timing: Node, shapes: readonly Shape[]) {
     const id = pptxLocalReferenceId(read(node, 'id'));
     if (!id || ids.has(id)) return timing;
     ids.add(id);
-    if (read(node, 'bldLvl') === '0') marked = true;
+    if (read(node, 'bldLvl') === '0' || read(node, 'grpId') !== undefined) marked = true;
   }
   if (!marked) return timing;
   const logical = cloneOoxmlNode(timing);
   const counts = paragraphCounts(shapes), build = paragraphBuilds(logical);
-  const references = new Set(all(timing, 'tn').map(ref => pptxTimingNodeReference(ref, timing.name.namespaceUri)));
-  const referenced = (group: Node) => references.size > 0 &&
-    all(group, 'cTn').some(node => references.has(pptxLocalReferenceId(read(node, 'id'))));
+  const referenced = referencesIn(timing);
+  const boundedBuilds = new Set<string>();
   let changed = false;
   for (const groups of mainGroups(logical)) {
     for (let i = groups.children.length - 1; i >= 0; --i) {
       const group = groups.children[i];
       if (group.kind !== 'element' || group.name.localName !== 'par' || group.name.namespaceUri !== timing.name.namespaceUri) continue;
       const step = click(group);
-      if (!step || read(step.effect, 'bldLvl') !== '0' ||
-          !plainBuild(build(step.shape, read(step.effect, 'grpId')))) continue;
-      const count = counts.get(pptxLocalReferenceId(step.shape)!);
-      if (!count || count > i + 1 || count > 10_000 || !step.targets.every(target => {
-        const range = first(first(target, 'txEl'), 'pRg');
-        return read(range, 'st') === String(count - 1) && read(range, 'end') === String(count - 1);
-      })) continue;
+      if (!step || !plainBuild(build(step.shape, read(step.effect, 'grpId')))) continue;
+      const total = counts.get(pptxLocalReferenceId(step.shape)!);
+      const range = paragraphRange(step);
+      if (!total || !range || range.to >= total || range.from !== range.to) continue;
+      const bounded = read(step.effect, 'bldLvl') === undefined;
+      let count = total;
+      if (bounded) {
+        count = 1;
+        while (count <= i && count <= range.to && count < 10_000) {
+          const earlier = groups.children[i - count];
+          const prior = earlier.kind === 'element' && click(earlier);
+          if (!prior || prior.shape !== step.shape || read(prior.effect, 'grpId') !== read(step.effect, 'grpId')) break;
+          const target = paragraphRange(prior);
+          if (!target || target.from !== range.to - count || target.to !== target.from) break;
+          ++count;
+        }
+        if (count === 1) continue;
+      } else if (read(step.effect, 'bldLvl') !== '0' || range.to !== total - 1) continue;
+      if (count > i + 1 || count > 10_000) continue;
       // A dependency on the last click, including its retained node ID,
       // pins the authored paragraph just as a dependency on the first does.
       const start = i + 1 - count;
       if (groups.children.slice(start, i + 1).some((node: Node) => node.kind !== 'element' || referenced(node))) return timing;
       groups.children.splice(start, count - 1);
       i -= count - 1;
-      for (const target of step.targets) target.children = [];
-      set(step.effect, 'bldLvl');
+      if (bounded) {
+        boundedBuilds.add(read(step.effect, 'id'));
+        for (const target of step.targets) set(first(first(target, 'txEl'), 'pRg'), 'st', String(range.to - count + 1));
+      } else {
+        for (const target of step.targets) target.children = [];
+        set(step.effect, 'bldLvl');
+      }
       changed = true;
     }
   }
   if (!changed) return timing;
   const check = cloneOoxmlNode(logical);
-  writeParagraphClicks(check, shapes);
-  return isDeepStrictEqual(check, timing) ? logical : timing;
+  writeParagraphClicks(check, shapes, boundedBuilds);
+  if (!isDeepStrictEqual(check, timing)) return timing;
+  for (const id of boundedBuilds) boundedIds.add(id);
+  return logical;
 }
