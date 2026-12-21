@@ -4,7 +4,7 @@ import type { DocumentReviews } from './compatibility/index.js';
 import {readRecipientWorksheet} from './word-merge-files.js';
 import {saveNewWordFiles} from './word-output-files.js';
 import {saveWordPictures} from './word-pictures.js';
-import { type Binding, DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
+import { type Binding, DocumentSessions, astRequest, branchHistory, editFingerprint, historyNode } from './document-session.js';
 import { docxSelection, docxRevisionConflict, type DocxSelection } from './docx-history.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
 import { commandKind, type DocumentHandlers } from '@mokrew/contracts/document-tools';
@@ -22,7 +22,7 @@ import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wo
 import type { WordSourceVersions } from '@mokrew/contracts/document-version';
 import type { Trait } from '@mokrew/trait';
 export type { Format } from '@mokrew/contracts/document-engine';
-import { createHash, hash as cryptoHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import { WorkbookPresence } from './sheet-presence.js';
 import { compileWorksheetOutput } from './xlsx-output.js';
@@ -1827,7 +1827,7 @@ export class Documents {
     if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 256 || !Number.isSafeInteger(revision))
       throw new Error('请提供有效的 Word 请求 ID 和文档版本');
     const key = JSON.stringify([fromAgent, owner, requestId]);
-    const digest = versionOf(Buffer.from(JSON.stringify([revision, args.command, args.direction, args.replaceWordPaste, args.typingGroup])));
+    const digest = editFingerprint([revision, args.command, args.direction, args.replaceWordPaste, args.typingGroup]);
     let cache = this.docxRequests.get(id);
     if (!cache) this.docxRequests.set(id, cache = new Map());
     const prior = cache.get(key);
@@ -1870,7 +1870,7 @@ export class Documents {
     // A replay can legitimately carry an earlier revision. For a new ID
     // let changeDocument reject a stale revision before reserving a slot.
     if (!prior && args.revision !== entry.revision) return perform();
-    const hash = cryptoHash('sha256', JSON.stringify([fromAgent, args.revision, args.enterEdit === true, args.direction, args.command]), 'hex');
+    const hash = editFingerprint([fromAgent, args.revision, args.enterEdit === true, args.direction, args.command]);
     if (prior) {
       if (prior.hash !== hash) throw new Error('该请求标识已用于其他操作');
       return structuredClone(await prior.result);

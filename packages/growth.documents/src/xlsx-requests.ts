@@ -1,13 +1,7 @@
-import { createHash } from 'node:crypto';
+import { editFingerprint } from './document-session.js';
 
 type Fields = Record<string, unknown>;
 type Receipt = { fingerprint: string; result: Promise<unknown>; done: boolean };
-
-function canonical(_key:string, value:unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const fields = value as Fields;
-  return Object.fromEntries(Object.keys(fields).sort().map(key => [key,fields[key]]));
-}
 
 // Per-document receipts, bounded to the last 128 successful requests. Eviction
 // never allows an old write through: the original revision remains mandatory.
@@ -20,9 +14,9 @@ export class WorkbookRequests {
       || Number(args.revision) < 0) throw new Error('请提交工作簿 revision 和 1 至 128 字符的 requestId');
     const requests = this.documents.get(id) ?? new Map<string,Receipt>();
     this.documents.set(id,requests);
-    const fingerprint = createHash('sha256').update(JSON.stringify({
+    const fingerprint = editFingerprint({
       agent, revision:args.revision, command:args.command, direction:args.direction, editOnApply:args.editOnApply,
-    },canonical)).digest('hex');
+    });
     const previous = requests.get(key);
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw Object.assign(new Error('工作簿请求 requestId 已用于其他修改'),

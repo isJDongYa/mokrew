@@ -16,7 +16,9 @@ export function branchHistory(entry: History, cursor: number): string[] {
 }
 
 type Replay = { fingerprint: string; response: Promise<unknown> };
-function fingerprint(value: unknown): string {
+// Object key order can change during transport. Keep list order, including
+// the sequence of commands in a batch, as part of the request identity.
+export function editFingerprint(value: unknown): string {
   const json = JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
   return createHash('sha256').update(json).digest('hex');
@@ -95,7 +97,7 @@ export class DocumentSessions<TBinding extends Binding = Binding> {
     if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 256 || !Number.isSafeInteger(args.revision))
       throw new Error('请提供有效的请求标识与预期修订');
     const key = JSON.stringify([agent, requestId]);
-    const hash = fingerprint([args.revision, args.direction, args.command, args.edit]);
+    const hash = editFingerprint([args.revision, args.direction, args.command, args.edit]);
     const ledger = this.requests.get(id) ?? new Map<string, Replay>();
     const prior = ledger.get(key);
     if (prior) {

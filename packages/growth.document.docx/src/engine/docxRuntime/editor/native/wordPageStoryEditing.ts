@@ -19,7 +19,7 @@ import {
 } from './wordDocumentEditor.part09.js';
 
 import { insertWordSetting } from './wordSettingsOrder.js';
-import { writeWordTextSelectionEdit } from './wordTextSelection.js';
+import { checkWordStoryRange, writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange } from './runFormatting.js';
 import { patchParagraphFormat } from './wordDocumentEditor.part05.js';
 
@@ -151,6 +151,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     if (format) {
       if (!formatWordRunRange(storyContext, paragraph, { startOffset, endOffset, format }, false)) return;
     } else {
+      checkWordStoryRange(paragraph, startOffset, endOffset);
       writeWordTextSelectionEdit(storyContext, {
         kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection',
         startOffset, endOffset, expectedLength, text, runs:command.runs, styleMode:command.styleMode,

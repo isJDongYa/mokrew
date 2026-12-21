@@ -19,7 +19,7 @@ import { wordShapeTextNode } from '../../ast/shapeLabel.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
 import { randomWordId, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine, findAncestor, findParent } from './wordDocumentEditor.part09.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
-import { writeWordTextSelectionEdit } from './wordTextSelection.js';
+import { checkWordStoryRange, writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange, patchRunProperties } from './runFormatting.js';
 
 const shapeNamespace = OOXML_NAMESPACE.wordprocessingShape;
@@ -71,6 +71,8 @@ export function writeWordTextBoxCommand(context, command) {
                   !['rPr','t','tab','br','cr'].includes(c.name.localName))))))
               throw new Error('所选文本框范围内有暂不支持合并的对象');
             const suffix=paragraphs[end];
+            checkWordStoryRange(paragraph, command.startOffset);
+            checkWordStoryRange(suffix, command.endOffset);
             const length=wordVisibleTextLength(paragraph);
             if(command.endOffset!==0)writeWordTextSelectionEdit(context,{kind:'word.editTextSelection',
               startOffset:0,endOffset:command.endOffset,text:''},suffix);
@@ -84,9 +86,12 @@ export function writeWordTextBoxCommand(context, command) {
         }
         if(command.guide!==undefined)writeWordTextSelectionEdit(context,{...command,kind:'word.setPhoneticGuide'},paragraph);
         else if (command.format) formatWordRunRange(context, paragraph, command, false);
-        else writeWordTextSelectionEdit(context, { ...command,
-            expectedLength:command.expectedLength??wordVisibleTextLength(paragraph),
-            kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection' }, paragraph);
+        else {
+            checkWordStoryRange(paragraph, command.startOffset, command.endOffset);
+            writeWordTextSelectionEdit(context, { ...command,
+                expectedLength:command.expectedLength??wordVisibleTextLength(paragraph),
+                kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection' }, paragraph);
+        }
         return;
     }
     if (command.kind === 'word.setTextBoxText') {

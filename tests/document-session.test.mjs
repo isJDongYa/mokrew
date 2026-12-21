@@ -71,6 +71,27 @@ test('an expired callback cannot cross a rebind or a revision, closing drains wr
   await assert.rejects(sessions.run('A',async () => 1), /关闭/u);
 });
 
+test('edit retries ignore field order but preserve command sequence, values and revision', async () => {
+  const sessions = new DocumentSessions(() => undefined);
+  const command = { kind: 'document.batch', commands: [
+    { kind: 'op', bounds: { x: 1, y: 2 } }, { kind: 'op', bounds: { x: 3, y: 4 } },
+  ] };
+  const input = { revision: 3, command, requestId: 'batch' };
+  const reordered = { commands: [{ bounds: { y: 2, x: 1 }, kind: 'op' }, command.commands[1]], kind: command.kind };
+  let writes = 0;
+  const run = async args => sessions.edit('a', args, true, async () => ({ cursor: ++writes }));
+  const [first, replay] = await Promise.all([run(input), run({ ...input, command: reordered })]);
+  assert.deepEqual(first, { cursor: 1 });
+  assert.deepEqual(replay, first);
+  assert.notEqual(first, replay);
+  await assert.rejects(run({ ...input, revision: 4 }));
+  await assert.rejects(run({ ...input, command: { ...command, commands: command.commands.toReversed() } }));
+  await assert.rejects(run({ ...input, command: { ...command, commands: [command.commands[0], command.commands[0]] } }));
+  assert.deepEqual(await run(input), first);
+  assert.equal(writes, 1);
+  await sessions.drain();
+});
+
 test('only a correlated save may publish, even before a first save or after a failed compile', async t => {
   const accepted = [];
   let broken = false;
@@ -216,8 +237,16 @@ for (const format of ['docx','xlsx','pptx','pdf']) test(format+' isolated engine
   await call('command', input);
   const first = await call('status');
   await call('command',input);
-  assert.equal((await call('status')).revision,first.revision);
+  // The same JSON object can return through another transport with its keys
+  // in a different order. A different value still conflicts with this ID.
+  const reordered = Object.fromEntries(Object.entries(input.command).reverse());
+  await call('command', { ...input, command: reordered });
   await assert.rejects(call('command',{...input,command:command('second')}));
+  const replay = await call('status');
+  assert.equal(replay.revision, first.revision);
+  assert.equal(replay.cursor, first.cursor);
+  assert.equal(replay.historyNode, first.historyNode);
+  assert.equal(digest(), original);
   const selector = format==='xlsx' ? {xlsx:{scope:'cell',sheetId:sheet,cell:'A1'}} : {};
   const live = await invoke('document_read',{id,...selector});
   const disk = await invoke('document_read',{path,...selector});

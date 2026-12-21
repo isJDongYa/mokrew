@@ -47,7 +47,7 @@ import { pairedTextBoxLayout } from '../../compatibility/textBoxLayout.js';
 import { setWordShapeText } from './wordTextBoxEditing.js';
 import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline, setWordShapeFill } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
-import { writeWordTextSelectionEdit } from './wordTextSelection.js';
+import { checkWordStoryRange, writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange } from './runFormatting.js';
 import { wordTableCellSpan, wordTableRowGrid } from '../../wordTableGrid.js';
 import { insertWordBookmark, splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
@@ -939,6 +939,7 @@ function updateWordNote(entries, documentPartPath, context, command) {
             if (!formatWordRunRange(story, paragraph, command, false)) return;
         } else {
             const kind = command.split ? 'word.splitAtSelection' : 'word.editTextSelection';
+            checkWordStoryRange(paragraph, command.startOffset, command.endOffset);
             const previous = wordVisibleTextLength(paragraph);
             writeWordTextSelectionEdit(story, { expectedLength: previous, ...command, kind }, paragraph);
             if (command.attached !== undefined) {

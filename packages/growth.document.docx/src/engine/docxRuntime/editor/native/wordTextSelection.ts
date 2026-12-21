@@ -27,6 +27,34 @@ export const isWordTextSelectionEdit = command => kinds.has(command.kind);
 
 const simpleLink = node => node?.kind === 'element' && isWord(node, 'hyperlink') && childOoxmlElements(node).every(plainRun);
 const plainInsertion = node => node?.kind === 'element' && isWord(node, 'ins') && childOoxmlElements(node).every(plainRun);
+
+// Story offsets count visible UTF-16 units. Formatting can split one grapheme
+// into several runs. Field boundaries and embedded objects interrupt that text.
+export function checkWordStoryRange(paragraph, ...offsets) {
+  let base = 0, text = '';
+  function flush() {
+    for (const offset of offsets) {
+      if (offset > base && offset < base + text.length && !graphemeBoundary(text, offset - base))
+        throw new RangeError('Word range splits a grapheme cluster');
+    }
+    base += text.length;
+    text = '';
+  }
+  function visit(parent) {
+    for (const node of childOoxmlElements(parent)) {
+      if (isWord(node, 't')) text += wordVisibleTextValue(node);
+      else if (isWord(node, 'r') || simpleLink(node) || plainInsertion(node)) visit(node);
+      else if (!isWord(node, 'pPr') && !isWord(node, 'rPr') && !proofMarker(node) && !permissionMarker(node)
+        && !annotationBoundaries.some(name => isWord(node, name))) {
+        flush();
+        base += wordVisibleTextLength(node);
+      }
+    }
+  }
+  visit(paragraph);
+  flush();
+}
+
 function textChildren(paragraph, allowAnnotations = false, preserveObjects = false, allowLinks = false, keepAnchors = false, besideChanges = false, allowProof = false) {
   const props = directWordChild(paragraph, 'pPr');
   if (directWordChild(props ?? { children: [] }, 'pPrChange') || !preserveObjects && childOoxmlElements(paragraph)
