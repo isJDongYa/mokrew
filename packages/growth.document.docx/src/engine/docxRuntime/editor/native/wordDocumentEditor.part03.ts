@@ -1273,7 +1273,15 @@ function checkInlineMoveRanges(context, paragraph, fromSource, toTarget, command
         // Reordering entirely inside one bookmark keeps its extent. Leave
         // either coincident edge at its original position, outside the cut.
         if (!comment && fromSource && toTarget && start <= startOffset && endOffset <= end
-            && start < targetOffset && targetOffset < end) {
+            && start <= targetOffset && targetOffset < end) {
+            // A drop on an unshared start stays inside. A drop on the end
+            // can shorten the bookmark, so keep the existing refusal there.
+            if (start === targetOffset) {
+                for (const other of ranges.values()) {
+                    if (other.startNode === startNode) continue;
+                    if (other.start <= (other.comment ? start : end) && start <= other.end) invalid();
+                }
+            }
             fixed.add(startNode);
             fixed.add(endNode);
             continue;

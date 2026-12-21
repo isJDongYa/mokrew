@@ -242,7 +242,7 @@ test('WC-002 drag a complete bookmark to a downstream pre-deletion offset',()=>c
     }};
   }));
 
-for (const [from,to,drop,result] of [[1,3,6,'cdeabf'],[5,7,2,'aefbcd'],[2,4,6,'adebcf']]) {
+for (const [from,to,drop,result] of [[1,3,6,'cdeabf'],[5,7,2,'aefbcd'],[2,4,6,'adebcf'],[3,5,1,'cdabef']]) {
   const ref='<w:fldSimple w:instr=" REF Spot ">'+run('abcdef')+'</w:fldSimple>';
   test('WC-002 keep a containing bookmark fixed when moving from '+from,()=>cycle('WC-002-within-'+from,'D011',
     prepend('D011',p(run('X')+mark+run('abcdef')+end+run('Z'))+p(link(run('See'))+ref)),
@@ -250,6 +250,7 @@ for (const [from,to,drop,result] of [[1,3,6,'cdeabf'],[5,7,2,'aefbcd'],[2,4,6,'a
       const id=ids[0].id,bookmark=original.bookmarks.find(b=>b.name==='Spot');
       assert.equal(bookmark.id,'344');
       assert.deepEqual(spot(original,'abcdef'),[1,7]);
+      if(to<7)await reject(move(id,from,to,7),/bookmark/u);
       await reject(move(id,from,to,8),/bookmark/u);
       await reject(move(id,from,to,0),/bookmark/u);
       await reject(move(id,from,to,1,ids[1].id),/bookmark/u);
@@ -266,6 +267,37 @@ for (const [from,to,drop,result] of [[1,3,6,'cdeabf'],[5,7,2,'aefbcd'],[2,4,6,'a
       }};
     }));
 }
+
+test('WC-002 drop at position zero of an isolated bookmark',()=>cycle('WC-002-origin','D011',
+  prepend('D011',p(mark.replace('Spot','_GoBack')+run('abcdef')+end+run('Z'))),
+  async({ids,original,reject})=>{
+    const id=ids[0].id,bookmark=original.bookmarks.find(b=>b.id==='344');
+    assert.equal(bookmark.name,'_GoBack');
+    assert.deepEqual([bookmark.startOffset,bookmark.endOffset],[0,6]);
+    await reject(move(id,1,3,6),/bookmark/u);
+    return {command:move(id,1,3,0),verify(w){
+      assert.equal(w.blocks[0].text,'bcadefZ');
+      assert.deepEqual(w.bookmarks,original.bookmarks);
+      return {target:id,bookmark:bookmark.id};
+    }};
+  }));
+
+test('WC-002 refuse drops onto an ambiguous bookmark start',async()=>{
+  const second='<w:bookmarkStart w:id="345" w:name="Other"/>';
+  const close='<w:bookmarkEnd w:id="345"/>';
+  const content=mark+run('abcdef')+end;
+  for (const [key,body] of [
+    ['coincident',run('X')+second+content+close],
+    ['nested',second+run('X')+content+close],
+    ['adjacent',second+run('X')+close+content],
+    ['collapsed',run('X')+second+close+content],
+    ['crossing',second+run('X')+mark+run('a')+close+run('bcdef')+end],
+  ]) {
+    await cycle('WC-002-edge-'+key,'D011',prepend('D011',p(body)),async({ids,reject})=>{
+      await reject(move(ids[0].id,3,5,1),/bookmark/u);
+    });
+  }
+});
 
 test('WC-002 move a comment and inner bookmark within two enclosing bookmarks',()=>cycle('WC-002-nested','D012',
   variant('D012',x=>x.replace('<w:commentRangeStart w:id="0"/>',mark+'<w:bookmarkStart w:id="345" w:name="Outer"/><w:commentRangeStart w:id="0"/>')
