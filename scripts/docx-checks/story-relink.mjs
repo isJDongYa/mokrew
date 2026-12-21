@@ -145,6 +145,66 @@ for(const mode of ['first','inherited','shared','locked','empty']){
   console.log(mode,'scope OK');
 }
 
+// A first-page picture belongs to the local story. Explicitly discarding
+// that story must retire just its last private resource, in either compiler.
+const {compileDocxArchive}=await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+const {readDocxArchive}=await installed('growth.document.docx/dist/engine/docxRuntime/opc/archiveLimits.js');
+const fileName='docx-72-berth-route.png', pictureFile=join(checkFiles.fixtures,fileName);
+const image=readFileSync(pictureFile), media='word/media/'+fileName;
+const picture={fileName,mimeType:'image/png',width:68,height:36,base64:image.toString('base64')};
+audit.images=[];
+for(const mode of ['private','clear','footer','plain-link','shared-picture','other-owner','old-orphan','nested-owner']){
+  const story=mode==='footer'?'footer':'header',sectionId='word:section:1';
+  const base={kind:'word.editPageStory',sectionId,story,type:'first'};
+  const seed=open(name,source);
+  assert.ok(seed.apply({...base,action:'independent'}).changed);
+  const draw={...base,action:'decorate',paragraph:0,picture};
+  assert.ok(seed.apply(draw).changed);
+  if(mode==='shared-picture')assert.ok(seed.apply({...draw,sectionId:'word:section:0'}).changed);
+  const owner=seed.ast().word.sections[1][story+'s'].find(h=>h.type==='first').partPath;
+  const ownerRels='word/_rels/'+owner.slice(5)+'.rels';
+  const entries=unzipSync(seed.save());seed.close();
+  assert.equal(hash(entries[media]),hash(image));
+  assert.ok(strFromU8(entries[ownerRels]).includes('media/'+fileName));
+  const old='word/archive/'+fileName, child='word/media/_rels/'+fileName+'.rels';
+  if(mode==='old-orphan')entries[old]=entries[media];
+  if(mode==='other-owner'||mode==='nested-owner'){
+    entries[mode==='other-owner'?extra:child]=strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      +'<Relationship Id="rAlias" Type="urn:fixture:retain" Target="'+(mode==='other-owner'?'media/'+fileName+'#view':'../header1.xml')+'"/></Relationships>');
+  }
+  const input=copy('image-'+mode+'-input',zipSync(entries));
+  const s=open(name,input),before=s.ast();
+  const command=mode==='clear'?{...base,action:'clearStory'}:{...base,action:'link',...(mode==='plain-link'?{}:{discardDetached:true})};
+  assert.ok(s.apply(command).changed);
+  const after=s.ast(),keep=mode==='plain-link',keepMedia=keep||['shared-picture','other-owner','nested-owner'].includes(mode);
+  const check=bytes=>{
+    const parts=unzipSync(bytes);
+    for(const p of [owner,ownerRels])assert.equal(!!parts[p],keep,p);
+    assert.equal(!!parts[media],keepMedia,mode);
+    if(keepMedia)assert.equal(hash(parts[media]),hash(image));
+    if(mode==='old-orphan')assert.equal(hash(parts[old]),hash(image));
+    if(mode==='other-owner'||mode==='nested-owner'){
+      const retained=mode==='other-owner'?extra:child;
+      assert.ok(strFromU8(parts[retained]).includes('urn:fixture:retain'));
+    }
+  };
+  check(s.serialize());
+  assert.ok(s.undo());assert.equal(s.ast(),before);assert.deepEqual(s.serialize(),input);
+  assert.ok(s.redo());assert.equal(s.ast(),after);
+  const compressed=new Map(),initial=readDocxArchive(input,undefined,undefined,(p,r)=>compressed.set(p,r));
+  const results={};
+  for(const compiler of ['incremental','full']){
+    const bytes=compileDocxArchive(after,s.entries(),compiler,{entries:initial,compressed});
+    check(bytes);
+    const cold=open(name,bytes);check(cold.save());cold.close();
+    results[compiler]=hash(bytes);
+  }
+  const saved=copy('image-'+mode,s.save());check(saved);s.close();
+  audit.images.push({mode,owner,keep,keepMedia,input:hash(input),saved:hash(saved),...results});
+  console.log('image',mode,'OK');
+}
+assert.equal(hash(readFileSync(pictureFile)),hash(image));
+
 assert.equal(hash(readFileSync(file)),audit.source);
 assert.equal(build(),audit.build);
 writeFileSync(join(out,'story-relink.json'),JSON.stringify(audit,null,2)+'\n');

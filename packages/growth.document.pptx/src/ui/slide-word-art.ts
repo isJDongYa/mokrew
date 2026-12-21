@@ -3,6 +3,7 @@ import { numeric, object, records, stringValue } from '@mokrew/contracts/field-v
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { shapePaint } from './slide-shape-geometry.js';
+import { slideTextOutlineWidth } from './slide-text-paint.js';
 import { paintSvgTextEffects } from './slide-text-effects.js';
 
 export const slideTextWarps: readonly OfficeOption[] = [
@@ -52,9 +53,10 @@ function appendRuns(container: SVGTextElement | SVGTextPathElement, paragraph: F
       fill: shapePaint(defs, object(format.textPaint), width, height, 0, resource, stringValue(format.color) || fallbackColor, 1),
     });
     const outline = object(format.textOutline);
-    if (outline.kind && outline.kind !== 'none' && numeric(outline.width) > 0) {
+    const strokeWidth = slideTextOutlineWidth(outline);
+    if (outline.kind && strokeWidth > 0) {
       glyphs.setAttribute('stroke', shapePaint(defs, outline, width, height, 0, resource, 'none', 1));
-      glyphs.setAttribute('stroke-width', String(outline.width));
+      glyphs.setAttribute('stroke-width', String(strokeWidth));
       glyphs.setAttribute('paint-order', 'stroke fill');
     }
     if (numeric(format.spacing)) glyphs.setAttribute('letter-spacing', String(numeric(format.spacing)));

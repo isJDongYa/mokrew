@@ -239,6 +239,7 @@ export function editDocxParts(
   };
   const partChanges = {
     importCache,
+    sourcePackage: ast.container,
     documentPart: ast.mainPart.path,
     numberingPart: ast.word?.numbering?.partPath,
     tableSettings: ast.word?.settings,

@@ -127,3 +127,33 @@ test('PPTX-E147/E148/E149/E150 amend only native DrawingML character styling wit
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'pptx-76-native-character-paint-reopened.pptx'), bytes);
 });
+
+test('PPTX-E150 preserves missing, zero and explicit character stroke widths through ordinary edits', () => {
+  for (const width of [undefined, 0, .75, 2]) {
+    const outline = { kind: 'solid', color: '#7030A0', ...(width === undefined ? {} : { width }) };
+    const session = open(original);
+    let bytes;
+    try {
+      change(session, 4, { textOutline: outline });
+      const line = () => runs(session, 4)[0].textOutline;
+      assert.equal(line().width, width);
+      change(session, 4, { italic: !runs(session, 4)[0].italic });
+      assert.equal(line().width, width);
+      session.undo();
+      assert.equal(line().width, width);
+      session.redo();
+      bytes = session.serialize();
+    } finally { session.close(); }
+    const page = Buffer.from(checkSchema(bytes, [4])['ppt/slides/slide4.xml']).toString();
+    const tag = page.match(/<a:rPr[^>]*><a:ln\b([^>]*)>/u)?.[1];
+    assert.ok(tag !== undefined);
+    assert.equal(tag.match(/\bw="(\d+)"/u)?.[1], width === undefined ? undefined : String(width * 12700));
+    const reopened = open(bytes);
+    try {
+      const line = runs(reopened, 4)[0].textOutline;
+      assert.equal(line.width, width);
+      assert.equal(Object.hasOwn(line, 'width'), width !== undefined);
+      assert.equal(line.color, outline.color);
+    } finally { reopened.close(); }
+  }
+});

@@ -31,6 +31,7 @@ import { slidePictureResources, slideSvgFile } from './slide-picture-sources.js'
 import { button, element, field as controlField, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { openSlideContentPicker, openSlideLayoutPicker, slideContentInsertions } from './slide-insert-pickers.js';
+import { slideTextOutlineWidth } from './slide-text-paint.js';
 import { slideShapeOutline } from './slide-shape-outline.js';
 import { type SlideColor } from './slide-color-picker.js';
 import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
@@ -572,7 +573,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       tools.dispatch(formatText({ textPaint: { kind: 'image', mimeType: data.mime, dataBase64: data.base64 } })!)), { disabled: !canFormat });
   const outline = tools.form(['文字轮廓', 'Text outline'], 'pen-tool', [
     field('color', ['轮廓颜色', 'Outline color'], solidColor(characterOutline.color) || '#420d25', 'color'),
-    field('width', ['轮廓粗细（pt）', 'Outline width (pt)'], String(numeric(characterOutline.width) || 1.5), 'number'),
+    field('width', ['轮廓粗细（pt）', 'Outline width (pt)'], String(slideTextOutlineWidth(characterOutline, 1.5)), 'number'),
   ], canFormat ? ({ color, width }) => formatText({ textOutline: { kind: 'solid', color, width: Number(width) } })! : undefined);
   const textBoxProperties = object(textBody.properties);
   const authoredTextEffects = records(firstFormat.textEffects);
@@ -1138,7 +1139,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     return controls;
   };
   const textStrokeColor = () => {
-    const width=numeric(characterOutline.width) || 1;
+    const width = characterOutline.kind === 'solid' ? characterOutline.width : numeric(characterOutline.width) || 1;
     const control = colorControl(['文字轮廓颜色','Text outline color'],solidColor(characterOutline.color),
       canFormat ? color=>applyFormat({textOutline:{kind:'solid',color,width}}) : undefined,'pen-tool',{
         current:slidePaletteColor(characterOutline), text:true, transparency:true,
@@ -2841,6 +2842,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         return { kind: 'document.batch', commands: textCells.map(cell => shapeCommand('formatTextRange', { cellId: cell.id, style })) };
       };
       const tableOutline = object(cellFormats[0]?.textOutline);
+      const tableOutlineWidth = String(slideTextOutlineWidth(tableOutline, 1));
       const setTableText = (caption:Caption, glyph:string, fields:OfficeField[],
         style:(values:Record<string,string>) => Fields) => tools.form(caption,glyph,fields,
           canStyleTableText ? values => tableTextStyle(style(values))! : undefined, 'position',
@@ -2854,7 +2856,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             canStyleTableText ? color => runCommand(tableTextStyle({color})) : undefined, 'type'),
           setTableText(['文字轮廓','Text outline'],'pen-tool',[
             field('color',['轮廓颜色','Outline color'],solidColor(tableOutline.color)||'#420d25','color'),
-            field('width',['轮廓粗细（pt）','Outline width (pt)'],String(numeric(tableOutline.width)||1),'number'),
+            field('width',['轮廓粗细（pt）','Outline width (pt)'],tableOutlineWidth,'number'),
           ], values=>({textOutline:{kind:'solid',color:values.color,width:Number(values.width)}})),
           tools.command(['清除艺术字样式','Clear WordArt style'],'eraser',clearWordArt),
         ], [
@@ -2872,7 +2874,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           setTableText(['更多艺术字设置','More WordArt settings'],'sliders-horizontal',[
             field('fill',['文字填充','Text fill'],solidColor(cellFormats[0]?.color)||'#27679d','color'),
             field('edge',['文字轮廓','Text outline'],solidColor(tableOutline.color)||'#133e67','color'),
-            field('width',['轮廓粗细（pt）','Outline width (pt)'],String(numeric(tableOutline.width)||1),'number'),
+            field('width',['轮廓粗细（pt）','Outline width (pt)'],tableOutlineWidth,'number'),
           ], values=>({color:values.fill,textOutline:{kind:'solid',color:values.edge,width:Number(values.width)}})),
         ]));
       for (const control of tableTextTools.controls) {

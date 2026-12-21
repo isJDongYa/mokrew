@@ -15,7 +15,7 @@ import { createRun, existingNamespacePrefix, insertWordPropertyChild, stableName
 import {
   attribute, directWordChild, ensureContentTypeOverride, ensureNamespace, ensurePartRelationship, ensureWordChild, isWord,
   nextWordStoryPartPath, relationshipPartPath, relationshipTargetById, removeNode, setElementText, wordAttribute, wordElement,
-  wordRelationshipNamespace, partRelationshipById, removePartRelationship,
+  wordRelationshipNamespace, partRelationshipById, removePartRelationship, visit,
 } from './wordDocumentEditor.part09.js';
 
 import { insertWordSetting } from './wordSettingsOrder.js';
@@ -226,6 +226,33 @@ function retireStoryReference(documentPartPath, context, story, id) {
   if (!root || !isWord(root, story === 'header' ? 'hdr' : 'ftr')) return;
   removePartRelationship(parts, documentPartPath, id);
   removePartIfUnreferenced(parts, path);
+  if (!parts.has(path)) retireStoryImages(parts, path, root, wordRelationshipNamespace(context));
+}
+
+// The removed story's relationships still exist in the input AST. Only
+// collect images it actually embedded. Other parts (including unrecognised
+// relationships and fallback owners) are checked against the current draft.
+function retireStoryImages(parts, path, root, namespace) {
+  const model = parts.sourcePackage;
+  const owner = model.relationshipSets.find(set => set.sourcePart === path);
+  if (!owner) return;
+  const ids = new Set();
+  visit(root, node => {
+    const { namespaceUri, localName } = node.name;
+    if ((localName === 'blip' && [OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].includes(namespaceUri))
+        || (localName === 'svgBlip' && namespaceUri === OOXML_NAMESPACE.drawingSvg))
+      ids.add(getOoxmlAttribute(node, namespace, 'embed'));
+    if (namespaceUri === OOXML_NAMESPACE.vml && (localName === 'imagedata' || localName === 'fill'))
+      ids.add(getOoxmlAttribute(node, namespace, 'id'));
+  });
+  const targets = new Set(owner.relationships.filter(rel => rel.targetMode === 'Internal'
+    && rel.type === namespace + '/image' && ids.has(rel.id)).map(rel => rel.resolvedTarget));
+  if (!targets.size) return;
+  for (const part of model.parts) {
+    if (targets.has(part.path) && part.contentType?.startsWith('image/')
+        && !model.relationshipSets.some(set => set.sourcePart === part.path))
+      removePartIfUnreferenced(parts, part.path);
+  }
 }
 
 function pageStorySections(context) {

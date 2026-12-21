@@ -1226,11 +1226,12 @@ function parseRelativeRectangle(node, fallback = 0) {
 function parseLine(shapeProperties, theme, localName = 'ln', context = undefined) {
   const line = firstChild(shapeProperties, localName);
   if (!line) return undefined;
+  const width = attribute(line, 'w');
   const dash = firstChild(line, 'prstDash');
   const customDash = firstChild(line, 'custDash');
   const join = elementChildren(line).find(child => ['round', 'bevel', 'miter'].includes(child.name.localName));
   return Object.freeze(compact({
-    width: emuPoints(attribute(line, 'w')) ?? 0,
+    width: context?.textOutline && width === undefined ? undefined : emuPoints(width) ?? 0,
     // Cell borders keep their declared fields for the table style cascade.
     alignment: attribute(line, 'algn') ?? (context?.tablePaint ? undefined : 'ctr'),
     cap: attribute(line, 'cap'),
@@ -1584,7 +1585,7 @@ function parseTextCharacterProperties(properties, theme, relationshipMap, source
     color: fill?.color,
     transparency: fill?.transparency,
     textPaint: fill,
-    textOutline: parseLine(properties, theme),
+    textOutline: parseLine(properties, theme, 'ln', { textOutline: true }),
     textEffects: firstChild(properties, 'effectLst') ? parseEffects(properties, theme) : undefined,
     highlight: highlight.color,
     hyperlink: clickAction?.kind === 'external' || clickAction?.kind === 'slide' ? Object.freeze({

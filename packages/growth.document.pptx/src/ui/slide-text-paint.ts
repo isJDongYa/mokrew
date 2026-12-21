@@ -1,7 +1,15 @@
-import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import { numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideBackgroundPattern } from './slide-shape-geometry.js';
 import { slidePaintCss } from './slide-background.js';
+
+// A solid glyph stroke with no authored width paints as a hairline.
+// Keep this display default out of the editable line, including on recolor.
+export function slideTextOutlineWidth(line: Fields, initial = 0): number {
+  if (line.kind === 'none') return initial;
+  if (line.width !== undefined) return numeric(line.width);
+  return line.kind === 'solid' && solidColor(line.color) ? .75 : initial;
+}
 
 const pending = new WeakMap<HTMLElement, Promise<void>>();
 export function paintSlideText(segment: HTMLElement, style: Fields, pointSize: (points: number) => string,
@@ -9,8 +17,9 @@ export function paintSlideText(segment: HTMLElement, style: Fields, pointSize: (
   const paint = object(style.textPaint);
   const outline = object(style.textOutline);
   const stroke = slidePaintCss(outline);
-  if (stroke && outline.kind !== 'none' && numeric(outline.width) > 0) {
-    segment.style.setProperty('-webkit-text-stroke', pointSize(numeric(outline.width)) + ' ' + stroke);
+  const width = slideTextOutlineWidth(outline);
+  if (stroke && width > 0) {
+    segment.style.setProperty('-webkit-text-stroke', pointSize(width) + ' ' + stroke);
     segment.style.setProperty('paint-order', 'stroke fill');
   }
   if (paint.kind === 'none' || paint.kind === 'solid') {
