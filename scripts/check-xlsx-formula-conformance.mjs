@@ -933,3 +933,52 @@ for (const file of process.argv.slice(2)) {
     }
   });
 }
+
+test('A resolved branch cannot replace the stored result of an unavailable branch',()=>{
+  const part='xl/worksheets/sheet1.xml',build=blank(name,options);
+  const cached=['#NAME?',true,42,'vendor result'];
+  const fallback=['_xludf.TEMP(1)','ISERROR(_xludf.TEMP(2))','_xludf.MEASURE(3)','_xludf.TEXTRESULT(4)'];
+  const refs=['B1','C1','D1','E1'];
+  const unknown=fallback.map(fn=>'IF(A1=0,0,'+fn+')');
+  let data;
+  try{
+    batch(build,set('A1',1),...['#NAME?','TRUE','42','"vendor result"'].map((v,i)=>formula(refs[i],'IF(A1=0,0,'+v+')')),
+      formula('F1','D1+1'));
+    const files=unzipSync(build.serialize());
+    let xml=Buffer.from(files[part]).toString();
+    for(const [i,r]of refs.entries()){
+      const old=read(build,r).formula.text;
+      assert.ok(xml.includes('<f>'+old+'</f>'),old);
+      xml=xml.replace('<f>'+old+'</f>','<f>'+unknown[i]+'</f>');
+    }
+    assert.ok(xml.includes('<v>42</v>'));
+    files[part]=Buffer.from(xml.replace('<v>42</v>','<v>42.000</v>'));
+    data=Buffer.from(zipSync(files));
+  }finally{build.close()}
+  const verify=(doc,bytes)=>{
+    if(bytes)assert.ok(Buffer.from(unzipSync(bytes)[part]).toString().includes('<v>42.000</v>'));
+    assert.deepEqual(values(doc,'B1 C1 D1 E1 F1'),[...cached,43]);
+    for(const [i,r]of refs.entries()){
+      const c=read(doc,r);
+      assert.equal(c.formula.text,unknown[i]);
+      assert.equal(c.resultSource,'part-cache',r);
+      assert.equal(c.calculationIssue.state,'cached',r);
+    }
+  };
+  const t=open(name,data,options);
+  try{
+    verify(t);assert.deepEqual(Buffer.from(t.serialize()),data);
+    t.apply(set('A1',0));
+    assert.deepEqual(values(t,'B1 C1 D1 E1 F1'),[0,0,0,0,1]);
+    for(const ref of refs)assert.equal(read(t,ref).calculationIssue,undefined);
+    recalc(t);t.apply(set('A1',1));verify(t);
+    assert.ok(t.undo());assert.deepEqual(values(t,'B1 C1 D1 E1 F1'),[0,0,0,0,1]);
+    assert.ok(t.redo());verify(t);
+    roundTrip(t,verify);
+    t.apply(set('A1',0));
+    t.apply(formula('D1','IF(A1=0,77,_xludf.OTHER(1))'));
+    t.apply(set('A1',1));
+    assert.equal(read(t,'D1').value,77);
+    assert.notEqual(read(t,'D1').resultSource,'part-cache');
+  }finally{t.close()}
+});

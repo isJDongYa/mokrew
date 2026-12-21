@@ -637,7 +637,9 @@ export function createWordEditor(shell: WordEditorHost) {
       page,sections:list(obj(shell.snapshot.word).sections).map(s=>text(s.id)),
       section:wordFocus.page?wordSurface.sectionAt(wordSurface.focusElement())??page?.dataset.wordSection:page?.dataset.wordSection,
       track:obj(shell.snapshot.word).trackChanges===true,
-      enabled:shell.document?.format==='docx' && shell.document.mode==='edit' && !wordPageStatus.hidden,
+      // The session mode advances before load replaces the previous pages.
+      // Keep status rows in sync with the visible mode until controls refreshes both.
+      enabled:shell.document?.format==='docx' && mode.dataset.selected==='true' && !wordPageStatus.hidden,
     };
   },anchor=>{
     const target=anchor.dataset.wordStatus;

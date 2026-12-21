@@ -73,6 +73,21 @@ export function deriveUncachedXlsxSpillErrors(ast) {
 
 const dependencyPlans = new WeakMap();
 
+// Only a pending calculation of the same scalar formula can fall back to
+// the original part. Replacing the formula or moving it breaks that link.
+function sourceCache(key, cell, edit) {
+  if (!cell.formula || cell.formula.kind !== 'normal' || cell.formulaMembership ||
+      cell.metadata || cell.displayImage || cell.cellMetadataIndex !== undefined ||
+      cell.valueMetadataIndex !== undefined || cell.content?.fallbackCode) return;
+  if (edit) {
+    const saved = edit.sourceCache;
+    if (saved?.key === key && saved.formula === cell.formula && !edit.fieldError) return saved;
+    return;
+  }
+  if (cell.formulaResultSource || !['boolean', 'error', 'number', 'formulaString'].includes(cell.content?.kind)) return;
+  return Object.freeze({ key, formula: cell.formula, content: cell.content, storageType: cell.storageType });
+}
+
 export function recalculateXlsxAst(ast, selection, options) {
   if(independentPages(ast)) return recalculatePages(ast,selection,options);
   let plan = selection.references && selection.previousScalarAst
@@ -87,8 +102,14 @@ export function recalculateXlsxAst(ast, selection, options) {
       return content ? {...cell,content} : cell;
     })});
   }
+  const pending = new Map(ast.formulaCacheEdits.map(edit => [edit.sheetId + '!' + edit.reference, edit]));
+  const originalCache = (key, cell) => {
+    const edit = pending.get(key);
+    return edit && sourceCache(key, cell, edit);
+  };
   const calculation = calculateXlsxModel(ast.workbook, inputWorksheets, ast.sharedStrings, {
     ...options, ...selection, preserveUnavailable: true, numberFormatRanges: ast.numberFormatRanges,
+    unavailableCache: (key, cell) => originalCache(key, cell)?.content,
     bindingPlan: plan, captureBindings: next => { plan = next; },
     skipDataTables: (selection.automatic || selection.references !== undefined) && ast.workbook.calculation?.mode === 'autoNoTable',
   });
@@ -103,7 +124,6 @@ export function recalculateXlsxAst(ast, selection, options) {
   const arraysBySheet = Map.groupBy(calculation.arrayFollowers.values(), follower => follower.sheetId);
   let metadataCatalog=ast.metadataCatalog;
   const metadataEdits=[];
-  const pending = new Map(ast.formulaCacheEdits.map(edit => [edit.sheetId + '!' + edit.reference, edit]));
   const structuralChanges = [];
   const changedParts = [];
   let omittedSpill = false;
@@ -115,6 +135,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     if(sheet.pages?.formulas===0 && !whatIfTables.has(sheetId) && !arraysBySheet.has(sheetId))continue;
     const cells = new Map();
     const ranges = new Map();
+    const recovered = new Map();
     const vacated = new Set();
     let bindings;
     const whatIfEdits=whatIfTables.get(sheetId);
@@ -136,7 +157,21 @@ export function recalculateXlsxAst(ast, selection, options) {
       const key = sheetId + '!' + cell.reference;
       const follower = followerEdits.has(cell.reference);
       const dynamicRange = calculation.dynamicRanges.get(key);
-      if (!follower && !dynamicRange && (!targets.has(key) || unavailable.has(key))) continue;
+      if (!follower && !dynamicRange && !targets.has(key)) continue;
+      const nodeId = `xlsx:cell:${sheetId}:${cell.reference}`;
+      if (!follower && !dynamicRange && unavailable.has(key)) {
+        const saved = originalCache(key, cell);
+        if (saved) {
+          // Discard just this overlay. The compiler can keep the original
+          // value, storage type and lexical form in the source part.
+          pending.delete(key);
+          recovered.set(cell.reference, saved);
+          cells.set(cell.reference, calculation.results.get(key));
+          structuralChanges.push(Object.freeze({ kind: 'property', nodeId,
+            property: 'formulaCache', before: cell.content, after: saved.content }));
+        }
+        continue;
+      }
       const result = follower ? followerEdits.get(cell.reference) : calculation.results.get(key);
       const content = result.kind === 'text' ? { kind: 'formulaString', value: result.value } : result;
       const oldRange = cell.formula?.range?.reference;
@@ -161,7 +196,6 @@ export function recalculateXlsxAst(ast, selection, options) {
       const restore = missingDynamicSection && dynamicRange && restoreDynamicBinding(cell,
         calculation.spillSources.get(key)?.blocked, changedRange, result.kind);
       if (!restore && !changedRange && !changedMembership && sameCache) continue;
-      const nodeId = `xlsx:cell:${sheetId}:${cell.reference}`;
       const savedRange = dynamicRange ?? pending.get(key)?.dynamicRange;
       const metadata = cell.formula?.dynamicMetadata;
       const normalize = needsXlsxDynamicUriEdit(metadata);
@@ -180,7 +214,11 @@ export function recalculateXlsxAst(ast, selection, options) {
         && !cell.styleDiagnostic && !cell.phonetic && !cell.metadata && !cell.preserveOnSpillClear
         && cell.cellMetadataIndex===undefined && cell.valueMetadataIndex===undefined;
       if(retire)vacated.add(cell.reference);
+      // A successful provider refresh supplies the new cache. Disconnection
+      // must keep the captured values, including their resolved dependents.
+      const saved = selection.providerRefresh ? undefined : sourceCache(key, cell, pending.get(key));
       pending.set(key, { sheetId, reference: cell.reference, result,
+        ...(saved ? { sourceCache: saved } : {}),
         ...(fieldError && !sameCache ? {fieldError} : {}),
         ...(retire ? {retireFollower:true} : {}),
         ...(normalize ? {dynamicUriEdit:metadata} : {}), ...(restoreDynamic ? {restoreDynamic:true} : {}),
@@ -221,6 +259,11 @@ export function recalculateXlsxAst(ast, selection, options) {
         const content = value.kind === 'text' ? Object.freeze({ kind: 'formulaString', value: value.value })
           : value.kind === 'blank' ? undefined : value;
         cell=binding?.cells.get(cell.reference)??cell;
+        const saved = recovered.get(cell.reference);
+        if (saved) {
+          const { formulaResultSource, ...rest } = cell;
+          return Object.freeze({ ...rest, content: saved.content, storageType: saved.storageType });
+        }
         const range = ranges.get(cell.reference);
         const restore = pending.get(sheetId+'!'+cell.reference)?.restoreDynamic;
         const formula = restore || range ? Object.freeze({ ...cell.formula,

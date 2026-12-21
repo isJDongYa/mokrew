@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
-import { isArrayChainChild } from '../compatibility/arrayChain.js';
+import { fixedArrayChain, isArrayChainChild } from '../compatibility/arrayChain.js';
 import { hasChainPayload } from './chainPayload.js';
 import { readCalculationFeatures } from './calculationFeatures.js';
 import { readXlsxFormulaSpace } from './formula.js';
@@ -278,9 +278,10 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         elements.pop();
     if (!elements.length || elements.some(({name}) => name.namespaceUri !== ns || name.localName !== 'c'))
         throw new Error('XLSX calculation chain requires one or more cells followed by at most one extLst');
+    const listed = new Set(elements.map(element => getOoxmlAttribute(element, undefined, 'r')?.toUpperCase()));
     const formulas = new Map(sheets.filter(sheet => sheet.kind === 'worksheet')
-        .map(sheet => [sheet.sheetId, {sheet, cells: calculationFormulaCells(readXmlPart(sheet.partPath), ns)}]));
-    let currentSheetId, childChain = false, previousArray;
+        .map(sheet => [sheet.sheetId, {sheet, ...calculationFormulaCells(readXmlPart(sheet.partPath), ns, listed)}]));
+    let currentSheetId, childChain = false, previousArray, members;
     const identities = new Set();
     const cells = elements.map((element, index) => {
         const explicitSheetId = optionalSignedInteger(element, 'i');
@@ -288,7 +289,7 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
             currentSheetId = explicitSheetId;
         if (currentSheetId === undefined)
             throw new Error('XLSX calculation chain first cell must specify a sheet id');
-        const {sheet, cells: sheetCells} = formulas.get(currentSheetId) ?? {};
+        const {sheet, cells: sheetCells, cached} = formulas.get(currentSheetId) ?? {};
         if (!sheet || sheet.kind !== 'worksheet') {
             throw new Error(`XLSX calculation chain sheet was not found or is not a worksheet: ${currentSheetId}`);
         }
@@ -309,9 +310,16 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         const newDependencyLevel = calculationFlag(element, 'l', false);
         const newThread = calculationFlag(element, 't', false);
         let formula = sheetCells.get(address);
-        if (identities.has(identity)) {
-            if (!reference || !isArrayChainChild(previousArray,
-                {identity, cell:address, childChain, declaredArray, newDependencyLevel, newThread}))
+        const member = {identity, sheetId:sheet.id, cell:address, childChain, declaredArray, newDependencyLevel, newThread};
+        if (!members && !formula && cached.has(address) && newDependencyLevel)
+            members = fixedArrayChain(previousArray, elements.length-index);
+        if (members) {
+            if (!reference || !members.accept(member, cached.has(address) && !identities.has(identity)))
+                throw new Error(`Invalid XLSX calculation chain array member: ${identity}`);
+            formula = members.formula;
+            if (members.complete) members = undefined;
+        } else if (identities.has(identity)) {
+            if (!reference || !isArrayChainChild(previousArray, member))
                 throw new Error(`Duplicate XLSX calculation chain cell: ${identity}`);
             formula = previousArray.formula;
         }
@@ -320,7 +328,7 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         identities.add(identity);
         sheetCells.delete(address);
         previousArray = reference && declaredArray
-            ? {identity, formula, declaredChild, newThread} : undefined;
+            ? {identity, sheetId:sheet.id, cell:address, formula, declaredChild, newThread} : undefined;
         const arrayFormula = formula.type === undefined ? declaredArray : formula.type === 'array';
         return Object.freeze({
             id: `workbook:calc-chain:${index}`,
@@ -342,21 +350,24 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
     }
     return Object.freeze({partPath, cells:Object.freeze(cells), ...(hasChainPayload(raw) && {opaquePayload:true}), ...(omissions.length && {omissions:Object.freeze(omissions)})});
 }
-function calculationFormulaCells(document, namespace) {
+function calculationFormulaCells(document, namespace, listed) {
     const source = processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES);
     const root = source.children.find(node => node.kind === 'element');
     const data = firstOoxmlElement(root, namespace, 'sheetData');
-    const formulas = new Map();
+    const formulas = new Map(), cached = new Set();
     if (data) for (const row of resolveXlsxRows(data, namespace)) {
         for (const {element,address} of resolveXlsxCells(row.element, row.index, namespace)) {
             const formula = firstOoxmlElement(element, namespace, 'f');
             if (formula) {
                 const type = getOoxmlAttribute(formula, undefined, 't');
-                formulas.set(address, type === 'array' ? {type, ref:getOoxmlAttribute(formula, undefined, 'ref')} : {type});
-            }
+                formulas.set(address, type === 'array' ? {type, ref:getOoxmlAttribute(formula, undefined, 'ref'),
+                    fixed:getOoxmlAttribute(element, undefined, 'cm') === undefined &&
+                        formula.children.some(node => node.kind === 'text' && node.value.trim())} : {type});
+            } else if (listed.has(address) && getOoxmlAttribute(element, undefined, 'cm') === undefined &&
+                firstOoxmlElement(element, namespace, 'v')) cached.add(address);
         }
     }
-    return formulas;
+    return {cells:formulas, cached};
 }
 function calculationFlag(element, name, fallback) {
     const raw = getOoxmlAttribute(element, undefined, name)?.trim();

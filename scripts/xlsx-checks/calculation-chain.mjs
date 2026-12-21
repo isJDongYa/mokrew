@@ -196,6 +196,98 @@ for (const strict of [true,false]) {
       reject(parts);
     }
   });
+  // A fixed array can list a second dependency level, one entry per
+  // physical result, ending at the master already listed in the first.
+  const master='<c r="D1" i="1" a="1"/>';
+  const order='<c r="F2" l="1"/><c r="E2"/><c r="D2"/><c r="F1"/><c r="E1"/><c r="D1"/>';
+  function rectangle(body=master+order) {
+    const parts=sample(strict,'<c i="1" r="C1" l="1"/>'+body);
+    const row1='<row><c><v>1</v></c><c><v>5</v></c><c><f>A1+1</f><v>2</v></c>'+
+      '<c r="D1"><f t="array" ref="D1:F2">TRANSPOSE(A1:B3)</f><v>1</v></c><c><v>2</v></c><c><v>3</v></c></row>';
+    const row2='<row><c><v>2</v></c><c><v>7</v></c><c r="D2"><v>5</v></c><c><v>7</v></c><c r="F2"><v>8</v></c></row>';
+    const row3='<row><c><v>3</v></c><c><v>8</v></c><c r="F3"><v>9</v></c></row>';
+    edit(parts,sheet,xml(parts,sheet).match(/<sheetData>.*?<\/sheetData>/u)[0],'<sheetData>'+row1+row2+row3+'</sheetData>');
+    edit(parts,sheet,'dimension ref="A1:D1"','dimension ref="A1:F3"');
+    return parts;
+  }
+  test(family+' fixed array result order retains all chain entries and just one formula owner',()=>{
+    const input=rectangle();
+    const session=start(input);
+    try {
+      const source=session.ast().workbook.calculationChain;
+      assert.equal(source.omissions,undefined);
+      assert.deepEqual(source.cells.map(c=>c.cell),['C1','D1','F2','E2','D2','F1','E1','D1']);
+      assert.equal(new Set(source.cells.map(c=>c.id)).size,8);
+      assert.ok(source.cells.slice(1).every(c=>c.arrayFormula));
+      assert.ok(source.cells.slice(2).every(c=>c.declaredArray===false));
+      const owner=session.ast().worksheets.values().next().value;
+      const followers=owner.cells.filter(c=>c.formulaMembership?.masterCell==='D1' && c.reference!=='D1');
+      assert.deepEqual(followers.map(c=>c.reference),['E1','F1','D2','E2','F2']);
+      assert.ok(followers.every(c=>c.formula===undefined));
+      const before=session.state();
+      assert.throws(()=>session.apply({kind:'sheet.setCell',sheet:owner.id,cell:'F2',value:18}),/D1:F2/u);
+      assert.deepEqual(session.state(),before);
+      const original=(model,parts)=>{
+        assert.deepEqual(model.calculationChain,source);
+        assert.deepEqual(parts[chain],input[chain]);
+        assert.deepEqual(parts[sheet],input[sheet]);
+      };
+      roundtrip(session,strict,original);
+      session.apply(rebuild);
+      const rebuilt=book=>assert.deepEqual(book.calculationChain.cells.map(c=>c.cell).sort(),['C1','D1']);
+      roundtrip(session,strict,rebuilt);
+      assert.ok(session.undo()); roundtrip(session,strict,original);
+      assert.ok(session.redo()); roundtrip(session,strict,rebuilt);
+    } finally {session.close()}
+  });
+  test(family+' fixed array chain does not absorb unrelated caches or weaken duplicate validation',()=>{
+    const reject=p=>assert.throws(()=>start(p),/calculation chain|range/iu);
+    const list=master+order;
+    for (const body of [
+      order, list.replace('<c r="E1"/><c r="D1"/>','<c r="E1"/>'), list+'<c r="D1"/>',list+'<c r="E2"/>',
+      list.replace('a="1"','s="1"'),list.replace('a="1"','a="1" t="1"'),
+      list.replace(' l="1"',''), list.replace('F2','F3'),list.replace('E2','B1'),
+      list.replace('F2','D2'),list.replace('E1','F1'),list.replace('E2','C1'),
+      list.replace('r="E2"','r="E2" a="1"'),list.replace('r="E2"','r="E2" s="1"'),
+      list.replace('r="E2"','r="E2" t="1"'),list.replace('r="E2"','r="E2" l="1"'),
+      list.replace('r="E2"','r="E2" i="2"'),list.replace('r="E2"','ref="E2"'),
+      list.replace('<c r="E1"/><c r="D1"/>','<c r="E1"/><c r="F3"/>'),
+    ]) reject(rectangle(body));
+    // E2 has a real cached value in both sheets. A cross-sheet jump and
+    // return inside the candidate block still cannot prove membership.
+    const cross=rectangle(list.replace('r="E2"','r="E2" i="2"').replace('r="D2"','r="D2" i="1"'));
+    cross['xl/worksheets/sheet2.xml']=cross[sheet];
+    const uri=strict?'http://purl.oclc.org/ooxml/officeDocument/relationships':rel;
+    edit(cross,book,'</sheets>','<sheet name="Sheet2" sheetId="2" r:id="rSecond"/></sheets>');
+    edit(cross,rels,'</Relationships>','<Relationship Id="rSecond" Type="'+uri+'/worksheet" Target="worksheets/sheet2.xml"/></Relationships>');
+    edit(cross,types,'</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="'+mime+'worksheet+xml"/></Types>');
+    assert.throws(()=>start(cross),/calculation chain array member: workbook:sheet:2!E2/u);
+    for (const [old,next] of [
+      [' r="D1"',' r="D1" cm="1"'],[' r="F2"',' r="F2" cm="1"'],
+      ['<c r="F2"><v>8</v></c>',''],['r="F2"><v>','r="F2"><f>8</f><v>'],
+      ['TRANSPOSE(A1:B3)',''],['t="array"','t="normal"'],
+      ['D1:F2','A1:F2'],['D1:F2','D1:F1'],['D1:F2','D1:XFD1048576']
+    ]) {
+      const parts=rectangle();
+      edit(parts,sheet,old,next);
+      reject(parts);
+    }
+  });
+  test(family+' fixed array chain with extra markup is preserved and cannot be overwritten',()=>{
+    const parts=rectangle(master+order+'<extLst><ext uri="urn:test"><keep xmlns="urn:test"/></ext></extLst>');
+    const s=start(parts);
+    try {
+      assert.equal(s.ast().workbook.calculationChain.opaquePayload,true);
+      for(const cmd of [rebuild,drop]) assert.throws(()=>s.apply(cmd),{code:'XLSX_OPAQUE_CALCULATION_CHAIN'});
+      const id=s.ast().workbook.sheets[0].id;
+      s.apply({kind:'sheet.setCell',sheet:id,cell:'A1',value:11});
+      roundtrip(s,strict,(book,saved)=>{
+        assert.equal(book.calculationChain.opaquePayload,true);
+        assert.deepEqual(saved[chain],parts[chain]);
+        assert.match(xml(saved,sheet),/<c r="D1"[^>]*><f[^>]*>TRANSPOSE\(A1:B3\)<\/f><v>11<\/v>/u);
+      });
+    } finally {s.close()}
+  });
   test(family+' S-P01 CT_CalcCell, CT_CalcChain inheritance, array precedence, implicit grid and signed sheet IDs', () => {
     for (const id of [0,70000,2147483647]) {
       const input = sample(strict,'<c i="+'+id+'" r="A1" s="1" t="true"/><c '+(strict?'r':'ref')+'="B1" a="1"/>'

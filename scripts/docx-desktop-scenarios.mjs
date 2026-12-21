@@ -2047,6 +2047,7 @@ const batches = {
       interopReview: ['./check-docx-interop-desktop.mjs', 'interopFixtures', 'checkInteropReview'],
 
       session417: ['./check-docx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
+      modeResize: ['./check-docx-keyboard-units-desktop.mjs', 'resizeFixtures', 'modeResize'],
     },
     astFidelity: ['./check-docx-ast-fidelity-desktop.mjs', 'astFidelityFixtures', 'checkDocxAstFidelity'],
     evidencePipeline: ['./check-docx-evidence-desktop.mjs', 'evidenceFixtures', 'checkDocxEvidence'],

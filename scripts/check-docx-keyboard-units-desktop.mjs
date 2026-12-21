@@ -316,3 +316,67 @@ export async function handoff(c){
   await check('edit',true);await other.round(check);await other.save();await check('cold',true);
   d.record('handoff-destination',mixed[0],other.report);await c.shot('handoff-cold');c.passed('UI-G018');
 }
+
+export const resizeFixtures=['arch07-D417-d1983d44.docx'];
+export async function modeResize(c){
+  const name=resizeFixtures[0], surface='.document-body .office-page[data-document-page="1"]';
+  const metrics=()=>c.evaluate(`(() => ({
+    editor:document.querySelector('.office-workspace').dataset.editable==='true',
+    pressed:document.querySelector('.document-mode').getAttribute('aria-pressed')==='true',
+    busy:document.querySelector('.document-mode').hasAttribute('aria-busy'),
+    spell:!document.querySelector('[data-word-status="spell"]').hidden,
+    title:document.querySelector('.office-page p[data-paragraph]')?.textContent.trim(),
+    width:document.querySelector('.document-body').clientWidth,
+    height:document.querySelector('.editor-status').clientHeight,
+    errors:window.modeErrors,
+  }))()`);
+  const paint=()=>c.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  await c.resize(1620,970);
+  await c.evaluate(`(() => {
+    window.modeErrors=[];
+    window.addEventListener('error',event=>window.modeErrors.push(event.error?.stack||event.message));
+    window.addEventListener('unhandledrejection',event=>window.modeErrors.push(event.reason?.stack||String(event.reason)));
+  })()`);
+  await c.openOffice(name,surface);
+  const id=await c.activeDocument();
+  for(const [mode,label,width] of [['edit','编辑',1360],['read','只读',1620]]){
+    await paint();
+    const before=await metrics();
+    assert.equal(before.title,'ALPHA 417');
+    assert.equal(before.editor,mode==='read');
+    assert.equal(before.spell,before.editor);
+    await probe(c,holdPreview,id);
+    try{
+      await c.hit('switch to '+mode,'button.document-mode[aria-label="'+label+'"]');
+      const pending=await c.until(()=>c.evaluate('window.wordFindGate.held'),'hold real workbench preview for '+mode);
+      assert.equal(pending.status,200);
+      assert.equal(pending.id,id);
+      assert.equal(pending.mode,mode);
+      // Deliver a real viewport resize to the old surface after the session
+      // mode changed, before the new pages and toolbar have been mounted.
+      await c.resize(width,970);
+      await paint();
+      const during=await metrics();
+      console.log('DOCX mode resize',mode,JSON.stringify({before,during}));
+      assert.ok(during.busy);
+      assert.notEqual(during.width,before.width);
+      assert.deepEqual(during.errors,[]);
+      assert.equal(during.title,before.title);
+      assert.equal(during.editor,before.editor);
+      assert.equal(during.pressed,during.editor);
+      assert.equal(during.spell,during.editor);
+      await c.shot('mode-resize-'+mode+'-pending');
+    }finally{await c.evaluate('window.wordFindGate.close()')}
+    await c.until(()=>c.evaluate('!document.querySelector(".document-mode").hasAttribute("aria-busy")'),'mount '+mode);
+    await paint();
+    const after=await metrics();
+    assert.equal(after.editor,mode==='edit');
+    assert.equal(after.pressed,after.editor);
+    assert.equal(after.spell,after.editor);
+    assert.equal(after.title,before.title);
+    assert.deepEqual(after.errors,[]);
+    assert.equal(await c.activeDocument(),id);
+    await c.shot('mode-resize-'+mode+'-ready');
+  }
+  c.passed('DOCX mode change during page zoom');
+}

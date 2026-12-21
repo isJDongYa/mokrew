@@ -222,7 +222,7 @@ function openSession(filePath,originalBytes,options) {
   let rtdConnection;
   let rtdProjection;
   const feedEnvironment = reader => ({ documentPath: filePath, ...options.formulaEnvironment, rtd: reader });
-  const calculateFeed = (ast, reader) => recalculateXlsxAst(ast, { references: xlsxRtdReferences(ast) },
+  const calculateFeed = (ast, reader) => recalculateXlsxAst(ast, { references: xlsxRtdReferences(ast), providerRefresh: true },
     { ...options, formulaEnvironment: feedEnvironment(reader) });
   const liveWorkbook = () => {
     if (missing || !rtd || documentAst.workbook.calculation?.mode === 'manual') return documentAst;

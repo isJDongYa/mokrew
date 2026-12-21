@@ -368,6 +368,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         workbook, sharedStrings, formulas, graph, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(), observe,
         resolvedAddresses: options.snapshot && !reuse && !options.captureBindings ? new Map() : undefined,
         fieldErrors:new WeakMap(), forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
+        unavailableCache: options.unavailableCache,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(), entityResults: new Map(),
         retiredDefinedNames: options.retiredDefinedNames,
         formulaTrace: options.formulaTrace, numberFormatRanges: options.numberFormatRanges,
@@ -648,7 +649,8 @@ function readCalculatedCell(key, context) {
             context.unavailable.add(member.key);
         }
         if (context.preserveUnavailable) {
-            result = contentValue(formula.cell.content, context.sharedStrings, xlsxCalendarSystem(context.workbook));
+            const cache = context.unavailableCache?.(key, formula.cell) ?? formula.cell.content;
+            result = contentValue(cache, context.sharedStrings, xlsxCalendarSystem(context.workbook));
             context.unavailableCubeInputs?.add(result);
         }
     }
