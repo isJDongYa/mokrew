@@ -409,11 +409,15 @@ for(const key of ['badMime','external','duplicate'])test('ignore unsupported cha
   assert.deepEqual(session.serialize(),Buffer.from(source));
 });
 
-for(const [label,options,expected] of [
+for(const [label,options,expected,vary] of [
   ['all chart style color variations',{},['#3CA474','#1E523A']],
   ['theme override without a color part',{flag:'<c:varyColors/>',cycle:false},['#3CA474',...Array(5).fill('#585858')]],
   ['absent switch',{flag:''}],
-  ['explicit false',{flag:'<c:varyColors val="0"/>'}],
+  ['explicit false',{flag:'<c:varyColors val="0"/>'},undefined,false],
+  ['schema spaces around true',{flag:'<c:varyColors val="  true&#xA;"/>'},['#3CA474','#1E523A'],true],
+  ['schema spaces around false',{flag:'<c:varyColors val="&#x9;false "/>'},undefined,false],
+  ['Word-only on',{flag:'<c:varyColors val="on"/>'},undefined,null],
+  ['Word-only off',{flag:'<c:varyColors val="off"/>'},undefined,null],
   ['multiple series',{multiple:true}],
   ['foreign switch',{flag:'<a:varyColors val="1"/>'}],
   ['unknown value',{flag:'<c:varyColors val="invalid"/>'}],
@@ -424,6 +428,7 @@ for(const [label,options,expected] of [
     const chart=session.read({scope:'drawings',id:'11'}).word.item.chart;
     assert.equal(chart.title,title);
     assert.deepEqual(chart.pointPalette,expected);
+    if(vary!==undefined)assert.equal(chart.plots[0].varyColors,vary??undefined);
     assert.equal(chart.plots[0].series.length,options.multiple?3:1);
     assert.deepEqual(chart.plots[0].series[0].pointColors,{0:'#9D269A'});
     assert.deepEqual(chart.plots[0].series[0].values,[42,39,52]);

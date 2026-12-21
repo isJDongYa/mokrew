@@ -10,6 +10,7 @@ import { categoryAlternative } from '../wordChartPointExtensions.js';
 import { officeChartExtensions } from '../wordChartExtensions.js';
 import { readWordChartStyle, chartTheme } from './wordChartStyle.js';
 import { chartExCanDraw } from './wordChartEx.js';
+import { wordBoolean } from './wordSchemaValues.js';
 import { filteredChartSeries, filteredChartCaptions, chartFilterReferences } from '../wordChartFilters.js';
 import { wordChartOptions } from '../wordChartOptions.js';
 import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
@@ -451,9 +452,10 @@ function parseChartPlot(element, palette) {
     const scatterStyle = valueOf(firstChild(element, 'scatterStyle'));
     const radarStyle = valueOf(firstChild(element, 'radarStyle'));
     const firstSliceAngle = numberValue(firstChild(element, 'firstSliceAng'));
-    const flags = childElements(element, 'varyColors').filter(node => node.name.namespaceUri === element.name.namespaceUri);
-    const varyColors = flags.length === 1 && ['1', '0', 'true', 'false', 'on', 'off'].includes(valueOf(flags[0]) ?? '1')
-        ? booleanValue(flags[0]) : undefined;
+    const ns = element.name.namespaceUri;
+    const flags = ns === OOXML_NAMESPACE.chart || ns === OOXML_NAMESPACE.strictChart
+        ? childElements(element, 'varyColors').filter(node => node.name.namespaceUri === ns) : [];
+    const varyColors = flags.length === 1 ? wordBoolean(valueOf(flags[0]) ?? '1', ns) : undefined;
     return {
         type,
         ...(directionValue === 'bar' || directionValue === 'col'
