@@ -1,4 +1,5 @@
 import type { WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
+import { xlsxVmlVisibility } from './legacyDrawingValidation.js';
 import { contentDrawingNamespace } from './drawingContent.js';
 import { xlsxImageIssue } from './mediaResources.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -114,11 +115,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
         ? formatXlsxCellReference({ row: Number(row) + 1, column: Number(column) + 1 }) : undefined;
       const linkedCell = value('FmlaLink');
       const anchor = value('Anchor');
-      const styledVisibility = /(?:^|;)\s*visibility\s*:\s*([^;]+)/iu.exec(style ?? '')?.[1]?.trim();
-      const display = /(?:^|;)\s*display\s*:\s*([^;]+)/iu.exec(style ?? '')?.[1]?.trim();
-      const visibleFlag = value('Visible')?.toLowerCase();
-      const explicitVisibility = visibleFlag === undefined ? undefined : ['f', 'false', '0'].includes(visibleFlag) ? 'hidden' : 'visible';
-      const visibility = display?.toLowerCase() === 'none' ? 'hidden' : styledVisibility ?? explicitVisibility;
+      const visibility = xlsxVmlVisibility(style,value('Visible'));
       const img = child(shape, 'imagedata', VML_NAMESPACE);
       const imageRel = img && byId(part, attribute(img, 'relid', OFFICE_VML_NAMESPACE) ?? attribute(img, 'id', profile.relationshipAttributes));
       const used = [rel, ...imageRel ? [imageRel] : []];

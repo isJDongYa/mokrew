@@ -13,7 +13,7 @@ import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, 
 import { drawingChoice,readDrawingExtension } from './drawingExtensions.js';
 import { readXlsxChartStyles } from './chartSourceStyles.js';
 import { readChartShapes } from './chartDrawing.js';
-import { controlChoice } from './controlProperties.js';
+import { controlChoice, visibleControlChoice, visibleVmlControls } from './controlProperties.js';
 import { readXlsxWorksheetControls } from './worksheetFormControls.js';
 import { cameraChoice,readWorksheetCamera } from './cameraDrawing.js';
 import { worksheetDrawingTheme } from './theme.js';
@@ -156,10 +156,12 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context, role
     };
     const theme=worksheetDrawingTheme(entries,context.theme);
     const pivotDrawings = new Map(pivotControlDrawings(root).map(item => [item.anchor,item]));
+    let visibleControls;
     const anchors = childOoxmlElements(root).map((owner, index) => {
         const dgm=identityNamespace===OOXML_NAMESPACE.drawingml?OOXML_NAMESPACE.diagram:OOXML_NAMESPACE.strictDiagram;
         const extension=drawingChoice(root,owner,identityNamespace,dgm);
-        const anchor = extension?.anchor ?? controlChoice(root,owner,controls) ?? cameraChoice(root,owner)?.anchor ?? owner;
+        const formAnchor = !extension?.anchor && controlChoice(root,owner,controls);
+        const anchor = extension?.anchor ?? formAnchor ?? cameraChoice(root,owner)?.anchor ?? owner;
         if (anchor.name.namespaceUri !== expectedNamespace
             || !['twoCellAnchor', 'oneCellAnchor', 'absoluteAnchor'].includes(anchor.name.localName))
             throw new Error(`Unsupported XLSX spreadsheet drawing anchor: ${anchor.name.qualifiedName}`);
@@ -242,7 +244,20 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context, role
             return Object.freeze({ ...common, kind: 'group', tree });
         }
         const control=controls.get(String(numericId));
-        if (control) return Object.freeze({ ...common, kind:'control', control, ...(top ? {tree:readWorksheetShapeTree(top,textImage,theme)} : {}) });
+        if (control) {
+            if (formAnchor && common.hidden) {
+                if (!visibleControls) {
+                    const legacy=firstOoxmlElement(worksheetRoot,context.spreadsheetNamespace,'legacyDrawing');
+                    const id=legacy && getOoxmlAttribute(legacy,context.relationshipAttributeNamespace,'id');
+                    const rel=id && relationshipById(packageModel,context.worksheetPart,id);
+                    const part=rel?.targetMode==='Internal' && rel.type===context.documentRelationshipNamespace+'/vmlDrawing'
+                        ? rel.resolvedTarget : undefined;
+                    visibleControls=visibleVmlControls(entries,part);
+                }
+                if (visibleControlChoice(owner,properties,top,control,anchorSource,visibleControls)) common.hidden=false;
+            }
+            return Object.freeze({ ...common, kind:'control', control, ...(top ? {tree:readWorksheetShapeTree(top,textImage,theme)} : {}) });
+        }
         if(extension)return Object.freeze({...common,...readDrawingExtension({
             entries,model:packageModel,pkg,owner:partPath,art:identityNamespace,diagram:dgm,
             relationships:context.documentRelationshipNamespace,relAttr:context.relationshipAttributeNamespace,

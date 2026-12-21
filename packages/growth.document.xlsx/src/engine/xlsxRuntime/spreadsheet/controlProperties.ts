@@ -1,6 +1,8 @@
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, findOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { EXCEL_VML_NAMESPACE, getXlsxVmlShapeId } from './comments.js';
+import { xlsxLegacyDrawingRoot, xlsxVmlVisibility } from './legacyDrawingValidation.js';
 import { sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
 
 type Element = {kind:'element';name:{namespaceUri:string;localName:string};children:{kind:string;value?:string}[]};
@@ -30,6 +32,52 @@ export function controlChoice(root:Element,owner:Element,controls:ReadonlyMap<st
     if(compat.length!==1||attr(compat[0],'spid')!=='_x0000_s'+id)return;
     return anchors[0];
   }
+}
+
+// A hidden DrawingML placeholder is not the visible form. Use only a
+// uniquely matched VML control from the sheet's selected legacy drawing.
+export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:string|undefined) {
+  const visible=new Map<string,string>();
+  if(!part)return visible;
+  const seen=new Set<string>();
+  const root=xlsxLegacyDrawingRoot(entries,part);
+  for(const shape of children(root,ns.vml,'shape')) {
+    const id=getXlsxVmlShapeId(shape);
+    if(!id)continue;
+    if(seen.has(id)){visible.delete(id);continue}
+    seen.add(id);
+    const clients=children(shape).filter(c=>c.name.localName==='ClientData');
+    if(clients.length!==1)continue;
+    const client=clients[0]!,uri=client.name.namespaceUri;
+    if(uri!==EXCEL_VML_NAMESPACE&&uri!==ns.excel2006Main)continue;
+    const kind=attr(client,'ObjectType');
+    if(!kind||first(client,uri,'FmlaMacro'))continue;
+    const flags=children(client,uri,'Visible');
+    if(flags.length>1||flags[0]&&children(flags[0]).length)continue;
+    const flag=flags[0]?.children.map(c=>c.value??'').join('').trim().toLowerCase();
+    if(flag!==undefined&&!['','t','true','1'].includes(flag))continue;
+    const visibility=xlsxVmlVisibility(attr(shape,'style'),flag);
+    if(visibility===undefined||visibility.toLowerCase()==='visible')visible.set(id,kind.toLowerCase());
+  }
+  return visible;
+}
+
+type Marker={column:number;row:number;columnOffset:number;rowOffset:number};
+type SourceMarker={column:number;row:number;columnOffsetEmu:number;rowOffsetEmu:number};
+type Form={id:string;kind:string;objectType?:string;anchor?:{from:Marker;to:Marker}};
+export function visibleControlChoice(owner:Element,props:Element,shape:Element,form:Form,source:{from?:SourceMarker;to?:SourceMarker},visible:ReadonlyMap<string,string>) {
+  const branches=children(owner);
+  if(branches.length>2||branches[0]?.name.localName!=='Choice'||children(branches[0]).length!==1)return false;
+  if(branches[1]&&(branches[1].name.namespaceUri!==ns.markupCompatibility||branches[1].name.localName!=='Fallback'||children(branches[1]).length))return false;
+  if(!Object.hasOwn(editableFormTypes,form.kind)||!form.anchor||!shape||shape.name.localName!=='sp'||attr(shape,'macro'))return false;
+  const id='_x0000_s'+form.id;
+  if(!form.objectType||visible.get(id)!==form.objectType.toLowerCase())return false;
+  const extensions=children(first(props,ns.drawingml,'extLst'),ns.drawingml,'ext');
+  if(!extensions.some(e=>attr(e,'uri')?.toUpperCase()==='{63B3BB69-23CF-44E3-9099-C40C66FF867C}'&&
+    attr(first(e,ns.drawing2010,'compatExt'),'spid')===id))return false;
+  const same=(a:Marker,b?:SourceMarker)=>b&&a.column===b.column&&a.row===b.row&&
+    a.columnOffset===b.columnOffsetEmu&&a.rowOffset===b.rowOffsetEmu;
+  return same(form.anchor.from,source.from)&&same(form.anchor.to,source.to);
 }
 
 // MCE projects clones. Match edits back to the selected source node, leaving

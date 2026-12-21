@@ -93,6 +93,14 @@ function validateControlBindings(entries: Entries, context: Context, links: read
     if(unbound.size)throw new Error('Unbound XLSX ctrlProp relationship: '+[...unbound].join(', '));
 }
 
+export function xlsxVmlVisibility(style:string|undefined, visible:string|undefined) {
+  const styledVisibility = /(?:^|;)\s*visibility\s*:\s*([^;]+)/iu.exec(style ?? '')?.[1]?.trim();
+  const display = /(?:^|;)\s*display\s*:\s*([^;]+)/iu.exec(style ?? '')?.[1]?.trim();
+  const visibleFlag = visible?.toLowerCase();
+  const explicitVisibility = visibleFlag === undefined ? undefined : ['f', 'false', '0'].includes(visibleFlag) ? 'hidden' : 'visible';
+  return display?.toLowerCase() === 'none' ? 'hidden' : styledVisibility ?? explicitVisibility;
+}
+
 // Select the editable source shapes while leaving unknown Choice branches
 // intact. Returning projected copies here would discard edits on serialization.
 export function selectedXlsxVmlShapes(root: Element) {

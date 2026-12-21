@@ -437,3 +437,65 @@ test('Control markers keep exact offsets across fractional rows and reject rever
     assert.equal(box.height,anchor.height);
   });
 });
+
+test('Only verified visible forms can use a hidden drawing choice as their placeholder',()=>{
+  const source=blank('choices.xlsx');
+  const types=['checkbox','label','group','button','radio','list','combo','scroll','spin'];
+  for(const [i,kind] of types.entries()){
+    const address='D'+(2+i*10);
+    if(kind==='checkbox')check(source,'Permit',address);
+    else addChoice(source,kind,address,undefined,kind);
+  }
+  const [permit]=drawings(source),id=permit.control.id;
+  const parts=unzipSync(source.compile({mode:'incremental'}).bytes);
+  source.close();
+  const drawing=permit.drawingPartPath,vml=legacy(parts);
+  const wrap='<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a14">';
+  const end='</mc:Choice><mc:Fallback/></mc:AlternateContent>';
+  mutate(parts,drawing,/<xdr:twoCellAnchor\b[\s\S]*?<\/xdr:twoCellAnchor>/gu,anchor=>
+    wrap+anchor.replace('<xdr:cNvPr ','<xdr:cNvPr hidden="1" ')+end);
+  const input=zip(parts),book=fresh(input,true);
+  try {
+    assert.deepEqual(drawings(book).map(d=>d.control.kind),types);
+    for(const d of drawings(book)){
+      assert.equal(d.tree.hidden,true);
+      assert.equal(d.hidden,false);
+    }
+    apply(book,'setFormControlValue',{controlId:id,checked:true});
+    assert.equal(control(book,id).checked,true);
+    round(book,'passive-drawing',(copy,saved)=>{
+      assert.equal(control(copy,id).checked,true);
+      assert.ok(drawings(copy).every(d=>!d.hidden&&d.tree.hidden));
+      assert.deepEqual(saved[drawing],parts[drawing]);
+    });
+  } finally {book.close()}
+  function variant(path,from,to,check){
+    const copy=unzipSync(input);
+    mutate(copy,path,from,to);
+    const b=fresh(zip(copy),true);
+    try {check(b)} finally {b.close()}
+  }
+  const hidden=b=>{
+    const [first,...other]=drawings(b);
+    assert.equal(first.control.id,id);
+    assert.equal(first.hidden,true);
+    assert.ok(other.every(d=>!d.hidden));
+  };
+  variant(drawing,/<mc:AlternateContent[^>]*><mc:Choice[^>]*>([\s\S]*?)<\/mc:Choice><mc:Fallback\/><\/mc:AlternateContent>/u,'$1',hidden);
+  variant(drawing,'<mc:Fallback/>','<mc:Fallback><xdr:sp/></mc:Fallback>',hidden);
+  variant(drawing,'<xdr:sp>','<xdr:sp macro="unavailable">',hidden);
+  variant(drawing,'{63B3BB69-23CF-44E3-9099-C40C66FF867C}','{00000000-0000-0000-0000-000000000000}',hidden);
+  variant(drawing,'<xdr:colOff>0</xdr:colOff>','<xdr:colOff>1</xdr:colOff>',hidden);
+  for(const css of ['visibility:hidden','display:none'])variant(vml,'position:absolute',css+';position:absolute',hidden);
+  variant(vml,'_x0000_s'+id,'_x0000_s4100',hidden);
+  variant(vml,'ObjectType="Checkbox"','ObjectType="Radio"',hidden);
+  for(const extra of ['<x:Visible>False</x:Visible>','<x:FmlaMacro>unavailable</x:FmlaMacro>'])
+    variant(vml,'<x:MoveWithCells/>',extra+'<x:MoveWithCells/>',hidden);
+  variant(page,'<controlPr ','<controlPr disabled="1" ',b=>{
+    assert.equal(drawings(b)[0].hidden,false);
+    assert.equal(control(b,id).disabled,true);
+    const original=b.serialize();
+    assert.throws(()=>apply(b,'setFormControlValue',{controlId:id,checked:true}),/^Error: 此控件不能更改状态。$/u);
+    assert.deepEqual(b.serialize(),original);
+  });
+});
