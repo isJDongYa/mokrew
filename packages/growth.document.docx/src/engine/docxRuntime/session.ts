@@ -4,6 +4,7 @@ import { assertTextMarkup } from './ast/textPreservation.js';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { createBlankDocxAst } from '../../blank.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
+import { consolidateDocxDefaults } from './compatibility/contentDefaults.js';
 import { compileBindingChanges } from './compiler/binding.js';
 import { inspectionScope, cleanInspectionParts, checkInspectionCopy } from './editor/inspectionCopy.js';
 import { closedDocxView, docxPaginationVersion, retireDocxLayouts } from './ast/layout.js';
@@ -237,10 +238,18 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     });
   };
   const applyOne = (working, command, adjacentId) => {
-    const next = editDraft(working, command, adjacentId);
-    if (next.ast !== working.ast)
-      assertTextMarkup(next.ast, next.ast.container, next.sourceEntries);
-    return next;
+    const { container, xmlParts } = working.ast;
+    const repair = container.contentTypes?.diagnostics?.some(d => d.code === 'duplicate-default')
+      && !container.signatureInspection.signatures.length && !container.specialParts.signatures.length
+      && consolidateDocxDefaults(xmlParts);
+    const input = repair ? { ...working, ast: parseDocxDocumentAst(working.sourceEntries, filePath,
+      { xmlParts: repair.parts, source: working.ast }) } : working;
+    const next = editDraft(input, command, adjacentId);
+    if (next.ast === input.ast) return repair ? { ...working, result: next.result } : next;
+    assertTextMarkup(next.ast, next.ast.container, next.sourceEntries);
+    if (!repair || next.result.changedParts.includes(repair.path)) return next;
+    const changedParts = Object.freeze([...next.result.changedParts, repair.path].sort());
+    return { ...next, result: Object.freeze({ ...next.result, changedParts }) };
   };
   const editDraft = (working, command, adjacentId) => {
     if (command.kind === 'word.pasteParagraphs' && command.fragment !== undefined) {

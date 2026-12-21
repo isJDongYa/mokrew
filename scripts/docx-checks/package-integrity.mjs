@@ -179,6 +179,44 @@ test('PK-04 normalize ASCII case and escaped segments before URI comparison, ind
   }
 });
 
+test('PK-06 consolidate equivalent plain defaults only on a committed edit',()=>{
+  const repeated=variant(base,'repeated-defaults',p=>replace(p,types,'</Types>',
+    '<!-- keep --><Default Extension="PNG" ContentType="image/png"/>'+
+    '<Default ContentType="image/png" Extension="png"/></Types>'));
+  const doc=open(base,repeated);
+  const zero=doc.ast(),first=zero.word.blocks.find(p=>p.type==='paragraph'&&p.text);
+  assert.deepEqual(doc.save(),repeated);
+  const edit={kind:'word.editTextSelection',paragraphId:first.id,startOffset:0,endOffset:0,text:'Q'};
+  assert.equal(doc.apply({...edit,text:''}).changed,false);
+  assert.equal(doc.ast(),zero);
+  assert.throws(()=>doc.apply({kind:'document.batch',commands:[edit,{...edit,paragraphId:'absent'}]}),/batch command 2/u);
+  assert.equal(doc.ast(),zero);
+  assert.deepEqual(doc.save(),repeated);
+  const result=doc.apply(edit);
+  assert.deepEqual([...result.changedParts].sort(),[types,body].sort());
+  assert.deepEqual(doc.preview().wordPackage.contentTypeDiagnostics,[]);
+  assert.ok(doc.undo());
+  assert.equal(doc.ast(),zero);
+  assert.deepEqual(doc.save(),repeated);
+  assert.ok(doc.redo());
+  const saved=doc.save(),pack=unzipSync(saved),original=unzipSync(repeated);
+  assert.match(text(pack,types),/<!-- keep -->/u);
+  for(const path of Object.keys(original))if(![types,body].includes(path))assert.deepEqual(pack[path],original[path]);
+  const reopened=cold(doc,'unique-defaults.docx');
+  assert.deepEqual(reopened.preview().wordPackage.contentTypeDiagnostics,[]);
+  assert.equal(typeAt(reopened,image),'image/png');
+  assert.equal(reopened.ast().word.blocks.find(p=>p.id===first.id).text,'Q'+first.text);
+  assert.deepEqual(reopened.save(),saved);
+  reopened.close();
+  const extended=variant(base,'extended-defaults',p=>replace(p,types,'</Types>',
+    '<Default Extension="PNG" ContentType="image/png"/>'+
+    '<Default Extension="png" ContentType="image/png" xmlns:t="urn:local" t:note="keep"/></Types>'));
+  const guarded=open(base,extended);
+  revise(guarded);
+  assert.deepEqual(unzipSync(guarded.save())[types],unzipSync(extended)[types]);
+  guarded.close();
+});
+
 test('PK-06 reconcile logical Default and Override mappings, diagnose and freeze unregistered resources',()=>{
   const declaration=type=>'<Default Extension="PNG" ContentType="'+type+'"/></Types>';
   const override=type=>'<Override PartName="/WORD/%64ocument.XML" ContentType="'+type+'"/></Types>';
