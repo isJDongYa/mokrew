@@ -906,8 +906,8 @@
 .slide-shape.office-slide-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .slide-search-target { outline: 2px solid var(--accent); outline-offset: -2px }
 .slide-shape.office-slide-group { container-type: inline-size; overflow: visible }
-.slide-shape.office-slide-group[data-group-compensation] { pointer-events: none }
-.slide-shape.office-slide-group[data-group-compensation] > .slide-shape { pointer-events: auto }
+.slide-shape.office-slide-group:is([data-group-compensation], [data-slide-shape]:not(.office-active-object)) { pointer-events: none }
+:where(.office-slide-group[data-group-compensation], .office-slide-group[data-slide-shape]:not(.office-active-object)) > .slide-shape { pointer-events: auto }
 .slide-shape.office-slide-group[data-group-compensation].office-active-object { outline: none }
 .slide-shape.office-slide-group[data-group-compensation].office-active-object > .slide-shape { outline: 1px solid var(--slide-selection-stroke) }
 .slide-surface:not([data-slide-editor-preview], [data-slide-marquee-active]) .office-slide-group[data-slide-shape]:not(.office-active-object):has(.office-active-object[data-slide-shape]) {

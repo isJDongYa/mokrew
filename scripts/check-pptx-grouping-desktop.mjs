@@ -178,6 +178,12 @@ export async function checkPptxGroupingDesktop(context) {
   await shot('checklist-pptx-grouping-cold');
 
   await edit();
+  // Shape 5 lies behind the empty space between the group's two children.
+  const middle = drawing(1, '5');
+  await pointer(middle, 'pick a shape behind the empty area of an unselected group');
+  await until(() => evaluate(`${ui(middle)}?.classList.contains('office-active-object')`),
+    'select only the underlying drawing');
+  await selectGroup(1, grouped);
   await showPage(2);
   const sourceSlide = (await deck()).slides[1];
   const sourceGroup = sourceSlide.elements.find(item => item.id === '7');
