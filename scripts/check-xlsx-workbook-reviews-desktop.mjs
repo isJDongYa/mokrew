@@ -635,7 +635,8 @@ export async function checkWorkbookReviews(ctx) {
       await round('Data','A1',1,2);
       const before=await value('C1'),formulaText=(await value('B1')).formula.text;
       assert.equal(formulaText,'_xlfn.ERF.PRECISE(A1)');
-      assert.equal(before.value,'='+formulaText);
+      assert.equal(before.value,'=ERF.PRECISE(A1)');
+      assert.equal((await value('D1')).value,before.value.length);
       assert.equal(before.formula.text,'_xlfn.FORMULATEXT(B1)');
       const report=await review();
       for(const [ref,code] of [['B1','unrecognized-name'],['C1','formula-spelling']])assert.ok(

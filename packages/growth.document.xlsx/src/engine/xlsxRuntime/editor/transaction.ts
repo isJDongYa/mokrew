@@ -295,7 +295,8 @@ function applyOne(working, input, context) {
       throw new Error(`目标 ${input.destinationCell} 属于合并区域 ${merge.reference}。请选择左上格或完整合并区域。`);
     }
   }
-  const { command, mutation } = prepareXlsxSpillCommand(working.ast, input);
+  const { command, mutation, confirmed } = prepareXlsxSpillCommand(working.ast, input);
+  if (confirmed) return { ...working, result: mergeChangeResults(command, []) };
   if (command.kind === 'workbook.captureRtd') {
     const reader = readXlsxRtdFeed(command.payload);
     const result = calculateFeed(working.ast, reader);

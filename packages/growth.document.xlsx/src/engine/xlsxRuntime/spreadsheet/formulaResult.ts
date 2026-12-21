@@ -1,17 +1,17 @@
 import { lexicalXlsxName, xlsxParameterName } from './formulaAreas.js';
-import { xlsxSpillsByDefault } from './functionSignatures.js';
+import { xlsxReturnsArray } from './functionSignatures.js';
 
 // Shape analysis for newly entered formulas. Never evaluate a cell, call a
 // provider or infer ownership from cached values in the surrounding grid.
 type Expression = {
-  kind:string; name?:string; member?:unknown; sheet?:string; workbook?:number;
+  kind:string; name?:string; namespace?:string; member?:unknown; sheet?:string; workbook?:number;
   callee?:Expression; expression?:Expression; arguments?:Expression[];
   left?:Expression; right?:Expression;
 };
 type Result = 'array' | 'scalar' | { params:string[]; body:Expression; captured:Scope };
 type Scope = Map<string,Result>;
 
-export function authoredArrayResult(root:Expression):boolean {
+export function authoredArrayResult(root:Expression, dynamicContext:boolean):boolean {
   // Recursive or repeated calls can revisit the same lambda many times.
   // Bound inspection independently of calculation, including both arms of IF.
   let remainingCalls=1024;
@@ -63,7 +63,7 @@ export function authoredArrayResult(root:Expression):boolean {
       if (params.some(p=>!p) || new Set(params).size!==params.length) return 'scalar';
       return { params,body:args.at(-1)!,captured:new Map(scope) };
     }
-    if (xlsxSpillsByDefault(name!)) return 'array';
+    if (xlsxReturnsArray(name!,dynamicContext && !node.namespace)) return 'array';
     // Aggregates consume arrays. Only functions forwarding a result pass
     // its shape to the owner. A scalar or an implicit intersection ends it.
     if (name==='FORMATNUMBER' || name==='VALUETOTEXT' || name==='IF' || name==='IFERROR' || name==='IFNA') {
@@ -72,5 +72,7 @@ export function authoredArrayResult(root:Expression):boolean {
     return 'scalar';
   }
   while (root.kind==='group') root=root.expression!;
-  return (root.kind==='call' || root.kind==='invoke') && shape(root,new Map(),0)==='array';
+  // A dynamic anchor can own the result of a range, literal matrix or
+  // array expression. Ordinary entries still require a spilling call.
+  return (dynamicContext || root.kind==='call' || root.kind==='invoke') && shape(root,new Map(),0)==='array';
 }

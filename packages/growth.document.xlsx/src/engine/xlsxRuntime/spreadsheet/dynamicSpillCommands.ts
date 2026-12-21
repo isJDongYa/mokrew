@@ -66,6 +66,11 @@ export function prepareXlsxSpillCommand(ast, command) {
         const model = ast.worksheets.get(source.id);
         const prior = model && cellAt(model.cells,parseXlsxCellReference(command.cell))?.formula;
         const text = storedCellFormula(formula.text, prior?.text);
+        // Confirming just the active formula is not a cache write. A local
+        // calculation might not be available to regenerate imported results.
+        if (survivor && command.kind === 'sheet.setCell' && command.value === null && !command.richTextEdits &&
+            formula.kind === 'normal' && Object.keys(formula).every(key => key === 'kind' || key === 'text') &&
+            (formula.text === prior.text || text === prior.text)) return {command, confirmed:true};
         // A stored scalar can have the same expression as a new spill.
         // Reconfirming it must not adopt adjacent cells.
         if (formula.kind === 'normal' && !(prior?.kind === 'normal' && prior.text === text)) {
@@ -73,7 +78,7 @@ export function prepareXlsxSpillCommand(ast, command) {
             try {
                 tree = parseXlsxFormula(text);
             } catch { /* The formula editor reports the original syntax error. */ }
-            if (tree && authoredArrayResult(tree)) {
+            if (tree && authoredArrayResult(tree, !!survivor)) {
                 const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
                 formula = { kind: 'dynamicArray', text, range: survivor?.formula.range.reference ?? reference };
             }

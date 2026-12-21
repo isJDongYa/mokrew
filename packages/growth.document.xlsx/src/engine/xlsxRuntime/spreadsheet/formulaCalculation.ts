@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { editableXlsxFormula } from '@mokrew/xlsx-shared/formula-entry';
 import { missingArrayCause } from './missingArray.js';
 import { hasSpillExpression } from '../compatibility/source.js';
 import { subtotalFunctions } from './subtotalFunctions.js';
@@ -955,8 +956,11 @@ function readFormulaProperty({name,arguments:args},current,context) {
     if(!cell?.formula || sheet.protection?.sheet &&
         sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.hidden)return error('#N/A');
     const source=formulaText(cell);
-    if (cell.displayImage?.picture && !cell.displayImage.derived && source) return text('='+source.replace(/^_xlfn\./iu,''));
-    return source && source.length<=8192 ? text('='+source) : error('#N/A');
+    // FORMULATEXT reads the editable expression, including translated
+    // shared references. Keep the original expression on the AST for writes.
+    if (!source) return error('#N/A');
+    const visible = editableXlsxFormula('=' + source);
+    return visible.length - 1 <= 8192 ? text(visible) : error('#N/A');
 }
 
 function createFormulaArray({name,arguments:args},current,context) {

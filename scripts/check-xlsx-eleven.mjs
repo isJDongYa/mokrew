@@ -214,7 +214,7 @@ const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(tool
   ...['K2','E2','E3','H2','H3','B2'].map((a,i)=>formula('L'+(i+1),'FORMULATEXT('+a+')')));
  const verify=s=>{
   const k=cell(s,'K2'),a=cell(s,'E2');
-  check(s,{L1:'=1+2',L2:'=_xlfn.SEQUENCE(2,1,1)',L3:'#N/A',L4:'=TRANSPOSE({1,2})',L5:'#N/A',L6:'#N/A'});
+  check(s,{L1:'=1+2',L2:'=SEQUENCE(2,1,1)',L3:'#N/A',L4:'=TRANSPOSE({1,2})',L5:'#N/A',L6:'#N/A'});
   assert.equal(k.formulaForms.readable,'=1+2');
   assert.equal(a.formulaForms.arrayDisplay,'{=SEQUENCE(2,1,1)}');
   assert.equal(a.formulaForms.stored,'_xlfn.SEQUENCE(2,1,1)');
@@ -222,6 +222,30 @@ const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(tool
  };
  verify(b);verifyModes(b,verify);
  const results={normal:cell(b,'K2'),anchor:cell(b,'E2'),spill:cell(b,'E3'),legacy:cell(b,'H2')};
+ // The reader observes the formula bar. The source and quoted parts remain lossless.
+ const spellings=[
+  ['K4','_xlfn.ERF.PRECISE(K2)','=ERF.PRECISE(K2)'],
+  ['K5','_xlfn.LET(_xlpm.x,2,_xlpm.x+1)','=LET(x,2,x+1)'],
+  ['K6','IF(K2=3,"_xlfn.SEQUENCE(3)",_xlfn.ERF.PRECISE(1))','=IF(K2=3,"_xlfn.SEQUENCE(3)",ERF.PRECISE(1))'],
+  ['K7','SUM(_xlfn.ANCHORARRAY(E2))','=SUM(E2#)'],
+  ['K8','"_xlfn.X(_xlpm.x)"','="_xlfn.X(_xlpm.x)"'],
+  ['K9','_xlfn.SINGLE(H2:H5)','=@H2:H5'],
+  ['K10','_xlfn.FORMULATEXT(E2)','=FORMULATEXT(E2)'],
+ ];
+ run(b,...spellings.flatMap(([ref,source],i)=>[formula(ref,source),formula('M'+(i+4),'FORMULATEXT('+ref+')')]));
+ const verifyBar=s=>{
+  for(const [i,[ref,source,expected]]of spellings.entries()){
+   const c=cell(s,ref);
+   assert.equal(c.formula.text,source);
+   assert.equal(c.formulaForms.bar,expected);
+   assert.equal(val(s,'M'+(i+4)),expected);
+  }
+ };
+ verifyBar(b);verifyModes(b,verifyBar);
+ b.apply(formula('K2','2+1'));check(b,{K2:3,L1:'=2+1'});
+ b.apply(set('K2',3));check(b,{L1:'#N/A'});
+ assert.ok(b.undo());check(b,{L1:'=2+1'});assert.ok(b.redo());check(b,{L1:'#N/A'});
+ assert.ok(b.undo());assert.ok(b.undo());verify(b);
  run(b,{kind:'sheet.setRangeStyle',sheetId:sid,range:'K2',style:{protection:{hidden:true,locked:true}}},
   {kind:'sheet.setProtection',sheetId:sid,protection:{sheet:true}});
  check(b,{L1:'#N/A'});

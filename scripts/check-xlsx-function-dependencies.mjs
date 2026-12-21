@@ -72,10 +72,10 @@ const spill=blank('check.xlsx',options);
 try {
   run(spill,formula('E2','SEQUENCE(2)'),formula('G2','SUM(_xlfn.ANCHORARRAY(E2))'),formula('G3','FORMULATEXT(E2)'));
   assert.equal(val(spill,'G2'),3);
-  assert.equal(val(spill,'G3'),'=_xlfn.SEQUENCE(2)');
+  assert.equal(val(spill,'G3'),'=SEQUENCE(2)');
   spill.apply(formula('E2','SEQUENCE(3)'));
   assert.equal(val(spill,'G2'),6);
-  assert.equal(val(spill,'G3'),'=_xlfn.SEQUENCE(3)');
+  assert.equal(val(spill,'G3'),'=SEQUENCE(3)');
 } finally { spill.close(); }
 for(const row of results){
  const extra={

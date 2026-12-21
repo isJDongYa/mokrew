@@ -11,7 +11,7 @@ const formula = '.worksheet-formula-input';
 const address = '.worksheet-formula > input:first-child';
 
 export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until,
-  gridValue, project, host, tree, ui, hit, pressEnter, resize, shot, passed, savedChecklistSamples }) {
+  gridValue, project, host, tree, ui, hit, pressEnter, valueOf, resize, shot, passed, savedChecklistSamples }) {
   const directory = join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
   const { createXlsxDocumentSession } = await import(pathToFileURL(join(directory,'session.js')).href);
   const { calculateXlsxModel } = await import(pathToFileURL(join(directory,'spreadsheet/formulaCalculation.js')).href);
@@ -38,7 +38,7 @@ export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reope
   assert.equal(serializeXlsxFormula(spill),'E2#');
   assert.equal(xlsxStoredFormulaText(' sUm( E2# ) '),' sUm( _xlfn.ANCHORARRAY(E2) ) ');
   assert.equal(xlsxStoredFormulaText('IFERROR(@E2#,0)'), 'IFERROR(_xlfn.SINGLE(_xlfn.ANCHORARRAY(E2)),0)');
-  assert.equal(xlsxStoredFormulaText('Harbor[@Reading]&"#@"'), 'Harbor[@Reading]&"#@"');
+  assert.equal(xlsxStoredFormulaText('Harbor[@Reading]&"#@"'), 'Harbor[[#This Row],[Reading]]&"#@"');
   assert.equal(xlsxStoredFormulaText('SUM(_xlfn.ANCHORARRAY(E2))'), 'SUM(_xlfn.ANCHORARRAY(E2))');
   assert.equal(parseXlsxFormula(from(initial,'I2').formula.text).namespace,'_xlfn._xlws.');
   assert.equal(parseXlsxFormula(from(initial,'L2').formula.text).namespace,'_xlfn._xlws.');
@@ -79,12 +79,32 @@ export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reope
   await shown('O2','Cedar');
   await shown('O3','Alder');
   await shown('O4','Birch');
+  // The worksheet applies a second density scale. Inspect the 2px
+  // blocker at a zoom where it remains distinguishable from a 1px edge.
+  const zoom='.document-reading-controls:not([hidden]) .zoom-controls:not([hidden]) input[data-zoom]';
+  await valueOf(zoom,'125%');
+  await until(()=>evaluate("getComputedStyle("+ui('.worksheet-grid')+").zoom === '1.25'"),'zoom for spill outline');
   await shown('E10','#SPILL!');
   await hit('show grid cell that blocks the authored spill', '.worksheet-formula button[aria-label="查看占用溢出区的单元格"]:not([hidden])');
   await until(() => evaluate('Boolean(' + ui(cell('E11') + '[data-spill-blocker]') + ')'), 'E11 is visibly marked as blocking the fill');
-  assert.deepEqual(await evaluate('(() => {const s=getComputedStyle(' + ui(cell('E11')) + ');return [s.outlineWidth,s.outlineStyle,s.outlineColor,s.getPropertyValue("--sheet-error-ink").trim()]})()'),
-    ['2px','solid','rgb(156, 53, 43)','#9c352b']);
+  const outline=await evaluate(`(() => {
+    const td=${ui(cell('E11'))},style=getComputedStyle(td);
+    const control=document.createElement('span');
+    control.style.cssText='position:fixed;visibility:hidden;pointer-events:none;outline:2px solid';
+    control.style.zoom=String(td.currentCSSZoom);
+    document.body.append(control);
+    try {
+      const expected=getComputedStyle(control).outlineWidth;
+      control.style.outlineWidth='1px';
+      return [expected,getComputedStyle(control).outlineWidth,style.outlineWidth,style.outlineStyle,
+        style.outlineColor,style.getPropertyValue('--sheet-error-ink').trim()];
+    } finally {control.remove()}
+  })()`);
+  assert.notEqual(outline[0],outline[1]);
+  assert.deepEqual(outline.slice(2),[outline[0],'solid','rgb(156, 53, 43)','#9c352b']);
   await shot('xlsx-69-real-spill-blocker');
+  await valueOf(zoom,'100%');
+  await until(()=>evaluate("getComputedStyle("+ui('.worksheet-grid')+").zoom === '1'"),'restore reader zoom');
 
   await hit('edit dynamic arrays using the normal formula bar', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'the native editing surface is ready');
@@ -118,8 +138,17 @@ export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reope
   await shown('G6','18');
   await mutate('D14','=SEQUENCE(2,1,7,3)');
   await shown('D15','10');
+  await mutate('D14','=TRANSPOSE(A3:B4)');
+  await shown('D15','27');
+  await shown('E15','13');
+  await mutate('D14','=TRANSPOSE(B3:B4)');
+  await shown('D14','27');
+  await shown('E14','13');
+  await shown('D15','');
+  await shown('E15','');
   await mutate('D14','Completed');
   await shown('D14','Completed');
+  await shown('E14','');
   await shown('D15','');
   await mutate('C4','1');
   await shown('I3','Alder');

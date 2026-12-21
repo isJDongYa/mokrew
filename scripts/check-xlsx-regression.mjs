@@ -67,6 +67,10 @@ if(process.argv[2]){
     const rows=JSON.parse(data);
     checkMatrix(rows,local);
     const invalid=group=>assert.throws(()=>checkMatrix(group,local),assert.AssertionError);
+    const qualified=rows.find(r=>r.name==='LET' && r.mode==='原始');
+    assert.ok(qualified.canonical.includes('_xlpm.t'));
+    const missing=qualified.canonical.replace('_xlpm.t','t');
+    invalid(rows.map(r=>r===qualified?{...r,canonical:missing,saved:missing}:r));
     invalid(rows.slice(1));
     invalid([...rows.slice(1),rows[1]]);
     for(const change of [{mode:'other'},{evaluation:null},{expression:'SUM(1)'},{saved:null},{reopened:'changed'}])

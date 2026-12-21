@@ -430,6 +430,130 @@ test('TRANSPOSE explicit array modes preserve the whole rectangle through predec
   }
 });
 
+test('Dynamic owners preserve array context through source confirmation, growth, blockers and shrink',()=>{
+  const s=blank(name,options);
+  const original='TRANSPOSE(A1:B3)', wider='TrAnSpOsE(A1:C3)';
+  const input={kind:'dynamicArray',range:'D1:F2'};
+  const grid='D1 E1 F1 D2 E2 F2 D3 E3 F3';
+  const expect=(session,text,range,tail,total)=>{
+    const owner=read(session,'D1').formula;
+    assert.deepEqual([owner.kind,owner.text,owner.range],['dynamicArray',text,range]);
+    assert.deepEqual(values(session,grid),[1,3,5,2,4,6,...tail]);
+    assert.equal(read(session,'H1').value,total);
+    assert.equal(read(session,'F2').formulaMembership.masterCell,'D1');
+    assert.equal(read(session,'F3').formulaMembership?.masterCell,range==='D1:F3'?'D1':undefined);
+  };
+  const small=b=>expect(b,original,'D1:F2',[null,null,null],21);
+  const large=b=>expect(b,wider,'D1:F3',[7,8,9],45);
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'A1',values:[[1,2,7],[3,4,8],[5,6,9]]},
+      formula('D1',original,input),formula('H1','SUM(D1#)'));
+    const before=s.state();
+    s.apply(formula('D1',original));
+    assert.deepEqual(s.state(),before);
+    roundTrip(s,small);
+    s.apply(formula('D1',wider));
+    roundTrip(s,large);
+    assert.ok(s.undo()); small(s);
+    assert.ok(s.redo()); large(s);
+    assert.throws(()=>s.apply(set('F3',102)),/spill|溢出/u);
+    s.apply({kind:'sheet.setTypedCell',sheetId:sheet,cell:'D1',content:{kind:'blank'},formula:{kind:'normal',text:original}});
+    roundTrip(s,small);
+    batch(s,set('E3',103),formula('D1',wider));
+    roundTrip(s,b=>{
+      assert.deepEqual(values(b,grid),['#SPILL!',null,null,null,null,null,null,103,null]);
+      assert.equal(read(b,'D1').formula.range,'D1');
+      assert.equal(read(b,'H1').value,'#REF!');
+      assert.deepEqual(b.readWorkbookView({view:'formulaAudit',sheet,cell:'D1'}).spill.proposed.blocker,
+        {kind:'occupied-cell',cell:'E3'});
+    });
+    s.apply(set('E3',null));
+    roundTrip(s,large);
+  } finally {s.close()}
+});
+
+test('Array expressions retain dynamic context without converting scalar calls, opaque names or fixed groups',()=>{
+  const s=blank(name,options);
+  const dynamic={kind:'dynamicArray',range:'D1:E2'};
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'A1',values:[[1,2],[3,4],[5,6]]},
+      formula('D1','TRANSPOSE(A1:B2)',dynamic),formula('H1','TRANSPOSE(A1:B2)'),set('I1',93),
+      formula('D6','TRANSPOSE(A1:B2)',{kind:'array',range:'D6:E7'}));
+    for(const [text,range,valuesAfter]of [
+      ['A1:B3','D1:E3',[1,2,3,4,5,6]],
+      ['{1,2;3,4}','D1:E2',[1,2,3,4,null,null]],
+      ['SEQUENCE(2,2)+1','D1:E2',[2,3,4,5,null,null]],
+      ['A1:B2*2','D1:E2',[2,4,6,8,null,null]],
+      ['IF(TRUE,TRANSPOSE(A1:B2),1)','D1:E2',[1,3,2,4,null,null]],
+      ['LET(x,A1:B2,TRANSPOSE(x))','D1:E2',[1,3,2,4,null,null]],
+    ]){
+      s.apply(formula('D1',text));
+      assert.equal(read(s,'D1').formula.range,range,text);
+      assert.deepEqual(values(s,'D1 E1 D2 E2 D3 E3'),valuesAfter,text);
+    }
+    for(const [text,result]of [
+      ['SUM(TRANSPOSE(A1:B3))',21],['@TRANSPOSE(A1:B2)',1],['LET(TRANSPOSE,LAMBDA(x,2),TRANSPOSE(A1:B2))',2],
+      ['_xludf.TRANSPOSE(A1:B2)',null],['_xlfn.TRANSPOSE(A1:B2)',1],['A1',1],['1+4',5],
+    ]){
+      batch(s,formula('D1','TRANSPOSE(A1:B2)',dynamic),formula('D1',text));
+      assert.equal(read(s,'D1').formula.kind,'normal',text);
+      assert.deepEqual(values(s,'D1 E1 D2 E2'),[result,null,null,null],text);
+    }
+    s.apply(formula('H1','TRANSPOSE(A1:B3)'));
+    assert.throws(()=>s.apply(formula('D6','TRANSPOSE(A1:B3)')),/D6:E7/u);
+    roundTrip(s,b=>{
+      assert.equal(read(b,'D6').formula.kind,'array');
+      assert.equal(read(b,'H1').formula.kind,'normal');
+      assert.deepEqual(values(b,'D6 E6 D7 E7 H1 I1'),[1,3,2,4,1,93]);
+    });
+    s.apply(formula('D1','TRANSPOSE(A1:B2)',dynamic));
+    s.apply({kind:'sheet.setProtectedRanges',sheetId:sheet,ranges:[{name:'Input',ranges:['A1:B2']}]});
+    s.apply({kind:'sheet.setProtection',sheetId:sheet,protection:{sheet:true}});
+    const old=s.state();
+    for (const text of ['TRANSPOSE(A1:B2)','TRANSPOSE(A1:B3)']) {
+      assert.throws(()=>s.apply(formula('D1',text)),/D1.*锁定/u);
+      assert.deepEqual(s.state(),old);
+    }
+    s.apply(set('B2',17));
+    roundTrip(s,b=>assert.deepEqual(values(b,'D1 E1 D2 E2'),[1,3,2,17]));
+  } finally {s.close()}
+});
+
+test('Confirming unavailable dynamic formulas preserves source and caches. Explicit content edits still apply',()=>{
+  const seed=blank(name,options);
+  const part='xl/worksheets/sheet1.xml';
+  let archive;
+  try {
+    seed.apply(formula('C1','TRANSPOSE({1,3;2,4})',{kind:'dynamicArray',range:'C1:D2'}));
+    archive=unzipSync(seed.serializeForSave());
+  } finally {seed.close()}
+  for (const fn of ['_xludf.RemoteMatrix','_xlfn.UnknownMatrix']) {
+    const text=fn+'({1,3;2,4})';
+    const source=Buffer.from(archive[part]).toString().replace('TRANSPOSE({1,3;2,4})',text);
+    assert.ok(source.includes(text));
+    const bytes=zipSync({...archive,[part]:Buffer.from(source)});
+    const s=open(name,bytes,options);
+    try {
+      const original=s.state(), cells='C1 D1 C2 D2';
+      s.apply(formula('C1',text));
+      assert.deepEqual(s.state(),original);
+      assert.deepEqual(values(s,cells),[1,2,3,4]);
+      assert.deepEqual(Buffer.from(s.compile({mode:'incremental'}).bytes),Buffer.from(bytes));
+      batch(s,formula('C1',text),set('A1',42));
+      assert.deepEqual(values(s,cells),[1,2,3,4]);
+      assert.equal(read(s,'A1').value,42);
+      assert.ok(s.undo());
+      assert.deepEqual(values(s,cells),[1,2,3,4]);
+      assert.equal(read(s,'A1').value,null);
+      s.apply(set('C1',null));
+      assert.deepEqual(values(s,cells),[null,null,null,null]);
+      assert.ok(s.undo());
+      s.apply({kind:'sheet.setTypedCell',sheetId:sheet,cell:'C1',content:{kind:'boolean',value:false}});
+      assert.deepEqual(values(s,cells),[false,null,null,null]);
+    } finally {s.close()}
+  }
+});
+
 // A local External save may remove XLDAPR, but leave both an array anchor and
 // ANCHORARRAY calls. Build a minimal, metadata-free equivalent for CI.
 test('B13 a External-style anchor retains #SPILL! after compilation without promoting a fixed array',()=>{

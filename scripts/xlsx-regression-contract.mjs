@@ -81,6 +81,20 @@ export function expressionFor(item,mode,legacy=false){
   return name+'('+[arg,...Array(Math.max(min-1,0)).fill('1')].join(',')+')';
 }
 
+// Storage expectations for the local parameters in the nine authored
+// examples. Do not strip arbitrary parameter markers to compare formulas.
+const storedLocals=new Map([
+  ['BYCOL','INDEX(BYCOL(B3:C6,LAMBDA(_xlpm.v,SUM(_xlpm.v))),1,1)'],
+  ['BYROW','INDEX(BYROW(B3:C6,LAMBDA(_xlpm.v,SUM(_xlpm.v))),1,1)'],
+  ['ISOMITTED','LAMBDA(_xlpm.item,ISOMITTED(_xlpm.item))(1)'],
+  ['LAMBDA','LAMBDA(_xlpm.t,_xlpm.t*3)(4)'],
+  ['LET','LET(_xlpm.t,4,_xlpm.t*3)'],
+  ['MAKEARRAY','INDEX(MAKEARRAY(2,2,LAMBDA(_xlpm.rr,_xlpm.cc,_xlpm.rr+_xlpm.cc)),2,2)'],
+  ['MAP','SUM(MAP(B3:B6,LAMBDA(_xlpm.v,_xlpm.v+1)))'],
+  ['REDUCE','REDUCE(0,B3:B6,LAMBDA(_xlpm.t,_xlpm.v,_xlpm.t+_xlpm.v))'],
+  ['SCAN','SUM(SCAN(0,B3:B6,LAMBDA(_xlpm.t,_xlpm.v,_xlpm.t+_xlpm.v)))'],
+]);
+
 export function checkMatrix(rows,local,{legacy=false}={}){
   const items=legacy?local.filter(x=>legacyNames.includes(x.name)):local;
   const expected=new Map(items.map((item,i)=>[item.name,{item,address:'P'+(10+i)}]));
@@ -93,7 +107,8 @@ export function checkMatrix(rows,local,{legacy=false}={}){
     assert.equal(r.address,address,key);
     assert.equal(r.expression,expressionFor(item,r.mode,legacy),key+' expression');
     assert.ok(r.evaluation?.type&&Array.isArray(r.evaluation.nodes)&&r.evaluation.nodes.length===r.evaluation.count,key+' direct call');
-    assert.equal(normalize(r.canonical),normalize(r.expression),key+' AST');
+    const stored=!legacy && r.mode==='原始' ? storedLocals.get(r.name) : undefined;
+    assert.equal(normalize(r.canonical),stored??normalize(r.expression),key+' AST');
     assert.equal(r.saved,r.canonical,key+' saved formula');
     assert.ok(Object.hasOwn(r,'value')&&Object.hasOwn(r,'reopened')&&r.same===true,key+' round trip');
     assert.deepEqual(r.reopened,r.value,key+' saved result');
