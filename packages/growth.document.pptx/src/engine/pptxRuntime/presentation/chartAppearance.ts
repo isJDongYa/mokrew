@@ -76,9 +76,13 @@ function readPointNumberFormat(point) {
 
 function readLabels(node) {
   if (!node) return undefined;
-  const value = Object.fromEntries(Object.entries(CHART_DATA_LABEL_XML_FIELDS).map(([field,local]) => [field,boolean(valueOf(node,local))]));
+  const flag = local => {
+    const child = firstChild(node,local);
+    return child ? boolean(attribute(child,'val') ?? 'true') : undefined;
+  };
+  const value = Object.fromEntries(Object.entries(CHART_DATA_LABEL_XML_FIELDS).map(([field,local]) => [field,flag(local)]));
   const separator = firstChild(node,'separator');
-  return compact({ ...value, hidden: boolean(valueOf(node,'delete')), position: valueOf(node,'dLblPos'),
+  return compact({ ...value, hidden: flag('delete'), position: valueOf(node,'dLblPos'),
     separator: separator && elementText(separator) });
 }
 

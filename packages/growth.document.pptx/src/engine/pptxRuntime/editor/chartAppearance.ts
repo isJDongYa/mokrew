@@ -312,16 +312,34 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         || typeof separator !== 'string' || separator.length > 32) throw new TypeError('Invalid PPTX data label settings');
       validateChartText(separator);
       const labels = Object.freeze({ position, showValue, showSeries, showCategory, separator });
-      const current = seriesIndex === undefined ? undefined : appearance.series.find(series => series.index === seriesIndex);
-      if (seriesIndex !== undefined && !current) throw new Error('PPTX chart series was not found');
-      const previous = current ? current.labels : appearance.labels;
-      if (previous && !previous.hidden
-        && Object.entries(labels).every(([field, value]) => previous[field as keyof typeof previous] === value)) return undefined;
-      const settings = Object.freeze({ ...previous, ...labels, ...(previous?.hidden ? { hidden: false } : {}) });
-      const edit = { ...target, kind: 'chartLabels', labels, seriesIndex } as const;
-      if (!current) return finish(edit, { ...appearance, labels: settings });
-      return finish(edit, { ...appearance, series: Object.freeze(appearance.series.map(series =>
-        series === current ? Object.freeze({ ...series, labels: settings }) : series)) });
+      if (seriesIndex !== undefined && !appearance.series.some(s => s.index === seriesIndex)) {
+        throw new Error('PPTX chart series was not found');
+      }
+      const fields = Object.keys(labels) as (keyof typeof labels)[];
+      const changed = (current: typeof appearance.labels, inherited = false) => {
+        // A plot edit must reach conflicting series defaults. Keep inherited
+        // fields implicit when the series has only point overrides or formatting.
+        const { hidden, ...settings } = current ?? {};
+        if (hidden === undefined && !fields.some(key =>
+          (!inherited || settings[key] !== undefined) && settings[key] !== labels[key])) return current;
+        return Object.freeze({ ...settings, ...labels });
+      };
+      const defaults = seriesIndex === undefined ? changed(appearance.labels) : appearance.labels;
+      const plot = defaults !== appearance.labels;
+      const indices: number[] = [];
+      const series = appearance.series.map(item => {
+        if (seriesIndex !== undefined && item.index !== seriesIndex) return item;
+        const settings = changed(item.labels, seriesIndex === undefined);
+        if (settings === item.labels) return item;
+        if (appearance.series.some(other => other !== item && other.index === item.index)) {
+          throw new Error('PPTX chart series is ambiguous');
+        }
+        indices.push(item.index);
+        return Object.freeze({ ...item, labels: settings });
+      });
+      if (!plot && !indices.length) return undefined;
+      return finish({ ...target, kind: 'chartLabels', plot, labels, series: Object.freeze(indices) },
+        { ...appearance, ...(plot && { labels: defaults }), series: Object.freeze(series) });
     }
     case 'presentation.setChartPointLabel': {
       const current = appearance.series.filter(item => item.index === command.seriesIndex);
@@ -369,8 +387,9 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       const disableRange = (previousData?.showRange ?? labels?.group?.showRange) === true;
       if (!overrideDefault && !disableRange && previous && previous.text === text && previous.position === position && !previous.hidden
         && PPTX_CHART_LABEL_FLAGS.every(flag => previous[flag] === false)) return undefined;
-      const point = Object.freeze({ ...previous, ...flags, index: pointIndex, text, position,
-        textEditable: previous?.textEditable ?? true, ...(previous?.hidden ? { hidden: false } : {}) });
+      const { hidden, ...settings } = previous ?? {};
+      const point = Object.freeze({ ...settings, ...flags, index: pointIndex, text, position,
+        textEditable: previous?.textEditable ?? true });
       const points = Object.freeze(previous ? chosen.points.map(item => item === previous ? point : item) : [...chosen.points, point]);
       const series = Object.freeze(appearance.series.map(item => item === chosen ? Object.freeze({
         ...item, labels: item.labels ?? Object.freeze({}), points,

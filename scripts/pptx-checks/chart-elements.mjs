@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { unzipSync, zipSync } from 'fflate';
 import { createCanvas } from '@napi-rs/canvas';
 import { installed } from '../document-check.mjs';
 import { numericSource } from '../pptx-chart-numeric-source.mjs';
@@ -176,6 +177,57 @@ test('PPTX chart titles, data labels, tables and legend positions use plotted va
     }
     writeFileSync(join(output,'chart-text-readings.json'),JSON.stringify({build,readings},null,2));
   } finally {session.close()}
+});
+
+test('PPTX chart labels update existing series defaults and retain point exceptions', async () => {
+  const parts = unzipSync(bytes), part = 'ppt/slides/charts/chart2.xml';
+  const point = '<c:dLbl><c:idx val="1"/><c:delete/></c:dLbl>';
+  const hidden = '<c:dLbls><c:delete val="1"/></c:dLbls>';
+  const xml = Buffer.from(parts[part]).toString().replaceAll('<c:cat>', hidden + '<c:cat>')
+    .replace('<c:dLbls>', '<c:dLbls>' + point);
+  parts[part] = Buffer.from(xml);
+  const source = zipSync(parts), doc = open(source);
+  const labels = () => render(chart(doc)).scene.filter(item => item.target.kind === 'label')
+    .map(({target:t}) => [t.seriesIndex, t.pointIndex]);
+  const set = (position,seriesIndex) => doc.apply({kind:'presentation.setChartDataLabels', ...target(doc),
+    position, seriesIndex, showValue:true, showSeries:false, showCategory:false, separator:' & '});
+  const check = async () => {
+    const cold = open(serialize(doc, part, source));
+    try {
+      assert.deepEqual(chart(cold).chartAppearance, chart(doc).chartAppearance);
+      await validate(cold, part);
+    } finally { cold.close() }
+  };
+  try {
+    await validate(doc, part);
+    const before = chart(doc).chartAppearance;
+    assert.equal(labels().length, 0);
+    assert.throws(() => set('b', 99));
+    assert.equal(set('b', 1).changed, true);
+    assert.deepEqual(labels(), [[1,0],[1,1],[1,2]]);
+    assert.deepEqual(chart(doc).chartAppearance.series[0], before.series[0]);
+    assert.deepEqual(chart(doc).chartAppearance.labels, before.labels);
+    await check();
+    assert.equal(set('t').changed, true);
+    const after = chart(doc).chartAppearance;
+    assert.deepEqual(after.series[0].points, before.series[0].points);
+    assert.deepEqual(labels(), [[0,0],[0,2],[1,0],[1,1],[1,2]]);
+    assert.ok(after.series.every(item => item.labels.position === 't' && item.labels.separator === ' & '));
+    assert.equal(set('t').changed, false);
+    assert.ok(doc.undo());
+    assert.deepEqual(labels(), [[1,0],[1,1],[1,2]]);
+    assert.ok(doc.redo());
+    assert.deepEqual(chart(doc).chartAppearance, after);
+    await check();
+    assert.equal(set('b', 0).changed, true);
+    assert.equal(set('t').changed, true);
+    assert.deepEqual(chart(doc).chartAppearance, after);
+    await check();
+    doc.apply({kind:'presentation.setChartPointLabel', ...target(doc), seriesIndex:0, pointIndex:1, text:'Harbor'});
+    assert.equal(labels().length, 6);
+    assert.equal(chart(doc).chartAppearance.series[0].points[0].text, 'Harbor');
+    await check();
+  } finally { doc.close() }
 });
 
 test('PPTX selected data changes preserve category bindings and only rewrite chart series',async()=>{

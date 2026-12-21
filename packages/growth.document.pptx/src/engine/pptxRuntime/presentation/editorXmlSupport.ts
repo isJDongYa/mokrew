@@ -858,8 +858,9 @@ function setElementText(element, value) {
   element.children.unshift({ kind: 'text', value });
   const drawingText = element.name.localName === 't'
     && [OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].includes(element.name.namespaceUri);
+  const chartText = [OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart].includes(element.name.namespaceUri);
   setOoxmlAttribute(element, ooxmlName('xml', 'space', OOXML_NAMESPACE.xml),
-    !drawingText && (value.startsWith(' ') || value.endsWith(' ')) ? 'preserve' : undefined);
+    !drawingText && !chartText && (value.startsWith(' ') || value.endsWith(' ')) ? 'preserve' : undefined);
 }
 
 function validateParagraphs(value) {

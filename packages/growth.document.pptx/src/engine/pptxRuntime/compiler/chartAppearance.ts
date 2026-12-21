@@ -73,8 +73,10 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     setOoxmlAttribute(body, ooxmlName('xmlns', 'a', 'http://www.w3.org/2000/xmlns/'), dml);
     insertBeforeNamedChildren(owner, chartElement('tx', [body]), before);
   };
-  const unhide = (owner, order) => {
-    if (['1', 'true'].includes(attribute(firstChild(owner, 'delete'), 'val'))) upsert(owner, 'delete', '0', order);
+  const unhide = owner => {
+    // The delete marker and the label settings are alternatives in DrawingML.
+    const hidden = firstChild(owner, 'delete');
+    if (hidden) removeNode(owner, hidden);
   };
   const pointLabel = (seriesIndex, pointIndex) => {
     const series = selectedSeries(seriesIndex);
@@ -371,15 +373,17 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       break;
     }
     case 'chartLabels': {
-      const labels = edit.seriesIndex === undefined ? ensure(plot, 'dLbls', LABEL_BEFORE)
-        : ensure(selectedSeries(edit.seriesIndex), 'dLbls', SERIES_LABEL_BEFORE);
+      const targets = edit.series.map(index => ensure(selectedSeries(index), 'dLbls', SERIES_LABEL_BEFORE));
+      if (edit.plot) targets.push(ensure(plot, 'dLbls', LABEL_BEFORE));
       const { position, showValue, showSeries, showCategory, separator } = edit.labels;
-      unhide(labels, LABEL_ORDER);
-      upsert(labels, 'dLblPos', position, LABEL_ORDER);
-      for (const [field, value] of Object.entries({ showValue, showSeries, showCategory })) {
-        upsert(labels, CHART_DATA_LABEL_XML_FIELDS[field], value ? '1' : '0', LABEL_ORDER);
+      for (const labels of targets) {
+        unhide(labels);
+        upsert(labels, 'dLblPos', position, LABEL_ORDER);
+        for (const [field, value] of Object.entries({ showValue, showSeries, showCategory })) {
+          upsert(labels, CHART_DATA_LABEL_XML_FIELDS[field], value ? '1' : '0', LABEL_ORDER);
+        }
+        setElementText(ensure(labels, 'separator', LABEL_ORDER.slice(LABEL_ORDER.indexOf('separator') + 1)), separator);
       }
-      setElementText(ensure(labels, 'separator', LABEL_ORDER.slice(LABEL_ORDER.indexOf('separator') + 1)), separator);
       break;
     }
     case 'chartPointNumberFormat': {
@@ -419,7 +423,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
         chartText(point, edit.text, LABEL_ORDER.slice(2));
       }
       const order = ['idx', 'delete', 'layout', 'tx', ...LABEL_ORDER.slice(2)];
-      unhide(point, order);
+      unhide(point);
       upsert(point, 'dLblPos', edit.position, order);
       for (const field of PPTX_CHART_LABEL_FLAGS) upsert(point, CHART_DATA_LABEL_XML_FIELDS[field], '0', order);
       break;
