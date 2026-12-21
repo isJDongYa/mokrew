@@ -5,8 +5,9 @@ import { calculatedDisplayImage, displayImagePreview } from '../compatibility/di
 import { independentPages, recalculatePages } from './pagedWorkbook.js';
 import { cellOffset, rowOffset, inheritGroups } from './gridIndex.js';
 import { createMetadataBindingPlanner } from './metadataBindings.js';
+import { xlsxErrorCacheParts } from '../spreadsheet/metadataPackage.js';
 import { needsXlsxDynamicUriEdit } from '../spreadsheet/formulaMetadata.js';
-import { XLSX_RICH_VALUE_METADATA_NAME } from '../spreadsheet/metadata.js';
+import { resolveRichError, XLSX_RICH_VALUE_METADATA_NAME } from '../spreadsheet/metadata.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { calculateXlsxModel, requiresSpillRecalculation } from '../spreadsheet/formulaCalculation.js';
@@ -143,9 +144,15 @@ export function recalculateXlsxAst(ast, selection, options) {
       const original = cell.formula?.range;
       const changedRange = range && (!original || range.start.row !== original.start.row ||
         range.start.column !== original.start.column || range.end.row !== original.end.row || range.end.column !== original.end.column);
-      const sameCache = (!cell.content && content.kind === 'blank')
+      const fieldError = result.code === '#FIELD!' && calculation.fieldError(key,result);
+      const priorError = fieldError && pending.get(key)?.fieldError;
+      const priorKey = priorError?.field ?? (fieldError && cell.content?.errorType===12
+        ? cell.metadata?.richValue?.entries.find(entry=>entry.key==='field')?.value : undefined);
+      const fieldChanged = fieldError && priorKey !== undefined && (fieldError.field !== priorKey ||
+        fieldError.propagated !== (priorError?.propagated ?? cell.content.propagated));
+      const sameCache = !fieldChanged && ((!cell.content && content.kind === 'blank')
         || cell.content?.kind === content.kind && cell.content.value === content.value && cell.content.code === content.code
-          && cell.content.preferredFormat === content.preferredFormat;
+          && cell.content.preferredFormat === content.preferredFormat);
       const member=calculation.arrayFollowers.get(key);
       const changedMembership=!!member && (member.membership?.masterCell!==cell.formulaMembership?.masterCell ||
         member.membership?.range!==cell.formulaMembership?.range || member.membership?.kind!==cell.formulaMembership?.kind);
@@ -174,6 +181,7 @@ export function recalculateXlsxAst(ast, selection, options) {
         && cell.cellMetadataIndex===undefined && cell.valueMetadataIndex===undefined;
       if(retire)vacated.add(cell.reference);
       pending.set(key, { sheetId, reference: cell.reference, result,
+        ...(fieldError && !sameCache ? {fieldError} : {}),
         ...(retire ? {retireFollower:true} : {}),
         ...(normalize ? {dynamicUriEdit:metadata} : {}), ...(restoreDynamic ? {restoreDynamic:true} : {}),
         ...(metadataOnly ? {metadataOnly:true} : {}), ...(follower ? { arrayFollower: true } : {}),
@@ -186,7 +194,11 @@ export function recalculateXlsxAst(ast, selection, options) {
       }
       // Replacing an extended error with a genuine #VALUE! must not
       // resurrect the previous rich error on reopen. Retain unrelated cm and vm records.
-      if (!sameCache && cell.content?.fallbackCode && metadataCatalog) {
+      // Direct references can inherit the source's vm via assign. Replace
+      // only a resolved field error when recording its propagated value.
+      const inherited = fieldError?.propagated && cell.metadata?.richValue &&
+        resolveRichError({kind:'error',code:'#VALUE!'},cell.metadata).errorType === 12;
+      if (!sameCache && (cell.content?.fallbackCode || inherited) && metadataCatalog) {
         bindings??=createMetadataBindingPlanner(metadataCatalog);
         const records=bindings.filter(cell,()=>true);
         records.valueMetadata=records.valueMetadata.filter(r=>r.type.name!==XLSX_RICH_VALUE_METADATA_NAME);
@@ -249,6 +261,7 @@ export function recalculateXlsxAst(ast, selection, options) {
   // The workbook is part of this edit even for a standalone recalculate.
   if (omittedSpill) changedParts.push(ast.source.workbookPart);
   if (dynamicMetadataPart) changedParts.push(dynamicMetadataPart);
+  if (pending.values().some(edit => edit.fieldError)) changedParts.push(...xlsxErrorCacheParts(ast));
   const calculationFinished = unavailable.size === 0;
   const previous = selection.previousScalarAst;
   const mode = previous?.workbook.calculation;

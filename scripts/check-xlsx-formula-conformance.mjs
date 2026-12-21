@@ -744,6 +744,104 @@ test('B13 only edited dynamic anchors publish lower-case XLDAPR identifiers',()=
   } finally {s.close();}
 });
 
+test('MS-XLSX 2.3.6.1.3.6 FIELDVALUE retains missing keys and propagated errors across authored edits',()=>{
+  const s=blank(name,options);
+  const model=(b,a)=>b.ast().worksheets.get(sheet).cells.find(c=>c.reference===a);
+  const rich=(b,a)=>model(b,a).metadata?.richValue;
+  const field=(b,a,key,propagated=false)=>{
+    const c=read(b,a);
+    assert.equal(c.value,'#FIELD!',a);
+    assert.equal(c.errorEncoding.type,12);
+    assert.equal(c.errorEncoding.legacy,'#VALUE!');
+    assert.equal(c.errorEncoding.propagated,propagated);
+    assert.equal(rich(b,a).entries.find(entry=>entry.key==='field').value,key);
+  };
+  const grid=(b,expected)=>{
+    const cells=b.ast().preview.workbook.sheets[0].rows.flatMap(row=>row.cells);
+    for(const [ref,value] of Object.entries(expected)){
+      const cell=cells.find(c=>c.ref===ref);
+      assert.equal(cell.textKind,'error',ref);
+      assert.equal(cell.rawValue,'#VALUE!',ref);
+      assert.equal(cell.value,value,ref);
+      assert.equal(cell.formula,model(b,ref).formula.text,ref);
+    }
+  };
+  const check=(b,key)=>{
+    grid(b,{H32:'#FIELD!',I32:'#FIELD!',J32:'#FIELD!'});
+    field(b,'H32','Height'); field(b,'I32',key); field(b,'J32',key,true);
+    assert.notEqual(model(b,'I32').valueMetadataIndex,model(b,'J32').valueMetadataIndex);
+    assert.deepEqual(values(b,'K32 L32 D2'),[13,511,2]);
+    assert.equal(read(b,'D2').formulaMembership.masterCell,'D1');
+  };
+  try {
+    batch(s,set('A1','Height'),set('G2',10),formula('D1','SEQUENCE(2)'),
+      formula('H32','FIELDVALUE("sample","Height")'),formula('I32','FIELDVALUE(G2,A1)'),
+      formula('J32','I32'),formula('K32','ERROR.TYPE(J32)'),formula('L32','IFERROR(H32,511)'));
+    for(const mode of ['incremental','full']){
+      const {report,bytes}=s.compile({mode});
+      assert.deepEqual(report.unplanned,[]);
+      const parts=unzipSync(bytes),path='xl/worksheets/sheet1.xml';
+      assert.ok(!Buffer.from(parts[path]).toString().includes('#FIELD!'));
+      const b=open(name,bytes,{...options,preview:true});
+      try {
+        check(b,'Height');
+        assert.equal(model(b,'I32').valueMetadataIndex,model(b,'H32').valueMetadataIndex);
+        assert.deepEqual(Buffer.from(b.serialize()),Buffer.from(bytes));
+        b.apply(formula('P32','I32'));
+        const cold=(key)=>{
+          const written=b.serializeForSave(),t=open(name,written,{...options,preview:true});
+          try {
+            check(t,key);
+            field(t,'P32',key,true);
+            assert.equal(model(t,'J32').valueMetadataIndex,model(t,'P32').valueMetadataIndex);
+            assert.equal(t.ast().metadataCatalog.richValues.values.length,key==='Height'?2:4);
+          } finally {t.close()}
+        };
+        cold('Height');
+        b.apply(set('A1','Weight'));cold('Weight');
+        assert.ok(b.undo());cold('Height');
+        assert.ok(b.redo());cold('Weight');
+        b.apply(formula('I32','VALUE("text")'));
+        const errors=open(name,b.serializeForSave(),{...options,preview:true});
+        try {grid(errors,{H32:'#FIELD!',I32:'#VALUE!',J32:'#VALUE!',P32:'#VALUE!'})}
+        finally {errors.close()}
+        roundTrip(b,t=>{
+          assert.deepEqual(values(t,'I32 J32 P32 K32'),['#VALUE!','#VALUE!','#VALUE!',3]);
+          for(const a of ['I32','J32','P32'])assert.equal(rich(t,a),undefined);
+          field(t,'H32','Height');
+        });
+      }finally{b.close()}
+    }
+  }finally{s.close()}
+});
+
+test('FIELDVALUE does not rewrite an imported untyped error or unrelated metadata on ordinary save',()=>{
+  const origin=blank(name,options);
+  try {
+    batch(origin,formula('H32','FIELDVALUE("sample","Height")'),formula('I32','FIELDVALUE("other","Width")'));
+    const parts=unzipSync(origin.serialize()),path='xl/worksheets/sheet1.xml';
+    const xml=Buffer.from(parts[path]).toString();
+    const cell=xml.match(/<c r="H32"[^>]*>.*?<\/c>/u)[0];
+    const source=cell.replace(/ vm="\d+"/u,'').replace('#VALUE!','#FIELD!');
+    assert.notEqual(cell,source);
+    parts[path]=Buffer.from(xml.replace(cell,source));
+    const data=Object.keys(parts).find(p=>p.startsWith('xl/richData/') && p.endsWith('rich-values.xml'));
+    parts[data]=Buffer.from(Buffer.from(parts[data]).toString().replace('<rvData ','<rvData xmlns:keep="urn:local" keep:stamp="original" '));
+    const bytes=Buffer.from(zipSync(parts)),b=open(name,bytes,options);
+    try {
+      assert.deepEqual(Buffer.from(b.serialize()),bytes);
+      b.apply(set('Z1',17));
+      const after=unzipSync(b.serializeForSave());
+      assert.deepEqual(Buffer.from(after[data]),Buffer.from(parts[data]));
+      assert.ok(Buffer.from(after[path]).toString().includes(source));
+      b.apply(formula('P32','FIELDVALUE("new","Weight")'));
+      const written=unzipSync(b.serializeForSave());
+      assert.ok(Buffer.from(written[path]).toString().includes(source));
+      assert.match(Buffer.from(written[data]).toString(),/keep:stamp="original"/u);
+    } finally {b.close()}
+  }finally{origin.close()}
+});
+
 test('MS-XLSX 2.3.6.1.3 rich errors require typed fields and never mask unrelated caches',async()=>{
   const {resolveRichError}=await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/metadata.js');
   const legacy={kind:'error',code:'#VALUE!'};

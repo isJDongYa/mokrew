@@ -82,6 +82,11 @@ for (const line of definitions.trim().split('\n')) {
 }
 const dynamic = new Set('GROUPBY PIVOTBY REGEXP REGEXEXTRACT REPTARRAY TRIMRANGE SHEETSNAME BYCOL BYROW CHOOSECOLS CHOOSEROWS DROP EXPAND FILTER HSTACK MAKEARRAY MAP RANDARRAY SCAN SEQUENCE SORT SORTBY TAKE TEXTSPLIT TOCOL TOROW TRANSPOSE UNIQUE VSTACK WRAPCOLS WRAPROWS'.split(' '));
 const polymorphic = new Set('FORMATNUMBER VALUETOTEXT CHOOSE IF IFERROR IFNA IFS INDEX INDIRECT LAMBDA LET LOOKUP OFFSET REDUCE SWITCH XLOOKUP'.split(' '));
+// A signature describes a possible result, not the ownership of cells.
+// TRANSPOSE uses the formula's explicit normal, fixed or dynamic mode.
+export function xlsxSpillsByDefault(name:string) {
+  return (dynamic.has(name) && name!=='TRANSPOSE') || name==='XLOOKUP' || name==='RTD' || name==='ANCHORARRAY';
+}
 export function xlsxFunctionSignature(name:string, hint?:Arity) {
   const limits = hint ?? signatures.get(name);
   if (!limits) throw new Error('Unregistered XLSX function signature '+name);

@@ -22,7 +22,7 @@ import { reusableWordPicture, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchC
   ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, ensureImageContentType,
   ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute,
   wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace,
-  ensureNamespace, isWord, insertAfter, removeNode, findParent, descendantElementsByLocalName, decodeImage,
+  ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, descendantElementsByLocalName, decodeImage,
   sanitizeImageName, uniquePartPath, relationshipPartPath, randomWordId, pointsToTwips, numberValue,
   positiveDimension } from './wordDocumentEditor.part09.js';
 import { wordPicture } from './wordDrawingFrame.js';
@@ -43,6 +43,7 @@ import { wordPicturePart, writeWordPictureCrop, writeWordPictureGeometry, writeW
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
 import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
+import { pairedTextBoxLayout } from '../../compatibility/textBoxLayout.js';
 import { setWordShapeText } from './wordTextBoxEditing.js';
 import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline, setWordShapeFill } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
@@ -1558,7 +1559,11 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         placement = replacement;
         patchDrawingPlacementAttributes(placement, requestedPlacement);
     }
+    const updatePeer = standalone && (command.width!==undefined || command.height!==undefined)
+        && Object.keys(command).every(k=>['kind','drawingId','width','height'].includes(k))
+        ? pairedTextBoxLayout(context,standalone,{findAncestor,activeWordElements}) : undefined;
     patchDrawingExtent(placement, command.width, command.height);
+    updatePeer?.();
     if (command.hidden !== undefined) {
         if (typeof command.hidden !== 'boolean') throw new TypeError('Invalid DOCX drawing visibility');
         setOoxmlAttribute(docPr, ooxmlName('', 'hidden', ''), command.hidden ? '1' : undefined);

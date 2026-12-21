@@ -24,7 +24,7 @@ import { parseXlsxFormula, serializeXlsxFormula } from './formulaLanguage.js';
 import { calculateXlsxNumericIterations } from './iterativeCalculation.js';
 import { offlineProviderFunctions } from './offlineFormulaSources.js';
 import { xlsxFilterEffectRows } from '../ast/worksheetFilters.js';
-import { alignXlsxCriteriaArea, collectXlsxReferenceAreas, createXlsxReferenceContext, lexicalXlsxName, resolveXlsxName, resolveXlsxReference, xlsxAreaContains, xlsxAreaSize } from './formulaAreas.js';
+import { alignXlsxCriteriaArea, collectXlsxReferenceAreas, createXlsxReferenceContext, lexicalXlsxName, xlsxParameterName, resolveXlsxName, resolveXlsxReference, xlsxAreaContains, xlsxAreaSize } from './formulaAreas.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -367,7 +367,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const context = {
         workbook, sharedStrings, formulas, graph, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(), observe,
         resolvedAddresses: options.snapshot && !reuse && !options.captureBindings ? new Map() : undefined,
-        forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
+        fieldErrors:new WeakMap(), forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(), entityResults: new Map(),
         retiredDefinedNames: options.retiredDefinedNames,
         formulaTrace: options.formulaTrace, numberFormatRanges: options.numberFormatRanges,
@@ -475,6 +475,10 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
 
     return Object.freeze({
         results,
+        fieldError(key, result) {
+            const origin = context.fieldErrors.get(result);
+            if (origin) return Object.freeze({field:origin.field,propagated:origin.owner !== key});
+        },
         arrayFollowers,
         dynamicRanges,
         spillBlockers,
@@ -1271,10 +1275,16 @@ function evaluateCall(ast, current, context) {
         if(ast.arguments.length!==2)return fieldResult(error('#VALUE!'),'arity');
         const field=scalar(evaluateAst(ast.arguments[1],current,context));
         if(field.kind==='error')return fieldResult(field,'field-argument');
-        const key=toText(field).toLowerCase();
+        const requested=toText(field);
+        const key=requested.toLowerCase();
+        const missingField=()=>{
+            const result=error('#FIELD!');
+            context.fieldErrors.set(result,{owner:context.ownerKey,field:requested});
+            return result;
+        };
         const areas=calculationReference(ast.arguments[0],current,context);
         if(areas?.kind==='error')return fieldResult(areas,'invalid-reference');
-        if(areas && areas.length!==1)return fieldResult(error('#FIELD!'),'not-one-reference');
+        if(areas && areas.length!==1)return fieldResult(missingField(),'not-one-reference');
         const area=areas?.[0];
         const model=area && context.sheetById.get(area.sheetId)?.model;
         if(area && !model)return fieldResult(error('#REF!'),'missing-sheet');
@@ -1282,17 +1292,17 @@ function evaluateCall(ast, current, context) {
         if(!area || cell?.formula) {
             const entity=area ? evaluateCell(cellKey(area.sheetId,cell.reference),context)
                 : evaluateAst(ast.arguments[0],current,context);
-            if (entity.fields) return fieldResult(entity.fields.get(key) ?? error('#FIELD!'),'local-entity');
+            if (entity.fields) return fieldResult(entity.fields.get(key) ?? missingField(),'local-entity');
             if (entity.kind==='error' && !cell?.metadata?.richValue) return fieldResult(entity,'value-argument');
-            if (!area) return fieldResult(error('#FIELD!'),'not-one-reference');
+            if (!area) return fieldResult(missingField(),'not-one-reference');
         }
         const item=cell?.metadata?.richValue?.entries.find(e=>e.key.toLowerCase()===key &&
             !e.key.startsWith('_') && !e.visibility.excludeFromFile && e.visibility.showInDotNotation);
-        if(!item)return fieldResult(error('#FIELD!'),cell?.metadata?.richValue?'no-visible-field':
+        if(!item)return fieldResult(missingField(),cell?.metadata?.richValue?'no-visible-field':
             cell?.valueMetadataIndex!=null?'unresolved-metadata':'not-rich');
         const value=item.value;
         return fieldResult(typeof value==='string'?text(value):typeof value==='number'?number(value):
-            typeof value==='boolean'?boolean(value):value?.kind==='error'?error(value.code):error('#FIELD!'),'visible-field');
+            typeof value==='boolean'?boolean(value):value?.kind==='error'?error(value.code):missingField(),'visible-field');
     }
     if (ast.name==='FILTERXML'){
         if(ast.arguments.length!==2)return error('#VALUE!');
@@ -2835,18 +2845,12 @@ function evaluateLookupFunction({ name, arguments: args }, current, context, asR
         : [Array.from({ length: result.columns }, (_, column) => lookupResult(gridCell(result, position * result.columns + column)))]);
 }
 
-function parameterName(value) {
-    if (value.kind !== 'name' || value.sheet !== undefined || value.workbook !== undefined) return undefined;
-    const name = lexicalXlsxName(value.name);
-    return ['r','c'].includes(name) ? undefined : name;
-}
-
 function evaluateLet(args, sheet, context) {
     if (args.length < 3 || args.length > 253 || args.length % 2 === 0) return evaluatedError('#VALUE!');
     const lexical = new Map(context.lexical);
     const inside = { ...context, lexical };
     for (let index = 0; index < args.length - 1; index += 2) {
-        const name = parameterName(args[index]);
+        const name = xlsxParameterName(args[index]);
         if (!name) return evaluatedError('#VALUE!');
         lexical.set(name,evaluateAst(args[index+1],sheet,inside));
     }
@@ -2855,7 +2859,7 @@ function evaluateLet(args, sheet, context) {
 
 function createLambda(args,sheet,context) {
     if (!args.length || args.length > 254) return evaluatedError('#VALUE!');
-    const params = args.slice(0,-1).map(parameterName);
+    const params = args.slice(0,-1).map(xlsxParameterName);
     if (params.includes(undefined) || new Set(params).size !== params.length) return evaluatedError('#VALUE!');
     return {kind:'lambda',params,body:args.at(-1),sheet,lexical:new Map(context.lexical)};
 }

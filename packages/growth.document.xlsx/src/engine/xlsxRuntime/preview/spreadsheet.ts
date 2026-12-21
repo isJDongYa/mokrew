@@ -589,7 +589,11 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
     const cached = richValue?.webImage?.cache;
     const localImage = richValue?.localImage ?? (cached && {...cached,alt:richValue.webImage.alt}) ?? semanticCell?.displayImage?.picture;
     const imageResource = localImage ? options.addResource(localImage.partPath) : undefined;
-    if (richValue)
+    // A resolved error has a semantic code and a separate legacy cache.
+    // Keep the latter in rawValue without presenting it as the current error.
+    if (type === 'e' && model?.kind === 'error' && model.fallbackCode === rawValue)
+        value = model.code;
+    else if (richValue)
         value = richValue.displayText ?? fallbackText(richValue) ?? value;
     const formulaBarValue = formula ? `=${formula}` : value;
     const formulaDiagnostic = formula && !semanticCell?.displayImage?.picture ? diagnoseXlsxFormula(formula) : undefined;

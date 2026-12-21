@@ -69,6 +69,34 @@ export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reope
   assert.equal(await evaluate(ui(formula)+'.value'),'=MAP(B3:B4,LAMBDA(reading,reading-10))');
   await shown('D23',3);
   assert.equal(await evaluate(ui(formula) + '?.readOnly'),true);
+  const nested='=LET(scale,2,MAP(B3:B4,LAMBDA(reading,reading*scale)))';
+  assert.equal(from(initial,'F22'),undefined);
+  assert.equal(from(initial,'F23'),undefined);
+  await mutate('F22',nested);
+  await shown('F22',80);
+  assert.equal(await evaluate(ui(formula)+'.value'),nested);
+  await shown('F23',26);
+  assert.equal(await evaluate(ui(formula)+'.readOnly'),true);
+  const id=await activeDocument();
+  const status=()=>host.runtime.dispatch('document.status',{id});
+  const {cursor}=await status();
+  const history=async (label,expected)=>{
+    await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+    await until(async ()=>(await status()).cursor===expected,'closure '+label);
+  };
+  await history('撤销',cursor-1);
+  // Undo publishes the history cursor before the sheet has repainted.
+  // Wait for both values before navigating in the replacement grid.
+  await gridValue('Array lab','F22','');
+  await gridValue('Array lab','F23','');
+  await select('F23');
+  assert.equal(await evaluate(ui(formula)+'.readOnly'),false);
+  await shown('D23',3);
+  await history('重做',cursor);
+  await gridValue('Array lab','F22','80');
+  await gridValue('Array lab','F23','26');
+  await shown('F23',26);
+  await shot('xlsx-76-restored-local-spill');
   await saveDocument();
 
   const written=open(readFileSync(path));
@@ -79,6 +107,9 @@ export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reope
   assert.equal(from(written,'D22').formula.range.reference,'D22:D23');
   assert.equal(from(written,'D22').formula.text,'_xlfn.MAP(B3:B4,_xlfn.LAMBDA(_xlpm.reading,_xlpm.reading-10))');
   assert.equal(from(written,'D23').formulaMembership.masterCell,'D22');
+  assert.equal(from(written,'F22').formula.range.reference,'F22:F23');
+  assert.equal(from(written,'F23').formulaMembership.masterCell,'F22');
+  assert.equal(from(written,'F22').formula.text,'_xlfn.LET(_xlpm.scale,2,_xlfn.MAP(B3:B4,_xlfn.LAMBDA(_xlpm.reading,_xlpm.reading*_xlpm.scale)))');
   assert.equal(from(written,'I14').formula.text,from(initial,'I14').formula.text);
   assert.equal(from(written,'H17').formula.text,from(initial,'H17').formula.text);
   assert.deepEqual(written.ast().workbook.definedNames,ast.workbook.definedNames);
@@ -86,6 +117,10 @@ export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reope
   await reopenSavedOffice(name,'.worksheet-grid td[data-cell]');
   await shown('A1','Basin sampling lab');
   for (const [ref,value] of Object.entries({H15:46,I15:23,K15:14,N14:4,D23:3})) await shown(ref,value);
+  await shown('F22',80);
+  assert.equal(await evaluate(ui(formula)+'.value'),nested);
+  await shown('F23',26);
+  assert.equal(await evaluate(ui(formula)+'.readOnly'),true);
   await select('D22');
   assert.equal(await evaluate(ui(formula)+'.value'),'=MAP(B3:B4,LAMBDA(reading,reading-10))');
   await shot('xlsx-76-reopened-array-closures');

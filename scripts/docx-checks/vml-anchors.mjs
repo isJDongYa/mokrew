@@ -35,7 +35,7 @@ test('DOCX-P186 P187 P188 P193 retain VML placement, wraps, signed measurement l
       const { word }=await preview(id);
       const { pageLayout,settings }=word;
       assert.deepEqual([pageLayout.width,pageLayout.height],[612,792]);
-      assert.deepEqual(pageLayout.margins,{ top:51,right:72,bottom:-6,left:72 });
+      assert.deepEqual(pageLayout.margins,{ top:18/25.4*72,right:72,bottom:-6,left:72 });
       assert.deepEqual([pageLayout.gutter,pageLayout.headerDistance,pageLayout.footerDistance],[36,12,12]);
       const drawings=word.blocks.filter(block=>block.compatibilityMode==='vml');
       assert.deepEqual(drawings.map(item=>[item.drawingId,item.anchor.wrap]),

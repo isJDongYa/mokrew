@@ -3,11 +3,8 @@ import { storedCellFormula } from '../compatibility/formulaEntry.js';
 import { cellAt, groupedFormulas } from '../ast/gridIndex.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
-import { dynamicXlsxFunctions } from './formulaDynamicArrays.js';
+import { authoredArrayResult } from './formulaResult.js';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
-
-const localArrays = new Set(['XLOOKUP','MAKEARRAY','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME']);
-const lambdaArrayFunctions = new Set(['MAP','BYROW','BYCOL','SCAN']);
 
 export function prepareXlsxSpillCommand(ast, command) {
     const sheet = identifier => ast.workbook.sheets.find(({id,name}) => id === identifier || name === identifier);
@@ -65,30 +62,23 @@ export function prepareXlsxSpillCommand(ast, command) {
     if (!source) return {command};
     const survivor = inspect(source.id,command.cell);
     let formula = command.formula;
-    if (formula?.kind === 'normal') {
-        let tree;
-        try {
-            tree = parseXlsxFormula(formula.text);
-            while (tree.kind === 'group') tree = tree.expression;
-        } catch { /* The formula editor reports the syntax after preserving authored text. */ }
-        const arrayInput = tree?.kind === 'call' && ['FORMATNUMBER','VALUETOTEXT'].includes(tree.name)
-            && tree.arguments.some(arg => ['array','range','axisRange','spill','structured'].includes(arg.kind)
-                || arg.kind === 'call' && (arg.name === 'ANCHORARRAY' || dynamicXlsxFunctions.has(arg.name)
-                    || localArrays.has(arg.name) || lambdaArrayFunctions.has(arg.name)));
-        if (tree?.kind === 'call' && (tree.member || arrayInput || tree.name === 'RTD' || localArrays.has(tree.name)
-            || dynamicXlsxFunctions.has(tree.name) || lambdaArrayFunctions.has(tree.name))) {
-            const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
-            formula = { kind: 'dynamicArray', text: formula.text, range: survivor?.formula.range.reference ?? reference };
-        }
-    }
-    // Only authored edits receive the MS-XLSX namespaces. Do not rewrite imported
-    // formulas on load, unrelated edits or recalculation.
     if (typeof formula?.text === 'string') {
-        const text = storedCellFormula(formula.text, () => {
-            const model = ast.worksheets.get(source.id);
-            return model && cellAt(model.cells,parseXlsxCellReference(command.cell))?.formula?.text;
-        });
-        if (text!==formula.text) {
+        const model = ast.worksheets.get(source.id);
+        const prior = model && cellAt(model.cells,parseXlsxCellReference(command.cell))?.formula;
+        const text = storedCellFormula(formula.text, prior?.text);
+        // A stored scalar can have the same expression as a new spill.
+        // Reconfirming it must not adopt adjacent cells.
+        if (formula.kind === 'normal' && !(prior?.kind === 'normal' && prior.text === text)) {
+            let tree;
+            try {
+                tree = parseXlsxFormula(text);
+            } catch { /* The formula editor reports the original syntax error. */ }
+            if (tree && authoredArrayResult(tree)) {
+                const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
+                formula = { kind: 'dynamicArray', text, range: survivor?.formula.range.reference ?? reference };
+            }
+        }
+        if (text!==command.formula.text) {
             formula={...formula,text};
             command={...command,formula};
         }

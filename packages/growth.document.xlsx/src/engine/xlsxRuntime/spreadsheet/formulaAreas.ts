@@ -4,6 +4,12 @@ import { parseXlsxFormula, visitXlsxFormula } from './formulaLanguage.js';
 
 const fold = value => value.toLocaleLowerCase('und');
 export const lexicalXlsxName = name => fold(name.replace(/^_xlpm\./iu, ''));
+export function xlsxParameterName(value) {
+    if (value.kind !== 'name' || value.sheet !== undefined || value.workbook !== undefined) return undefined;
+    const name = lexicalXlsxName(value.name);
+    return ['r','c'].includes(name) ? undefined : name;
+}
+
 const a1 = value => parseXlsxCellReference(value.replaceAll('$', ''));
 const keyForName = (scope, name) => (scope ?? '') + '!' + fold(name);
 

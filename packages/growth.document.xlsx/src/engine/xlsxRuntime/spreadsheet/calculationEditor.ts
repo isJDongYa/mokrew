@@ -3,6 +3,7 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { ensureXlsxDynamicArrayMetadata, writeXlsxDynamicArrayUris } from './formulaMetadata.js';
+import { prepareFieldErrorCaches } from './richValueEditor.js';
 import { encodeSpreadsheetText } from './spreadsheetText.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import {
@@ -136,6 +137,12 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
     const restored = edits.some(edit => edit.restoreDynamic)
         ? ensureXlsxDynamicArrayMetadata(entries, inspection) : undefined;
     let omittedSpill = false;
+    const errors = prepareFieldErrorCaches(entries,inspection,edits.map(edit=>edit.fieldError).filter(Boolean));
+    function writeResult(view,update,active) {
+        if (update.fieldError) errors.bind(active ? active.original(view) : view,update.fieldError);
+        const result = update.fieldError ? {kind:'error',code:'#VALUE!'} : update.result;
+        writeFormulaCache(view,namespace,result,update.arrayFollower,active);
+    }
     writeXlsxDynamicArrayUris(entries, namespace, edits.filter(edit => edit.dynamicUriEdit).map(edit => edit.dynamicUriEdit));
     for (const [sheetId, updates] of Map.groupBy(edits, edit => edit.sheetId)) {
         const sheet = workbook.sheets.find(sheet => sheet.id === sheetId);
@@ -165,7 +172,7 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
                 if (update.dynamicRange && formula) setOoxmlAttribute(formula, ooxmlName('', 'ref', ''), update.dynamicRange);
                 if (update.arrayFollower || formula) {
                     omittedSpill ||= requiresSpillRecalculation(update.result);
-                    writeFormulaCache(view, namespace, update.result, update.arrayFollower, active);
+                    writeResult(view,update,active);
                     if (update.retireFollower && !formula && xlsxCellHasNoSemanticContent(cell)) {
                         const parent = active ? physicalParent(active.original(row.element),cell) : row.element;
                         const next = rowCells[index+1];
@@ -185,12 +192,13 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
             omittedSpill ||= requiresSpillRecalculation(update.result);
             const address = parseXlsxCellReference(update.reference);
             const row = ensureXlsxRow(sheetData, namespace, address.row);
-            writeFormulaCache(ensureXlsxCell(row, namespace, address), namespace, update.result, true);
+            writeResult(ensureXlsxCell(row, namespace, address),update);
         }
         if (missing.length || removed) updateXlsxWorksheetDimension(root, sheetData, namespace,
             active && activeGrid(root, namespace, false));
         writeXlsxPartTree(entries, sheet.partPath, document);
     }
+    errors?.finish();
     if (omittedSpill) applyXlsxCalculationPropertiesEdit(entries, {
         fullCalculationOnLoad: true, calculationCompleted: false, calculateOnSave: true, forceFullCalculation: true,
     });

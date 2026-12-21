@@ -426,3 +426,130 @@ test('an earlier supported text choice leaves even a simple native label in a la
   for(const mode of ['incremental','full'])assert.throws(()=>compileDocxArchive(draft,entries,mode),loss);
   assert.equal(s.ast(),before);assert.deepEqual(s.serialize(),input);
 });
+
+function layoutBox(transform=xml=>xml) {
+  const s=open(file,Buffer.from(createBlankDocx()));
+  s.apply({kind:'word.insertTextBox',name:'Brief',text:'Ready',width:252,height:144,direction:'horz'});
+  const peer=alternateLabel(s,xml=>transform(xml.replace('<v:shape id="Shape 1">',
+    '<v:shape id="Brief" o:spt="202" style="height:2in; v-text-anchor:top; WIDTH : 252.00PT ;visibility:visible;">')));
+  s.close();
+  return peer;
+}
+const fallbackXml=xml=>xml.match(/<mc:Fallback>.*?<\/mc:Fallback>/su)[0];
+function applyLayout(s,change) {
+  const command={drawingId:'1',kind:change.direction?'word.setTextBoxDirection':'word.setImageProperties',...change};
+  const before=s.ast();
+  assert.deepEqual(s.apply(command).changedParts,[path]);
+  const after=s.ast();
+  assert.ok(s.undo());assert.equal(s.ast(),before);
+  assert.ok(s.redo());assert.equal(s.ast(),after);
+}
+test('a uniquely paired inline text box updates only matching layout values in their original units',()=>{
+  let s=layoutBox();
+  const first=fallbackXml(s.readPart(path).toString());
+  let expected=first;
+  for (const [width,height,direction] of [[216,108,'eaVert'],[180,144,'horz']]){
+    applyLayout(s,{width});
+    expected=expected.replace(width===216?'252.00PT':'216PT',width+'PT');
+    assert.equal(fallbackXml(s.readPart(path).toString()),expected);
+    applyLayout(s,{height});
+    expected=expected.replace(height===108?'2in':'1.5in',height/72+'in');
+    assert.equal(fallbackXml(s.readPart(path).toString()),expected);
+    applyLayout(s,{direction});
+    expected=expected.replace(direction==='eaVert'?'<v:textbox>':'<v:textbox style="layout-flow:vertical-ideographic">',
+      '<v:textbox style="layout-flow:'+(direction==='eaVert'?'vertical-ideographic':'horizontal')+'">');
+    const saved=s.save();
+    for(const bytes of [saved,compileDocxArchive(s.ast(),s.entries(),'full')]){
+      const xml=strFromU8(unzipSync(bytes)[path]);
+      assert.equal(fallbackXml(xml),expected);
+      const primary=projectedLabel(xml,SUPPORTED_DOCX_NAMESPACES),legacy=projectedLabel(xml,noShapes);
+      assert.deepEqual(primary.branch,[0]);assert.deepEqual(legacy.branch,['fallback']);
+      assert.deepEqual({...primary,branch:legacy.branch},legacy);
+      const cold=open(file,bytes),box=read(cold);
+      assert.deepEqual([box.width,box.height,box.box.direction],[width,height,direction]);
+      cold.close();
+    }
+    s.close();s=open(file,saved);
+  }
+  s.close();
+});
+
+test('unproven, manually divergent or non-representable layout edits leave the whole fallback unchanged',()=>{
+  const samples=[
+    ['different width','252.00PT','253.00PT'],
+    ['different height','2in','1.9in'],
+    ['rounded lookalike','252.00PT','252.00001PT'],
+    ['unitless','252.00PT','252'],
+    ['other unit','252.00PT','21pc'],
+    ['repeated width','252.00PT','252.00PT;width:252pt'],
+    ['relative size','2in','2in;mso-height-percent:500'],
+    ['unsupported style','2in','2in;independent:keep'],
+    ['independent flow','<v:textbox>','<v:textbox style="layout-flow:vertical-ideographic">'],
+    ['second flow','<v:textbox>','<v:textbox style="layout-flow:horizontal;layout-flow:horizontal">'],
+    ['unrelated shape','id="Brief"','id="Another"'],
+    ['wrong type','o:spt="202"','o:spt="1"'],
+    ['foreign attribute','o:spt="202"','o:spt="202" other:tag="keep"'],
+    ['unknown style on box','<v:textbox>','<v:textbox style="independent:yes">'],
+    ['lock','<v:textbox>','<o:lock v:ext="edit" aspectratio="t"/><v:textbox>'],
+    ['linked','<v:textbox>','<v:textbox style="mso-next-textbox:#next">'],
+    ['different identity','<v:textbox><w:txbxContent><w:p ','<v:textbox><w:txbxContent><w:p w14:textId="12345678" '],
+    ['missing peer identifier','<v:textbox><w:txbxContent><w:p w14:paraId=','<v:textbox><w:txbxContent><w:p w14:textId='],
+    ['another legacy object','<v:shape ','<v:shape id="Companion"/><v:shape '],
+    ['legacy object with different type reference','<v:shape ','<v:shapetype id="A" o:spt="202"/><v:shape type="#D" '],
+    ['secondary anchor disagrees','<v:shape ','<v:shapetype id="A" o:spt="202" w14:anchorId="12345678"/><v:shape type="#A" '],
+    ['second run','>Ready</w:t></w:r>','>Ready</w:t></w:r><w:r><w:t>extra</w:t></w:r>'],
+    ['other paragraph','<v:textbox><w:txbxContent><w:p ','<v:textbox><w:txbxContent><w:p/><w:p '],
+    ['shape offset','<a:off x="0"','<a:off x="11"'],
+    ['unmatched transform','<a:ext cx="3200400"','<a:ext cx="3200401"'],
+    ['independent text','>Ready<','>Other<'],
+  ];
+  for (const [tag,from,to]of samples){
+    const s=layoutBox(xml=>{
+      const next=xml.replace(from,to);
+      assert.notEqual(xml,next,tag);
+      return next;
+    });
+    const original=fallbackXml(s.readPart(path).toString());
+    for (const change of [{width:216,height:108},{direction:'eaVert'}]){
+      applyLayout(s,change);
+      for(const bytes of [s.save(),compileDocxArchive(s.ast(),s.entries(),'full')]){
+        const xml=strFromU8(unzipSync(bytes)[path]);
+        assert.equal(fallbackXml(xml),original,tag);
+      }
+    }
+    s.close();
+  }
+  const s=layoutBox(),before=fallbackXml(s.readPart(path).toString());
+  // 100 pt is not an exact finite decimal in inches. Never update half a size pair.
+  applyLayout(s,{width:216,height:100});
+  assert.equal(fallbackXml(s.readPart(path).toString()),before);
+  s.close();
+});
+
+test('a choice requiring an unrecognized profile continues to block text box layout writes',()=>{
+  const s=layoutBox(xml=>xml.replace('<mc:Choice ','<mc:Choice Requires="other"><other:payload/></mc:Choice><mc:Choice '));
+  const base=s.ast(),raw=s.serialize();
+  for(const command of [{kind:'word.setImageProperties',width:216},{kind:'word.setTextBoxDirection',direction:'eaVert'}]){
+    assert.throws(()=>s.apply({drawingId:'1',...command}),{code:'docx-text-extension-loss',part:path});
+    assert.equal(s.ast(),base);
+    assert.deepEqual(s.serialize(),raw);
+    assert.ok(!s.undo());
+  }
+  s.close();
+});
+
+test('a failed layout operation leaves the matched fallback, revision and history intact',()=>{
+  const s=layoutBox();
+  const initial=s.ast(),data=s.serialize(),revision=s.state().revision;
+  for(const command of [
+    {kind:'word.setImageProperties',drawingId:'1',width:216,height:-9},
+    {kind:'word.setTextBoxDirection',drawingId:'1',direction:'vert270'},
+  ]){
+    assert.throws(()=>s.apply(command));
+    assert.equal(s.ast(),initial);
+    assert.equal(s.state().revision,revision);
+    assert.deepEqual(s.serialize(),data);
+    assert.ok(!s.undo());
+  }
+  s.close();
+});

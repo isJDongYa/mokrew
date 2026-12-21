@@ -4,9 +4,9 @@ import type { NativeElement as Element } from '../ast/wordNodes.js';
 import { advanceWordTextVersion } from '../editor/native/wordNativeVersions.js';
 import { nativeWordIdentifier } from '../wordIdentifiers.js';
 
-type Context = {root:Element; wordNamespace:string};
+export type Context = {root:Element; wordNamespace:string};
 type Selection = {selected:number|'fallback'|null; choices:readonly {requires?:readonly {namespace:string}[]}[]};
-type Navigation = {
+export type Navigation = {
     findAncestor(root:Element, node:Element, predicate:(parent:Element)=>boolean):Element|undefined;
     activeWordElements(context:Context, onAlternate:(selection:Selection, node:Element)=>void):ReadonlySet<Element>;
 };
@@ -15,7 +15,7 @@ const children:(parent:Element, ns?:string, tag?:string)=>Element[] = childOoxml
 // A VML fallback is independently authored unless the selected shape and
 // its peer carry exactly the same single paragraph, identity and styling.
 // Never rebuild the VML subtree or guess which one of several choices to edit.
-export function pairedShapeLabel(context:Context, placement:Element, shape:Element, value:string,
+export function pairedShapeStory(context:Context, placement:Element, shape:Element, layout:boolean,
     {findAncestor, activeWordElements}:Navigation) {
     const {markupCompatibility:mc,wordprocessingml:w,wordprocessingDrawing:wp,vml:v,
         officeVml:o,wordVml:w10,word2010:w14,drawingml:a,wordprocessingShape:shapeNamespace,xmlns,xml} = OOXML_NAMESPACE;
@@ -60,7 +60,8 @@ export function pairedShapeLabel(context:Context, placement:Element, shape:Eleme
         children(definition).some(n=>children(n).length ||
             !matches(n,v,'stroke') && !matches(n,v,'path')))) return;
     const [box,linked] = children(legacy,v,'textbox');
-    if (!box || linked || !bare(box) || /mso-next-textbox/iu.test(getOoxmlAttribute(legacy,undefined,'style')??'')
+    if (!box || linked || box.attributes.some(a=>a.name.namespaceUri!==xmlns && !(layout && matches(a,'','style')))
+        || /mso-next-textbox/iu.test(getOoxmlAttribute(legacy,undefined,'style')??'')
         || legacy.attributes.some(({name:n})=>n.namespaceUri!==xmlns && !(
             n.namespaceUri===o && ['spid','spt','gfxdata'].includes(n.localName) ||
             !n.namespaceUri && ['id','type','style','coordsize','fillcolor','filled','stroked',
@@ -91,9 +92,17 @@ export function pairedShapeLabel(context:Context, placement:Element, shape:Eleme
         children(node).every(plain);
     const [target,other]: Element[] = findOoxmlElements(peer,w,'t');
     if (target && !other && plain(peer) && target.children.length===1 && target.children[0]?.kind==='text') {
+        return { box,legacy,definition,target,owner,paragraph,text:target.children[0].value };
+    }
+}
+
+export function pairedShapeLabel(context:Context, placement:Element, shape:Element, value:string, navigation:Navigation) {
+    const pair = pairedShapeStory(context,placement,shape,false,navigation);
+    if (pair) {
+        const {target,owner,paragraph} = pair;
         // Advance one shared stamp before reconciliation can give the two
         // representations different versions and split the next edit.
-        if (target.children[0].value!==value) advanceWordTextVersion(owner,paragraph);
+        if (pair.text!==value) advanceWordTextVersion(owner,paragraph);
         return target;
     }
 }

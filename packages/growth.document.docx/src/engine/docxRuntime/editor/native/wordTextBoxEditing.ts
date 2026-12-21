@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { setNativeParagraphId } from './wordAttributeNames.js';
-import { pairedShapeLabel } from '../../compatibility/shapeLabel.js';
+import { pairedShapeLabel } from '../../compatibility/shapeFallback.js';
+import { pairedTextBoxLayout } from '../../compatibility/textBoxLayout.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { wordArtEffects } from '@mokrew/docx-shared/word-art';
 import { parseRunProperties } from '../../parser/word.part04.js';
@@ -45,7 +46,9 @@ export function writeWordTextBoxCommand(context, command) {
                 .some(node => node !== story && Number(attribute(node,'id')) === Number(id)));
         if (!body || !story || wordArtPreset(box) || !['horz','eaVert'].includes(command.direction)
             || shapeChild(box,'linkedTxbx') || linked) throw new Error('Select an unlinked Word text box');
+        const updatePeer = pairedTextBoxLayout(context,box,{findAncestor,activeWordElements});
         setOoxmlAttribute(body,property('vert'),command.direction);
+        updatePeer?.();
         return;
     }
     if (command.kind === 'word.editTextBoxParagraph') {

@@ -321,18 +321,23 @@ assert.equal(analyze('PROPER("ß")').issues[0].risk,'unicode-case');
  b.close();console.log('Rich witness creation, edit and removal OK');
 }
 {
- // Simulate the on-disk rich errors without relying on a External installation.
- // Verify direct and propagated records, unrelated fallback and stale vm.
+ // Seed plain errors so the simulated producer owns all vm bindings.
+ // Writing FIELDVALUE here would already create a rich value catalog.
  const input=blank('encoding.xlsx',options);
- run(input,set('A1',1),set('E1','sample'),formula('B1','IF(A1=1,FIELDVALUE(E1,"Height"),VALUE("x"))'),
-  formula('C1','FIELDVALUE(E1,"Height")'),formula('D1','VALUE("x")'));
+ run(input,set('A1',1),set('E1','sample'),formula('B1','VALUE("B1")'),
+  formula('C1','VALUE("C1")'),formula('D1','VALUE("x")'));
  const parts=unzipSync(bytes(input));
  input.close();
  const sheet='xl/worksheets/sheet1.xml';
- const contents=Buffer.from(parts[sheet]).toString();
- const patched=contents.replace(/<c ([^>]*?)r="([BC])1"([^>]*)>/gu,(_,a,c,end)=>'<c '+a+'r="'+c+'1" vm="1"'+end+'>').replaceAll('#FIELD!','#VALUE!');
- // Differentiate the second cell's direct error from the propagated form.
- parts[sheet]=Buffer.from(patched.replace('r="C1" vm="1"','r="C1" vm="2"'));
+ let contents=Buffer.from(parts[sheet]).toString();
+ assert.ok(!contents.includes(' vm='));
+ const field='_xlfn.FIELDVALUE(E1,"Height")';
+ for(const [ref,vm,expression] of [['B1',1,'IF(A1=1,'+field+',VALUE("x"))'],['C1',2,field]]){
+  const seed='<f>VALUE("'+ref+'")</f>';
+  assert.ok(contents.includes(seed));
+  contents=contents.replace('r="'+ref+'"','r="'+ref+'" vm="'+vm+'"').replace(seed,'<f>'+expression+'</f>');
+ }
+ parts[sheet]=Buffer.from(contents);
  const main='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
  const rich='http://schemas.microsoft.com/office/spreadsheetml/2017/richdata';
  const rel='http://schemas.microsoft.com/office/2017/06/relationships/';

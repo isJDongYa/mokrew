@@ -185,6 +185,79 @@ export function applyXlsxWorksheetRichValueEdit(entries, edit) {
     parseXlsxMetadataModel(entries);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
+// MS-XLSX §2.3.6.1.3.6. Assign an error to the changed formula cache,
+// without compacting imported rich values or discarding other vm records.
+export function prepareFieldErrorCaches(entries, inspection, errors) {
+    if (!errors.length) return;
+    const definitions = new Map();
+    const identity = ({field,propagated}) => (propagated ? '1' : '0') + field;
+    for (const detail of errors) {
+        const id = identity(detail);
+        if (definitions.has(id)) continue;
+        definitions.set(id,{type:'_error', entries:[
+            {key:'errorType',valueType:'integer',value:12},
+            {key:'field',valueType:'string',value:detail.field},
+            ...(detail.propagated ? [{key:'propagated',valueType:'boolean',value:true}] : []),
+        ]});
+    }
+    let metadata;
+    const shapes = new Map([...definitions.values()].map(edit => [edit.entries.length,edit]));
+    for (const edit of shapes.values()) metadata = ensureRichValueCatalog(entries,inspection,edit);
+    const type = metadata.types.find(type => type.name === XLSX_RICH_VALUE_METADATA_NAME);
+    if (!type) throw new Error('XLSX rich error metadata type is missing');
+    const {document,root} = metadataDocument(entries,metadata);
+    const future = ensureRichValueFutureMetadata(root);
+    const path = metadata.richValues.parts.data;
+    const rich = readXlsxPartTree(entries,path);
+    const data = rootElement(rich,XLSX_RICH_VALUE_NAMESPACE,'rvData',path);
+    let index = metadata.richValues.values.length;
+    let count = childOoxmlElements(future,root.name.namespaceUri,'bk').length;
+    const records = new Map();
+    // A later edit may need a previously generated field. Reuse only an
+    // exact typed binding, never an opaque extension or another error type.
+    const existing = metadata.futureMetadata.find(section=>section.name===type.name)?.blocks ?? [];
+    for (const [valueIndex,block] of existing.entries()) {
+        const value = metadata.richValues.values[block.richValueIndex];
+        if (value?.type !== '_error' || value.fallback) continue;
+        const [error,field,flag] = value.entries;
+        if (error?.value !== 12 || field?.key !== 'field') continue;
+        const key = identity({field:field.value,propagated:flag?.value===true});
+        const edit = definitions.get(key);
+        if (edit && edit.entries.length===value.entries.length && edit.entries.every((entry,i)=>{
+            const prior = value.entries[i];
+            return entry.key===prior.key && entry.valueType===prior.valueType && entry.value===prior.value;
+        })) records.set(key,{typeIndex:type.index,valueIndex});
+    }
+    for (const [key,edit] of definitions) {
+        if (records.has(key)) continue;
+        const structure = validateRichValueEdit(edit,metadata);
+        data.children.splice(extensionInsertionIndex(data),0,createRichValueElement(data,structure.index,edit));
+        future.children.push(createRichValueBinding(root,index++));
+        records.set(key,{typeIndex:type.index,valueIndex:count++});
+    }
+    let bound = 0;
+    return {
+        bind(cell,detail) {
+            bound++;
+            const vm = unsignedCellAttribute(cell,'vm');
+            const block = xlsxMetadataBlock(metadata.valueMetadata,vm);
+            if (vm !== undefined && (!block || block.records.some(record=>record.typeIndex===type.index)))
+                throw new Error('Cannot replace unrelated XLSX value metadata with a field error');
+            const merged = [...(block?.records ?? []),records.get(identity(detail))];
+            const next = internXlsxMetadataBlock(root,'valueMetadata',metadata.valueMetadata,merged,metadata.indexBase);
+            setOoxmlAttribute(cell,ooxmlName('','vm',''),String(next));
+        },
+        finish() {
+            if (bound !== errors.length) throw new Error('XLSX field error target missing from worksheet');
+            if (index !== metadata.richValues.values.length) {
+                setOoxmlAttribute(data,ooxmlName('','count',''),String(index));
+                setOoxmlAttribute(future,ooxmlName('','count',''),String(count));
+                writeXlsxPartTree(entries,path,rich);
+            }
+            writeXlsxPartTree(entries,metadata.partPath,document);
+        },
+    };
+}
 function validateRichValueShape(edit) {
     if (!edit.type)
         throw new TypeError('XLSX rich value type must not be empty');
@@ -697,13 +770,14 @@ function richValueMetadataType(prefix, namespaceUri) {
 }
 function ensureRichValueStructure(entries, metadata, edit) {
     const matches = metadata.richValues?.structures.filter(({ type }) => type === edit.type) ?? [];
-    // Local images may have different combinations of optional keys in the same file.
-    if (edit.type !== '_localImage' && matches.length > 1)
+    // Local images and errors support different key sets in one workbook.
+    const variants = edit.type === '_localImage' || edit.type === '_error';
+    if (!variants && matches.length > 1)
         throw new Error(`XLSX rich value structure type is duplicated: ${edit.type}`);
     const exact = matches.some(item => item.keys.length === edit.entries.length
         && item.keys.every((key, index) => key.name === edit.entries[index].key && key.valueType === edit.entries[index].valueType));
     if (exact) return;
-    if (edit.type !== '_localImage' && matches.length)
+    if (!variants && matches.length)
         throw new Error(`XLSX rich value structure conflicts with registered type: ${edit.type}`);
     appendRichValueStructure(entries, metadata.richValues.parts.structure, edit);
 }

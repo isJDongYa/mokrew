@@ -10,12 +10,7 @@ export function ensureXlsxMetadataPart(entries, inspection, baseName, relationsh
     if (inspection.parts.metadata)
         return inspection.parts.metadata;
     const directory = path.posix.dirname(inspection.parts.workbook);
-    let partPath = path.posix.join(directory, 'metadata', `${baseName}.xml`);
-    for (let suffix = 1; entries.has(partPath); suffix += 1) {
-        if (suffix > 999_999)
-            throw new Error('Unable to allocate an XLSX metadata part path');
-        partPath = path.posix.join(directory, 'metadata', `${baseName}${suffix}.xml`);
-    }
+    const partPath = allocateXlsxPartPath(entries, path.posix.join(directory, 'metadata'), baseName);
     writeXlsxTemplatePart(entries, partPath, `<metadata xmlns="${inspection.profile.spreadsheetml}"/>`);
     updateOoxmlContentTypes(entries, { overrides: { [partPath]: XLSX_SHEET_METADATA_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     const packageModel = readXlsxPackageGraph(entries);
@@ -39,6 +34,21 @@ export function allocateXlsxPartPath(entries, directory, baseName) {
         partPath = path.posix.join(directory, `${baseName}${suffix}.xml`);
     }
     return partPath;
+}
+// The same allocator is used when materializing a newly authored error cache.
+export function xlsxErrorCacheParts(ast) {
+    const prior = ast.metadataCatalog;
+    const workbook = ast.source.workbookPart;
+    const base = path.posix.dirname(workbook);
+    const entries = new Set(ast.source.parts.map(part => part.path));
+    const rels = part => path.posix.join(path.posix.dirname(part), '_rels', path.posix.basename(part)+'.rels');
+    const metadata = prior?.partPath ?? allocateXlsxPartPath(entries,path.posix.join(base,'metadata'),'rich-values');
+    const catalog = prior?.richValues?.parts;
+    if (catalog) return [metadata,catalog.data,catalog.structure];
+    const directory = path.posix.join(base,'richData');
+    const data = allocateXlsxPartPath(entries,directory,'rich-values');
+    return [metadata,data,allocateXlsxPartPath(entries,directory,'rich-value-structures'),
+        '[Content_Types].xml',rels(metadata),rels(data),rels(workbook)];
 }
 export function allocateXlsxRelationshipId(existingIds, base) {
     const existing = new Set(existingIds);

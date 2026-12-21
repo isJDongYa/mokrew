@@ -19,12 +19,11 @@ export function qualifyLocalParameters(source:string):string {
   return source;
 }
 
-export function storedCellFormula(source: string, original: () => string | undefined): string {
+export function storedCellFormula(source: string, prior?: string): string {
   const qualified = qualifyLocalParameters(source);
   if (source !== qualified || /_xlpm\./iu.test(source)) {
     // Confirming an imported formula without changing its displayed text
     // does not authorize changing its parameter or function spelling.
-    const prior = original();
     if (prior && (source === prior || '=' + source === editableXlsxFormula('=' + prior))) return prior;
   }
   return xlsxStoredFormulaText(qualified, authoredNamespaces);
