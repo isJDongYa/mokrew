@@ -165,6 +165,38 @@ test('a partial shift cannot split a control list source across columns',()=>{
   book.close();
 });
 
+test('whole-column edits move the drawing, control host and fallback by the same column count',()=>{
+  const book=fresh(),id=check(book,'Traveller','G11');
+  apply(book,'setFormControlLink',{controlId:id,linkedCell:'H20'});
+  const shape=b=>drawings(b).find(d=>d.control?.id===id);
+  const first=shape(book);
+  const verify=(copy,shift)=>{
+    const d=shape(copy);
+    assert.equal(d.hidden,first.hidden);
+    assert.equal(d.control.linkedCell,shift?'$I$20':'$H$20');
+    for (const end of ['from','to']) {
+      assert.equal(d.anchor[end].column,first.anchor[end].column+shift);
+      assert.equal(d.control.anchor[end].column,d.anchor[end].column-1);
+      assert.equal(d.control.anchor[end].columnOffset,d.anchorSource[end].columnOffsetEmu);
+      assert.equal(d.control.anchor[end].rowOffset,d.anchorSource[end].rowOffsetEmu);
+    }
+  };
+  apply(book,'insertColumns',{beforeColumn:5,count:1});
+  verify(book,1);
+  assert.ok(book.undo());verify(book,0);
+  assert.ok(book.redo());verify(book,1);
+  round(book,'control-follow-insert',(copy,parts)=>{
+    verify(copy,1);
+    const raw=text(parts,legacy(parts)).split('_x0000_s'+id+'"').at(-1);
+    const anchor=raw.match(/<x:Anchor>([^<]+)<\/x:Anchor>/u)[1].split(',').map(Number);
+    assert.equal(anchor[0],first.anchor.from.column);
+    assert.equal(anchor[4],first.anchor.to.column);
+  });
+  apply(book,'deleteColumns',{startColumn:5,count:1});
+  round(book,'control-follow-delete',copy=>verify(copy,0));
+  book.close();
+});
+
 test('row insertion follows the linked cell in the model, the worksheet, the property and the fallback',()=>{
   const book=fresh(),id=check(book);
   apply(book,'setFormControlLink',{controlId:id,linkedCell:'F20'});

@@ -27,6 +27,7 @@ import { drawingObjectProperties, worksheetDrawingObject } from './worksheetDraw
 import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.js';
 import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { createWorksheetShape, createShapeGeometry } from './worksheetShapeEditor.js';
+import { xlsxMarkerValues } from './objectAnchor.js';
 import { hasXlsxControlCaption, insertXlsxCheckbox, moveXlsxBoundObject } from './worksheetFormControls.js';
 import { slicerDrawingNamespace } from './pivotLinkedParts.js';
 import { createOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
@@ -1015,7 +1016,7 @@ export function applyXlsxSetDrawingAnchorEdit(entries, edit) {
     parent.children.splice(parent.children.indexOf(anchor), 1, replacement);
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     if (target.control || target.kind==='attachment')
-        moveXlsxBoundObject(entries, edit.sheetId, target, model, edit.anchor, marker, edit.columnDigitWidth);
+        moveXlsxBoundObject(entries, edit.sheetId, target, model, edit.anchor, edit.columnDigitWidth);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
@@ -1629,10 +1630,8 @@ function createAnchor(drawing, edit, object) {
     return ooxmlElement(ooxmlName(prefix, localName, ns), [], [...geometry, object, ooxmlElement(ooxmlName(prefix, 'clientData', ns))]);
 }
 function marker(prefix, ns, localName, point) {
-    return ooxmlElement(ooxmlName(prefix, localName, ns), [], [
-        textElement(prefix, 'col', ns, String(point.column - 1)), textElement(prefix, 'colOff', ns, String(pixelsEmu(point.columnOffset ?? 0))),
-        textElement(prefix, 'row', ns, String(point.row - 1)), textElement(prefix, 'rowOff', ns, String(pixelsEmu(point.rowOffset ?? 0))),
-    ]);
+    const fields=Object.entries(xlsxMarkerValues(point)).map(([key,value])=>textElement(prefix,key,ns,value));
+    return ooxmlElement(ooxmlName(prefix,localName,ns),[],fields);
 }
 function extent(prefix, ns, width, height) {
     return ooxmlElement(ooxmlName(prefix, 'ext', ns), [unqualified('cx', pixelsEmu(width)), unqualified('cy', pixelsEmu(height))]);

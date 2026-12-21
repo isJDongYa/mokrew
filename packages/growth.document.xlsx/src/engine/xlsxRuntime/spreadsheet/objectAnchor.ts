@@ -4,6 +4,18 @@ import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxm
 type Element = { name: {namespaceUri: string; localName: string}; children: {kind: string; value?: string}[] };
 const units = new Map([['mm',36000],['cm',360000],['in',914400],['pt',12700],['pc',152400],['pi',152400]]);
 
+type Position = {column:number;row:number;columnOffset?:number;rowOffset?:number};
+type Offsets = {columnOffsetEmu:number;rowOffsetEmu:number};
+
+// Existing axis edits keep the source precision even when layout used
+// rounded CSS pixels. New markers use the requested pixel position.
+export function xlsxMarkerValues(point:Position,offsets?:Offsets) {
+    return {
+        col:point.column-1, colOff:offsets?.columnOffsetEmu??Math.round((point.columnOffset??0)*9525),
+        row:point.row-1, rowOff:offsets?.rowOffsetEmu??Math.round((point.rowOffset??0)*9525),
+    };
+}
+
 export function xlsxObjectFlag(node: Element, name: string, fallback = false) {
     const value = getOoxmlAttribute(node, '', name)?.trim();
     if (value === undefined) return fallback;

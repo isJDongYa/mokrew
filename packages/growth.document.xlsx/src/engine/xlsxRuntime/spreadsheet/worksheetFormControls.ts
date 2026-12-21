@@ -13,7 +13,7 @@ import { EXCEL_VML_NAMESPACE as excel, OFFICE_VML_NAMESPACE as office, VML_NAMES
 import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
 import { controlSources, controlSettings, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
 import { projectRadioGroups } from '../ast/radioGroups.js';
-import { parseXlsxObjectAnchor } from './objectAnchor.js';
+import { parseXlsxObjectAnchor, xlsxMarkerValues } from './objectAnchor.js';
 import { inspectXlsxPackage } from './package.js';
 import { allocateXlsxPartPath, allocateXlsxRelationshipId } from './metadataPackage.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -134,16 +134,20 @@ function openVml(entries,ctx, create) {
 
 // Controls and file attachments use the same worksheet marker representation.
 // Keep the worksheet's EMUs and the legacy shape's pixel offsets in sync.
-export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, makeMarker, columnDigitWidth) {
-    const ctx=contextOf(entries,sheetId);
+export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, columnDigitWidth, offsets) {
     const attachment=target.kind==='attachment', id=String(target.numericId);
-    const kind=attachment?'oleObject':'control', group=firstOoxmlElement(ctx.root,ctx.ns,kind+'s');
-    const records=group && childOoxmlElements(group,ctx.ns,kind).filter(node=>attr(node,'shapeId')===id);
-    if (records?.length!==1 || (attachment && (!target.attachment || target.attachment.unavailable ||
-        target.attachment.autoLoad || target.attachment.linked || target.attachment.external ||
-        model.protection?.sheet && model.protection.objects)))
-        throw Error('工作表嵌入对象受保护或绑定不明确，未移动。');
-    const record=records[0];
+    const binding=attachment ? undefined : formBinding(entries,{sheetId,controlId:id});
+    const ctx=binding?.ctx??contextOf(entries,sheetId);
+    let record=binding?.record;
+    if (attachment) {
+        const group=firstOoxmlElement(ctx.root,ctx.ns,'oleObjects');
+        const nodes=group && childOoxmlElements(group,ctx.ns,'oleObject').filter(node=>attr(node,'shapeId')===id);
+        if (nodes?.length!==1 || !target.attachment || target.attachment.unavailable ||
+            target.attachment.autoLoad || target.attachment.linked || target.attachment.external ||
+            model.protection?.sheet && model.protection.objects)
+            throw Error('工作表嵌入对象受保护或绑定不明确，未移动。');
+        record=nodes[0];
+    }
     const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,columnDigitWidth});
     const {start,width,height}=sheetDrawingBox(axes,anchor);
     if (!(width>0 && height>0)) throw Error('Invalid XLSX object anchor dimensions');
@@ -161,20 +165,17 @@ export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, mak
             const original=firstOoxmlElement(source,xdr,name) ?? (!attachment && firstOoxmlElement(source,ctx.ns,name));
             const column=original && firstOoxmlElement(original,xdr,'col');
             if (!column) throw Error('控件或附件的定位标记不完整，未移动。');
-            const updated=makeMarker(column.name.prefix,xdr,name,position);
-            for (const field of updated.children) {
-                const cell=firstOoxmlElement(original,xdr,field.name.localName);
-                cell.children=field.children;
+            for (const [key,value] of Object.entries(xlsxMarkerValues(position,offsets?.[name]))) {
+                const cell=firstOoxmlElement(original,xdr,key);
+                if (!cell) throw Error('控件或附件的定位标记不完整，未移动。');
+                if (Number(valueOf(cell))!==value) cell.children=text(value);
             }
         }
         writeXlsxPartTree(entries,ctx.sheetPart,ctx.document);
     }
     if (attachment) return;
-    const legacy=openVml(entries,ctx,false);
-    if (!legacy) return;
-    const shape=selectedXlsxVmlShapes(legacy.root).find(item=>getXlsxVmlShapeId(item)==='_x0000_s'+id);
-    const client=shape && firstOoxmlElement(shape,excel,'ClientData');
-    if (!client || attr(client,'ObjectType')==='Note') return;
+    const {legacy,shape,client}=binding;
+    if (!client) return;
     const coords=position=>[position.column-1,Math.round(position.columnOffset??0),position.row-1,Math.round(position.rowOffset??0)];
     let box=firstOoxmlElement(client,excel,'Anchor');
     if (!box) {

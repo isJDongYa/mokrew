@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/gridAxisEditor.mjs
-import { rebaseXlsxFormControls } from './worksheetFormControls.js';
+import { controlChoice } from './controlProperties.js';
+import { moveXlsxBoundObject, rebaseXlsxFormControls } from './worksheetFormControls.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
 import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';
 import { isPassiveGridPart } from './gridSource.js';
@@ -675,10 +676,13 @@ export function rewriteDrawingAnchors(entries, model, edit) {
         const xml = readXlsxPartTree(entries, part);
         const root = xml.children.find(node => node.kind === 'element');
         const namespace = root.name.namespaceUri;
+        const controls=new Map(model.drawings.filter(d=>d.control && d.drawingPartPath===part)
+            .map(d=>[String(d.numericId),d]));
         let updatedModel;
         for (const owner of childOoxmlElements(root)) {
-            const choice=cameraChoice(root,owner);
-            const anchor=choice?.anchor ?? owner;
+            const form=controlChoice(root,owner,controls);
+            const choice=!form && cameraChoice(root,owner);
+            const anchor=form ?? choice?.anchor ?? owner;
             if(anchor.name.namespaceUri!==namespace)continue;
             const kind = anchor.name.localName;
             const behavior = getOoxmlAttribute(anchor, undefined, 'editAs');
@@ -719,14 +723,21 @@ export function rewriteDrawingAnchors(entries, model, edit) {
                 if (end !== start) { setElementText(marker, String(end));moved=true; }
                 points[marker===from?'from':'to']=end+1;
             }
-            if(choice&&moved){
-                const id=Number(getOoxmlAttribute(findOoxmlElements(anchor,namespace,'cNvPr')[0],'','id'));
-                const pair=cameraPair(entries,part,root,id);
-                const prior=model.drawings.find(d=>d.drawingPartPath===part&&d.numericId===id).anchor;
-                const changed={...prior};
-                for(const [point,number] of Object.entries(points))changed[point]={...prior[point],[edit.axis]:number};
+            if (moved && (choice || controls.size)) {
+                const id=getOoxmlAttribute(findOoxmlElements(anchor,namespace,'cNvPr')[0],'','id');
+                const control=controls.get(id);
+                if (!choice && !control) continue;
+                const target=control??model.drawings.find(d=>d.drawingPartPath===part && d.numericId===Number(id));
+                const changed={...target.anchor};
+                for (const [point,number] of Object.entries(points)) changed[point]={...target.anchor[point],[edit.axis]:number};
                 updatedModel??=parseXlsxWorksheetModel(entries,model.id);
-                moveCameraPair(entries,pair,updatedModel,changed);
+                if (control) {
+                    if (control.hidden || control.control.readOnly) throw Error('隐藏或只读控件不能随行列移动。');
+                    moveXlsxBoundObject(entries,model.id,control,updatedModel,changed,undefined,control.anchorSource);
+                } else {
+                    const pair=cameraPair(entries,part,root,Number(id));
+                    moveCameraPair(entries,pair,updatedModel,changed);
+                }
             }
         }
         writeXlsxPartTree(entries, part, xml);
