@@ -142,11 +142,40 @@ export async function checkInsertControls(ctx) {
     await t.history('撤销');await until(async()=>Number((await controls())[i].control.step)===original[3],'restore control');
     await t.painted();assert.deepEqual(await read(),original);
   }
-  await prove('U-D30',{placements:dimensions.slice(3),values,increments});
+  // Use a second track so the horizontal case is still present after reopening.
+  const track=grid+' .worksheet-native-control input[type=range][aria-orientation=vertical]';
+  await show();await click(menu(choices[7]));await wait(grid+'.is-placing-shape');
+  const origin=grid+' td[data-cell="F4"]';
+  await wait(origin);
+  const {x,y}=await evaluate('(()=>{const r='+ui(origin)+'.getBoundingClientRect();return {x:r.left+5,y:r.top+4}})()');
+  await move('mouseMoved',x,y,0);await move('mousePressed',x,y,1);
+  await move('mouseMoved',x+36,y+148,1);await frame();await move('mouseReleased',x+36,y+148,0);
+  await roundtrip(9,10,count);
+  await wait(track);
+  const value=async()=>(await controls())[9].control.value;
+  assert.equal(await value(),0);
+  const point=async end=>evaluate('(()=>{const r='+ui(track)+'.getBoundingClientRect();return {x:r.left+r.width/2,y:'+(end?'r.bottom-5':'r.top+6')+'}})()');
+  const start=await point(false),end=await point(true);
+  assert.ok(end.y-start.y>100);
+  await move('mouseMoved',start.x,start.y,0);await move('mousePressed',start.x,start.y,1);
+  await move('mouseReleased',start.x,start.y,0);await frame();
+  assert.equal(await evaluate('document.activeElement==='+ui(track)),true);
+  await t.key('ArrowDown','ArrowDown',40);
+  await roundtrip(0,1,value);
+  await move('mouseMoved',start.x,start.y,0);await move('mousePressed',start.x,start.y,1);
+  await move('mouseMoved',end.x,end.y,1);await frame();await move('mouseReleased',end.x,end.y,0);
+  await roundtrip(1,100,value);
+  await shot('xlsx-control-vertical-drag');
+  await prove('U-D30',{placements:dimensions.slice(3),values,increments,vertical:{start,end,down:1,drag:await value()}});
   await t.finish(async native=>{
     const saved=native.drawings.filter(item=>item.control);
-    assert.deepEqual(saved.map(d=>d.control.kind),kinds);
-    for(const [i,d] of saved.entries()){
+    assert.deepEqual(saved.map(d=>d.control.kind),[...kinds,'scroll']);
+    const last=saved[9].control;
+    assert.deepEqual([saved[7].control.horizontal,last.horizontal,last.value],[true,false,100]);
+    await wait(track);
+    assert.equal(await t.value(track),'100');
+    assert.equal(await evaluate('getComputedStyle('+ui(track)+').writingMode'),'vertical-lr');
+    for(const [i,d] of saved.slice(0,kinds.length).entries()){
       assert.equal(d.name,choices[i]);assert.deepEqual(d.anchor,dimensions[i].anchor);
       if(i>=3)assert.equal(i<5?Boolean(d.control.checked):Number(d.control.value),values[i-3].after);
     }

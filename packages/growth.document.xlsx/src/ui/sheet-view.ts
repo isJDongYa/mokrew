@@ -76,7 +76,7 @@ import { mountSheetTouch } from './sheet-touch.js';
 type Fields = Record<string, unknown>;
 // The increment belongs to the arrows. A linked cell or a dragged thumb
 // can hold any integer in the range, including values between arrow steps.
-function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number)=>void) {
+function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number)=>void,tall:boolean) {
   const min=Number(control.min),max=Number(control.max??100),step=Number(control.step);
   const next=(value:number,delta:number)=>Math.max(min,Math.min(max,value+delta));
   input.type=control.kind==='spin'?'number':'range';
@@ -85,13 +85,22 @@ function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number
   input.step='1';
   input.value=String(control.value);
   if(input.type==='range'){
+    // An explicit axis survives a resize. Some imported controls omit
+    // the axis, in which case use the actual worksheet drawing bounds.
+    const verticalTrack=control.horizontal!==true&&(object(control.options).horiz===false||tall);
+    input.setAttribute('aria-orientation',verticalTrack?'vertical':'horizontal');
+    if(verticalTrack){
+      input.style.writingMode='vertical-lr';
+      input.dir='ltr';
+    }
     input.onkeydown=event=>{
       if(event.isComposing || event.defaultPrevented || input.disabled)return;
       const vertical=event.key==='ArrowUp'?1:event.key==='ArrowDown'?-1:0;
       const horizontal=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
       if(!vertical&&!horizontal)return;
       event.preventDefault();
-      const direction=vertical||(getComputedStyle(input).direction==='rtl'?-horizontal:horizontal);
+      const direction=verticalTrack ? -vertical||horizontal
+        : vertical||(getComputedStyle(input).direction==='rtl'?-horizontal:horizontal);
       const value=next(input.valueAsNumber,direction*step);
       if(value!==input.valueAsNumber)put(value);
     };
@@ -4416,7 +4425,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
               event.preventDefault();
               if(!control.checked)put();
             };
-          }else mountFormNumber(input,control,put);
+          }else mountFormNumber(input,control,put,height>width);
           holder.append(input);
           if(kind==='radio')holder.append(element('span','',title));
         }else if(kind==='button'){
