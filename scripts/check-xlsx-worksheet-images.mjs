@@ -118,6 +118,52 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.equal(reopened.cells.B2.cellImage.partPath,'xl/media/station-reference-cell.png');
     assert.notEqual(reopened.cells.B2.cellImage.relationshipId,reopened.cells.B3.cellImage.relationshipId);
   });
+  for (const storage of ['richValue','displayImage']) test(storage+' pictures release only the replaced shared string reference', () => {
+    const seed=open(file,original), part='xl/sharedStrings.xml', text='Repeated station';
+    let parts;
+    try {
+      for (const cell of ['B3','B4']) seed.apply({kind:'sheet.setSharedString',sheetId,cell,item:{kind:'plain',text}});
+      parts=unzipSync(seed.serialize());
+    } finally {seed.close()}
+    const table=xmlOf(parts,part);
+    assert.match(table,/ count="2"/u);
+    assert.match(table,/ uniqueCount="1"/u);
+    const check=(book,count)=>{
+      const ast=book.ast();
+      assert.deepEqual(ast.parseDiagnostics,[]);
+      assert.deepEqual(ast.sharedStrings.map(s=>[s.text,s.referenceCount]),[[text,count]]);
+      assert.deepEqual(ast.worksheets.get(sheetId).cells.find(c=>c.reference==='B4').content,{kind:'sharedString',index:0});
+      const {cells}=inspect(book);
+      if (count===2) assert.equal(cells.B3.value,text);
+      else assert.equal(cells.B3.cellImage.alt,'New station');
+      assert.deepEqual(cells.B2.cellImage,snapshot.cells.B2.cellImage);
+    };
+    for (const declared of [true,false]) {
+      const xml=declared?table:table.replace(' count="2"','').replace(' uniqueCount="1"','');
+      parts[part]=Buffer.from(xml);
+      const book=open(file,zipSync(parts));
+      try {
+        check(book,2);
+        const command={kind:'sheet.insertCellImage',storage,sheetId,cell:'B3',alt:'New station',...media(0)};
+        const result=book.apply(command);
+        assert.equal(result.changedParts.includes(part),declared);
+        check(book,1);
+        assert.ok(book.undo());check(book,2);
+        assert.ok(book.redo());check(book,1);
+        for (const mode of ['incremental','full']) {
+          const {bytes}=book.compile({mode});
+          assert.equal(xmlOf(unzipSync(bytes),part),xml.replace(' count="2"',' count="1"'));
+          const again=open(file,bytes);
+          try {
+            check(again,1);
+            const next=again.apply({...command,...media(1)});
+            assert.ok(!next.changedParts.includes(part));
+            check(again,1);
+          } finally {again.close()}
+        }
+      } finally {book.close()}
+    }
+  });
   test('a workbook with no rich-value parts bootstraps native local pictures', () => {
     const clean = unzipSync(original);
     for (const name of Object.keys(clean).filter(name => name.startsWith('xl/richData/') || /^xl\/(?:_rels\/)?metadata\.xml(?:\.rels)?$/u.test(name))) delete clean[name];

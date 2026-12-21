@@ -3,6 +3,8 @@ import { prepareXlsxFormControl } from '../ast/formControlLinks.js';
 import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
 import { layoutQueryOutput } from '../ast/queryOutput.js';
 import { applyXlsxWhatIf } from '../ast/whatIfAnalysis.js';
+import { lookupCell } from './handles.js';
+import { syncDeclaredSharedStringCount } from '../spreadsheet/sharedStrings.js';
 import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { applyXlsxCommand, XLSX_COMMAND_CATALOG } from '../spreadsheet/commandProtocol.js';
@@ -190,7 +192,11 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
   };
   if (command.kind === 'sheet.insertCellImage') return {
     nodeId: `xlsx:cell:${command.sheetId}:${command.cell}`, property: 'cellImage',
-    apply: entries => applyXlsxCommand(entries, command),
+    apply: entries => {
+      const replaced = lookupCell(workbook, command)?.content?.kind === 'sharedString';
+      applyXlsxCommand(entries, command);
+      if (replaced) syncDeclaredSharedStringCount(entries);
+    },
   };
   if (['sheet.deleteFormControl','sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:control:${command.controlId}`,
