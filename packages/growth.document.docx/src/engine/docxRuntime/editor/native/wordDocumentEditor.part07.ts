@@ -1534,10 +1534,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     const locks = standalone ? descendantElementsByLocalName(standalone, 'spLocks') : [];
     const locked = name => locks.some(node => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name)));
     if ((command.width !== undefined || command.height !== undefined) && locked('noResize')) throw new Error('This Word shape cannot be resized');
-    if (command.shapeText!==undefined) {
-        if (locked('noTextEdit')) throw new Error('This Word shape cannot be relabeled');
-        setWordShapeText(context,standalone,command.shapeText);
-    }
+    if (command.shapeText!==undefined && locked('noTextEdit')) throw new Error('This Word shape cannot be relabeled');
     if (operations.includes('noMove') && locked('noMove')) throw new Error('This Word shape cannot be moved');
     if (command.rotation !== undefined && locked('noRot')) throw new Error('This Word shape cannot be rotated');
     const floating = axisEdit || cellPlacement || command.wrap !== undefined || command.behindText !== undefined
@@ -1569,6 +1566,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (command.layerTarget !== undefined) reorderWordDrawingLayer(context, placement, command);
     if (command.shapeAdjustment !== undefined) setWordShapeAdjustment(placement, command.shapeAdjustment);
     if (command.shapePathPoint !== undefined) setWordShapePathPoint(context, placement, command.shapePathPoint);
+    if (command.shapeText!==undefined) setWordShapeText(context,standalone,command.shapeText,placement);
     if(command.lockAspect !== undefined || command.cropShape !== undefined || command.flipH !== undefined || command.flipV !== undefined) {
         const target=wordPicturePart(placement);
         if (target) writeWordPictureGeometry(target,command);

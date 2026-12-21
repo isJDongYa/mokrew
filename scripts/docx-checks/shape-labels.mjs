@@ -167,3 +167,59 @@ test('omitted txBox keeps a centered label on a native preset and does not inven
   }
   s.close();
 });
+
+test('the first label uses whole lines in the adjusted text rectangle without device or content heuristics',()=>{
+  const source=shape();
+  for (const [height,twips,attrs='',value='已核对！'] of [
+    [68,268],[68,268,'','需要复核？'],[68,268,'','Agj Qyp'],[68,268,'','复核'.repeat(20)],
+    [67.95,267],[68.05,268],[68.2,269],[72,288],[96,272],[62,288],[62.4,240],[24,240],
+    [68,288,'tIns="0" bIns="0"'],[68,260,'tIns="50800" bIns="50800"'],[68,288,'wrap="none"'],
+  ]) {
+    const s=attrs?alter(source,x=>x.replace('wrap="square"',attrs.startsWith('wrap')?attrs:'wrap="square" '+attrs)):shape();
+    const before=read(s);
+    s.apply({kind:'word.setImageProperties',drawingId:'1',width:116,height,shapeText:value});
+    const after=read(s),format=after.shapeLabel.paragraphFormat;
+    assert.equal(after.shapeLabel.text,value);
+    assert.equal(format.lineRule,'exact');assert.equal(format.lineSpacing,twips/20);
+    assert.equal(format.spaceBefore,0);assert.equal(format.spaceAfter,0);
+    assert.equal(after.shapeLabel.fontSize,12);
+    assert.ok(s.undo());assert.deepEqual(read(s),before);
+    assert.ok(s.redo());assert.deepEqual(read(s),after);
+    const bytes=s.save(),files=unzipSync(bytes);
+    assert.ok(strFromU8(files[path]).includes('w:line="'+twips+'" w:lineRule="exact"'));
+    assert.ok(strFromU8(files[path]).includes('cy="'+Math.round(height*12700)+'"'));
+    const schema=validateOoxmlSchema(new Map(Object.entries(files)),[main],'transitional');
+    assert.equal(schema.checkedParts,1);assert.deepEqual(schema.issues,[]);
+    const cold=open(file,bytes);
+    assert.deepEqual(read(cold),after);
+    cold.close();s.close();
+  }
+  source.close();
+});
+
+test('editing an existing label preserves authored or omitted spacing, wrap and padding',()=>{
+  const source=shape();change(source,'Gate');
+  for(const [rule,line,expected] of [['exact',400,20],['atLeast',360,18],['auto',300,1.25],['']]){
+    const s=alter(source,xml=>xml.replace(/<w:spacing [^>]*\/>/u,
+      rule?'<w:spacing w:before="75" w:after="20" w:line="'+line+'" w:lineRule="'+rule+'"/>':'')
+      .replace('<w:rPr><w:sz ','<w:rPr><w:rFonts w:ascii="Arial" w:eastAsia="SimSun"/><w:sz ')
+      .replace('wrap="square"','wrap="none" tIns="50800"').replace(' txBox="0"',''));
+    const before=read(s),xml=s.readPart(path).toString();
+    assert.equal(before.shapeLabel.fontFamily,'Arial');assert.equal(before.shapeLabel.eastAsiaFont,'SimSun');
+    assert.equal(before.shapeLabel.wrap,false);assert.equal(before.shapeLabel.insets.top,4);
+    const format=before.shapeLabel.paragraphFormat;
+    if(rule){
+      assert.equal(format.lineSpacing,expected);assert.equal(format.spaceBefore,3.75);assert.equal(format.spaceAfter,1);
+    }
+    change(s,'Hold');
+    const after=read(s);
+    assert.deepEqual(after.shapeLabel,{...before.shapeLabel,text:'Hold'});
+    assert.ok(s.undo());assert.deepEqual(read(s),before);
+    assert.ok(s.redo());assert.deepEqual(read(s),after);
+    const cold=open(file,s.save());
+    assert.equal(cold.readPart(path).toString(),xml.replace('>Gate<','>Hold<'));
+    assert.deepEqual(read(cold),after);
+    cold.close();s.close();
+  }
+  source.close();
+});

@@ -543,6 +543,11 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...optional('resourceId',preview?.resourceId),...optional('pictureUnavailable',preview?.pictureUnavailable??(!preview?'missing-poster':undefined)),
         }];
     }
+    const labelStyle = id => {
+        const style = id ? resolveLinkedStyle(context.styles, id, 'paragraph') : context.defaultParagraphStyle;
+        return { paragraph: mergeParagraphFormats(context.defaultParagraph,style?.paragraph),
+            run: {...context.defaultRun,...style?.run} };
+    };
     const group = groupContainer && readWordDrawingGroup(groupContainer, { width, height }, id => {
         const target = internalDocxTarget(relationships.get(id));
         const resourceId = target && context.addResource(target);
@@ -553,7 +558,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         if (!partPath || !context.pkg.hasPart(partPath)) return;
         const model = kind === 'ink' || kind==='gvmlInk' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath, context.themeFonts?.drawingPalette);
         return model ? { partPath, model } : undefined;
-    }, context.themeFonts?.drawingPalette, context.themeFonts?.themePalette?.formats,originalNode);
+    }, labelStyle, context.themeFonts?.drawingPalette, context.themeFonts?.themePalette?.formats,originalNode);
     if (group) return [{
         type: 'drawing',
         id: `word:drawing:${context.drawingIndex++}`,
@@ -859,7 +864,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             return {type:getOoxmlAttribute(end,undefined,'type'),length:getOoxmlAttribute(end,undefined,'len'),
                 width:getOoxmlAttribute(end,undefined,'w')};
         };
-        const label = shapeCaption(story);
+        const label = shapeCaption(story,labelStyle);
         const box = label ? undefined : story;
         const isBox = Boolean(box || (text && !label));
         const detail = (!isBox || box && box.geometry !== 'rect') &&

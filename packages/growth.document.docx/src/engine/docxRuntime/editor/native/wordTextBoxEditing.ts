@@ -9,7 +9,9 @@ import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribu
 import { drawingGeometry, wordDrawingFrame } from './wordDrawingFrame.js';
 import { wordNodes } from '../../ast/wordNodes.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
-import { wordArtPreset, wordArtPresets, wordArtTextNode, wordShapeTextNode } from '../../parser/wordTextBox.js';
+import { docxParagraphLeading } from '@mokrew/docx-shared/reflow';
+import { readWordShapeGeometry } from '../../parser/wordShapeGeometry.js';
+import { wordShapeInsets, wordArtPreset, wordArtPresets, wordArtTextNode, wordShapeTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
 import { randomWordId, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine, findParent } from './wordDocumentEditor.part09.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
@@ -199,7 +201,23 @@ function validatedWordArtText(value) {
     return value;
 }
 
-export function setWordShapeText(context, shape, value) {
+// Fit whole line boxes inside the authored text rectangle, without using
+// device fonts or guessing how many characters fit. Only the first label
+// gets an explicit pitch. Subsequent edits retain the source paragraph.
+function newCaptionPitch(surface, body, placement, size) {
+    const natural = Math.round(docxParagraphLeading({},size)*20);
+    const extent = childOoxmlElements(placement,placement.name.namespaceUri,'extent')[0];
+    const geometry = extent && readWordShapeGeometry(surface,Number(attribute(extent,'cx')),Number(attribute(extent,'cy')));
+    const bounds = geometry?.textBounds;
+    if (!bounds || attribute(body,'wrap')==='none') return natural/20;
+    const { top, bottom } = wordShapeInsets(body);
+    const available = Math.floor((bounds.bottom-bounds.top-Math.round((top+bottom)*12700))/635);
+    const minimum = size*20;
+    const lines = Math.max(1,Math.min(Math.ceil(available/natural),Math.floor(available/minimum)));
+    return Math.max(minimum,Math.min(natural,Math.floor(available/lines)))/20;
+}
+
+export function setWordShapeText(context, shape, value, placement) {
     const properties = shapeChild(shape,'cNvSpPr'), body = shapeChild(shape,'bodyPr');
     const surface=shapeChild(shape,'spPr');
     const preset=surface && attribute(childOoxmlElements(surface,undefined,'prstGeom')[0],'prst');
@@ -216,8 +234,10 @@ export function setWordShapeText(context, shape, value) {
         return;
     }
     const {node,declarations} = wordNodes({w:context.wordNamespace,wsh:shapeNamespace});
-    const paragraph = createParagraph(context,[{text:value,fontSize:12,color:'FFFFFF'}],
-        {alignment:'center',spaceBefore:0,spaceAfter:0});
+    const fontSize = 12;
+    const paragraph = createParagraph(context,[{text:value,fontSize,color:'FFFFFF'}],
+        {alignment:'center',spaceBefore:0,spaceAfter:0,lineRule:'exact',
+            lineSpacing:newCaptionPitch(surface,body,placement,fontSize)});
     const story = node('wsh:txbx',declarations,[node('w:txbxContent',{},[paragraph])]);
     shape.children.splice(shape.children.indexOf(body),0,story);
     setOoxmlAttribute(properties,property('txBox'),'0');

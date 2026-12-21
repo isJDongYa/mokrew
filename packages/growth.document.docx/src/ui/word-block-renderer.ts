@@ -2,7 +2,7 @@ import { button, element } from '@mokrew/workbench/ui/elements';
 import { object as obj, records as list, stringValue as text, numeric as number, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, officeLinkTarget, officePoints as points, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import { docxLineRules, docxVerticalParagraph, type DocxLayoutProfile } from '@mokrew/docx-shared/reflow';
+import { docxParagraphGap, docxParagraphLeading, docxLineRules, docxVerticalParagraph, type DocxLayoutProfile } from '@mokrew/docx-shared/reflow';
 import type { WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 import { officeFontFamily, type OfficeTypography } from '@mokrew/document/ui/office-typography';
 import { renderWordInk } from '@mokrew/document/ui/word-ink';
@@ -214,12 +214,9 @@ export function createWordBlockRenderer(host: BlockHost) {
       if (style.widowControl === false) paragraph.dataset.wordWidowControl = 'false';
       const sizePt=number(list(block.runs)[0]?.fontSize)||11;
       paintWordParagraphWidth(paragraph,style,sizePt,block.alignment);
-      const leading=style.lineRule==='exact'?number(style.lineSpacing):style.lineRule==='atLeast'?
-        Math.max(sizePt*1.2,number(style.lineSpacing)):sizePt*1.2*(number(style.lineSpacing)||1);
-      const gap=(key:string)=>style[key+'Auto']===true ? 14 :
-        typeof style[key+'Lines']==='number'?number(style[key+'Lines'])*leading:style[key];
-      paragraph.style.marginTop = points(gap('spaceBefore')) || '0px';
-      paragraph.style.marginBottom = points(gap('spaceAfter')) || '0px';
+      const leading=docxParagraphLeading(style,sizePt);
+      paragraph.style.marginTop = points(docxParagraphGap(style,'spaceBefore',leading)) || '0px';
+      paragraph.style.marginBottom = points(docxParagraphGap(style,'spaceAfter',leading)) || '0px';
       if (typeof style.lineSpacing === 'number') {
         paragraph.style.lineHeight = style.lineRule === 'exact' || style.lineRule === 'atLeast'
           ? points(style.lineSpacing) : String(style.lineSpacing);
@@ -683,6 +680,20 @@ export function createWordBlockRenderer(host: BlockHost) {
             editor.selectWord(frame);
             frame.focus({ preventScroll: true });
             editor.syncRibbon();
+          });
+        }
+        if (nativeShape && image.shapeLabel && !printing) {
+          const frame=rendered;
+          requestAnimationFrame(()=>{
+            if (!frame.isConnected) return;
+            const label=frame.querySelector<HTMLElement>('.word-native-shape-label');
+            if (!label) return;
+            if (label.scrollWidth>label.clientWidth+1 || label.scrollHeight>label.clientHeight+1) {
+              frame.dataset.wordBoxOverflow='';
+              const notice=local(['文字溢出，请放大形状或缩短文字','Text overflows. Enlarge the shape or shorten the text.']);
+              frame.title=notice;
+              frame.setAttribute('aria-description',notice);
+            }
           });
         }
         if (textBoxDrawing && canEditGraphic && !printing && !story) {

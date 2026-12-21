@@ -2,7 +2,7 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { nextListMarker, parseEastAsianLayout, parseRunProperties } from './word.part04.js';
-import { parseParagraphProperties } from './word.part03.js';
+import { mergeParagraphFormats, parseParagraphProperties } from './word.part03.js';
 import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { wordArtPresets } from '@mokrew/docx-shared/word-art';
@@ -39,7 +39,9 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
     const runs = childOoxmlElements(paragraph, undefined, 'r').filter(item => namespace(item, word)).flatMap(run => {
         const properties = pick(run, word, 'rPr');
         const font = prop(pick(properties, word, 'sz'), 'val');
-        const fontFamily = prop(pick(properties, word, 'rFonts'), 'ascii');
+        const fonts = pick(properties, word, 'rFonts');
+        const fontFamily = prop(fonts, 'ascii');
+        const eastAsiaFont = prop(fonts, 'eastAsia');
         const color = prop(pick(properties, word, 'color'), 'val');
         const explicit = kind => {
             const flag = pick(properties, word, kind);
@@ -63,7 +65,7 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
             return '';
         };
         const format = { ...(wordArt ? wordArtEffects(properties) : {}), ...(ruby?{ruby}:{}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
-            ...(fontFamily ? { fontFamily } : {}),
+            ...(fontFamily ? { fontFamily } : {}), ...(eastAsiaFont ? { eastAsiaFont } : {}),
             ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
             ...(pick(properties,word,'rtl') ? {rightToLeft:explicit('rtl')} : {}),
             bold: explicit('b'), italic: explicit('i') };
@@ -129,6 +131,13 @@ function singleTextNode(shape) {
         item === stringNode || namespace(item, word) && item.name.localName === 'rPr') ? stringNode : undefined;
 }
 
+export function wordShapeInsets(body) {
+    return {
+        left: Math.max(0, point(prop(body, 'lIns'), 7.2)), right: Math.max(0, point(prop(body, 'rIns'), 7.2)),
+        top: Math.max(0, point(prop(body, 'tIns'), 3.6)), bottom: Math.max(0, point(prop(body, 'bIns'), 3.6)),
+    };
+}
+
 export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
     if (!drawingElement) return;
     const shapes = drawingElement.name?.namespaceUri===wsh && drawingElement.name.localName==='wsp'
@@ -179,10 +188,7 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
         ...(preset ? { wordArtPreset: preset } : {}),
         direction: rotatedLegacy ? 'eaVert' : direction ?? 'horz',
         edge: prop(body, 'anchor') ?? 't',
-        insets: {
-            left: Math.max(0, point(prop(body, 'lIns'), 7.2)), right: Math.max(0, point(prop(body, 'rIns'), 7.2)),
-            top: Math.max(0, point(prop(body, 'tIns'), 3.6)), bottom: Math.max(0, point(prop(body, 'bIns'), 3.6)),
-        },
+        insets: wordShapeInsets(body),
         wrap: prop(body, 'wrap') !== 'none',
         fill: paint(surface, theme),
         border: paint(line, theme),
@@ -191,7 +197,18 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
     };
 }
 
-export function shapeCaption(story) {
-    const run = story?.shapeLabel && story.paragraphs[0]?.runs[0];
-    if (run) return {...run, insets:story.insets};
+export function shapeCaption(story, inherit) {
+    const paragraph = story?.shapeLabel && story.paragraphs[0];
+    const run = paragraph?.runs?.[0];
+    if (!run) return;
+    const direct = paragraph.paragraphFormat;
+    const defaults = inherit(direct?.styleId);
+    const paragraphFormat = mergeParagraphFormats(defaults.paragraph, direct);
+    return {
+        ...run, fontSize:run.fontSize ?? defaults.run.fontSize,
+        fontFamily:run.fontFamily ?? defaults.run.fontFamily,
+        eastAsiaFont:run.eastAsiaFont ?? defaults.run.eastAsiaFont ?? run.fontFamily,
+        bold:run.bold ?? defaults.run.bold, italic:run.italic ?? defaults.run.italic,
+        paragraphFormat, insets:story.insets, wrap:story.wrap,
+    };
 }

@@ -223,11 +223,25 @@ async function captions(c,callout) {
       assert.deepEqual(after.geometryDetail,before.geometryDetail);
       await d.observe(caption(id));
       assert.equal(await d.node(caption(id),'n.textContent'),text);
+      const format=after.shapeLabel.paragraphFormat;
+      assert.equal(format.lineRule,'exact');
+      near(await d.node(caption(id),'parseFloat(getComputedStyle(n).lineHeight)*.75'),format.lineSpacing,.02);
+      if(original)assert.deepEqual(format,before.shapeLabel.paragraphFormat);
+      if(text===overflow){
+        await d.observe(frame(id)+'[data-word-box-overflow]');
+        assert.match(await d.node(frame(id),'n.title'),/文字溢出/u);
+        assert.ok(await d.node(caption(id),'n.scrollHeight>n.clientHeight+1'));
+      }else{
+        assert.ok(await d.node(caption(id),'n.scrollHeight<=n.clientHeight+1'));
+        assert.ok(!await d.node(frame(id),'n.hasAttribute("data-word-box-overflow")'));
+      }
       await history('撤销',depth);assert.deepEqual(await draw(id),before);
       await history('重做',depth+1);assert.deepEqual(await draw(id),after);
     };
-    if(callout)await set('位置','');
-    await set(value,callout?'位置':'');
+    const overflow='请逐项核对'.repeat(8);
+    const initial=callout?'位置':name==='flowChartDecision'?overflow:'';
+    if(initial)await set(initial,'');
+    await set(value,initial);
     const depth=(await d.status()).cursor;
     const locator=await select(id),before=await draw(id);
     const label=await bounds(caption(id));

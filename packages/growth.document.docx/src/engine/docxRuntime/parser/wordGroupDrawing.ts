@@ -75,7 +75,7 @@ function shapeLabel(shape:XmlElement):ReturnType<typeof parseLabel> {
 }
 
 export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: number; height?: number }, resolvePicture: Relationship,
-  resolveDrawing: RelatedDrawing, theme: Record<string, string> = {}, formats?:ThemeFormats,
+  resolveDrawing: RelatedDrawing, labelStyle:Parameters<typeof shapeCaption>[1], theme: Record<string, string> = {}, formats?:ThemeFormats,
   original:(node:XmlElement)=>XmlElement=node=>node): DrawingGroup | undefined {
   const graphic = children(drawing).find(item => main.has(item.name.namespaceUri) && item.name.localName === 'graphic');
   const data = child(graphic, 'graphicData');
@@ -193,7 +193,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
         const geometryDetail = readWordShapeGeometry(geometry, box.width, box.height);
         const refs=shapeStyleReferences(item,geometry,theme,formats);
         const caption=namespaceUri===ns.wordprocessingShape && wordShapeTextNode(item)
-          ? shapeCaption(readWordTextBox(item,theme,undefined,undefined)) : undefined;
+          ? shapeCaption(readWordTextBox(item,theme,undefined,undefined),labelStyle) : undefined;
         items.push({ kind:'shape', ...box, modelId, name:attr(identity,'name'), geometry:geometryName, ...(geometryDetail ? { geometryDetail } : {}),
           ...refs, fill:paint(geometry, theme) ?? refs.fill ?? paint(properties, theme), stroke:paint(line, theme) ?? refs.stroke,
           strokeWidth:number(attr(line, 'w')) || refs.strokeWidth || 0,

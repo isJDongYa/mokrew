@@ -465,6 +465,7 @@
 .document-pane[data-office-format="docx"] .office-quick-actions .icon-button[hidden] { display:none }
 @media print { .document-body[data-word-show-grid] [data-word-grid-pitch] { background-image:none } }
 @media screen {
+  .document-body .word-native-vector[data-word-box-overflow]:is([data-selected],:hover,:focus)::after,
   .document-body .word-text-box[data-word-box-overflow]:is([data-selected],[data-word-text-edit],:hover)::after {
     content: '+';
     position: absolute;
@@ -838,8 +839,8 @@
 .word-native-shape-outline { display: block; inline-size: 100%; block-size: 100%; overflow: visible }
 .word-native-shape-outline > path { pointer-events: visiblePainted }
 .word-native-shape-label {
-  position: absolute; display: grid; place-items: center; pointer-events: none; overflow: hidden;
-  line-height: 1.2; white-space: pre-wrap; overflow-wrap: anywhere; text-align: center;
+  position: absolute; display: grid; align-content: safe center; pointer-events: none;
+  overflow: hidden; text-align: center;
 }
 .word-shape-adjustments { position: absolute; inset: 0; z-index: 2; display: none; pointer-events: none }
 .word-native-vector[data-selected]:not([data-word-path-edit]) > .word-shape-adjustments { display: block }

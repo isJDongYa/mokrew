@@ -1,3 +1,4 @@
+import { docxParagraphLeading } from '@mokrew/docx-shared/reflow';
 import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -25,8 +26,7 @@ function measureParagraph(block:Fields,paragraph?:HTMLElement) {
   const rtl = props.bidi === true;
   const size = numeric(records(block.runs)[0]?.fontSize) || 11;
   const {start:left,end:right,first,startKey:start,endKey:end}=wordDisplayedInsets(props,size,paragraph);
-  const leading = props.lineRule==='exact' ? numeric(props.lineSpacing) :
-    props.lineRule==='atLeast' ? Math.max(size*1.2,numeric(props.lineSpacing)) : size*1.2*(numeric(props.lineSpacing)||1);
+  const leading = docxParagraphLeading(props,size);
   const signed = (n:number) => n < 0 ? {hangingIndent:-n} : {firstLineIndent:n};
   const key = (side:Side) => side==='leftIndent' ? rtl?end:start : side==='rightIndent' ? rtl?start:end : side;
   const value = (side:Side) => {

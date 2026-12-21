@@ -1,3 +1,4 @@
+import { docxParagraphGap, docxParagraphLeading, docxLineRules } from '@mokrew/docx-shared/reflow';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
@@ -83,15 +84,22 @@ export function appendWordShapeCaption(frame:HTMLElement,drawing:Fields) {
   const label=object(drawing.shapeLabel);
   if(label.text){
     const bounds=object(model.textBounds),view=object(model.view),insets=object(label.insets);
-    const caption=element('span','word-native-shape-label',stringValue(label.text));
-    const x=(n:number)=>n/numeric(view.width)*100+'%';
-    const y=(n:number)=>n/numeric(view.height)*100+'%';
+    const content=stringValue(label.text),style=object(label.paragraphFormat);
+    const size=numeric(label.fontSize)||11,leading=docxParagraphLeading(style,size);
+    const lines=docxLineRules(style,{},content);
+    const caption=element('span','word-native-shape-label',content);
+    const edge=(extent:number,offset:number,side:string,gap=0)=>
+      'calc('+offset/extent*100+'% + '+(numeric(insets[side])+gap)+'pt)';
+    const width=numeric(view.width),height=numeric(view.height);
     Object.assign(caption.style,{
-      left:x(numeric(bounds.left)),right:x(numeric(view.width)-numeric(bounds.right)),
-      top:y(numeric(bounds.top)),bottom:y(numeric(view.height)-numeric(bounds.bottom)),
-      padding:['top','right','bottom','left'].map(side=>numeric(insets[side])+'pt').join(' '),
-      color:stringValue(label.color),fontSize:(numeric(label.fontSize)||11)+'pt',
-      fontFamily:stringValue(label.fontFamily),fontWeight:label.bold?'bold':'normal',fontStyle:label.italic?'italic':'normal',
+      left:edge(width,numeric(bounds.left),'left'),right:edge(width,width-numeric(bounds.right),'right'),
+      top:edge(height,numeric(bounds.top),'top',docxParagraphGap(style,'spaceBefore',leading)),
+      bottom:edge(height,height-numeric(bounds.bottom),'bottom',docxParagraphGap(style,'spaceAfter',leading)),
+      whiteSpace:label.wrap===false?'pre':'pre-wrap',lineBreak:lines.lineBreak,wordBreak:lines.wordBreak,
+      overflowWrap:lines.overflowWrap||'anywhere',lineHeight:leading+'pt',
+      color:stringValue(label.color),fontSize:size+'pt',
+      fontFamily:stringValue(lines.eastAsian && label.eastAsiaFont || label.fontFamily),
+      fontWeight:label.bold?'bold':'normal',fontStyle:label.italic?'italic':'normal',
       transform:'scale('+(drawing.flipH?-1:1)+','+(drawing.flipV?-1:1)+')',
     });
     if(frame.hasAttribute('aria-label'))frame.setAttribute('aria-label',frame.getAttribute('aria-label')+' '+caption.textContent);

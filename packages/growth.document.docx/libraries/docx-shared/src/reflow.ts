@@ -3,6 +3,19 @@ export { docxVerticalParagraph, docxContinuationLimit, initialDocxExtent, docxLa
 // Format-specific pagination rules. The device supplies measured line boxes,
 // note extents and column geometry, never a second editable paragraph model.
 type Fields = Record<string,unknown>;
+// The same point measures drive paragraph controls, paper and shape labels.
+// An exact source height is not a multiple of the natural line box.
+export function docxParagraphLeading(style:Fields, size:number) {
+  const line=typeof style.lineSpacing==='number' && Number.isFinite(style.lineSpacing) ? style.lineSpacing : 0;
+  const natural=size*1.2;
+  return style.lineRule==='exact' ? line : style.lineRule==='atLeast' ? Math.max(natural,line) : natural*(line||1);
+}
+
+export function docxParagraphGap(style:Fields, side:'spaceBefore'|'spaceAfter', leading:number) {
+  const lines=style[side+'Lines'],points=style[side];
+  return style[side+'Auto']===true ? 14 : typeof lines==='number' ? lines*leading : typeof points==='number' ? points : 0;
+}
+
 type Size = {height:number; before:number; after:number; tableStart?:number};
 type Band = {
   capacity:number; fullHeight:number; offset:number; used:number; tallest:number;
