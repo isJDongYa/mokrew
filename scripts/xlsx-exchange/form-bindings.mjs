@@ -472,6 +472,26 @@ test('a new scrollbar has one orientation in the AST, properties and legacy draw
   }
 });
 
+test('a new list retains its visible rows and scrollbar across choice edits and duplicate entries',()=>{
+  const book=blank('list-host.xlsx');
+  apply(book,'addFormControl',{name:'Sites',controlType:'list',cell:'D3'});
+  const id=drawings(book)[0].control.id;
+  const items=['Green','West','North','South','East','West','Canal','Hill'];
+  apply(book,'setFormControlProperties',{controlId:id,items,value:2});
+  apply(book,'setFormControlLink',{controlId:id,linkedCell:'B16'});
+  apply(book,'setFormControlValue',{controlId:id,value:6});
+  round(book,'list-host',(copy,parts)=>{
+    const c=control(copy,id);
+    assert.deepEqual([c.options.page,c.options.dx,c.value,c.items],[4,14,6,items]);
+    assert.equal(cell(copy,'B16').content.value,6);
+    const host=text(parts,legacy(parts));
+    assert.match(host,/<x:Page>4<\/x:Page>/u);
+    assert.match(host,/<x:Dx>14<\/x:Dx>/u);
+    assert.equal(host.match(/<x:ListItem>West<\/x:ListItem>/gu).length,2);
+  });
+  book.close();
+});
+
 test('C-108 numeric bounds and input direction for spin and scroll',()=>{
   const book=blank('numeric.xlsx');
   for(const [i,name] of ['scroll','spin'].entries()) {

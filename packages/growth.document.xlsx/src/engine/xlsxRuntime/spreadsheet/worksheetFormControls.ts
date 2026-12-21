@@ -279,6 +279,9 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     // Choose the track direction once on creation. Subsequent moves and
     // value edits must preserve the orientation stored by the author.
     const horizontal=type==='scroll' && wide;
+    // A list needs a visible row count in the legacy host. Omitting it can
+    // leave the entire item area blank while the selection still changes.
+    const listBox=type==='list'?{rows:4,scrollWidth:14}:undefined;
     if(end.row>1048576)throw Error('控件超出工作表。');
     const anchor={kind:'twoCell',from:origin,to:end};
     const legacy=openVml(entries,ctx,true);
@@ -301,6 +304,10 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
             ...(['checkbox','radio'].includes(type)?[element(xp,excel,'Checked',{},text(0))]:[]),
             ...(numericControl(type)?['Val','Min','Max','Inc'].map((n,i)=>element(xp,excel,n,{},text([0,0,100,1][i]))):[]),
             ...(horizontal?[element(xp,excel,'Horiz')]:[]),
+            ...(listBox?[
+                element(xp,excel,'Page',{},text(listBox.rows)),
+                element(xp,excel,'Dx',{},text(listBox.scrollWidth)),
+            ]:[]),
             ...(choices(type)?[element(xp,excel,'Sel',{},text(1)),...vmlItems(xp,['1','2'])]:[]),
             ...(type==='combo'?[element(xp,excel,'DropLines',{},text(8))]:[]),
             element(xp,excel,'NoThreeD'),
@@ -310,7 +317,10 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     writeXlsxPartTree(entries, legacy.part, legacy.doc);
 
     const ctrlPart=allocateXlsxPartPath(entries,posix.join(posix.dirname(ctx.pack.parts.workbook),'ctrlProps'),'ctrlProp');
-    const config=numericControl(type)?'min="0" max="100" inc="1" val="0"'+(horizontal?' horiz="1"':''):choices(type)?'sel="1"':'';
+    const config=numericControl(type)
+        ? 'min="0" max="100" inc="1" val="0"'+(horizontal?' horiz="1"':'')
+        : listBox ? `page="${listBox.rows}" dx="${listBox.scrollWidth}" sel="1"`
+        : type==='combo' ? 'sel="1"' : '';
     const list=choices(type)?'<itemLst><item val="1"/><item val="2"/></itemLst>':'';
     writeXlsxTemplatePart(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="${formTypes[type]}" ${config} noThreeD="1">${list}</formControlPr>`);
     updateOoxmlContentTypes(entries,{overrides:{[ctrlPart]:controlsContentType}}, xlsxPartDrafts(entries));
