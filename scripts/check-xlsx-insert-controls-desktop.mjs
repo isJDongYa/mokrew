@@ -77,7 +77,42 @@ export async function checkInsertControls(ctx) {
     console.log('Value',JSON.stringify(values.at(-1)));
   }
   await shot('xlsx-controls-all-values');
-  await prove('U-D30',{placements:dimensions.slice(3),values});
+  // A drag or a cell edit can set an integer between two arrow increments.
+  const increments=[];
+  for (const i of [7,8]) {
+    const pane='.office-workspace > .worksheet-task-pane[data-pane=selection]';
+    const input=field(i,'input');
+    const read=async()=>{
+      const {value,min,max,step,disabled}=(await controls())[i].control;
+      return [value,min,max,step,Boolean(disabled),Number(await t.value(input))];
+    };
+    const original=await read();
+    await click('.document-ribbon [data-office-tab=home]');
+    await click(tool('查找与选择'));await click(menu('选择窗格'));await wait(pane);
+    await click(pane+' '+t.button(choices[i]));await wait(object(i)+'.office-active-object');
+    await click(pane+' '+t.button('关闭任务窗格'));await t.gone(pane);
+    await click('.document-ribbon [role=tab][aria-label="表单控件"]');await click(tool('控件属性'));
+    for (const [label,value] of [['最小值',2],['最大值',14],['步长',2],['当前值',9]]) {
+      const control='.form-popover [aria-label="'+label+'"]';
+      await wait(control);await ctx.valueOf(control,String(value));
+    }
+    await click('.form-popover button[type=submit]');await ctx.waitForForm();await t.painted();
+    const at=async value=>assert.deepEqual(await read(),[value,2,14,2,false,value]);
+    await at(9);
+    const {x,y}=await evaluate('(()=>{const r='+ui(input)+'.getBoundingClientRect();return {x:r.x+r.width*'+(i===7?'7/12':'0.25')+',y:r.y+r.height/2}})()');
+    await move('mouseMoved',x,y,0);await move('mousePressed',x,y,1);await move('mouseReleased',x,y,0);
+    await frame();await at(9);
+    assert.equal(await evaluate('document.activeElement==='+ui(input)),true);
+    if(i===7)await t.key('ArrowRight','ArrowRight',39);else await t.key('ArrowUp','ArrowUp',38);
+    await roundtrip(9,11,async()=>Number((await controls())[i].control.value));
+    await at(11);increments.push({name:choices[i],before:9,step:2,after:11});
+    await shot('xlsx-control-increment-'+kinds[i]);
+    await t.history('撤销');await until(async()=>Number((await controls())[i].control.value)===9,'restore increment');
+    await t.painted();await at(9);
+    await t.history('撤销');await until(async()=>Number((await controls())[i].control.step)===original[3],'restore control');
+    await t.painted();assert.deepEqual(await read(),original);
+  }
+  await prove('U-D30',{placements:dimensions.slice(3),values,increments});
   await t.finish(async native=>{
     const saved=native.drawings.filter(item=>item.control);
     assert.deepEqual(saved.map(d=>d.control.kind),kinds);

@@ -74,6 +74,44 @@ import type { ChartHitList } from '@mokrew/document/ui/office-chart-hit';
 import { mountSheetTouch } from './sheet-touch.js';
 
 type Fields = Record<string, unknown>;
+// The increment belongs to the arrows. A linked cell or a dragged thumb
+// can hold any integer in the range, including values between arrow steps.
+function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number)=>void) {
+  const min=Number(control.min),max=Number(control.max??100),step=Number(control.step);
+  const next=(value:number,delta:number)=>Math.max(min,Math.min(max,value+delta));
+  input.type=control.kind==='spin'?'number':'range';
+  input.min=String(min);
+  input.max=String(max);
+  input.step='1';
+  input.value=String(control.value);
+  if(input.type==='range'){
+    input.onkeydown=event=>{
+      if(event.isComposing || event.defaultPrevented || input.disabled)return;
+      const vertical=event.key==='ArrowUp'?1:event.key==='ArrowDown'?-1:0;
+      const horizontal=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+      if(!vertical&&!horizontal)return;
+      event.preventDefault();
+      const direction=vertical||(getComputedStyle(input).direction==='rtl'?-horizontal:horizontal);
+      const value=next(input.valueAsNumber,direction*step);
+      if(value!==input.valueAsNumber)put(value);
+    };
+  }else{
+    let previous=input.valueAsNumber;
+    input.oninput=event=>{
+      // The native spin buttons and arrow keys emit an Event. Typed edits
+      // emit an InputEvent and must keep the entered value.
+      const delta=input.valueAsNumber-previous;
+      if(event.isTrusted && !(event instanceof InputEvent) && Math.abs(delta)===1){
+        input.valueAsNumber=next(previous,delta*step);
+      }
+      previous=input.valueAsNumber;
+    };
+  }
+  input.onchange=()=>{
+    if(input.valueAsNumber!==control.value)put(input.valueAsNumber);
+  };
+}
+
 type SavedWorkbookView = { name: string; guid: string; activeSheet: number };
 type SavedSheetView = SheetView & { guid: string; scale?:number; selection?: NonNullable<SheetView['selections']>[number] & {ranges?:string[]} };
 type SheetTable = FormulaTable & { id:string; headerRowCount?:number; totalsRowCount?:number; totalsRowShown?:boolean;
@@ -4378,11 +4416,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
               event.preventDefault();
               if(!control.checked)put();
             };
-          }else {
-            input.type=kind==='spin'?'number':'range';
-            input.min=String(control.min);input.max=String(control.max);input.step=String(control.step);input.value=String(control.value);
-          }
-          if(kind!=='radio')input.onchange=()=>put(input.valueAsNumber);
+          }else mountFormNumber(input,control,put);
           holder.append(input);
           if(kind==='radio')holder.append(element('span','',title));
         }else if(kind==='button'){
