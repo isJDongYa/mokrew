@@ -293,7 +293,8 @@ test('DOCX direct RGB, theme and automatic colors replace the whole inherited co
   const before = session.ast(), heading = paragraph(before,'South reach');
   const attrs = run => [run.color,run.themeColor,run.themeTint,run.themeShade];
   const inherited = attrs(heading.runs[0]);
-  assert.deepEqual(inherited,['#17375E','text2',undefined,'BF']);
+  // A BF luminance shade in the title theme resolves to RGB 23, 54, 93.
+  assert.deepEqual(inherited,['#17365D','text2',undefined,'BF']);
   const change = (startOffset,endOffset,color,themeColor=null) => ({
     kind:'word.setRunFormat',paragraphId:heading.id,startOffset,endOffset,format:{color,themeColor},
   });

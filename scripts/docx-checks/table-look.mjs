@@ -126,6 +126,55 @@ await variant({label:'named overrides mask',inherited:all,look:'<w:tblLook w:val
   expected:[7,1,2,8].map(i=>Array(4).fill(i))});
 await variant({label:'explicit disabled',inherited:all,look:'<w:tblLook w:val="0600"/>',flags:inactive,expected:blank});
 
+// A missing stripe period is not interpreted uniformly on a handoff.
+// Explicitly applying the style must not change unrelated definitions.
+for (const [label,properties,expected] of [
+  ['rows',standard,['Row']],
+  ['columns',{...inactive,verticalBanding:true},['Col']],
+  ['both',{...standard,verticalBanding:true},['Row','Col']],
+  ['off',inactive,[]], ['declared',standard,[]], ['zero',standard,[]],
+  ['inherited',standard,[]], ['shared',standard,[]], ['unused',standard,[]],
+]) {
+  const size=n=>'<w:tblPr><w:tblStyleRowBandSize w:val="'+n+'"/></w:tblPr>';
+  const base='<w:style w:type="table" w:styleId="RootGrid"><w:name w:val="RootGrid"/>'+
+    (label==='inherited'?size(3):'')+(label==='unused'?'':conditions)+'</w:style>';
+  const stylesForTable=styles.replace('</w:styles>',base+'<w:style w:type="table" w:styleId="LocalGrid">'+
+    '<w:name w:val="LocalGrid"/><w:basedOn w:val="RootGrid"/>'+
+    (label==='declared'?size(2):label==='zero'?size(0):'')+'</w:style></w:styles>');
+  let xml=original.replace('<w:tblPr>','<w:tblPr><w:tblStyle w:val="LocalGrid"/>').replace(/<w:tblLook[^>]*\/>/u,'');
+  if(label==='shared'){
+    let i=0;
+    xml=xml.replace(/<w:tblPr>[\s\S]*?<\/w:tblPr>/gu,pr=>++i===2?
+      pr.replace(/<w:tblStyle [^>]*\/>/u,'').replace('<w:tblPr>','<w:tblPr><w:tblStyle w:val="LocalGrid"/>'):pr);
+    assert.ok(i>=2);
+  }
+  const defs='word/styles.xml';
+  const input=zipSync({...parts,[defs]:strToU8(stylesForTable),[document]:strToU8(xml)});
+  const session=open(handbook,input);
+  const tableId=first(session).id;
+  if(label==='shared')assert.equal(tables(session)[1].styleId,'LocalGrid');
+  session.apply({kind:'word.setTableProperties',tableId,properties:{styleId:'LocalGrid',look:properties}});
+  const painted=fills(first(session));
+  session.undo();
+  assert.equal(first(session).lookSource,'absent');
+  session.redo();
+  const bytes=session.save(), saved=unzipSync(bytes);
+  const reopened=open(handbook,bytes);
+  assert.deepEqual(fills(first(reopened)),painted,label);
+  assert.deepEqual(first(reopened).look,properties,label);
+  const after=strFromU8(saved[defs]);
+  const local=after.slice(after.indexOf('w:styleId="LocalGrid"')).split('</w:style>')[0];
+  if(!expected.length)assert.equal(after,stylesForTable,label);
+  else {
+    assert.deepEqual([...local.matchAll(/<w:tblStyle(Row|Col)BandSize w:val="1"\s*\/>/gu)].map(m=>m[1]),expected,label);
+    const {issues}=await reopened.validateSchema(undefined,defs);
+    assert.deepEqual(issues,[],label);
+  }
+  assert.doesNotMatch(strFromU8(saved[document]),/<w:tblStyle(?:Row|Col)BandSize\b/u);
+  (report.bandPeriod??=[]).push({label,expected,sha256:digest(bytes)});
+  session.close();reopened.close();
+}
+
 if (process.env.MOKREW_DOCX_TABLE_HANDOVER) {
   for (const stage of ['S0','S1','S2','S3']) {
     const path=join(process.env.MOKREW_DOCX_TABLE_HANDOVER,stage+'.docx');

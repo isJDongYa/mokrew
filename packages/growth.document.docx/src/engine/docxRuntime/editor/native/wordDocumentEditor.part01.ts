@@ -45,7 +45,7 @@ import { applyWordFieldEdits, flattenWordMailMergeFields, insertWordField, updat
 import { formatWordRunRange } from './runFormatting.js';
 import { formatWordDate } from '../../wordFieldEvaluation.js';
 import { setWordParagraphColumnBreak } from './paragraphSurface.js';
-import { editWordStyles, isWordStyleEdit } from './wordStyleEditing.js';
+import { editWordStyles, ensureTableStyleBands, isWordStyleEdit } from './wordStyleEditing.js';
 import { writeWordListEdits } from './wordListEditing.js';
 import { isWordTableLayoutEdit, writeWordTableLayoutEdit } from './wordTableLayoutEditing.js';
 import { isWordTextSelectionEdit, writeWordTextSelectionEdit, moveWordParagraphRange, checkParagraphRemoval, preserveParagraphBoundary } from './wordTextSelection.js';
@@ -319,7 +319,9 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         }
     }
     else if (command.kind === 'word.setTableProperties') {
-        setWordTableProperties(context, requireTable(context, command.tableId), command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
+        const table = requireTable(context, command.tableId);
+        setWordTableProperties(context, table, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
+        if (!trackChanges) ensureTableStyleBands(context, table, command.properties.look);
     }
     else if (command.kind === 'word.setTableRowProperties') {
         const table = requireTable(context, command.tableId);

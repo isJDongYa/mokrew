@@ -4,6 +4,7 @@ import path from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { effectiveWordStyleParent } from '../../styleInheritance.js';
 import { cloneOoxmlNode, findRelatedWordPart } from './wordDocumentEditor.part03.js';
+import { patchWordPropertyValue } from './wordDocumentEditor.part06.js';
 import { patchParagraphFormat } from './wordDocumentEditor.part05.js';
 import { directWordChild, ensureContentTypeOverride, ensureNamespace, ensurePartRelationship, ensureWordChild,
     isWord, patchToggleChild, patchValChild, removeDirectWordChild, removeNode, wordAttribute, wordElement } from './wordDocumentEditor.part09.js';
@@ -48,7 +49,8 @@ export function editWordStyles(entries, context, command) {
         if (!['1', 'true', 'on'].includes(value(selected, 'customStyle'))) {
             throw new Error('The built-in DOCX style is in use: ' + id);
         }
-        guardStyleDeletion(entries, context.partChanges, parts, id, childValue(selected, 'name'));
+        const reference = styleReference(entries, context.partChanges, parts, id, childValue(selected, 'name'));
+        if (reference) throw new Error(reference);
         for (const part of parts) {
             const node = part.nodes.get(id);
             if (node) { removeNode(part.root, node); commitStylePart(part) }
@@ -282,11 +284,65 @@ function copyStyleInto(part, source) {
     return clone;
 }
 
-function guardStyleDeletion(entries, changes, parts, id, name) {
+export function ensureTableStyleBands(context, table, look) {
+    if (!look?.horizontalBanding && !look?.verticalBanding) return;
+    const definition = directWordChild(table, 'tblPr');
+    const ref = directWordChild(definition, 'tblStyle');
+    const id = value(ref, 'val');
+    if (!id) return;
+    const primary = openStyles(context, false, false);
+    if (!primary?.nodes.has(id)) return;
+    const other = openStyles(context, true, false);
+    const parts = other?.nodes.has(id) ? [primary, other] : [primary];
+    const axes = [
+        ['horizontalBanding', 'tblStyleRowBandSize', 'band1Horz', 'band2Horz'],
+        ['verticalBanding', 'tblStyleColBandSize', 'band1Vert', 'band2Vert'],
+    ].filter(([key, field]) => look[key] && !directWordChild(definition, field));
+    if (!axes.length) return;
+    const pending = [];
+    for (const part of parts) {
+        const style = part.nodes.get(id);
+        if (value(style, 'default') && !['0','off','false'].includes(value(style, 'default'))) return;
+        const parents = new Set();
+        const conditions = new Set();
+        let key = id;
+        while (key) {
+            const node = part.nodes.get(key);
+            if (!node || part.duplicates.has(key) || value(node,'type') !== 'table' || parents.has(node)) return;
+            parents.add(node);
+            for (const child of childOoxmlElements(node)) {
+                if (isWord(child,'tblStylePr')) conditions.add(value(child,'type'));
+            }
+            key = childValue(node,'basedOn');
+        }
+        for (const [, field, odd, even] of axes) {
+            if (!conditions.has(odd) && !conditions.has(even)) continue;
+            // Never replace an authored or inherited size, including an explicit zero.
+            if ([...parents].some(node => {
+                const props = directWordChild(node, 'tblPr');
+                return props && directWordChild(props, field);
+            })) continue;
+            pending.push({part,style,field});
+        }
+    }
+    if (!pending.length) return;
+    // An explicit band selection may make the implicit one-row/column
+    // default portable. It must never change another table or derived style.
+    if (styleReference(context.entries, context.partChanges, parts, id, childValue(primary.nodes.get(id),'name'),
+        {document:context.document,partPath:context.partPath,ref})) return;
+    for (const {part,style,field} of pending) {
+        const props = ensureWordChild(part.context,style,'tblPr');
+        reorderStyleChild(style,'tblPr');
+        patchWordPropertyValue(part.context,props,field,'1','val');
+    }
+    for (const part of new Set(pending.map(item=>item.part))) commitStylePart(part);
+}
+
+function styleReference(entries, changes, parts, id, name, owner?) {
     const parsed = new Map(parts.map(part => [part.partPath, part]));
     for (const partPath of changes.keys()) {
         const current = parsed.get(partPath);
-        let document = current?.document ?? changes.peek(partPath);
+        let document = partPath === owner?.partPath ? owner.document : current?.document ?? changes.peek(partPath);
         if (!document) {
             if (!/\.xml$/iu.test(partPath)) continue;
             const source = decodeOoxmlXmlSource(entries.get(partPath));
@@ -298,9 +354,9 @@ function guardStyleDeletion(entries, changes, parts, id, name) {
         let instructions = '';
         while (pending.length) {
             const node = pending.pop();
-            if (node === target) continue;
+            if (node === target || node === owner?.ref) continue;
             if (isWord(node, node.name.localName)) {
-                if (references.has(node.name.localName) && value(node, 'val') === id) throw new Error(`DOCX style is in use: ${id}`);
+                if (references.has(node.name.localName) && value(node, 'val') === id) return `DOCX style is in use: ${id}`;
                 if (isWord(node, 'fldSimple')) instructions += '\n' + (value(node, 'instr') ?? '');
                 if (isWord(node, 'instrText')) instructions += node.children.filter(child => child.kind === 'text').map(child => child.value).join('');
             }
@@ -308,7 +364,7 @@ function guardStyleDeletion(entries, changes, parts, id, name) {
             pending.push(...childOoxmlElements(node).reverse());
         }
         if (name && /\b(?:STYLEREF|TOC)\b/iu.test(instructions) && fold(instructions).includes(fold(name))) {
-            throw new Error(`DOCX style is referenced by a field: ${id}`);
+            return `DOCX style is referenced by a field: ${id}`;
         }
     }
 }
