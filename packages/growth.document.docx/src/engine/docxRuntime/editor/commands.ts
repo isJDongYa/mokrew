@@ -34,7 +34,7 @@ import { planSourceChange } from './native/wordBibliographyEditing.js';
 import { isWordBibliographyStyle } from '../wordBibliography.js';
 import { bibliographyInstruction, citationInstruction, evaluateWordBibliography, wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { wordHeadingContentsOptions, wordContentsLevel } from '../wordContentsGroups.js';
-import { readWordReferenceEntry,nativeIndexEntryInstruction,wordIndexInstruction } from '@mokrew/docx-shared/reference-entries';
+import { readWordReferenceEntry,nativeIndexEntryInstruction,wordIndexInstruction,indexRefreshNotice } from '@mokrew/docx-shared/reference-entries';
 import { readWordInteractiveField, validatedWordFieldAnswer, wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 import { greetingWithFallback } from '../wordMailMergeRules.js';
@@ -712,7 +712,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     const result=fields.find(f=>f.id===command.resultFieldId);
     const refs=fields.filter(f=>/^RD(?:\s|$)/iu.test(f.instruction.trim()));
     if (refs.length!==1 || refs[0].id!==command.fieldId || command.tableId!==undefined ||
-        !result || result.locked || !/^(?:INDEX|TOA)(?:\s|$)/iu.test(result.instruction.trim()) ||
+        !result || result.locked || result.endParagraphId || !/^(?:INDEX|TOA)(?:\s|$)/iu.test(result.instruction.trim()) ||
         ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
       throw new Error('请选择一个可编辑的索引或引文目录和对应的引用文档域');
     }
@@ -814,7 +814,9 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
       const reason=field.locked?'field-locked':problems.get(id)??(updated?'field-updated':skipped.has(id)
         ?directive?'field-directive-preserved':equation?'field-equation-preserved':'field-unsupported-or-unresolved':'field-unchanged');
       const chinese=/^zh(?:-|$)/iu.test(command.locale ?? ast.word.defaultLanguage ?? '');
-      const message=reason==='field-formula-division-by-zero'
+      const message=field.endParagraphId && /^INDEX(?:\s|$)/iu.test(instruction) && !updated && reason!=='field-unchanged'
+        ? indexRefreshNotice(reason)[chinese?0:1]
+        : reason==='field-formula-division-by-zero'
         ? (chinese ? '公式的除数不能为零' : 'Cannot divide by zero')
         : reason==='field-equation-preserved'
           ? (chinese?'未能转换旧式公式，已保留原指令和域结果。':'Could not convert this EQ field. Kept its code and saved result.')
@@ -832,7 +834,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.updateField' || command.kind === 'word.deleteField' || command.kind === 'word.fillLegacyFormField') {
     const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
     if (!field) throw new Error('DOCX body field was not found');
-    if (field.preserveReason) throw new Error('Cannot rewrite preserved DOCX field: ' + field.preserveReason);
+    if (field.preserveReason || field.endParagraphId) throw new Error('Cannot rewrite preserved DOCX field: ' + (field.preserveReason ?? 'field-cross-paragraph'));
     if (field.locked && command.kind === 'word.updateField' && command.locked !== false && (command.result !== undefined || command.instruction !== undefined)) {
       throw new Error('Unlock the DOCX field before changing its contents');
     }
@@ -1218,8 +1220,8 @@ function refreshedFieldEdits(ast,writes) {
 }
 
 function nativeWordFieldEdits(writes) {
-  return writes.map(({ paragraphId, ordinal, instruction, result, dirty }) => ({
-    paragraphId, ordinal, instruction, changes: { result, dirty },
+  return writes.map(({ paragraphId, ordinal, instruction, result, dirty, indexEdits }) => ({
+    paragraphId, ordinal, instruction, changes: { result, dirty }, ...(indexEdits && {indexEdits}),
   }));
 }
 

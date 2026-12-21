@@ -15,6 +15,7 @@ type Projection = { blocks: readonly Block[]; fields?: readonly Field[]; bookmar
   bibliography?: { sources: readonly {tag:string}[]; ambiguousTags: readonly string[] } };
 type Dependency = { type:string; key:string };
 export type FieldProblem = 'field-deleted' | 'field-invalid-boundary' | 'field-cross-paragraph' | 'field-nested-result'
+  | 'field-index-source' | 'field-index-layout'
   | 'field-bibliography-source-missing' | 'field-bibliography-source-ambiguous'
   | 'field-cycle' | 'field-dependency-blocked' | 'field-bookmark-missing' | 'field-input-required'
   | 'field-format-unsupported' | 'field-formula-division-by-zero' | 'field-formula-invalid-reference' | 'field-formula-error';

@@ -926,7 +926,10 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       }
       if (documentAst.container.signatureInspection.signatures.length) throw new Error('The signed DOCX must remain unchanged');
       const preview = plan(command,{signal});
-      try { return projectDocxDocumentAst(preview.ast(), filePath, resourceUrlBuilder) }
+      try {
+        const projected=projectDocxDocumentAst(preview.ast(), filePath, resourceUrlBuilder);
+        return command.report && preview.diagnostics?.length ? {...projected, fieldDiagnostics:preview.diagnostics} : projected;
+      }
       finally { preview.discard() }
     },
     previewReferencedWord(request) {

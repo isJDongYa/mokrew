@@ -11,7 +11,20 @@ type ReferenceEntry = IndexEntry | AuthorityEntry | ContentsEntry;
 type ReferenceField = { id?: string; instruction: string; paragraphId: string; sourcePartPath?: string; hiddenByParent?: boolean };
 type PagePosition = { label: string; section: number; sectionPages: number; physical?: number };
 type Bookmark = { name: string; startParagraphId: string; endParagraphId?: string };
+export type WordIndexRow = { indent:string; label:string; suffix:string[] };
+export function indexRefreshNotice(reason:string):readonly [string,string] {
+  switch (reason) {
+    case 'field-index-source': return ['无法核对索引条目、书签或分页，已保留原结果。','Kept the saved index. Check the entries, bookmarks and page numbers.'];
+    case 'field-index-layout': return ['索引条目和原有段落或文字格式无法对应，已保留原结果。','Kept the saved index. Entries no longer match the existing paragraphs or formatting.'];
+    case 'unclosed-begin': return ['索引域缺少结束标记，已保留原结果。','Kept the saved index. The field has no closing marker.'];
+    case 'field-locked': return ['索引域已锁定，已保留原结果。','Kept the saved index. The field is locked.'];
+    case 'tracked': return ['修订模式下不能更新索引。','Turn off change tracking before updating the index.'];
+    case 'protected': return ['文档保护不允许更新索引。','Document protection prevents updating the index.'];
+    default: return ['多段索引的边界、交叉标记或格式无法安全分离，已保留原结果。','Kept the multi-paragraph index. Check field boundaries, overlapping marks and formatting.'];
+  }
+}
 type ReferenceOptions = {
+  indexRow?: (row:WordIndexRow)=>void;
   fields: ReferenceField[];
   bookmarks: Bookmark[];
   paragraphs: ReadonlyArray<{ id?: string; text?: string; outlineLevel?: number; styleId?: string }>;
@@ -275,16 +288,21 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
     }
     const shared = group.entry.findIndex((name, index) => namesDiffer(name, previous[index]));
     const common = shared < 0 ? group.entry.length : shared;
-    const references = group.references.map(item => item.label + (item.final ? ranges + item.final : '')).join(between);
-    const suffix = (references ? separator + references : '') + (group.crossReferences.length ? cross + group.crossReferences.join('; ') : '');
+    const parts = group.references.flatMap((item,i) => [i ? between : separator, item.label, ...(item.final ? [ranges,item.final] : [])]);
+    if (group.crossReferences.length) parts.push(cross + group.crossReferences.join('; '));
     if (runIn) {
-      const line = group.entry.slice(common).join(': ') + suffix;
+      const line = group.entry.slice(common).join(': ') + parts.join('');
       if (common) output[output.length - 1] += (common === previous.length ? ': ' : '; ') + line;
       else output.push(line);
     } else {
       const parents = group.entry.slice(common, -1);
-      for (const [index, parent] of parents.entries()) output.push('  '.repeat(common + index) + parent);
-      output.push('  '.repeat(group.entry.length - 1) + group.entry.at(-1) + suffix);
+      const emit = (depth:number, label:string, tail:string[]) => {
+        const indent='  '.repeat(depth);
+        output.push(indent+label+tail.join(''));
+        if (keyword==='INDEX' && heading===undefined) options.indexRow?.({indent,label,suffix:tail});
+      };
+      for (const [index, parent] of parents.entries()) emit(common+index,parent,[]);
+      emit(group.entry.length-1,group.entry.at(-1)!,parts);
     }
     previous = group.entry;
   }

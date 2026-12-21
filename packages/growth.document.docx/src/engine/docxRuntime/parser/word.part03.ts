@@ -980,7 +980,7 @@ function registerFields(paragraph, paragraphId, context, sourcePartPath) {
             ...(onOffAttribute(anchor, 'dirty') ? { dirty: true } : {}),
         };
         if (source.kind === 'complex') {
-            if (source.endParagraph!==paragraph) context.fieldSpans.push({field,end:source.endParagraph,paragraphs:source.boundaryParagraphs});
+            if (source.endParagraph!==paragraph) context.fieldSpans.push({field,start:paragraph,end:source.endParagraph,paragraphs:source.boundaryParagraphs});
             const legacyForm = parseLegacyFieldForm(directWordChild(anchor, 'ffData'), instruction);
             Object.assign(field, { boundaries: source.boundaries.map(element => ({
                 kind: wordFieldValue(element, 'fldCharType'), ordinal: scanned.ordinals.get(element),

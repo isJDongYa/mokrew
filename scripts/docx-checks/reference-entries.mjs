@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { generatedIndex, referenceEntryFixtures, referenceResults } from '../docx-reference-entry-cases.mjs';
 
 const checkFiles = documentCheck('docx', 'reference-entries');
@@ -176,4 +176,177 @@ test('WC-123 WC-124 hidden nested XE entries do not count as body text and repea
   writeFileSync(join(savedRoot,'WC123-index.docx'),saved);
   writeFileSync(join(savedRoot,'index-counts.json'),JSON.stringify({baseline,after:stats(check),result:result.result},null,2));
   check.close();reopened.close();session.close();
+});
+
+// A separate result paragraph can carry a style, tab stops and hidden labels.
+// The old field instruction and all surrounding markup remain editable.
+const marker = type => '<w:r><w:fldChar w:fldCharType="'+type+'"/></w:r>';
+const tabStops='<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="1084"/></w:tabs>';
+const titleMark='<w:bookmarkStart w:id="41" w:name="IndexLabel"/><w:bookmarkEnd w:id="41"/>';
+const textRun=(piece,hidden=false)=>'<w:r><w:rPr>'+(hidden?'<w:vanish/>':'')+'<w:color w:val="203040"/></w:rPr>'
+  +'<w:t xml:space="preserve">'+piece+'</w:t></w:r>';
+const indexRows=[
+  ['Checks',' • See Inspection'], ['Gauge'], ['Calibration',' • ','92'],
+  ['Inspection',' • ','91',', ','92'], ['Permit requirements',' • ','91',' to ','92'],
+];
+function indexFixture(transform=x=>x,setting='') {
+  const content=Buffer.from(original['word/document.xml']).toString();
+  const rows=indexRows.map((parts,i)=>'<w:p><w:pPr><w:pStyle w:val="'+(i===2?'Heading2':'Normal')+'"/>'
+    +(i===0?tabStops:'')+'</w:pPr>'+parts.map((text,j)=>textRun(text,!j)).join('')+'</w:p>').join('');
+  const start=content.indexOf('<w:p><w:r><w:t xml:space="preserve">Subject index: ');
+  const end=content.indexOf('</w:p>',start)+6;
+  assert.ok(start>=0 && end>start);
+  const field=content.slice(start,end).replace('<w:r><w:fldChar',titleMark+'<w:r><w:fldChar')
+    .replace('<w:r><w:t>Index cache awaits refresh</w:t></w:r>','</w:p>'+rows+'<w:p>');
+  const main=content.slice(0,start)+transform(field)+content.slice(end);
+  const settings=Buffer.from(original['word/settings.xml']).toString().replace('</w:settings>',setting+'</w:settings>');
+  return zipSync({...original,'word/document.xml':Buffer.from(main),'word/settings.xml':Buffer.from(settings)});
+}
+const indexOf = s => s.ast().word.fields.find(item=>item.instruction.startsWith('INDEX '));
+const refreshIndex = s => ({kind:'word.refreshFields',fieldIds:[indexOf(s).id],report:true,locale:'zh-CN',pagination:pagination(s)});
+const account = s => s.ast().word.blocks.map(block=>block.id);
+const indexResult = '\nChecks. See Inspection\nGauge\nCalibration • 2\nInspection • 1, 2\nPermit requirements • 1 to 2\n';
+test('D4-37 refresh a whole-paragraph INDEX without retyping labels, bindings or adjacent stories',()=>{
+  const input=indexFixture();
+  const doc=open(path,input),ast=doc.ast(),index=indexOf(doc),request=refreshIndex(doc);
+  assert.equal(index.result,'\n'+indexRows.map(parts=>parts.join('')).join('\n')+'\n');
+  const unrelated=s=>s.ast().word.fields.filter(f=>f.id!==index.id);
+  const stable={bookmarks:ast.word.bookmarks,ids:account(doc),neighbors:unrelated(doc)};
+  const projection=doc.previewWordFieldLayout(request);
+  assert.equal(projection.fieldDiagnostics[0].reason,'field-updated');
+  assert.equal(projection.word.fields.find(f=>f.id===index.id).result,indexResult);
+  assert.strictEqual(doc.ast(),ast);
+  for (const kind of ['word.updateField','word.deleteField']) {
+    assert.throws(()=>doc.apply({kind,fieldId:index.id,result:'unsafe'}),/preserved/);
+    assert.strictEqual(doc.ast(),ast);
+  }
+  const receipt=doc.apply(request),changed=doc.ast();
+  assert.deepEqual(receipt.changedParts,['word/document.xml']);
+  assert.equal(receipt.diagnostics[0].reason,'field-updated');
+  assert.equal(indexOf(doc).result,indexResult); assert.equal(indexOf(doc).dirty,undefined);
+  assert.equal(doc.apply(request).changed,false);
+  assert.strictEqual(doc.ast(),changed);
+  assert.ok(doc.undo()); assert.strictEqual(doc.ast(),ast);
+  assert.ok(doc.redo()); assert.strictEqual(doc.ast(),changed);
+  const output=doc.save(),xml=verifyUnchanged(output);
+  const scope=s=>s.slice(s.indexOf('Subject index: '),s.indexOf('Authority register: ')).replace(/<w:p [^>]*>/gu,'<w:p>');
+  const expected=scope(Buffer.from(unzipSync(input)['word/document.xml']).toString()).replace(' w:dirty="1"','')
+    .replace('> • See Inspection<','>. See Inspection<').replaceAll('>91<','>1<').replaceAll('>92<','>2<');
+  assert.equal(scope(xml),expected);
+  const cold=open(path,output);
+  for(const s of [doc,cold]){
+    const f=indexOf(s);
+    assert.equal(f.instruction,index.instruction);
+    assert.equal(f.result,indexResult);
+    assert.equal(f.dirty,undefined);
+    const markers=b=>b.boundaries.map(({kind,paragraphId,ordinal})=>[kind,paragraphId,ordinal]);
+    assert.deepEqual(markers(f),markers(index));
+    if (s===cold) for(const {kind,sourceSpan:{start,end}} of f.boundaries) assert.ok(xml.slice(start,end).includes('w:fldCharType="'+kind+'"'));
+    assert.deepEqual(s.ast().word.bookmarks,stable.bookmarks);
+    assert.deepEqual(account(s),stable.ids);
+    assert.deepEqual(unrelated(s).map(f=>[f.id,f.instruction,f.result]),stable.neighbors.map(f=>[f.id,f.instruction,f.result]));
+    assert.deepEqual(s.ast().word.styles,ast.word.styles);
+  }
+  const rename=cold.apply({kind:'word.renameBookmark',bookmarkId:'9',name:'PermitOffice'});
+  assert.ok(rename.changed);
+  assert.ok(cold.ast().word.fields.some(f=>f.instruction.includes('\\r PermitOffice')));
+  writeFileSync(join(savedRoot,'index-paragraphs.docx'),input);
+  writeFileSync(join(savedRoot,'index-refreshed.docx'),output);
+  cold.close();doc.close();
+});
+
+const rangeStart='<w:bookmarkStart w:id="43" w:name="Across"/>';
+const rangeEnd='<w:bookmarkEnd w:id="43"/>';
+const protectedCases=[
+  ['wrapped',s=>rangeStart+s+rangeEnd],
+  ['cross',s=>s.replace(textRun('91'),rangeStart+textRun('91'))+rangeEnd],
+  ['comment',s=>s.replace(textRun('92'),'<w:commentRangeStart w:id="0"/>'+textRun('92')+'<w:commentRangeEnd w:id="0"/>')],
+  ['instruction-marker',s=>s.replace(marker('separate'),titleMark+marker('separate'))],
+  ['permission',s=>s.replace(textRun('91'),'<w:permStart w:id="23" w:edGrp="everyone"/>'+textRun('91')+'<w:permEnd w:id="23"/>')],
+  ['revision',s=>s.replace(textRun('91'),'<w:ins w:id="44" w:author="Alice">'+textRun('91')+'</w:ins>')],
+  ['inline',s=>s.replace(marker('end'),textRun('before')+marker('end'))],
+  ['tail',s=>s.replace(marker('end'),marker('end')+textRun('tail'))],
+  ['unknown-run',s=>s.replace(textRun('91'),textRun('91')+'<w:r><w:tab/></w:r>')],
+  ['nested',s=>s.replace(textRun('91'),'<w:fldSimple w:instr="PAGE">'+textRun('91')+'</w:fldSimple>')],
+  ['section',s=>s.replace(tabStops,tabStops+'<w:sectPr/>')],
+  ['duplicate',s=>s.replace(marker('separate'),marker('separate')+marker('separate'))],
+  ['no-separator',s=>s.replace(marker('separate'),'')],
+  ['unknown-hook',s=>s.replace(textRun('91'),'<w:hyperlink w:anchor="IndexLabel">'+textRun('91')+'</w:hyperlink>')],
+  ['unpaired-runs',s=>s.replace(textRun(' to '),textRun(' to')+textRun(' '))],
+  ['extra-paragraph',s=>s.replace(marker('end'),textRun('tail')+'</w:p><w:p>'+marker('end'))],
+  ['wrong-label',s=>s.replace('>Inspection<','>Other<')],
+  ['locked',s=>s.replace(' w:dirty="1"',' w:fldLock="1" w:dirty="1"')],
+  ['missing-pages',s=>s],
+];
+for(const [label,transform,settings] of protectedCases) test('D4-37 preserve a protected or ambiguous INDEX '+label,()=>{
+  const input=indexFixture(transform,settings),doc=open(path,input),ast=doc.ast(),command=refreshIndex(doc);
+  if(label==='missing-pages')delete command.pagination;
+  const diagnostic=doc.previewWordFieldLayout(command).fieldDiagnostics[0];
+  const result=doc.apply(command);
+  assert.equal(result.changed,false);
+  assert.equal(result.diagnostics.length,1);
+  assert.deepEqual(result.diagnostics[0],diagnostic);
+  const reason={locked:'field-locked',nested:'field-nested-result',duplicate:'field-invalid-boundary',
+    'missing-pages':'field-index-source','wrong-label':'field-index-layout','unpaired-runs':'field-index-layout',
+    'extra-paragraph':'field-index-layout'}[label]??'field-cross-paragraph';
+  assert.equal(diagnostic.reason,reason);assert.match(diagnostic.message,/已保留原结果/);
+  assert.strictEqual(doc.ast(),ast);
+  assert.equal(doc.undo(),false);
+  assert.deepEqual(doc.serialize(),Buffer.from(input));
+  if(['cross','locked','wrong-label'].includes(label))writeFileSync(join(savedRoot,'index-'+label+'.docx'),input);
+  doc.close();
+});
+
+for(const [label,setting,reason] of [
+  ['tracked','<w:trackRevisions/>',/does not support edit command word.refreshFields/],
+  ['comments','<w:documentProtection w:edit="comments" w:enforcement="1"/>',/仅允许添加、修改和管理批注/],
+]) test('D4-37 never bypass '+label+' to update a multi-paragraph index',()=>{
+  const input=indexFixture(s=>s,setting),doc=open(path,input),ast=doc.ast(),command=refreshIndex(doc);
+  assert.equal(indexOf(doc).preserveReason,'field-cross-paragraph');
+  assert.throws(()=>doc.previewWordFieldLayout(command),reason);
+  assert.throws(()=>doc.apply(command),reason);
+  writeFileSync(join(savedRoot,'index-'+label+'.docx'),input);
+  assert.strictEqual(doc.ast(),ast);
+  assert.equal(doc.undo(),false);
+  assert.deepEqual(doc.serialize(),Buffer.from(input));
+  doc.close();
+});
+
+test('D4-37 do not guess the end of an unfinished INDEX or span a table-cell boundary',()=>{
+  for (const [label,change] of [
+    ['unfinished',s=>s.replace(marker('end'),'')],
+    ['separate-cells',s=>'<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc>'
+      +s.replace(marker('separate')+'</w:p>',marker('separate')+'</w:p></w:tc><w:tc>')+'</w:tc></w:tr></w:tbl>'],
+  ]) {
+    const input=indexFixture(change),doc=open(path,input),ast=doc.ast();
+    assert.equal(indexOf(doc),undefined);
+    const issues=doc.read({scope:'fields'}).word.diagnostics.items;
+    assert.ok(issues.some(issue=>issue.reason==='unclosed-begin' && issue.command==='INDEX'));
+    assert.deepEqual(doc.preview().word.fieldDiagnostics,issues);
+    assert.throws(()=>doc.apply({kind:'word.refreshFields',fieldIds:['absent-index'],pagination:pagination(doc)}),/selection is no longer available/);
+    assert.strictEqual(doc.ast(),ast);
+    assert.equal(doc.undo(),false);
+    assert.deepEqual(doc.serialize(),Buffer.from(input));
+    writeFileSync(join(savedRoot,'index-'+label+'.docx'),input);
+    doc.close();
+  }
+});
+
+test('D4-37 update only the safe INDEX in a mixed selection',()=>{
+  const input=indexFixture(s=>s+s.replace(titleMark,'').replace(textRun('92'),textRun('92')+rangeStart+rangeEnd));
+  const doc=open(path,input),before=doc.ast(),indexes=before.word.fields.filter(f=>f.instruction.startsWith('INDEX '));
+  assert.equal(indexes.length,2);
+  const command={...refreshIndex(doc),fieldIds:indexes.map(f=>f.id)};
+  const updated=doc.apply(command);
+  assert.deepEqual(updated.diagnostics.map(f=>[f.id,f.reason]),[[indexes[0].id,'field-updated'],[indexes[1].id,'field-cross-paragraph']]);
+  const changed=doc.ast();
+  assert.ok(doc.undo());assert.strictEqual(doc.ast(),before);
+  assert.ok(doc.redo());assert.strictEqual(doc.ast(),changed);
+  const cold=open(path,doc.save());
+  const result=cold.ast().word.fields.filter(f=>f.instruction.startsWith('INDEX '));
+  assert.equal(result[0].result,indexResult);
+  assert.equal(result[1].result,indexes[1].result);
+  assert.equal(result[1].dirty,true);
+  assert.deepEqual(cold.ast().word.bookmarks,before.word.bookmarks);
+  cold.close();doc.close();
 });

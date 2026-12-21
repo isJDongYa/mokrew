@@ -5,6 +5,7 @@ import { checkStoreChecksums } from '../wordBindingChecksum.js';
 import { attachControlLinks } from '../wordControlLinks.js';
 import { wordMergeBindings } from '../wordMailMergeRules.js';
 import { wordVmlImage } from './wordVmlImage.js';
+import { readWordIndexCache } from '../wordIndexCache.js';
 import { prepareWordFieldScans } from '../wordFieldNodes.js';
 import { wordNamespaceAudit } from './wordNamespaces.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
@@ -428,8 +429,19 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         return { id: 'word:database:' + ordinal, cache:readFieldStamp(group.flag), ordinal, instruction: group.instruction, locked: group.locked,
             ...(declaration ? { name: declaration.name, source: declaration.source } : {}) };
     });
-    for (const {field,end,paragraphs} of context.fieldSpans) {
+    for (const {field,start,end,paragraphs} of context.fieldSpans) {
         field.endParagraphId = context.nativeParagraphIds.get(end);
+        if (field.preserveReason==='field-cross-paragraph' && /^INDEX(?:\s|$)/iu.test(field.instruction)
+            && !field.hiddenByParent && !field.locked && !trackChanges && !documentSettings?.documentProtection?.enforcement) {
+            const cache=readWordIndexCache(body,start,field.instruction);
+            if (cache?.end===end) {
+                const rows=cache.rows.map(row=>row.map(elementText));
+                if ('\n'+rows.map(row=>row.join('')).join('\n')+'\n'===field.result) {
+                    field.indexRows=rows;
+                    delete field.preserveReason;
+                }
+            }
+        }
         field.boundaries.forEach((boundary,index) => { boundary.paragraphId = context.nativeParagraphIds.get(paragraphs[index]); });
     }
     attachControlLinks(pkg,documentPart,context.contentControls);

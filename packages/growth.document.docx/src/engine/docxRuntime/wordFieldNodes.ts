@@ -24,7 +24,7 @@ type ComplexField = FieldPolicy & {
 };
 type SimpleField = FieldPolicy & { kind: 'simple'; field: WordFieldElement; resultTexts: WordFieldElement[] };
 type Pending = Omit<ComplexField,'end'|'endParagraph'>;
-type Issue = {reason:string; ordinal?:number};
+type Issue = {reason:string; ordinal?:number; command?:'INDEX'};
 type Scan = {
   fields:(SimpleField | ComplexField)[];
   hiddenText:Set<WordFieldElement>;
@@ -38,7 +38,9 @@ type Sequence = { stack:Pending[]; scans:WeakMap<WordFieldElement,Scan> };
 const emptyScan:Scan={fields:[],issues:[],hiddenText:new Set(),ordinals:new Map(),starts:new Map(),completion:new Map()};
 
 function unclosed(scan:Scan,field:Pending) {
-  scan.issues.push({reason:'unclosed-begin',ordinal:scan.ordinals.get(field.begin)});
+  const index=field.instructionParts.every(p=>p.kind!=='complex')
+    && /^\s*INDEX(?:\s|$)/iu.test(field.instructionParts.map(wordFieldText).join(''));
+  scan.issues.push({reason:'unclosed-begin',ordinal:scan.ordinals.get(field.begin),...(index?{command:'INDEX' as const}:{})});
   // An unfinished instruction must not hide all the following body text.
   for(const {target,node} of field.suppressed??[])target.delete(node);
 }
@@ -113,7 +115,8 @@ export function scanWordParagraphFields(paragraph: WordFieldElement, includeElem
       if (!isWordFieldElement(node)) continue;
       const word = node.name.namespaceUri === namespace || node.name.namespaceUri === OOXML_NAMESPACE.wordprocessingml
         || node.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml;
-      if (word && node.name.localName === 'p') continue;
+      // In particular, a pPr/tabs/tab stop is not a tab character in the cached result.
+      if (word && ['p','pPr','rPr'].includes(node.name.localName)) continue;
       if (includeElement && !includeElement(node)) {
         if (!word) visit(node.children, simpleParent, deleted);
         continue;

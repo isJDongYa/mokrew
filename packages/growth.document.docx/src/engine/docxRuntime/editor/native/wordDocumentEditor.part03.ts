@@ -7,6 +7,7 @@ import { cacheNamespace } from '../../fieldCache.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part03.mjs
 import { readWordInteractiveField } from '../../wordInteractiveFields.js';
+import { readWordIndexCache } from '../../wordIndexCache.js';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';
 import { activeWordElements, replaceMovedParagraphKind, wordRevisionContainerKind, wordParagraphs,
   requireParagraph, paragraphId, wordDynamicBlockKindFromElementName } from './wordDocumentEditor.part04.js';
@@ -362,6 +363,17 @@ export function applyWordFieldEdits(context, edits) {
         const key = paragraphId.toLowerCase();
         const paragraph = paragraphs.get(key);
         if (!paragraph) throw new Error(`DOCX field paragraph was not found: ${paragraphId}`);
+        if (edit.indexEdits) {
+            const cache=readWordIndexCache(context.body,paragraph,instruction);
+            if (!cache || ordinal!==0 || !active.has(cache.begin)) throw new Error('DOCX index boundaries changed before refresh');
+            for (const {row,run,from,to} of edit.indexEdits) {
+                const node=cache.rows[row]?.[run];
+                if (!node || !active.has(node) || wordFieldText(node)!==from) throw new Error('DOCX index result changed before refresh');
+                setFieldText(node,to,/^\s|\s$/u.test(to) || getOoxmlAttribute(node,OOXML_NAMESPACE.xml,'space')==='preserve');
+            }
+            setOptionalWordBooleanAttribute(context,cache.begin,'dirty',false);
+            continue;
+        }
         if (!fields.has(key)) fields.set(key, fieldTargets(paragraph, active));
         const target = fields.get(key)[ordinal];
         const start = target?.kind === 'simple' ? target.field : target?.begin;

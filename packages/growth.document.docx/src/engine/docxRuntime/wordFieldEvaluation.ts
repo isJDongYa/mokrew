@@ -9,7 +9,8 @@ import { readWordInteractiveField } from './wordInteractiveFields.js';
 import { createWordMailMergeCursor, wordMergeOpcodes, wordMergeSwitches, type WordMergeRequest } from './wordMailMergeRules.js';
 import type { WordMailMergeSource } from './wordMailMergeSource.js';
 import { createWordListFieldCounter, type FieldNumbering } from './wordListFields.js';
-import { readWordReferenceEntry, wordReferenceFieldResult } from '@mokrew/docx-shared/reference-entries';
+import { matchWordIndexRows, type WordIndexPatch } from './wordIndexCache.js';
+import { readWordReferenceEntry, wordReferenceFieldResult, type WordIndexRow } from '@mokrew/docx-shared/reference-entries';
 import type { WordBibliography } from './wordBibliography.js';
 import { evaluateWordBibliography } from './wordBibliographyFields.js';
 import { bookmarkFragments, fieldDependencies, type FieldProblem } from './ast/fieldDependencies.js';
@@ -19,7 +20,7 @@ type FieldRecord = {
   id: string; sourcePartPath: string; paragraphId: string; ordinal: number;
   instruction: string; result: string; locked?: boolean; dirty?: boolean; sourceOrder?: number;
   boundaries?: Array<{ ordinal: number; kind?:string }>; hiddenByParent?: boolean;
-  representation?:string; intrinsic?:{text:string};
+  representation?:string; intrinsic?:{text:string}; indexRows?:string[][];
   instructionSegments?: Array<string | { fieldId: string }>;
   legacyForm?: { type: string; enabled?: boolean; inputType?: string; maxLength?: number; defaultValue?: string | boolean; checked?: boolean; selectedIndex?: number; defaultIndex?: number; options?: string[] };
 };
@@ -64,6 +65,7 @@ type FieldAst = {
   };
 };
 type RefreshInput = {
+  kind?: string;
   fieldIds?: string[];
   changedParagraphIds?: string[];
   filePath?: string;
@@ -78,7 +80,7 @@ type RefreshInput = {
 };
 type Instruction = NonNullable<ReturnType<typeof parseWordFieldInstruction>>;
 type FieldValue = string | number | boolean | Date;
-type FieldWrite = { paragraphId: string; ordinal: number; instruction: string; result: string; dirty: false };
+type FieldWrite = { paragraphId: string; ordinal: number; instruction: string; result: string; dirty: false; indexEdits?: readonly WordIndexPatch[] };
 const valueSwitches: Record<string, string[]> = {
   ...wordMergeSwitches, FILLIN: ['d'],
   HYPERLINK: ['l', 'o', 't'], SEQ: ['r', 's'], LISTNUM: ['l', 's'], SYMBOL: ['f', 's'], STYLEREF: [], NOTEREF: [],
@@ -111,11 +113,11 @@ function referenceInputs(ast: FieldAst, pagination?: WordPageMap) {
 }
 
 export function evaluateWordReferenceField(ast: FieldAst, instruction: string, options: RefreshInput = {},
-  reference?: { document: FieldAst; pagination: WordPageMap }) {
+  reference?: { document: FieldAst; pagination: WordPageMap }, indexRow?: (row:WordIndexRow)=>void) {
   const local = referenceInputs(ast,options.pagination);
   // Preserve the cache if a routine update cannot read the linked entries.
   if (!reference && local.fields.some(f=>!f.hiddenByParent && /^RD(?:\s|$)/iu.test(f.instruction.trim()))) return;
-  return wordReferenceFieldResult(instruction,{...local,locale:options.locale},
+  return wordReferenceFieldResult(instruction,{...local,locale:options.locale,indexRow},
     reference && referenceInputs(reference.document,reference.pagination));
 }
 
@@ -419,7 +421,22 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
       results.set(field.id,answer.result);
       continue;
     }
-    const problem = dependencies.nodes.get(id)?.problem;
+    let problem = dependencies.nodes.get(id)?.problem;
+    if (!problem && field.indexRows) {
+      results.set(id,field.result);
+      if (chosen && !chosen.has(id) || field.locked) continue;
+      const rows:WordIndexRow[]=[];
+      const value=options.kind==='word.refreshFields'
+        ? evaluateWordReferenceField(ast,field.instruction,options,undefined,row=>rows.push(row)) : undefined;
+      const cache=value===undefined ? undefined : matchWordIndexRows(field.indexRows,rows);
+      if (cache) {
+        results.set(id,cache.result);
+        if (cache.indexEdits.length || field.dirty)
+          writes.push({ paragraphId:field.paragraphId, ordinal:field.ordinal, instruction:field.instruction, dirty:false, ...cache });
+        continue;
+      }
+      problem=value===undefined ? 'field-index-source' : 'field-index-layout';
+    }
     if (problem) {
       results.set(id,field.result);
       if ((!chosen || chosen.has(id)) && !field.locked) {

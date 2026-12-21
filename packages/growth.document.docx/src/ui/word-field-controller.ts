@@ -1,4 +1,5 @@
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { indexRefreshNotice } from '@mokrew/docx-shared/reference-entries';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { newWordParagraphId } from './word-paragraphs.js';
 import { wordPrintSurface } from './word-pagination.js';
@@ -51,7 +52,11 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     if (!document || !wordEditable()) throw new Error(local(['请在编辑模式更新 Word 域', 'Update Word fields in editing mode']));
     const word = context.model;
     const fieldIds = Array.isArray(command.fieldIds) ? new Set(command.fieldIds) : undefined;
-    const affectedFields = list(word.fields).filter(field => isWordPageField(field) && (!fieldIds || fieldIds.has(field.id)));
+    const indexes=new Set(list(word.fields).filter(field=>command.kind==='word.refreshFields' && field.endParagraphId
+      && /^INDEX(?:\s|$)/iu.test(text(field.instruction)) && !field.locked && (!fieldIds || fieldIds.has(field.id))).map(field=>field.id));
+    const affectedFields = list(word.fields).filter(field => (isWordPageField(field) || indexes.has(field.id)) && (!fieldIds || fieldIds.has(field.id)));
+    if (indexes.size) command={...command,report:true};
+    let warning:string|undefined;
     if (command.kind === 'word.refreshFields' && !affectedFields.length) return command;
     const rebuild = command.kind === 'word.insertHeadingContents' || command.kind === 'word.refreshReferencedContents'
       || command.kind === 'word.updateHeadingContents' && command.scope === 'all';
@@ -74,6 +79,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
         if (context.lifetime.aborted || reply.document.revision !== revision || context.document?.revision !== revision || !wordEditable()) {
           throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
         }
+        warning=text(list(reply.content.fieldDiagnostics).find(item=>indexes.has(item.id) && item.message)?.reason);
         return measure(obj(reply.content.word), markup);
       }, report => { if (report.status !== 'stable') failure=report });
     if (!result) {
@@ -93,6 +99,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
         cause + ' after ' + rounds + ' passes. Field changes were not saved.']);
       throw Object.assign(new Error(reason + (ids ? ' ' + ids : '')), { code:'docx-pagination-unstable', pagination:failure });
     }
+    if (warning) app.alert(local(indexRefreshNotice(warning)));
     return place(result);
   }
 

@@ -50,6 +50,7 @@ import { wordMarkKinds, wordMissingReferences, type WordMarkOptions } from './wo
 import type { WordTablePen, WordPreviewTableBorder } from './word-table-border-panel.js';
 import { pictureBatchMenu } from './word-picture-batch.js';
 import { wordPictureLayers, insertWordPictureControl, chooseWordPicture, wordPictureRibbon, wordPictureWrapActions, wordPictureTurns, type WordPictureCropActions } from './word-picture.js';
+import { indexRefreshNotice } from '@mokrew/docx-shared/reference-entries';
 import { wordVectorIconTool } from './word-vector-icon.js';
 import { insertWordChartTool, wordChartRibbon } from './word-chart.js';
 import { wordDiagramEditor, wordDiagramRibbon } from './word-diagram.js';
@@ -1074,12 +1075,22 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       await tools.dispatch(markConcordance(pairs));
     });
   }
+  const updateIndex=tools.action(['更新索引','Update index'],'refresh-cw',()=>tools.app.act(async()=>{
+    await tools.dispatch(await fieldView.settle(fieldView.refresh(writableIndex)));
+  }),{disabled:!writableIndex.length||!!protection.enforcement||word.trackChanges===true});
+  if (updateIndex.disabled) {
+    const reason=!indexes.length ? records(word.fieldDiagnostics).find(item=>item.command==='INDEX')?.reason
+      : protection.enforcement ? 'protected' : word.trackChanges===true ? 'tracked' : 'field-locked';
+    if (typeof reason==='string') {
+      const message=tools.label(indexRefreshNotice(reason));
+      updateIndex.dataset.hint=updateIndex.title=message;
+      updateIndex.setAttribute('aria-description',message);
+    }
+  }
   const indexTools = [
     tools.action(['显示索引标记','Show index entries'],'braces',()=>fieldView.toggleIndex(),
       {pressed:fieldView.indexMarks}),
-    tools.action(['更新索引','Update index'],'refresh-cw',()=>tools.app.act(async()=>{
-      await tools.dispatch(await fieldView.settle(fieldView.refresh(writableIndex)));
-    }),{disabled:!writableIndex.length||!!protection.enforcement||word.trackChanges===true}),
+    updateIndex,
     tools.menu(['定位索引','Go to index'],'map-pin',indexes.map((f,i)=>({
       label:tools.label(['索引','Index'])+' '+(i+1)+' · '+stringValue(f.instruction),run:()=>fieldView.locateField(stringValue(f.id)),
     }))),
