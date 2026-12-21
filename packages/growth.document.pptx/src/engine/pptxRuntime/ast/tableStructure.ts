@@ -160,7 +160,7 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
       const body = cell.textBody?.paragraphs ?? [];
       return body.some(paragraph => paragraph.text || paragraph.runs?.some(run => run.field || run.fieldType || run.break || run.math));
     });
-    const paragraphs = content.flatMap(cell => cell.textBody.paragraphs);
+    const paragraphs = content.flatMap(cell => cell.textBody.paragraphs).map(mergedParagraph);
     if (paragraphs.length) {
       const text = paragraphs.map(paragraph => paragraph.text).join('\n');
       const cells = [...rows[top].cells];
@@ -450,12 +450,29 @@ function blankRow(row, nativeId) {
   return Object.freeze({ ...row, nativeId, cells: Object.freeze(row.cells.map(blankCell)) });
 }
 
+// Paragraph and equation IDs are local to the destination text body.
+function mergedParagraph(paragraph, index) {
+  const id = 'paragraph:' + index;
+  if (paragraph.id === id) return paragraph;
+  const runs = paragraph.runs.some(run => run.math) ? Object.freeze(paragraph.runs.map(run => {
+    if (!run.math) return run;
+    const key = id + ':math:' + run.math.ordinal;
+    return Object.freeze({ ...run, id: key, math: Object.freeze({ ...run.math, id: key }) });
+  })) : paragraph.runs;
+  return Object.freeze({ ...paragraph, id, runs });
+}
+
+const blankParagraphs = Object.freeze([Object.freeze({
+  id: 'paragraph:0', level: 0, alignment: 'left', text: '',
+  runs: Object.freeze([Object.freeze({ id: 'run:0', text: '' })]),
+  endParagraphRunProperties: Object.freeze({}),
+})]);
+
 function blankCell(cell) {
-  const paragraphs = Object.freeze([Object.freeze({ text: '', runs: Object.freeze([Object.freeze({ text: '' })]) })]);
   return Object.freeze({
     ...cell,
     text: '',
-    ...(cell.textBody ? { textBody: Object.freeze({ ...cell.textBody, paragraphs, text: '' }) } : {}),
+    ...(cell.textBody ? { textBody: Object.freeze({ ...cell.textBody, paragraphs: blankParagraphs, text: '' }) } : {}),
   });
 }
 

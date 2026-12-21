@@ -197,3 +197,43 @@ for (const axis of ['row','column']) for(const bad of ['duplicate','negative','o
     }finally{doc.close()}
   });
 }
+
+test('Merged paragraphs, covered cells and an inserted row retain their identities through split and reopen', () => {
+  const file = sources.P052;
+  const parts = unzipSync(readFileSync(join(fixtures,file)));
+  const text = '<a:t>North Pier</a:t></a:r>';
+  const equation = '<a14:m xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" '+
+    'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></a14:m>';
+  parts[part] = Buffer.from(Buffer.from(parts[part]).toString().replace(text,text+equation));
+  const doc = open(file,zipSync(parts));
+  const cell = (r,c) => table(doc).rows[r].cells[c];
+  const check = () => {
+    const cold = open(file,doc.serialize());
+    try {
+      assert.deepEqual(table(doc).rows,table(cold).rows);
+      assert.deepEqual(read(doc).cells,read(cold).cells);
+    } finally {cold.close()}
+  };
+  try {
+    const cmd = (kind,fields) => change(doc,{kind:'presentation.'+kind,...target(doc),...fields});
+    const original = cell(1,0).textBody.paragraphs[0].runs.at(-1).math;
+    assert.equal(original.id,'paragraph:0:math:0');
+    cmd('mergeTableCells',{startCellId:cell(1,1).id,endCellId:cell(0,0).id});
+    const paragraphs = cell(0,0).textBody.paragraphs;
+    assert.deepEqual(paragraphs.map(p=>p.id),['paragraph:0','paragraph:1','paragraph:2','paragraph:3']);
+    const moved = paragraphs[2].runs.at(-1);
+    assert.equal(moved.id,'paragraph:2:math:0');
+    assert.equal(moved.math.id,moved.id);
+    assert.strictEqual(moved.math.ast,original.ast);
+    assert.equal(original.id,'paragraph:0:math:0');
+    check();
+    cmd('insertTableRow',{referenceRowId:table(doc).rows[1].id,position:'after'});
+    assert.equal(cell(0,0).rowSpan,2);
+    assert.equal(cell(2,0).text,'');
+    check();
+    cmd('splitTableCell',{cellId:cell(0,0).id});
+    assert.equal(cell(0,0).rowSpan,1);
+    assert.equal(cell(1,0).text,'');
+    check();
+  } finally {doc.close()}
+});
