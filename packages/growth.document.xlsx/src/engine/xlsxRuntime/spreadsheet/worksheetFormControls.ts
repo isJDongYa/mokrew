@@ -11,7 +11,7 @@ import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttri
     ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { EXCEL_VML_NAMESPACE as excel, OFFICE_VML_NAMESPACE as office, VML_NAMESPACE as vml, getXlsxVmlShapeId } from './comments.js';
 import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
-import { controlSources, controlSettings, listWindow, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
+import { controlSources, controlRemovalOwner, controlSettings, listWindow, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
 import { projectRadioGroups } from '../ast/radioGroups.js';
 import { parseXlsxObjectAnchor, xlsxMarkerValues } from './objectAnchor.js';
 import { inspectXlsxPackage } from './package.js';
@@ -435,7 +435,6 @@ function formBinding(entries,edit,remove=false) {
     const ctx=contextOf(entries,edit.sheetId);
     const id=String(edit.controlId);
     const {group,records:all,wrapped}=controlSources(ctx.root);
-    if(remove&&wrapped)throw Error('此控件存在兼容分支，未删除。');
     const records=all.filter(node=>attr(node,'shapeId')===id);
     if(records?.length!==1) throw Error('请选择工作表上唯一的表单控件。');
     const record=records[0];
@@ -455,6 +454,9 @@ function formBinding(entries,edit,remove=false) {
         throw Error('未绑定绘图的表单控件仅能读取。');
     const edges=graph.relationshipSets.flatMap(set=>set.relationships).filter(item=>item.resolvedTarget===part);
     const shared=all.some(node=>node!==record && attr(node,'id',ctx.r)===rel.id);
+    if(remove && wrapped && (shared || edges.length!==1 ||
+        findOoxmlElements(ctx.root,ctx.ns,'control').length!==all.length))
+        throw Error('控件有其他兼容引用，不能安全删除。');
     if (!remove && (shared || edges.length!==1)) throw Error('控件属性由多个对象共用，未更改。');
     const legacy=openVml(entries,ctx,false);
     if(legacy && graph.relationshipSets.flatMap(set=>set.relationships).filter(item=>item.resolvedTarget===legacy.part).length!==1)
@@ -576,8 +578,9 @@ export function deleteXlsxFormControl(entries,edit,removeDrawing) {
     const drawings=model.drawings.filter(item=>item.control?.id===id);
     if (drawings.length!==1 || model.protection?.sheet && model.protection.objects || attr(presentation,'id',ctx.r) ||
         (legacy && (!shape || !legacy.root.children.includes(shape)))) throw Error('控件有保护或附加引用，不能安全删除。');
-    group.children.splice(group.children.indexOf(record),1);
-    if(!childOoxmlElements(group).length) ctx.root.children.splice(ctx.root.children.indexOf(group),1);
+    const container=controlRemovalOwner(ctx.root,group),item=controlRemovalOwner(group,record);
+    group.children.splice(group.children.indexOf(item),1);
+    if(!childOoxmlElements(group).length) ctx.root.children.splice(ctx.root.children.indexOf(container),1);
     if (shape) {
         legacy.root.children.splice(legacy.root.children.indexOf(shape),1);
         const graph=readXlsxPackageGraph(entries);
@@ -602,7 +605,7 @@ export function deleteXlsxFormControl(entries,edit,removeDrawing) {
     }
     // The generic drawing remover still rejects all live controls and groups
     // with embedded children. Only this verified, detached shape may be removed.
-    removeDrawing(entries,{sheetId:edit.sheetId,drawingId:drawings[0].id});
+    removeDrawing(entries,{sheetId:edit.sheetId,drawingId:drawings[0].id},drawings[0]);
     reconcileRemovedControl(entries,ctx,model,drawings[0].control);
 }
 

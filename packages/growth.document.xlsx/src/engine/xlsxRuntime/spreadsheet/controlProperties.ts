@@ -202,10 +202,28 @@ function matchingAnchors(host:VisibleHost,a:NonNullable<Form['anchor']>,source:S
   return false;
 }
 
+function soleControlChoice(owner:Element) {
+  if(owner.name.namespaceUri!==ns.markupCompatibility || owner.name.localName!=='AlternateContent')return;
+  const [choice,fallback,...others]=children(owner);
+  if(!choice || choice.name.namespaceUri!==ns.markupCompatibility || choice.name.localName!=='Choice' ||
+    children(choice).length!==1 || others.length)return;
+  if(fallback && (fallback.name.namespaceUri!==ns.markupCompatibility || fallback.name.localName!=='Fallback' ||
+    fallback.children.some(c=>c.kind!=='text'||c.value?.trim())))return;
+  return choice;
+}
+
+// Delete the enclosing choice only when it owns exactly this projected
+// node. A second payload, alternate or fallback is never collateral.
+export function controlRemovalOwner(parent:Element,target:Element) {
+  if(parent.children.includes(target))return target;
+  const wrapper=children(parent,ns.markupCompatibility,'AlternateContent')
+    .find(owner=>soleControlChoice(owner)?.children.includes(target));
+  if(!wrapper)throw Error('控件有其他兼容内容，不能安全删除。');
+  return wrapper;
+}
+
 export function visibleControlChoice(owner:Element,props:Element,shape:Element,form:Form,source:Source,visible:ReadonlyMap<string,VisibleHost>,geometry?:()=>Grid|undefined) {
-  const branches=children(owner);
-  if(branches.length>2||branches[0]?.name.localName!=='Choice'||children(branches[0]).length!==1)return false;
-  if(branches[1]&&(branches[1].name.namespaceUri!==ns.markupCompatibility||branches[1].name.localName!=='Fallback'||children(branches[1]).length))return false;
+  if(!soleControlChoice(owner))return false;
   if(!Object.hasOwn(editableFormTypes,form.kind)||!form.anchor||!shape||shape.name.localName!=='sp'||attr(shape,'macro'))return false;
   const id='_x0000_s'+form.id;
   const host=visible.get(id);

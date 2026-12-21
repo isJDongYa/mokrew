@@ -417,7 +417,7 @@ test('Hidden control choices require exact edges or an independently positioned 
   reject(page,'<x:col min="4" max="4" width="16" hidden="0"','<x:col min="4" max="4" width="16" hidden="1"',false,0);
 });
 
-test('Moving a form edits only its selected drawing and worksheet branches',t=>{
+function wrappedControl(fallback='',nested=true) {
   const shape='xl/drawings/drawing1.xml';
   const parts=make('list');
   const vml=Object.keys(parts).find(name=>name.endsWith('.vml'));
@@ -425,9 +425,15 @@ test('Moving a form edits only its selected drawing and worksheet branches',t=>{
   const wrap=body=>begin+'<mc:Choice Requires="a14">'+body+'</mc:Choice><mc:Fallback/></mc:AlternateContent>';
   mutate(parts,shape,/<xdr:twoCellAnchor>.*?<\/xdr:twoCellAnchor>/su,
     node=>wrap(node.replace('<xdr:cNvPr ','<xdr:cNvPr hidden="1" ')));
+  const host=node=>begin+'<mc:Choice xmlns:x14="'+x14+'" Requires="x14">'+node+'</mc:Choice>'+fallback+'</mc:AlternateContent>';
+  if(nested)mutate(parts,page,/<x:control .*?<\/x:control>/su,host);
+  mutate(parts,page,/<x:controls>.*?<\/x:controls>/su,host);
+  return {parts,vml,shape};
+}
+
+test('Moving a form edits only its selected drawing and worksheet branches',t=>{
   const fallback='<mc:Fallback><x:controls/></mc:Fallback>';
-  mutate(parts,page,/<x:controls>.*?<\/x:controls>/su,
-    node=>begin+'<mc:Choice xmlns:x14="'+x14+'" Requires="x14">'+node+'</mc:Choice>'+fallback+'</mc:AlternateContent>');
+  const {parts,vml,shape}=wrappedControl(fallback,false);
   const drawing=b=>model(b).drawings.find(d=>d.control);
   const from={column:4,row:7,columnOffset:7,rowOffset:2},to={column:6,row:9,columnOffset:3,rowOffset:6};
   const move=b=>apply(b,'setDrawingAnchor',{drawingId:drawing(b).id,anchor:{kind:'twoCell',from,to}});
@@ -460,6 +466,47 @@ test('Moving a form edits only its selected drawing and worksheet branches',t=>{
     assert.throws(()=>move(locked),/隐藏或停用/,part);
     assert.deepEqual(drawing(locked).anchor,original);
   }
+});
+
+test('A control can be removed with its sole worksheet and drawing choices, never via a drawing command',t=>{
+  const {parts,shape}=wrappedControl();
+  const b=good(t,parts),drawing=model(b).drawings.find(d=>d.control);
+  assert.equal(drawing.hidden,false);
+  assert.throws(()=>apply(b,'deleteDrawing',{drawingId:drawing.id}));
+  const remove=()=>apply(b,'deleteFormControl',{controlId:drawing.control.id});
+  remove();assert.equal(controls(b).length,0);
+  assert.ok(b.undo());assert.deepEqual(control(b),drawing.control);
+  assert.ok(b.redo());
+  round(b,doc=>{
+    assert.equal(controls(doc).length,0);
+    const saved=unzipSync(doc.serialize());
+    assert.ok(!(shape in saved)&&!(property in saved));
+    assert.doesNotMatch(text(saved[page]),/<x:controls[ >]|<mc:Choice[^>]*Requires="x14"/u);
+    assert.doesNotMatch(text(saved[links]),/ctrlProp|relationships\/drawing"/u);
+  });
+});
+
+test('A disabled display branch, additional payload or macro keeps the original control intact',t=>{
+  const {parts,vml,shape}=wrappedControl();
+  const reject=pkg=>{
+    const b=good(t,pkg),before=b.serialize();
+    assert.throws(()=>apply(b,'deleteFormControl',{controlId:control(b).id}),/兼容|隐藏|宏|旧式/u);
+    assert.deepEqual(b.serialize(),before);
+    assert.equal(controls(b).length,1);
+  };
+  for(const [part,from,to] of [
+    [vml,'position:absolute;width:100pt;height:15pt','position:absolute;visibility:hidden;width:100pt;height:15pt'],
+    [shape,'<mc:Fallback/>','<mc:Fallback><xdr:sp/></mc:Fallback>'],
+    [shape,'<xdr:sp>','<xdr:sp macro="blocked">'],
+    [page,'<x:controlPr ','<x:controlPr macro="blocked" '],
+    [vml,'<x:ClientData ObjectType="List">','<x:ClientData ObjectType="List"><x:FmlaMacro>blocked</x:FmlaMacro>'],
+    [page,'</x:control></mc:Choice>','</x:control></mc:Choice><mc:Fallback><x:extLst/></mc:Fallback>'],
+  ]){
+    const pkg={...parts};
+    mutate(pkg,part,from,to);
+    reject(pkg);
+  }
+  reject(wrappedControl('<mc:Fallback><x:controls/></mc:Fallback>',false).parts);
 });
 
 function twipFixture(){

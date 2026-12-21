@@ -28,7 +28,7 @@ import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.j
 import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { createWorksheetShape, createShapeGeometry } from './worksheetShapeEditor.js';
 import { xlsxMarkerValues } from './objectAnchor.js';
-import { controlChoice } from './controlProperties.js';
+import { controlChoice, controlRemovalOwner } from './controlProperties.js';
 import { hasXlsxControlCaption, insertXlsxCheckbox, moveXlsxBoundObject } from './worksheetFormControls.js';
 import { slicerDrawingNamespace } from './pivotLinkedParts.js';
 import { createOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
@@ -1450,17 +1450,36 @@ export function applyXlsxSetDrawingRotationEdit(entries, edit) {
     return diffXlsxPartState(before,entries);
 }
 
-export function applyXlsxDeleteDrawingEdit(entries, edit) {
+// A detached control is supplied by the verified worksheet removal, never
+// by the command. Its alternate anchor needs the original binding in order
+// to be identified after detachment and before the sheet can be read again.
+function detachedFormAnchor(root,target) {
+    const id=target.control.id,xdr=root.name.namespaceUri;
+    const matches=findOoxmlElements(root,xdr,'cNvPr').filter(n=>getOoxmlAttribute(n,'','id')===id);
+    if(target.kind!=='control'||target.hidden||String(target.numericId)!==id||matches.length!==1)
+        throw Error('控件隐藏或绘图标识不唯一，不能安全删除。');
+    const controls=new Map([[id,target.control]]);
+    const choice=childOoxmlElements(root,OOXML_NAMESPACE.markupCompatibility,'AlternateContent')
+        .map(owner=>controlChoice(root,owner,controls)).find(Boolean);
+    const anchor=choice??drawingAnchorById(root,target.numericId);
+    const shape=firstOoxmlElement(anchor,xdr,'sp');
+    if(!shape || getOoxmlAttribute(shape,'','macro') || findOoxmlElements(anchor,xdr,'cNvPr').length!==1)
+        throw Error('控件绘图含额外内容，不能安全删除。');
+    return controlRemovalOwner(root,anchor);
+}
+
+export function applyXlsxDeleteDrawingEdit(entries, edit, detachedControl) {
     const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
-    const model = parseXlsxWorksheetModel(entries, edit.sheetId);
-    const target = model.drawings.find(({ id }) => id === edit.drawingId);
-    if (!target)
+    const model = detachedControl ? undefined : parseXlsxWorksheetModel(entries, edit.sheetId);
+    const target = detachedControl ?? model.drawings.find(({ id }) => id === edit.drawingId);
+    if (!target || target.id!==edit.drawingId)
         throw new Error(`XLSX drawing was not found: ${edit.drawingId}`);
     const drawing = openDrawing(entries, context, target.drawingPartPath);
     const pair=target.camera && target.camera.legacyShapeId!=='0'
         ? cameraPair(entries,drawing.partPath,drawing.root,target.numericId) : undefined;
-    const anchor = pair?.owner ?? drawingAnchorById(drawing.root, target.numericId);
+    const anchor = detachedControl ? detachedFormAnchor(drawing.root,target)
+        : pair?.owner ?? drawingAnchorById(drawing.root, target.numericId);
     const sheetPart=context.sheet.partPath;
     const worksheet=readXlsxPartTree(entries,sheetPart);
     const embedded=embeddedShapes(worksheet);
@@ -1469,7 +1488,7 @@ export function applyXlsxDeleteDrawingEdit(entries, edit) {
         const id=Number(getOoxmlAttribute(node,'','id'));
         return id!==target.numericId&&embedded.has(id);
     }))throw new Error('选中对象包含嵌入对象或控件，已保留。');
-    if(objects.length||target.kind==='attachment'||target.kind==='control'||edit.deleteAttachment!==undefined){
+    if(objects.length||target.kind==='attachment'||target.kind==='control'&&!detachedControl||edit.deleteAttachment!==undefined){
         if(edit.deleteAttachment!==true||target.kind!=='attachment'||model.protection?.sheet&&model.protection?.objects)
             throw new Error('请在删除对象中明确勾选可删除的本地附件，控件及其他嵌入对象将保留。');
         const graph=readXlsxPackageGraph(entries);
