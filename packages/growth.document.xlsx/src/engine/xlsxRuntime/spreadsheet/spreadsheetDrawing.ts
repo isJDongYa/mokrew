@@ -13,7 +13,7 @@ import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, 
 import { drawingChoice,readDrawingExtension } from './drawingExtensions.js';
 import { readXlsxChartStyles } from './chartSourceStyles.js';
 import { readChartShapes } from './chartDrawing.js';
-import { controlChoice, visibleControlChoice, visibleVmlControls } from './controlProperties.js';
+import { controlChoice, listWindow, visibleControlChoice, visibleVmlControls } from './controlProperties.js';
 import { readXlsxWorksheetControls } from './worksheetFormControls.js';
 import { cameraChoice,readWorksheetCamera } from './cameraDrawing.js';
 import { worksheetDrawingTheme } from './theme.js';
@@ -243,9 +243,10 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context, role
             attach(tree);
             return Object.freeze({ ...common, kind: 'group', tree });
         }
-        const control=controls.get(String(numericId));
+        let control=controls.get(String(numericId));
         if (control) {
-            if (formAnchor && common.hidden) {
+            const list=control.kind==='list';
+            if ((formAnchor && common.hidden) || list) {
                 if (!visibleControls) {
                     const legacy=firstOoxmlElement(worksheetRoot,context.spreadsheetNamespace,'legacyDrawing');
                     const id=legacy && getOoxmlAttribute(legacy,context.relationshipAttributeNamespace,'id');
@@ -254,7 +255,11 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context, role
                         ? rel.resolvedTarget : undefined;
                     visibleControls=visibleVmlControls(entries,part);
                 }
-                if (visibleControlChoice(owner,properties,top,control,anchorSource,visibleControls,context.controlGrid)) common.hidden=false;
+                if (formAnchor && common.hidden && visibleControlChoice(owner,properties,top,control,anchorSource,visibleControls,context.controlGrid)) common.hidden=false;
+                if (list && !common.hidden) {
+                    const client=visibleControls.get('_x0000_s'+control.id)?.client;
+                    control={...control,...listWindow(control.options,client)};
+                }
             }
             return Object.freeze({ ...common, kind:'control', control, ...(top ? {tree:readWorksheetShapeTree(top,textImage,theme)} : {}) });
         }

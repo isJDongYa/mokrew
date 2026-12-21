@@ -3991,7 +3991,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     // Keep the drawing layer mounted so refreshing the grid does not blur an object editor.
     const layer=pane.drawingLayer;
     for (const child of Array.from(pane.surface.children)) if (child!==layer) child.remove();
-    if (layer.parentElement!==pane.surface) pane.surface.append(layer);
+    if (layer.parentElement!==pane.surface) {
+      pane.surface.append(layer);
+      // Object construction precedes the asynchronous cell window. Options
+      // have a measured position only once the layer is in this pane.
+      for(const list of layer.querySelectorAll<HTMLSelectElement>('select[data-first-item]')){
+        const first=list.options[0],item=list.options[Number(list.dataset.firstItem)];
+        if(first&&item)list.scrollTop=item.offsetTop-first.offsetTop;
+      }
+    }
     layer.before(...pane.tables, ...pane.overflow.map(item => item.element));
     layer.after(...pane.mergedTables.map(entry => entry.table), ...(pane.pageBoundaries ? [pane.pageBoundaries.root] : []));
     if (pendingDrawingFocus && layer.contains(pendingDrawingFocus) && pendingDrawingFocus.isConnected) {
@@ -4410,7 +4418,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           const choices=element('select');
           for(const value of Array.isArray(control.items)?control.items:[])choices.append(new Option(String(value)));
           choices.selectedIndex=Number(control.value)-1;
-          if(kind==='list')choices.size=4;
+          if(kind==='list'){
+            const rows=Number(control.page);
+            choices.size=rows>0?Math.max(2,Math.min(rows,choices.options.length)):4;
+            if(rows>0&&height>4)for(const option of choices.options){
+              option.style.minHeight='max(1.2em,'+((height-4)/rows)+'px)';
+            }
+            const top=Number(control.scrollPosition);
+            if(Number.isInteger(top)&&top>=0&&top<choices.options.length)choices.dataset.firstItem=String(top);
+          }
           choices.disabled=blocked;choices.ariaLabel=title;
           choices.onchange=()=>put(choices.selectedIndex+1);
           holder.append(choices);

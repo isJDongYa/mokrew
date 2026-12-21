@@ -516,17 +516,49 @@ test('list scroll limits follow the input size without confusing selection with 
       assert.ok(xml.includes('<x:'+key+'>'+n+'</x:'+key+'>'));
     }
   };
+  assert.equal(control(book,controlId).page,4);
+  apply(book,'setFormControlProperties',{controlId,name:'South'});
+  round(book,'list-caption',(b,f)=>check(b,f,3,3,4));
   apply(book,'setFormControlValue',{controlId,value:8});
-  round(book,'list-last-choice',(b,f)=>check(b,f,8,3,4));
+  round(book,'list-last-choice',(b,f)=>check(b,f,8,4,4));
   apply(book,'setFormControlProperties',{controlId,items:items.slice(0,5),value:5});
   round(book,'list-shorter',(b,f)=>check(b,f,5,1,1));
-  assert.ok(book.undo());round(book,'list-restore',(b,f)=>check(b,f,8,3,4));
+  assert.ok(book.undo());round(book,'list-restore',(b,f)=>check(b,f,8,4,4));
   assert.ok(book.redo());round(book,'list-redo',(b,f)=>check(b,f,5,1,1));
   apply(book,'setRange',{sheet,startCell:'B14',values:[items]});
   apply(book,'setFormControlProperties',{controlId,inputRange:'B14:I14',value:6});
-  round(book,'list-range-grow',(b,f)=>check(b,f,6,1,4));
+  round(book,'list-range-grow',(b,f)=>check(b,f,6,2,4));
   apply(book,'setFormControlProperties',{controlId,items:items.slice(0,3),value:2});
   round(book,'list-fits',(b,f)=>check(b,f,2,0,0));
+  book.close();
+});
+
+test('a legacy list viewport survives a fresh read and follows nonadjacent selections',()=>{
+  const seed=blank('scroll-selection.xlsx');
+  apply(seed,'addFormControl',{name:'Numbers',controlType:'list',cell:'D3'});
+  const controlId=drawings(seed)[0].control.id;
+  const items=['a','same','c','d','e','same','g','h'];
+  apply(seed,'setFormControlProperties',{controlId,items,value:8});
+  const parts=unzipSync(seed.compile({mode:'full'}).bytes);
+  seed.close();
+  mutate(parts,controlPart,'page="4"','');
+  mutate(parts,controlPart,'val="4"','');
+  const input=zip(parts),book=fresh(input);
+  assert.deepEqual([control(book,controlId).value,control(book,controlId).scrollPosition],[8,4]);
+  assert.deepEqual(sha(book.compile({mode:'incremental'}).bytes),sha(input));
+  for(const [choice,top] of [[6,4],[2,1],[4,1],[1,0],[6,2],[8,4]]){
+    const prior=control(book,controlId);
+    apply(book,'setFormControlValue',{controlId,value:choice});
+    assert.ok(book.undo());
+    assert.deepEqual(control(book,controlId),prior);
+    assert.ok(book.redo());
+    round(book,'list-window-'+choice+'-'+top,(copy,files)=>{
+      const c=control(copy,controlId);
+      assert.deepEqual([c.value,c.scrollPosition,c.page],[choice,top,4]);
+      assert.ok(text(files,legacy(files)).includes('<x:Val>'+top+'</x:Val>'));
+      assert.ok(text(files,legacy(files)).includes('<x:Sel>'+choice+'</x:Sel>'));
+    });
+  }
   book.close();
 });
 

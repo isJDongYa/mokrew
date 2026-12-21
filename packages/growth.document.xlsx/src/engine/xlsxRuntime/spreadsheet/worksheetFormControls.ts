@@ -11,7 +11,7 @@ import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttri
     ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { EXCEL_VML_NAMESPACE as excel, OFFICE_VML_NAMESPACE as office, VML_NAMESPACE as vml, getXlsxVmlShapeId } from './comments.js';
 import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
-import { controlSources, controlSettings, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
+import { controlSources, controlSettings, listWindow, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
 import { projectRadioGroups } from '../ast/radioGroups.js';
 import { parseXlsxObjectAnchor, xlsxMarkerValues } from './objectAnchor.js';
 import { inspectXlsxPackage } from './package.js';
@@ -671,21 +671,20 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
             range && (range.start.row===range.end.row || range.start.column===range.end.column)
                 ? range.end.column-range.start.column+range.end.row-range.start.row+1
                 : findOoxmlElements(props,controlsNamespace,'item').length;
-        // The selection is one-based. Max instead limits the zero-based
-        // top item. Preserve the saved viewport on unrelated edits.
-        if(type==='list' && sourceChanged) {
-            const legacyValue=name=>client && firstOoxmlElement(client,excel,name);
-            const pageNode=legacyValue('Page');
-            const rows=Number(attr(props,'page')??(pageNode && valueOf(pageNode)));
-            if(Number.isInteger(rows) && rows>0) {
-                const last=Math.max(0,max-rows);
-                set('max',last);
-                const position=legacyValue('Val');
-                if(Number(attr(props,'val'))>last || position && Number(valueOf(position))>last)
-                    set('val',last);
+        value=bounded(value??attr(props,field)??min,min,max);
+        if(type==='list') {
+            const {page,scrollPosition}=listWindow({page:attr(props,'page'),val:attr(props,'val')},client);
+            const changed=value>0 && value!==Number(attr(props,'sel')??0);
+            if(page && (sourceChanged || changed)) {
+                // The first visible row is zero-based, the selection is one-based.
+                // Scrolling without a new selection can leave it offscreen.
+                const last=Math.max(0,max-page);
+                if(sourceChanged)set('max',last);
+                const top=changed ? Math.max(value-page,Math.min(scrollPosition,value-1)) : scrollPosition;
+                const next=Math.min(last,top);
+                if(next!==scrollPosition)set('val',next);
             }
         }
-        value=bounded(value??attr(props,field)??min,min,max);
         set(field,value);
     }
     if(bind) {

@@ -63,6 +63,21 @@ export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:s
   return visible;
 }
 
+// Some list hosts carry the top row and page length only on the
+// legacy drawing. Keep the original properties distinct from these values.
+export function listWindow(options:{page?:unknown;val?:unknown},client?:Element) {
+  const legacy=(name:string)=>{
+    if(!client||attr(client,'ObjectType')?.toLowerCase()!=='list')return;
+    const nodes=children(client,client.name.namespaceUri,name);
+    if(nodes.length!==1||children(nodes[0]).length)return;
+    const raw=nodes[0]!.children.map(v=>v.value??'').join('').trim();
+    if(/^\+?\d+$/u.test(raw)&&Number(raw)<=30000)return Number(raw);
+  };
+  const page=Number(options.page??legacy('Page'));
+  const top=Number(options.val??legacy('Val')??0);
+  return {page:Number.isInteger(page)&&page>0?page:undefined,scrollPosition:top};
+}
+
 type Marker={column:number;row:number;columnOffset:number;rowOffset:number};
 type SourceMarker={column:number;row:number;columnOffsetEmu:number;rowOffsetEmu:number};
 type Form={id:string;name?:string;kind:string;readOnly?:boolean;objectType?:string;anchor?:{from:Marker;to:Marker;moveWithCells:boolean;sizeWithCells:boolean}};

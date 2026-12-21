@@ -142,6 +142,32 @@ export async function checkInsertControls(ctx) {
     await t.history('撤销');await until(async()=>Number((await controls())[i].control.step)===original[3],'restore control');
     await t.painted();assert.deepEqual(await read(),original);
   }
+  // Restore the first visible choice when the drawing layer actually mounts.
+  const listInput=field(5,'select');
+  const listState=async()=>{
+    const c=(await controls())[5].control;
+    const rendered=await evaluate('(()=>{const el='+ui(listInput)+',r=el.getBoundingClientRect();return {selected:el.selectedIndex+1,visible:[...el.options].flatMap((o,i)=>{const b=o.getBoundingClientRect(),y=b.top+b.height/2;return y>=r.top&&y<r.bottom?[i+1]:[]})}})()');
+    assert.equal(rendered.selected,c.value);
+    return {top:c.scrollPosition,selected:c.value,visible:rendered.visible};
+  };
+  const beforeList=await listState();
+  const pane='.office-workspace > .worksheet-task-pane[data-pane=selection]';
+  await click('.document-ribbon [data-office-tab=home]');
+  await click(tool('查找与选择'));await click(menu('选择窗格'));await wait(pane);
+  await click(pane+' '+t.button(choices[5]));await wait(object(5)+'.office-active-object');
+  await click(pane+' '+t.button('关闭任务窗格'));await t.gone(pane);
+  await click('.document-ribbon [role=tab][aria-label="表单控件"]');await click(tool('控件属性'));
+  const countries=['North','Same','East','West','Bay','Same','Lake','South'];
+  await ctx.valueOf('.form-popover [aria-label="列表项（每行一项）"]',countries.join('\n'));
+  await ctx.valueOf('.form-popover [aria-label="选中项序号"]','8');
+  await click('.form-popover button[type=submit]');await ctx.waitForForm();
+  await roundtrip(2,8,async()=>(await controls())[5].control.items.length);
+  const lastChoice=await listState();
+  assert.equal(lastChoice.top,4);assert.equal(lastChoice.selected,8);
+  assert.ok(lastChoice.visible.includes(8)&&!lastChoice.visible.includes(1),JSON.stringify(lastChoice));
+  await shot('xlsx-control-list-last');
+  await t.history('撤销');await t.painted();
+  assert.deepEqual(await listState(),beforeList);
   // Use a second track so the horizontal case is still present after reopening.
   const track=grid+' .worksheet-native-control input[type=range][aria-orientation=vertical]';
   await show();await click(menu(choices[7]));await wait(grid+'.is-placing-shape');
@@ -166,7 +192,7 @@ export async function checkInsertControls(ctx) {
   await move('mouseMoved',end.x,end.y,1);await frame();await move('mouseReleased',end.x,end.y,0);
   await roundtrip(1,100,value);
   await shot('xlsx-control-vertical-drag');
-  await prove('U-D30',{placements:dimensions.slice(3),values,increments,vertical:{start,end,down:1,drag:await value()}});
+  await prove('U-D30',{placements:dimensions.slice(3),values,increments,lastChoice,vertical:{start,end,down:1,drag:await value()}});
   await t.finish(async native=>{
     const saved=native.drawings.filter(item=>item.control);
     assert.deepEqual(saved.map(d=>d.control.kind),[...kinds,'scroll']);

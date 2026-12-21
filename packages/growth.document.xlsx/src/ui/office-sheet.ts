@@ -1406,7 +1406,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       const change=sheetProtected?undefined:(values:Record<string,string>)=>
         command('setFormControlProperties',{controlId:formControl.id,name:values.name,disabled:values.disabled==='1',
           // A displayed range is a snapshot. Sending it as literal items detaches the control from its cells.
-          ...(list&&(!formControl.inputRange||values.items!==items)?{items:values.items?.split(/\r?\n/u)}:{}),
+          ...(list&&values.items!==items?{items:values.items?.split(/\r?\n/u)}:{}),
           ...(number?{min:Number(values.min),max:Number(values.max),step:Number(values.step)}:{}),
           ...(list||number?{value:Number(values.value)}:{})});
       const settings=tools.form(['控件属性','Control properties'],'settings',fields,change);
