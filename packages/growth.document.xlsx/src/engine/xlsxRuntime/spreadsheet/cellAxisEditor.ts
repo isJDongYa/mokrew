@@ -1,6 +1,7 @@
 import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
 import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';
+import { rebaseXlsxFormControls } from './worksheetFormControls.js';
 import { rewriteDrawingAnchors, rewriteTableAxisParts } from './gridAxisEditor.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -154,7 +155,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   remapXlsxNotes(entries,remaining,shift.axis,point=>addressAfter(shift,point),ns);
   rewriteDrawingAnchors(entries,remaining,shift);
   rewriteTableAxisParts(entries,remaining,ns,{...shift,sheetId:sheet.id});
-  rewriteFormulas(entries,workbook,sheet,shift,ns);
+  rewriteFormulas(entries,workbook,sheet,shift,ns,remaining);
   compactXlsxSharedStrings(entries);
   if (parseXlsxMetadataModel(entries)) {
     compactXlsxCellMetadata(entries);
@@ -205,18 +206,19 @@ export function remapXlsxNotes(entries: Map<string,Uint8Array>, model: ReturnTyp
 }
 
 function rewriteFormulas(entries: Map<string,Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>,
-  target: {name:string;partPath:string}, shift: Shift, ns: string) {
+  target: {name:string;partPath:string}, shift: Shift, ns: string, model: ReturnType<typeof parseXlsxWorksheetModel>) {
   const targetIndex=workbook.sheets.findIndex((sheet:{partPath:string})=>sheet.partPath===target.partPath);
   const owners=relatedFormulaOwners(entries,new Map(workbook.sheets.map((s:{partPath:string;name:string})=>[s.partPath,s.name])));
+  const rewrite=(formula:string,local:boolean)=>rewriteXlsxFormulaGridReferences(formula,shift,{
+    targetSheetName:target.name, transformUnqualified:local, orthogonal:shift.orthogonal,
+  });
+  rebaseXlsxFormControls(entries,workbook,(address:string,owner:{partPath:string})=>rewrite(address,owner.partPath===target.partPath),model);
   const passive=detachedFormulaParts(entries);
   for (const part of [...entries.keys()].filter(part=>part.endsWith('.xml') && part!=='[Content_Types].xml')) {
     if (passive.has(part)) continue;
     const xml=readXlsxPartTree(entries, part);
     if (firstOoxmlElement(xml,ns,'externalLink')) continue;
     let changed=false;
-    const rewrite=(formula:string,local:boolean)=>rewriteXlsxFormulaGridReferences(formula,shift,{
-      targetSheetName:target.name, transformUnqualified:local, orthogonal:shift.orthogonal,
-    });
     visitFormulaElements(xml,(node:ReturnType<typeof firstOoxmlElement>)=>{
       const local=owners.get(part)===target.name || part===target.partPath || part===workbook.partPath
         && node.name.localName==='definedName' && getOoxmlAttribute(node,undefined,'localSheetId')===String(targetIndex);

@@ -121,6 +121,50 @@ test('the live linked position of a spinner and a list is available without modi
   book.close();
 });
 
+test('cell shifts relocate only controls inside the edited band, through both compilers and history',()=>{
+  const book=fresh(),a=check(book),b=check(book,'Unaffected','D6');
+  for(const [controlId,link] of [[a,'F20'],[b,'H20']]){
+    apply(book,'setFormControlLink',{controlId,linkedCell:link});
+    type(book,link,true);
+  }
+  const verify=(b1,ref)=>{
+    assert.deepEqual([a,b].map(id=>control(b1,id).linkedCell),[ref,'$H$20']);
+    assert.deepEqual([a,b].map(id=>control(b1,id).checked),[true,true]);
+    assert.equal(cell(b1,ref.replaceAll('$','')).content.value,true);
+  };
+  apply(book,'insertCells',{range:'F19',direction:'down'});
+  verify(book,'$F$21');
+  assert.ok(book.undo());verify(book,'$F$20');
+  assert.ok(book.redo());verify(book,'$F$21');
+  apply(book,'insertCells',{range:'E21',direction:'right'});
+  round(book,'partial-insert',(copy,parts)=>{
+    verify(copy,'$G$21');
+    assert.ok(text(parts,legacy(parts)).includes('<x:FmlaLink>$G$21</x:FmlaLink>'));
+  });
+  apply(book,'deleteCells',{range:'E21',direction:'left'});
+  verify(book,'$F$21');
+  apply(book,'deleteCells',{range:'F19',direction:'up'});
+  round(book,'partial-delete',copy=>verify(copy,'$F$20'));
+  book.close();
+});
+
+test('a partial shift cannot split a control list source across columns',()=>{
+  const book=fresh();
+  apply(book,'setRange',{sheet:second,sheetId:second,startCell:'H2',values:[['Elm'],['Oak'],['Pine']]});
+  apply(book,'addFormControl',{controlType:'combo',name:'Rows',cell:'E4'});
+  const controlId=drawings(book).at(-1).control.id;
+  apply(book,'setFormControlProperties',{controlId,inputRange:"'Survey return'!H2:H4",value:2});
+  const before=sha(book.compile({mode:'incremental'}).bytes);
+  assert.throws(()=>apply(book,'insertCells',{sheetId:second,range:'G3',direction:'right'}),/控件引用/);
+  assert.equal(sha(book.compile({mode:'incremental'}).bytes),before);
+  apply(book,'insertCells',{sheetId:second,range:'G2:G4',direction:'right'});
+  round(book,'partial-source',copy=>{
+    assert.equal(control(copy,controlId).inputRange,"'Survey return'!$I$2:$I$4");
+    assert.deepEqual(control(copy,controlId).items,['Elm','Oak','Pine']);
+  });
+  book.close();
+});
+
 test('row insertion follows the linked cell in the model, the worksheet, the property and the fallback',()=>{
   const book=fresh(),id=check(book);
   apply(book,'setFormControlLink',{controlId:id,linkedCell:'F20'});
