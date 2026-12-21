@@ -19,8 +19,6 @@ import { allocateXlsxPartPath, allocateXlsxRelationshipId } from './metadataPack
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-import { applyXlsxWorksheetTypedCellEdit } from './worksheetGridEditor.js';
-import { invalidateXlsxCalculationChain } from './calculationChain.js';
 import { assertWorkbookProtection } from './protection.js';
 
 const byLink = (rel, role, owner) => rel?.targetMode === 'Internal' && rel.type === owner + '/' + role;
@@ -568,7 +566,7 @@ function reconcileRemovedControl(entries,ctx,model,removed) {
     // Resolve the surviving owner from the new group. The ordinary binding
     // path checks protection, formula cells, disabled peers and cached values.
     const value=shift ? current===removed.radioIndex ? 0 : current-1 : undefined;
-    editXlsxCheckbox(entries,{kind:'sheet.setFormControlLink',sheetId:ctx.sheet.id,
+    return editXlsxCheckbox(entries,{kind:'sheet.setFormControlLink',sheetId:ctx.sheet.id,
         controlId:keep.id,linkedCell:removed.linkedCell},false,{value});
 }
 
@@ -606,7 +604,7 @@ export function deleteXlsxFormControl(entries,edit,removeDrawing) {
     // The generic drawing remover still rejects all live controls and groups
     // with embedded children. Only this verified, detached shape may be removed.
     removeDrawing(entries,{sheetId:edit.sheetId,drawingId:drawings[0].id},drawings[0]);
-    reconcileRemovedControl(entries,ctx,model,drawings[0].control);
+    return reconcileRemovedControl(entries,ctx,model,drawings[0].control);
 }
 
 export function editXlsxCheckbox(entries,edit,fromWorksheet=false,reindex=undefined) {
@@ -680,7 +678,7 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false,reindex=undefi
     const target=raw ? linkedTarget(ctx,raw) : undefined;
     const write=!fromWorksheet && (!reindex || reindex.value!==undefined) && (bind || !configure || (flag ? edit.checked!==undefined : edit.value!==undefined));
     if(raw && !target && write) throw Error('The form control return value requires one cell of this workbook');
-    let checked=edit.checked, value=bind&&radio ? undefined : edit.value;
+    let current, checked=edit.checked, value=bind&&radio ? undefined : edit.value;
     const booleanLink=type==='checkbox';
     if(target && write) {
         const model=parseXlsxWorksheetModel(entries,target.sheet.id);
@@ -691,9 +689,12 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false,reindex=undefi
         const content=stored?.content;
         if(stored?.metadata || content && !['blank',booleanLink?'boolean':'number'].includes(content.kind))
             throw Error('控件不能覆盖返回值单元格中的其他数据。');
-        if(bind && stored?.content?.kind===(booleanLink?'boolean':'number')) {
-            if(booleanLink) checked=stored.content.value;
-            else value=stored.content.value;
+        if(content?.kind===(booleanLink?'boolean':'number')) {
+            current=content.value;
+            if(bind) {
+                if(booleanLink) checked=current;
+                else value=current;
+            }
         }
     }
     const peers=[];
@@ -771,12 +772,11 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false,reindex=undefi
         }
         writeXlsxPartTree(entries,legacy.part,legacy.doc);
     }
-    if(target && write) {
-        checked??=attr(props,'checked')==='Checked';
-        applyXlsxWorksheetTypedCellEdit(entries,{sheetId:target.sheet.id,cell:target.cell,content:booleanLink?{kind:'boolean',value:checked}:{kind:'number',value}});
-        invalidateXlsxCalculationChain(entries);
-    }
-    // Update sibling caches after publishing the current VML edit to the
-    // transaction draft. The group writes its return cell exactly once.
+    // Commit all hosts before publishing one typed edit for the linked cell.
+    // Binding to an existing value needs no cell write or recalculation.
     for(const peer of peers)editXlsxCheckbox(entries,peer,true);
+    if(target && write) {
+        const content=booleanLink ? {kind:'boolean',value:checked??attr(props,'checked')==='Checked'} : {kind:'number',value};
+        if(content.value!==current)return {kind:'sheet.setTypedCell',sheetId:target.sheet.id,cell:target.cell,content};
+    }
 }

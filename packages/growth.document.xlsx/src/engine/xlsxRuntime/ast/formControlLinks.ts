@@ -70,14 +70,14 @@ function state(control:Control,value:ReturnType<typeof linkedValue>) {
 
 // Linked cells and list ranges are the live values. Preserve a conflicting
 // source cache for the editor without changing the part on a read-only open.
-export function bindXlsxControlState(ast:XlsxReadAst,worksheets:Map<string,unknown>) {
+export function bindXlsxControlState(ast:XlsxReadAst,worksheets:Map<string,unknown>,options:{deferInputRanges?:boolean}={}) {
   for (const owner of ast.worksheets.values()) {
     if (!owner.drawings?.some(obj=>obj.control)) continue;
     let changed=false;
     const drawings=owner.drawings.map(drawing=>{
       const control=drawing.control as Control|undefined;
       if (!control) return drawing;
-      const list=control.inputRange ? inputItems(ast,owner.id,control.inputRange) : undefined;
+      const list=control.inputRange && !options.deferInputRanges ? inputItems(ast,owner.id,control.inputRange) : undefined;
       const newItems=list && JSON.stringify(list.items)!==JSON.stringify(control.items);
       const value=control.linkedCell && !control.readOnly ? linkedValue(ast,owner.id,control.linkedCell) : undefined;
       const {sourceState,...fields}=control;

@@ -196,7 +196,7 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     nodeId: `xlsx:worksheet:${command.sheetId}:control:${command.controlId}`,
     property: command.kind === 'sheet.setFormControlLink' ? 'linkedCell' :
       command.kind === 'sheet.setFormCheckboxState' ? 'checked' : 'control',
-    apply: entries => applyXlsxCommand(entries,prepareXlsxFormControl(workbook,command)),
+    form:true, apply: (entries,stageFormCell) => applyXlsxCommand(entries,prepareXlsxFormControl(workbook,command),{stageFormCell}),
   };
   if (['sheet.setHyperlink','sheet.deleteHyperlink'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:link:${command.range}`, property:'hyperlink', apply: entries=>applyXlsxCommand(entries,command),

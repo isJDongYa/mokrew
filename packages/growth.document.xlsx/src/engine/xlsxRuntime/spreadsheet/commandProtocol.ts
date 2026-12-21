@@ -263,12 +263,15 @@ register('sheet.addFileAttachment', direct(applyXlsxAddAttachmentEdit));
 register('sheet.addCamera', direct(applyXlsxAddCameraEdit));
 register('sheet.addFormControl',direct(applyXlsxAddCheckboxEdit));
 register('sheet.setCellCheckbox',direct(setXlsxCellCheckbox),{invalidatesCalculation:true});
-register('sheet.deleteFormControl',(entries,edit)=>deleteXlsxFormControl(entries,edit,applyXlsxDeleteDrawingEdit),{invalidatesCalculation:true});
-register('sheet.setFormControlProperties',direct(editXlsxCheckbox),{invalidatesCalculation:true});
-register('sheet.setFormControlValue',direct(editXlsxCheckbox),{invalidatesCalculation:true});
 register('sheet.addFormCheckbox',direct(applyXlsxAddCheckboxEdit));
-register('sheet.setFormControlLink',direct(editXlsxCheckbox),{invalidatesCalculation:true});
-register('sheet.setFormCheckboxState',direct(editXlsxCheckbox),{invalidatesCalculation:true});
+for(const kind of ['sheet.deleteFormControl','sheet.setFormControlProperties','sheet.setFormControlValue',
+    'sheet.setFormControlLink','sheet.setFormCheckboxState']) register(kind,(entries,edit,options)=>{
+    const cell=kind==='sheet.deleteFormControl' ? deleteXlsxFormControl(entries,edit,applyXlsxDeleteDrawingEdit)
+        : editXlsxCheckbox(entries,edit);
+    if(!cell)return;
+    if(options.stageFormCell)options.stageFormCell(cell);
+    else applyXlsxCommand(entries,cell);
+},{invalidatesCalculation:true});
 for (const kind of ['sheet.addShape','sheet.addTextBox','sheet.addWordArt']) register(kind,direct(applyXlsxInsertDrawingShapeEdit));
 register('sheet.replaceDrawingImage', direct(applyXlsxReplaceDrawingImageEdit));
 register('sheet.setShapeText',direct(applyXlsxSetShapeTextEdit));

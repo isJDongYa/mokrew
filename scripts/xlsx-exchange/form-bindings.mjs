@@ -835,6 +835,61 @@ test('A single numeric radio link handles direct cell writes, rebinding, disable
   });
 });
 
+test('A control return shares scalar completion, history and dependency chain rules',t=>{
+  const keep=book=>{t.after(()=>book.close());return book};
+  const seed=keep(blank('returns.xlsx',{preview:false}));
+  const one=addChoice(seed,'First','B5'),two=addChoice(seed,'Second','B6');
+  choose(seed,two);
+  apply(seed,'setFormControlLink',{controlId:one,linkedCell:'H14'});
+  apply(seed,'setCell',{sheet,cell:'I14',value:null,formula:{kind:'normal',text:'H14+100'}});
+  type(seed,'H15',2);
+  seed.apply({kind:'workbook.rebuildCalculationChain'});
+  seed.apply({kind:'workbook.setCalculation',calculationId:76,calculationCompleted:true,
+    fullCalculationOnLoad:false,forceFullCalculation:false,calculateOnSave:false});
+  const bytes=seed.serialize(),parts=unzipSync(bytes),chain='xl/calcChain.xml',workbook='xl/workbook.xml';
+  assert.match(text(parts,chain),/r="I14"/u);
+  const verify=(b,rank,formulaValue=rank+100)=>{
+    assert.deepEqual(choices(b),[rank===2?two:one]);
+    const workbench=b.readWorkbookView({view:'workbench'}).workbook.sheets[0].drawings;
+    assert.deepEqual(workbench.filter(d=>d.control?.checked).map(d=>d.control.id),choices(b));
+    assert.equal(cell(b,'H14').content.value,rank);
+    assert.equal(cell(b,'I14').formula.text,'H14+100');
+    assert.equal(cell(b,'I14').content.value,formulaValue);
+  };
+  for(const [kind,settings] of Object.entries({
+    completed:{},unchanged:{},pending:{calculationCompleted:false},forced:{forceFullCalculation:true},
+    reload:{fullCalculationOnLoad:true},manual:{mode:'manual'}
+  })){
+    const book=keep(fresh(bytes,true));
+    if(Object.keys(settings).length)book.apply({kind:'workbook.setCalculation',...settings});
+    verify(book,2);
+    const before=book.historyInfo().undo;
+    const receipt=kind==='unchanged' ? apply(book,'setFormControlLink',{controlId:one,linkedCell:'H15'}) : choose(book,one);
+    const rank=kind==='unchanged'?2:1;
+    assert.equal(receipt.changedNodeIds.includes('xlsx:cell:'+sheet+':H14'),rank===1);
+    assert.ok(!receipt.changedNodeIds.includes('xlsx:cell:'+sheet+':H15'));
+    if(kind==='unchanged')assert.equal(control(book,one).linkedCell,'$H$15');
+    assert.equal(book.historyInfo().undo,before+1);
+    const next=b=>verify(b,rank,kind==='manual'?102:rank+100);
+    next(book);
+    assert.ok(book.undo());verify(book,2);
+    assert.ok(book.redo());next(book);
+    round(book,'linked-calculation-'+kind,(copy,archive)=>{
+      next(copy);
+      const calc=copy.ast().workbook.calculation;
+      if(kind==='completed'||kind==='unchanged') {
+        assert.equal(text(archive,chain),text(parts,chain));
+        assert.equal(text(archive,workbook),text(parts,workbook));
+      } else {
+        assert.equal(archive[chain],undefined);
+        assert.equal(calc.mode,kind==='manual'?'manual':'auto');
+        assert.equal(calc.calculationCompleted,false);
+        assert.equal(calc.fullCalculationOnLoad,true);
+      }
+    });
+  }
+});
+
 test('Deleting a radio keeps the return cell tied to the surviving option through history and file recovery',t=>{
   const seed=fresh();t.after(()=>seed.close());
   for(const column of [12,15])apply(seed,'addShape',{name:'Peer '+column,geometry:'rect',text:'Keep '+column,

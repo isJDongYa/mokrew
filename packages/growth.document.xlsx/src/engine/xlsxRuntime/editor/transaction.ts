@@ -31,7 +31,7 @@ import { refreshPythonBindings } from '../spreadsheet/pythonBindings.js';
 import { bindXlsxSourceChanges } from '../parser/workbook.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
-import { changedXlsxFormControls } from '../ast/formControlLinks.js';
+import { bindXlsxControlState, changedXlsxFormControls } from '../ast/formControlLinks.js';
 import { changedLocalPivots, applyLocalPivotUpdate } from '../ast/pivotLocalRefresh.js';
 import { changedChartSources } from '../ast/chartSources.js';
 import { updateLinkedChartCaches } from '../spreadsheet/spreadsheetDrawingEditor.js';
@@ -219,15 +219,35 @@ function sourceCellTargets(ast, input) {
   return targets;
 }
 
-function formReturnCell(ast,sheetId,control) {
-  const area=control?.linkedCell && sheetRange(control.linkedCell);
-  if(!area)return;
-  const sheet=area.sheet===undefined ? sheetId :
-    ast.workbook.sheets.find(s=>s.name.toLowerCase()===area.sheet.toLowerCase())?.id;
-  if(sheet)return {sheet,cell:formatXlsxCellReference(area.start),start:area.start};
+function scalarReplacement(result) {
+  return result.structuralChanges?.length && result.structuralChanges.every(change =>
+    change.kind === 'replace' && change.before && change.after && !change.before.formula &&
+    !change.after.formula && !change.before.formulaMembership);
 }
 
-function applyOne(working, input, { filePath, options, calculateFeed, allocateObjectIdentity }) {
+// A control host is staged before its typed return value. Resolve both the
+// AST and the already-materialized preview against that value. Range lists
+// are synchronized once, after any dependent formulas have been recalculated.
+function bindFormReturn(ast) {
+  const worksheets=new Map(ast.worksheets);
+  bindXlsxControlState(ast,worksheets,{deferInputRanges:true});
+  const {preview}=ast;
+  const sheets=preview.workbook.sheets.map(sheet=>{
+    const model=worksheets.get(sheet.id);
+    if(model===ast.worksheets.get(sheet.id) || !sheet.drawings?.length)return sheet;
+    const controls=new Map(model.drawings.filter(d=>d.control).map(d=>[d.id,d.control]));
+    const drawings=sheet.drawings.map(drawing=>{
+      const control=drawing.control && controls.get(drawing.id);
+      return control ? Object.freeze({...drawing,control:Object.freeze({...control,label:drawing.control.label})}) : drawing;
+    });
+    return Object.freeze({...sheet,drawings:Object.freeze(drawings)});
+  });
+  const workbook=Object.freeze({...preview.workbook,sheets:Object.freeze(sheets)});
+  return Object.freeze({...ast,worksheets,preview:Object.freeze({...preview,workbook})});
+}
+
+function applyOne(working, input, context) {
+  const { filePath, options, calculateFeed, allocateObjectIdentity } = context;
   if (input.kind==='sheet.setRange' && input.queryRefresh!==undefined)input=projectQueryRefresh(working.ast,input);
   if (input.kind==='sheet.setRange' && input.delimitedTarget!==undefined) {
     checkDelimitedTarget(delimitedTarget(working.ast,{sheetId:input.sheet,startCell:input.startCell,
@@ -340,9 +360,10 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   if (!sourceEdit) throw Object.assign(new Error('XLSX does not support edit command ' + command.kind),{code:'XLSX_UNSUPPORTED_COMMAND'});
 
   const grid = ['sheet.setCell','sheet.setTypedCell','sheet.setRange'].includes(input.kind);
-  let targets = shared ?? (grid ? sourceCellTargets(working.ast, input) : undefined);
-  let linkedSource;
-  const apply = command.kind==='workbook.refreshLinkedWorkbook' ? entries => {
+  const targets = shared ?? (grid ? sourceCellTargets(working.ast, input) : undefined);
+  let linkedSource, formCell;
+  const apply = sourceEdit.form ? entries=>sourceEdit.apply(entries,cell=>{formCell=cell;})
+    : command.kind==='workbook.refreshLinkedWorkbook' ? entries => {
     linkedSource=sourceEdit.apply(entries);
   } : command.kind==='sheet.addTable'&&command.localQuery ? entries=>{
     sourceEdit.apply(entries);
@@ -352,6 +373,17 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
     synchronizeSharedStringCounts(entries);
   } : sourceEdit.apply;
   let { ast, sourceEntries, changedParts } = stageSourceEdit(working, filePath, options, apply, allocateObjectIdentity);
+  // The linked cell belongs to the same user command as the control. Use
+  // the ordinary typed write so the actual calculation pass decides whether
+  // to retain the workbook settings and the original dependency chain.
+  let cellChange;
+  if(formCell) {
+    const write=applyOne({...working,ast,sourceEntries},formCell,context);
+    ast=bindFormReturn(write.ast);
+    sourceEntries=write.sourceEntries;
+    cellChange=write.result;
+    changedParts=Object.freeze([...new Set([...changedParts,...cellChange.changedParts])].sort());
+  }
   if (changedParts.length && ['sheet.insertCells', 'sheet.deleteCells'].includes(command.kind) && ast.workbook.calculation?.mode !== 'manual') {
     const calculated = recalculateXlsxAst(ast, { automatic: true }, options);
     ast = calculated.ast;
@@ -375,21 +407,6 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   if(changed && ['sheet.deleteFormControl','sheet.setFormControlLink','sheet.setFormControlValue','sheet.setFormControlProperties'].includes(input.kind)) {
     const previous=working.ast.worksheets.get(input.sheetId)?.drawings??[];
     const before=new Map(previous.map(d=>[d.control?.id,d.control]));
-    if(input.kind==='sheet.deleteFormControl') {
-      const removed=before.get(input.controlId);
-      const link=removed?.kind==='radio' && formReturnCell(working.ast,input.sheetId,removed);
-      if(link) {
-        // The old owner may have disappeared. Only a changed rank writes
-        // the cell and invalidates its dependents, including during replay.
-        const {sheet,cell,start}=link;
-        const value=book=>book.worksheets.get(sheet)?.cells.find(c=>c.reference===cell)?.content?.value;
-        if(value(working.ast)!==value(ast)) {
-          assertCellDestination(ast,ast.worksheets.get(sheet),start,cell);
-          targets=[{sheet,cell}];
-          nodes.push('xlsx:cell:'+sheet+':'+cell);
-        }
-      }
-    }
     for(const {control} of ast.worksheets.get(input.sheetId)?.drawings??[]) {
       if(control?.kind!=='radio'||control.id===input.controlId)continue;
       const old=before.get(control.id);
@@ -401,8 +418,10 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   const result = Object.freeze({
     changed, changedParts,
     ...(targets && changed ? {validationTargets:targets} : {}),
-    changedNodeIds: Object.freeze(nodes),
-    structuralChanges: Object.freeze(nodes.map(nodeId => Object.freeze({ kind: 'property', nodeId, property }))),
+    ...(cellChange?.changed ? {formCell:true, scalarReplacement:scalarReplacement(cellChange), validationTargets:[{sheet:formCell.sheetId,cell:formCell.cell}]} : {}),
+    changedNodeIds: Object.freeze([...nodes,...(cellChange?.changedNodeIds??[])]),
+    structuralChanges: Object.freeze([...nodes.map(nodeId => Object.freeze({ kind: 'property', nodeId, property })),
+      ...(cellChange?.structuralChanges??[])]),
     inverse: Object.freeze({ kind: 'xlsx.internal.restore', commandKind: command.kind }),
   });
   return { ...working, ast, sourceEntries, result };
@@ -455,10 +474,9 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       // Only keep the prior graph for pure scalar replacements. Insertions,
       // erasures, definitions, groups, source edits and structural batches rebind.
       const scalarOnly = !checkpoint && !flushed && !recalculateWorkbook && commands.every((item,index) =>
+        results[index].formCell ? commands.length===1 && results[index].scalarReplacement :
         ['sheet.setCell','sheet.setTypedCell','sheet.setRange'].includes(item.kind)
-        && (!results[index].changed || results[index].structuralChanges?.every(change =>
-          change.kind === 'replace' && change.before && change.after
-          && !change.before.formula && !change.after.formula && !change.before.formulaMembership)));
+          && (!results[index].changed || scalarReplacement(results[index])));
       const result = recalculateXlsxAst(working.ast, { ...(recalculateWorkbook ? { automatic:true } : { references }),
         ...(scalarOnly ? {previousScalarAst:initial.ast} : {}),
         recentCell: working.recentCell, visibleCell: visibleFormulaCell(working.ast, command),
@@ -592,18 +610,6 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       working.recentCell = [nested.sheetId,nested.cell];
       references.push(working.recentCell);
     }
-    if (working.result.changed && (nested.kind!=='sheet.setFormControlProperties' || nested.value!==undefined || nested.checked!==undefined)
-        && ['sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue'].includes(nested.kind)) {
-      const drawings = working.ast.worksheets.get(nested.sheetId)?.drawings;
-      const control = drawings?.find(item => item.control?.id === String(nested.controlId))?.control;
-      const link=formReturnCell(working.ast,nested.sheetId,control);
-      if (link) {
-        working.recentCell = [link.sheet,link.cell];
-        references.push(working.recentCell);
-        assertCellDestination(working.ast,working.ast.worksheets.get(link.sheet),link.start,link.cell);
-        addValidation({sheet:link.sheet,cell:link.cell});
-      }
-    }
     if (working.result.changed && ['workbook.moveDefinedNameScope','workbook.renameDefinedName','workbook.deleteDefinedName'].includes(nested.kind))
       retiredDefinedNames.add(nested.name.toLocaleLowerCase('und'));
     if (working.result.changed && ['sheet.manageStructuredTable','sheet.sortRange','sheet.setPivotGroupCollapsed','sheet.filterPivotField',
@@ -638,7 +644,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       working.recentCell = [nested.destinationSheetId,nested.destinationCell];
       references.push(working.recentCell);
     }
-    if (['sheet.setCell', 'sheet.setRange', 'sheet.setTypedCell', 'sheet.setSharedString', 'sheet.autoSumSelection', 'sheet.mergeCells', 'sheet.unmergeCells', 'sheet.textToColumns', 'sheet.removeDuplicates', 'sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable', 'sheet.deleteFormControl'].includes(nested.kind)) {
+    if (working.result.formCell || ['sheet.setCell', 'sheet.setRange', 'sheet.setTypedCell', 'sheet.setSharedString', 'sheet.autoSumSelection', 'sheet.mergeCells', 'sheet.unmergeCells', 'sheet.textToColumns', 'sheet.removeDuplicates', 'sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable'].includes(nested.kind)) {
       for (const nodeId of working.result.changedNodeIds ?? []) {
         const split = nodeId.lastIndexOf(':');
         if (nodeId.startsWith('xlsx:cell:')) {
