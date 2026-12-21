@@ -167,7 +167,7 @@ export function collectXlsxReferenceAreas(ast, current, cell, context, onVolatil
                 return false;
             }
             if (node.kind === 'call' && (['OFFSET', 'INDIRECT', 'INFO', 'GETPIVOTDATA'].includes(node.name)
-                || node.name === 'CELL' && (!node.arguments[1] || node.arguments[1].kind === 'missing'))) onVolatile?.();
+                || node.name === 'CELL' && (!node.arguments[1] || node.arguments[1].kind === 'missing'))) onVolatile?.(node.name);
             // P1 §18.17.7.308 aligns the first cell of SUMIFS sum-range
             // with the criteria rectangle, just as SUMIF does.
             const sumifs = node.kind === 'call' && node.name === 'SUMIFS' && node.arguments.length >= 3;

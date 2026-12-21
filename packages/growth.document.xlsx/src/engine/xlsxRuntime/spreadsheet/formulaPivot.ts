@@ -28,7 +28,7 @@ type Table = {
   pageFields?: { field?: number; selected?: number; caption?: string }[];
 };
 type Sheet = { sheet: { id: string }; model: { partPath: string } };
-type Cache = { cacheId:number; partPath:string; fields:CacheField[]; invalid?:boolean; refreshOnLoad?:boolean;
+type Cache = { cacheId:number; partPath:string; fields:CacheField[]; invalid?:boolean; refreshOnLoad?:boolean; saveData?:boolean;
   source?:{kind:string;relationshipId?:string}; recordCount?:number; calculatedItems?:unknown[];
   records?:{rows:readonly (readonly unknown[])[]} };
 type Catalog = { pivotTables?: Table[]; pivotCacheDefinitions?: Cache[] };
@@ -236,6 +236,22 @@ function verifiedCompactRows(bound: BoundTable, cache: Cache, read: Literal, dat
   const grand = {position:end.row-start.row-1, values:new Map<number, PivotValue[]>()};
   const members = compactMembers(bound, cache, read, rows, measure.field);
   return members ? [...members, grand] : table.pageFields?.length ? undefined : [grand];
+}
+
+// A live report or a cache awaiting refresh can change outside the cell graph.
+export function hasLocalPivotSnapshots(catalog: Catalog | undefined): boolean {
+  const caches = catalog?.pivotCacheDefinitions;
+  const tables = catalog?.pivotTables;
+  if (!caches?.length || !tables?.length) return false;
+  const local = new Map<number, string>();
+  for (const cache of caches) {
+    if (cache.source?.kind !== 'worksheet' || cache.source.relationshipId !== undefined ||
+        cache.invalid || cache.refreshOnLoad || !cache.saveData || !cache.recordCount ||
+        cache.records?.rows.length !== cache.recordCount || local.has(cache.cacheId)) return false;
+    local.set(cache.cacheId, cache.partPath);
+  }
+  return tables.every(table => !table.refreshDataOnOpen && local.has(table.cacheId) &&
+    (!table.cachePartPath || table.cachePartPath === local.get(table.cacheId)));
 }
 
 export function resolveXlsxPivotResult(catalog: Catalog | undefined, sheets: Iterable<Sheet>, areas: Area[], dataName: string,

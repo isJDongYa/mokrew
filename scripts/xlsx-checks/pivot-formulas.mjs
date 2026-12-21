@@ -144,3 +144,59 @@ for (const [title, part, before, after] of [
   doc.apply(input(scalarSheetName, activationCell, 1));
   for (const cell of ['D5', 'D7', 'D8', 'D12']) assert.equal(value(doc, cell), '#REF!', cell);
 });
+
+function reportCalculation(copy = {}, options = '') {
+  const parts = unzipSync(missingAxis());
+  const workbook = 'xl/workbook.xml';
+  parts[workbook] = strToU8(strFromU8(parts[workbook]).replace(/<x:calcPr\b[^>]*\/>/u,
+    '<x:calcPr calcId="191029"' + options + '/>'));
+  for (const [part, [before, after]] of Object.entries(copy)) {
+    const xml = strFromU8(parts[part]);
+    assert.ok(xml.includes(before));
+    parts[part] = strToU8(xml.replace(before, after));
+  }
+  return open(path, zipSync(parts));
+}
+
+test('a fully evaluated local report keeps the input calculation mode across undo, reuse and both writers', t => {
+  const doc = reportCalculation();
+  t.after(() => doc.close());
+  const mode = doc.ast().workbook.calculation;
+  assert.equal(mode.calculationId, 191029);
+  assert.equal(mode.fullCalculationOnLoad, false);
+  doc.apply(input(scalarSheetName, activationCell, 1));
+  assert.equal(value(doc, 'D5'), 49325);
+  assert.equal(value(doc, 'D8'), 10201);
+  assert.ok(doc.undo());
+  assert.equal(value(doc, 'D8'), 'Pending');
+  assert.ok(doc.redo());
+  doc.apply(input(scalarSheetName, activationCell, 2));
+  for (const writer of ['incremental', 'full']) {
+    const again = open(path, doc.compile({ mode: writer }).bytes);
+    try {
+      assert.deepEqual(again.ast().workbook.calculation, mode);
+      for (const [index, [, formula, expected]] of pivotFormulaCases.entries())
+        assert.equal(value(again, scalarCell(index)), expected, formula);
+      again.apply(input(scalarSheetName, activationCell, 0));
+      assert.equal(value(again, 'D8'), 'Pending');
+    } finally { again.close(); }
+  }
+});
+
+const cachePart = 'xl/pivotCache/sales-cache.xml';
+for (const [reason, change, flags] of [
+  ['load requested', {}, ' fullCalcOnLoad="1"'],
+  ['incomplete', {}, ' calcCompleted="0"'],
+  ['invalid cache', { [cachePart]: ['saveData="1"', 'saveData="1" invalid="1"'] }],
+  ['refresh pending', { [cachePart]: ['saveData="1"', 'saveData="1" refreshOnLoad="1"'] }],
+  ['volatile expression', { 'xl/worksheets/sheet1.xml': ['IF($E$2=0,', 'IF(OFFSET($E$2,0,0)=0,'] }],
+]) test('report results cannot clear a pending calculation with ' + reason, t => {
+  const doc = reportCalculation(change, flags);
+  t.after(() => doc.close());
+  doc.apply(input(scalarSheetName, activationCell, 1));
+  const after = open(path, doc.compile({ mode: 'incremental' }).bytes);
+  try {
+    assert.equal(after.ast().workbook.calculation.fullCalculationOnLoad, true);
+    assert.equal(after.ast().workbook.calculation.calculationCompleted, false);
+  } finally { after.close(); }
+});

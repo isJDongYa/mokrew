@@ -46,7 +46,7 @@ import { centeredSample, varianceStatistic, distributionStatistic, distributionS
 import { xlsxAddress, xlsxIndexAxes, xlsxLookupCoordinate, xlsxR1C1ToA1 } from './formulaLookupReferences.js';
 
 import { xlsxCellInformation, xlsxEnvironmentInformation } from './formulaInformation.js';
-import { resolveXlsxPivotResult } from './formulaPivot.js';
+import { hasLocalPivotSnapshots, resolveXlsxPivotResult } from './formulaPivot.js';
 import { localizedText,evaluateLocalizedText } from './formulaLocalizedText.js';
 import { dynamicXlsxFunctions, evaluateXlsxDynamicArray, valueRows } from './formulaDynamicArrays.js';
 
@@ -202,6 +202,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
     const dependencyAreas = reuse?.dependencyAreas ?? new Map();
     const wideRanges = reuse?.wideRanges ?? new Map();
     const volatileReferences = reuse?.volatileReferences ?? [];
+    let volatileInputs = reuse?.volatileInputs ?? false;
     const versions=dependencyContext(options.formulaEnvironment);
     const sensitive=reuse?.sensitive ?? new Map([...contextCalls.keys()].map(k=>[k,[]]));
     const diagnostics = reuse ? [...reuse.diagnostics] : [];
@@ -238,7 +239,10 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
                     for(const topic of tags) sensitive.get(topic).push([item.sheet.id,cell.reference]);
                 }
                 let volatile = false;
-                const areas = collectXlsxReferenceAreas(ast, item, cell, referenceContext, () => { volatile = true; });
+                const areas = collectXlsxReferenceAreas(ast, item, cell, referenceContext, name => {
+                    volatile = true;
+                    if (name !== 'GETPIVOTDATA') volatileInputs = true;
+                });
                 if (volatile) volatileReferences.push([item.sheet.id, cell.reference]);
                 dependencyAreas.set(key, areas);
                 const dependencies = new Set();
@@ -326,7 +330,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
         }
     }
     return {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, dependencyAreas,
-        wideRanges, volatileReferences, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
+        wideRanges, volatileReferences, volatileInputs, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
         legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers};
 }
 
@@ -347,7 +351,7 @@ export function planXlsxCalculationChain(input) {
 
 export function calculateXlsxModel(workbook, models, sharedStrings, options = {}) {
     const {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, dependencyAreas,
-        wideRanges, volatileReferences, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
+        wideRanges, volatileReferences, volatileInputs, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
         legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers} =
         indexXlsxModel(workbook, models, sharedStrings, options);
     const reverseGraph = reuse?.reverseGraph ?? reverseDependencies(graph, signal);
@@ -444,7 +448,11 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     // A successful pass over the affected references is not a full recalc.
     // Carry the source's cache status only for a completely bound scalar graph.
     const scalarCaches = Boolean(options.captureBindings && !diagnostics.length &&
-        !context.unavailable.size && !volatileReferences.length && !workbook.calculation?.iterate &&
+        !context.unavailable.size && !volatileInputs && !workbook.calculation?.iterate &&
+        // Report lookups are always rescheduled. A complete pass over local, saved
+        // snapshots has no outstanding calculation to request on the next open.
+        (!volatileReferences.length || (order.length === (reuse?.formulas ?? formulas).size &&
+            hasLocalPivotSnapshots(workbook.advancedData))) &&
         !workbook.localCubes?.length && sensitive.values().every(group => !group.length) &&
         (reuse ? reuse.scalarCaches : formulas.values().every(({cell,ast,error}) =>
             ast && !error && (cell.formula.kind === 'normal' || cell.formula.kind === 'shared') &&
@@ -456,7 +464,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         for (const [key,{item,cell,text,ast,error}] of formulas) {
             bindings.set(key,{sheetId:item.sheet.id,row:cell.row,column:cell.column,text,ast,error});
         }
-        options.captureBindings({formulas:bindings,versions,sensitive,scalarCaches,graph,reverseGraph,dependencyAreas,wideRanges,volatileReferences,
+        options.captureBindings({formulas:bindings,versions,sensitive,scalarCaches,graph,reverseGraph,dependencyAreas,wideRanges,volatileReferences,volatileInputs,
             diagnostics:bindingDiagnostics});
     }
 
