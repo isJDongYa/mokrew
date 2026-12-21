@@ -87,7 +87,8 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
       const changed = applyXlsxWorksheetEdit(entries, {
         kind:'scalarWrites', sheet:first.sheet, writes:ast.gridEdits.slice(i,end),
       }, undefined, true);
-      if (changed.length) invalidateXlsxCalculationChain(entries);
+      if (changed.length && !ast.gridEdits.slice(i,end).every(edit => edit.scalarCacheCurrent))
+        invalidateXlsxCalculationChain(entries);
     }
     i = end;
   }
@@ -156,9 +157,11 @@ export function applyXlsxMaterializedGridEdit(entries, edit, options) {
   }
   if (edit.kind === 'sheet.setCell') {
     const changed = applyXlsxWorksheetEdit(entries, { ...edit, kind: 'setCell' }, edit.metadataPlan, true);
-    if (changed.length) invalidateXlsxCalculationChain(entries);
+    if (changed.length && !edit.scalarCacheCurrent) invalidateXlsxCalculationChain(entries);
     return changed;
   }
+  if (edit.kind === 'sheet.setTypedCell' && edit.scalarCacheCurrent)
+    return applyXlsxWorksheetTypedCellEdit(entries, edit);
   if (!edit.metadataPlan) return applyXlsxCommand(entries, edit, options);
   if (edit.kind === 'sheet.unmergeCells') return applyXlsxUnmergeCellsEdit(entries, edit, edit.metadataPlan);
   let changed;

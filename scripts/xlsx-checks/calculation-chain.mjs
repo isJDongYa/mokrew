@@ -65,6 +65,76 @@ function roundtrip(session,strict,check) {
 }
 for (const strict of [true,false]) {
   const family = strict ? 'Strict' : 'Transitional';
+  function cachedRows(settings, formula='A1+1', chainCells) {
+    const parts=sample(strict,chainCells,settings);
+    const data='<sheetData><row r="1"><c r="A1"><v>4</v></c><c r="B1"><v>5</v></c>' +
+      '<c r="C1"><f>'+formula+'</f><v>5</v></c><c r="D1"><f>B1+C1</f><v>10</v></c></row></sheetData>';
+    edit(parts,sheet,xml(parts,sheet).match(/<sheetData>.*?<\/sheetData>/u)[0],data);
+    return parts;
+  }
+  test(family+' scalar replacements carry verified dependencies without adding a reload or a calculation ID',()=>{
+    for(const settings of ['', '<calcPr calcId="741" calcOnSave="0"/>']){
+      const input=cachedRows(settings);
+      const s=start(input);
+      try {
+        const check=values=>roundtrip(s,strict,(model,saved)=>{
+          assert.deepEqual(model.calculation,s.ast().workbook.calculation);
+          assert.equal(xml(saved,book),xml(input,book));
+          assert.deepEqual([...xml(saved,sheet).matchAll(/<v>(\d+)<\/v>/gu)].map(m=>Number(m[1])),values);
+        });
+        const id=s.ast().workbook.sheets[0].id;
+        s.apply({kind:'sheet.setCell',sheet:id,cell:'A1',value:6});
+        check([6,5,7,12]);
+        s.apply({kind:'sheet.setTypedCell',sheetId:id,cell:'B1',content:{kind:'number',value:9}});
+        check([6,9,7,16]);
+        s.undo(); check([6,5,7,12]);
+        s.redo(); check([6,9,7,16]);
+        s.apply({kind:'sheet.setRange',sheet:id,startCell:'A1',values:[[5,6]]});
+        check([5,6,6,12]);
+      } finally {s.close()}
+    }
+  });
+  test(family+' scalar cache updates preserve a complete calculation chain and reject an incomplete chain',()=>{
+    const complete='<c r="C1" i="1"/><c r="D1"/>';
+    for(const cells of [complete,'<c r="C1" i="1"/>']){
+      const input=cachedRows('<calcPr calcId="741"/>',undefined,cells);
+      const s=start(input);
+      try {
+        const id=s.ast().workbook.sheets[0].id;
+        s.apply({kind:'sheet.setCell',sheet:id,cell:'A1',value:6});
+        roundtrip(s,strict,(model,saved)=>{
+          if (cells === complete) {
+            assert.deepEqual(model.calculationChain,s.ast().workbook.calculationChain);
+            assert.deepEqual(model.calculation,s.ast().workbook.calculation);
+            for(const path of [book,chain,rels,types])assert.equal(xml(saved,path),xml(input,path));
+            assert.match(xml(saved,sheet),/<v>12<\/v>/u);
+          } else {
+            assert.equal(model.calculationChain,undefined);
+            assert.equal(model.calculation.fullCalculationOnLoad,true);
+            assert.equal(model.calculation.calculationCompleted,false);
+          }
+        });
+      } finally {s.close()}
+    }
+  });
+  test(family+' pending, unsupported and structural edits keep their recalculation request',()=>{
+    for(const [settings,formula] of [
+      ['<calcPr fullCalcOnLoad="1"/>'],['<calcPr calcCompleted="0"/>'],['<calcPr calcMode="manual"/>'],
+      ['<calcPr forceFullCalc="1"/>'],['','_xlfn.UNKNOWNFN(A1)'],['','replace formula'],
+    ]){
+      const structural=formula==='replace formula';
+      const s=start(cachedRows(settings,structural?undefined:formula));
+      try {
+        const write=(cell,value)=>s.apply({kind:'sheet.setCell',sheet:s.ast().workbook.sheets[0].id,cell,value});
+        if(structural)write('C1',8);
+        write('A1',6);
+        roundtrip(s,strict,model=>{
+          assert.equal(model.calculation.fullCalculationOnLoad,true);
+          assert.equal(model.calculation.calculationCompleted,false);
+        });
+      } finally {s.close()}
+    }
+  });
   test(family+' S-P01 CT_CalcCell, CT_CalcChain inheritance, array precedence, implicit grid and signed sheet IDs', () => {
     for (const id of [0,70000,2147483647]) {
       const input = sample(strict,'<c i="+'+id+'" r="A1" s="1" t="true"/><c '+(strict?'r':'ref')+'="B1" a="1"/>'

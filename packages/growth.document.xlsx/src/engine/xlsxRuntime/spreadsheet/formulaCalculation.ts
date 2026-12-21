@@ -441,6 +441,14 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     progress('calculate',active.length,active.length);
     signal?.throwIfAborted();
     observe?.({stage:'complete',executions:order.length,unavailable:context.unavailable.size});
+    // A successful pass over the affected references is not a full recalc.
+    // Carry the source's cache status only for a completely bound scalar graph.
+    const scalarCaches = Boolean(options.captureBindings && !diagnostics.length &&
+        !context.unavailable.size && !volatileReferences.length && !workbook.calculation?.iterate &&
+        !workbook.localCubes?.length && sensitive.values().every(group => !group.length) &&
+        (reuse ? reuse.scalarCaches : formulas.values().every(({cell,ast,error}) =>
+            ast && !error && (cell.formula.kind === 'normal' || cell.formula.kind === 'shared') &&
+            cell.content && cell.content.kind !== 'blank')));
     // Publish a complete binding plan only after evaluation and cancellation checks.
     if (reuse && options.captureBindings) options.captureBindings({...reuse,versions,sensitive});
     if (!reuse && scalarOnly && options.captureBindings) {
@@ -448,7 +456,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         for (const [key,{item,cell,text,ast,error}] of formulas) {
             bindings.set(key,{sheetId:item.sheet.id,row:cell.row,column:cell.column,text,ast,error});
         }
-        options.captureBindings({formulas:bindings,versions,sensitive,graph,reverseGraph,dependencyAreas,wideRanges,volatileReferences,
+        options.captureBindings({formulas:bindings,versions,sensitive,scalarCaches,graph,reverseGraph,dependencyAreas,wideRanges,volatileReferences,
             diagnostics:bindingDiagnostics});
     }
 
@@ -466,6 +474,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         entityResults: context.entityResults,
         order: Object.freeze([...order]),
         targets: Object.freeze(active),
+        scalarCaches,
         metrics: Object.freeze({ reusedBindings: Boolean(reuse), parsedFormulas, indexedCells:cells.size,
             targetedFormulas:active.length, evaluatedFormulas:order.length }),
         unavailable: Object.freeze([...context.unavailable]),

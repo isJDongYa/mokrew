@@ -254,6 +254,22 @@ export function recalculateXlsxAst(ast, selection, options) {
   if (omittedSpill) changedParts.push(ast.source.workbookPart);
   if (dynamicMetadataPart) changedParts.push(dynamicMetadataPart);
   const calculationFinished = unavailable.size === 0;
+  const previous = selection.previousScalarAst;
+  const mode = previous?.workbook.calculation;
+  // Only replacements verified by the editor may inherit the original calcPr.
+  // Never retire a pending load, chain rebuild, structural edit or failed pass.
+  if (mode?.mode === 'auto' && mode.calculationCompleted && !mode.fullCalculationOnLoad &&
+      !mode.forceFullCalculation && !previous.workbook.calculationChain?.omissions &&
+      !previous.parseDiagnostics.length &&
+      !previous.metadataCatalog && previous.gridEdits.every(edit => edit.scalarCacheCurrent) &&
+      calculation.scalarCaches && !omittedSpill && !metadataEdits.length &&
+      ast.gridEdits.every(edit => (edit.kind === 'sheet.setCell' || edit.kind === 'sheet.setTypedCell') &&
+        !edit.formula && !edit.metadataPlan)) {
+    const gridEdits = Object.freeze(ast.gridEdits.map(edit => edit.scalarCacheCurrent ? edit :
+      Object.freeze({ ...edit, scalarCacheCurrent: true })));
+    ast = Object.freeze({ ...ast, gridEdits });
+    if (plan) dependencyPlans.set(ast, plan);
+  }
   if (!changes.size) return { ast, changed: false, changedParts: [], calculationFinished, metrics };
   const dateSystem = xlsxCalendarSystem(ast.workbook);
   const projectCell = (cell, result, model) => {

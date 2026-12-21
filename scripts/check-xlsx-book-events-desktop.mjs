@@ -4,7 +4,7 @@ import {checkSessionDesktop} from './check-document-session-desktop.mjs';
 const key=process.env.MOKREW_XLSX_BOOK_CASE;
 const cases={
   span:['arch07-span-ae7a693c1c1a.xlsx','D1',47,40],
-  iteration:['arch07-iteration-5c87d71efed6.xlsx','E1',false,true,'#NUM!','0.992188'],
+  iteration:['arch07-iteration-5c87d71efed6.xlsx','E1',false,true,'#NUM!','0.9921875'],
   date1900:['arch07-date1900-974f909fdd51.xlsx','D1',60,61,'1900-02-29','1900-03-01'],
   date1904:['arch07-date1904-75b61a2c3089.xlsx','D1',60,61,'1904-03-01','1904-03-02'],
 };
@@ -33,7 +33,9 @@ export async function checkWorkbookEvents(ctx) {
       await painted();
       firstDocument??=await activeDocument();
       const automaticReload=key==='iteration' && await activeDocument()!==firstDocument;
-      const text=automaticReload?'0.996094':(expected===changed?lastText:firstText)??String(expected);
+      // At this column width General fits seven significant digits. The
+      // second pass is compacted for display only. Check the exact AST below.
+      const text=automaticReload?'0.9960938':(expected===changed?lastText:firstText)??String(expected);
       console.log(key,expected,await gridValue('Data',address));
       await gridValue('Data',address,text);
       await gridValue('Data','B1','418');
