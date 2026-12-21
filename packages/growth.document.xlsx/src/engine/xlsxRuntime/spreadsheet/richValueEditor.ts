@@ -164,7 +164,7 @@ export function applyXlsxWorksheetRichValueEdit(entries, edit) {
     setOoxmlAttribute(richRoot, ooxmlName('', 'count', ''), String(richValueIndex + 1));
     writeXlsxPartTree(entries, metadata.richValues.parts.data, richDocument);
     const { document, root } = metadataDocument(entries, metadata);
-    const future = ensureRichValueFutureMetadata(root, metadata.richValues.values.length);
+    const future = ensureRichValueFutureMetadata(root);
     const blocks = childOoxmlElements(future, root.name.namespaceUri, 'bk');
     future.children.push(createRichValueBinding(root, richValueIndex));
     setOoxmlAttribute(future, ooxmlName('', 'count', ''), String(blocks.length + 1));
@@ -829,15 +829,15 @@ function valueMetadataUsage(entries, namespaceUri) {
     }
     return usage;
 }
-function ensureRichValueFutureMetadata(root, legacyEntryCount) {
+function ensureRichValueFutureMetadata(root) {
     const namespaceUri = root.name.namespaceUri;
     const existing = childOoxmlElements(root, namespaceUri, 'futureMetadata').find(element =>
         getOoxmlAttribute(element, undefined, 'name') === XLSX_RICH_VALUE_METADATA_NAME);
     if (existing) return existing;
     const future = ooxmlElement(ooxmlName(root.name.prefix, 'futureMetadata', namespaceUri), [
         { name: ooxmlName('', 'name', ''), value: XLSX_RICH_VALUE_METADATA_NAME },
-        { name: ooxmlName('', 'count', ''), value: String(legacyEntryCount) },
-    ], Array.from({ length: legacyEntryCount }, (_, index) => createRichValueBinding(root, index)));
+        { name: ooxmlName('', 'count', ''), value: '0' },
+    ], []);
     insertBeforeKinds(root, future, namespaceUri, new Set(['cellMetadata', 'valueMetadata', 'extLst']));
     return future;
 }
@@ -1053,7 +1053,7 @@ function rewriteRichValueMetadataRecords(entries, metadata, indexMap) {
         const typeIndex = Number(getOoxmlAttribute(record, undefined, 't'));
         return metadata.types[typeIndex - 1]?.name === XLSX_RICH_VALUE_METADATA_NAME;
     }) : [];
-    const future = ensureRichValueFutureMetadata(root, metadata.richValues.values.length);
+    const future = ensureRichValueFutureMetadata(root);
     const blocks = childOoxmlElements(future, namespaceUri, 'bk');
     const live = new Set(records.map(record => Number(getOoxmlAttribute(record, undefined, 'v'))));
     const futureIndexMap = indexMapping(live, blocks.length);

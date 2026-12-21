@@ -333,3 +333,18 @@ test('S-P10 type switches, optional counts, order and an inactive zero metadata 
   assert.equal(cell(selected,'A1').metadata.value.blockIndex,1);
   selected.close();
 });
+
+test('A rich row ordinal cannot replace an absent cell-to-value binding',()=>{
+  for(const n of [45,97]){
+    const parts=unzipSync(readFileSync(join(dir,readdirSync(dir).find(f=>f.startsWith('xlsx-'+n+'-')))));
+    const source=open(parts);
+    try{
+      const model=catalog(source);
+      assert.equal(model.futureMetadata.find(f=>f.name==='XLRICHVALUE').blocks[0].richValueIndex,0);
+      assert.equal(model.valueMetadata[0].records[0].valueIndex,0);
+      assert.equal(bindings(source).length,1);
+    }finally{source.close()}
+    const broken=replace(parts,'xl/metadata.xml',/<(?:x:)?futureMetadata name="XLRICHVALUE"[\s\S]*?<\/(?:x:)?futureMetadata>/u,'');
+    rejected(broken,/XLRICHVALUE requires a future metadata binding/u);
+  }
+});

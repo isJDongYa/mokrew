@@ -156,8 +156,7 @@ export function xlsxMetadataBlock(blocks, index) {
 
 export function xlsxRichValueIndex(metadata, record) {
     const future = metadata.futureMetadata.find(({ name }) => name === XLSX_RICH_VALUE_METADATA_NAME);
-    // Early mokrew packages wrote the rich record ordinal directly and never included futureMetadata.
-    if (!future) return record.valueIndex;
+    if (!future) throw new Error('XLSX XLRICHVALUE requires a future metadata binding');
     const block = future.blocks[record.valueIndex];
     if (!block) throw new Error(`XLSX future rich value metadata index is out of range: ${record.valueIndex}`);
     return block.richValueIndex;
