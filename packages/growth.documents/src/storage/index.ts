@@ -14,7 +14,7 @@ interface Publication {
 }
 
 const stageName = /^\.([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.tmp$/u;
-const storageFiles = trait<StorageFiles>('sand.file', 'call', 'statSync', 'lstatSync', 'existsSync', 'readFileSync',
+const storageFiles = trait<StorageFiles>('sand.file', 'call', 'accessSync', 'statSync', 'lstatSync', 'existsSync', 'readFileSync',
   'readdirSync', 'renameSync', 'mkdirSync', 'unlinkSync', 'atomicWrite', 'atomicWriteNew');
 
 export function createStorage(files: StorageFiles) {
@@ -40,7 +40,29 @@ export function createStorage(files: StorageFiles) {
     stageBackup: (bytes: Buffer) => history().stage(bytes),
     settleBackup: (source: string, id: string, accepted: boolean) => history().settle(source, id, accepted),
     readBackup: (source: string) => history().read(source),
-    atomicWrite: (...args: Parameters<FileEnvironment['atomicWrite']>) => files.atomicWrite(...args),
+    atomicWrite(...[path, bytes, mode, guard]: Parameters<FileEnvironment['atomicWrite']>) {
+      // A writable parent directory can allow rename over a read-only document.
+      // Recheck the target after staging too, including any change to its mode.
+      const writable = () => {
+        const current = files.lstatSync(path);
+        if (!current.isFile()) throw new Error('保存目标已变更，请重新检查文件。');
+        try {
+          if (!(current.mode & 0o222)) throw new Error('read-only');
+          files.accessSync(path, 2); // W_OK also consults OS permissions.
+        } catch (cause) {
+          throw Object.assign(new Error('目标文件只读或没有写入权限，请另存到可写位置。', { cause }),
+            { code: 'DOCUMENT_READ_ONLY' });
+        }
+        // A caller may narrow the mode, but must not restore permissions just revoked.
+        if (mode !== undefined && (mode & ~current.mode & 0o777))
+          throw new Error('保存目标的权限已变化，请重新确认后再保存。');
+      };
+      writable();
+      files.atomicWrite(path, bytes, mode, (staging, identity) => {
+        guard?.(staging, identity);
+        writable();
+      });
+    },
     atomicWriteNew: (...args: Parameters<FileEnvironment['atomicWriteNew']>) => files.atomicWriteNew(...args),
     verifyStaging(staging: string, identity: Identity, target: string, hash: string, format: string): Stage {
       const id = stageName.exec(basename(staging))?.[1];

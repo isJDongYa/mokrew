@@ -8,10 +8,10 @@ import { versionOf } from '../dist/tree/node_modules/@mokrew/contracts/dist/file
 import { createStorage } from '../dist/tree/node_modules/@mokrew/growth.documents/dist/storage/index.js';
 import { atomicWrite, atomicWriteNew } from '../dist/tree/node_modules/@mokrew/storage/dist/index.js';
 
-function fixture(t) {
+function fixture(t, overrides = {}) {
   const dir = fs.mkdtempSync(join(tmpdir(), 'document-storage-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const storage = createStorage({ ...fs, atomicWrite, atomicWriteNew });
+  const storage = createStorage({ ...fs, atomicWrite, atomicWriteNew, ...overrides });
   const target = join(dir, 'example.docx');
   const bytes = Buffer.from('edited');
   const hash = versionOf(bytes);
@@ -80,4 +80,53 @@ test('only confirmed saves can replace a backup, and another service cannot redi
   storage.cleanBackups();
   assert.deepEqual(storage.readBackup(target).bytes, bytes);
   assert.equal(fs.readdirSync(join(dir, 'backups')).length, 1);
+});
+
+test('a document cannot replace a read-only file even under a writable parent', t => {
+  const { storage, target, dir, bytes } = fixture(t);
+  fs.writeFileSync(target, 'original');
+  fs.chmodSync(target, 0o444);
+  const contents = fs.readdirSync(dir);
+  let staged = false;
+  assert.throws(() => storage.atomicWrite(target, bytes, 0o444, () => { staged = true }), { code: 'DOCUMENT_READ_ONLY' });
+  assert.equal(staged, false);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'original');
+  assert.deepEqual(fs.readdirSync(dir), contents);
+  const copy = join(dir, '副本 1.docx');
+  storage.atomicWriteNew(copy, bytes);
+  assert.deepEqual(fs.readFileSync(copy), bytes);
+});
+
+test('denial of write access wins over writable mode bits', t => {
+  let checked;
+  const { storage, target, bytes } = fixture(t, {
+    accessSync(path, mask) {
+      checked = [path, mask];
+      throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    },
+  });
+  fs.writeFileSync(target, 'original');
+  assert.throws(() => storage.atomicWrite(target, bytes), { code: 'DOCUMENT_READ_ONLY' });
+  assert.deepEqual(checked, [target, fs.constants.W_OK]);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'original');
+});
+
+test('a late permission change cancels publication and releases only its own temporary file', t => {
+  const { storage, target, bytes, dir } = fixture(t);
+  fs.writeFileSync(target, 'before');
+  fs.chmodSync(target, 0o644);
+  const contents = fs.readdirSync(dir);
+  const revoke = () => fs.chmodSync(target, 0o444);
+  assert.throws(() => storage.atomicWrite(target, bytes, 0o644, revoke), { code: 'DOCUMENT_READ_ONLY' });
+  assert.deepEqual(fs.readdirSync(dir), contents);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'before');
+  fs.chmodSync(target, 0o644);
+  storage.atomicWrite(target, 'private copy', 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+    assert.throws(() => storage.atomicWrite(target, bytes, 0o644), /权限已变化/);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'private copy');
+  }
+  storage.atomicWrite(target, bytes, fs.statSync(target).mode & 0o777);
+  assert.deepEqual(fs.readFileSync(target), bytes);
 });

@@ -92,7 +92,7 @@
         "entry": "./dist/storage/index.js",
         "provides": [{"id": "mokrew.documents.storage", "version": 1, "interaction": "call", "operations": ["readVersion", "initializeBackups", "cleanBackups", "stageBackup", "settleBackup", "readBackup", "atomicWrite", "atomicWriteNew", "verifyStaging", "reconcile"]}],
         "needs": [],
-        "environment": [{ "trait": {"id": "sand.file", "version": 1, "interaction": "call", "operations": ["statSync", "lstatSync", "existsSync", "readFileSync", "readdirSync", "renameSync", "mkdirSync", "unlinkSync", "atomicWrite", "atomicWriteNew"]} }],
+        "environment": [{ "trait": {"id": "sand.file", "version": 1, "interaction": "call", "operations": ["accessSync", "statSync", "lstatSync", "existsSync", "readFileSync", "readdirSync", "renameSync", "mkdirSync", "unlinkSync", "atomicWrite", "atomicWriteNew"]} }],
         "dependencies": [],
         "optionalDependencies": []
       }

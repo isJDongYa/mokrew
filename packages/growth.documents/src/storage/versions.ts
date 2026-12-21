@@ -7,7 +7,7 @@ import { join } from 'node:path';
 export type FileSnapshot = { state: 'available'; file: WordFileVersion; bytes: Buffer; mode: number }
   | { state: 'missing' | 'unreadable' };
 
-export type StorageFiles = Pick<FileEnvironment, 'statSync' | 'lstatSync' | 'existsSync' | 'readFileSync' | 'readdirSync'
+export type StorageFiles = Pick<FileEnvironment, 'accessSync' | 'statSync' | 'lstatSync' | 'existsSync' | 'readFileSync' | 'readdirSync'
   | 'renameSync' | 'mkdirSync' | 'unlinkSync' | 'atomicWrite' | 'atomicWriteNew'>;
 
 export function readFileVersion(path: string, files: StorageFiles): FileSnapshot {
