@@ -620,7 +620,8 @@ function describeCell(table: Shape, cell: Cell, identity: ReturnType<typeof tabl
     ...(covered ? {} : excerpt(cell.text, detail ? 4096 : 1000)), fill,
     ...(detail ? { rowHeight: rows[row]?.height, columnWidth: table.columns?.[column]?.width,
       borders: cell.borders ?? cell.lines, marginLeft: cell.marginLeft, marginRight: cell.marginRight,
-      marginTop: cell.marginTop, marginBottom: cell.marginBottom, textProperties: cell.textBody?.properties } : {}) };
+      marginTop: cell.marginTop, marginBottom: cell.marginBottom, verticalAlignment: cell.verticalAlignment,
+      textDirection: cell.textDirection, textProperties: cell.textBody?.properties } : {}) };
 }
 
 // Resolve references against one live snapshot, even when the canvas is closed.

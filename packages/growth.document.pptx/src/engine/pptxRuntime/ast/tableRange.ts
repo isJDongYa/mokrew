@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/tableRange.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { withPptxSlideTable } from './tableStructure.js';
+import { plainTableParagraphs, withPptxSlideTable, withTableCellText } from './tableStructure.js';
 
 export function pastePptxAstTableRange(ast, command) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
@@ -32,12 +32,7 @@ export function pastePptxAstTableRange(ast, command) {
       const target = targetById.get(cell.id);
       if (!target) return cell;
       const paragraphs = plainTextParagraphs(cell.textBody?.paragraphs ?? [], target.value);
-      const text = paragraphs.map((paragraph) => paragraph.text).join('\n');
-      return Object.freeze({
-        ...cell,
-        text,
-        textBody: Object.freeze({ ...(cell.textBody ?? {}), paragraphs, text }),
-      });
+      return withTableCellText(cell, paragraphs);
     })),
   })));
   const nodeId = `pptx:shape:${slide.id}:${table.id}`;
@@ -117,8 +112,10 @@ function isMergedCell(cell) {
 function plainTextParagraphs(paragraphs, value) {
   const runCount = paragraphs.reduce((count, paragraph) => count + paragraph.runs.length, 0);
   if (runCount === 0) {
-    const runs = Object.freeze([Object.freeze({ text: value })]);
-    return Object.freeze([Object.freeze({ runs, text: value })]);
+    const fresh = plainTableParagraphs(value);
+    if (!paragraphs.length) return fresh;
+    const first = Object.freeze({ ...paragraphs[0], text: value, runs: fresh[0].runs });
+    return Object.freeze([first, ...paragraphs.slice(1)]);
   }
   let runIndex = 0;
   let offset = 0;

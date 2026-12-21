@@ -32,10 +32,7 @@ export function writePptxTableGrid(entries, edit) {
   if (mergeChanged) {
     const matrix = tableCellMatrix(native);
     if (mergedText) writePptxMergedCellParagraphs(native, matrix, mergedText, profile);
-    for (const { row, column } of clearedCells) {
-      const cell = matrix[row][column];
-      if (firstChild(cell, 'txBody')) clearTableCell(cell, profile);
-    }
+    for (const { row, column } of clearedCells) clearTableCell(matrix[row][column], profile);
     for (const row of table.rows) for (const cell of row.cells) writeMerge(matrix[cell.row][cell.column], cell);
   }
   if (frameHeight !== undefined) {

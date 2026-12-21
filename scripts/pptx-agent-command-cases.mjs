@@ -417,7 +417,8 @@ export function registerPptxAgentCommandCases({scenario,cmd,batch,prepare,fromOr
   const layerStyle='{76A140E5-9A47-40FE-8E93-AEB739DBEB90}';
   for(const [id,operation] of [['PC-157','setTableCellStyle'],['PC-171','clearTableDirectStyle']]) {
     const keepBorder=operation==='setTableCellStyle';
-    scenario(id,'rtl76',cmd(operation,{...conditionalCell(0,4),...(keepBorder?{fill:null,marginLeft:null}:{})}),async ctx=>{
+    scenario(id,'rtl76',cmd(operation,{...conditionalCell(0,4),...(keepBorder
+      ? {fill:null,marginLeft:null,textDirection:'eastAsianVertical',verticalAlignment:'bottom'} : {})}),async ctx=>{
       const {cell,effective}=await inspectCell(ctx,0,4);
       const neighbor=await inspectCell(ctx,0,3);
       const {appearance}=await ctx.read({scope:'table',...conditionalTable});
@@ -429,8 +430,13 @@ export function registerPptxAgentCommandCases({scenario,cmd,batch,prepare,fromOr
       assert.equal(effective.text.color,'#FFFFFF');
       assert.equal(cell.borders?.bottom?.color,!ctx.changed||keepBorder?top.color:undefined);
       assert.equal(cell.marginLeft,ctx.changed&&keepBorder?undefined:12);
+      if (keepBorder) {
+        assert.equal(cell.textDirection,ctx.changed?'eastAsianVertical':undefined);
+        assert.equal(cell.verticalAlignment,ctx.changed?'bottom':'middle');
+      }
       assert.equal(neighbor.effective.fill.color,'#F2AD62');
-      return [cell.fill?.color,effective.fill.color,cell.marginLeft,cell.borders?.bottom?.color,appearance.styleId];
+      return [cell.fill?.color,effective.fill.color,cell.marginLeft,cell.borders?.bottom?.color,appearance.styleId,
+        cell.textDirection,cell.verticalAlignment];
     },prepare('rtl76',batch(
       cmd('setTableCellStyle',{...conditionalCell(0,4),marginLeft:12}),
       cmd('setTableCellPaint',{...conditionalCell(0,4),fill:{color:'#347882'},border:{target:'bottom',line:top}}))));

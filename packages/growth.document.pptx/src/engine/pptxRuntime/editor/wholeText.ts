@@ -37,7 +37,7 @@ export function planWholeText(ast, slide, input, entries) {
   }));
   // Exercise domain constraints (text style, color, point sizes, tab stops) in
   // typed DrawingML syntax without serializing or reading a target package.
-  createTextBody(paragraphs, profile);
+  const syntax = createTextBody(paragraphs, profile);
   const pending = {
     ...ast,
     ...(Object.keys(links).length ? { textLinks: { ...ast.textLinks, [slide.id]: links } } : {}),
@@ -48,7 +48,7 @@ export function planWholeText(ast, slide, input, entries) {
         Object.entries(assets).map(([path, asset]) => [path, asset.mimeType])) },
     } : {}),
   };
-  return { pending, paragraphs, links, assets };
+  return { pending, paragraphs, links, assets, syntax };
 }
 
 export function replaceDrawingText(ast, slide, command, entries) {

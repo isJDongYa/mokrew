@@ -64,10 +64,10 @@ import { editPptxShapeGeometry, isPptxShapeGeometryEdit } from './shapeAdjustmen
 import { importPptxPictureSlides } from './pictureSlideImport.js';
 import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
 import { editPptxAstAnimation, withPptxMediaTiming } from './interactiveAnimations.js';
-import { copyPptxTextBodies, editPptxAstTextRange, pptxCellTextRangeCommands, projectPptxCellTextRange } from './textRange.js';
+import { copyPptxTextBodies, editPptxAstTextRange, pptxCellTextRangeCommands, projectPptxCellTextRange, projectPptxLayoutMarkup } from './textRange.js';
 import { editPptxAstShapeTreeStructure } from '../ast/shapeTreeStructure.js';
 import { arrangePptxAstShapes } from '../ast/shapeArrangement.js';
-import { editPptxAstTableStructure, pptxTableGridDelta, withPptxSlideTable } from '../ast/tableStructure.js';
+import { editPptxAstTableStructure, pptxTableGridDelta, withPptxSlideTable, withTableCellText } from '../ast/tableStructure.js';
 import { pptxTableMarginInEmu, validatePptxTableTrackSizes } from '../presentation/tableTracks.js';
 import { editPptxAstLegacyComment } from '../ast/legacyComments.js';
 import { PPTX_DRAWING_ACTION_DEFAULTS, PPTX_RELATIVE_SHAPE_ACTIONS, readPptxActionSetting, localPptxFileAction } from '../ast/drawingAction.js';
@@ -817,10 +817,13 @@ function setTableCellText(ast, command, entries) {
     throw new Error('Use the native equation editor to change formulas in a table');
   }
   const prepared = planWholeText(ast, target.slide, command.paragraphs, entries);
-  const paragraphs = freezeParagraphs(prepared.paragraphs);
+  // Project the same typed syntax the compiler will write, keeping defaults out of the authored properties.
+  const { slide } = target;
+  const paragraphs = projectPptxLayoutMarkup(prepared.pending, slide, ast.textBodiesBySlide[slide.id],
+    slide.theme, entries, path => path).text(prepared.syntax).paragraphs;
   if (JSON.stringify(previous.textBody?.paragraphs ?? []) === JSON.stringify(paragraphs)) return noChange(ast);
   const edit = { kind: command.kind, slideId: command.slideId, shapeId: command.shapeId, cellId: command.cellId,
-    paragraphs, textLinks: prepared.links, textPictureAssets: prepared.assets };
+    paragraphs: freezeParagraphs(prepared.paragraphs), textLinks: prepared.links, textPictureAssets: prepared.assets };
   const update = updateTableCellText(prepared.pending, target, previous, paragraphs, command.kind, edit);
   return { ...update, textRelationshipsRemoved: paragraphsOwnRelationships(previous.textBody?.paragraphs ?? []),
     textRelationshipsAdded: paragraphsOwnRelationships(paragraphs) };
@@ -875,15 +878,9 @@ function setTableCellTextRange(ast, command) {
 
 function updateTableCellText(ast, target, previous, paragraphs, kind, edit) {
   const cellId = previous.id;
-  const text = paragraphs.map(({ text: paragraphText }) => paragraphText).join('\n');
   const rows = Object.freeze(target.element.rows.map((row) => Object.freeze({
     ...row,
-    cells: Object.freeze(row.cells.map((cell) => cell.id === cellId
-      ? Object.freeze({
-        ...cell, text,
-        textBody: Object.freeze({ ...(cell.textBody ?? {}), text, paragraphs }),
-      })
-      : cell)),
+    cells: Object.freeze(row.cells.map(cell => cell.id === cellId ? withTableCellText(cell, paragraphs) : cell)),
   })));
   const table = Object.freeze({ ...target.element, rows, meta: dirtyNodeMeta(target.element.meta) });
   const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, table));

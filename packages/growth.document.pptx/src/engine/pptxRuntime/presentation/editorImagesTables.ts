@@ -12,7 +12,7 @@ import {
   ensureTransform, setSolidFill, solidFillElement, removeFillChildren, distributeText, setElementText,
   validateParagraphs, insertBeforeNamedChildren, removeNode, elementChildren, firstChildInNamespace,
   firstChild, allDescendants, firstDescendant, attribute, elementText, validatedId, nonemptyString,
-  requiredBoolean,
+  requiredBoolean, paragraphElement,
 } from './editorXmlSupport.js';
 import {
   cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute,
@@ -87,6 +87,17 @@ export function applyPptxImageFillModeEdit(entries, command) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
+// A cell may have properties and extensions without a text body.
+function ensureCellTextBody(cell, profile) {
+  const body = firstChildInNamespace(cell, 'txBody', profile.drawingml);
+  if (body) return body;
+  const name = local => ooxmlName(cell.name.prefix, local, profile.drawingml);
+  const created = ooxmlElement(name('txBody'), [], [
+    ooxmlElement(name('bodyPr')), ooxmlElement(name('lstStyle')),
+  ]);
+  insertBeforeNamedChildren(cell, created, ['tcPr', 'extLst']);
+  return created;
+}
 
 export function applyPptxTableCellTextEdit(entries, command, writeLinks) {
   const context = slideEditContext(entries, command.slideId);
@@ -99,7 +110,9 @@ export function applyPptxTableCellTextEdit(entries, command, writeLinks) {
     .map((cell, columnIndex) => ({ cell, id: `${command.shapeId}:cell:${rowIndex}:${columnIndex}` })));
   const target = cells.find(({ id }) => id === cellId)?.cell;
   if (!target) throw new Error(`PPTX table cell was not found: ${cellId}`);
-  const textBody = firstChild(target, 'txBody');
+  const textBody = command.kind === 'presentation.setTableCellText'
+    ? ensureCellTextBody(target, context.inspection.profile)
+    : firstChildInNamespace(target, 'txBody', context.inspection.profile.drawingml);
   if (!textBody) throw new Error(`PPTX table cell has no text body: ${cellId}`);
   const oldLinks = referencedPptxRelationshipIds(textBody);
   if (command.kind === 'presentation.setTableCellCharacters' && command.replacements !== undefined) {
@@ -319,15 +332,7 @@ export function writePptxMergedCellParagraphs(table, matrix, change, profile) {
       return copy;
     });
   });
-  const origin = matrix[change.row][change.column];
-  let body = firstChild(origin, 'txBody');
-  if (!body) {
-    const a = profile.drawingml;
-    body = ooxmlElement(ooxmlName(origin.name.prefix, 'txBody', a), [], [
-      ooxmlElement(ooxmlName(origin.name.prefix, 'bodyPr', a)), ooxmlElement(ooxmlName(origin.name.prefix, 'lstStyle', a)),
-    ]);
-    insertBeforeNamedChildren(origin, body, ['tcPr', 'extLst']);
-  }
+  const body = ensureCellTextBody(matrix[change.row][change.column], profile);
   const firstParagraph = elementChildren(body, 'p')[0];
   const insertion = firstParagraph ? body.children.indexOf(firstParagraph) : body.children.length;
   body.children = body.children.filter(node => !originalParagraph(node));
@@ -379,18 +384,22 @@ function validateTablePasteValues(value) {
 }
 
 function setTableCellPlainText(cell, value, profile) {
-  const textBody = firstChild(cell, 'txBody');
-  if (!textBody) throw new Error('PPTX table cell has no text body');
+  const textBody = ensureCellTextBody(cell, profile);
   const textElements = allDescendants(textBody).filter(({ name }) => name.localName === 't');
   if (textElements.length === 0) {
-    replaceTextBodyParagraphs(textBody, [{ runs: [{ text: value }] }], profile);
+    const first = firstChildInNamespace(textBody, 'p', profile.drawingml);
+    const paragraph = { runs: [{ text: value }] };
+    if (!first) return replaceTextBodyParagraphs(textBody, [paragraph], profile);
+    // Retain the empty paragraph's own defaults, language and ending run properties.
+    const run = firstChild(paragraphElement(paragraph, profile), 'r');
+    setOoxmlAttribute(run, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
+    insertBeforeNamedChildren(first, run, ['endParaRPr']);
     return;
   }
   distributeText(textElements, value, textElements.map(elementText));
 }
 
 export function clearTableCell(cell, profile) {
-  const textBody = firstChild(cell, 'txBody');
-  if (!textBody) throw new Error('PPTX table cell has no text body');
-  replaceTextBodyParagraphs(textBody, [{ runs: [{ text: '' }] }], profile);
+  const textBody = firstChildInNamespace(cell, 'txBody', profile.drawingml);
+  if (textBody) replaceTextBodyParagraphs(textBody, [{ runs: [{ text: '' }] }], profile);
 }

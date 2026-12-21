@@ -273,3 +273,59 @@ for (const [row,position] of [[0,'before'],[0,'after'],[1,'before'],[2,'before']
     } finally {doc.close()}
   });
 }
+
+for (const action of ['write','paste','merge','insert']) {
+  test('Table cells without a text body or a run survive '+action+' and cold edits', () => {
+    const file = sources.P052, parts = unzipSync(readFileSync(join(fixtures,file)));
+    const empty = '<a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="zh-CN" altLang="en-US"/></a:p></a:txBody>';
+    let index = 0;
+    parts[part] = Buffer.from(Buffer.from(parts[part]).toString().replace(/<a:tc><a:txBody>.*?<\/a:txBody>/gu,
+      original => ++index===1 ? '<a:tc>' : index===2 ? '<a:tc>'+empty : original));
+    const doc = open(file,zipSync(parts));
+    const cell = (r,c) => table(doc).rows[r].cells[c];
+    const edit = (kind,fields) => change(doc,{kind:'presentation.'+kind,...target(doc),...fields});
+    try {
+      const a = cell(0,0).id, b = cell(0,1).id;
+      const language = {language:'zh-CN',alternativeLanguage:'en-US'};
+      assert.equal(cell(0,0).textBody.paragraphs.length,0);
+      assert.deepEqual(cell(0,1).textBody.paragraphs[0].endParagraphRunProperties,language);
+      assert.throws(()=>doc.preflight({kind:'presentation.setTableCellCharacters',...target(doc),cellId:a,
+        replacements:[{paragraphIndex:0,runIndex:0,expected:'',text:'X'}]}),/editable text run/u);
+      const fill = cell(0,0).fill;
+      if (action==='write') {
+        edit('setTableCellText',{cellId:a,paragraphs:[{runs:[{text:'X'}]}]});
+        edit('setTableCellText',{cellId:b,paragraphs:[{runs:[{...language,text:'Y'}],endParagraphRunProperties:language}]});
+      } else if (action==='paste') {
+        edit('pasteTableRange',{startCellId:a,values:[['X','Y']]});
+      } else if (action==='merge') {
+        const donor = cell(0,2).text;
+        edit('mergeTableCells',{startCellId:a,endCellId:cell(0,2).id});
+        assert.equal(cell(0,0).text,donor);
+        edit('splitTableCell',{cellId:a});
+      } else {
+        edit('insertTableRow',{referenceRowId:table(doc).rows[0].id,position:'after'});
+        edit('insertTableColumn',{referenceColumnId:table(doc).columns[0].id,position:'after'});
+        assert.equal(cell(1,1).text,'');
+      }
+      assert.deepEqual(cell(0,0).fill,fill);
+      if (action==='write'||action==='paste') {
+        assert.deepEqual(cell(0,1).textBody.paragraphs[0].endParagraphRunProperties,language);
+        assert.equal(cell(0,0).textBody.paragraphs[0].runs[0].id,'run:0');
+        edit('setTableCellCharacters',{cellId:a,replacements:[{paragraphIndex:0,runIndex:0,expected:'X',text:'XY'}]});
+      }
+      const output = doc.serialize();
+      const cold = open(file,output);
+      try {
+        assert.deepEqual(table(cold).rows,table(doc).rows);
+        assert.deepEqual(read(cold).cells,read(doc).cells);
+        if(action==='write'||action==='paste') {
+          const native = Buffer.from(unzipSync(output)[part]).toString().split('<a:tc>')[1].split('</a:tc>')[0];
+          assert.match(native,/^<a:txBody>.*<a:t>XY<\/a:t>.*<\/a:txBody><a:tcPr /u);
+          change(cold,{kind:'presentation.setTableCellCharacters',...target(cold),cellId:a,
+            replacements:[{paragraphIndex:0,runIndex:0,expected:'XY',text:'XYZ'}]});
+          assert.equal(table(cold).rows[0].cells[0].text,'XYZ');
+        }
+      } finally {cold.close()}
+    } finally {doc.close()}
+  });
+}

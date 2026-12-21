@@ -165,9 +165,8 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
     });
     const paragraphs = content.flatMap(cell => cell.textBody.paragraphs).map(mergedParagraph);
     if (paragraphs.length) {
-      const text = paragraphs.map(paragraph => paragraph.text).join('\n');
       const cells = [...rows[top].cells];
-      cells[left] = Object.freeze({ ...origin, text, textBody: Object.freeze({ ...origin.textBody, text, paragraphs: Object.freeze(paragraphs) }) });
+      cells[left] = withTableCellText(origin, Object.freeze(paragraphs));
       rows[top] = Object.freeze({ ...rows[top], cells: Object.freeze(cells) });
       mergedText = Object.freeze({ row: top, column: left,
         donors: Object.freeze(content.map(({ row, column }) => Object.freeze({ row, column }))),
@@ -465,18 +464,27 @@ function mergedParagraph(paragraph, index) {
   return Object.freeze({ ...paragraph, id, runs });
 }
 
-const blankParagraphs = Object.freeze([Object.freeze({
-  id: 'paragraph:0', level: 0, alignment: 'left', text: '',
-  runs: Object.freeze([Object.freeze({ id: 'run:0', text: '' })]),
-  endParagraphRunProperties: Object.freeze({}),
-})]);
+const emptyProperties = Object.freeze({});
+
+export function withTableCellText(cell, paragraphs) {
+  const text = paragraphs.map(paragraph => paragraph.text).join('\n');
+  return Object.freeze({ ...cell, text,
+    textBody: Object.freeze({ properties: emptyProperties, ...cell.textBody, text, paragraphs }),
+  });
+}
+
+export function plainTableParagraphs(text) {
+  return Object.freeze([Object.freeze({
+    id: 'paragraph:0', level: 0, alignment: 'left', text,
+    runs: Object.freeze([Object.freeze({ id: 'run:0', text })]),
+    endParagraphRunProperties: emptyProperties,
+  })]);
+}
+
+const blankParagraphs = plainTableParagraphs('');
 
 function blankCell(cell) {
-  return Object.freeze({
-    ...cell,
-    text: '',
-    ...(cell.textBody ? { textBody: Object.freeze({ ...cell.textBody, paragraphs: blankParagraphs, text: '' }) } : {}),
-  });
+  return cell.textBody?.properties ? withTableCellText(cell, blankParagraphs) : cell;
 }
 
 function resetMergeState(cell) {
