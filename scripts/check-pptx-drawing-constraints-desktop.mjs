@@ -154,6 +154,24 @@ export async function checkPptxDrawingConstraintsDesktop(context) {
   assert.ok(near(lineAngle, -165, .001));
   assert.ok(connector.flipHorizontal && connector.flipVertical);
 
+  const axes = [];
+  shapeIds.add(connector.id);
+  for (const [dx,dy,mods] of [[-135,0,0],[0,121,8]]) {
+    await arm('连接线', 'connector');
+    const before = await status();
+    const drag = await start([.78,.28]);
+    await drag.move(dx,dy,mods);
+    await preview(box => near(Math.abs(box.angle), dx ? 180 : 90, .01));
+    await drag.release(dx,dy,mods);
+    const axis = await commit(before,shapeIds,item => item.type === 'connector');
+    assert.equal(axis.bounds[dx ? 'height' : 'width'], 0);
+    assert.ok(axis.bounds[dx ? 'width' : 'height'] > 0);
+    assert.equal(Boolean(axis.flipHorizontal), dx < 0);
+    assert.equal(Boolean(axis.flipVertical), dy < 0);
+    shapeIds.add(axis.id);
+    axes.push(axis);
+  }
+
   const beforeCancel = await status();
   await arm('矩形');
   const canceled = await start([.95, .72]);
@@ -165,7 +183,7 @@ export async function checkPptxDrawingConstraintsDesktop(context) {
   await canceled.release(104, -100, 9);
   await absent();
   assert.equal((await status()).revision, beforeCancel.revision);
-  assert.equal((await deck()).slides[0].elements.length, initial.slides[0].elements.length + 3);
+  assert.equal((await deck()).slides[0].elements.length, initial.slides[0].elements.length + 3 + axes.length);
 
   await saveDocument();
   const saved = unzipSync(readFileSync(file));
@@ -175,7 +193,7 @@ export async function checkPptxDrawingConstraintsDesktop(context) {
   await reopenSavedOffice(fixture, paper);
   await edit();
   assert.equal((await deck()).slides[0].layout.partPath, initial.slides[0].layout.partPath);
-  const authored = [rectangle, ellipse, connector];
+  const authored = [rectangle, ellipse, connector, ...axes];
   for (const item of authored) {
     const reopened = await drawing(item.id);
     assert.deepEqual(reopened.bounds, item.bounds);
@@ -187,6 +205,21 @@ export async function checkPptxDrawingConstraintsDesktop(context) {
   for (const item of authored) {
     const target = `${stage} [data-presentation-shape="${item.id}"]`;
     await wait(target, 'play a saved drawing on the actual stage');
+    if (axes.includes(item)) {
+      const path = target + ' > .office-slide-geometry > path';
+      await wait(path, 'show the new line on its original axis');
+      const [a,b] = await evaluate(`(() => {
+        const p = ${ui(path)}, m = p.getScreenCTM();
+        return [0,p.getTotalLength()].map(t => { const {x,y} = p.getPointAtLength(t).matrixTransform(m); return {x,y} });
+      })()`);
+      const { x, y, width, height } = item.bounds;
+      const screen = (x,y) => ({ x: slide.left + x * slide.width / initial.slideSize.width,
+        y: slide.top + y * slide.height / initial.slideSize.height });
+      const from = screen(x + width, y), to = screen(x, y + height);
+      for (const [actual,expected] of [[a,from],[b,to]]) assert.ok(Math.hypot(actual.x - expected.x, actual.y - expected.y) < 1);
+      assert.ok(Math.abs(width ? a.y - b.y : a.x - b.x) < .02);
+      continue;
+    }
     const displayed = await box(target);
     assert.ok(near((displayed.left - slide.left) / slide.width, item.bounds.x / initial.slideSize.width, .001));
     assert.ok(near(displayed.width / slide.width, item.bounds.width / initial.slideSize.width, .001));

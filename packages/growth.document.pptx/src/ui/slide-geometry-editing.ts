@@ -3,6 +3,7 @@ import type { SlideEditorCursor } from './slide-editor-host.js';
 import type { SceneBindings } from './slide-scene.js';
 import { mountSlideAdjustmentHandles, mountSlideResizeHandles } from './slide-canvas-controls.js';
 import { mountSlideMove, mountSlideRotate } from './slide-canvas-geometry.js';
+import type { SlideDrawingLocations } from './slide-selection-transform.js';
 import { mountSlideConnectorHandles } from './slide-connector-controls.js';
 import { mountSlidePathPoints, type SlidePathFocus } from './slide-path-point-controls.js';
 import { slideTableResizeCommand, slideTableResizeMinimum } from './slide-table-resize.js';
@@ -10,6 +11,7 @@ import { slideTableResizeCommand, slideTableResizeMinimum } from './slide-table-
 type Target = Parameters<SceneBindings['text']>[0];
 type PathTarget = { slideId: unknown; shapeId: string; selection?: SlidePathFocus };
 type Canvas = {
+  drawings: SlideDrawingLocations;
   slide: Fields;
   surface: HTMLElement;
   size: { width: number; height: number };
@@ -117,7 +119,7 @@ export function createSlideGeometryEditing(cursor: SlideEditorCursor, host: Host
           rotation => cursor.edit({ ...transform, bounds: rect, rotation }));
       }
     }
-    if (vector && lineShape) void mountSlideConnectorHandles(app, node, surface, vector, shape, slide, size, signal,
+    if (vector && lineShape) void mountSlideConnectorHandles(app, node, surface, vector, shape, canvas.drawings, size, signal,
       edit => host.submit({ ...edit, ...address }));
     if (vector) void mountSlideAdjustmentHandles(app, node, vector, shape, signal, (handle, values) =>
       host.submit({ kind: 'presentation.setShapeAdjustment', ...address, handle, values }));

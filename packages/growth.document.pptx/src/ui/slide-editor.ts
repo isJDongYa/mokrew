@@ -61,7 +61,7 @@ import { createSlideGeometryEditing } from './slide-geometry-editing.js';
 import { openSlidePictureCompression } from './slide-picture-compression.js';
 import { startSlidePictureCrop } from './slide-picture-crop.js';
 import { openSlideNotesPage, openSlidePrintPreview } from './slide-print-view.js';
-import { mountSlideSelectionFrame } from './slide-selection-transform.js';
+import { mountSlideSelectionFrame, slideDrawingLocations } from './slide-selection-transform.js';
 import { paintSlideTableRange, selectedSlideTable, slideTableRange } from './slide-table-selection.js';
 import type { TablePen } from './slide-table-tools.js';
 import { createPresentationMedia } from './slide-media-frame.js';
@@ -491,6 +491,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
     const { width, height } = slideDimensions(base, item);
     const resourceUrl = work?.url ?? pictureUrl;
     const slides = list(base.slides);
+    const drawings = editingSignal && session.document?.mode === 'edit'
+      ? slideDrawingLocations(list(item.elements), { width, height }) : undefined;
     const markersByShape = new Map<string, { id: string; order: number }[]>();
     if (documentSurface && session.document?.mode === 'edit' && !panes.master) {
       for (const [index, effect] of list(item.animations).entries()) {
@@ -638,8 +640,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
           const animationMarkers = markersByShape.get(text(shape.id));
           if (animationMarkers) mountSlideAnimationMarkers(app, node, animationMarkers, animationId =>
             slideAnimations.select(animationId, text(shape.id)));
-          if (editingSignal) syncResizeHandles = slideGeometry.mount(target, {
-            slide: item, surface, size: { width, height }, settings: obj(base.viewProperties),
+          if (editingSignal && drawings) syncResizeHandles = slideGeometry.mount(target, {
+            drawings, slide: item, surface, size: { width, height }, settings: obj(base.viewProperties),
             signal: editingSignal, master: !!panes.master,
           });
         }
@@ -649,7 +651,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     });
     if (documentSurface) syncFontWarning();
     if (!thumbnail && !presenting && session.document?.mode === 'edit') {
-      if (editingSignal) {
+      if (editingSignal && drawings) {
         const placeTextBox = (bounds: SlideTextBoxBounds, recovery?: FailedSlideText, vertical=false) => {
           if (surface !== currentSlideSurface() || session.document?.mode !== 'edit' || panes.master || editingSignal.aborted) return;
           currentSlideInlineEditor()?.finish();
@@ -669,6 +671,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
         mountSlideCanvasTouch(surface, editingSignal, active);
         slideHoverReset.set(surface, mountSlideCanvasHover(surface, editingSignal, active));
         slideSelectionFrames.set(surface, mountSlideSelectionFrame(app, surface, item, { width, height }, editingSignal, {
+          drawings,
           active: () => active() && session.document?.mode === 'edit' && !panes.master
             && surface === currentSlideSurface() && surface.dataset.documentRevision === String(session.document.revision)
             && !pages.sorting && !slidePlayer.active?.dialog.open,

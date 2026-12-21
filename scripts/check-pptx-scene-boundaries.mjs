@@ -192,6 +192,41 @@ async function run(){
             redo:true,filename,output:sha(actual),reopened:fresh,invalidParts});
         }finally{cold.close()}
       }
+      if(index){
+        const slideId=slide(doc).id;
+        const move={kind:'presentation.setConnectorConnections',slideId,shapeId:'4',endConnection:null};
+        const create={kind:'presentation.addConnector',slideId,shapeId:'5',preset:'straightConnector1'};
+        const {x,y}=vertical;
+        const box={x,y,width:820000,height:0};
+        report.forbidden.push(guard({...move,endPoint:{x,y}},/line must/),
+          guard({...create,bounds:{...box,width:0}},/line must/),
+          guard({...create,preset:'bentConnector3',bounds:box},/positive/));
+        const geometry=book=>slide(book).elements.map(({id,bounds,flipHorizontal,flipVertical})=>
+          ({id,bounds,h:!!flipHorizontal,v:!!flipVertical}));
+        report.axes=[];
+        for(const [command,expected] of [
+          [{...move,endPoint:{x,y:y-250000}},{id:'4',bounds:{x,y:y-250000,width:0,height:250000},h:false,v:true}],
+          [{...move,endPoint:{x:x-820000,y}},{id:'4',bounds:{...box,x:x-820000},h:true,v:false}],
+          [{...move,endPoint:{x:x+820000,y:y+1}},{id:'4',bounds:{...box,height:1},h:false,v:false}],
+          [{...create,bounds:box},{id:'5',bounds:box,h:false,v:false}],
+        ]){
+          const before=geometry(doc),base={baseRevision:doc.state().revision};
+          assert.ok(doc.preflight(command,base).changed);
+          assert.deepEqual(geometry(doc),before);
+          assert.ok(doc.apply(command,base).changed);
+          const after=geometry(doc);
+          assert.deepEqual(after.at(-1),expected);
+          if(expected.id==='5')assert.deepEqual(after[0],before[0]);
+          assert.ok(doc.undo());assert.deepEqual(geometry(doc),before);
+          assert.ok(doc.redo());assert.deepEqual(geometry(doc),after);
+          const bytes=doc.serialize(),cold=open(name,bytes);
+          try{
+            assert.deepEqual(geometry(cold),after);
+            assert.equal((await cold.validateSchema({})).invalidParts,0);
+            report.axes.push({command,after,digest:sha(bytes)});
+          }finally{cold.close()}
+        }
+      }
     }finally{doc.close()}
     assert.equal(sha(readFileSync(join(fixture,name))),original);
     assert.equal(build,sha(readFileSync(treeLock)));

@@ -115,8 +115,8 @@ function createPptxFreeformMarkup(profile, shapeId, bounds, command) {
 }
 
 export function createPptxConnectorMarkup(profile, shapeId, command, start, end) {
-  const bounds = validateBounds(command.bounds);
   const preset = nonemptyString(command.preset, 'preset');
+  const bounds = validateBounds(command.bounds, preset === 'straightConnector1');
   if (!INSERTABLE_CONNECTOR_PRESETS.has(preset)) throw new TypeError(`PPTX connector preset is unsupported: ${preset}`);
   const p = profile.presentationml;
   const properties = drawingProperties(profile, bounds, preset);

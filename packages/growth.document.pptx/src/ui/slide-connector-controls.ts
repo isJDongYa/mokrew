@@ -1,11 +1,13 @@
 import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
+import type { SlideDrawingLocations } from './slide-selection-transform.js';
+import { pointInParent } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
-import { slideShapeBounds, slideTargets, suppressSlideGestureClick } from './slide-canvas-controls.js';
+import { slideShapeBounds, suppressSlideGestureClick } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -27,7 +29,7 @@ export function previewFollowingSlideConnectors(canvas: HTMLElement, moving?: Re
 }
 
 export async function mountSlideConnectorHandles(app: Workbench, node: HTMLElement, canvas: HTMLElement, vector: SVGSVGElement,
-  shape: Fields, slide: Fields, size: { width: number; height: number }, signal: AbortSignal, commit: (command: Fields) => void): Promise<void> {
+  shape: Fields, drawings: SlideDrawingLocations, size: { width: number; height: number }, signal: AbortSignal, commit: (command: Fields) => void): Promise<void> {
   const locks = object(shape.locks);
   if (locks.noMove || locks.noResize || locks.noRot || locks.noChangeAspect || locks.noEditPoints) return;
   const { resolveDrawingShapeGeometry } = await import('@mokrew/document/drawing/shape-geometry-core');
@@ -49,7 +51,8 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
     return typeof link.shapeId === 'string' && typeof link.index === 'number' ? { shapeId: link.shapeId, index: link.index } : null;
   };
   const links = { start: connection(shape.startConnection), end: connection(shape.endConnection) };
-  const peers = new Map(slideTargets(records(slide.elements)).map(({ shape }) => [stringValue(shape.id), shape]));
+  const location = drawings.get(stringValue(shape.id));
+  if (!location || location.shape !== shape) return;
   const parentToLocal = ({ bounds, rotation, flipHorizontal, flipVertical }: DrawingTransform) =>
     new DOMMatrix().translate(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
       .rotate(rotation ?? 0).scale(flipHorizontal ? -1 : 1, flipVertical ? -1 : 1)
@@ -81,7 +84,7 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
   }
   const attachedSite = (edge: Endpoint, drafts?: ReadonlyMap<HTMLElement, DrawingTransform>) => {
     const link = links[edge];
-    const peer = link && peers.get(link.shapeId);
+    const peer = link && drawings.get(link.shapeId)?.shape;
     return peer && link ? sites(peer, link.index, drafts)[0] : undefined;
   };
   const screenSite = (site: Site) => {
@@ -107,7 +110,7 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
     const first = new DOMPoint(start.x, start.y).matrixTransform(inverse);
     const last = new DOMPoint(end.x, end.y).matrixTransform(inverse);
     if (![first.x, first.y, last.x, last.y].every(Number.isFinite)) return;
-    const fixed = fitDrawingLine(first, last, inverted);
+    const fixed = fitDrawingLine(first, last, inverted, 0);
     const { x, y, width, height } = fixed.bounds;
     const rotation = new DOMMatrix().translate(-paper.left, -paper.top).multiply(parent)
       .translate(x + (fixed.flipHorizontal ? width : 0), y + (fixed.flipVertical ? height : 0))
@@ -159,7 +162,7 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
     handle.setAttribute('aria-label', label);
     const link = links[edge];
     if (link) {
-      const name = stringValue(peers.get(link.shapeId)?.name) || link.shapeId;
+      const name = stringValue(drawings.get(link.shapeId)?.shape.name) || link.shapeId;
       handle.dataset.connectorAttached = '';
       handle.setAttribute('aria-description', officeLabel(app, [`已连接到 ${name}`, `Connected to ${name}`]));
     }
@@ -169,9 +172,13 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
       start.preventDefault();
       start.stopPropagation();
       const fixed = edge === 'start' ? 'end' : 'start';
-      const original = endpointAt(edge), opposite = endpointAt(fixed);
-      if (!original || !opposite || !parentToScreen()) return;
-      const candidates = connector ? [...peers.values()].flatMap(peer => sites(peer)) : [];
+      const paper = canvas.getBoundingClientRect();
+      if (!paper.width || !paper.height) return;
+      // The rendered SVG can be wider than an axis-aligned line. Only project the pointer displacement.
+      const anchor = pointInParent(authored, local[fixed]);
+      const opposite = location.toPage.transformPoint(anchor);
+      const original = location.toPage.transformPoint(pointInParent(authored, local[edge]));
+      const candidates = connector ? [...drawings.values()].flatMap(peer => sites(peer.shape)) : [];
       const overlay = element('div', 'office-slide-connector-sites');
       const dots = candidates.map(site => {
         const dot = element('span', 'office-slide-connection-site');
@@ -181,21 +188,21 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
         overlay.append(dot);
         return dot;
       });
-      const paperPoint = (point: Point) => {
-        const paper = canvas.getBoundingClientRect();
-        return { x: (point.x - paper.left) * size.width / paper.width, y: (point.y - paper.top) * size.height / paper.height };
-      };
-      const screenPoint = (point: Point) => {
-        const paper = canvas.getBoundingClientRect();
-        return { x: paper.left + point.x * paper.width / size.width, y: paper.top + point.y * paper.height / size.height };
-      };
+      const screenPoint = (point: Point) => ({
+        x: paper.left + point.x * paper.width / size.width, y: paper.top + point.y * paper.height / size.height,
+      });
+      const fixedScreen = screenPoint(opposite);
       const measure = (pointer: PointerEvent, shift = pointer.shiftKey) => {
-        const free = { x: pointer.clientX - start.clientX + original.x, y: pointer.clientY - start.clientY + original.y };
-        let point = straight && shift ? screenPoint(snapDrawingLineEndpoint(paperPoint(opposite), paperPoint(free))) : free;
+        const raw = {
+          x: original.x + (pointer.clientX - start.clientX) * size.width / paper.width,
+          y: original.y + (pointer.clientY - start.clientY) * size.height / paper.height,
+        };
+        const free = screenPoint(raw);
+        const documentPoint = straight && shift ? snapDrawingLineEndpoint(opposite, raw) : raw;
+        let point = screenPoint(documentPoint);
         let reference: Reference | null = null;
         let closest = 16;
         let active = -1;
-        const paper = canvas.getBoundingClientRect();
         candidates.forEach((site, index) => {
           const at = screenSite(site);
           if (!at) return;
@@ -210,14 +217,14 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
           reference = site.reference;
         });
         dots.forEach((dot, index) => dot.classList.toggle('office-active-connection-site', index === active));
-        return { point, reference };
+        return { point, reference, documentPoint };
       };
       if (candidates.length) canvas.append(overlay);
       measure(start);
       let pointer = start, moved = false;
       const paintPointer = (pointer: PointerEvent, shift = pointer.shiftKey) => {
         const { point } = measure(pointer, shift);
-        paint(edge === 'start' ? point : opposite, edge === 'end' ? point : opposite);
+        paint(edge === 'start' ? point : fixedScreen, edge === 'end' ? point : fixedScreen);
       };
       trackPointer(start, signal, (event, preview) => {
         pointer = event;
@@ -229,18 +236,15 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
         overlay.remove();
         if (moved && start.isTrusted) suppressSlideGestureClick(start.pointerId);
         if (!finish || !moved) return;
-        const { point, reference } = measure(finish);
+        const { documentPoint, reference } = measure(finish);
         if (connector) {
-          const { x, y } = paperPoint(point);
+          const { x, y } = documentPoint;
           const free = reference ? {} : { [edge + 'Point']: { x: Math.round(x), y: Math.round(y) } };
           commit({ kind: 'presentation.setConnectorConnections', startConnection: edge === 'start' ? reference : links.start,
             endConnection: edge === 'end' ? reference : links.end, ...free });
         } else {
-          const matrix = parentToScreen()?.inverse();
-          if (!matrix) return;
-          const first = edge === 'start' ? point : opposite, last = edge === 'end' ? point : opposite;
-          const next = fitDrawingLine(new DOMPoint(first.x, first.y).matrixTransform(matrix),
-            new DOMPoint(last.x, last.y).matrixTransform(matrix), inverted);
+          const moving = location.fromPage.transformPoint(documentPoint);
+          const next = fitDrawingLine(edge === 'start' ? moving : anchor, edge === 'end' ? moving : anchor, inverted, 0);
           if (Object.values(next.bounds).every(Number.isSafeInteger)) commit({ kind: 'presentation.setShapeTransform', ...next });
         }
       }, undefined, (event, preview) => {

@@ -26,7 +26,9 @@ type Location = {
   toPage: DOMMatrix; fromPage: DOMMatrix; orientation: DOMMatrix;
 };
 type Member = Location & { node: HTMLElement; line: boolean };
+export type SlideDrawingLocations = ReadonlyMap<string, Location>;
 type Options = {
+  drawings: SlideDrawingLocations;
   active: () => boolean;
   begin: () => void;
   commit: (commands: Fields) => Promise<void>;
@@ -44,7 +46,7 @@ const straightLine = (shape: Fields) => isStraightDrawingLinePreset(object(shape
 const canRefitLine = (shape: Fields) =>
   straightLine(shape) && !requiresRatio(shape) && !object(shape.locks).noResize && !object(shape.locks).noRot;
 
-function locations(shapes: Fields[], size: Size): Map<string, Location> {
+export function slideDrawingLocations(shapes: Fields[], size: Size): SlideDrawingLocations {
   const result = new Map<string, Location>();
   function visit(models: Fields[], frame: DrawingFrame, parent: Box, axisRatio: number): void {
     if (!frame.toPage || !frame.fromPage) return;
@@ -95,9 +97,8 @@ function transformMember(member: Member, page: DOMMatrix): Draft {
     const axes = basis.scale(shape.flipHorizontal ? -1 : 1, shape.flipVertical ? -1 : 1);
     const x = (axes.a * before.width + axes.c * before.height * (inverse ? -1 : 1)) / 2;
     const y = (axes.b * before.width + axes.d * before.height * (inverse ? -1 : 1)) / 2;
-    const fitted = fitDrawingLine({ x: center.x - x, y: center.y - y }, { x: center.x + x, y: center.y + y }, inverse);
-    const width = Math.round(2 * Math.abs(x)), height = Math.round(2 * Math.abs(y));
-    if (width || height) return { ...fitted, bounds: { ...fitted.bounds, width, height } };
+    const fitted = fitDrawingLine({ x: center.x - x, y: center.y - y }, { x: center.x + x, y: center.y + y }, inverse, 0);
+    if (fitted.bounds.width || fitted.bounds.height) return fitted;
   }
   const width = before.width === 0 ? 0 : Math.max(1, Math.round(before.width * horizontalLength(basis)));
   const height = before.height === 0 ? 0 : Math.max(1, Math.round(before.height * verticalLength(basis)));
@@ -112,7 +113,7 @@ function canScaleGroupOnOneAxis(shape: Fields): boolean {
     && Math.abs(Math.sin(numeric(child.rotation) * degree)) < 1e-7 && canScaleGroupOnOneAxis(child));
 }
 
-function selectionPolicy(members: Member[], known: ReadonlyMap<string, Location>, roots: string[]) {
+function selectionPolicy(members: Member[], known: SlideDrawingLocations, roots: string[]) {
   if (!members.length || members.length !== roots.length) {
     const missing: Caption = ['选区包含没有可编辑尺寸的对象', 'A selected drawing has no editable size'];
     return { resize: missing, rotate: missing };
@@ -245,7 +246,7 @@ function resizeGesture(box: Box, direction: SlideResizeDirection, start: Pointer
 export function mountSlideSelectionFrame(app: Workbench, paper: HTMLElement, slide: Fields, size: Size, signal: AbortSignal,
   options: Options): (nodes: HTMLElement[], primary?: string) => void {
   const models = records(slide.elements);
-  const known = locations(models, size);
+  const known = options.drawings;
   const frame = element('div', 'office-slide-selection-frame');
   frame.setAttribute('role', 'group');
   frame.setAttribute('aria-label', officeLabel(app, ['多对象选区', 'Multiple drawings']));

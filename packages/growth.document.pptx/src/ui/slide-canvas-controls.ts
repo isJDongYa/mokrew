@@ -81,8 +81,8 @@ export function mountSlideDrawingTool(paper: HTMLElement, size: { width: number;
       const defaultWidth = drawing.kind === 'table' ? rect.width * .45 : drawing.kind === 'textBox' ? 180 : 110;
       const defaultHeight = drawing.kind === 'table' ? rect.height * .35 : drawing.kind === 'textBox' ? 40 : 65;
       const factor = centered ? 2 : 1;
-      const width = click ? Math.min(rect.width, defaultWidth) : Math.max(constrained ? 1 / scaleX : 1, factor * Math.abs(deltaX));
-      const height = click ? Math.min(rect.height, defaultHeight) : Math.max(constrained ? 1 / scaleY : 1, factor * Math.abs(deltaY));
+      const width = click ? Math.min(rect.width, defaultWidth) : Math.max(straight ? 0 : constrained ? 1 / scaleX : 1, factor * Math.abs(deltaX));
+      const height = click ? Math.min(rect.height, defaultHeight) : Math.max(straight ? 0 : constrained ? 1 / scaleY : 1, factor * Math.abs(deltaY));
       const left = fromX + (centered ? -width / 2 : click ? 0 : Math.min(0, deltaX));
       const top = fromY + (centered ? -height / 2 : click ? 0 : Math.min(0, deltaY));
       return {
@@ -115,10 +115,11 @@ export function mountSlideDrawingTool(paper: HTMLElement, size: { width: number;
       if (start.isTrusted) suppressSlideGestureClick(start.pointerId);
       if (!event || drawing !== tool()) return;
       const box = geometry(event);
-      insert(drawing, {
-        x: Math.round(box.x * scaleX), y: Math.round(box.y * scaleY),
-        width: Math.max(1, Math.round(box.width * scaleX)), height: Math.max(1, Math.round(box.height * scaleY)),
-      }, { flipHorizontal: box.flipHorizontal, flipVertical: box.flipVertical });
+      const width = Math.max(straight ? 0 : 1, Math.round(box.width * scaleX));
+      const height = Math.max(straight ? 0 : 1, Math.round(box.height * scaleY));
+      if (!width && !height) { cancel(); return }
+      insert(drawing, { x: Math.round(box.x * scaleX), y: Math.round(box.y * scaleY), width, height },
+        { flipHorizontal: width > 0 && box.flipHorizontal, flipVertical: height > 0 && box.flipVertical });
     }, () => {
       if (drawing === tool()) cancel();
     }, (event, preview) => {

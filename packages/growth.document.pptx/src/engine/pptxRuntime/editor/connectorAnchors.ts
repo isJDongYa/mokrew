@@ -143,7 +143,7 @@ function fitConnector(connector: Location, locations: ReadonlyMap<string, Locati
   const shape = connector.shape;
   const first = attachment(locations, connector, start) ?? startPoint ?? pointInParent(shape, { x: 0, y: 0 });
   const last = attachment(locations, connector, end) ?? endPoint ?? pointInParent(shape, { x: shape.bounds.width, y: shape.bounds.height });
-  return fitDrawingLine(first, last);
+  return fitDrawingLine(first, last, false, 0);
 }
 
 export function editPptxConnectorAnchors(ast: Ast, command: Command) {

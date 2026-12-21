@@ -198,15 +198,42 @@ export async function checkPptxLineEndpointsDesktop(context) {
   await until(async () => (await drawing('4')).bounds.y === translated.bounds.y, 'restore the same native zero-height line');
   await paintFirst();
 
-  const [currentMid] = await points(horizontal, [.5]);
-  const clickBody = await centerHit(currentMid);
-  assert.ok(clickBody);
-  await mouse('mousePressed', clickBody);
-  await mouse('mouseReleased', clickBody);
-  const flatHandle = flatShape + ' [data-connector-end="end"]';
-  await wait(flatHandle, 'keep the end of a zero-height line directly editable');
-  const hitbox = await box(flatHandle);
-  const endpointAt = { x: hitbox.left + hitbox.width / 2, y: hitbox.top + hitbox.height / 2 };
+  const selectFlatEnd = async () => {
+    const [currentMid] = await points(horizontal, [.5]);
+    const clickBody = await centerHit(currentMid);
+    assert.ok(clickBody);
+    await mouse('mousePressed', clickBody);
+    await mouse('mouseReleased', clickBody);
+    const flatHandle = flatShape + ' [data-connector-end="end"]';
+    await wait(flatHandle, 'keep the end of a zero-height line directly editable');
+    const hitbox = await box(flatHandle);
+    return { x: hitbox.left + hitbox.width / 2, y: hitbox.top + hitbox.height / 2 };
+  };
+  const right = await selectFlatEnd();
+  const [anchor] = await points(horizontal);
+  const reversedEnd = { x: anchor.x - 88, y: right.y };
+  await mouse('mousePressed', right, 8);
+  await mouse('mouseMoved', reversedEnd, 8);
+  await wait(surface + ' .office-slide-connector-preview path', 'preview the end across the fixed start');
+  await mouse('mouseReleased', reversedEnd, 8);
+  const reversed = await until(async () => {
+    const item = await drawing('4');
+    return item.flipHorizontal && item;
+  }, 'reverse the native horizontal connector');
+  await paintFirst();
+  assert.equal(reversed.bounds.height, 0);
+  assert.equal(reversed.bounds.y, translated.bounds.y);
+  assert.equal(reversed.bounds.x + reversed.bounds.width, translated.bounds.x);
+  const [fixed, dragged] = await points(horizontal);
+  assert.ok(distance(fixed, anchor) < .1 && distance(dragged, reversedEnd) < 1);
+  await shot('pptx-062-horizontal-line-reversed');
+  for (const [action,expected] of [['撤销',translated],['重做',reversed],['撤销',translated]]) {
+    await history(action);
+    await until(async () => !!(await drawing('4')).flipHorizontal === !!expected.flipHorizontal, 'restore connector direction');
+    await paintFirst();
+    assert.deepEqual((await drawing('4')).bounds, expected.bounds);
+  }
+  const endpointAt = await selectFlatEnd();
   const endAt = { x: endpointAt.x - 9, y: endpointAt.y + 48 };
   await mouse('mousePressed', endpointAt);
   await mouse('mouseMoved', endAt);
@@ -244,7 +271,7 @@ export async function checkPptxLineEndpointsDesktop(context) {
     copyFileSync(flatPath, join(savedChecklistSamples, 'pptx-062-horizontal-line-reopened.pptx'));
     writeFileSync(join(savedChecklistSamples, 'pptx-062-line-endpoints-proof.json'), JSON.stringify({
       originalPoints, free, stepped, moved, shown, changed, horizontal: { before: initialFlat.bounds, translated: translated.bounds,
-        diagonal: diagonal.bounds, playback: [flatShowStart, flatShowEnd] },
+        reversed: reversed.bounds, diagonal: diagonal.bounds, playback: [flatShowStart, flatShowEnd] },
     }, null, 2) + '\n');
   }
   passed('PPTX-062 only endpoint handles, physical line-body movement, Shift angle step and native playback');

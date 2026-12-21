@@ -8,15 +8,17 @@ export function isDrawingLinePreset(preset: unknown): boolean {
   return isStraightDrawingLinePreset(preset) || typeof preset === 'string' && /^(?:bent|curved)Connector[2-5]$/u.test(preset);
 }
 
-export function fitDrawingLine(start: Point, end: Point, inverted = false) {
+export function fitDrawingLine(start: Point, end: Point, inverted = false, minimumExtent: 0 | 1 = 1) {
+  const width = Math.max(minimumExtent, Math.round(Math.abs(end.x - start.x)));
+  const height = Math.max(minimumExtent, Math.round(Math.abs(end.y - start.y)));
   return {
     bounds: {
       x: Math.round(Math.min(start.x, end.x)), y: Math.round(Math.min(start.y, end.y)),
-      width: Math.max(1, Math.round(Math.abs(end.x - start.x))), height: Math.max(1, Math.round(Math.abs(end.y - start.y))),
+      width, height,
     },
     rotation: 0,
-    flipHorizontal: start.x > end.x,
-    flipVertical: inverted ? start.y < end.y : start.y > end.y,
+    flipHorizontal: width > 0 && start.x > end.x,
+    flipVertical: height > 0 && (inverted ? start.y < end.y : start.y > end.y),
   };
 }
 
