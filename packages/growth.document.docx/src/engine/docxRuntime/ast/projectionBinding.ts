@@ -2,15 +2,15 @@
 // inputs. Bind each projected word root to the version of its native tree.
 // Weak keys do not keep abandoned plans or historical snapshots alive.
 type Part = {path:string;tree:object};
-type Root = {kind?:string;mainPart?:Part;word?:object;xmlParts?:object;container?:object};
+type Root = {kind?:string;mainPart?:Part;word?:object;xmlParts?:object;container?:object;sourceTextMarkup?:object};
 const edits = new WeakMap<object, string>();
-const sources = new WeakMap<object, Pick<Root, 'mainPart' | 'xmlParts' | 'container'>>();
+const sources = new WeakMap<object, Pick<Root, 'mainPart' | 'xmlParts' | 'container' | 'sourceTextMarkup'>>();
 
 export function bindDocxProjection<T extends Root>(ast:T,paragraphId?:string):T {
   if (!ast.mainPart || !ast.word) throw new TypeError('Missing DOCX native or projected root');
-  const {mainPart, xmlParts, container} = ast;
+  const {mainPart, xmlParts, container, sourceTextMarkup} = ast;
   if (paragraphId) edits.set(mainPart.tree, paragraphId);
-  sources.set(ast.word, {mainPart, xmlParts, container});
+  sources.set(ast.word, {mainPart, xmlParts, container, sourceTextMarkup});
   return ast;
 }
 
@@ -18,7 +18,8 @@ export function assertDocxProjection(ast:Root) {
   if (ast.kind!=='docx.document-ast' || !ast.word || !ast.mainPart) return;
   const {path,tree}=ast.mainPart;
   const source = sources.get(ast.word);
-  if (source?.mainPart === ast.mainPart && source.xmlParts === ast.xmlParts && source.container === ast.container) return;
+  if (source?.mainPart === ast.mainPart && source.xmlParts === ast.xmlParts && source.container === ast.container
+      && source.sourceTextMarkup === ast.sourceTextMarkup) return;
   const nodeId = edits.get(tree) ?? (source?.mainPart && edits.get(source.mainPart.tree)) ?? 'docx:document';
   throw Object.assign(new Error('DOCX projection mismatch at '+path+' ('+nodeId+')'),
     {code:'docx-projection-mismatch',partPath:path,nodeId});

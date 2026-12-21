@@ -4,7 +4,7 @@ import { packItemKey, packPartKey, resolvePackTarget, parsePackIri as parsePrese
 import * as path from 'node:path';
 import { parsePackIri, resolveOoxmlInternalRelationshipTarget } from './packIri.js';
 export { composePackIri, parsePackIri, equivalentPackIris, resolvePackReference, resolveOoxmlInternalRelationshipTarget } from './packIri.js';
-import { createOoxmlPartLookup, opcPartComparisonKey, readArchiveText } from '../opc/package.js';
+import { createOoxmlPartLookup, opcPartComparisonKey, readArchiveText, readOoxmlArchive } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from './xmlAst.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
@@ -153,6 +153,27 @@ export function ooxmlContentTypeForPart(contentTypes, partPath) {
         ?? contentTypes.overrideKeys.get(contentTypes.packIri ? packItemKey(normalized) : opcPartComparisonKey(normalized))
         ?? (Object.hasOwn(contentTypes.defaults, extension) ? contentTypes.defaults[extension] : undefined);
 }
+// Validate the package entry point without parsing application-specific
+// markup, following external links or expanding unrelated media.
+export function officeEntryType(bytes: Uint8Array, packIri: boolean): string {
+    const manifest = '[Content_Types].xml';
+    const root = '_rels/.rels';
+    const parts = readOoxmlArchive(bytes, { packIri }, undefined, undefined,
+        name => name !== manifest && name !== root);
+    const read = name => parseOoxmlXml(readArchiveText(parts, name), name);
+    const contentTypes = parseContentTypes(read(manifest), true, packIri);
+    const resolve = createOoxmlPartLookup(parts, packIri ? packItemKey : opcPartComparisonKey);
+    const { relationships } = parseRelationshipSet(parts, root, resolve, read, packIri);
+    const entries = relationships.filter(({type}) => type === OOXML_NAMESPACE.relationshipAttributes + '/officeDocument'
+        || type === OOXML_NAMESPACE.strictRelationshipAttributes + '/officeDocument');
+    if (entries.length !== 1 || entries[0].targetMode !== 'Internal')
+        throw new Error('Expected a single internal Office document part');
+    const target = entries[0].resolvedTarget;
+    const type = ooxmlContentTypeForPart(contentTypes, target);
+    if (!type || !parts.get(target)?.byteLength) throw new Error('Missing document part or content type');
+    return type;
+}
+
 export function resolveOoxmlOfficeDocumentPart(entries, expectation, packageModel = parseOoxmlPackageModel(entries)) {
     const rootRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === '');
     const officeDocumentRelationships = rootRelationships?.relationships.filter(({ type }) => expectation.relationshipTypes.includes(type)) ?? [];

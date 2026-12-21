@@ -1,3 +1,4 @@
+import { assertTextMarkup, type retainTextMarkup } from '../ast/textPreservation.js';
 import { readDocxPackageModel } from '../opc/xmlPolicy.js';
 import { assertDocxProjection } from '../ast/projectionBinding.js';
 import { assertDocxReferences, type ReferenceProblem } from '../ast/nativeReferences.js';
@@ -45,6 +46,7 @@ type DocxPackageSnapshot = {
   kind?:string;word?:object;mainPart?:{path:string;tree:object};
   embeddedWorkbooks?: readonly DocxWorkbook[];
   xmlParts: readonly DocxXmlPart[];
+  sourceTextMarkup?: ReturnType<typeof retainTextMarkup>;
   sourceMissingTargets: readonly MissingDocxTarget[];
   sourceReferenceProblems?: readonly ReferenceProblem[];
   container: { documentPart?: string; contentType?: string; parts: readonly { path: string; contentType?: string }[]; signatureInspection: ReturnType<typeof inspectOoxmlDigitalSignatures> };
@@ -88,6 +90,7 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   // Prefer the exact broken relationship or range if a malformed snapshot
   // also lost its projection binding. Neither may reach the archive writer.
   assertDocxProjection(ast);
+  assertTextMarkup(ast, {relationshipSets: model.relationshipSets, parts}, entries, true);
   const expectedSignatures = ast.container.signatureInspection;
   const hasSignatureOrigin = model.relationshipSets.some(({ sourcePart, relationships }) => sourcePart === ''
     && relationships.some(({ type }: { type: string }) =>

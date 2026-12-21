@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
 import { reviewWorkbook } from './compatibility/review.js';
-import { checkWorkbookSave } from './compiler/saveChecks.js';
+import { checkWorkbookSave, checkOpaqueValues } from './compiler/saveChecks.js';
 import { relocatedCommands, workbookRelocation } from './ast/relocation.js';
 import { calculateTrial } from './compatibility/calculationTrial.js';
 import { WorkbookDisplayWindow } from './render/workbookTarget.js';
@@ -546,6 +546,7 @@ function openSession(filePath,originalBytes,options) {
       let report;
       const inspect = output => {
         report = xlsxCompileReport(originalEntries,output,planned,mode);
+        checkOpaqueValues(originalAst, originalEntries, output, report.changed);
         if (strict && mode === 'incremental' && report.unplanned.length)
           throw Object.assign(new Error('Unexpected XLSX part changes · '+report.unplanned.join(', ')),
             {code:'XLSX_UNPLANNED_PART',parts:report.unplanned});

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { refuseOpaqueValue } from '../spreadsheet/opaqueCell.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { hasXlsxSheetSpans } from '../spreadsheet/formulaReferences.js';
 import { displayImageBinding } from '../compatibility/displayImages.js';
@@ -1404,6 +1405,7 @@ function planCellMutation(ast, mutation) {
   const content = canonicalXlsxCellContent(metadata?.content ?? mutation.content, xlsxCalendarSystem(ast.workbook));
   const nextSemantic = semanticCell(ast.workbook, sheet.id, mutation.cell, reference, content, mutation.formula, metadata?.cells?.get(mutation.cell) ?? previous);
   if (!metadata?.write && sameCell(previous, nextSemantic, mutation.materializeKind)) return noChange(ast);
+  if (previous?.opaqueValue) refuseOpaqueValue(mutation.cell);
   const nodeId = `xlsx:cell:${sheet.id}:${mutation.cell}`;
   const metadataPlan = ast.metadataCatalog ? metadata?.write ?? { additions: [], patches: [] } : undefined;
   const edit = Object.freeze(mutation.materializeKind === 'sheet.setCell' && content === mutation.content ? {

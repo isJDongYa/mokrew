@@ -1,4 +1,4 @@
-import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
+import { OOXML_NAMESPACE as ns, SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import type { DocxXmlPart } from './xmlPart.js';
 
 type LinkSet = {sourcePart:string; relationshipPart?:string; relationships:readonly {id:string; type:string}[]};
@@ -10,10 +10,12 @@ type NativeIndex = {
   references: {id:string; owner:string; expected?:string; absent?:boolean}[];
   markers: Markers;
   commentRanges: Markers;
+  preservedText: {owner:Tag; node:Tree}[];
 };
 export type MissingDocxTarget = Readonly<{ part: string; id: string; target: string }>;
 export type ReferenceProblem = Readonly<{part:string; kind:string; id:string; owner:string; count:number; retainedDigest?:string}>;
 const byPart = new WeakMap<DocxXmlPart,NativeIndex>();
+const knownNamespaces: ReadonlySet<string> = SUPPORTED_DOCX_NAMESPACES;
 
 // Use expanded names so that a vendor element named 'chart' or 'blip'
 // cannot accidentally inherit the constraints of an Office element.
@@ -51,15 +53,38 @@ function relationshipKind(tag:Tag, attribute:string, word:boolean,parent?:Tag) {
   }
 }
 
+const wordTag=(name:Tag)=>name.namespaceUri===ns.wordprocessingml || name.namespaceUri===ns.strictWordprocessingml;
+const graphical=(name:Tag)=>wordTag(name) && (name.localName==='drawing'||name.localName==='pict'||name.localName==='object');
+
+function inlineAlternative(node:Tree) {
+  return node.children?.some(branch=>branch.children?.some(child=>{
+    const name=child.name;
+    return name && !graphical(name);
+  }));
+}
+
+export function preservedDocxText(part:DocxXmlPart) {
+  return nativeIndex(part).preservedText;
+}
+
 function nativeIndex(part:DocxXmlPart) {
   const cached = byPart.get(part);
   if (cached) return cached;
-  const index:NativeIndex = {references:[], markers:new Map(), commentRanges:new Map()};
-  function visit(node:Tree,parent?:Tag) {
+  const index:NativeIndex = {references:[], markers:new Map(), commentRanges:new Map(), preservedText:[]};
+  function visit(node:Tree,parent?:Tag, inText=false) {
+    let text=false;
     const tag = node.name;
     if (tag) {
       const local = tag.localName;
-      const word = tag.namespaceUri === ns.wordprocessingml || tag.namespaceUri === ns.strictWordprocessingml;
+      const word = wordTag(tag);
+      // Text rewrites can replace whole runs or split their properties. Keep
+      // unmodelled children and attributes, including inactive text branches,
+      // separate from independently editable drawing and object vocabularies.
+      text=word && (local==='r' || local==='rPr' || local==='hyperlink' ||
+        inText && !graphical(tag) && local!=='fldChar');
+      if (parent && inText && (!knownNamespaces.has(tag.namespaceUri) ||
+          tag.namespaceUri===ns.markupCompatibility && local==='AlternateContent' && inlineAlternative(node)))
+        index.preservedText.push({owner:parent,node});
       const comment = local === 'commentRangeStart' || local === 'commentRangeEnd' || local === 'commentReference';
       if (word && (comment || local === 'bookmarkStart' || local === 'bookmarkEnd')) {
         const markers = comment ? index.commentRanges : index.markers;
@@ -78,14 +103,18 @@ function nativeIndex(part:DocxXmlPart) {
         if(!node.attributes?.some(a=>a.name.localName===attribute&&(a.name.namespaceUri===ns.relationshipAttributes||a.name.namespaceUri===ns.strictRelationshipAttributes)))
           index.references.push({id:'',owner:local+'/@'+attribute,expected:relationshipKind(tag,attribute,word,parent),absent:true});
       }
-      for (const {name,value} of node.attributes ?? []) {
+      for (const attribute of node.attributes ?? []) {
+        const {name,value}=attribute;
+        // A nonconforming producer can omit the attribute namespace entirely.
+        if (text && !knownNamespaces.has(name.namespaceUri))
+          index.preservedText.push({owner:tag,node:attribute});
         if (name.namespaceUri !== ns.relationshipAttributes && name.namespaceUri !== ns.strictRelationshipAttributes) continue;
         const expected = relationshipKind(tag, name.localName, word,parent);
         if (!expected && !['id','embed','link'].includes(name.localName)) continue;
         index.references.push({id:value,owner:local + '/@' + name.localName,expected});
       }
     }
-    for (const child of node.children ?? []) visit(child,tag);
+    for (const child of node.children ?? []) visit(child,tag,text);
   }
   visit(part.tree);
   if (Object.isFrozen(part)) byPart.set(part,index);

@@ -130,6 +130,7 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
         if(cell.formula)issue('protected-formula',position,'preserve');
         continue;
       }
+      if(cell.opaqueValue)issue('opaque-cell-content',position,'preserve');
       if((stage==='print'||stage==='display')&&range){
         const value=scalarValue(cell,ast.sharedStrings);
         decision(stage+':'+position,JSON.stringify({kind:cell.content?.kind??'blank',value,

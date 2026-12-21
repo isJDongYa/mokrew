@@ -1,3 +1,5 @@
+import { hasOoxmlZipSignature } from './opc/opc/package.js';
+import { officeEntryType } from './opc/ooxml/packageModel.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { CompatibilitySession, type CompatibilityAdapter } from './compatibility.js';
 import type { TargetDecision } from '@mokrew/contracts/document-engine';
@@ -53,6 +55,21 @@ export type FormatDriver = {
   originalIfUnchanged?: boolean;
 };
 export const resourceUrl = (_path: string, id: string): string => 'echo-resource:' + id;
+
+// Check the native output before issuing a save receipt. Application-level
+// checks (including the scope of edits) belong to the format compiler.
+function checkOfficeOutput(source: Uint8Array, output: Uint8Array, encrypted: boolean, packIri: boolean) {
+  if (!(output instanceof Uint8Array) || !output.byteLength) {
+    throw Object.assign(new Error('文档编译没有生成有效内容，原文件未替换。'), {code:'DOCUMENT_INCOMPLETE_OUTPUT'});
+  }
+  if (encrypted || !hasOoxmlZipSignature(source)) return;
+  try {
+    if (officeEntryType(output, packIri) !== officeEntryType(source, packIri))
+      throw new Error('The main document content type changed');
+  } catch (cause) {
+    throw Object.assign(new Error('编译结果的主文档或文件结构异常，原文件未替换。', {cause}), {code:'DOCUMENT_INCOMPLETE_OUTPUT'});
+  }
+}
 
 export class NativeFormat implements DocumentEngine {
   private readonly reviews = new WeakMap<LiveDocument,CompatibilitySession>();
@@ -265,6 +282,10 @@ export class NativeFormat implements DocumentEngine {
       if (attempt) {
         if (this.publications.get(live) !== attempt)
           throw Object.assign(new Error('当前文档已变更，请重新保存'), { code: 'DOCUMENT_STALE_SAVE' });
+        if (this.format !== 'pdf' && !useOriginal) {
+          if (!native) throw Object.assign(new Error('只能读取原文件，无法安全保存修改。'), {code:'DOCUMENT_INCOMPLETE_OUTPUT'});
+          checkOfficeOutput(source.bytes, output, password !== undefined, this.format === 'pptx');
+        }
         // Capture the format's revision alongside this compilation. Nothing
         // about an export or a caller's choice of byte buffer can select it.
         const receipt = native?.outputReceipt(output);

@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/session.mjs
+import { assertTextMarkup } from './ast/textPreservation.js';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { createBlankDocxAst } from '../../blank.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
@@ -236,6 +237,12 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     });
   };
   const applyOne = (working, command, adjacentId) => {
+    const next = editDraft(working, command, adjacentId);
+    if (next.ast !== working.ast)
+      assertTextMarkup(next.ast, next.ast.container, next.sourceEntries);
+    return next;
+  };
+  const editDraft = (working, command, adjacentId) => {
     if (command.kind === 'word.pasteParagraphs' && command.fragment !== undefined) {
       const { paragraphId, startOffset, endOffset, target, expectedText, fragment, styleMode = 'source' } = command;
       const { word } = working.ast;
@@ -350,6 +357,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     signal?.throwIfAborted();
     const draft = working.ast;
     const ast = parseDocxDocumentAst(working.sourceEntries, filePath, { xmlParts: bindings.parts, source: draft, signal });
+    assertTextMarkup(ast, ast.container, working.sourceEntries);
     const changedParts = Object.freeze([...new Set([...result.changedParts, ...bindings.owners])].sort());
     return { working: { ast, sourceEntries: working.sourceEntries }, result: Object.freeze({ ...result, changedParts }) };
   };

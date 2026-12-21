@@ -56,6 +56,7 @@ type CellFormula = {
   inactiveAttributes?: {rowInput?:boolean};
 };
 export type Cell = CellAddress & {
+  opaqueValue?: true;
   displayImage?: import('../compatibility/displayImages.js').DisplayImageBinding;
   metadata?: {richValue?:{
     localImage?:import('../compatibility/displayImages.js').EmbeddedPicture;
@@ -296,6 +297,7 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
   const picture=nativeImage ?? (web?.cache && {...web.cache,alt:web.alt}) ?? displayImage?.picture;
   return {
     id: cell.id, reference: cell.reference, row: cell.row, column: cell.column, present: true,
+    ...(cell.opaqueValue ? {valueEditBlocked:'opaque-content'} : {}),
     storageType: cell.storageType, valueKind: cell.content?.kind ?? 'blank', value,
     ...(richResult?.fields ? {valueFields:{kind:richResult.kind,count:richResult.fields.size,
       names:Array.from(richResult.fieldNames.values() as Iterable<string>).slice(0,256)}} : {}),

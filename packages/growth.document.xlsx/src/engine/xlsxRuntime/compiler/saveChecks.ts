@@ -1,3 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
+import { activeGrid } from '../spreadsheet/worksheetGridXml.js';
+import { opaquePayloads, refuseOpaqueValue } from '../spreadsheet/opaqueCell.js';
+import type { XmlElement } from '../spreadsheet/xmlMappedFields.js';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { CompatibilityIssue } from '@mokrew/contracts/document-engine';
 import { branchSummary } from '../ast/worksheetBranches.js';
 import type { XlsxReadAst } from '../ast/agentView.js';
@@ -33,4 +39,62 @@ export function checkWorkbookSave(ast:Root,changed:ReadonlySet<string>,rewrite=f
   const signed=issues.some(item=>item.code==='signature-coverage');
   throw Object.assign(new Error(signed?'Remove digital signatures before rewriting this XLSX':
     '工作簿包含无法安全改写的数据分支或关系。请保留原件。'),{code:signed?'XLSX_SIGNED':'XLSX_UNSAFE_SAVE',issues});
+}
+
+type Archive=ReadonlyMap<string,Uint8Array>;
+
+function protectedValues(parts:Archive,path:string) {
+  const tree=inspectXlsxPartTree(parts,path);
+  const nodes:readonly {kind:string}[]=tree.children;
+  const root=nodes.find((node):node is XmlElement=>node.kind==='element');
+  if (!root) throw new Error('工作表结构不完整，无法确认附加数据是否保留。');
+  const grid=activeGrid(root,root.name.namespaceUri);
+  const values=new Map<string,XmlElement[]>();
+  for(const [row,cells] of grid?.columns??[]) {
+    for(const [column,raw] of cells) {
+      const opaque=opaquePayloads(raw);
+      if(opaque.length)values.set(row+','+column,opaque);
+    }
+  }
+  return values;
+}
+
+function linksIn(nodes:readonly XmlElement[], ids:Set<string>) {
+  for(const node of nodes) {
+    for(const {name,value} of node.attributes)
+      if(name.namespaceUri===OOXML_NAMESPACE.relationshipAttributes ||
+        name.namespaceUri===OOXML_NAMESPACE.strictRelationshipAttributes) ids.add(value);
+    for(const child of node.children) if(child.kind==='element') linksIn([child],ids);
+  }
+}
+
+type Relation={id:string;type:string;targetMode:string;target:string;resolvedTarget?:string};
+function links(parts:Archive,path:string):Relation[] {
+  return readXlsxPackageGraph(parts).relationshipSets.find((set:{sourcePart:string})=>set.sourcePart===path)?.relationships??[];
+}
+
+// Bulk edits and recalculation can change cells without going through a direct
+// value edit. Compare selected source nodes and their links before publication.
+export function checkOpaqueValues(opened:Root,original:Archive,output:Archive,changed:readonly string[]) {
+  if (!changed.length) return;
+  const paths=new Set(changed);
+  for(const sheet of opened.workbook.sheets) {
+    const cells=opened.worksheets.get(sheet.id)?.cells;
+    const protectedCell=cells?.find(cell=>cell.opaqueValue);
+    if(!protectedCell)continue;
+    const path=sheet.partPath;
+    if(!output.has(path))refuseOpaqueValue(protectedCell.reference);
+    const prior=protectedValues(original,path);
+    if(!prior.size || paths.has(path) && !isDeepStrictEqual(prior,protectedValues(output,path)))
+      refuseOpaqueValue(protectedCell.reference);
+    const ids=new Set<string>();
+    for(const nodes of prior.values())linksIn(nodes,ids);
+    if(!ids.size)continue;
+    const before=links(original,path),after=links(output,path);
+    for(const id of ids) {
+      const a=before.filter(l=>l.id===id), b=after.filter(l=>l.id===id);
+      if(!isDeepStrictEqual(a,b) || a.some(l=>l.targetMode==='Internal' && l.resolvedTarget && paths.has(l.resolvedTarget)))
+        refuseOpaqueValue(protectedCell.reference);
+    }
+  }
 }

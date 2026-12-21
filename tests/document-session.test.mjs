@@ -295,3 +295,36 @@ test('a format owns target exceptions, standard fallback and derived cache ident
   await assert.rejects(lookup(''),/无效/);
   await engine.release();
 });
+
+test('an incomplete Office compilation cannot acquire an ordinary save receipt',async t=>{
+  const {zipSync,strToU8}=await import('fflate');
+  const part=strToU8('<root/>');
+  const manifest=type=>strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/items/primary.xml" ContentType="'+type+'"/></Types>');
+  const target=(path,mode='Internal')=>strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="'+path+'" TargetMode="'+mode+'"/></Relationships>');
+  const names={'[Content_Types].xml':manifest('application/x-test+xml'),'_rels/.rels':target('items/primary.xml'),'items/primary.xml':part};
+  const source=zipSync(names);
+  for(const format of ['docx','xlsx','pptx']) {
+    let candidate,receipts=0,accepted=0;
+    const engine=new NativeFormat(format,{
+      open:async()=>({close(){},restoreCleanCursor(){},serialize:()=>candidate,
+        outputReceipt(){return ++receipts},acceptSaved(){accepted++}}),
+    });
+    t.after(()=>engine.close('local'));
+    await engine.open({id:'local',name:'file.'+format,bytes:source,history:[],cursor:0,cleanCursor:0});
+    const save=()=>engine.serialize('local',false,{saveId:'current'});
+    for(candidate of [new Uint8Array(),source.slice(0,-10),zipSync({'items/primary.xml':part}),
+      zipSync({...names,'_rels/.rels':new Uint8Array()}),
+      zipSync({...names,'[Content_Types].xml':manifest('application/x-other+xml')}),
+      zipSync({...names,'_rels/.rels':target('items/lost.xml')}),
+      zipSync({...names,'_rels/.rels':target('https://example.invalid/item','External')}),
+      zipSync({...names,'items/primary.xml':new Uint8Array()})]) {
+      await assert.rejects(save(),{code:'DOCUMENT_INCOMPLETE_OUTPUT'});
+      assert.throws(()=>engine.saved('local',source,'current'),{code:'DOCUMENT_STALE_SAVE'});
+    }
+    assert.equal(receipts,0);
+    candidate=source;
+    engine.saved('local',await save(),'current');
+    assert.equal(accepted,1);
+    assert.equal(receipts,1);
+  }
+});

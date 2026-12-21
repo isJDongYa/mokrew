@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/cellContent.mjs
+import { hasOpaqueValue, refuseOpaqueValue } from './opaqueCell.js';
 import { parseXlsxNumberLiteral, serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -220,6 +221,7 @@ export function convertXlsxIsoCell(cell, dateSystem) {
 }
 
 export function writeXlsxTypedCellContent(cell, namespaceUri, content, formula, dateSystem, cellReference) {
+    if (hasOpaqueValue(cell)) refuseOpaqueValue(cellReference);
     const serialDate = content.kind === 'date' && namespaceUri === OOXML_NAMESPACE.spreadsheetml;
     if (serialDate || cell.children.some(node => node.kind === 'element' && node.name.localName === 'extLst'))
         writeDateExtension(cell, namespaceUri, serialDate ? content.iso : undefined);

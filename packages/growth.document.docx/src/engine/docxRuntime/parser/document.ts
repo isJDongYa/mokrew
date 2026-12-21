@@ -55,5 +55,5 @@ export function parseDocxDocumentAst(entries: DocxArchiveReader, filePath: strin
   const container = readWordPackage(archive, readXmlPart);
   const mainPart = readXmlPart(container.documentPart);
   const content = parseDocxWordContent(archive, filePath, container, readXmlPart);
-  return bindPartInventory(createDocxDocumentAst(container, mainPart, parts, content, embeddedWorkbooks, source), entries);
+  return bindPartInventory(createDocxDocumentAst(container, mainPart, parts, content, embeddedWorkbooks, entries, source), entries);
 }

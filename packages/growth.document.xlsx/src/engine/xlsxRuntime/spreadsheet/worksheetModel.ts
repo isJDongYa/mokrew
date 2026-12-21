@@ -9,6 +9,7 @@ import { displayImageBinding } from '../compatibility/displayImages.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { heightAttributes, onLayoutAttribute } from './layoutAttributes.js';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { hasOpaqueValue } from './opaqueCell.js';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
@@ -64,8 +65,14 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
         throw new Error(`XLSX ${sheet.kind} does not have worksheet child grammar: ${sheet.name}`);
     const sourceDocument = options.readXmlPart?.(sheet.partPath) ?? inspectXlsxPartTree(entries, sheet.partPath);
     const sourceRoot = sourceDocument.children.find((node) => node.kind === 'element');
-    const document = processMarkupCompatibility(sourceDocument, SUPPORTED_XLSX_NAMESPACES,
-        options.validateLayout ? { onExtensionAttribute: onLayoutAttribute } : undefined);
+    const opaqueValues = new WeakSet();
+    const document = processMarkupCompatibility(sourceDocument, SUPPORTED_XLSX_NAMESPACES, {
+        ...(options.validateLayout && { onExtensionAttribute: onLayoutAttribute }),
+        onElement(original, projected) {
+            if (original.name.localName === 'c' && original.name.namespaceUri === inspection.profile.spreadsheetml
+                && hasOpaqueValue(original)) opaqueValues.add(projected);
+        },
+    });
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -159,7 +166,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
     const dynamicArrayMetadata = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, metadata?.indexBase);
     const theme = parseXlsxThemeModel(entries);
     const grid = parseRows(sheetData, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
-        styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), displayImages:workbook.displayImages,
+        opaqueValues, styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), displayImages:workbook.displayImages,
     });
     const layout = createWorksheetLayout(format, columnRanges, grid.rows, resolveXlsxNormalFont(styles, theme));
     const mergedRanges = parseMergedCellRanges(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'mergeCells'), stableSheetId, inspection.profile.spreadsheetml);
@@ -604,6 +611,7 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
                 ...(displayImage ? { displayImage } : {}),
                 phonetic: booleanAttribute(cell.element, 'ph', false),
                 storageType: parsedContent.storageType,
+                ...(styleContext.opaqueValues.has(cell.element) ? {opaqueValue:true,preserveOnSpillClear:true} : {}),
                 // An array cache may occupy a cell carrying extension data. Preserve the
                 // author-owned shell when the calculated rectangle later contracts.
                 ...(cell.element.attributes.some(({name})=>name.namespaceUri && name.namespaceUri!==OOXML_NAMESPACE.xmlns ||
