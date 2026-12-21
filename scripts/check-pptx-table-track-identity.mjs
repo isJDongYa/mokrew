@@ -230,10 +230,46 @@ test('Merged paragraphs, covered cells and an inserted row retain their identiti
     cmd('insertTableRow',{referenceRowId:table(doc).rows[1].id,position:'after'});
     assert.equal(cell(0,0).rowSpan,2);
     assert.equal(cell(2,0).text,'');
+    assert.deepEqual([cell(2,0).rowSpan,cell(2,0).columnSpan,cell(2,1).horizontalMerge],[1,2,true]);
+    assert.equal(read(doc,cell(2,1).id).cell.ownerCellId,cell(2,0).id);
     check();
     cmd('splitTableCell',{cellId:cell(0,0).id});
     assert.equal(cell(0,0).rowSpan,1);
     assert.equal(cell(1,0).text,'');
+    assert.equal(cell(2,0).columnSpan,2);
     check();
   } finally {doc.close()}
 });
+
+for (const [row,position] of [[0,'before'],[0,'after'],[1,'before'],[2,'before']]) {
+  test('New row follows the referenced horizontal merges and extends only crossing spans: '+row+' '+position, () => {
+    const file = sources.P052, doc = open(file,readFileSync(join(fixtures,file)));
+    const cell = (r,c) => table(doc).rows[r].cells[c];
+    const edit = (kind,fields) => change(doc,{kind:'presentation.'+kind,...target(doc),...fields});
+    try {
+      for (const [r,c,y,x] of [[0,0,0,1],[1,0,1,1],[0,2,1,2]]) {
+        edit('mergeTableCells',{startCellId:cell(r,c).id,endCellId:cell(y,x).id});
+      }
+      edit('setTableCellStyle',{cellId:cell(0,0).id,textDirection:'eastAsianVertical',marginLeft:3.6});
+      const source = cell(row,0), at = row + Number(position==='after');
+      const texts = table(doc).rows.map(r=>r.cells.map(c=>c.text));
+      edit('insertTableRow',{referenceRowId:table(doc).rows[row].id,position});
+      const moved = r => r + Number(at<=r);
+      texts.forEach((values,r) => assert.deepEqual(table(doc).rows[moved(r)].cells.map(c=>c.text),values));
+      assert.ok(table(doc).rows[at].cells.every(c=>c.text===''));
+      for (const r of [moved(0),moved(1)]) {
+        assert.deepEqual([cell(r,0).columnSpan,cell(r,1).horizontalMerge],[2,true]);
+      }
+      const inserted = cell(at,0);
+      assert.deepEqual([inserted.rowSpan,inserted.columnSpan,inserted.textDirection,inserted.marginLeft],
+        [1,source.columnSpan,source.textDirection,source.marginLeft]);
+      assert.equal(cell(moved(0),2).rowSpan,at===1 ? 3 : 2);
+      assert.equal(cell(at,2).verticalMerge===true,at===1);
+      const cold = open(file,doc.serialize());
+      try {
+        assert.deepEqual(table(cold).rows,table(doc).rows);
+        assert.deepEqual(read(cold).cells,read(doc).cells);
+      } finally {cold.close()}
+    } finally {doc.close()}
+  });
+}

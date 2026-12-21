@@ -65,12 +65,15 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
     const index = tableMemberIndex(command.referenceRowId, previousTable.id, 'row', rows.length);
     const position = insertionPosition(command.position);
     const insertedAt = index + (position === 'after' ? 1 : 0);
-    ranges = ranges.map((range) => ({
-      ...range,
-      top: insertedAt <= range.top ? range.top + 1 : range.top,
-      height: insertedAt > range.top && insertedAt < range.top + range.height
-        ? range.height + 1 : range.height,
-    }));
+    ranges = ranges.flatMap(range => {
+      const { top, left, height, width } = range;
+      const end = top + height;
+      if (top < insertedAt && insertedAt < end) return [{ ...range, height: height + 1 }];
+      const moved = insertedAt <= top ? { ...range, top: top + 1 } : range;
+      // At a boundary the blank row inherits only its template's horizontal spans.
+      return width > 1 && top <= index && index < end
+        ? [moved, { top: insertedAt, left, height: 1, width }] : [moved];
+    });
     const nativeTrackId = allocateTrack(rows.map(row => row.nativeId));
     rows.splice(insertedAt, 0, blankRow(rows[index], nativeTrackId));
     command = { ...command, nativeTrackId };

@@ -1,36 +1,27 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorImagesTables.mjs
-import * as path from 'node:path';
 import { picturePlacementElement } from './pictureFillMarkup.js';
 import { reconcilePptxTextRelationships } from './editorTextTransition.js';
 import { preparePptxPictureFill } from '../compiler/shapePictureFill.js';
 import { pptxCropPercentage } from './coordinates.js';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { replaceTextBodyCharacters, referencedPptxRelationshipIds, textPaintElement } from './editorXmlSupport.js';
-import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
-import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import {
-  cloneOoxmlNode,
-  ooxmlElement,
-  ooxmlName,
-  parseOoxmlXml,
-  serializeOoxmlXml,
-  setOoxmlAttribute,
+  replaceTextBodyCharacters, referencedPptxRelationshipIds, textPaintElement, slideEditContext,
+  requiredShape, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, replaceTextBodyParagraphs,
+  ensureTransform, setSolidFill, solidFillElement, removeFillChildren, distributeText, setElementText,
+  validateParagraphs, insertBeforeNamedChildren, removeNode, elementChildren, firstChildInNamespace,
+  firstChild, allDescendants, firstDescendant, attribute, elementText, validatedId, nonemptyString,
+  requiredBoolean,
+} from './editorXmlSupport.js';
+import {
+  cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
-import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
-import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
-import { createPptxTableGraphicFrame } from './tableCreation.js';
-import { createPptxChart } from './chartCreation.js';
 import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from '../editor/drawingFrame.js';
 import { replaceEditableCharacters, writePptxCellTextRange } from '../editor/textRange.js';
-import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
-import { validatePptxTransitionEffect } from './transitionValidation.js';
-import { distributePptxTableTracks, pptxTableMarginInEmu, preparePptxTableTrackClone, resizedPptxTableHeight, validatePptxTableTrackSizes } from './tableTracks.js';
-import { normalizePptxTablePaint, PPTX_TABLE_CELL_LINES, PPTX_TABLE_FILLS, pptxTablePaintRegion } from './tablePaint.js';
-import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
-import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, requiredBoolean, xmlToken } from './editorXmlSupport.js';
+import { pptxTableMarginInEmu } from './tableTracks.js';
+import { PPTX_TABLE_CELL_LINES, PPTX_TABLE_FILLS } from './tablePaint.js';
+
 export function applyPptxImageCropEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const picture = requiredShape(context.slideRoot, command.shapeId);
@@ -190,58 +181,19 @@ export function applyPptxTableRangeEdit(entries, command) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function applyPptxTablePaintEdit(entries, command) {
-  const { context, matrix, table } = tablePaintContext(entries, command.slideId, command.shapeId);
-  if (command.kind === 'presentation.clearTableDirectStyle') {
-    const cells = matrix.flatMap((row, rowIndex) => row.map((_, column) => ({
-      row: rowIndex, column, fill: null,
-      borders: Object.fromEntries(Object.keys(PPTX_TABLE_CELL_LINES).map(side => [side, null])),
-    })));
-    if (command.cellId === undefined) return writeTablePaintCells(context, matrix, cells);
-    const { row, column } = tableCellPosition(command.cellId, command.shapeId, matrix);
-    const cell = matrix[row][column];
-    if (['hMerge','vMerge'].some(k => ['1','true'].includes(attribute(cell,k)))) throw new Error('PPTX table paint needs a visible cell');
-    const rows = Number(attribute(cell,'rowSpan') ?? 1), columns = Number(attribute(cell,'gridSpan') ?? 1);
-    return writeTablePaintCells(context, matrix, cells.filter(c => c.row >= row && c.row < row + rows &&
-      c.column >= column && c.column < column + columns));
-  }
-  const paint = normalizePptxTablePaint(command);
-  const { row, column } = tableCellPosition(command.cellId, command.shapeId, matrix);
-  const structure = matrix.map(row => row.map(cell => ({
-    rowSpan: Number(attribute(cell, 'rowSpan') ?? 1),
-    columnSpan: Number(attribute(cell, 'gridSpan') ?? 1),
-    horizontalMerge: ['1', 'true'].includes(attribute(cell, 'hMerge')),
-    verticalMerge: ['1', 'true'].includes(attribute(cell, 'vMerge')),
-  })));
-  const rtl = ['1', 'true'].includes(attribute(firstChild(table, 'tblPr'), 'rtl'));
-  const cells = pptxTablePaintRegion(structure, row, column, paint.border?.target, command.borderSegment === true, rtl, paint.border?.range).map(slot => ({
-    row: slot.row, column: slot.column, fill: paint.fill,
-    borders: Object.fromEntries(slot.sides.map(side => [side, paint.border.line])),
-  }));
-  return writeTablePaintCells(context, matrix, cells);
-}
-
 export function writePptxTableCellPaint(entries, edit) {
-  const { context, matrix } = tablePaintContext(entries, edit.slideId, edit.shapeId);
-  writeTablePaintCells(context, matrix, edit.cellPatches, edit.imageAsset);
-}
-
-function tablePaintContext(entries, slideId, shapeId) {
+  const { slideId, shapeId, cellPatches: cells, imageAsset: asset } = edit;
   const context = slideEditContext(entries, slideId);
   const frame = requiredShape(context.slideRoot, shapeId);
-  const drawing = context.inspection.profile.drawingml;
+  const { profile } = context.inspection;
+  const drawing = profile.drawingml;
   const graphics = firstChildInNamespace(frame, 'graphic', drawing);
   const data = firstChildInNamespace(graphics, 'graphicData', drawing);
   const table = firstChildInNamespace(data, 'tbl', drawing);
   if (frame.name.localName !== 'graphicFrame' || !table) throw new TypeError(`PPTX shape is not a table: ${shapeId}`);
-  return { context, matrix: tableCellMatrix(table), table };
-}
-
-function writeTablePaintCells(context, matrix, cells, asset) {
+  const matrix = tableCellMatrix(table);
   const previousIds = new Set(), relationships = [];
   let picture;
-  const { profile } = context.inspection;
-  const drawing = profile.drawingml;
   const borderNames = Object.values(PPTX_TABLE_CELL_LINES);
   const name = local => ooxmlName('a', local, drawing);
   const prop = (key, value) => ({ name: ooxmlName('', key, ''), value });
@@ -351,202 +303,6 @@ export function applyPptxTableStyleEdit(entries, command) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function applyPptxTableStructureEdit(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const frame = requiredShape(context.slideRoot, command.shapeId);
-  if (frame.name.localName !== 'graphicFrame') throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
-  const table = firstDescendant(frame, 'tbl');
-  if (!table) throw new TypeError(`PPTX graphic frame is not a table: ${command.shapeId}`);
-  const rowChange = command.kind === 'presentation.insertTableRow' || command.kind === 'presentation.deleteTableRow';
-  const priorHeight = rowChange ? tableRowsHeight(table) : undefined;
-  if (command.kind === 'presentation.mergeTableCells') mergeTableCells(table, command, context.inspection.profile);
-  else if (command.kind === 'presentation.distributeTableRows' || command.kind === 'presentation.distributeTableColumns') distributeTableTracks(table, command);
-  else if (command.kind === 'presentation.splitTableCell') splitTableCell(table, command);
-  else if (command.kind === 'presentation.insertTableRow') insertTableRow(table, command, context.inspection.profile);
-  else if (command.kind === 'presentation.deleteTableRow') deleteTableRow(table, command, context.inspection.profile);
-  else if (command.kind === 'presentation.insertTableColumn') insertTableColumn(table, command, context.inspection.profile);
-  else if (command.kind === 'presentation.deleteTableColumn') deleteTableColumn(table, command, context.inspection.profile);
-  else if (command.kind === 'presentation.setTableRowHeight') setTableRowHeight(table, command);
-  else if (command.kind === 'presentation.setTableColumnWidth') setTableColumnWidth(table, command);
-  else if (command.kind === 'presentation.setTableTrackSizes') setTableTrackSizes(frame, table, command);
-  else throw new Error(`Unsupported PPTX table structure command: ${command.kind}`);
-  if (priorHeight !== undefined) {
-    const extent = firstChild(firstChild(frame, 'xfrm'), 'ext');
-    if (!extent) throw new Error('PPTX table has no frame extent');
-    const height = resizedPptxTableHeight(Number(attribute(extent, 'cy')), priorHeight, tableRowsHeight(table));
-    setOoxmlAttribute(extent, ooxmlName('', 'cy', ''), String(height));
-  }
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-}
-
-function setTableTrackSizes(frame, table, command) {
-  assertShapeUnlocked(frame, 'noResize', 'resizing table tracks');
-  const tracks = [
-    [elementChildren(firstChild(table, 'tblGrid'), 'gridCol'), command.widths, 'w'],
-    [elementChildren(table, 'tr'), command.heights, 'h'],
-  ].filter(([, sizes]) => sizes !== undefined);
-  for (const [members, sizes] of tracks) validatePptxTableTrackSizes(sizes, members.length);
-  for (const [members, sizes, property] of tracks) {
-    for (const [index, member] of members.entries()) {
-      setOoxmlAttribute(member, ooxmlName('', property, ''), String(sizes[index]));
-    }
-  }
-}
-
-function tableRowsHeight(table) {
-  return elementChildren(table, 'tr').reduce((sum, row) => sum + Number(attribute(row, 'h') ?? 0), 0);
-}
-
-function distributeTableTracks(table, command) {
-  const isRow = command.kind === 'presentation.distributeTableRows';
-  const axis = isRow ? 'row' : 'column';
-  const field = isRow ? 'h' : 'w';
-  const tracks = isRow ? elementChildren(table, 'tr') : elementChildren(firstChild(table, 'tblGrid'), 'gridCol');
-  const first = tableMemberIndex(command.startId, command.shapeId, axis, tracks.length);
-  const last = tableMemberIndex(command.endId, command.shapeId, axis, tracks.length);
-  const selected = tracks.slice(Math.min(first, last), Math.max(first, last) + 1);
-  const sizes = selected.map(track => Number(attribute(track, field)));
-  const distributed = distributePptxTableTracks(sizes);
-  for (const [index, track] of selected.entries()) {
-    if (sizes[index] !== distributed[index]) setOoxmlAttribute(track, ooxmlName('', field, ''), String(distributed[index]));
-  }
-}
-
-function setTableRowHeight(table, command) {
-  const rows = elementChildren(table, 'tr');
-  const index = tableMemberIndex(command.rowId, command.shapeId, 'row', rows.length);
-  const height = positiveSafeInteger(command.height, 'height');
-  setOoxmlAttribute(rows[index], ooxmlName('', 'h', ''), String(height));
-}
-
-function setTableColumnWidth(table, command) {
-  const grid = firstChild(table, 'tblGrid');
-  if (!grid) throw new Error('PPTX table has no table grid');
-  const columns = elementChildren(grid, 'gridCol');
-  const index = tableMemberIndex(command.columnId, command.shapeId, 'column', columns.length);
-  const width = positiveSafeInteger(command.width, 'width');
-  setOoxmlAttribute(columns[index], ooxmlName('', 'w', ''), String(width));
-}
-
-function insertTableRow(table, command, profile) {
-  const rows = elementChildren(table, 'tr');
-  const index = tableMemberIndex(command.referenceRowId, command.shapeId, 'row', rows.length);
-  const insertionPosition = tableInsertionPosition(command.position);
-  const insertionIndex = index + (insertionPosition === 'after' ? 1 : 0);
-  const mergeRanges = tableMergeRanges(table).map((range) => ({
-    ...range,
-    top: insertionIndex <= range.top ? range.top + 1 : range.top,
-    height: insertionIndex > range.top && insertionIndex < range.top + range.height ? range.height + 1 : range.height,
-  }));
-  const reference = rows[index];
-  const inserted = cloneOoxmlNode(reference);
-  for (const cell of elementChildren(inserted, 'tc')) clearTableCell(cell, profile);
-  preparePptxTableTrackClone(inserted, rows, 'row', command.nativeTrackId);
-  insertSibling(table, reference, inserted, insertionPosition);
-  rewriteTableMergeRanges(table, mergeRanges, profile);
-}
-
-function deleteTableRow(table, command, profile) {
-  const rows = elementChildren(table, 'tr');
-  if (rows.length <= 1) throw new Error('PPTX table must retain at least one row');
-  const index = tableMemberIndex(command.rowId, command.shapeId, 'row', rows.length);
-  const mergeRanges = tableMergeRanges(table).flatMap((range) => {
-    if (index < range.top) return [{ ...range, top: range.top - 1 }];
-    if (index >= range.top + range.height) return [range];
-    if (range.height === 1) return [];
-    return [{ ...range, height: range.height - 1, promote: index === range.top }];
-  });
-  removeNode(table, rows[index]);
-  promoteTableMergeOrigins(table, mergeRanges);
-  rewriteTableMergeRanges(table, mergeRanges, profile);
-}
-
-function insertTableColumn(table, command, profile) {
-  const grid = firstChild(table, 'tblGrid');
-  const columns = elementChildren(grid, 'gridCol');
-  const index = tableMemberIndex(command.referenceColumnId, command.shapeId, 'column', columns.length);
-  const insertionPosition = tableInsertionPosition(command.position);
-  const insertionIndex = index + (insertionPosition === 'after' ? 1 : 0);
-  const mergeRanges = tableMergeRanges(table).map((range) => ({
-    ...range,
-    left: insertionIndex <= range.left ? range.left + 1 : range.left,
-    width: insertionIndex > range.left && insertionIndex < range.left + range.width ? range.width + 1 : range.width,
-  }));
-  const reference = columns[index];
-  const width = positiveSafeInteger(Number(attribute(reference, 'w')), 'table column width');
-  if (width < 2) throw new RangeError('PPTX table column is too narrow to split');
-  const firstWidth = Math.floor(width / 2);
-  const secondWidth = width - firstWidth;
-  setOoxmlAttribute(reference, ooxmlName('', 'w', ''), String(command.position === 'before' ? secondWidth : firstWidth));
-  const insertedColumn = cloneOoxmlNode(reference);
-  preparePptxTableTrackClone(insertedColumn, columns, 'column', command.nativeTrackId);
-  setOoxmlAttribute(insertedColumn, ooxmlName('', 'w', ''), String(command.position === 'before' ? firstWidth : secondWidth));
-  insertSibling(grid, reference, insertedColumn, insertionPosition);
-  for (const row of elementChildren(table, 'tr')) {
-    const cells = elementChildren(row, 'tc');
-    if (cells.length !== columns.length) throw new Error('PPTX table grid and row cell counts are inconsistent');
-    const insertedCell = cloneOoxmlNode(cells[index]);
-    clearTableCell(insertedCell, profile);
-    insertSibling(row, cells[index], insertedCell, insertionPosition);
-  }
-  rewriteTableMergeRanges(table, mergeRanges, profile);
-}
-
-function deleteTableColumn(table, command, profile) {
-  const grid = firstChild(table, 'tblGrid');
-  const columns = elementChildren(grid, 'gridCol');
-  if (columns.length <= 1) throw new Error('PPTX table must retain at least one column');
-  const index = tableMemberIndex(command.columnId, command.shapeId, 'column', columns.length);
-  const mergeRanges = tableMergeRanges(table).flatMap((range) => {
-    if (index < range.left) return [{ ...range, left: range.left - 1 }];
-    if (index >= range.left + range.width) return [range];
-    if (range.width === 1) return [];
-    return [{ ...range, width: range.width - 1, promote: index === range.left }];
-  });
-  const removedWidth = positiveSafeInteger(Number(attribute(columns[index], 'w')), 'table column width');
-  const recipientIndex = index > 0 ? index - 1 : 1;
-  const recipientWidth = positiveSafeInteger(Number(attribute(columns[recipientIndex], 'w')), 'table column width');
-  setOoxmlAttribute(columns[recipientIndex], ooxmlName('', 'w', ''), String(recipientWidth + removedWidth));
-  removeNode(grid, columns[index]);
-  for (const row of elementChildren(table, 'tr')) {
-    const cells = elementChildren(row, 'tc');
-    if (cells.length !== columns.length) throw new Error('PPTX table grid and row cell counts are inconsistent');
-    removeNode(row, cells[index]);
-  }
-  promoteTableMergeOrigins(table, mergeRanges);
-  rewriteTableMergeRanges(table, mergeRanges, profile);
-}
-
-function mergeTableCells(table, command, profile) {
-  const matrix = tableCellMatrix(table);
-  const start = tableCellPosition(command.startCellId, command.shapeId, matrix);
-  const end = tableCellPosition(command.endCellId, command.shapeId, matrix);
-  const top = Math.min(start.row, end.row), bottom = Math.max(start.row, end.row);
-  const left = Math.min(start.column, end.column), right = Math.max(start.column, end.column);
-  if (top === bottom && left === right) throw new Error('PPTX table merge must include at least two cells');
-  const height = bottom - top + 1, width = right - left + 1;
-  for (let row = top; row <= bottom; row += 1) for (let column = left; column <= right; column += 1) {
-    const cell = matrix[row][column];
-    if (tableCellIsMerged(cell)) throw new Error('PPTX table merge range overlaps an existing merged cell');
-  }
-  const donors = [];
-  for (let row = top; row <= bottom; row += 1) for (let column = left; column <= right; column += 1) {
-    const original = elementChildren(firstChild(matrix[row][column], 'txBody'), 'p');
-    if (original.some(paragraph => elementText(paragraph) || elementChildren(paragraph).some(node => ['fld', 'br'].includes(node.name.localName)))) {
-      donors.push({ row, column });
-    }
-  }
-  if (donors.length) writePptxMergedCellParagraphs(table, matrix, { row: top, column: left, donors }, profile);
-  for (let row = top; row <= bottom; row += 1) for (let column = left; column <= right; column += 1) {
-    const cell = matrix[row][column];
-    setOoxmlAttribute(cell, ooxmlName('', 'rowSpan', ''), row === top && height > 1 ? String(height) : undefined);
-    setOoxmlAttribute(cell, ooxmlName('', 'gridSpan', ''), column === left && width > 1 ? String(width) : undefined);
-    setOoxmlAttribute(cell, ooxmlName('', 'hMerge', ''), column > left ? '1' : undefined);
-    setOoxmlAttribute(cell, ooxmlName('', 'vMerge', ''), row > top ? '1' : undefined);
-    if ((row !== top || column !== left) && firstChild(cell, 'txBody')) clearTableCell(cell, profile);
-  }
-}
-
 export function writePptxMergedCellParagraphs(table, matrix, change, profile) {
   const tableRows = elementChildren(table, 'tr');
   const paragraphs = change.donors.flatMap(({ row, column }) => {
@@ -580,23 +336,6 @@ export function writePptxMergedCellParagraphs(table, matrix, change, profile) {
 
 function originalParagraph(node) {
   return node.kind === 'element' && node.name.localName === 'p';
-}
-
-function splitTableCell(table, command) {
-  const matrix = tableCellMatrix(table);
-  const origin = tableCellPosition(command.cellId, command.shapeId, matrix);
-  const cell = matrix[origin.row][origin.column];
-  if (['1', 'true'].includes(attribute(cell, 'hMerge')) || ['1', 'true'].includes(attribute(cell, 'vMerge'))) {
-    throw new Error('PPTX table split requires the top-left origin cell of a merged range');
-  }
-  const height = Number(attribute(cell, 'rowSpan') ?? 1), width = Number(attribute(cell, 'gridSpan') ?? 1);
-  if (!Number.isSafeInteger(height) || !Number.isSafeInteger(width) || height < 1 || width < 1
-    || origin.row + height > matrix.length || origin.column + width > matrix[origin.row].length) throw new Error('PPTX table merge span is invalid');
-  if (height === 1 && width === 1) throw new Error('PPTX table cell is not merged');
-  for (let row = origin.row; row < origin.row + height; row += 1) for (let column = origin.column; column < origin.column + width; column += 1) {
-    const candidate = matrix[row][column];
-    for (const nameValue of ['rowSpan', 'gridSpan', 'hMerge', 'vMerge']) setOoxmlAttribute(candidate, ooxmlName('', nameValue, ''), undefined);
-  }
 }
 
 export function tableCellMatrix(table) {
@@ -650,107 +389,8 @@ function setTableCellPlainText(cell, value, profile) {
   distributeText(textElements, value, textElements.map(elementText));
 }
 
-function tableMergeRanges(table) {
-  const matrix = tableCellMatrix(table);
-  const ranges = [];
-  for (let row = 0; row < matrix.length; row += 1) for (let column = 0; column < matrix[row].length; column += 1) {
-    const cell = matrix[row][column];
-    const horizontalMerge = trueOoxmlAttribute(cell, 'hMerge');
-    const verticalMerge = trueOoxmlAttribute(cell, 'vMerge');
-    const height = Number(attribute(cell, 'rowSpan') ?? 1);
-    const width = Number(attribute(cell, 'gridSpan') ?? 1);
-    if (horizontalMerge || verticalMerge || (height === 1 && width === 1)) continue;
-    if (!Number.isSafeInteger(height) || !Number.isSafeInteger(width) || height < 1 || width < 1
-      || row + height > matrix.length || column + width > matrix[row].length) {
-      throw new Error('PPTX table merge span is invalid');
-    }
-    ranges.push({ top: row, left: column, height, width, origin: cloneOoxmlNode(cell) });
-  }
-  const occupied = matrix.map((row) => row.map(() => false));
-  for (const range of ranges) for (let row = range.top; row < range.top + range.height; row += 1) {
-    for (let column = range.left; column < range.left + range.width; column += 1) {
-      if (occupied[row][column]) throw new Error('PPTX table merge ranges overlap');
-      occupied[row][column] = true;
-      const cell = matrix[row][column];
-      if (row === range.top && column === range.left) continue;
-      if ((column > range.left) !== trueOoxmlAttribute(cell, 'hMerge')
-        || (row > range.top) !== trueOoxmlAttribute(cell, 'vMerge')) {
-        throw new Error('PPTX table merge continuation is inconsistent');
-      }
-    }
-  }
-  for (let row = 0; row < matrix.length; row += 1) for (let column = 0; column < matrix[row].length; column += 1) {
-    if (!occupied[row][column] && (trueOoxmlAttribute(matrix[row][column], 'hMerge') || trueOoxmlAttribute(matrix[row][column], 'vMerge'))) {
-      throw new Error('PPTX table merge continuation has no origin');
-    }
-  }
-  return ranges;
-}
-
-function promoteTableMergeOrigins(table, ranges) {
-  for (const range of ranges.filter(({ promote }) => promote)) {
-    const rows = elementChildren(table, 'tr');
-    const cells = elementChildren(rows[range.top], 'tc');
-    const target = cells[range.left];
-    if (!target) throw new Error('PPTX table promoted merge origin is outside the table');
-    rows[range.top].children.splice(rows[range.top].children.indexOf(target), 1, cloneOoxmlNode(range.origin));
-  }
-}
-
-function rewriteTableMergeRanges(table, ranges, profile) {
-  const matrix = tableCellMatrix(table);
-  const positions = new Map();
-  for (const range of ranges) {
-    if (range.height < 1 || range.width < 1 || range.top < 0 || range.left < 0
-      || range.top + range.height > matrix.length || range.left + range.width > matrix[range.top].length) {
-      throw new Error('PPTX table merge span is invalid after structure editing');
-    }
-    for (let row = range.top; row < range.top + range.height; row += 1) for (let column = range.left; column < range.left + range.width; column += 1) {
-      const cell = matrix[row][column];
-        if (positions.has(cell)) throw new Error('PPTX table merge ranges overlap after structure editing');
-        positions.set(cell, { rowSpan: row === range.top ? range.height : 1,
-          gridSpan: column === range.left ? range.width : 1, hMerge: column > range.left, vMerge: row > range.top });
-    }
-  }
-  for (const cell of matrix.flat()) {
-    const { rowSpan = 1, gridSpan = 1, hMerge = false, vMerge = false } = positions.get(cell) ?? {};
-    const previousHorizontal = trueOoxmlAttribute(cell, 'hMerge');
-    const previousVertical = trueOoxmlAttribute(cell, 'vMerge');
-    if (!previousHorizontal && !previousVertical && (hMerge || vMerge)) clearTableCell(cell, profile);
-    for (const [name, size] of [['rowSpan', rowSpan], ['gridSpan', gridSpan]]) {
-      if (Number(attribute(cell, name) ?? 1) !== size)
-        setOoxmlAttribute(cell, ooxmlName('', name, ''), size > 1 ? String(size) : undefined);
-    }
-    if (previousHorizontal !== hMerge) setOoxmlAttribute(cell, ooxmlName('', 'hMerge', ''), hMerge ? '1' : undefined);
-    if (previousVertical !== vMerge) setOoxmlAttribute(cell, ooxmlName('', 'vMerge', ''), vMerge ? '1' : undefined);
-  }
-}
-
-function trueOoxmlAttribute(node, name) {
-  return ['1', 'true'].includes(attribute(node, name));
-}
-
 export function clearTableCell(cell, profile) {
   const textBody = firstChild(cell, 'txBody');
   if (!textBody) throw new Error('PPTX table cell has no text body');
   replaceTextBodyParagraphs(textBody, [{ runs: [{ text: '' }] }], profile);
 }
-
-function tableMemberIndex(value, shapeId, kind, length) {
-  const id = validatedId(value, `${kind}Id`);
-  const prefix = `${shapeId}:${kind}:`;
-  const index = id.startsWith(prefix) ? Number(id.slice(prefix.length)) : Number.NaN;
-  if (!Number.isSafeInteger(index) || index < 0 || index >= length) throw new Error(`PPTX table ${kind} was not found: ${id}`);
-  return index;
-}
-
-function tableInsertionPosition(value) {
-  if (value !== 'before' && value !== 'after') throw new TypeError(`PPTX table insertion position is invalid: ${value}`);
-  return value;
-}
-
-function insertSibling(parent, reference, inserted, position) {
-  const index = parent.children.indexOf(reference);
-  parent.children.splice(index + (position === 'after' ? 1 : 0), 0, inserted);
-}
-
