@@ -50,6 +50,10 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
   const preserveGaps = (chart.format === 'classic' || chart.plotOptions !== undefined) && (blank === 'gap' || blank === 'span');
   const series = source.map((item,index) => {
     const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);
+    // Empty slots and numerical zero coincide on some plots, never in
+    // the source grid or data table. Keep native slots for point identity.
+    const blanks = new Set(preserveGaps || appearance.plot
+      ? raw.flatMap((value,index) => value == null || value === '' ? [index] : []) : []);
     return {
       index: typeof item.index === 'number' ? item.index : index,
       paletteIndex: index,
@@ -62,7 +66,7 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
       errors: records(item.errorBars),
       dataLabels: object(item.dataLabels),
       coordinates: dataPoints(item.xValues ?? item.categories ?? item.categoryValues),
-      missing: new Set(preserveGaps ? raw.flatMap((value,index) => value == null || value === '' ? [index] : []) : []),
+      blanks, missing: preserveGaps ? blanks : new Set<number>(), span: blank === 'span',
       values: raw.map(value => {
         const amount = typeof value === 'string' ? Number(value) : numeric(value);
         return Number.isFinite(amount) ? amount : 0;

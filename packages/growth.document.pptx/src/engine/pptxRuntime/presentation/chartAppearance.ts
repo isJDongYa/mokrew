@@ -118,6 +118,10 @@ export function readPptxChartAppearance(root, area, parsePaint) {
     ? number(attribute(allDescendants(firstChild(title,'tx')).find(node =>
       ['rPr','defRPr'].includes(node.name.localName) && attribute(node,'sz') !== undefined),'sz')) : undefined;
   const legend = firstChild(chart,'legend');
+  const smooth = owner => {
+    const flag = plot.name.localName === 'lineChart' && firstChild(owner,'smooth');
+    return flag ? boolean(attribute(flag,'val') ?? '1') : undefined;
+  };
   const series = pptxChartSeriesNodes(plot).map((element,index) => {
     const labels = firstChild(element,'dLbls');
     const negative = readPptxNegativeFill(element,plot);
@@ -153,7 +157,7 @@ export function readPptxChartAppearance(root, area, parsePaint) {
       return color && Number.isInteger(index) ? [[index, color]] : [];
     });
     return compact({
-      ...annotations,
+      ...annotations, smooth:smooth(element),
       negativePaint:negativePaint?.color ? Object.freeze(negativePaint) : undefined,
       fillPaint: schemePaint(element), pointPaints: paints.length ? Object.fromEntries(paints) : undefined,
       fillColor: fillColor(element), pointColors: overrides.length ? Object.fromEntries(overrides) : undefined,
@@ -184,7 +188,7 @@ export function readPptxChartAppearance(root, area, parsePaint) {
   };
   const bars = firstChild(plot,'upDownBars');
   return Object.freeze(compact({
-    plot:plot.name.localName === 'barChart' ? 'column' : 'line',
+    plot:plot.name.localName === 'barChart' ? 'column' : 'line', smooth:smooth(plot),
     valueAxisId: valueOf(axes.value,'axId'),
     ...(axes.value ? { valueAxisHasScaling: Boolean(scaling) } : {}),
     areaColor:fillColor(root),plotColor:fillColor(area),areaPaint:schemePaint(root),plotPaint:schemePaint(area),

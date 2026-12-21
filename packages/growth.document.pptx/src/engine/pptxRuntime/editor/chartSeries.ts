@@ -429,6 +429,7 @@ function transposeSeries(chart:ChartDrawing, series:Series[]) {
   const count=first.categories.length;
   const appearance=chart.chartAppearance;
   if (!category?.sheet || !count || count>255 || !chart.workbookAst || !appearance?.canAddSeries ||
+      series.some(item=>item.labelExtensions?.range || item.labelExtensions?.points || item.labelExtensions?.group?.fields) ||
       appearance.series?.some(item=>item.points.length || item.trend || item.errors || item.complexTrend ||
         item.complexErrors || item.pointMarkers || item.pointColors || item.pointPaints)) {
     throw new Error('Switch rows and columns requires a single shared category range without point-specific data or statistics');
@@ -464,8 +465,12 @@ function transposeSeries(chart:ChartDrawing, series:Series[]) {
     const valueFormula=vertical?formula(row+i,col+1,row+i,col+n):formula(row+1,col+i,row+n,col+i);
     const current=readChartWorkbookSeries(source,nameFormula,valueFormula,n);
     const values=Object.freeze(current.values);
+    // The compiler replaces only tx, cat and val on a retained c:ser. Its
+    // series-level labels stay with that identity, never with a new row.
     const index=series[i]?.index??firstNew+i-n;
+    const labels=series[i]?.labelExtensions;
     return Object.freeze({index,order:i,name:current.name,nameFormula,categoryFormula,valueFormula,categories,values,
+      ...(labels && {labelExtensions:labels}),
       bubbleSizes:Object.freeze([]),sources:Object.freeze({
         name:withChartCache({kind:'strRef',formula:nameFormula},[current.name]),
         categories:withChartCache({kind:'strRef',formula:categoryFormula},categories),

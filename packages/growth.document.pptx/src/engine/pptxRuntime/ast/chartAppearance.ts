@@ -61,7 +61,7 @@ type ChartSeriesStyle = Readonly<{
   negativePaint?:Readonly<{color:string;scheme?:string;transparency?:number}>;
   fillPaint?: ChartThemePaint; pointPaints?: Readonly<Record<number,ChartThemePaint>>;
   fillColor?: string; pointColors?: Readonly<Record<number, string>>;
-  index: number; marker?: Readonly<{ symbol?: string; size?: number }>;
+  index: number; smooth?: boolean; marker?: Readonly<{ symbol?: string; size?: number }>;
   pointMarkers?: Readonly<Record<number, Readonly<{ symbol?: string; size?: number }>>>;
   labels?: ChartLabels; indices: readonly number[]; points: readonly ChartPointLabel[];
 }>;
@@ -81,6 +81,7 @@ export type PptxAlternateChartStyle = Readonly<{
 }>;
 export type PptxChartAppearance = Readonly<{
   plot: 'column' | 'line';
+  smooth?: boolean;
   layout?: ChartLayout;
   titlePresent?: boolean;
   titleOverlay?: boolean;

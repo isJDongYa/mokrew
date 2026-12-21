@@ -38,17 +38,18 @@ const near=(a,b)=>assert.ok(Math.abs(a-b)<.001,a+' expected '+b);
 
 function render(chart) {
   const context=createCanvas(640,320).getContext('2d');
-  const calls=[],scene=[];
+  const calls=[],scene=[],keys=[];
   const tracked=new Proxy(context,{set(target,key,value){target[key]=value;return true},get(target,key){
     const value=target[key];
     if (typeof value!=='function') return value;
     return (...args)=>{
       if (['fillText','lineTo','moveTo','strokeRect','fillRect','setLineDash'].includes(key)) calls.push([key,...args]);
+      if (key==='fillRect'&&args[2]===7&&args[3]===6) keys.push(target.fillStyle);
       return value.apply(target,args);
     };
   }});
   paintOfficeChart(tracked,chart,{},scene);
-  return {scene,calls};
+  return {scene,calls,keys};
 }
 
 test('PPTX chart element settings compile only chart2.xml, round-trip and paint the selected axes and series',async()=>{
@@ -317,8 +318,8 @@ test('PPTX chart source gaps, cleared numbers and explicit zeros keep distinct i
       return saved;
     } finally { cold.close() }
   }
-  function dataTable() {
-    const {calls,scene}=render({...dataChart(session),displayBlanksAs:'gap'});
+  function dataTable(displayBlanksAs='gap') {
+    const {calls,scene}=render({...dataChart(session),displayBlanksAs});
     const box=scene.find(x=>x.target.kind==='plot').box;
     return calls.filter(([op,,,y])=>op==='fillText'&&y>box.y+box.height).map(call=>call[1]);
   }
@@ -339,6 +340,7 @@ test('PPTX chart source gaps, cleared numbers and explicit zeros keep distinct i
     const source=checkReopen();
     assert.equal(point(session,1,3).pointSource,undefined);
     assert.deepEqual(dataTable().slice(0,14),['North Pier','Outer Bay','Tide Beacon','East Light','South Rail','Readings','42','38','50','48','Prior period','40','35','46']);
+    assert.deepEqual(dataTable('zero'),dataTable());
     const withPoint=[40,35,46,0,''];
     update(session,1,withPoint);
     const zero=point(session,1,3).pointSource;
@@ -349,6 +351,11 @@ test('PPTX chart source gaps, cleared numbers and explicit zeros keep distinct i
     assert.deepEqual(dataTable().slice(10,15),['Prior period','40','35','46','0']);
     checkReopen();
     update(session,0,[42,'',50,48,32]);
+    assert.deepEqual(dataTable('zero'),dataTable());
+    const view=render({...dataChart(session),displayBlanksAs:'zero'}).scene;
+    for (const [id,slots] of [[0,[0,2,3,4]],[1,[0,1,2,3]]]) {
+      assert.deepEqual(view.filter(x=>x.target.kind==='point'&&x.target.seriesIndex===id).map(x=>x.target.pointIndex),slots);
+    }
     const cleared=point(session,0,1).pointSource;
     assert.deepEqual([cleared.reference,cleared.value,cleared.matchesCache],['B3',undefined,true]);
     assert.deepEqual(dataChart(session).chartAppearance.series[0].indices,[0,2,3,4]);
@@ -374,6 +381,97 @@ test('PPTX chart source gaps, cleared numbers and explicit zeros keep distinct i
       } finally {guarded.close()}
     }
   } finally {session.close()}
+});
+
+test('PPTX transposition preserves group label overrides on retained series only',async()=>{
+  const parts=unzipSync(bytes),part='ppt/slides/charts/chart1.xml';
+  const label=flag=>'<c:dLbls><c:extLst><c:ext uri="{CE6537A1-D6FC-4F65-9D91-7224C49458BB}">'+
+    '<c15:showLeaderLines xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart" val="'+flag+'"/>'+
+    '</c:ext></c:extLst></c:dLbls>';
+  let index=0;
+  const xml=Buffer.from(parts[part]).toString().replaceAll('<c:cat>',()=>label(index++)+'<c:cat>');
+  parts[part]=Buffer.from(xml);
+  const input=zipSync(parts),doc=open(input);
+  const transpose=session=>session.apply({kind:'presentation.setChartSeriesSource',action:'transpose',seriesIndex:0,
+    slideId:session.ast().presentation.slides[1].id,shapeId:dataChart(session).id});
+  try {
+    const before=dataChart(doc).series;
+    for(const expected of [[false,true,undefined],[false,true]]){
+      transpose(doc);
+      const live=dataChart(doc).series;
+      assert.deepEqual(live.map(s=>s.labelExtensions?.group?.showLeaderLines),expected);
+      const cold=open(serialize(doc,part,input));
+      try {
+        assert.deepEqual(dataChart(cold).series,live);
+        assert.deepEqual(dataChart(cold).chartAppearance,dataChart(doc).chartAppearance);
+      } finally {cold.close()}
+    }
+    assert.deepEqual(dataChart(doc).series,before);
+  } finally {doc.close()}
+  const range='<c:extLst><c:ext uri="{02D57815-91ED-43CB-92C2-25804820EDAC}">'+
+    '<c15:datalabelsRange xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart">'+
+    "<c15:f>'Chart Data'!$D$2:$D$4</c15:f></c15:datalabelsRange></c:ext></c:extLst>";
+  parts[part]=Buffer.from(xml.replace('</c:ser>',range+'</c:ser>'));
+  const bound=open(zipSync(parts));
+  try {
+    const initial=bound.ast();
+    assert.equal(dataChart(bound).series[0].labelExtensions.range.formula,"'Chart Data'!$D$2:$D$4");
+    assert.throws(()=>transpose(bound),/point-specific/);
+    assert.equal(bound.ast(),initial);
+  } finally {bound.close()}
+});
+
+test('PPTX line smoothing respects plot and series flags with shared paint and selection geometry',async()=>{
+  const {chartHit}=await installed('document/dist/drawing/slide-chart-scene.js');
+  const part='ppt/slides/charts/chart2.xml',parts=unzipSync(bytes);
+  const segments=(view,id)=>view.scene.filter(q=>q.target.kind==='series'&&q.target.seriesIndex===id&&q.shape);
+  for (const flag of [true,false]) {
+    const xml=Buffer.from(unzipSync(bytes)[part]).toString()
+      .replace('</c:ser>',(flag?'<c:smooth val="0"/>':'<c:smooth/>')+'</c:ser>')
+      .replace('<c:axId ','<c:smooth val="'+Number(flag)+'"/><c:axId ');
+    parts[part]=Buffer.from(xml);
+    const input=zipSync(parts),doc=open(input);
+    try {
+      const item=chart(doc),data=doc.preview({view:'pptx-agent-ast',selector:{scope:'chart',...target(doc),seriesIndex:0}}).pptx.chart;
+      assert.equal(data.appearance.smooth,flag);assert.equal(data.series.smooth,!flag);
+      assert.deepEqual(item.chartAppearance.series.map(s=>s.smooth),[!flag,undefined]);
+      const view=render(item),id=Number(flag),curve=segments(view,id);
+      assert.equal(segments(view,1-id).length,2);assert.ok(curve.length>2);
+      for (const {shape:{from,to}} of curve) {
+        assert.ok(view.calls.some(([op,x,y])=>op==='lineTo'&&x===to.x&&y===to.y));
+        const probe={x:(from.x+to.x)/2,y:(from.y+to.y)/2};
+        assert.equal(chartHit(curve,probe,{x:.1,y:.1}).target.seriesIndex,id);
+      }
+      const hole={...item,series:[{...item.series[id],values:[42,'',50]}]};
+      assert.equal(segments(render({...hole,displayBlanksAs:'gap'}),id).length,0);
+      assert.equal(segments(render({...hole,displayBlanksAs:'span'}),id).length,1);
+      doc.apply({kind:'presentation.setChartSeriesSource',action:'earlier',seriesIndex:1,...target(doc)});
+      const cold=open(serialize(doc,part,input));
+      try {
+        assert.deepEqual(chart(cold).chartAppearance,chart(doc).chartAppearance);
+        assert.deepEqual(segments(render(chart(cold)),id),curve);
+        await validate(cold,part);
+      } finally {cold.close()}
+    } finally {doc.close()}
+  }
+});
+
+test('PPTX series colors follow native identities when rows are moved or filtered',()=>{
+  const doc=open();
+  try {
+    const base=chart(doc);
+    const table=Object.freeze({keys:true});
+    const sample=(item,hiddenSeries=[],overrides={})=>render({...item,chartAppearance:{...item.chartAppearance,hiddenSeries,dataTable:table,
+      series:item.chartAppearance.series.map(({index})=>({index,fillColor:overrides[index]}))}}).keys;
+    const initial=sample(base);
+    assert.equal(initial.length,2);assert.notEqual(initial[0],initial[1]);
+    doc.apply({kind:'presentation.setChartSeriesSource',action:'earlier',seriesIndex:1,...target(doc)});
+    const moved=chart(doc);
+    assert.deepEqual(sample(moved),[initial[1],initial[0]]);
+    assert.deepEqual(sample(moved,[0]),[initial[1]]);
+    assert.deepEqual(sample(moved,[1]),[initial[0]]);
+    assert.deepEqual(sample(moved,[],{1:'#ff0000'}),['#ff0000',initial[0]]);
+  } finally {doc.close()}
 });
 
 test('PPTX selected data changes preserve category bindings and only rewrite chart series',async()=>{

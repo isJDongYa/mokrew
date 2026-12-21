@@ -1070,10 +1070,12 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
           label:appearanceSeries?.points.find(p=>p.index===requested) } }),
         hidden:(appearance ?? shape.seriesFilter)?.hiddenSeries?.includes(Number(series.index)) ?? false,
         marker: appearanceSeries?.marker, labels: appearanceSeries?.labels,
+        ...(appearanceSeries?.smooth !== undefined ? { smooth: appearanceSeries.smooth } : {}),
         trend: appearanceSeries?.trend, errors: appearanceSeries?.errors,
         ...(appearanceSeries?.points.length ? { pointLabels: window(appearanceSeries.points, offset, limit, value => value) } : {}),
       },
       ...(appearance ? { appearance: {
+        ...(appearance.smooth !== undefined ? { smooth: appearance.smooth } : {}),
         plot: appearance.plot, valueAxisId: appearance.valueAxisId, scale: appearance.scale, logScaleAllowed: appearance.logScaleAllowed,
         minorGridlines: appearance.minorGridlines, dataTable: appearance.dataTable, layout: appearance.layout, style: appearance.style,
         hiddenDataTable: appearance.hiddenDataTable, majorHorizontal: appearance.majorHorizontal, majorVertical: appearance.majorVertical,

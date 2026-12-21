@@ -4,7 +4,7 @@ import type { Fields } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion, chartBoxIntersection, chartBoxUnion, chartManualPosition, chartTextAtLayout, chartTextBox } from './slide-chart-scene.js';
 import type { ChartBox, ChartElement, ChartRegion, ChartScene } from './slide-chart-scene.js';
 
-type Series = { index: number; labelExtensions?: unknown; paletteIndex: number; label: string; labels: string[]; values: number[]; missing?: Set<number> };
+type Series = { index: number; labelExtensions?: unknown; blanks: Set<number>; span: boolean; label: string; labels: string[]; values: number[]; missing?: Set<number> };
 const colors = ['#4F81BD','#C0504D','#9BBB59','#8064A2','#4BACC6','#F79646'];
 
 function chartLabelValue(value: number, format: unknown): string {
@@ -95,10 +95,54 @@ function paintDataTable(
     context.fillText(item.label,start+labelOffset,y,left-start-labelOffset-3);
     context.textAlign = 'center';
     item.values.forEach((value,column) => {
-      if (!item.missing?.has(column)) context.fillText(String(value),left+step*(column+.5),y,step-6);
+      if (!item.blanks.has(column)) context.fillText(String(value),left+step*(column+.5),y,step-6);
     });
   }
   context.restore();
+}
+
+// Piecewise cubic interpolation in plot coordinates. Flatten each interval
+// once: the canvas and the pointer use the very same clipped line segments.
+function seriesLine(context: CanvasRenderingContext2D, item: Series, smooth: boolean, plot: ChartBox,
+  mapX: (index: number) => number, mapY: (value: number) => number, scene?: ChartScene) {
+  const y = (index: number) => mapY(item.values[index]!);
+  const next = (index: number) => {
+    while (++index < item.values.length && item.missing?.has(index)) { /* omit gaps */ }
+    return index;
+  };
+  const connected = (a: number, b: number) => a >= 0 && b < item.values.length && (item.span || b === a + 1);
+  context.beginPath();
+  let previous = -1;
+  for (let i = next(-1), j = next(i); i < item.values.length; previous = i, i = j, j = next(i)) {
+    const x0 = mapX(i), y0 = y(i);
+    if (!connected(previous, i)) context.moveTo(x0, y0);
+    if (!connected(i, j)) continue;
+    const dx = mapX(j) - x0, dy = y(j) - y0;
+    let q = 0, r = 0, slope = dy, count = 1;
+    if (smooth) {
+      const after = next(j);
+      if (connected(previous, i)) slope = (y(j) - y(previous)) * (j - i) / (j - previous);
+      const end = connected(j, after) ? (y(after) - y0) * (j - i) / (after - i) : dy;
+      q = 3 * dy - 2 * slope - end;
+      r = slope + end - 2 * dy;
+      // Linear interpolation error is bounded by max |y''| / (8 n²).
+      const curvature = Math.max(Math.abs(2*q), Math.abs(2*q + 6*r));
+      count = Math.max(1, Math.min(32, Math.ceil(Math.sqrt(curvature / 2))));
+    }
+    let from = { x:x0, y:y0 };
+    for (let piece = 1; piece <= count; piece++) {
+      const t = piece / count;
+      const to = { x:x0 + t*dx, y:piece === count ? y(j) : y0 + t*(slope + t*(q + t*r)) };
+      context.lineTo(to.x,to.y);
+      if (scene) {
+        const box = chartBoxIntersection({ x:from.x, y:Math.min(from.y,to.y),
+          width:to.x-from.x, height:Math.abs(to.y-from.y) }, plot);
+        if (box) scene.push({ target:{ kind:'series', seriesIndex:item.index }, box, label:item.label, shape:{from,to} });
+      }
+      from = to;
+    }
+  }
+  context.stroke();
 }
 
 export function paintPptxChart(
@@ -135,7 +179,8 @@ export function paintPptxChart(
   }
   scene?.push({ target: { kind: 'plot' }, box: plot });
   const stats = chartStatistics(series,appearance);
-  const values = series.flatMap(item => item.values).concat(stats.range);
+  const values = series.flatMap(item => item.blanks.size
+    ? item.values.filter((_,i) => !item.blanks.has(i)) : item.values).concat(stats.range);
   const scale = object(appearance.scale);
   const base = numeric(scale.logBase);
   const logarithmic = base >= 2 && base <= 1000 && values.length > 0 && values.every(value => value > 0)
@@ -160,7 +205,10 @@ export function paintPptxChart(
     const model = models.find(s => s.index === series[index]!.index);
     const explicit = solidColor(model?.fillColor ?? model?.fillPaint);
     if (explicit) return explicit;
-    const source = series[index]!.paletteIndex;
+    // c:order sets the visual order. Theme colors follow c:idx even
+    // when another series moves or is filtered out.
+    const identity = series[index]!.index;
+    const source = Number.isSafeInteger(identity) && identity >= 0 ? identity : index;
     if (appearance.style === 11 || appearance.style === 27) {
       const base = (solidColor(theme.accent1) || colors[0]!).slice(1);
       const amount = Math.min(.75, source * .36);
@@ -250,7 +298,7 @@ export function paintPptxChart(
   }
   context.stroke();
   if (!appearance.hideValue) scene?.push({ target: { kind: 'axis', axis: 'value' }, box: { x: left - 37, y: top - 5, width: 37, height: bottom - top + 10 } });
-  const labels: { x: number; y: number; text: string; max: number; align: CanvasTextAlign; layout: unknown; target: ChartElement }[] = [];
+  const labels: { x: number; y: number; text: string; max: number; align: CanvasTextAlign; layout: unknown; target?: ChartElement }[] = [];
   const pointRegions: ChartRegion[] = [];
   const barWidth = Math.min(65,step * .76 / series.length);
   context.save();
@@ -265,29 +313,13 @@ export function paintPptxChart(
     context.strokeStyle = ink(i);
     context.lineWidth = 2;
     const boxes: ChartBox[] = [];
-    if (linePlot) {
-      context.beginPath();
-      item.values.forEach((value,index) => {
-        if (item.missing?.has(index)) return;
-        if (index === 0 || item.missing?.has(index - 1)) context.moveTo(mapX(index),mapY(value));
-        else context.lineTo(mapX(index),mapY(value));
-      });
-      context.stroke();
-      if (scene) for (let point = 1; point < item.values.length; point++) {
-        if (item.missing?.has(point) || item.missing?.has(point - 1)) continue;
-        const from = { x: mapX(point - 1), y: mapY(item.values[point - 1]!) };
-        const to = { x: mapX(point), y: mapY(item.values[point]!) };
-        const box = chartBoxIntersection({ x: from.x, y: Math.min(from.y, to.y),
-          width: to.x - from.x, height: Math.abs(to.y - from.y) }, plot);
-        if (box) scene.push({ target: { kind: 'series', seriesIndex: item.index }, box, label: item.label, shape: { from, to } });
-      }
-    }
+    if (linePlot) seriesLine(context,item,(dominant?.smooth ?? appearance.smooth) === true,plot,mapX,mapY,scene);
     for (const [index,value] of item.values.entries()) {
       if (item.missing?.has(index)) continue;
       const y = mapY(value);
       const zero = mapY(logarithmic ? min : Math.max(0,min));
       const x = mapX(index) + (linePlot ? 0 : (i - (series.length-1)/2) * barWidth);
-      const pointIndex = !item.missing?.size && Array.isArray(dominant?.indices) ? dominant.indices[index] ?? index : index;
+      const pointIndex = !item.blanks.size && Array.isArray(dominant?.indices) ? dominant.indices[index] ?? index : index;
       const override = object(dominant?.pointColors)[pointIndex] ?? object(dominant?.pointPaints)[pointIndex]
         ?? (value < 0 ? dominant?.negativePaint : undefined);
       const paint = object(override ?? dominant?.fillPaint);
@@ -304,7 +336,7 @@ export function paintPptxChart(
         context.fillRect(region.x, region.y, region.width, region.height);
       }
       context.globalAlpha = 1;
-      if (scene) {
+      if (scene && !item.blanks.has(index)) {
         const box = chartBoxIntersection(region, plot);
         if (box) {
           boxes.push(box);
@@ -336,7 +368,7 @@ export function paintPptxChart(
       const align = where === 'l' ? 'right' : where === 'r' ? 'left' : 'center';
       const max = linePlot ? Math.max(34,step / series.length-3) : Math.max(12,barWidth-3);
       labels.push({ x:x+(where === 'l' ? -6 : where === 'r' ? 6 : 0),y:targetY,text,max,align,
-        layout: point?.layout, target: { kind: 'label', seriesIndex: item.index, pointIndex } });
+        layout: point?.layout, target: item.blanks.has(index) ? undefined : { kind: 'label', seriesIndex: item.index, pointIndex } });
     }
     if (scene) addChartSeriesRegion(scene, item.index, item.label, boxes);
   }
@@ -353,7 +385,7 @@ export function paintPptxChart(
     const located = natural && chartManualPosition(natural, label.layout);
     const dx = located ? located.x - natural!.x : 0, dy = located ? located.y - natural!.y : 0;
     lines.forEach((line,i) => context.fillText(line,label.x + dx,label.y + dy-(lines.length-1-i)*12,label.max));
-    if (scene && natural && located) scene.push({ target: label.target, box: { ...natural, ...located }, label: label.text, movable: true });
+    if (scene && label.target && natural && located) scene.push({ target: label.target, box: { ...natural, ...located }, label: label.text, movable: true });
   }
   context.fillStyle = '#536171';
   context.textAlign = 'center';
